@@ -132240,25 +132240,26 @@ class Source {
         )
         .rust;
 
+        let owner = translation.split("impl OuterHandleCallOrder {").nth(1)
+            .expect("source owner implementation");
+        let run = owner.split("pub fn run_with_outer").nth(1)
+            .expect("outer-handle source method").split("pub fn same").next().unwrap();
+        let receiver = run.find("std::clone::Clone::clone(&__java_self.borrow().peer)")
+            .or_else(|| run.find("__java_self.borrow().peer.as_ref().cloned()"))
+            .expect("copy the receiver field's canonical header");
+        let argument = run.find("std::clone::Clone::clone(&__java_self.borrow().other)")
+            .expect("copy the argument field's canonical header");
+        let invocation = run.find("Peer::accept_with_outer(")
+            .expect("invoke the source companion after its operands");
+        assert!(receiver < argument && argument < invocation,
+            "receiver field snapshot precedes argument evaluation and invocation: {run}");
         assert!(
-            translation.contains(
-                "let __java_outer_receiver = std::clone::Clone::clone(&__java_self.borrow().peer)"
-            ) || translation
-                .contains("let __java_call_receiver = __java_self.borrow().peer.as_ref().cloned()"),
-            "{translation}"
+            run.contains("__java_outer_receiver") && run.contains("::observe_with_outer("),
+            "{run}"
         );
         assert!(
-            translation.contains("__java_outer_receiver")
-                && translation.contains("::observe_with_outer("),
-            "{translation}"
-        );
-        assert!(
-            translation.contains("std::clone::Clone::clone(&__java_self.borrow().other)"),
-            "{translation}"
-        );
-        assert!(
-            !translation.contains("accept(__java_self.borrow().other)"),
-            "{translation}"
+            !run.contains("accept(__java_self.borrow().other)"),
+            "{run}"
         );
     }
 
@@ -133411,11 +133412,12 @@ class Source {
         "#).rust).unwrap().join().unwrap();
         let owner = translated.split("impl ParentArrayArgumentEmission {").nth(1).expect("source implementation");
         let run = owner.split("pub fn run").nth(1).unwrap().split("pub fn repeat").next().unwrap();
-        let first = run.find("let mut __java_self_field_arg_0").expect("indexed Parent gets its own canonical owner");
+        let first = run.find("let __java_self_field_arg_0").expect("indexed Parent gets its own canonical owner");
         let later = run.find("::later(").expect("later Child producer");
-        let first_loan = run.find("__java_self_field_arg_0.as_mut()").expect("borrow first owner at invocation");
+        let first_loan = run.find("__java_self_field_arg_0.as_ref()").expect("borrow first owner at invocation using the solved shared ABI");
         assert!(first < later && later < first_loan, "all header snapshots precede final Rust loans: {run}");
-        assert!(!run[..later].contains("as &mut dyn"), "no argument loan spans sibling effects: {run}");
+        assert!(run[first..later].contains("std::clone::Clone::clone(&*__java_arrays_source.get("), "clone the stored canonical interface header while the array guard is scoped: {run}");
+        assert!(!run[..later].contains("as &dyn") && !run[..later].contains("as &mut dyn"), "no argument loan spans sibling effects: {run}");
         assert!(!run.contains("compile_error!"), "{run}");
         let repeat = owner.split("pub fn repeat").nth(1).unwrap().split("\n}\n").next().unwrap();
         assert!(repeat.matches("std::convert::Into").count() >= 2 || repeat.matches(".into()").count() >= 2,
