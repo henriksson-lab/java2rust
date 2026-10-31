@@ -9524,6 +9524,11 @@ pub(crate) fn constructor_default_field_value_with_facts(
             },
         );
     }
+    if crate::types::nullable_element_type(&shape.java_ty).is_some() {
+        // Java's pre-assignment reference value is null. In particular, a
+        // Nullable<java.util.Optional<T>> starts at outer None, not Some(None).
+        return (field_name, RustExpr::path(["None"]));
+    }
     (field_name, default_expr_for_slot_with_facts(&shape, facts))
 }
 
@@ -11969,7 +11974,7 @@ fn rust_type_for_slot_maybe_with_representations(
 }
 
 /// A handle is already an indirection, so boxing one gives `Option<Box<Rc<T>>>`.
-fn field_type_is_shared_handle(shape: &RustSlotShape, facts: &FactSet) -> bool {
+pub(crate) fn field_type_is_shared_handle(shape: &RustSlotShape, facts: &FactSet) -> bool {
     let java_ty = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
@@ -14155,5 +14160,74 @@ fn lower_receiver(receiver: ReceiverPlan) -> Option<RustReceiver> {
         ReceiverPlan::None => None,
         ReceiverPlan::Shared => Some(RustReceiver::Shared),
         ReceiverPlan::Mutable => Some(RustReceiver::Mutable),
+    }
+}
+
+#[cfg(test)]
+mod construction_null_default_tests {
+    use super::*;
+
+    #[test]
+    fn construction_null_storage_recursive_box_and_canonical_headers_stay_distinct() {
+        let shape = RustSlotShape::for_storage(crate::types::nullable_java_type(
+            crate::parser::parse_hierarchy_type("Node")));
+        let facts = FactSet::default();
+        assert!(!field_type_is_shared_handle(&shape, &facts));
+        assert_eq!(
+            box_recursive_field_type(RustType::Option(Box::new(RustType::Named("Node".into())))),
+            RustType::Option(Box::new(crate::slot_render::rust_generic_type("Box", vec![RustType::Named("Node".into())]))),
+            "a genuine value-recursive field still needs its Box",
+        );
+        for sync in [false, true] {
+            let mut facts = FactSet::default();
+            facts.storage_strategies.insert("Node".into(),
+                crate::storage_strategy::TypeStorageFacts::default()
+                    .with_locally_aliased(true).with_mutated(true).with_threaded(sync));
+            assert!(field_type_is_shared_handle(&shape, &facts), "Rc/Arc already provides the reference indirection");
+        }
+    }
+
+    #[test]
+    fn construction_null_storage_defaults_do_not_allocate_reference_payloads() {
+        let facts = FactSet::default();
+        for nominal in [
+            crate::parser::parse_hierarchy_type("Node"),
+            crate::parser::parse_hierarchy_type("java.util.Optional<String>"),
+            crate::parser::parse_hierarchy_type("source.Optional<String>"),
+            JavaType::Array(Box::new(JavaType::Primitive(
+                crate::java_ir::PrimitiveType::Int,
+            ))),
+        ] {
+            let mut shape =
+                RustSlotShape::for_storage(crate::types::nullable_java_type(nominal.clone()));
+            shape.retain_nominal_java_type(&nominal);
+            let (_, value) =
+                constructor_default_field_value_with_facts("value".into(), shape, &facts);
+            assert_eq!(crate::emit::emit_expr(&value), "None");
+        }
+    }
+
+    #[test]
+    fn construction_null_storage_native_optional_assignment_wraps_whole_empty_container() {
+        let facts = FactSet::default();
+        let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<String>");
+        let actual = RustSlotShape::for_storage(nominal.clone());
+        let mut stored =
+            RustSlotShape::for_storage(crate::types::nullable_java_type(nominal.clone()));
+        stored.retain_nominal_java_type(&nominal);
+        let plan = crate::conversion_plan::plan_slot_conversion(
+            actual,
+            crate::conversion_plan::Slot::Assignment(stored),
+            &facts,
+        );
+        let value = crate::conversion_lowering::apply_slot_expr_conversion(
+            RustExpr::raw_leaf("None::<String>"),
+            &plan,
+        );
+        assert_eq!(
+            crate::emit::emit_expr(&value),
+            "Some(None::<String>)",
+            "the native empty container is a nonnull Java reference after assignment"
+        );
     }
 }

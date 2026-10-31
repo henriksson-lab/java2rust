@@ -9764,6 +9764,10 @@ fn lower_implicit_default_constructor(
         current_constructor_decl: None,
         constructor_frame_owner: Some(ty),
         current_receiver: None,
+        current_self_handle: (ctx.facts.constructor_self_escapes_for(&ty.name)
+            && source_type_uses_implemented_shared_storage(&ty.name, ctx)
+            && canonical_root_constructor_type_admitted(ty, ctx))
+        .then_some("__java_self"),
         current_local_shapes: &[],
         ..ctx
     };
@@ -9782,7 +9786,10 @@ fn lower_implicit_default_constructor(
         ctx.support_local_type_program,
         ctx.facts,
     );
-    let body = if constructor_field_plans_need_self_temporary(&field_plans, &env, constructor_ctx) {
+    let canonical_frame = canonical_root_constructor_frame_admitted(ty, constructor_ctx);
+    let body = if canonical_frame {
+        canonical_root_constructor_body(ty, None, &env, constructor_ctx, false)
+    } else if constructor_field_plans_need_self_temporary(&field_plans, &env, constructor_ctx) {
         constructor_return_body_with_self_dependent_fields(
             ty,
             &field_plans,
@@ -9804,7 +9811,7 @@ fn lower_implicit_default_constructor(
         );
         constructor_return_body(ty, fields)
     };
-    RustFunction {
+    let mut function = RustFunction {
         name: "new".to_string(),
         type_params: Vec::new(),
         params: Vec::new(),
@@ -9814,6 +9821,90 @@ fn lower_implicit_default_constructor(
         is_pub: true,
         is_pub_crate: false,
         receiver: None,
+    };
+    if canonical_frame {
+        wrap_canonical_constructor_self(&mut function, ty, ctx);
+        function.return_type = Some(shared_storage_handle_rust_type(ty, ctx));
+    }
+    function
+}
+
+/// This frame owns the complete object. Source superclass and delegating
+/// constructors need their existing hierarchy/chain plans, rather than a
+/// second allocation masquerading as the same Java reference.
+fn canonical_root_constructor_frame_admitted(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    ctx.current_self_handle.is_some() && canonical_root_constructor_type_admitted(ty, ctx)
+}
+
+fn canonical_root_constructor_type_admitted(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    ty.kind == TypeKind::Class
+        && ty.extends.is_none()
+        && ty.type_params.is_empty()
+        && ctx.facts.captures.outer_this_type_for_type(&ty.name).is_none()
+        && ty.members.iter().all(|member| match member {
+            Member::Constructor(ctor) => ctor.body.as_ref().is_none_or(|body| {
+                body.statements.iter().all(|stmt| !matches!(stmt,
+                    Stmt::ConstructorInvocation { kind, args, .. }
+                        if *kind != crate::java_ir::ConstructorInvocationKind::Super || !args.is_empty()))
+            }),
+            _ => true,
+        })
+}
+
+fn canonical_root_constructor_body(
+    ty: &TypeDecl,
+    source_body: Option<&Block>,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    returns_result: bool,
+) -> Vec<RustStmt> {
+    let fields = ty.members.iter().filter_map(|member| {
+        let Member::Field(field) = member else { return None; };
+        if field.modifiers.contains(&Modifier::Static) { return None; }
+        Some(constructor_default_field_value_with_facts(
+            source_instance_field_rust_name_for_type(ty, &field.name),
+            ctx.signatures.required_declared_field_shape(ty, field),
+            ctx.facts,
+        ))
+    }).collect();
+    let fields = with_java_monitor_field(ty, with_outer_this_capture_field(ty, fields, ctx));
+    let mut body = vec![RustStmt::Let {
+        mutable: true,
+        name: "__java_self".into(),
+        ty: None,
+        value: Some(RustExpr::StructLit {
+            name: crate::java_naming::rust_name_for_java_named_type(&ty.name),
+            fields: with_type_param_marker_field_values(ty, fields),
+        }),
+    }];
+    // All fields have Java defaults before any initializer can publish this.
+    // Owned initializer statements preserve class scope and declaration order.
+    let mut trailing = crate::constructor_plan::instance_field_initializer_statements(ty);
+    if let Some(source_body) = source_body {
+        trailing.extend(source_body.statements.iter().filter_map(|stmt| {
+            if matches!(stmt, Stmt::ConstructorInvocation {
+                kind: crate::java_ir::ConstructorInvocationKind::Super, args, ..
+            } if args.is_empty()) { return None; }
+            Some(DelegatedConstructorTrailingStmt::Statement { stmt })
+        }));
+    }
+    body.extend(lower_delegated_constructor_trailing_stmts(
+        ty, &trailing, env, ctx, returns_result,
+    ));
+    body.push(return_stmt(Some(RustExpr::Var("__java_self".into())), returns_result));
+    body
+}
+
+fn wrap_canonical_constructor_self(function: &mut RustFunction, ty: &TypeDecl, ctx: LowerCtx) {
+    let placement = source_shared_storage_placement(&ty.name, ctx);
+    for stmt in &mut function.body {
+        if let RustStmt::Let { mutable, name, value: Some(value), .. } = stmt
+            && name == "__java_self"
+        {
+            *mutable = false;
+            *value = crate::slot_render::storage_placement_construction_expr(placement, value.clone());
+            break;
+        }
     }
 }
 
@@ -9880,6 +9971,19 @@ fn lower_constructor(
     seed_inherited_instance_fields(&mut env, ty, ctx.signatures, ctx.support_local_type_program);
     seed_external_inherited_instance_fields(&mut env, ty, ctx.signatures, ctx.facts);
     seed_outer_this_capture_fields(&mut env, ty, ctx);
+    if canonical_root_constructor_frame_admitted(ty, constructor_ctx) {
+        let body = canonical_root_constructor_body(ty, ctor.body.as_ref(), &env, constructor_ctx, returns_result);
+        let mut function = constructor_function_shell_with_facts_and_support_contexts(
+            ty, ctor, ctx.signatures, body, ctx.facts,
+            &source_bound_support_programs(ctx), Some(ctx.clone_requirement_cache),
+        );
+        if returns_result {
+            function.return_type = Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));
+        }
+        return apply_representation_aware_constructor_signature(
+            prepend_class_init_for_constructor(ty, function), ty, ctor, ctx,
+        );
+    }
     if let Some(body) = &ctor.body
         && let Some(function) = lower_delegating_constructor(ty, ctor, body, &env, constructor_ctx)
     {
@@ -10151,26 +10255,7 @@ fn apply_representation_aware_constructor_signature(
     if ctx.facts.constructor_self_escapes_for(&ty.name) {
         let placement = source_shared_storage_placement(&ty.name, ctx);
         if placement.shared() && placement.is_implemented() {
-            for stmt in &mut function.body {
-                let RustStmt::Let {
-                    mutable,
-                    name,
-                    value: Some(value),
-                    ..
-                } = stmt
-                else {
-                    continue;
-                };
-                if name != "__java_self" {
-                    continue;
-                }
-                *mutable = false;
-                *value = crate::slot_render::storage_placement_construction_expr(
-                    placement,
-                    value.clone(),
-                );
-                break;
-            }
+            wrap_canonical_constructor_self(&mut function, ty, ctx);
             let handle_type = shared_storage_handle_rust_type(ty, ctx);
             let effective_returns_result = source_constructor_returns_result(ty, ctor, ctx)
                 || matches!(
@@ -20625,8 +20710,24 @@ fn wrap_optional_assignment_value_if_needed(
         &target,
         already_optional_result,
         ctx.facts,
-        matches!(value, Expr::New { .. }),
+        new_expression_needs_shared_payload_allocation(value, ctx),
     )
+}
+
+/// Java allocation freshness does not determine the Rust constructor ABI.
+/// Early-publication constructors already return the one canonical header.
+fn new_expression_needs_shared_payload_allocation(value: &Expr, ctx: LowerCtx) -> bool {
+    let Expr::New { ty, resolved, body, .. } = value else { return false; };
+    if body.is_none() {
+        let owner = resolved.as_ref().map(|ctor| &ctor.constructed_type).unwrap_or(ty);
+        if let Some(name) = concrete_java_type_name(owner)
+            && ctx.facts.constructor_self_escapes_for(name)
+            && source_type_uses_implemented_shared_storage(name, ctx)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn optional_erased_object_assignment_value_for_expr(
@@ -67061,7 +67162,7 @@ fn lower_non_optional_argument_for_optional_target(
     };
     let recovered = apply_clone_recovery_decision(lowered, clone_recovery);
     let (construction, _) = plan.into_parts();
-    let recovered = if matches!(arg, Expr::New { .. })
+    let recovered = if new_expression_needs_shared_payload_allocation(arg, ctx)
         && let Some(placement) = construction.element_handle()
     {
         crate::slot_render::storage_placement_construction_expr(placement, recovered)
@@ -92339,11 +92440,18 @@ fn recursive_optional_field_read_needs_unbox(
     _field: &str,
     field_shape: Option<&RustSlotShape>,
     slot: &Slot,
-    _ctx: LowerCtx,
+    ctx: LowerCtx,
 ) -> bool {
     let Some(owner_name) = receiver_owner else {
         return false;
     };
+    // Match the field renderer's physical layout decision. A recursive Java
+    // reference already stored as Rc/Arc has no additional Box to peel.
+    if field_shape.is_some_and(|shape|
+        crate::item_assembly::field_type_is_shared_handle(shape, ctx.facts))
+    {
+        return false;
+    }
     if !field_shape
         .and_then(RustSlotShape::optional_element_type)
         .is_some_and(|element_ty| java_type_names_match_after_optional(&element_ty, owner_name))
@@ -133446,6 +133554,106 @@ class Source {
             "each sibling Child reference has an owned Parent adapter: {repeat}");
         assert!(repeat.contains("Clone::clone") || repeat.contains("clone_box"), "copy source header before consuming adapters: {repeat}");
         assert!(!repeat.contains("value as &mut dyn"), "never cast Child payload to Parent: {repeat}");
+    }
+
+    #[test]
+    fn canonical_construction_trivial_getter_copies_the_recursive_header() {
+        let rust = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(||
+            crate::translate_source(include_str!("../tests/fixtures/ConstructionGetterDefaultsProbe.java")).rust
+        ).unwrap().join().unwrap();
+        let owner = rust.split("impl ConstructionGetterDefaultsProbe {").nth(1).expect("source owner");
+        let inspect = owner.split("pub fn inspect(").nth(1).expect("getter consumer").split("\n    }").next().unwrap();
+        assert!(inspect.contains("Option<std::sync::Arc<std::sync::Mutex<"), "owning nullable header: {inspect}");
+        assert!(!inspect.contains("value.as_ref().clone()"), "canonical Arc is not a recursive Box payload: {inspect}");
+        let alias = inspect.lines().find(|line| line.contains("let alias:")).expect("alias binding");
+        assert!(alias.contains(".alias") && (alias.contains(".clone()") || alias.contains(".cloned()") || alias.contains("Clone::clone(&")), "clone the actual header slot: {alias}");
+    }
+
+    #[test]
+    fn canonical_construction_optional_consumers_keep_selected_constructor_header() {
+        let rust = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class CanonicalOptionalConsumerEmission {
+                static class Node { Node alias; Node() { alias = this; } }
+                static class Plain { int value; Plain(int n) { value = n; } }
+                static Node saved;
+                static Plain ordinarySaved;
+                static Node nullable(Node value) { return value; }
+                static void nullCall() { nullable(null); }
+                static void assign() { saved = new Node(); }
+                static Node argument() { return nullable(new Node()); }
+                static void ordinary() { ordinarySaved = new Plain(7); }
+                static Object ordinaryIdentity() { return ordinarySaved; }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = rust.split("impl CanonicalOptionalConsumerEmission {").nth(1).expect("source owner");
+        for method in ["assign", "argument"] {
+            let body = owner.split(&format!("pub fn {method}(")).nth(1).expect("consumer").split("\n    }").next().unwrap();
+            assert!(body.contains("CanonicalOptionalConsumerEmission_Node::new()"), "selected source constructor: {body}");
+            assert!(!body.contains("Arc::new") && !body.contains("Rc::new") && !body.contains("Mutex::new") && !body.contains("RefCell::new"), "constructor already supplies its canonical header: {body}");
+        }
+        let ordinary = owner.split("pub fn ordinary(").nth(1).expect("ordinary payload constructor").split("\n    }").next().unwrap();
+        assert_eq!(ordinary.matches("Arc::new").count() + ordinary.matches("Rc::new").count(), 1, "ordinary payload constructor still receives exactly one storage header: {ordinary}");
+    }
+
+    #[test]
+    fn canonical_construction_implicit_self_initializer_uses_the_same_header() {
+        let rust = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class ImplicitSelfConstructionEmission {
+                ImplicitSelfConstructionEmission alias = this;
+                static Object make() { return new ImplicitSelfConstructionEmission(); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = rust.split("impl ImplicitSelfConstructionEmission {").nth(1).expect("source owner");
+        let ctor = owner.split("pub fn new").nth(1).expect("implicit constructor").split("\n    }").next().unwrap();
+        assert!(ctor.contains("RefCell<") || ctor.contains("Mutex<"), "canonical implicit constructor ABI: {ctor}");
+        assert!(ctor.contains("alias: None"), "null default before self assignment: {ctor}");
+        assert!(ctor.contains("Some(") && ctor.contains("Clone::clone"), "store the same allocated header: {ctor}");
+        assert!(!ctor.contains("Default::default()"), "{ctor}");
+    }
+
+    #[test]
+    fn canonical_construction_self_retention_allocates_headers_for_every_overload() {
+        let rust = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class CanonicalConstructionEmission {
+                CanonicalConstructionEmission alias;
+                int value;
+                CanonicalConstructionEmission() { alias = this; }
+                CanonicalConstructionEmission(int n) { value = n; }
+                static Object escaped() { return new CanonicalConstructionEmission(); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = rust.split("impl CanonicalConstructionEmission {").nth(1).expect("source owner");
+        for ctor in owner.split("pub fn new").skip(1) {
+            let ctor = ctor.split("\n    }").next().unwrap();
+            assert!(ctor.contains("Rc<") && ctor.contains("RefCell<"), "canonical constructor ABI: {ctor}");
+            assert!(ctor.contains("Rc::new") && ctor.contains("RefCell::new"), "allocate each constructor's canonical receiver once: {ctor}");
+            assert!(ctor.contains("alias: None"), "Java reference default is null: {ctor}");
+            assert!(!ctor.contains("Default::default()"), "no fabricated alias referent: {ctor}");
+        }
+        assert_eq!(owner.matches("pub fn new").count(), 2);
+    }
+
+    #[test]
+    fn canonical_construction_initializers_follow_default_allocation_in_source_order() {
+        let rust = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class CanonicalInitializerEmission {
+                static CanonicalInitializerEmission published;
+                int first = publish(this);
+                int later = mark();
+                CanonicalInitializerEmission alias;
+                CanonicalInitializerEmission() { alias = this; }
+                static int publish(CanonicalInitializerEmission node) { published = node; return node.later; }
+                static int mark() { return 7; }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = rust.split("impl CanonicalInitializerEmission {").nth(1).expect("source owner");
+        let ctor = owner.split("pub fn new").nth(1).expect("constructor").split("\n    }").next().unwrap();
+        let allocation = ctor.find("Arc::new").expect("static publication uses synchronized owner");
+        let publication = ctor.find("::publish(").expect("first initializer");
+        let later = ctor.find("::mark(").expect("later initializer");
+        assert!(allocation < publication && publication < later, "defaults then ordered initializers: {ctor}");
+        assert!(ctor[..publication].contains("first: 0") && ctor[..publication].contains("later: 0"), "all primitive defaults exist at publication: {ctor}");
+        assert!(ctor[..publication].contains("alias: None"), "reference default exists at publication: {ctor}");
     }
 
     #[test]

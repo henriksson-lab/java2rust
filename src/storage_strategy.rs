@@ -315,9 +315,13 @@ pub struct TypeStorageFacts {
     /// must be `Send + Sync` **in a single-threaded program with no `Thread`
     /// anywhere**. `Rc` is neither; `Arc` is both.
     static_reachable: bool,
-    /// A constructor passes `this` across a boundary which may retain it.
+    /// Construction requires the stable identity of `this`, including a
+    /// self-retaining field or a callee/callback which may observe it.
     /// Wrapping the completed value at its caller is too late for this case.
     constructor_self_escapes: bool,
+    /// Construction writes through an already allocated canonical header.
+    /// This is independent of mutation by methods after successful construction.
+    constructor_mutates_canonical_self: bool,
 }
 
 impl Default for TypeStorageFacts {
@@ -333,6 +337,7 @@ impl Default for TypeStorageFacts {
             mutation_provably_absent: true,
             static_reachable: false,
             constructor_self_escapes: false,
+            constructor_mutates_canonical_self: false,
             // Assumed forwardable until the surface is examined; the plan sets
             // this for every declared type before any placement is read.
             surface_forwardable: true,
@@ -371,6 +376,10 @@ impl TypeStorageFacts {
 
     pub fn constructor_self_escapes(&self) -> bool {
         self.constructor_self_escapes
+    }
+
+    pub fn constructor_mutates_canonical_self(&self) -> bool {
+        self.constructor_mutates_canonical_self
     }
 
     pub fn with_escape(mut self, escape: Escape) -> Self {
@@ -418,6 +427,7 @@ impl TypeStorageFacts {
         self.mutation_provably_absent &= other.mutation_provably_absent;
         self.static_reachable |= other.static_reachable;
         self.constructor_self_escapes |= other.constructor_self_escapes;
+        self.constructor_mutates_canonical_self |= other.constructor_mutates_canonical_self;
         // Conservative in the same direction as the others: one non-forwardable
         // observation is enough.
         self.surface_forwardable &= other.surface_forwardable;
@@ -448,6 +458,7 @@ impl TypeStorageFacts {
         matches!(self.escape, Escape::Stored | Escape::UnknownBoundary)
             || self.locally_aliased
             || self.borrowed_object_dispatch
+            || self.constructor_self_escapes
     }
 
     pub fn placement(&self) -> StoragePlacement {
@@ -460,7 +471,7 @@ impl TypeStorageFacts {
             // A non-forwardable surface falls back to holding the value inline,
             // through the same `is_implemented()` path an unproved mutation
             // takes: wrong in a known and reported way rather than not compiling.
-            shared && (self.mutated || !self.mutation_provably_absent || !self.surface_forwardable),
+            shared && (self.mutated || self.constructor_mutates_canonical_self || !self.mutation_provably_absent || !self.surface_forwardable),
             self.threaded || self.static_reachable,
         )
     }
@@ -482,7 +493,7 @@ impl TypeStorageFacts {
         // `SharedImmutable` is `Rc<T>` with no `RefCell`, so it must be
         // *proved*, not merely unobserved: a missed mutation emits `cannot
         // assign to data in an Rc` and does not compile.
-        if !self.mutated && self.mutation_provably_absent && self.surface_forwardable {
+        if !self.mutated && !self.constructor_mutates_canonical_self && self.mutation_provably_absent && self.surface_forwardable {
             return StorageStrategy::SharedImmutable;
         }
         if self.threaded || self.static_reachable {
@@ -972,6 +983,7 @@ fn plan_storage_strategies_with_provider_requirements(
         collect_inner_outer_capture_storage_requirements(program, facts, &declared, &mut types);
         collect_constructor_inner_identity_requirements(program, facts, &mut types);
     }
+    collect_constructor_self_publication_requirements(program, &mut types);
     // Opaque native callbacks retain their captures even though no source
     // declaration exposes those fields. Include these hidden storage edges
     // in the same process-wide reachability calculation as ordinary fields.
@@ -2226,6 +2238,260 @@ fn source_interface_field_crosses_call_boundary(
                             && source_interface(&field.ty)))
             })
     })
+}
+
+/// Stable identity is a constructor producer requirement, independent of
+/// whether later instance methods mutate the completed object. The scanner
+/// tracks source locals, not identifier spellings such as `self` or `alias`.
+#[derive(Default)]
+struct ConstructorPublicationScan {
+    needs_header: bool,
+    writes_self: bool,
+    mentions_this: bool,
+    fields: BTreeSet<String>,
+    self_calls: BTreeSet<(String, usize)>,
+    exceptional_aliases: Option<BTreeSet<String>>,
+}
+impl ConstructorPublicationScan {
+    fn expression(&mut self, expr: &Expr, locals: &mut BTreeMap<String, bool>) -> bool {
+        self.record_exception_prefix(locals);
+        match expr {
+            Expr::This => { self.mentions_this = true; true }
+            Expr::Var(name) => {
+                if let Some(value) = locals.get(name).copied() { self.mentions_this |= value; value }
+                else { self.mentions_this |= self.fields.contains(name); false }
+            },
+            Expr::Cast { expr, .. } => self.expression(expr, locals),
+            Expr::FieldAccess(receiver, _) | Expr::InstanceOf { expr: receiver, .. } => {
+                self.expression(receiver, locals); false
+            }
+            Expr::ArrayAccess(array, index) => { self.expression(array, locals); self.expression(index, locals); false }
+            Expr::Binary { op: crate::java_ir::BinaryOp::Assign, left, right } => {
+                self.assignment(left, right, locals)
+            }
+            Expr::Binary { op: crate::java_ir::BinaryOp::And | crate::java_ir::BinaryOp::Or, left, right } => {
+                self.expression(left, locals); let before = locals.clone(); let mut branch = before.clone(); self.expression(right, &mut branch); Self::merge(locals, &before, &branch); false
+            }
+            Expr::Binary { left, right, .. } => { self.expression(left, locals); self.expression(right, locals); false }
+            Expr::Unary { op, expr } => {
+                if matches!(op, crate::java_ir::UnaryOp::PreInc | crate::java_ir::UnaryOp::PreDec | crate::java_ir::UnaryOp::PostInc | crate::java_ir::UnaryOp::PostDec) {
+                    match expr.as_ref() {
+                        Expr::Var(name) if !locals.contains_key(name) && self.fields.contains(name) => self.writes_self = true,
+                        Expr::FieldAccess(receiver, field) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); },
+                        _ => {},
+                    }
+                }
+                self.expression(expr, locals); false
+            }
+            Expr::Ternary { condition, then_expr, else_expr } => {
+                self.expression(condition, locals);
+                let mut left = locals.clone(); let mut right = locals.clone();
+                let a = self.expression(then_expr, &mut left); let b = self.expression(else_expr, &mut right);
+                Self::merge(locals, &left, &right); a || b
+            }
+            Expr::Call { receiver, name, args, resolved, .. } => {
+                let receiver_is_self = receiver.as_ref().is_some_and(|r| self.expression(r, locals));
+                let mut argument_is_self = false;
+                for arg in args { argument_is_self |= self.expression(arg, locals); }
+                let implicit_self = receiver.is_none() && resolved.as_ref().map_or_else(
+                    || self.self_calls.contains(&(name.clone(), args.len())),
+                    |call| call.kind == CallKind::Instance,
+                );
+                // A Java callee may retain this or reenter its constructor's
+                // receiver. Only a possible current-this input supplies the
+                // conservative reference-result alias; never the callee name.
+                self.needs_header |= receiver_is_self || argument_is_self || implicit_self;
+                (receiver_is_self || argument_is_self) && resolved.as_ref().is_none_or(|call| !matches!(call.return_type, JavaType::Primitive(_) | JavaType::Void))
+            }
+            Expr::New { qualifier, args, .. } => {
+                if let Some(q) = qualifier { let retained = self.expression(q, locals); self.needs_header |= retained; }
+                for arg in args { let retained = self.expression(arg, locals); self.needs_header |= retained; }
+                // Anonymous-body `this` denotes the new object. Existing
+                // capture analysis owns its qualified enclosing-this edges.
+                false
+            }
+            Expr::ArrayCreation { dimensions, initializer, .. } => {
+                for d in dimensions { self.expression(d, locals); }
+                if let Some(items) = initializer { for item in items { let retained = self.expression(item, locals); self.needs_header |= retained; } }
+                false
+            }
+            Expr::ArrayInitializer(items) => { for item in items { let retained = self.expression(item, locals); self.needs_header |= retained; } false }
+            Expr::Lambda { params, body } => {
+                let mut captured = Self { fields: self.fields.clone(), self_calls: self.self_calls.clone(), ..Self::default() };
+                let mut scope = locals.clone(); for param in params { scope.insert(param.name.clone(), false); scope.insert(param.source_name.clone(), false); }
+                match body { LambdaBody::Expr(body) => { captured.expression(body, &mut scope); }, LambdaBody::Block(body) => captured.block(body, &mut scope) }
+                self.needs_header |= captured.mentions_this || captured.needs_header;
+                false
+            }
+            Expr::MethodReference { receiver: Some(receiver), .. } => {
+                let retained = self.expression(receiver, locals); self.needs_header |= retained; false
+            }
+            Expr::Switch { selector, cases } => {
+                self.expression(selector, locals);
+                let mut result = false;
+                for case in cases { let mut scope = locals.clone(); result |= self.expression(&case.value, &mut scope); let before = locals.clone(); Self::merge(locals, &before, &scope); }
+                result
+            }
+            _ => false,
+        }
+    }
+    fn assignment(&mut self, target: &Expr, value: &Expr, locals: &mut BTreeMap<String, bool>) -> bool {
+        let local = match target { Expr::Var(name) if locals.contains_key(name) => Some(name.clone()), _ => None };
+        // Evaluate the Java place before the RHS, once. Alias rebinding by the
+        // RHS must not change which owner the already evaluated place denotes.
+        let stored = if local.is_some() { false } else { match target {
+            Expr::Var(name) => { self.writes_self |= self.fields.contains(name); true },
+            Expr::FieldAccess(receiver, field) => { let receiver_is_self = self.expression(receiver, locals); self.writes_self |= receiver_is_self && self.fields.contains(field); true },
+            Expr::ArrayAccess(array, index) => { self.expression(array, locals); self.expression(index, locals); true },
+            _ => { self.expression(target, locals); false },
+        }};
+        let value_is_self = self.expression(value, locals);
+        if let Some(name) = local { locals.insert(name, value_is_self); self.record_exception_prefix(locals); }
+        self.needs_header |= stored && value_is_self;
+        value_is_self
+    }
+    fn record_exception_prefix(&mut self, locals: &BTreeMap<String, bool>) {
+        if let Some(aliases) = &mut self.exceptional_aliases {
+            aliases.extend(locals.iter().filter(|(_, value)| **value).map(|(name, _)| name.clone()));
+        }
+    }
+    fn merge(target: &mut BTreeMap<String, bool>, left: &BTreeMap<String, bool>, right: &BTreeMap<String, bool>) {
+        for (name, value) in target.iter_mut() { *value = left.get(name).copied().unwrap_or(*value) || right.get(name).copied().unwrap_or(*value); }
+    }
+    fn block(&mut self, block: &Block, locals: &mut BTreeMap<String, bool>) {
+        let visible = locals.keys().cloned().collect::<BTreeSet<_>>();
+        let mut scope = locals.clone();
+        for stmt in &block.statements { self.statement(stmt, &mut scope); }
+        for name in visible { if let Some(value) = scope.get(&name) { locals.insert(name, *value); } }
+    }
+    fn repeated_block(&mut self, body: &Block, locals: &mut BTreeMap<String, bool>) {
+        loop { let before = locals.clone(); let mut next = before.clone(); self.block(body, &mut next); Self::merge(locals, &before, &next); if *locals == before { break; } }
+    }
+    fn statement(&mut self, stmt: &Stmt, locals: &mut BTreeMap<String, bool>) {
+        match stmt {
+            Stmt::VarDecl { name, source_name, initializer, .. } => {
+                let value = initializer.as_ref().is_some_and(|e| self.expression(e, locals));
+                locals.insert(name.clone(), value); if source_name != name { locals.insert(source_name.clone(), value); }
+                self.record_exception_prefix(locals);
+            }
+            Stmt::Assign { target, value } => { self.assignment(target, value, locals); }
+            Stmt::Expr(expr) | Stmt::Throw(expr) | Stmt::Return(Some(expr)) => { self.expression(expr, locals); }
+            Stmt::If { condition, then_block, else_block } => {
+                self.expression(condition, locals); let mut left = locals.clone(); let mut right = locals.clone();
+                self.block(then_block, &mut left); if let Some(b) = else_block { self.block(b, &mut right); } Self::merge(locals, &left, &right);
+            }
+            Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => self.block(body, locals),
+            Stmt::While { condition, body, .. } => {
+                loop {
+                    let before = locals.clone(); let mut next = before.clone();
+                    self.expression(condition, &mut next); self.block(body, &mut next);
+                    Self::merge(locals, &before, &next); if *locals == before { break; }
+                }
+            }
+            Stmt::DoWhile { condition, body, .. } => {
+                loop {
+                    let before = locals.clone(); let mut next = before.clone();
+                    self.block(body, &mut next); self.expression(condition, &mut next);
+                    Self::merge(locals, &before, &next); if *locals == before { break; }
+                }
+            }
+            Stmt::For { init, condition, update, body, .. } => {
+                let mut scope = locals.clone(); for stmt in init { self.statement(stmt, &mut scope); }
+                if let Some(c) = condition { self.expression(c, &mut scope); }
+                loop { let before = scope.clone(); let mut next = before.clone(); self.block(body, &mut next); for e in update { self.expression(e, &mut next); } if let Some(c) = condition { self.expression(c, &mut next); } Self::merge(&mut scope, &before, &next); if scope == before { break; } }
+                let before = locals.clone(); Self::merge(locals, &before, &scope);
+            }
+            Stmt::EnhancedFor { var_name, source_var_name, iterable, body, .. } => {
+                self.expression(iterable, locals); let mut scope = locals.clone(); scope.insert(var_name.clone(), false); scope.insert(source_var_name.clone(), false); self.repeated_block(body, &mut scope);
+                let before = locals.clone(); Self::merge(locals, &before, &scope);
+            }
+            Stmt::Switch { selector, cases } => {
+                self.expression(selector, locals); let initial = locals.clone();
+                let mut fallthrough = initial.clone();
+                for case in cases {
+                    let mut scope = initial.clone(); Self::merge(&mut scope, &initial, &fallthrough);
+                    for s in &case.statements { self.statement(s, &mut scope); }
+                    let before = locals.clone(); Self::merge(locals, &before, &scope);
+                    fallthrough = scope;
+                }
+            }
+            Stmt::Try { resources, body, catches, finally_block } => {
+                let initial = locals.clone();
+                let outer_exceptional = self.exceptional_aliases.take();
+                self.exceptional_aliases = Some(BTreeSet::new());
+                self.record_exception_prefix(&initial);
+                let mut scope = initial.clone();
+                for r in resources { self.statement(r, &mut scope); }
+                self.block(body, &mut scope); Self::merge(locals, &initial, &scope);
+                let mut exceptional_entry = initial.clone();
+                for name in self.exceptional_aliases.as_ref().into_iter().flatten() {
+                    if let Some(value) = exceptional_entry.get_mut(name) { *value = true; }
+                }
+                for catch in catches {
+                    let mut scope = exceptional_entry.clone(); scope.insert(catch.name.clone(), false);
+                    self.block(&catch.body, &mut scope);
+                    // A catch binding shadows any identically named outer value.
+                    if let Some(value) = locals.get(&catch.name) { scope.insert(catch.name.clone(), *value); }
+                    let before = locals.clone(); Self::merge(locals, &before, &scope);
+                }
+                if let Some(b) = finally_block {
+                    // finally also runs on abrupt exits from every try/catch prefix.
+                    for name in self.exceptional_aliases.as_ref().into_iter().flatten() {
+                        if let Some(value) = locals.get_mut(name) { *value = true; }
+                    }
+                    self.block(b, locals);
+                }
+                let nested_exceptional = self.exceptional_aliases.take().unwrap_or_default();
+                self.exceptional_aliases = outer_exceptional;
+                if let Some(outer) = &mut self.exceptional_aliases { outer.extend(nested_exceptional); }
+            }
+            Stmt::ConstructorInvocation { args, .. } => { for arg in args { let retained = self.expression(arg, locals); self.needs_header |= retained; } }
+            _ => {}
+        }
+    }
+}
+
+fn collect_constructor_self_publication_requirements(program: &Program, types: &mut BTreeMap<String, TypeStorageFacts>) {
+    fn visit(ty: &TypeDecl, program: &Program, types: &mut BTreeMap<String, TypeStorageFacts>) {
+        let mut scan = ConstructorPublicationScan::default();
+        for member in &ty.members {
+            match member {
+                Member::Field(field) if !field.modifiers.contains(&Modifier::Static) => {
+                    scan.fields.insert(field.name.clone()); scan.fields.insert(crate::parser::to_snake_case(&field.name));
+                }
+                Member::Method(method) if !method.modifiers.contains(&Modifier::Static) => {
+                    scan.self_calls.insert((method.name.clone(), method.params.len()));
+                    scan.self_calls.insert((crate::java_signature::source_method_rust_name(method), method.params.len()));
+                }
+                _ => {}
+            }
+        }
+        for field in crate::inherited_members::inherited_instance_field_refs_for_type(ty, program) { scan.fields.insert(field.field().name.clone()); }
+        for method in crate::inherited_members::inherited_instance_method_refs_for_type(ty, program) { scan.self_calls.insert((method.method().name.clone(), method.method().params.len())); }
+        for member in &ty.members {
+            if let Member::Field(field) = member
+                && !field.modifiers.contains(&Modifier::Static)
+                && let Some(value) = &field.initializer
+            {
+                let alias = scan.expression(value, &mut BTreeMap::new()); scan.needs_header |= alias; scan.writes_self = true;
+            }
+        }
+        for member in &ty.members {
+            if let Member::Constructor(ctor) = member && let Some(body) = &ctor.body {
+                let mut locals = ctor.params.iter().flat_map(|p| [(p.name.clone(), false), (p.source_name.clone(), false)]).collect();
+                scan.block(body, &mut locals);
+            }
+        }
+        if let Some(facts) = types.get_mut(&ty.name) {
+            facts.constructor_self_escapes |= scan.needs_header;
+            if facts.constructor_self_escapes {
+                facts.escape = facts.escape.max(Escape::Stored);
+                facts.constructor_mutates_canonical_self |= scan.writes_self;
+            }
+        }
+        for member in &ty.members { if let Member::Type(nested) = member { visit(nested, program, types); } }
+    }
+    for ty in &program.types { visit(ty, program, types); }
 }
 
 fn collect_type_facts(
@@ -5550,5 +5816,116 @@ mod placement_law_tests {
             assert_eq!(placement.handle_path(), None);
             assert_eq!(placement.cell_path(), None);
         }
+    }
+}
+
+#[cfg(test)]
+mod constructor_publication_storage_tests {
+    use super::*;
+    fn planned(source: &str, owner: &str) -> TypeStorageFacts {
+        let parsed = crate::parser::parse_java_source(source);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let usage = crate::usage::analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        plan_storage_strategies_from_facts(&resolved.program, &usage, &resolved.facts).facts(owner).unwrap().clone()
+    }
+    #[test]
+    fn constructor_publication_direct_alias_demands_header_and_construction_cell() {
+        let facts = planned("class Node { Node alias; Node() { alias = this; } }", "Node");
+        assert!(facts.constructor_self_escapes());
+        assert!(facts.constructor_mutates_canonical_self());
+        assert!(!facts.mutated(), "construction writes are distinct from later method mutation");
+        assert_eq!(facts.strategy(), StorageStrategy::SharedLocal);
+        assert_eq!(facts.placement(), StoragePlacement::new(true, true, false));
+    }
+    #[test]
+    fn constructor_publication_local_cast_and_own_receiver_aliases_keep_identity() {
+        for body in ["Node same = this; alias = same;", "Object same = (Object)this; this.alias = (Node)same;", "Node same = this; same.alias = same;"] {
+            let facts = planned(&format!("class Node {{ Node alias; Node() {{ {body} }} }}"), "Node");
+            assert!(facts.constructor_self_escapes(), "{body}: {facts:?}");
+            assert!(facts.constructor_mutates_canonical_self());
+            assert!(facts.placement().interior_mutable());
+        }
+    }
+    #[test]
+    fn constructor_publication_parameter_rebind_and_replaced_alias_do_not_publish_self() {
+        for body in ["alias = this;", "Node local = this; local = other; this.alias = local;"] {
+            let facts = planned(&format!("class Node {{ Node alias; Node(Node alias, Node other) {{ {body} }} }}"), "Node");
+            assert!(!facts.constructor_self_escapes(), "local binding is not a field publication: {body}: {facts:?}");
+            assert!(!facts.constructor_mutates_canonical_self());
+        }
+        let scalar = planned("class Scalar { int value; Scalar(int next) { value = next; } }", "Scalar");
+        assert!(!scalar.constructor_self_escapes()); assert!(!scalar.constructor_mutates_canonical_self());
+        assert_eq!(scalar.strategy(), StorageStrategy::Value);
+    }
+    #[test]
+    fn constructor_publication_implicit_constructor_field_initializer_uses_early_header() {
+        let facts = planned("class Node { Node alias = this; int value = 3; }", "Node");
+        assert!(facts.constructor_self_escapes()); assert!(facts.constructor_mutates_canonical_self());
+        assert_eq!(facts.strategy(), StorageStrategy::SharedLocal);
+        let observer = planned("class Node { int a = observe(this); int value = 3; static int observe(Node n) { return n.value; } }", "Node");
+        assert!(observer.constructor_self_escapes(), "source-known observer sees the default construction frame");
+        assert!(observer.constructor_mutates_canonical_self());
+    }
+    #[test]
+    fn constructor_publication_branch_and_loop_aliases_are_may_identity_flows() {
+        for body in [
+            "Node local = other; if (choose) local = this; alias = local;",
+            "Node local = other; for (int i = 0; i < 2; i++) { alias = local; local = this; }",
+            "Node local = this; boolean ignored = choose && ((local = other) != null); alias = local;",
+        ] {
+            let facts = planned(&format!("class Node {{ Node alias; Node(Node other, boolean choose) {{ {body} }} }}"), "Node");
+            assert!(facts.constructor_self_escapes(), "{body}: {facts:?}");
+            assert!(facts.constructor_mutates_canonical_self());
+        }
+    }
+    #[test]
+    fn constructor_publication_do_while_condition_observes_body_alias_first() {
+        let facts = planned("class Node { Node() { Node same = null; do { same = this; } while (take(same)); } static boolean take(Node value) { return false; } }", "Node");
+        assert!(facts.constructor_self_escapes(), "body alias is published by the first do-while condition: {facts:?}");
+        assert!(facts.placement().shared());
+    }
+    #[test]
+    fn constructor_publication_while_condition_observes_later_iteration_alias() {
+        let facts = planned("class Node { Node() { Node same = null; while (take(same)) { same = this; } } static boolean take(Node value) { return value == null; } }", "Node");
+        assert!(facts.constructor_self_escapes(), "condition must be revisited after body alias flow: {facts:?}");
+        assert!(facts.placement().shared());
+    }
+    #[test]
+    fn constructor_publication_implicit_field_lambda_capture_respects_shadowing() {
+        let field = planned("class Node { int value; java.util.function.IntSupplier f = () -> value; }", "Node");
+        assert!(field.constructor_self_escapes(), "bare instance-field capture retains receiver: {field:?}");
+        let shadow = planned("class Node { int value; java.util.function.IntSupplier f; Node(int value) { f = () -> value; } }", "Node");
+        assert!(!shadow.constructor_self_escapes(), "parameter capture does not retain receiver: {shadow:?}");
+    }
+    #[test]
+    fn constructor_publication_switch_fallthrough_preserves_alias() {
+        let facts = planned("class Node { Node(int x) { Node same = null; switch(x) { case 0: same = this; case 1: take(same); } } static void take(Node value) {} }", "Node");
+        assert!(facts.constructor_self_escapes(), "fallthrough publishes previous case alias: {facts:?}");
+    }
+    #[test]
+    fn constructor_publication_exception_prefix_preserves_alias_and_normal_kills() {
+        for suffix in ["catch(RuntimeException e) { take(same); }", "finally { take(same); }"] {
+            let facts = planned(&format!("class Node {{ Node(Node other) {{ Node same = null; try {{ same = this; fail(); same = other; }} {suffix} }} static void fail() {{}} static void take(Node value) {{}} }}"), "Node");
+            assert!(facts.constructor_self_escapes(), "abrupt exit observes intermediate alias: {suffix}: {facts:?}");
+        }
+        let killed = planned("class Node { Node(Node other) { Node same = this; same = other; take(same); } static void take(Node value) {} }", "Node");
+        assert!(!killed.constructor_self_escapes(), "ordinary alias kills stay precise: {killed:?}");
+    }
+    #[test]
+    fn constructor_publication_static_reach_and_join_preserve_sync_independently() {
+        let local = planned("class Node { Node alias; Node() { alias = this; } }", "Node");
+        let global = planned("class Node { static Node GLOBAL = new Node(); Node alias; Node() { alias = this; } }", "Node");
+        assert_eq!(global.placement(), StoragePlacement::new(true, true, true));
+        let mut joined = TypeStorageFacts::default().with_static_reachable(true); joined.join(local);
+        assert!(joined.constructor_self_escapes()); assert!(joined.constructor_mutates_canonical_self());
+        assert_eq!(joined.placement(), global.placement());
+    }
+    #[test]
+    fn constructor_publication_does_not_attribute_anonymous_own_this_to_enclosing_owner() {
+        let facts = planned("class Outer { Object make; Outer() { make = new Object() { Object alias = this; }; } }", "Outer");
+        assert!(!facts.constructor_self_escapes(), "anonymous this has a different owner: {facts:?}");
+        assert!(!facts.constructor_mutates_canonical_self());
+        let captured = planned("class Node { Runnable action; Node() { Node same = this; action = () -> { same.toString(); }; } }", "Node");
+        assert!(captured.constructor_self_escapes()); assert!(captured.constructor_mutates_canonical_self());
     }
 }

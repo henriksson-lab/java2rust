@@ -18914,19 +18914,40 @@ fn field_shape_constraints_with_owner_name(
     constraints
 }
 
+/// The completed Java field may be proven non-null, but an early canonical
+/// constructor frame still needs Java's null value before the first write.
+/// Keep this physical storage decision separate from FieldNullabilityFact.
+pub(crate) fn constructor_reference_field_needs_null_storage(
+    owner_type_name: &str,
+    field: &FieldDecl,
+    facts: &FactSet,
+) -> bool {
+    !field.modifiers.contains(&Modifier::Static)
+        && !matches!(field.ty, JavaType::Primitive(_) | JavaType::Void)
+        && facts.constructor_self_escapes_for(owner_type_name)
+}
+
 fn field_nullability_shape_constraints_with_owner_name(
     owner_type_name: &str,
     field: &FieldDecl,
     facts: &FactSet,
 ) -> Vec<SignatureConstraint> {
-    let nullability = facts
-        .field_nullability_for(owner_type_name, &field.name)
-        .or_else(|| {
-            field
-                .initializer
-                .as_ref()
-                .and_then(source_expr_nullability_state)
-        });
+    let nullability =
+        if constructor_reference_field_needs_null_storage(owner_type_name, field, facts) {
+            // The first slice conservatively retains null storage for every Java
+            // reference slot in an early frame. Independent initialized prefixes
+            // may still be staged; no semantic non-null postcondition is changed.
+            Some(NullabilityState::MaybeNull)
+        } else {
+            facts
+                .field_nullability_for(owner_type_name, &field.name)
+                .or_else(|| {
+                    field
+                        .initializer
+                        .as_ref()
+                        .and_then(source_expr_nullability_state)
+                })
+        };
     nullability
         .map(SignatureConstraint::RequiredStorageNullability)
         .into_iter()
@@ -21248,7 +21269,34 @@ impl<'a> SourceReturnNullabilityContext<'a> {
             Expr::FieldAccess(receiver, field) if is_this_receiver_expr(receiver) => field.as_str(),
             _ => return None,
         };
-        self.facts.field_nullability_for(self.type_name, field_name)
+        let declared = self
+            .owner
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Field(field) if field.name == field_name => Some(field),
+                _ => None,
+            })
+            .or_else(|| {
+                self.owner.members.iter().find_map(|member| match member {
+                    Member::Field(field)
+                        if crate::parser::to_snake_case(&field.name) == field_name =>
+                    {
+                        Some(field)
+                    }
+                    _ => None,
+                })
+            });
+        if declared.is_some_and(|field| {
+            constructor_reference_field_needs_null_storage(self.type_name, field, self.facts)
+        }) {
+            // A method may run through a published partial receiver. Reads
+            // follow physical storage even when completed constructors prove
+            // this field non-null; the semantic completion fact stays intact.
+            Some(NullabilityState::MaybeNull)
+        } else {
+            self.facts.field_nullability_for(self.type_name, field_name)
+        }
     }
 
     fn expr_nullability_state(&self, expr: &Expr) -> Option<NullabilityState> {
@@ -25094,6 +25142,182 @@ mod tests {
             &declared_container,
             &facts
         ));
+    }
+
+    #[test]
+    fn construction_null_storage_keeps_reference_defaults_and_completed_nominal_types() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source(
+            r#"
+            class Optional<T> {}
+            class Node {
+                Node alias;
+                java.util.Optional<String> nativeOptional;
+                Optional<String> sourceOptional;
+                int[] array;
+                int number;
+                static Node completed;
+                Node() {
+                    alias = this;
+                    nativeOptional = java.util.Optional.empty();
+                    sourceOptional = new Optional<String>();
+                    array = new int[] {7};
+                    number = 3;
+                }
+                Node completedAlias() { return alias; }
+                Node completedViaLocal() { Node value = alias; return value; }
+                int completedValue() { return alias.number + array[0]; }
+            }
+        "#,
+        );
+        let external = crate::stdlib::rust_stdlib_signature_facts();
+        let symbols = crate::resolve::source_symbols_from_program(&parsed.program);
+        let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+            &parsed.program,
+            parsed.diagnostics,
+            &symbols,
+            &external,
+        );
+        let mut semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &external,
+        );
+        semantic.facts.storage_strategies =
+            crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program,
+                &semantic.usage,
+                &resolved.facts,
+            );
+        let node = resolved
+            .program
+            .types
+            .iter()
+            .find(|ty| ty.name == "Node")
+            .unwrap();
+        assert!(
+            semantic.facts.constructor_self_escapes_for(&node.name),
+            "producer must require stable construction identity for alias=this"
+        );
+        let before = semantic.facts.clone();
+        let reps = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let plan =
+            solve_signatures_with_facts(&resolved.program, &reps, &semantic.usage, &semantic.facts);
+        let mut reference_fields = 0;
+        for member in &node.members {
+            let Member::Field(field) = member else {
+                continue;
+            };
+            let shape = plan.required_declared_field_shape(node, field);
+            if field.modifiers.contains(&Modifier::Static)
+                || matches!(field.ty, JavaType::Primitive(_))
+            {
+                assert!(!constructor_reference_field_needs_null_storage(
+                    &node.name,
+                    field,
+                    &semantic.facts
+                ));
+                continue;
+            }
+            reference_fields += 1;
+            assert!(constructor_reference_field_needs_null_storage(
+                &node.name,
+                field,
+                &semantic.facts
+            ));
+            assert_eq!(
+                shape.java_ty,
+                crate::types::nullable_java_type(field.ty.clone()),
+                "{field:?}: {shape:?}"
+            );
+            assert_eq!(shape.nominal_java_type(), &field.ty);
+            let (_, value) = crate::item_assembly::constructor_default_field_value_with_facts(
+                field.name.clone(),
+                shape.clone(),
+                &semantic.facts,
+            );
+            assert_eq!(
+                crate::emit::emit_expr(&value),
+                "None",
+                "no fabricated Default owner, empty array or genuine Optional.empty: {shape:?}"
+            );
+        }
+        assert_eq!(reference_fields, 4);
+        assert_eq!(
+            semantic.facts, before,
+            "storage planning must not rewrite logical completion facts"
+        );
+        assert_eq!(
+            semantic.facts.field_nullability_for("Node", "alias"),
+            Some(NullabilityState::DefinitelyNonNull)
+        );
+        assert_eq!(
+            semantic.facts.field_nullability_for("Node", "array"),
+            Some(NullabilityState::DefinitelyNonNull)
+        );
+        let method = node
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Method(method) if method.name == "completedAlias" => Some(method),
+                _ => None,
+            })
+            .unwrap();
+        let returned = plan
+            .method_signature(node, method)
+            .unwrap()
+            .return_shape()
+            .unwrap();
+        assert_eq!(
+            returned.nominal_java_type(),
+            &crate::parser::parse_hierarchy_type("Node")
+        );
+        assert_eq!(
+            returned.optional_element_type(),
+            Some(crate::parser::parse_hierarchy_type("Node")),
+            "method access must use the physical stored field, even though completed instances return Some(this)"
+        );
+        let context = SourceReturnNullabilityContext::for_method(
+            node,
+            method,
+            method.body.as_ref().unwrap(),
+            &semantic.facts,
+            Vec::new(),
+        );
+        assert_eq!(
+            context.field_nullability_for_expr(&Expr::Var("alias".into()), &[]),
+            Some(NullabilityState::MaybeNull)
+        );
+        let mut shadow = SourceScope::default();
+        shadow.idless_shadows.insert("alias".into());
+        assert_eq!(
+            context.field_nullability_for_expr(&Expr::Var("alias".into()), &[shadow.clone()]),
+            None
+        );
+        assert_eq!(
+            context.field_nullability_for_expr(
+                &Expr::FieldAccess(Box::new(Expr::This), "alias".into()),
+                &[shadow]
+            ),
+            Some(NullabilityState::MaybeNull)
+        );
+        let via_local = node
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Method(method) if method.name == "completedViaLocal" => Some(method),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            plan.method_signature(node, via_local)
+                .unwrap()
+                .return_shape()
+                .unwrap()
+                .optional_element_type(),
+            Some(crate::parser::parse_hierarchy_type("Node")),
+            "local copy retains partial-construction null"
+        );
     }
 
     #[test]
