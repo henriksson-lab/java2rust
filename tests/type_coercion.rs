@@ -2872,6 +2872,7 @@ fn external_upcast_coercion_uses_adapter_into_projection_at_use_site() {
                 name: "OutputStream".to_string(),
                 args: Vec::new(),
             },
+            target_carrier: None,
         }],
     );
 
@@ -2896,6 +2897,7 @@ fn external_into_clones_source_before_consuming_conversion() {
                     name: "OutputStream".to_string(),
                     args: Vec::new(),
                 },
+                target_carrier: None,
             },
             Coercion::CloneRecovery {
                 policy: CloneRecoveryPolicy::AuditRequired,

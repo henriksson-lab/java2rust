@@ -655,7 +655,7 @@ pub(crate) fn analyze(program: &Program, captures: &mut CaptureFacts) {
     fn observer_type(ty: &JavaType) -> bool {
         match ty {
             JavaType::Named { name, args } => observer_name(name) || args.iter().any(observer_type),
-            JavaType::Array(t) => observer_type(t),
+            JavaType::Array(t) | JavaType::Nullable(t) => observer_type(t),
             JavaType::Intersection(types) => types.iter().any(observer_type),
             JavaType::Wildcard(Some(
                 crate::java_ir::WildcardBound::Extends(t) | crate::java_ir::WildcardBound::Super(t),

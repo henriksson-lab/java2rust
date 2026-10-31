@@ -491,6 +491,7 @@ pub(crate) fn erased_type_name_with_bounds(
         visiting: &mut std::collections::HashSet<String>,
     ) -> String {
         match ty {
+        JavaType::Nullable(inner) => erase(inner, bounds, visiting),
             JavaType::Named { name, args } if args.is_empty() && bounds.contains_key(name) => {
                 if !visiting.insert(name.clone()) {
                     return "java.lang.Object".into();
@@ -512,6 +513,7 @@ pub(crate) fn erased_type_name_with_bounds(
 
 pub(crate) fn erased_type_name(ty: &JavaType, is_varargs: bool) -> String {
     let mut erased = match ty {
+        JavaType::Nullable(inner) => erased_type_name(inner, false),
         JavaType::Void => "void".to_string(),
         JavaType::Primitive(primitive) => format!("{primitive:?}").to_ascii_lowercase(),
         JavaType::String => "java.lang.String".to_string(),
@@ -606,5 +608,19 @@ mod bound_erasure_tests {
             erased_type_name_with_bounds(&named("T"), &bounds),
             "Comparable"
         );
+    }
+}
+
+#[cfg(test)]
+mod nullable_stage0_erasure_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_stage0_erasure_preserves_java_owner_and_binder_bound() {
+        let binder = JavaType::Named { name: "ScopedT".into(), args: vec![] };
+        let owner = JavaType::Named { name: "java.lang.Number".into(), args: vec![] };
+        let bounds = std::collections::HashMap::from([("ScopedT".into(), owner)]);
+        assert_eq!(erased_type_name_with_bounds(&crate::types::nullable_java_type(binder), &bounds), "java.lang.Number");
+        assert_eq!(erased_type_name(&crate::types::nullable_java_type(JavaType::String), false), "java.lang.String");
     }
 }

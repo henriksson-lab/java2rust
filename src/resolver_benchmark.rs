@@ -2371,7 +2371,7 @@ fn collect_type_name_dependencies(ty: &JavaType, out: &mut Vec<String>) {
                 collect_type_name_dependencies(arg, out);
             }
         }
-        JavaType::Array(element) => collect_type_name_dependencies(element, out),
+        JavaType::Array(element) | JavaType::Nullable(element) => collect_type_name_dependencies(element, out),
         JavaType::Intersection(bounds) => {
             for bound in bounds {
                 collect_type_name_dependencies(bound, out);
@@ -5702,6 +5702,7 @@ fn external_pack_field_receiver_type(
         Some(JavaType::Named { name, .. }) => Some(name),
         Some(JavaType::Unknown(name)) => (!name.starts_with("lambda_param:")).then_some(name),
         Some(JavaType::String) => Some("String".to_string()),
+        Some(JavaType::Nullable(inner)) => java_type_key(&inner),
         Some(JavaType::Array(_)) => Some("Array".to_string()),
         Some(JavaType::Primitive(primitive)) => Some(format!("{primitive:?}")),
         Some(JavaType::Intersection(bounds)) => {
@@ -5770,6 +5771,7 @@ fn source_dependency_field_receiver_type(
     match source_dependency_expr_type(receiver, source_type_fields, env) {
         Some(JavaType::Named { name, .. }) | Some(JavaType::Unknown(name)) => Some(name),
         Some(JavaType::String) => Some("String".to_string()),
+        Some(JavaType::Nullable(inner)) => java_type_key(&inner),
         Some(JavaType::Array(_)) => Some("Array".to_string()),
         Some(JavaType::Primitive(primitive)) => Some(format!("{primitive:?}")),
         Some(JavaType::Intersection(bounds)) => {
@@ -8863,6 +8865,7 @@ fn fact_count_excluding_provider_facts(facts: &FactSet, provider_facts: &FactSet
 
 fn java_type_key(java_ty: &crate::java_ir::JavaType) -> Option<String> {
     match java_ty {
+        crate::java_ir::JavaType::Nullable(inner) => java_type_key(inner),
         crate::java_ir::JavaType::Named { name, .. } => {
             Some(crate::stdlib::canonical_external_receiver_type_key(name))
         }
@@ -8880,6 +8883,7 @@ fn java_type_key(java_ty: &crate::java_ir::JavaType) -> Option<String> {
 
 fn java_type_raw_name(java_ty: &crate::java_ir::JavaType) -> Option<&str> {
     match java_ty {
+        crate::java_ir::JavaType::Nullable(inner) => java_type_raw_name(inner),
         crate::java_ir::JavaType::Named { name, .. } | crate::java_ir::JavaType::Unknown(name) => {
             Some(name)
         }
@@ -8981,6 +8985,7 @@ fn find_type_decl_in_type<'a>(ty: &'a TypeDecl, type_name: &str) -> Option<&'a T
 
 fn java_type_summary(java_ty: &crate::java_ir::JavaType) -> String {
     match java_ty {
+        crate::java_ir::JavaType::Nullable(inner) => format!("Nullable<{}>", java_type_summary(inner)),
         crate::java_ir::JavaType::Named { name, args } if args.is_empty() => name.clone(),
         crate::java_ir::JavaType::Named { name, args } => format!(
             "{}<{}>",

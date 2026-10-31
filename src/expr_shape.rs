@@ -1411,6 +1411,7 @@ fn is_this_expr(expr: &Expr) -> bool {
 
 fn java_type_erased_occurrence_key(ty: &JavaType) -> String {
     match ty {
+        JavaType::Nullable(inner) => java_type_erased_occurrence_key(inner),
         JavaType::Void => "void".to_string(),
         JavaType::Primitive(primitive) => format!("primitive:{primitive:?}"),
         JavaType::String => "String".to_string(),
@@ -1447,6 +1448,11 @@ fn java_types_have_same_erased_occurrence_identity(
 fn local_plan_matches_declared_type(local: &LocalPlan, declared_ty: &JavaType) -> bool {
     java_types_have_same_erased_occurrence_identity(local.java_ty(), declared_ty)
         || java_types_have_same_erased_occurrence_identity(&local.shape().java_ty, declared_ty)
+        // A storage qualifier can change both physical LocalPlan types. The
+        // exact original declaration is still evidence for this occurrence
+        // when the added shell is proven synthetic, not a genuine Optional.
+        || (crate::shape_projection::has_synthetic_outer_optional(local.shape())
+            && local.shape().nominal_java_type() == declared_ty)
 }
 
 fn unique_local_plan_for_declared_type<'a>(
@@ -4300,6 +4306,7 @@ mod tests {
                 };
                 let mut expected = original.clone();
                 expected.java_ty = crate::types::optional_java_type(expected.java_ty);
+                expected.retain_nominal_java_type(original.nominal_java_type());
                 assert_eq!(infer_expr_shape(&conditional, &env), expected);
             }
         }
@@ -4571,6 +4578,72 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             .is_none(),
             "id-less compatibility lookup must not reuse a same-name plan with a different declared type"
         );
+    }
+
+    #[test]
+    fn nullable_local_declaration_lookup_preserves_solved_array_carrier() {
+        let parsed = crate::parser::parse_java_source(r#"
+            class HeaderFlow {
+                String[] source() { return null; }
+                String[] copy() {
+                    String[] source = source();
+                    String[] target = null;
+                    if (source != null) target = source;
+                    return target;
+                }
+            }
+        "#);
+        let facts = FactSet::default();
+        let usage = crate::usage::analyze_usage(&parsed.program);
+        let representations = crate::representation::plan_representations(&parsed.program, &facts);
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &parsed.program, &representations, &usage, &facts,
+        );
+        let owner = &parsed.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "copy" => Some(method), _ => None,
+        }).unwrap();
+        let declaration = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::VarDecl { name, ty, binding: None, .. } if name == "target" => Some(ty),
+            _ => None,
+        }).unwrap();
+        let local = idless_compatibility_local_plan_for_declared_type(
+            signatures.method_local_shapes_or_empty(owner, method), "target", declaration,
+        ).expect("id-less declaration retains solved synthetic-null carrier");
+        assert!(local.shape().optional_element_type().is_some());
+        assert_eq!(local.shape().nominal_java_type(), declaration);
+    }
+
+    #[test]
+    fn nullable_local_nominal_lookup_keeps_occurrence_and_source_owner_guards() {
+        let declared = crate::parser::parse_hierarchy_type("q.Item[]");
+        let mut shape = RustSlotShape::for_storage(crate::types::optional_java_type(declared.clone()));
+        shape.retain_nominal_java_type(&declared);
+        let nullable = LocalPlan::new(
+            BindingId::new(BindingKind::Local, "value", 0), "value".into(),
+            shape.java_ty.clone(), shape, true,
+        );
+        assert!(idless_compatibility_local_plan_for_declared_type(
+            std::slice::from_ref(&nullable), "value", &declared,
+        ).is_some());
+        assert!(idless_compatibility_local_plan_for_declared_type(
+            std::slice::from_ref(&nullable), "value", &crate::parser::parse_hierarchy_type("r.Item[]"),
+        ).is_none(), "same-leaf source owner is not declaration identity");
+        let required = LocalPlan::new(
+            BindingId::new(BindingKind::Local, "value", 1), "value".into(), declared.clone(),
+            RustSlotShape::for_storage(declared.clone()), false,
+        );
+        assert!(idless_compatibility_local_plan_for_declared_type(
+            &[nullable, required], "value", &declared,
+        ).is_none(), "nullable and required occurrences are still ambiguous without BindingId");
+        let genuine = crate::parser::parse_hierarchy_type("java.util.Optional<String>");
+        let genuine_plan = LocalPlan::new(
+            BindingId::new(BindingKind::Local, "value", 0), "value".into(), genuine.clone(),
+            RustSlotShape::for_storage(genuine), false,
+        );
+        assert!(idless_compatibility_local_plan_for_declared_type(
+            &[genuine_plan], "value", &JavaType::String,
+        ).is_none(), "genuine Java Optional must not be treated as a storage shell");
     }
 
     #[test]

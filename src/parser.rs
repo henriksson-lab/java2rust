@@ -508,7 +508,7 @@ fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
 
 fn qualify_java_sql_type(ty: &mut JavaType, imported: &JavaSqlImports) {
     match ty {
-        JavaType::Array(inner) => qualify_java_sql_type(inner, imported),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => qualify_java_sql_type(inner, imported),
         JavaType::Intersection(bounds) => {
             for bound in bounds {
                 qualify_java_sql_type(bound, imported);
@@ -3853,6 +3853,7 @@ pub(crate) fn to_snake_case_unescaped(name: &str) -> String {
 
 pub(crate) fn type_suffix(ty: &JavaType, is_varargs: bool) -> String {
     let mut suffix = match ty {
+        JavaType::Nullable(inner) => type_suffix(inner, false),
         JavaType::Void => "void".to_string(),
         JavaType::Primitive(p) => format!("{p:?}").to_ascii_lowercase(),
         JavaType::String => "string".to_string(),
@@ -4257,5 +4258,26 @@ mod expression_tests {
                 "{expression}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod nullable_stage0_source_name_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_stage0_source_nullable_name_is_not_internal_storage_constructor() {
+        let parsed = parse_java_source("class Nullable<T> {} class Probe { Nullable<String> field; }");
+        let owner = parsed.program.types.iter().find(|ty| ty.name == "Probe").unwrap();
+        let field = owner.members.iter().find_map(|member| match member {
+            Member::Field(field) => Some(field), _ => None,
+        }).unwrap();
+        assert_eq!(field.ty, parse_hierarchy_type("Nullable<String>"));
+        assert!(matches!(field.ty, JavaType::Named { ref name, .. } if name == "Nullable"));
+        let storage = crate::types::nullable_java_type(JavaType::String);
+        assert_ne!(storage, field.ty);
+        assert_ne!(storage, parse_hierarchy_type("Optional<String>"));
+        assert_ne!(storage, parse_hierarchy_type("java.util.Optional<String>"));
+        assert!(matches!(crate::types::optional_java_type(JavaType::String), JavaType::Named { ref name, .. } if name == "Optional"));
     }
 }

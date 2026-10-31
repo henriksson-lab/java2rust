@@ -73,7 +73,7 @@ fn record_element_type(ty: &JavaType, names: &mut BTreeSet<String>) {
             names.insert(simple_name(name).to_string());
         }
         // A multi-dimensional creation still bottoms out in an element type.
-        JavaType::Array(inner) => record_element_type(inner, names),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => record_element_type(inner, names),
         _ => {}
     }
 }

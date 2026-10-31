@@ -131,6 +131,7 @@ impl RustSlotShape {
             // is not an extra child or an erased allocation. Reuse the read
             // projection, which deliberately leaves super bounds opaque.
             ty = crate::types::generic_read_type_preserving_optional(&ty);
+            ty = crate::types::without_nullable(&ty).clone();
             ty = optional_element_type(&ty).unwrap_or(ty);
             ty = match ty {
                 JavaType::Array(element) if *index == 0 => *element,
@@ -147,6 +148,7 @@ impl RustSlotShape {
     pub(crate) fn nominal_child_type_at_path(ty: &JavaType, path: &[usize]) -> Option<JavaType> {
         let mut ty = crate::types::generic_read_type_ref(ty);
         for index in path {
+            ty = crate::types::without_nullable(ty);
             ty = match ty {
                 JavaType::Array(element) if *index == 0 => element,
                 JavaType::Named { args, .. } => args.get(*index)?,
@@ -204,7 +206,7 @@ impl RustSlotShape {
                     JavaType::Named { args, .. } | JavaType::Intersection(args) => {
                         args.iter().any(|ty| contains(ty, child))
                     }
-                    JavaType::Array(element) => contains(element, child),
+                    JavaType::Array(element) | JavaType::Nullable(element) => contains(element, child),
                     JavaType::Wildcard(Some(WildcardBound::Extends(bound)))
                     | JavaType::Wildcard(Some(WildcardBound::Super(bound))) => {
                         contains(bound, child)
@@ -354,6 +356,7 @@ impl TypeIdentity {
 
 fn java_type_erasure(java_ty: &JavaType) -> Option<JavaType> {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_erasure(inner).or_else(|| Some((**inner).clone())),
         JavaType::Named { name, args } if !args.is_empty() => Some(JavaType::Named {
             name: name.clone(),
             args: Vec::new(),
@@ -508,6 +511,21 @@ pub(crate) fn java_type_has_generic_or_sequence_detail(java_ty: &JavaType) -> bo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nullable_stage0_paths_preserve_declared_optional_constructor() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let nullable = crate::types::nullable_java_type;
+        let value = parse("Packet");
+        let tree = nullable(JavaType::Named {
+            name: "List".into(), args: vec![nullable(value.clone())],
+        });
+        assert_eq!(RustSlotShape::native_child_type_at_path(&tree, &[0]), Some(nullable(value.clone())));
+        let genuine = parse("java.util.Optional<Packet>");
+        let tree = nullable(JavaType::Named { name: "Holder".into(), args: vec![genuine.clone()] });
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&tree, &[0]), Some(genuine));
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&tree, &[0, 0]), Some(value));
+    }
+
     #[test]
     fn generic_stream_nominal_collection_child_keeps_qualified_optional_constructor() {
         let parse = crate::parser::parse_hierarchy_type;

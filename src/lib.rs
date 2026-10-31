@@ -2543,7 +2543,7 @@ fn rewrite_type_name_in_java_type(ty: &mut JavaType, old_name: &str, new_name: &
                 rewrite_type_name_in_java_type(arg, old_name, new_name);
             }
         }
-        JavaType::Array(inner) => rewrite_type_name_in_java_type(inner, old_name, new_name),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => rewrite_type_name_in_java_type(inner, old_name, new_name),
         JavaType::Intersection(bounds) => {
             for bound in bounds {
                 rewrite_type_name_in_java_type(bound, old_name, new_name);
@@ -3044,7 +3044,7 @@ fn qualify_same_package_class_literal_type(
                 qualify_same_package_class_literal_type(arg, package, top_level_type_names);
             }
         }
-        JavaType::Array(inner) => {
+        JavaType::Array(inner) | JavaType::Nullable(inner) => {
             qualify_same_package_class_literal_type(inner, package, top_level_type_names);
         }
         JavaType::Intersection(bounds) => {

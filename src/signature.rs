@@ -5552,6 +5552,7 @@ fn source_override_native_paths(
     ) {
         let ty = optional_element_type(ty).unwrap_or_else(|| ty.clone());
         match &ty {
+            JavaType::Nullable(inner) => visit(inner, path, facts, type_params, paths),
             JavaType::Array(element) => {
                 paths.native.insert(path.clone());
                 path.push(0);
@@ -9316,7 +9317,7 @@ fn propagate_collection_element_transfer_nullability(
                 JavaType::Named { args, .. } | JavaType::Intersection(args) => {
                     args.iter().any(contains_map)
                 }
-                JavaType::Array(element) => contains_map(element),
+                JavaType::Array(element) | JavaType::Nullable(element) => contains_map(element),
                 _ => false,
             }
     }
@@ -15363,6 +15364,7 @@ fn canonicalize_nested_source_method_types(method: &mut MethodDecl, program: &Pr
 
 pub(crate) fn canonical_nested_source_java_type(java_ty: &JavaType, program: &Program) -> JavaType {
     match java_ty {
+        JavaType::Nullable(inner) => crate::types::nullable_java_type(canonical_nested_source_java_type(inner, program)),
         JavaType::Named { name, args } => JavaType::Named {
             name: canonical_nested_source_type_name(name, program).unwrap_or_else(|| name.clone()),
             args: args
@@ -16921,7 +16923,7 @@ fn source_object_varargs_carrier_constraints(param: &Param) -> Vec<SignatureCons
 
 fn java_varargs_erased_object_carrier_type(java_ty: &JavaType) -> bool {
     match java_ty {
-        JavaType::Array(element_ty) => java_type_is_erased_object_boundary(element_ty),
+        JavaType::Array(element_ty) | JavaType::Nullable(element_ty) => java_type_is_erased_object_boundary(element_ty),
         _ => java_type_is_erased_object_boundary(java_ty),
     }
 }
@@ -17483,6 +17485,7 @@ fn dispatch_requirement_projection_role(
 
 fn java_type_name_for_signature_dispatch(java_ty: &JavaType) -> Option<&str> {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_name_for_signature_dispatch(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         JavaType::Intersection(bounds) => bounds
             .iter()
@@ -18189,7 +18192,7 @@ pub(crate) fn project_semantic_hash_collection_view(
     ) {
         let children: &[JavaType] = match ty {
             JavaType::Named { args, .. } | JavaType::Intersection(args) => args,
-            JavaType::Array(element) => std::slice::from_ref(element.as_ref()),
+            JavaType::Array(element) | JavaType::Nullable(element) => std::slice::from_ref(element.as_ref()),
             JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound)))
             | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound))) => {
                 std::slice::from_ref(bound.as_ref())
@@ -21504,6 +21507,7 @@ impl<'a> SourceReturnNullabilityContext<'a> {
 
 fn type_param_bound_method_return_nullability(java_ty: &JavaType) -> NullabilityState {
     match java_ty {
+        JavaType::Nullable(inner) => NullabilityState::MaybeNull,
         JavaType::Void | JavaType::Primitive(_) => NullabilityState::DefinitelyNonNull,
         JavaType::String
         | JavaType::Named { .. }
@@ -34234,6 +34238,7 @@ fn java_type_with_nullable_value_at_path(java_ty: &JavaType, path: &[usize]) -> 
         ));
     }
     match java_ty {
+        JavaType::Nullable(inner) => crate::types::nullable_java_type(java_type_with_nullable_value_at_path(inner, path)),
         JavaType::Named { name, args } if path[0] < args.len() => {
             let mut args = args.clone();
             args[path[0]] = java_type_with_nullable_value_at_path(&args[path[0]], &path[1..]);
@@ -34305,7 +34310,7 @@ fn local_java_type_with_sequence_signature_constraints(
 }
 
 fn nullable_reference_java_type(java_ty: JavaType) -> JavaType {
-    if crate::types::optional_element_type(&java_ty).is_some()
+    if matches!(java_ty, JavaType::Nullable(_)) || crate::types::optional_element_type(&java_ty).is_some()
         || matches!(java_ty, JavaType::Primitive(_) | JavaType::Void)
     {
         java_ty
@@ -34315,6 +34320,11 @@ fn nullable_reference_java_type(java_ty: JavaType) -> JavaType {
 }
 
 fn sequence_java_type_with_nullable_element_at_depth(java_ty: &JavaType, depth: usize) -> JavaType {
+    if let JavaType::Nullable(inner) = java_ty {
+        return crate::types::nullable_java_type(
+            sequence_java_type_with_nullable_element_at_depth(inner, depth),
+        );
+    }
     // Multiple independently observed nullable depths are folded into one
     // carrier. A shallower observation may already have wrapped the next
     // sequence in Optional; traverse that transparent storage wrapper without
@@ -35920,6 +35930,7 @@ fn simple_java_type_identity(name: &str) -> &str {
 
 fn java_type_is_obvious_read_product(java_ty: &JavaType) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_is_obvious_read_product(inner),
         JavaType::Primitive(_) | JavaType::String => true,
         JavaType::Array(_) => true,
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
@@ -39601,6 +39612,7 @@ fn java_return_type_can_borrow_as_object(java_ty: &JavaType, facts: &FactSet) ->
         return false;
     }
     match java_ty {
+        JavaType::Nullable(inner) => return java_return_type_can_borrow_as_object(inner, facts),
         JavaType::Primitive(_) | JavaType::String | JavaType::Void | JavaType::Array(_) => {
             return false;
         }

@@ -501,6 +501,7 @@ fn external_type_is_rust_crate_mapped(type_name: &str, facts: &FactSet) -> bool 
 
 fn java_type_is_rust_crate_mapped(java_ty: &JavaType, facts: &FactSet) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_is_rust_crate_mapped(inner, facts),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             external_type_is_rust_crate_mapped(name, facts)
         }

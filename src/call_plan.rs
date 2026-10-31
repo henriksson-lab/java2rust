@@ -2216,6 +2216,7 @@ fn static_owner_result_type_candidates(
 
 fn resource_type_names_for_close_lookup(ty: &JavaType) -> Vec<&str> {
     match ty {
+        JavaType::Nullable(inner) => resource_type_names_for_close_lookup(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             vec![name.as_str(), name.rsplit('.').next().unwrap_or(name)]
         }
@@ -4426,6 +4427,7 @@ pub(crate) fn type_parameter_uses_java_enum_protocol(
 ) -> bool {
     fn has_enum(bound: &JavaType, types: &TypeEnv, facts: &FactSet) -> bool {
         match bound {
+            JavaType::Nullable(inner) => has_enum(inner, types, facts),
             JavaType::Intersection(bounds) => {
                 bounds.iter().any(|bound| has_enum(bound, types, facts))
             }
@@ -6930,10 +6932,10 @@ fn expr_numeric_primitive(expr: &Expr, types: &TypeEnv) -> Option<PrimitiveType>
     // Solved nullable boxed values retain an outer Optional carrier in the
     // shape environment. Nullability does not change numeric overload choice;
     // the selected primitive argument slot performs the checked unboxing.
-    match crate::types::optional_element_type(&ty).unwrap_or(ty) {
-        JavaType::Primitive(primitive) => Some(primitive),
+    match crate::types::without_nullable(&crate::types::optional_element_type(&ty).unwrap_or(ty)) {
+        JavaType::Primitive(primitive) => Some(*primitive),
         JavaType::Named { name, args } if args.is_empty() => {
-            crate::stdlib::boxed_primitive_type(&name)
+            crate::stdlib::boxed_primitive_type(name)
         }
         _ => None,
     }
@@ -7876,6 +7878,7 @@ fn is_priority_queue_comparator_constructor_arg(
     facts: &FactSet,
 ) -> bool {
     let arg_ty = infer_expr_type(arg, types);
+    let arg_ty = crate::types::without_nullable(&arg_ty).clone();
     match &arg_ty {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             if crate::stdlib::canonical_external_receiver_type_key(name)
@@ -7907,6 +7910,7 @@ fn priority_queue_comparator_constructor_arg_is_opaque_comparator(
         return false;
     }
     let arg_ty = infer_expr_type(arg, types);
+    let arg_ty = crate::types::without_nullable(&arg_ty).clone();
     match &arg_ty {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::canonical_external_receiver_type_key(name)
@@ -7972,6 +7976,7 @@ fn is_anonymous_priority_queue_comparator_arg(arg: &Expr) -> bool {
 
 fn concrete_type_simple_name_is(ty: &JavaType, expected: &str) -> bool {
     match ty {
+        JavaType::Nullable(inner) => concrete_type_simple_name_is(inner, expected),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::canonical_external_receiver_type_key(name)
                 .rsplit('.')
@@ -8617,7 +8622,7 @@ fn native_boxed_primitive_arg_shapes(
         return None;
     }
     let receiver_ty = receiver.map(|receiver| infer_expr_type(receiver, types))?;
-    let source = match receiver_ty {
+    let source = match crate::types::without_nullable(&receiver_ty).clone() {
         JavaType::Primitive(source) => source,
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::boxed_primitive_type(name.rsplit('.').next().unwrap_or(&name))?

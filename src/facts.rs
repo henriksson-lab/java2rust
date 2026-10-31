@@ -1959,6 +1959,7 @@ impl ExternalConstructorFact {
 
 fn external_type_pattern_for_java_type(ty: &JavaType) -> TypePattern {
     match ty {
+        JavaType::Nullable(inner) => external_type_pattern_for_java_type(inner),
         JavaType::Named { name, .. } => TypePattern::erased(name.clone()),
         JavaType::Primitive(primitive) => {
             TypePattern::exact(format!("{primitive:?}").to_ascii_lowercase())
@@ -1978,6 +1979,7 @@ fn external_type_pattern_for_java_type(ty: &JavaType) -> TypePattern {
 
 fn external_type_pattern_key_for_java_type(ty: &JavaType) -> String {
     match ty {
+        JavaType::Nullable(inner) => external_type_pattern_key_for_java_type(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name.clone(),
         JavaType::Primitive(primitive) => format!("{primitive:?}").to_ascii_lowercase(),
         JavaType::String => "String".to_string(),
@@ -4391,6 +4393,7 @@ pub fn type_patterns_match_external_java_types(
 
 fn erase_java_type_for_pattern(java_ty: &JavaType) -> JavaType {
     match java_ty {
+        JavaType::Nullable(inner) => JavaType::Nullable(Box::new(erase_java_type_for_pattern(inner))),
         JavaType::Named { name, .. } => JavaType::Named {
             name: name.clone(),
             args: Vec::new(),
@@ -4401,6 +4404,9 @@ fn erase_java_type_for_pattern(java_ty: &JavaType) -> JavaType {
 }
 
 fn type_key_matches_java_type(type_name: &str, java_ty: &JavaType) -> bool {
+    if let JavaType::Nullable(inner) = java_ty {
+        return type_key_matches_java_type(type_name, inner);
+    }
     let normalized = type_name.trim();
     if let Some(element_name) = normalized.strip_suffix("[]") {
         return matches!(
@@ -4409,6 +4415,7 @@ fn type_key_matches_java_type(type_name: &str, java_ty: &JavaType) -> bool {
         );
     }
     match java_ty {
+        JavaType::Nullable(inner) => type_key_matches_java_type(type_name, inner),
         JavaType::Primitive(primitive) => primitive_type_name_matches(normalized, *primitive),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             external_type_name_matches(normalized, name)

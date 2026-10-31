@@ -302,6 +302,13 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(rendered) = explicit_nullable_slot_rust_type(shape, |payload| {
+        rust_type_for_slot_with_effective_facts_and_representations(
+            payload, facts, effective_facts.clone(), representations,
+        )
+    }) {
+        return rendered;
+    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, &effective_facts) {
         return rendered;
     }
@@ -694,6 +701,11 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(rendered) = explicit_nullable_slot_rust_type(shape, |payload| {
+        rust_type_for_slot_with_effective_facts(payload, facts)
+    }) {
+        return rendered;
+    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, facts) {
         return rendered;
     }
@@ -1199,6 +1211,21 @@ fn list_interface_slot_rust_type(
     } else {
         ty
     })
+}
+
+/// The dormant explicit qualifier wraps a complete payload ABI. Unlike the
+/// legacy Named Optional encoding, it never owns a Java type argument path.
+fn explicit_nullable_slot_rust_type(
+    shape: &RustSlotShape,
+    render_payload: impl FnOnce(&RustSlotShape) -> RustType,
+) -> Option<RustType> {
+    let JavaType::Nullable(inner) = &shape.java_ty else { return None; };
+    let mut payload = shape.clone();
+    payload.java_ty = (**inner).clone();
+    if let Some(JavaType::Nullable(nominal)) = &shape.nominal_java_ty {
+        payload.nominal_java_ty = Some((**nominal).clone());
+    }
+    Some(RustType::Option(Box::new(render_payload(&payload))))
 }
 
 fn carrier_borrow_slot_rust_type(
@@ -1880,7 +1907,7 @@ pub fn slot_default_policy_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> SlotDefaultPolicy {
-    if shape.optional_element_type().is_some() {
+    if matches!(shape.java_ty, JavaType::Nullable(_)) || shape.optional_element_type().is_some() {
         return SlotDefaultPolicy::Value {
             policy: SlotDefaultValuePolicy::DefaultTrait,
         };
@@ -2688,6 +2715,10 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     ty: &JavaType,
     facts: &EffectiveFacts<'_>,
 ) -> NativeJavaRustTypePolicy {
+    if let JavaType::Nullable(inner) = ty {
+        return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
+    }
+
     if optional_element_type(ty).is_none()
         && let Some(element) = facts.native_iterable_element_type(ty)
     {
@@ -2961,6 +2992,7 @@ pub fn native_java_rust_type_policy_with_effective_facts(
         return NativeJavaRustTypePolicy::Optional { element_ty };
     }
     match ty {
+        JavaType::Nullable(inner) => NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() },
         // Java erases an intersection to its leftmost bound. A Rust generic
         // declaration retains every bound, while a value-position projection
         // uses that same Java erasure rule.
@@ -3140,6 +3172,8 @@ fn external_crate_mapped_named_rust_type(
 /// storage. Literal producers and Class<T> slots must use this same policy.
 pub(crate) fn class_token_arg_rust_type(arg: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     match arg {
+        // A class token describes the Java type, not its storage qualifier.
+        JavaType::Nullable(inner) => class_token_arg_rust_type(inner, facts),
         JavaType::Wildcard(None) => RustType::Unit,
         JavaType::Wildcard(Some(WildcardBound::Extends(bound)))
         | JavaType::Wildcard(Some(WildcardBound::Super(bound))) => {
@@ -4353,6 +4387,44 @@ pub(crate) fn builtin_or_conservative_erased_external_representation(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nullable_stage0_explicit_carrier_borrow_keeps_null_outside_complete_payload() {
+        let parsed = crate::parser::parse_java_source("class Packet {}");
+        for threaded in [false, true] {
+            let mut facts = FactSet::default();
+            facts.storage_strategies.insert("Packet".into(),
+                crate::storage_strategy::TypeStorageFacts::default()
+                    .with_locally_aliased(true).with_mutated(true).with_threaded(threaded));
+            let representations = crate::representation::plan_representations(&parsed.program, &facts);
+            let packet = crate::parser::parse_hierarchy_type("Packet");
+            let genuine = crate::parser::parse_hierarchy_type("java.util.Optional<Packet>");
+            for mutable in [false, true] {
+                for (ty, container) in [(packet.clone(), false), (genuine.clone(), true)] {
+                    let mut slot = RustSlotShape::for_storage(crate::types::nullable_java_type(ty.clone()));
+                    slot.ownership = if mutable { OwnershipShape::MutableBorrow } else { OwnershipShape::SharedBorrow };
+                    slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                    slot.retain_nominal_java_type(&ty);
+                    let header = facts.storage_placement_for("Packet").wrap("Packet".into());
+                    let payload = if container { format!("Option<{header}>") } else { header };
+                    let expected = format!("Option<&{}{payload}>", if mutable { "mut " } else { "" });
+                    assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts(&slot, &facts)), expected, "{slot:?}");
+                    assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                        &slot, &facts, &representations,
+                    )), expected, "{slot:?}");
+                }
+            }
+        }
+        for name in ["Object", "java.lang.Object"] {
+            let mut slot = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Named {
+                name: name.into(), args: vec![],
+            }));
+            slot.ownership = OwnershipShape::SharedBorrow;
+            slot.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts(&slot, &FactSet::default())),
+                "Option<&Box<dyn std::any::Any>>");
+        }
+    }
+
     #[test]
     fn native_optional_carrier_borrow_preserves_genuine_container_and_null_reference() {
         let parsed = crate::parser::parse_java_source("class Packet {}");

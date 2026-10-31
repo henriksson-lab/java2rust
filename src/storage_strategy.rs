@@ -1139,7 +1139,7 @@ fn add_provider_instance_storage_edges(
                     visit(arg, context, program, declared, fields, seen);
                 }
             }
-            JavaType::Array(child) => visit(child, context, program, declared, fields, seen),
+            JavaType::Array(child) | JavaType::Nullable(child) => visit(child, context, program, declared, fields, seen),
             JavaType::Intersection(parts) => {
                 for part in parts {
                     visit(part, context, program, declared, fields, seen);
@@ -1307,7 +1307,8 @@ fn collect_native_interface_value_type(
                 collect_native_interface_value_type(arg, program, facts, into);
             }
         }
-        JavaType::Array(element)
+        JavaType::Nullable(element)
+        | JavaType::Array(element)
         | JavaType::Wildcard(Some(
             WildcardBound::Extends(element) | WildcardBound::Super(element),
         )) => {
@@ -1327,7 +1328,7 @@ fn source_interfaces_used_as_value_types(
                 simple_name(name) == simple_name(interface)
                     || args.iter().any(|arg| mentions(arg, interface))
             }
-            JavaType::Array(element) => mentions(element, interface),
+            JavaType::Array(element) | JavaType::Nullable(element) => mentions(element, interface),
             JavaType::Wildcard(Some(
                 WildcardBound::Extends(bound) | WildcardBound::Super(bound),
             )) => mentions(bound, interface),
@@ -3942,7 +3943,7 @@ fn collect_declared_storage_type_names(
     into: &mut Vec<String>,
 ) {
     match ty {
-        JavaType::Array(inner) => {
+        JavaType::Array(inner) | JavaType::Nullable(inner) => {
             collect_declared_storage_type_names(inner, owner_name, declared, into)
         }
         JavaType::Named { args, .. } => {

@@ -6787,7 +6787,7 @@ pub(crate) fn owned_collection_to_vec_projection_for_receiver_type(
         .is_some_and(|element_ty| {
             !matches!(
                 element_ty,
-                JavaType::Primitive(..) | JavaType::Void | JavaType::Array(..)
+                JavaType::Primitive(..) | JavaType::Void | JavaType::Array(..) | JavaType::Nullable(_)
             ) && crate::types::optional_element_type(&element_ty).is_none()
         })
     {

@@ -185,6 +185,10 @@ pub enum JavaType {
     Primitive(PrimitiveType),
     String,
     Array(Box<JavaType>),
+    /// Internal physical storage nullability, distinct from every declared
+    /// Java class (including java.util.Optional and source classes named Optional).
+    /// Java source parsing never introduces this constructor.
+    Nullable(Box<JavaType>),
     Named {
         name: String,
         args: Vec<JavaType>,

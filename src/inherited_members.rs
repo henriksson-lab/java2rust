@@ -1335,7 +1335,7 @@ fn java_type_contains_named_type_param(ty: &JavaType, type_param: &str) -> bool 
                     .iter()
                     .any(|arg| java_type_contains_named_type_param(arg, type_param))
         }
-        JavaType::Array(element) => java_type_contains_named_type_param(element, type_param),
+        JavaType::Array(element) | JavaType::Nullable(element) => java_type_contains_named_type_param(element, type_param),
         JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound)))
         | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound))) => {
             java_type_contains_named_type_param(bound, type_param)
@@ -1421,6 +1421,14 @@ fn synthesize_source_wildcards_in_type(
     synthesized: &mut Vec<(String, Option<JavaType>)>,
 ) -> JavaType {
     match ty {
+        JavaType::Nullable(element) => crate::types::nullable_java_type(synthesize_source_wildcards_in_type(
+            element,
+            owner_name,
+            support_programs,
+            used_names,
+            next_index,
+            synthesized,
+        )),
         JavaType::Array(element) => JavaType::Array(Box::new(synthesize_source_wildcards_in_type(
             element,
             owner_name,
@@ -1557,7 +1565,7 @@ pub(crate) fn is_synthesized_source_wildcard_type_param(name: &str) -> bool {
 /// the resolver's pre-rewrite owner type parameter during call specialization.
 pub(crate) fn java_type_contains_synthesized_source_wildcard(ty: &JavaType) -> bool {
     match ty {
-        JavaType::Array(element) => {
+        JavaType::Array(element) | JavaType::Nullable(element) => {
             java_type_contains_synthesized_source_wildcard(element.as_ref())
         }
         JavaType::Named { name, args } => {

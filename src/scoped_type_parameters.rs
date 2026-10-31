@@ -786,3 +786,22 @@ class Owner<Cell> {
         assert_eq!(named(&method.params[0].ty), method.type_params[0]);
     }
 }
+
+#[cfg(test)]
+mod nullable_stage0_binder_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_stage0_binder_normalization_reaches_dormant_storage_shell() {
+        let mut program = crate::parser::parse_java_source("class T {} class Box<T> { T value; }").program;
+        let Member::Field(field) = &mut program.types[1].members[0] else { panic!("field"); };
+        field.ty = crate::types::nullable_java_type(field.ty.clone());
+        let catalog = BinderCatalog::collect(&mut program);
+        catalog.normalize(&mut program);
+        let owner = &program.types[1];
+        let Member::Field(field) = &owner.members[0] else { panic!("field"); };
+        let JavaType::Nullable(inner) = &field.ty else { panic!("storage wrapper"); };
+        assert!(matches!(inner.as_ref(), JavaType::Named { name, args } if name == &owner.type_params[0] && args.is_empty()));
+        assert_ne!(owner.type_params[0], "T");
+    }
+}

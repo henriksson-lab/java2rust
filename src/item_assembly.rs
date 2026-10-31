@@ -754,7 +754,7 @@ fn java_type_payload_contains_type_param(
                 && source_type_bound_decl(name, support_programs).is_none() => false,
         JavaType::Named { name, args } => (args.is_empty() && name == type_param)
             || args.iter().any(|arg| java_type_payload_contains_type_param(arg, type_param, support_programs)),
-        JavaType::Array(inner) => java_type_payload_contains_type_param(inner, type_param, support_programs),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => java_type_payload_contains_type_param(inner, type_param, support_programs),
         JavaType::Intersection(bounds) => bounds.iter().any(|bound| java_type_payload_contains_type_param(bound, type_param, support_programs)),
         JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner) | crate::java_ir::WildcardBound::Super(inner))) =>
             java_type_payload_contains_type_param(inner, type_param, support_programs),
@@ -4932,7 +4932,7 @@ pub(crate) fn java_type_contains_type_param(ty: &JavaType, type_param: &str) -> 
                     .any(|arg| java_type_contains_type_param(arg, type_param))
         }
         JavaType::Unknown(name) => name == type_param,
-        JavaType::Array(element) => java_type_contains_type_param(element, type_param),
+        JavaType::Array(element) | JavaType::Nullable(element) => java_type_contains_type_param(element, type_param),
         JavaType::Intersection(bounds) => bounds
             .iter()
             .any(|bound| java_type_contains_type_param(bound, type_param)),

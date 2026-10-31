@@ -46,6 +46,7 @@ pub(crate) fn plan_java_hash_call<'a>(
     }
     let ty = infer_expr_type(receiver, types);
     let ty = optional_element_type(&ty).unwrap_or(ty);
+    let ty = crate::types::without_nullable(&ty).clone();
     let type_name = match &ty {
         JavaType::Named { name, args } if args.is_empty() => Some(name.as_str()),
         JavaType::Unknown(name) => Some(name.as_str()),

@@ -5690,6 +5690,7 @@ pub(crate) fn optional_display_value_uses_java_helper(
     _facts: &FactSet,
 ) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => optional_display_value_uses_java_helper(inner, _facts),
         JavaType::Primitive(_) => true,
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::boxed_primitive_type(
@@ -5718,6 +5719,7 @@ fn optional_display_value_supported(java_ty: &JavaType, facts: &FactSet) -> bool
         return false;
     }
     match java_ty {
+        JavaType::Nullable(inner) => optional_display_value_supported(inner, facts),
         JavaType::Primitive(_) => true,
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::boxed_primitive_type(
@@ -6131,6 +6133,7 @@ fn java_type_needs_java_object_display_fallback(
         return false;
     }
     match java_ty {
+        JavaType::Nullable(inner) => java_type_needs_java_object_display_fallback(inner, content),
         JavaType::Named { .. } => false,
         JavaType::Unknown(name) => {
             let receiver_key = crate::stdlib::canonical_external_receiver_type_key(name);

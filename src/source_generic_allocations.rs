@@ -161,6 +161,7 @@ pub(crate) fn constraint_edges(
     ) {
         let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
         match ty {
+            JavaType::Nullable(inner) => uses(slot, &inner, prefix, identities, anchors, edges),
             JavaType::Named { name, args } => {
                 let owner = identities.owner_key(&name);
                 for (index, arg) in args.iter().enumerate() {
@@ -448,6 +449,7 @@ impl SourceGenericAllocationPlan {
         ) {
             let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
             match ty {
+                JavaType::Nullable(inner) => visit(plan, &inner, prefix, out),
                 JavaType::Named { name, args } => {
                     for (index, arg) in args.iter().enumerate() {
                         prefix.push(index);

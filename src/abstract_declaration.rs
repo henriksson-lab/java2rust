@@ -351,7 +351,7 @@ impl ValueTypeUses {
                 self.names.insert(name.clone());
                 self.names.insert(leaf(name).to_string());
             }
-            JavaType::Array(element) => self.ty(element),
+            JavaType::Array(element) | JavaType::Nullable(element) => self.ty(element),
             JavaType::Intersection(bounds) => {
                 for bound in bounds {
                     self.ty(bound);

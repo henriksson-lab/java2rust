@@ -1872,7 +1872,7 @@ fn java_type_contains_named_type(ty: &JavaType, type_name: &str) -> bool {
                     .iter()
                     .any(|arg| java_type_contains_named_type(arg, type_name))
         }
-        JavaType::Array(element) => java_type_contains_named_type(element, type_name),
+        JavaType::Array(element) | JavaType::Nullable(element) => java_type_contains_named_type(element, type_name),
         JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound)))
         | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound))) => {
             java_type_contains_named_type(bound, type_name)
@@ -3090,6 +3090,7 @@ pub(crate) fn erased_interface_retarget_for_hierarchy_return(
 
 fn nominal_java_type_name(ty: &JavaType) -> Option<&str> {
     match ty {
+        JavaType::Nullable(inner) => nominal_java_type_name(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name.as_str()),
         _ => None,
     }
@@ -3097,6 +3098,7 @@ fn nominal_java_type_name(ty: &JavaType) -> Option<&str> {
 
 fn java_type_mentions_type_param(ty: &JavaType, type_param: &str) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_mentions_type_param(inner, type_param),
         JavaType::Unknown(name) => name == type_param,
         JavaType::Named { name, args } => {
             name == type_param

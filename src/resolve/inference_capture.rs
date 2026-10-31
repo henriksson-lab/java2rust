@@ -137,7 +137,7 @@ pub(super) fn contains_capture(ty: &JavaType, scope: &TypeEnv) -> bool {
         JavaType::Named { name, args } => {
             scope.is_inference_capture(name) || args.iter().any(|arg| contains_capture(arg, scope))
         }
-        JavaType::Array(inner) => contains_capture(inner, scope),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => contains_capture(inner, scope),
         JavaType::Intersection(bounds) => bounds.iter().any(|bound| contains_capture(bound, scope)),
         JavaType::Wildcard(Some(WildcardBound::Extends(inner) | WildcardBound::Super(inner))) => {
             contains_capture(inner, scope)

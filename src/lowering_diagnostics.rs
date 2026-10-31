@@ -847,6 +847,7 @@ fn concrete_comparator_initializer_type(initializer: &Expr) -> Option<JavaType> 
 
 fn java_type_is_comparator(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_is_comparator(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
             canonical

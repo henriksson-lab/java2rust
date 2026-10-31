@@ -4492,6 +4492,7 @@ fn thrown_expr_type_name(expr: &Expr) -> Option<String> {
 
 fn java_type_name_for_usage(java_ty: &JavaType) -> Option<&str> {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_name_for_usage(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         JavaType::Intersection(bounds) => bounds.iter().find_map(java_type_name_for_usage),
         JavaType::String => Some("String"),
@@ -4513,6 +4514,7 @@ fn expr_call_graph_type_name(expr: &Expr) -> Option<String> {
 
 fn java_type_call_graph_name(ty: &JavaType) -> String {
     match ty {
+        JavaType::Nullable(inner) => java_type_call_graph_name(inner),
         JavaType::Void => "void".to_string(),
         JavaType::Primitive(primitive) => format!("{primitive:?}"),
         JavaType::String => "String".to_string(),

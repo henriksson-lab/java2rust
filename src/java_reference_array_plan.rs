@@ -46,18 +46,18 @@ pub(crate) fn select_stored_view(
     let base = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
-    let JavaType::Array(element) = base else {
+    let JavaType::Array(element) = crate::types::without_nullable(&base) else {
         return;
     };
-    let element = crate::types::optional_element_type(&element).unwrap_or(*element);
-    let JavaType::Named { name, args } = element else {
+    let element = crate::types::optional_element_type(element).unwrap_or_else(|| (**element).clone());
+    let JavaType::Named { name, args } = crate::types::without_nullable(&element) else {
         return;
     };
     if args.is_empty()
         && matches!(name.as_str(), "Object" | "java.lang.Object")
-        && !type_params.contains(&name)
+        && !type_params.contains(name)
         && crate::effective_facts::EffectiveFacts::new(facts)
-            .allows_platform_hierarchy_fallback(&name)
+            .allows_platform_hierarchy_fallback(name)
     {
         shape.view = crate::slot_shape::ViewShape::ReferenceArray;
         shape.ownership = crate::slot_shape::OwnershipShape::Owned;

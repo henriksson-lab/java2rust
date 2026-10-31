@@ -122,7 +122,7 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
             JavaType::String => {
                 into.insert("java.lang.String".into());
             }
-            JavaType::Array(element) => literal_names(element, into),
+            JavaType::Array(element) | JavaType::Nullable(element) => literal_names(element, into),
             _ => {}
         }
     }

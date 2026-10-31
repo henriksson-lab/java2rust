@@ -2002,7 +2002,7 @@ fn qualify_nested_java_type(
                 };
             }
         }
-        JavaType::Array(inner) => {
+        JavaType::Array(inner) | JavaType::Nullable(inner) => {
             qualify_nested_java_type(inner, direct_nested, captured_type_params)
         }
         JavaType::Wildcard(Some(bound)) => match bound {
@@ -3308,6 +3308,11 @@ impl ProgramSymbols {
                         .collect(),
                 }
             }
+            JavaType::Nullable(element) => crate::types::nullable_java_type(self.member_type_in_owner(
+                element,
+                owner,
+                member_type_params,
+            )),
             JavaType::Array(element) => JavaType::Array(Box::new(self.member_type_in_owner(
                 element,
                 owner,
@@ -4727,7 +4732,7 @@ fn constructor_witness_is_instantiated(ty: &JavaType, symbols: &ProgramSymbols) 
                     .iter()
                     .all(|arg| constructor_witness_is_instantiated(arg, symbols))
         }
-        JavaType::Array(element) => constructor_witness_is_instantiated(element, symbols),
+        JavaType::Array(element) | JavaType::Nullable(element) => constructor_witness_is_instantiated(element, symbols),
         JavaType::Wildcard(_) | JavaType::Unknown(_) => false,
         _ => true,
     }
@@ -6454,6 +6459,7 @@ fn type_qualified_static_field<'a>(
 
 fn java_type_simple_name(java_ty: &JavaType) -> String {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_simple_name(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name.clone(),
         JavaType::String => "String".to_string(),
         JavaType::Array(_) => "Array".to_string(),
@@ -9341,6 +9347,10 @@ pub(crate) fn substitute_method_type_variables(
             // an explicit binder substitution is equally authoritative there.
             substitutions.get(name).cloned().unwrap()
         }
+        JavaType::Nullable(inner) => crate::types::nullable_java_type(substitute_method_type_variables(
+            inner,
+            substitutions,
+        )),
         JavaType::Array(inner) => JavaType::Array(Box::new(substitute_method_type_variables(
             inner,
             substitutions,
@@ -9929,7 +9939,7 @@ fn type_contains_unresolved_overload_evidence(ty: &JavaType) -> bool {
         JavaType::Named { args, .. } | JavaType::Intersection(args) => {
             args.iter().any(type_contains_unresolved_overload_evidence)
         }
-        JavaType::Array(inner) => type_contains_unresolved_overload_evidence(inner),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => type_contains_unresolved_overload_evidence(inner),
         JavaType::Wildcard(Some(bound)) => match bound {
             crate::java_ir::WildcardBound::Extends(inner)
             | crate::java_ir::WildcardBound::Super(inner) => {
@@ -10871,7 +10881,7 @@ fn contains_type_parameter(ty: &JavaType, parameter: &str) -> bool {
                     .iter()
                     .any(|arg| contains_type_parameter(arg, parameter))
         }
-        JavaType::Array(element) => contains_type_parameter(element, parameter),
+        JavaType::Array(element) | JavaType::Nullable(element) => contains_type_parameter(element, parameter),
         JavaType::Intersection(bounds) => bounds
             .iter()
             .any(|bound| contains_type_parameter(bound, parameter)),
@@ -14900,5 +14910,34 @@ mod bounded_signature_tests {
         assert!(keys[0].contains("IntConsumer"), "{keys:?}");
         assert!(!keys[0].contains("DoubleConsumer"), "{keys:?}");
         assert_ne!(keys[0], keys[1]);
+    }
+}
+
+#[cfg(test)]
+mod nullable_stage0_frontend_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_stage0_substitution_preserves_storage_shell_and_scoped_binder() {
+        let binder = JavaType::Named { name: "__ScopedT".into(), args: vec![] };
+        let tree = crate::types::nullable_java_type(JavaType::Named {
+            name: "java.util.List".into(),
+            args: vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(
+                crate::types::nullable_java_type(binder),
+            ))))],
+        });
+        assert!(contains_type_parameter(&tree, "__ScopedT"));
+        let substitutions = HashMap::from([("__ScopedT".into(), crate::types::nullable_java_type(JavaType::String))]);
+        let solved = substitute_method_type_variables(&tree, &substitutions);
+        let expected = crate::types::nullable_java_type(JavaType::Named {
+            name: "java.util.List".into(),
+            args: vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(
+                crate::types::nullable_java_type(JavaType::String),
+            ))))],
+        });
+        assert_eq!(solved, expected);
+        assert!(!contains_type_parameter(&solved, "__ScopedT"));
+        assert_eq!(crate::java_type_substitution::java_type_text(&solved),
+            "Nullable<java.util.List<? extends Nullable<java.lang.String>>>");
     }
 }

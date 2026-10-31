@@ -1670,6 +1670,7 @@ fn capability_type_name(java_ty: &JavaType) -> Option<&str> {
 
 fn java_type_name(java_ty: &JavaType) -> Option<&str> {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_name(inner),
         JavaType::String => Some("String"),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         _ => None,

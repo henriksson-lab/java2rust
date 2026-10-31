@@ -8276,6 +8276,7 @@ fn constructor_expr_targets_type(
 
 fn java_type_matches_name(ty: &JavaType, type_name: &str) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_matches_name(inner, type_name),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::canonical_external_receiver_type_key(name)
                 == crate::stdlib::canonical_external_receiver_type_key(type_name)
@@ -23080,6 +23081,7 @@ fn erased_source_hierarchy_variant_runtime_type_for_target(
 ) -> String {
     let variant_name = variant.split('<').next().unwrap_or(variant);
     let parameterized = match target {
+        JavaType::Nullable(inner) => return erased_source_hierarchy_variant_runtime_type_for_target(variant, inner, ctx),
         JavaType::Named { name, args } if !args.is_empty() => {
             let variant_decl = find_context_type_decl_by_erased_name(ctx, variant_name);
             if variant_decl.is_some_and(|decl| decl.type_params.len() == args.len()) {
@@ -24659,6 +24661,7 @@ fn source_shape_is_concrete_comparator(java_ty: &JavaType, ctx: LowerCtx) -> boo
 
 fn java_type_is_comparator(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_is_comparator(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
             canonical
@@ -28690,6 +28693,7 @@ fn exception_constructor_second_arg_is_cause(expr: &Expr, env: &ShapeEnv, ctx: L
 
 fn java_type_is_exception_like(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_is_exception_like(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             let simple = name.rsplit('.').next().unwrap_or(name);
             simple == "JavaException"
@@ -35497,6 +35501,7 @@ fn static_string_sequence_field_iterable(iterable: &Expr, env: &ShapeEnv, ctx: L
 
 fn java_type_is_string_sequence(java_ty: &JavaType) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_is_string_sequence(inner),
         JavaType::Array(inner) => matches!(inner.as_ref(), JavaType::String),
         JavaType::Named { name, args } if name.rsplit('.').next().unwrap_or(name) == "List" => {
             matches!(args.as_slice(), [JavaType::String])
@@ -36098,6 +36103,7 @@ fn null_diagnostic_java_type_name_in_env(
 
 fn null_diagnostic_java_type_name(ty: &JavaType, ctx: LowerCtx) -> Option<String> {
     Some(match ty {
+        JavaType::Nullable(inner) => return null_diagnostic_java_type_name(inner, ctx),
         JavaType::Primitive(primitive) => format!("{primitive:?}").to_ascii_lowercase(),
         JavaType::String => "String".into(),
         JavaType::Array(element) => format!("{}[]", null_diagnostic_java_type_name(element, ctx)?),
@@ -40973,6 +40979,7 @@ fn created_array_runtime_class(
 
 fn reifiable_runtime_type_descriptor(ty: &JavaType, ctx: LowerCtx) -> Option<String> {
     Some(match ty {
+        JavaType::Nullable(inner) => return reifiable_runtime_type_descriptor(inner, ctx),
         JavaType::Primitive(kind) => match kind {
             PrimitiveType::Boolean => "Z",
             PrimitiveType::Byte => "B",
@@ -49196,6 +49203,7 @@ fn map_get_arithmetic_primitive_value_type(value_ty: JavaType) -> Option<JavaTyp
         return map_get_arithmetic_primitive_value_type(element);
     }
     match value_ty {
+        JavaType::Nullable(inner) => map_get_arithmetic_primitive_value_type(*inner),
         JavaType::Primitive(_) => Some(value_ty),
         JavaType::Named { name, args } if args.is_empty() => {
             crate::stdlib::boxed_primitive_type(&name).map(JavaType::Primitive)
@@ -57810,7 +57818,12 @@ fn receiver_type_uses_java_append_display_arguments(receiver: &Expr, env: &Shape
     let receiver_ty = types::infer_expr_type(receiver, env.type_env());
     let receiver_ty =
         crate::types::optional_element_type(&receiver_ty).unwrap_or_else(|| receiver_ty.clone());
-    let name = match &receiver_ty {
+    java_type_uses_java_append_display_arguments(&receiver_ty)
+}
+
+fn java_type_uses_java_append_display_arguments(receiver_ty: &JavaType) -> bool {
+    let name = match receiver_ty {
+        JavaType::Nullable(inner) => return java_type_uses_java_append_display_arguments(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name.as_str(),
         JavaType::Intersection(bounds) => {
             let Some(name) = bounds.iter().find_map(java_type_name_for_bound_contract) else {
@@ -62613,13 +62626,13 @@ fn known_external_call_result_shape_from_syntax(
         Expr::Var(receiver_name) => {
             crate::stdlib::canonical_external_receiver_type_key(receiver_name)
         }
-        Expr::New { ty, .. } => match ty {
+        Expr::New { ty, .. } => match crate::types::without_nullable(ty) {
             JavaType::Named { name, .. } | JavaType::Unknown(name) => {
                 crate::stdlib::canonical_external_receiver_type_key(name)
             }
             _ => return None,
         },
-        _ => match crate::types::infer_expr_type(receiver, env.type_env()) {
+        _ => match crate::types::without_nullable(&crate::types::infer_expr_type(receiver, env.type_env())).clone() {
             JavaType::Named { name, .. } | JavaType::Unknown(name) => {
                 crate::stdlib::canonical_external_receiver_type_key(&name)
             }
@@ -67732,6 +67745,7 @@ fn lower_current_instance_field_for_borrowed_dyn_argument(
 
 fn object_safe_trait_argument_boundary(java_ty: &JavaType, facts: &FactSet) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => object_safe_trait_argument_boundary(inner, facts),
         JavaType::Named { name, args } if args.is_empty() => {
             facts.object_safe_trait_fact_for_name(name) == Some(true)
         }
@@ -70500,7 +70514,7 @@ fn in_scope_type_parameter_name_in_java_type<'a>(
         JavaType::Named { args, .. } | JavaType::Intersection(args) => args
             .iter()
             .find_map(|arg| in_scope_type_parameter_name_in_java_type(arg, ctx)),
-        JavaType::Array(element) => in_scope_type_parameter_name_in_java_type(element, ctx),
+        JavaType::Array(element) | JavaType::Nullable(element) => in_scope_type_parameter_name_in_java_type(element, ctx),
         JavaType::Wildcard(Some(bound)) => match bound {
             crate::java_ir::WildcardBound::Extends(inner)
             | crate::java_ir::WildcardBound::Super(inner) => {
@@ -73642,6 +73656,7 @@ fn receiver_external_type_key(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) ->
         .unwrap_or_else(|| infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()));
     let java_ty = crate::types::optional_element_type(&shape.java_ty).unwrap_or(shape.java_ty);
     match java_ty {
+        JavaType::Nullable(inner) => receiver_external_type_key_from_java_type(&inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             Some(crate::stdlib::canonical_external_receiver_type_key(&name))
         }
@@ -73656,6 +73671,7 @@ fn receiver_external_type_key(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) ->
 
 fn receiver_external_type_key_from_java_type(java_ty: &JavaType) -> Option<String> {
     match java_ty {
+        JavaType::Nullable(inner) => receiver_external_type_key_from_java_type(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             Some(crate::stdlib::canonical_external_receiver_type_key(name))
         }
@@ -84162,6 +84178,7 @@ fn lambda_comparator_return_expr(body: &LambdaBody) -> Option<&Expr> {
 
 fn anonymous_comparator_type(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => anonymous_comparator_type(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::canonical_external_receiver_type_key(name)
                 .rsplit('.')
@@ -92682,6 +92699,7 @@ fn native_comparator_type_for_expr_with_expected(
     let shape = preferred_planned_or_external_call_result_shape(expr, env, ctx)
         .unwrap_or_else(|| infer_expr_shape_with_context(expr, env, ctx.expr_shape_context()));
     let ty = shape.optional_element_type().unwrap_or(shape.java_ty);
+    let ty = crate::types::without_nullable(&ty).clone();
     if native_comparator_element_type(&ty, ctx).is_some() {
         return Some(ty);
     }
@@ -95944,6 +95962,7 @@ fn lower_current_trivial_accessor_getter_for_slot(
 
 fn java_type_is_known_functional_interface(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_is_known_functional_interface(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
             let simple = canonical.rsplit('.').next().unwrap_or(canonical.as_str());
@@ -101021,6 +101040,7 @@ fn planned_optional_assignment_value_for_target(
 
 fn concrete_java_type_name(java_ty: &JavaType) -> Option<&str> {
     match java_ty {
+        JavaType::Nullable(inner) => concrete_java_type_name(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         _ => None,
     }
@@ -101070,6 +101090,7 @@ fn same_concrete_java_type(left: &JavaType, right: &JavaType) -> bool {
 
 fn java_type_copy_primitive_storage(java_ty: &JavaType) -> Option<PrimitiveType> {
     match java_ty {
+        JavaType::Nullable(inner) => java_type_copy_primitive_storage(inner),
         JavaType::Primitive(primitive) => Some(*primitive),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::boxed_primitive_type(name.rsplit('.').next().unwrap_or(name))
@@ -102339,6 +102360,7 @@ fn string_buffer_family_one_arg_constructor(ty: &JavaType, arg_count: usize) -> 
 
 fn constructor_expr_call_graph_type_name(ty: &JavaType) -> String {
     match ty {
+        JavaType::Nullable(inner) => constructor_expr_call_graph_type_name(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name.clone(),
         JavaType::Void => "void".to_string(),
         JavaType::Primitive(primitive) => format!("{primitive:?}"),
@@ -108006,7 +108028,7 @@ fn receiver_type_name_from_shape(
     }
     let receiver_ty = crate::types::optional_element_type(&receiver_shape.java_ty)
         .unwrap_or(receiver_shape.java_ty);
-    match receiver_ty {
+    match crate::types::without_nullable(&receiver_ty).clone() {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             Some(SourceContextOwnerKey::new(name))
         }
@@ -116240,14 +116262,14 @@ fn source_receiver_owner_key(
     // while resolver metadata correctly continues to name the superclass
     // that declared the method.
     if let Some(receiver_ty) = source_receiver_declared_java_type(receiver, env, ctx) {
-        if let JavaType::Named { name, .. } | JavaType::Unknown(name) = receiver_ty {
-            return Some(SourceContextOwnerKey::new(name));
+        if let JavaType::Named { name, .. } | JavaType::Unknown(name) = crate::types::without_nullable(&receiver_ty) {
+            return Some(SourceContextOwnerKey::new(name.clone()));
         }
     }
     let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     let receiver_ty = crate::types::optional_element_type(&receiver_shape.java_ty)
         .unwrap_or(receiver_shape.java_ty);
-    match receiver_ty {
+    match crate::types::without_nullable(&receiver_ty).clone() {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             Some(SourceContextOwnerKey::new(name))
         }
@@ -134785,6 +134807,34 @@ class Source {
             "{rendered}"
         );
         assert!(!rendered.contains("target = source.unwrap()"), "{rendered}");
+    }
+
+    #[test]
+    fn nullable_storage_constructor_is_transparent_to_descriptor_queries() {
+        let builder = crate::parser::parse_hierarchy_type("java.lang.StringBuilder");
+        assert!(java_type_uses_java_append_display_arguments(
+            &JavaType::Nullable(Box::new(builder)),
+        ));
+        assert!(!java_type_uses_java_append_display_arguments(
+            &crate::parser::parse_hierarchy_type("java.util.Optional<java.lang.StringBuilder>"),
+        ));
+        let supplier = crate::parser::parse_hierarchy_type("java.util.function.Supplier<String>");
+        let nullable = JavaType::Nullable(Box::new(supplier.clone()));
+        assert_eq!(concrete_java_type_name(&nullable), Some("java.util.function.Supplier"));
+        assert!(java_type_is_known_functional_interface(&nullable));
+        let genuine = JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type(
+            "java.util.Optional<java.util.function.Supplier<String>>",
+        )));
+        assert!(!java_type_is_known_functional_interface(&genuine),
+            "a genuine Java Optional is not a nullable Supplier storage shell");
+        let source = JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type("q.Optional<String>")));
+        assert_eq!(concrete_java_type_name(&source), Some("q.Optional"));
+        assert!(!java_type_is_known_functional_interface(&source));
+        let array = JavaType::Array(Box::new(JavaType::String));
+        assert_eq!(
+            reifiable_runtime_type_descriptor(&JavaType::Nullable(Box::new(array.clone())), lower_test_ctx()),
+            reifiable_runtime_type_descriptor(&array, lower_test_ctx()),
+        );
     }
 
     #[test]

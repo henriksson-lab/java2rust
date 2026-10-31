@@ -88,6 +88,7 @@ fn native_appendable_receiver(receiver: &Expr, types: &TypeEnv, facts: &FactSet)
     let bound = types.type_parameter_receiver_bound(&ty).unwrap_or(ty);
     fn has_capability(ty: &JavaType, types: &TypeEnv, facts: &FactSet) -> bool {
         match ty {
+            JavaType::Nullable(inner) => has_capability(inner, types, facts),
             JavaType::Intersection(parts) => {
                 parts.iter().any(|ty| has_capability(ty, types, facts))
             }

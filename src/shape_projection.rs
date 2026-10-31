@@ -511,6 +511,8 @@ pub(crate) fn specialize_slot_shape_java_type(
             views: &[(JavaType, ViewShape)],
             out: &mut Vec<(JavaType, ViewShape)>,
         ) {
+            let old = crate::types::without_nullable(old);
+            let new = crate::types::without_nullable(new);
             let old_element = optional_element_type(old);
             let new_element = optional_element_type(new);
             let old = old_element.as_ref().unwrap_or(old);
@@ -586,6 +588,12 @@ fn specialize_nominal_descriptor(
     physical: &JavaType,
     specialized: &JavaType,
 ) -> JavaType {
+    if let JavaType::Nullable(inner) = physical {
+        return specialize_nominal_descriptor(
+            crate::types::without_nullable(nominal), inner,
+            crate::types::without_nullable(specialized),
+        );
+    }
     if nominal == physical {
         return specialized.clone();
     }
@@ -649,6 +657,11 @@ pub(crate) fn specialize_resolved_argument_preserving_source_wildcards(
 ) -> RustSlotShape {
     fn overlay(solved: &JavaType, inferred: &JavaType) -> JavaType {
         use crate::java_ir::WildcardBound;
+        if let JavaType::Nullable(inner) = solved {
+            return crate::types::nullable_java_type(overlay(
+                inner, crate::types::without_nullable(inferred),
+            ));
+        }
         if let Some(element) = optional_element_type(solved) {
             let inferred_element = optional_element_type(inferred);
             return optional_java_type(overlay(
@@ -789,6 +802,9 @@ pub(crate) fn nullable_callback_result_shape(shape: &RustSlotShape) -> RustSlotS
 /// its value cannot contain Java null, so additional leading layers describe
 /// the enclosing reference rather than the Optional object's empty value.
 pub(crate) fn has_synthetic_outer_optional(shape: &RustSlotShape) -> bool {
+    if matches!(shape.java_ty, JavaType::Nullable(_)) {
+        return true;
+    }
     leading_optional_layers(&shape.java_ty) > leading_optional_layers(shape.nominal_java_type())
 }
 
@@ -803,6 +819,12 @@ fn replay_nominal_storage_qualifiers(
     physical: &JavaType,
     selected: &JavaType,
 ) -> JavaType {
+    if let JavaType::Nullable(inner) = physical {
+        return crate::types::nullable_java_type(replay_nominal_storage_qualifiers(
+            crate::types::without_nullable(nominal), inner,
+            crate::types::without_nullable(selected),
+        ));
+    }
     if nominal == physical {
         return selected.clone();
     }
@@ -915,6 +937,11 @@ fn specialize_java_type_preserving_optionality(
     solved: &JavaType,
     specialized: &JavaType,
 ) -> JavaType {
+    if let JavaType::Nullable(inner) = solved {
+        return crate::types::nullable_java_type(specialize_java_type_preserving_optionality(
+            inner, crate::types::without_nullable(specialized),
+        ));
+    }
     if let Some(solved_inner) = optional_element_type(solved) {
         let specialized_inner =
             optional_element_type(specialized).unwrap_or_else(|| specialized.clone());
@@ -1206,6 +1233,9 @@ pub(crate) fn retained_iteration_element_shape(
 }
 
 pub(crate) fn java_type_is_erased_object_boundary(java_ty: &JavaType) -> bool {
+    if let JavaType::Nullable(inner) = java_ty {
+        return java_type_is_erased_object_boundary(inner);
+    }
     if let Some(element) = crate::types::optional_element_type(java_ty) {
         return java_type_is_erased_object_boundary(&element);
     }
@@ -1218,6 +1248,9 @@ pub(crate) fn java_type_is_erased_object_boundary(java_ty: &JavaType) -> bool {
 }
 
 fn java_type_is_known_platform_facade(java_ty: &JavaType) -> bool {
+    if let JavaType::Nullable(inner) = java_ty {
+        return java_type_is_known_platform_facade(inner);
+    }
     // Some Java interfaces are deliberately represented by concrete generic
     // Rust carriers (for example `Future<T>`).  Their representation-plan
     // entry may still describe the Java interface hierarchy as erased, but
@@ -1833,7 +1866,7 @@ pub(crate) fn reference_array_read_may_be_null(array_ty: &JavaType) -> bool {
 pub(crate) fn java_array_element_needs_nullable_storage(element_ty: &JavaType) -> bool {
     !matches!(
         element_ty,
-        JavaType::Primitive(_) | JavaType::Void | JavaType::Array(_)
+        JavaType::Primitive(_) | JavaType::Void | JavaType::Array(_) | JavaType::Nullable(_)
     ) && optional_element_type(element_ty).is_none()
 }
 
@@ -1847,6 +1880,31 @@ pub fn sequence_element_projection_policy_with_effective_facts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nullable_stage0_specialization_replays_null_shells_without_retagging_java_optional() {
+        use super::*;
+        let parse = crate::parser::parse_hierarchy_type;
+        let nullable = crate::types::nullable_java_type;
+        let nominal_child = parse("java.util.Optional<T>");
+        let nominal = JavaType::Named { name: "Holder".into(), args: vec![nominal_child.clone()] };
+        let physical = nullable(JavaType::Named {
+            name: "Holder".into(), args: vec![nullable(nominal_child)],
+        });
+        let mut shape = RustSlotShape::for_storage(physical);
+        shape.retain_nominal_java_type(&nominal);
+        let placement = crate::storage_strategy::StoragePlacement::new(true, true, false);
+        shape.require_native_allocation_at(&[0], placement);
+        let selected = parse("Holder<java.util.Optional<Packet>>");
+        let specialized = specialize_nominal_slot_shape_java_type(&shape, &selected);
+        assert_eq!(specialized.java_ty, nullable(JavaType::Named {
+            name: "Holder".into(), args: vec![nullable(parse("java.util.Optional<Packet>"))],
+        }));
+        assert_eq!(specialized.nominal_java_type(), &selected);
+        assert_eq!(specialized.nested_native_allocations, shape.nested_native_allocations);
+        assert!(has_synthetic_outer_optional(&specialized));
+        assert_eq!(nullable_callback_result_shape(&specialized), specialized);
+    }
+
     #[test]
     fn generic_stream_null_optional_result_retains_genuine_inner_optional() {
         use super::*;

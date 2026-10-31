@@ -464,6 +464,7 @@ fn plan_existential_interface_carriers(program: &Program, plan: &mut Representat
 
 fn java_type_contains_open_generic(ty: &JavaType) -> bool {
     match ty {
+        JavaType::Nullable(inner) => java_type_contains_open_generic(inner),
         JavaType::Unknown(_) | JavaType::Wildcard(_) => true,
         JavaType::Named { args, .. } => args.iter().any(java_type_contains_open_generic),
         JavaType::Array(element) => java_type_contains_open_generic(element),
@@ -486,7 +487,7 @@ pub(crate) fn program_declares_unbounded_wildcard_use(
                         .all(|arg| matches!(arg, JavaType::Wildcard(None))))
                     || args.iter().any(|arg| matches(arg, interface_name))
             }
-            JavaType::Array(element) => matches(element, interface_name),
+            JavaType::Array(element) | JavaType::Nullable(element) => matches(element, interface_name),
             JavaType::Intersection(bounds) => {
                 bounds.iter().any(|bound| matches(bound, interface_name))
             }
@@ -2380,7 +2381,7 @@ impl RepresentationPlan {
             return true;
         }
         match java_ty {
-            JavaType::Array(element) => self.java_type_contains_source_hierarchy_carrier(element),
+            JavaType::Array(element) | JavaType::Nullable(element) => self.java_type_contains_source_hierarchy_carrier(element),
             JavaType::Named { args, .. } => args
                 .iter()
                 .any(|arg| self.java_type_contains_source_hierarchy_carrier(arg)),

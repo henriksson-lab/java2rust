@@ -216,7 +216,7 @@ fn lower_nullable_array_element_receiver(
         element_ty,
         crate::java_ir::JavaType::Primitive(_)
             | crate::java_ir::JavaType::Void
-            | crate::java_ir::JavaType::Array(_)
+            | crate::java_ir::JavaType::Array(_) | crate::java_ir::JavaType::Nullable(_)
     ) || crate::types::optional_element_type(&element_ty).is_some()
     {
         return lowered_receiver;

@@ -828,6 +828,7 @@ fn collection_storage_type_matches(left: &JavaType, right: &JavaType) -> bool {
 
 fn dispatch_requirement_type_name(java_ty: &JavaType) -> Option<&str> {
     match java_ty {
+        JavaType::Nullable(inner) => dispatch_requirement_type_name(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         JavaType::Intersection(bounds) => bounds.iter().find_map(dispatch_requirement_type_name),
         JavaType::String => Some("String"),

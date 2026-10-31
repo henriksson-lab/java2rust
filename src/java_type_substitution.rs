@@ -641,6 +641,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
 
 pub(crate) fn java_type_text(ty: &JavaType) -> String {
     match ty {
+        JavaType::Nullable(inner) => format!("Nullable<{}>", java_type_text(inner)),
         JavaType::Void => "void".to_string(),
         JavaType::String => "java.lang.String".to_string(),
         JavaType::Primitive(primitive) => match primitive {

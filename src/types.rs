@@ -16,6 +16,10 @@ pub(crate) fn type_parameter_paths(
         shadows: &[String],
         out: &mut Vec<(usize, Vec<usize>)>,
     ) {
+        if let JavaType::Nullable(inner) = ty {
+            visit(inner, prefix, params, shadows, out);
+            return;
+        }
         let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
         match ty {
             JavaType::Named { name, args }
@@ -701,6 +705,7 @@ pub fn literal_type(lit: &Literal) -> JavaType {
 
 pub fn sequence_element_type(java_ty: &JavaType) -> Option<JavaType> {
     match java_ty {
+        JavaType::Nullable(inner) => sequence_element_type(inner),
         JavaType::Array(inner) => Some((**inner).clone()),
         JavaType::Named { name, args }
             if crate::stdlib::canonical_external_receiver_type_key(name) == "Iterable"
@@ -749,6 +754,9 @@ pub(crate) fn generic_read_type_ref(mut ty: &JavaType) -> &JavaType {
 /// Read a generic reference slot without discarding its solved null carrier.
 /// Shared by ordinary iteration, retained cursors and native entry projections.
 pub(crate) fn generic_read_type_preserving_optional(ty: &JavaType) -> JavaType {
+    if let JavaType::Nullable(inner) = ty {
+        return nullable_java_type(generic_read_type(inner));
+    }
     if let Some(element_ty) = optional_element_type(ty) {
         optional_java_type(generic_read_type(&element_ty))
     } else {
@@ -761,6 +769,7 @@ pub(crate) fn generic_read_type_preserving_optional(ty: &JavaType) -> JavaType {
 /// permit arbitrary T values to be written through its existential slot.
 pub fn generic_input_type(ty: &JavaType) -> JavaType {
     match ty {
+        JavaType::Nullable(inner) => nullable_java_type(generic_input_type(inner)),
         JavaType::Wildcard(Some(WildcardBound::Super(bound))) => bound.as_ref().clone(),
         _ => ty.clone(),
     }
@@ -776,6 +785,7 @@ pub fn sequence_element_type_after_optional(java_ty: &JavaType) -> Option<JavaTy
 
 pub fn two_dimensional_array_element_type(java_ty: &JavaType) -> Option<JavaType> {
     match java_ty {
+        JavaType::Nullable(inner) => two_dimensional_array_element_type(inner),
         JavaType::Array(row_ty) => match row_ty.as_ref() {
             JavaType::Array(element_ty) if !matches!(element_ty.as_ref(), JavaType::Array(_)) => {
                 Some((**element_ty).clone())
@@ -833,6 +843,25 @@ pub fn optional_element_type(java_ty: &JavaType) -> Option<JavaType> {
     }
 }
 
+/// Query only the explicit physical nullability constructor. The legacy
+/// Optional spelling remains active until the coordinated storage migration;
+/// a declared Java Optional is never admitted by this query.
+pub fn nullable_element_type(java_ty: &JavaType) -> Option<JavaType> {
+    match java_ty {
+        JavaType::Nullable(inner) => Some((**inner).clone()),
+        _ => None,
+    }
+}
+
+/// Inspect the nominal owner under physical nullability without changing a
+/// declared Optional constructor or any generic child.
+pub fn without_nullable(mut java_ty: &JavaType) -> &JavaType {
+    while let JavaType::Nullable(inner) = java_ty {
+        java_ty = inner;
+    }
+    java_ty
+}
+
 pub fn is_numeric_primitive_type(primitive: PrimitiveType) -> bool {
     !matches!(primitive, PrimitiveType::Boolean)
 }
@@ -848,7 +877,7 @@ pub fn is_optional_or_result_type(java_ty: &JavaType) -> bool {
 pub fn contains_wildcard_type(java_ty: &JavaType) -> bool {
     match java_ty {
         JavaType::Wildcard(_) => true,
-        JavaType::Array(inner) => contains_wildcard_type(inner),
+        JavaType::Array(inner) | JavaType::Nullable(inner) => contains_wildcard_type(inner),
         JavaType::Named { args, .. } => args.iter().any(contains_wildcard_type),
         _ => false,
     }
@@ -1147,8 +1176,57 @@ pub fn optional_java_type(element_ty: JavaType) -> JavaType {
     }
 }
 
+/// Build one physical nullability shell. Repeated nullable requirements on
+/// the same value do not create additional Java references or generic paths.
+/// This constructor is deliberately separate from the active legacy helper
+/// while the visitor and native-payload boundaries are being migrated.
+pub fn nullable_java_type(element_ty: JavaType) -> JavaType {
+    match element_ty {
+        nullable @ JavaType::Nullable(_) => nullable,
+        other => JavaType::Nullable(Box::new(other)),
+    }
+}
+
+#[cfg(test)]
+mod nullable_stage0_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_stage0_constructor_has_no_java_source_alias() {
+        let value = crate::parser::parse_hierarchy_type("Packet");
+        let nullable = nullable_java_type(value.clone());
+        for declared in ["Optional<Packet>", "java.util.Optional<Packet>", "Nullable<Packet>"] {
+            let declared = crate::parser::parse_hierarchy_type(declared);
+            assert_ne!(nullable, declared);
+            assert_eq!(nullable_element_type(&declared), None);
+            assert_eq!(without_nullable(&declared), &declared);
+        }
+        assert_eq!(nullable_element_type(&nullable), Some(value.clone()));
+        assert_eq!(without_nullable(&nullable), &value);
+        assert_eq!(nullable_java_type(nullable.clone()), nullable);
+        assert!(matches!(optional_java_type(value), JavaType::Named { name, .. } if name == "Optional"),
+            "Stage0 must not activate the new storage encoding");
+    }
+
+    #[test]
+    fn nullable_stage0_parameter_paths_keep_storage_shells_transparent() {
+        let parameter = JavaType::Named { name: "T".into(), args: vec![] };
+        let tree = nullable_java_type(JavaType::Named {
+            name: "List".into(), args: vec![nullable_java_type(JavaType::Array(Box::new(parameter)))],
+        });
+        assert_eq!(type_parameter_paths(&tree, &["T".into()], &[]), vec![(0, vec![0, 0])]);
+        assert!(type_parameter_paths(&tree, &["T".into()], &["T".into()]).is_empty());
+        let wildcard = nullable_java_type(JavaType::Wildcard(Some(WildcardBound::Extends(
+            Box::new(JavaType::String),
+        ))));
+        assert!(contains_wildcard_type(&wildcard));
+        assert_eq!(generic_read_type_preserving_optional(&wildcard), nullable_java_type(JavaType::String));
+    }
+}
+
 pub fn stream_element_type(source_ty: &JavaType) -> Option<JavaType> {
     let element = match source_ty {
+        JavaType::Nullable(inner) => return stream_element_type(inner),
         JavaType::Named { name, .. }
             if crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some() =>
         {

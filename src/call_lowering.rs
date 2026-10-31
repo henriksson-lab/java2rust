@@ -3789,6 +3789,7 @@ pub(crate) fn constructor_owner_associated_path_projection(
 
 fn boxed_primitive_constructor_owner(java_ty: &JavaType) -> bool {
     match java_ty {
+        JavaType::Nullable(inner) => boxed_primitive_constructor_owner(inner),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             crate::stdlib::boxed_primitive_type(name.rsplit('.').next().unwrap_or(name)).is_some()
         }

@@ -519,7 +519,7 @@ fn object_element_default_expr() -> RustExpr {
 fn reference_array_element_is_nullable(element_type: &JavaType) -> bool {
     !matches!(
         element_type,
-        JavaType::Primitive(_) | JavaType::Void | JavaType::Array(_)
+        JavaType::Primitive(_) | JavaType::Void | JavaType::Array(_) | JavaType::Nullable(_)
     ) && crate::types::optional_element_type(element_type).is_none()
 }
 
