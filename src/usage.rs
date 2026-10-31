@@ -15348,8 +15348,12 @@ class DirectedTransfers {
             &semantic.facts,
         );
         let signature = signatures.method_signature(ty, method).unwrap();
-        assert!(
-            matches!(signature.params()[0].shape().sequence_element_type(), Some(JavaType::Nullable(inner)) if *inner == JavaType::String),
+        assert_eq!(
+            signature.params()[0].shape().sequence_element_type(),
+            Some(crate::types::nullable_java_type(JavaType::Named {
+                name: "T".to_string(),
+                args: Vec::new(),
+            })),
             "{:?}",
             signature.params()[0].shape()
         );

@@ -7450,6 +7450,21 @@ fn known_generic_external_method_return_type(
         args,
     } = receiver_type
     {
+        // Native reference-stream terminals produce a required genuine Java
+        // Optional, even for an empty stream. Only the selected element's
+        // synthetic null qualifier disappears: a null element throws, whereas
+        // an Optional.empty element remains a real nested Optional object.
+        // Source methods are resolved before this external metadata fallback.
+        if matches!(receiver.as_str(), "Stream" | "java.util.stream.Stream")
+            && matches!(name, "findFirst" | "find_first") && arg_count == 0
+            && let [element] = args.as_slice()
+        {
+            let element = crate::types::generic_read_type_preserving_optional(element);
+            return Some(JavaType::Named {
+                name: "java.util.Optional".into(),
+                args: vec![crate::types::without_nullable(&element).clone()],
+            });
+        }
         // Invocation results belong to the same SAM description as callback
         // inputs and value adapters. Without this, Supplier<Iterable<T>>::get
         // became an opaque result, so a following iterator() bypassed native
@@ -49188,5 +49203,56 @@ mod nullable_phase1_optional_metadata_tests {
             Some(JavaType::Named { name: "java.util.Optional".into(), args: vec![inner] }));
         assert_eq!(canonical_native_optional_payload_type(&native, &FactSet::default()), Some(parse("java.lang.Object")));
         assert!(known_external_method_return_type_for_call(Some(&parse("q.Optional<String>")), "of", &[JavaType::String]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod native_generic_find_first_metadata_tests {
+    use super::*;
+    #[test]
+    fn nullable_phase1_generic_find_first_metadata_preserves_genuine_optional_child() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let payload = parse("java.util.Optional<Value>");
+        let expected = parse("java.util.Optional<java.util.Optional<Value>>");
+        for owner in ["Stream", "java.util.stream.Stream"] {
+            for element in [payload.clone(), crate::types::nullable_java_type(payload.clone())] {
+                let stream = JavaType::Named { name: owner.into(), args: vec![element] };
+                assert_eq!(known_external_method_return_type_for_receiver(Some(&stream), "findFirst", 0), Some(expected.clone()));
+                assert_eq!(known_external_method_return_type_for_receiver(Some(&stream), "find_first", 0), Some(expected.clone()));
+                assert_eq!(known_external_method_return_type_for_receiver(Some(&stream), "findFirst", 1), None);
+                assert_eq!(known_external_method_return_type_for_receiver(Some(&stream), "findAny", 0), None,
+                    "generic findAny lowering is not added by terminal metadata");
+            }
+        }
+        let mut env = TypeEnv::new();
+        env.insert_local("values", parse("ArrayList<java.util.Optional<Value>>"));
+        let facts = FactSet::default();
+        for text in ["values.stream().findFirst()", "values.stream().findFirst().get()"] {
+            let receiver = crate::parser::parse_expr(text);
+            let plan = crate::call_plan::plan_call_target_with_facts_and_arity(
+                Some(&receiver), "isPresent", 0, None, &facts, &env,
+            );
+            assert!(matches!(plan, crate::call_plan::CallTargetPlan::NativeJavaInstance {
+                method: crate::call_plan::NativeJavaInstanceMethod::OptionalIsPresent, ..
+            }), "{text}: {plan:?}");
+        }
+    }
+    #[test]
+    fn nullable_phase1_generic_find_first_metadata_does_not_override_source_stream() {
+        let parsed = crate::parser::parse_java_source(r#"
+            class Stream<T> { String findFirst() { return "source"; } }
+            class Probe { String run(Stream<String> stream) { return stream.findFirst(); } }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let owner = resolved.program.types.iter().find(|t| t.name == "Probe").unwrap();
+        let method = owner.members.iter().find_map(|m| match m { Member::Method(m) => Some(m), _ => None }).unwrap();
+        let Stmt::Return(Some(Expr::Call { receiver, name, args, resolved: Some(call), .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("source terminal call"); };
+        assert_eq!(call.declaring_type, "Stream");
+        assert_eq!(call.return_type, JavaType::String);
+        let mut facts = rust_stdlib_signature_facts(); facts.extend_from(resolved.facts);
+        let mut env = TypeEnv::new(); env.insert_local("stream", crate::parser::parse_hierarchy_type("Stream<String>"));
+        let plan = crate::call_plan::plan_call_expr(receiver.as_deref(), name, args, Some(call), &facts, &env);
+        assert!(matches!(plan, crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::InstanceReceiver { .. })), "{plan:?}");
+        assert_eq!(known_external_method_return_type_for_receiver(Some(&crate::parser::parse_hierarchy_type("q.Stream<String>")), "findFirst", 0), None);
     }
 }

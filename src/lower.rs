@@ -38637,13 +38637,12 @@ fn lower_call_expr_variant_with_refinements(
                 resolved.as_ref(),
                 args,
                 lowered_args.args.clone(),
+                &lowered_args.temporaries,
                 env,
                 ctx,
                 refinements,
             ) {
-                let lowered =
-                    wrap_call_expr_with_argument_temporaries(outer_call, lowered_args.temporaries);
-                return lowered;
+                return outer_call;
             }
             if let Some(super_call) = lower_emitted_source_super_boundary_call(
                 &target,
@@ -53130,7 +53129,7 @@ fn borrowed_conversion_owner_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    if target.ownership != OwnershipShape::SharedBorrow {
+    if !matches!(target.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
         return None;
     }
     fn creates_facade(plan: &ShapeCoercionPlan) -> bool {
@@ -53149,13 +53148,21 @@ fn borrowed_conversion_owner_shape(
         }
     }
     let actual = physical_call_value_shape(source, env, ctx);
-    if !creates_facade(&crate::conversion_plan::shape_coercion_plan_with_facts(
-        &actual, target, ctx.facts,
-    )) {
-        return None;
-    }
     let mut owner = target.clone();
     owner.ownership = OwnershipShape::Owned;
+    let owned_plan = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &owner, ctx.facts);
+    if shape_coercion_uses_boxed_interface_upcast(&owned_plan) {
+        // Java reference widening accepts null. A nullable producer requires
+        // a nullable formal ABI; a required Rust loan is not permission to
+        // invent an argument-conversion NPE, even after sibling effects.
+        if actual.optional_element_type().is_some() && target.optional_element_type().is_none() { return None; }
+        owner.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        return Some(owner);
+    }
+    if target.ownership != OwnershipShape::SharedBorrow
+        || !creates_facade(&crate::conversion_plan::shape_coercion_plan_with_facts(&actual, target, ctx.facts)) {
+        return None;
+    }
     Some(owner)
 }
 
@@ -53169,6 +53176,16 @@ fn introduce_mutating_self_argument_temporaries(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> LoweredCallArgs {
+    let shared_companion = shared_outer_handle_companion_receiver_contract(
+        target, call_receiver, resolved, args, rust_args.len(), env, ctx,
+    ).is_some();
+    let retained_parent_arguments = args.iter().zip(shapes).any(|(source, target)| {
+        borrowed_conversion_owner_shape(source, target, env, ctx).is_some_and(|owner| {
+            shape_coercion_uses_boxed_interface_upcast(&crate::conversion_plan::shape_coercion_plan_with_facts(
+                &physical_call_value_shape(source, env, ctx), &owner, ctx.facts,
+            ))
+        })
+    });
     let self_receiver = matches!(
         target,
         CallTargetPlan::InstanceSelf { .. } | CallTargetPlan::FallbackSelf { .. }
@@ -53195,14 +53212,15 @@ fn introduce_mutating_self_argument_temporaries(
             source_owned_interface_reference_shape(receiver, env, ctx).is_some()
         });
     let snapshot_argument = |source: &Expr, shape: &RustSlotShape| {
-        ctx.current_self_handle.is_some()
+        (shared_companion || retained_parent_arguments
+            || (ctx.current_self_handle.is_some()
+                && current_instance_field_shape_with_env(source, env, ctx).is_some()))
             && matches!(
                 shape.ownership,
                 OwnershipShape::Owned
                     | OwnershipShape::SharedBorrow
                     | OwnershipShape::MutableBorrow
             )
-            && current_instance_field_shape_with_env(source, env, ctx).is_some()
             && source_owned_interface_reference_shape(source, env, ctx).is_some()
     };
     let borrowed_temporary = |source: &Expr, target: &RustSlotShape| {
@@ -53231,6 +53249,8 @@ fn introduce_mutating_self_argument_temporaries(
                 target.ownership,
                 OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
             ) && (owned_native_cast
+                || (matches!(source, Expr::Cast { .. })
+                    && source_owned_interface_reference_shape(source, env, ctx).is_some())
                 || matches!(
                     source,
                     Expr::Call { .. }
@@ -53241,7 +53261,8 @@ fn introduce_mutating_self_argument_temporaries(
                 ))
                 && physical_call_value_shape(source, env, ctx).ownership == OwnershipShape::Owned)
     };
-    if !snapshot_receiver
+    if !shared_companion
+        && !snapshot_receiver
         && !args.iter().any(reads_same_receiver)
         && !args
             .iter()
@@ -53445,6 +53466,30 @@ fn introduce_mutating_self_argument_temporaries(
                 );
             }
             if borrowed_conversion_owner_shape(source, target_shape, env, ctx).is_some() {
+                if shape_coercion_uses_boxed_interface_upcast(&crate::conversion_plan::shape_coercion_plan_with_facts(
+                    &actual, &staged_shape, ctx.facts,
+                )) {
+                    let value = if actual.ownership == OwnershipShape::Owned
+                        && matches!(source, Expr::Var(_) | Expr::FieldAccess(_, _)) {
+                        // A Box<dyn Source> clone copies the canonical Java
+                        // header. Copy before consuming Into even for sibling
+                        // reads that ordinary statement liveness cannot see.
+                        let raw = lower_expr(source, env, ctx);
+                        let raw = apply_result_propagation_policy_from_ctx(raw, source, env, ctx);
+                        let copied = crate::coercion::clone_reference_carrier_for_evaluation(
+                            raw, &actual, RustExpr::path(["std", "clone", "Clone", "clone"]),
+                        );
+                        apply_expr_to_slot_via_plan(copied, actual.clone(), &Slot::Assignment(staged_shape.clone()), ctx.facts)
+                    } else {
+                        // Existing borrowed-source policy reborrows an outer
+                        // Option before clone_box and Into; never Clone &mut.
+                        lower_expr_for_slot(source, env, Slot::Assignment(staged_shape.clone()), ctx)
+                    };
+                    let value = if slot_expr_needs_result_propagation(source, env, ctx) {
+                        RustExpr::shaped(RustExprShape::ResultPropagated, value)
+                    } else { value };
+                    return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(staged_shape.clone()), value);
+                }
                 // Capture the source reference in its own canonical carrier
                 // before constructing the facade. Direct field-to-facade
                 // lowering can choose a field loan and leave a reference into
@@ -58735,14 +58780,12 @@ fn lower_outer_handle_companion_call_expr(
         resolved.as_ref(),
         args,
         lowered_args.args.clone(),
+        &lowered_args.temporaries,
         env,
         ctx,
         refinements,
     )?;
-    Some(wrap_call_expr_with_argument_temporaries(
-        outer_call,
-        lowered_args.temporaries,
-    ))
+    Some(outer_call)
 }
 
 fn expr_shape_is_optional_string(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
@@ -64685,16 +64728,12 @@ fn receiver_borrows_native_stored_handle(
                     && crate::expr_shape::native_map_entry_accessor_shape(entry, name, env).is_some()))
 }
 
-fn lower_shared_outer_handle_companion_receiver_call(
-    target: &CallTargetPlan<'_>,
-    receiver: Option<&Expr>,
-    resolved: Option<&ResolvedCall>,
-    source_args: &[Expr],
-    mut args: Vec<RustExpr>,
-    env: &ShapeEnv,
-    ctx: LowerCtx,
-    refinements: &ExprRefinements,
-) -> Option<RustExpr> {
+/// Select the emitted shared-source companion without evaluating Java code.
+/// Argument staging and invocation must use the same admission contract.
+fn shared_outer_handle_companion_receiver_contract<'a>(
+    target: &CallTargetPlan<'_>, receiver: Option<&Expr>, resolved: Option<&ResolvedCall>,
+    source_args: &[Expr], arg_count: usize, env: &ShapeEnv, ctx: LowerCtx<'a>,
+) -> Option<(RustSlotShape, SourceCompanionMethod<'a>, bool)> {
     if matches!(
         target,
         CallTargetPlan::StaticSelf { .. } | CallTargetPlan::StaticOwner { .. }
@@ -64755,7 +64794,7 @@ fn lower_shared_outer_handle_companion_receiver_call(
         resolved,
         Some(source_args),
         Some(env),
-        args.len(),
+        arg_count,
         ctx,
     )?;
     let receiver_declared_owner = source_receiver_owner_key(receiver, env, ctx);
@@ -64812,10 +64851,31 @@ fn lower_shared_outer_handle_companion_receiver_call(
     {
         return None;
     }
+    Some((receiver_shape, SourceCompanionMethod { emitted_owner: owner_ty, declaring_owner, method, rust_name }, receiver_borrows_stored_handle))
+}
+
+fn lower_shared_outer_handle_companion_receiver_call(
+    target: &CallTargetPlan<'_>,
+    receiver: Option<&Expr>,
+    resolved: Option<&ResolvedCall>,
+    source_args: &[Expr],
+    mut args: Vec<RustExpr>,
+    argument_temporaries: &[CallArgumentTemporary],
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let (mut receiver_shape, SourceCompanionMethod { emitted_owner: owner_ty, declaring_owner, method, rust_name }, receiver_borrows_stored_handle) =
+        shared_outer_handle_companion_receiver_contract(target, receiver, resolved, source_args, args.len(), env, ctx)?;
+    let receiver = receiver?;
     let companion_name = outer_this_companion_constructor_name(&rust_name);
     let receiver_is_refined_non_null = refined_non_null_receiver(receiver, refinements);
     let lowered_receiver =
-        if receiver_is_refined_non_null && receiver_shape.optional_element_type().is_some() {
+        if !argument_temporaries.is_empty() && receiver_borrows_stored_handle {
+            receiver_shape.ownership = OwnershipShape::Owned;
+            receiver_shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            lower_expr_for_slot_with_refinements(receiver, env, Slot::Assignment(receiver_shape.clone()), ctx, &ExprRefinements::default())
+        } else if receiver_is_refined_non_null && receiver_shape.optional_element_type().is_some() {
             // Keep the carrier intact until the optional receiver plan projects
             // it. `lower_expr_with_refinements` eagerly unwraps a refined local,
             // which would make the subsequent ABI projection treat the payload
@@ -64831,6 +64891,15 @@ fn lower_shared_outer_handle_companion_receiver_call(
     // associated constant that is not part of the storage ABI.
     let lowered_receiver =
         canonical_source_static_storage_call_receiver(receiver, lowered_receiver, env, ctx);
+    let (lowered_receiver, argument_temporaries) = if argument_temporaries.is_empty() {
+        (lowered_receiver, Vec::new())
+    } else {
+        // Receiver expression failure precedes arguments; Java-null projection
+        // follows all argument expressions and their Java value conversions.
+        let raw = snapshot_java_reference_value(receiver, lowered_receiver, env, ctx);
+        let raw = apply_result_propagation_policy_from_ctx(raw, receiver, env, ctx);
+        receiver_before_argument_temporaries(raw, argument_temporaries.to_vec(), env)
+    };
     let lowered_receiver =
         if receiver_borrows_stored_handle && receiver_shape.optional_element_type().is_none() {
             // Iterating an owned collection yields `&Rc<T>`/`&Arc<T>`.  Method
@@ -64927,6 +64996,7 @@ fn lower_shared_outer_handle_companion_receiver_call(
     let marker = lowered
         .recorded_shape()
         .unwrap_or(RustExprShape::SlotAdapted);
+    let lowered = wrap_call_expr_with_argument_temporaries(lowered, argument_temporaries);
     Some(RustExpr::shaped_as(marker, return_shape, lowered))
 }
 
@@ -117067,6 +117137,7 @@ fn lower_external_call_expr_for_slot(
         resolved.as_ref(),
         args,
         lowered_args.args.clone(),
+        &lowered_args.temporaries,
         env,
         ctx,
         refinements,
@@ -117078,8 +117149,7 @@ fn lower_external_call_expr_for_slot(
         if let Some(produced) = outer_call.recorded_slot_shape() {
             actual = LoweredType::Slot(Box::new(produced.clone()));
         }
-        let lowered_expr =
-            wrap_call_expr_with_argument_temporaries(outer_call, lowered_args.temporaries);
+        let lowered_expr = outer_call;
         actual = external_call_actual_for_matching_generic_slot(actual, slot);
         return Some(crate::coercion::LoweredExpr::new(lowered_expr, actual));
     }
@@ -133190,6 +133260,168 @@ class Source {
             "{translation}"
         );
         assert!(!translation.contains("as_mut().queue(2)"), "{translation}");
+    }
+
+    #[test]
+    fn nullable_parent_owned_adapter_admission_preserves_null_and_generic_identity() {
+        let parsed = crate::parser::parse_java_source(
+            "interface Parent<T> { T item(); } interface Child<T> extends Parent<T> {}",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &resolved.facts, &FactSet::default(),
+        );
+        let ctx = lower_test_ctx_with_facts(semantic.facts.clone());
+        let named = |name: &str, payload: JavaType| JavaType::Named {
+            name: name.into(), args: vec![payload],
+        };
+        let child = named("Child", JavaType::String);
+        let parent = named("Parent", JavaType::String);
+        let source = Expr::Var("child".into());
+        for source_nullable in [false, true] {
+            for source_ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                let mut actual = RustSlotShape::for_storage(if source_nullable {
+                    crate::types::nullable_java_type(child.clone())
+                } else { child.clone() });
+                actual.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Child".into() };
+                actual.ownership = source_ownership;
+                let mut env = ShapeEnv::new();
+                env.insert_local_shape_with_java_type("child", actual.clone(), child.clone());
+                for target_nullable in [false, true] {
+                    for target_ownership in [OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                        let mut target = RustSlotShape::for_storage(if target_nullable {
+                            crate::types::nullable_java_type(parent.clone())
+                        } else { parent.clone() });
+                        target.dispatch = DispatchShape::DynTrait { trait_name: "Parent".into() };
+                        target.ownership = target_ownership;
+                        let owner = borrowed_conversion_owner_shape(&source, &target, &env, ctx);
+                        if source_nullable && !target_nullable {
+                            assert!(owner.is_none(), "Java widening cannot invent a null rejection");
+                            continue;
+                        }
+                        let owner = owner.expect("exact emitted source upcast has a retained owner");
+                        assert_eq!(owner.java_ty, target.java_ty);
+                        assert_eq!(owner.ownership, OwnershipShape::Owned);
+                        assert_eq!(owner.borrow_target, crate::slot_shape::BorrowTarget::Carrier);
+                        let plan = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &owner, ctx.facts);
+                        assert!(shape_coercion_uses_boxed_interface_upcast(&plan));
+                        if source_nullable && source_ownership != OwnershipShape::Owned {
+                            let value = apply_expr_to_slot_via_plan(RustExpr::Var("child".into()), actual.clone(), &Slot::Assignment(owner), ctx.facts);
+                            let emitted = emit_expr(&value);
+                            assert!(emitted.contains(".as_ref().map("), "borrowed nullable carrier must survive conversion: {emitted}");
+                            assert!(emitted.contains("clone_box"), "copy canonical header before Into: {emitted}");
+                        }
+                    }
+                }
+                let mut wrong = RustSlotShape::for_storage(named("Parent", JavaType::Named { name: "Integer".into(), args: vec![] }));
+                wrong.dispatch = DispatchShape::DynTrait { trait_name: "Parent".into() };
+                wrong.ownership = OwnershipShape::SharedBorrow;
+                assert!(borrowed_conversion_owner_shape(&source, &wrong, &env, ctx).is_none(), "generic mismatch is not an emitted adapter");
+                let mut absent = semantic.facts.clone();
+                absent.source_interface_upcast_facts.clear();
+                let no_adapter = lower_test_ctx_with_facts(absent);
+                wrong.java_ty = parent.clone();
+                assert!(borrowed_conversion_owner_shape(&source, &wrong, &env, no_adapter).is_none(), "name-only ancestry does not prove an adapter");
+            }
+        }
+    }
+
+    #[test]
+    fn nullable_parent_ignored_null_argument_has_no_conversion_null_check() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class IgnoredParentArgumentEmission {
+                interface Parent { int read(); }
+                interface Child extends Parent { }
+                static Child saved;
+                static Child next(boolean absent) { return absent ? null : saved; }
+                static int ignore(Parent unused, int value) { return value; }
+                static int mark() { saved = null; return 7; }
+                static int run() { return ignore(next(true), mark()); }
+                static int direct() { Child value = null; return ignore(value, mark()); }
+                static int cast() { return ignore((Parent)next(true), mark()); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl IgnoredParentArgumentEmission {").nth(1).expect("source implementation");
+        let signature = owner.split("pub fn ignore").nth(1).unwrap().split('{').next().unwrap();
+        assert!(signature.contains("Option<"), "ignored Java null remains an accepted argument: {signature}");
+        let run = owner.split("pub fn run").nth(1).unwrap().split("pub fn direct").next().unwrap();
+        assert!(run.contains("std::convert::Into"), "use the emitted owned source adapter: {run}");
+        assert!(!run.contains("NullPointerException") && !run.contains("Java null receiver"), "Java reference widening must preserve None without NPE: {run}");
+        assert!(!run.contains("compile_error!"), "{run}");
+        let direct = owner.split("pub fn direct").nth(1).unwrap().split("pub fn cast").next().unwrap();
+        assert!(!direct.contains("NullPointerException") && !direct.contains("Java null receiver"), "explicitly null Child local reaches ignored Parent body: {direct}");
+        assert!(!direct.contains("compile_error!"), "{direct}");
+        let cast = owner.split("pub fn cast").nth(1).unwrap().split("\n}\n").next().unwrap();
+        let cast_owner = cast.find("let __java_self_field_arg_0").or_else(|| cast.find("let mut __java_self_field_arg_0")).expect("owned source-interface cast retained before borrowing");
+        let later = cast.find("::mark(").expect("later argument conversion");
+        assert!(cast_owner < later, "complete source cast before later argument: {cast}");
+        assert!(!cast.contains("NullPointerException") && !cast.contains("Java null receiver") && !cast.contains("compile_error!"), "null widening cast preserves None: {cast}");
+    }
+
+    #[test]
+    fn nullable_parent_companion_scalar_arguments_precede_receiver_null_check_on_all_routes() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class CompanionOrderEmission {
+                interface Parent { int read(); }
+                interface Child extends Parent { }
+                static class Receiver {
+                    Receiver alias;
+                    int count;
+                    Receiver() { alias = this; }
+                    int scalar(int value) { ++count; return value; }
+                    Parent echo(Parent value, int ignored) { ++count; return value; }
+                }
+                static Receiver saved;
+                static Child child;
+                static Receiver source() { return saved; }
+                static int mark(int value) { saved = null; return value; }
+                static int ordinary() { return source().scalar(mark(2)); }
+                static String display() { return String.valueOf(source().scalar(mark(2))); }
+                static Parent result() { return source().echo(child, mark(3)); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl CompanionOrderEmission {").nth(1).expect("source implementation");
+        for (method, next) in [("ordinary", Some("display")), ("display", Some("result")), ("result", None)] {
+            let body = owner.split(&format!("pub fn {method}")).nth(1).expect("source method");
+            let body = if let Some(next) = next { body.split(&format!("pub fn {next}")).next().unwrap() } else { body.split("\n}\n").next().unwrap() };
+            let receiver = body.find("let __java_staged_receiver").expect("raw Java receiver captured first");
+            let argument = body.find("::mark(").expect("effectful scalar argument");
+            let null_check = body.find("Java null receiver").expect("nullable receiver checked at invocation");
+            assert!(receiver < argument && argument < null_check, "receiver→arguments→receiver NPE for {method}: {body}");
+            assert!(!body[..argument].contains("Java null receiver"), "receiver null must not suppress argument effects: {body}");
+            assert!(!body.contains("compile_error!"), "{body}");
+        }
+    }
+
+    #[test]
+    fn nullable_parent_arguments_snapshot_indexed_parent_before_later_child_producer() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class ParentArrayArgumentEmission {
+                interface Parent { int read(); }
+                interface Child extends Parent { }
+                static Parent[] parents = new Parent[1];
+                static Child child;
+                static Child later() { parents[0] = null; return child; }
+                static int consume(Parent first, Parent second) {
+                    return (first == null ? 0 : first.read()) + (second == null ? 0 : second.read());
+                }
+                static int run() { return consume(parents[0], later()); }
+                static int repeat(Child value) { return consume(value, value); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl ParentArrayArgumentEmission {").nth(1).expect("source implementation");
+        let run = owner.split("pub fn run").nth(1).unwrap().split("pub fn repeat").next().unwrap();
+        let first = run.find("let mut __java_self_field_arg_0").expect("indexed Parent gets its own canonical owner");
+        let later = run.find("::later(").expect("later Child producer");
+        let first_loan = run.find("__java_self_field_arg_0.as_mut()").expect("borrow first owner at invocation");
+        assert!(first < later && later < first_loan, "all header snapshots precede final Rust loans: {run}");
+        assert!(!run[..later].contains("as &mut dyn"), "no argument loan spans sibling effects: {run}");
+        assert!(!run.contains("compile_error!"), "{run}");
+        let repeat = owner.split("pub fn repeat").nth(1).unwrap().split("\n}\n").next().unwrap();
+        assert!(repeat.matches("std::convert::Into").count() >= 2 || repeat.matches(".into()").count() >= 2,
+            "each sibling Child reference has an owned Parent adapter: {repeat}");
+        assert!(repeat.contains("Clone::clone") || repeat.contains("clone_box"), "copy source header before consuming adapters: {repeat}");
+        assert!(!repeat.contains("value as &mut dyn"), "never cast Child payload to Parent: {repeat}");
     }
 
     #[test]
