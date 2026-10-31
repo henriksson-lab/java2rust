@@ -122904,9 +122904,12 @@ class Child extends Base {}
         let declared = &method.params[0];
         let mut effective = declared.clone();
         effective.ty = crate::parser::parse_hierarchy_type("U");
-        for (before, after) in [("T", "U"), ("Optional<T>", "Optional<U>")] {
-            let mut solved =
-                RustSlotShape::for_storage(crate::parser::parse_hierarchy_type(before));
+        let parse = crate::parser::parse_hierarchy_type;
+        for (before, after) in [
+            (parse("T"), parse("U")),
+            (crate::types::nullable_java_type(parse("T")), crate::types::nullable_java_type(parse("U"))),
+        ] {
+            let mut solved = RustSlotShape::for_storage(before.clone());
             solved.ownership = OwnershipShape::SharedBorrow;
             let actual = emitted_rewritten_source_param_shape(
                 method,
@@ -122916,9 +122919,9 @@ class Child extends Base {}
                 &solved,
                 &crate::representation::RepresentationPlan::default(),
             );
-            assert_eq!(actual.java_ty, crate::parser::parse_hierarchy_type(after));
+            assert_eq!(actual.java_ty, after);
             assert_eq!(actual.ownership, solved.ownership);
-            assert_eq!(solved.java_ty, crate::parser::parse_hierarchy_type(before));
+            assert_eq!(solved.java_ty, before);
         }
     }
 
@@ -138180,5 +138183,36 @@ mod nullable_native_optional_factory_contracts {
         assert!(required.contains("NullPointerException") || required.contains("Java null receiver"), "of rejects null: {required}");
         let identity = owner.split("pub fn identity").nth(1).unwrap();
         assert!(!identity.contains("NullPointerException"), "genuine empty is a non-null object: {identity}");
+    }
+}
+
+#[cfg(test)]
+mod borrowed_array_find_first_contracts {
+    #[test]
+    fn native_optional_find_first_borrowed_array_projects_storage_shell_before_canonical_copy() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                import java.util.Arrays;
+                import java.util.Optional;
+                class BorrowedArrayFirstEmission {
+                    interface Read { int read(); }
+                    static Optional<Read> pick(Read[] values) {
+                        return Arrays.stream(values).findFirst();
+                    }
+                    static Optional<Optional<?>> nested(Optional<?>[] values) {
+                        return Arrays.stream(values).findFirst();
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl BorrowedArrayFirstEmission {").nth(1).expect("source implementation");
+        let pick = owner.split("pub fn pick").nth(1).expect("source pick").split("pub fn nested").next().unwrap();
+        assert!(pick.contains("__java_first.as_ref()"), "borrowed array item projects its synthetic nullable shell before conversion: {pick}");
+        assert!(pick.contains(".clone_box()") || pick.contains("Clone::clone"), "copy the canonical source interface carrier: {pick}");
+        assert!(pick.contains("null stream element"), "selected null throws instead of becoming empty: {pick}");
+        assert!(!pick.contains("compile_error!"), "source interface uses its real canonical copy contract: {pick}");
+        let nested = owner.split("pub fn nested").nth(1).expect("nested native Optional");
+        assert!(nested.contains("__java_first.as_ref()"), "project outer storage only: {nested}");
+        assert!(nested.contains("null stream element"), "null container and genuine empty remain distinct: {nested}");
+        assert!(!nested.contains("compile_error!"), "{nested}");
     }
 }

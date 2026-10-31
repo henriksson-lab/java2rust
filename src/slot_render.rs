@@ -302,13 +302,6 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
-    if let Some(rendered) = explicit_nullable_slot_rust_type(shape, |payload| {
-        rust_type_for_slot_with_effective_facts_and_representations(
-            payload, facts, effective_facts.clone(), representations,
-        )
-    }) {
-        return rendered;
-    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, &effective_facts) {
         return rendered;
     }
@@ -426,43 +419,7 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
                 &effective_facts,
             )));
         }
-        let mut element_shape = shape.clone();
-        element_shape.java_ty = element_ty;
-        if matches!(
-            element_shape.ownership,
-            OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
-        ) && let DispatchShape::BoxedDynTrait { trait_name } = &element_shape.dispatch
-        {
-            // `Box<dyn Trait>` is the owned storage carrier, not the borrowed
-            // method-boundary ABI.  In particular, a nullable borrowed Java
-            // interface is `Option<&dyn Trait>` rather than
-            // `Option<&Box<dyn Trait>>`.  Normalize the optional payload here
-            // so signature rendering and argument coercion consume the same
-            // trait view even when representation planning supplied the
-            // escaping/storage dispatch.
-            element_shape.dispatch = DispatchShape::DynTrait {
-                trait_name: trait_name.clone(),
-            };
-            element_shape.view = ViewShape::DynTraitView;
-        }
-        // An owned Rust `Option` must store the array payload as `Vec<T>`;
-        // storing the slice itself would produce the unsized `Option<[T]>`.
-        // Borrowed slots are different: their payload is the sized reference,
-        // so retain the view and render `Option<&[T]>`/`Option<&mut [T]>`.
-        if matches!(element_shape.java_ty, JavaType::Array(_))
-            && element_shape.view == ViewShape::Slice
-            && matches!(
-                element_shape.ownership,
-                OwnershipShape::Owned | OwnershipShape::CopyValue
-            )
-        {
-            element_shape.view = ViewShape::Native;
-            element_shape.ownership = OwnershipShape::Owned;
-        }
-        // Likewise, `Option` stores a string value rather than a borrowed
-        // `str` view. Rendering the inherited view here would produce the
-        // unsized `Option<str>` for nullable Java `String` locals/returns.
-        element_shape.normalize_owned_string_payload_view();
+        let element_shape = nullable_payload_slot_for_rendering(shape, element_ty);
         // Through the wrapping entry point: the element is where the handle
         // belongs, giving `Option<Rc<T>>`.
         return RustType::Option(Box::new(
@@ -711,11 +668,6 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
-    if let Some(rendered) = explicit_nullable_slot_rust_type(shape, |payload| {
-        rust_type_for_slot_with_effective_facts(payload, facts)
-    }) {
-        return rendered;
-    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, facts) {
         return rendered;
     }
@@ -771,9 +723,7 @@ pub fn rust_type_for_slot_with_effective_facts(
                 facts,
             )));
         }
-        let mut element_shape = shape.clone();
-        element_shape.java_ty = element_ty;
-        element_shape.normalize_owned_string_payload_view();
+        let element_shape = nullable_payload_slot_for_rendering(shape, element_ty);
         return RustType::Option(Box::new(rust_type_for_slot_with_effective_facts(
             &element_shape,
             facts,
@@ -1061,10 +1011,13 @@ fn project_nested_native_allocations(
         let Some(java_child) = children.get(index) else {
             return child;
         };
-        let mut slot = RustSlotShape::for_storage(
+        let storage_child = if matches!(java_ty, JavaType::Array(_)) {
+            rust_storage_array_element_java_type(java_child.clone())
+        } else {
             crate::shape_projection::native_protocol_child_java_type(&java_ty, index, facts)
-                .unwrap_or_else(|| crate::types::generic_read_type_preserving_optional(java_child)),
-        );
+                .unwrap_or_else(|| crate::types::generic_read_type_preserving_optional(java_child))
+        };
+        let mut slot = RustSlotShape::for_storage(storage_child);
         slot.inherit_native_collection_child(shape, index);
         let child = project_nested_native_allocations(&slot, facts, child);
         wrap_child(&slot, facts, child)
@@ -1238,19 +1191,26 @@ fn list_interface_slot_rust_type(
     })
 }
 
-/// The dormant explicit qualifier wraps a complete payload ABI. Unlike the
-/// legacy Named Optional encoding, it never owns a Java type argument path.
-fn explicit_nullable_slot_rust_type(
-    shape: &RustSlotShape,
-    render_payload: impl FnOnce(&RustSlotShape) -> RustType,
-) -> Option<RustType> {
-    let JavaType::Nullable(inner) = &shape.java_ty else { return None; };
-    let mut payload = shape.clone();
-    payload.java_ty = (**inner).clone();
-    if let Some(JavaType::Nullable(nominal)) = &shape.nominal_java_ty {
-        payload.nominal_java_ty = Some((**nominal).clone());
+/// Normalize the payload of a strict Nullable shell. Carrier loans are
+/// handled before this path and keep their complete Rc/Arc/Box/native value.
+fn nullable_payload_slot_for_rendering(shape: &RustSlotShape, element_ty: JavaType) -> RustSlotShape {
+    let mut element = shape.clone();
+    element.java_ty = element_ty;
+    if matches!(element.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        && element.borrow_target == crate::slot_shape::BorrowTarget::Payload
+        && let DispatchShape::BoxedDynTrait { trait_name } = &element.dispatch
+    {
+        element.dispatch = DispatchShape::DynTrait { trait_name: trait_name.clone() };
+        element.view = ViewShape::DynTraitView;
     }
-    Some(RustType::Option(Box::new(render_payload(&payload))))
+    if matches!(element.java_ty, JavaType::Array(_)) && element.view == ViewShape::Slice
+        && matches!(element.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue)
+    {
+        element.view = ViewShape::Native;
+        element.ownership = OwnershipShape::Owned;
+    }
+    element.normalize_owned_string_payload_view();
+    element
 }
 
 fn native_optional_slot_rust_type(
@@ -2235,6 +2195,13 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(payload) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, &effective_facts) {
+        let payload = crate::types::nullable_element_type(&payload).unwrap_or(payload);
+        return RustType::Option(Box::new(rust_type_for_java_generic_arg_with_representations(
+            &payload, &effective_facts, representations,
+        )));
+    }
+
     if let Some(rendered) = planned_nested_collection_type(ty, &effective_facts, |argument| {
         rust_type_for_java_generic_arg_with_representations(
             argument,
@@ -3419,6 +3386,10 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
 
 fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
+        return rust_type_for_java_type_with_effective_facts(ty, facts);
+    }
+
     if let Some(element_ty) = optional_element_type(ty) {
         return RustType::Option(Box::new(rust_type_for_optional_element_arg(
             &element_ty,
@@ -3504,6 +3475,10 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
 
 fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
+        return rust_type_for_java_type_with_effective_facts(ty, facts);
+    }
+
     if facts.native_boxed_number_primitive(ty).is_some() {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
@@ -3621,6 +3596,10 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
     representations: &RepresentationPlan,
 ) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
+        return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
+    }
+
     if let Some(instantiated) = raw_generic_instantiation_for_rendering(ty, representations) {
         return rust_type_for_java_generic_arg_with_representations(
             &instantiated,
@@ -3747,6 +3726,10 @@ fn rust_type_for_optional_element_arg_with_representations(
     representations: &RepresentationPlan,
 ) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts).is_some() {
+        return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
+    }
+
     if facts.native_boxed_number_primitive(ty).is_some() {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
@@ -4480,6 +4463,35 @@ mod tests {
     }
 
     #[test]
+    fn native_optional_nested_generic_arguments_preserve_native_container_and_null_reference() {
+        let parsed = crate::parser::parse_java_source("class Packet {}");
+        let mut facts = FactSet::default();
+        facts.storage_strategies.insert("Packet".into(),
+            crate::storage_strategy::TypeStorageFacts::default()
+                .with_locally_aliased(true).with_mutated(true));
+        let representations = crate::representation::plan_representations(&parsed.program, &facts);
+        let effective = EffectiveFacts::new(&facts);
+        let header = facts.storage_placement_for("Packet").wrap("Packet".into());
+        for (source, expected) in [
+            ("Supplier<Nullable<java.util.Optional<Packet>>>", format!("Supplier<Option<Option<{header}>>>")),
+            ("List<Nullable<java.util.Optional<Packet>>>", format!("Vec<Option<Option<{header}>>>")),
+            ("List<java.util.Optional<Packet>>", format!("Vec<Option<{header}>>")),
+            ("Supplier<java.util.OptionalInt>", "Supplier<Option<i32>>".into()),
+        ] {
+            let ty = storage_type(source);
+            assert_eq!(crate::emit::emit_type(&rust_type_for_java_type_with_effective_facts(&ty, &effective)), expected, "{source}");
+            assert_eq!(crate::emit::emit_type(&rust_type_for_java_type_with_effective_facts_and_representations(
+                &ty, effective, &representations,
+            )), expected, "{source}");
+        }
+        for source in ["q.Optional<Packet>", "Optional<Packet>"] {
+            assert!(crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(
+                &storage_type(source), &effective,
+            ).is_none(), "a source/unproven named constructor remains nominal: {source}");
+        }
+    }
+
+    #[test]
     fn native_optional_carrier_borrow_preserves_genuine_container_and_null_reference() {
         let parsed = crate::parser::parse_java_source("class Packet {}");
         let mut facts = FactSet::default();
@@ -4593,9 +4605,12 @@ mod tests {
 
     #[test]
     fn trait_dispatch_arguments_ignore_only_the_outer_nullable_carrier() {
-        let facts = FactSet::default();
+        let parsed = crate::parser::parse_java_source("class Pair<A, B> {}");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let facts = resolved.facts;
         let effective = EffectiveFacts::new(&facts);
-        let representations = RepresentationPlan::default();
+        let representations = crate::representation::plan_representations(&resolved.program, &facts);
+        assert!(effective.has_parsed_source_definition(&crate::parser::parse_hierarchy_type("Pair<String, Integer>")));
         let parse = storage_type;
         for (trait_name, spelling, expected) in [
             (

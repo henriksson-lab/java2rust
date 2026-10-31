@@ -15288,7 +15288,7 @@ class DirectedTransfers {
                 signature.params()[0].shape()
             );
             assert!(
-                matches!(signature.params()[1].shape().sequence_element_type(), Some(JavaType::Named { name, .. }) if name == "Optional"),
+                matches!(signature.params()[1].shape().sequence_element_type(), Some(JavaType::Nullable(inner)) if *inner == JavaType::String),
                 "{}: {:?}",
                 method.name,
                 signature.params()[1].shape()
@@ -15349,7 +15349,7 @@ class DirectedTransfers {
         );
         let signature = signatures.method_signature(ty, method).unwrap();
         assert!(
-            matches!(signature.params()[0].shape().sequence_element_type(), Some(JavaType::Named { name, .. }) if name == "Optional"),
+            matches!(signature.params()[0].shape().sequence_element_type(), Some(JavaType::Nullable(inner)) if *inner == JavaType::String),
             "{:?}",
             signature.params()[0].shape()
         );

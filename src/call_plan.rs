@@ -10532,7 +10532,7 @@ mod tests {
             name: "Payload".into(),
             args: vec![],
         };
-        let optional = crate::types::optional_java_type(payload);
+        let optional = JavaType::Named { name: "java.util.Optional".into(), args: vec![payload] };
         let mut types = TypeEnv::new();
         let mut emission = crate::source_emission::SourceEmissionPlan::default();
         emission.add_program(

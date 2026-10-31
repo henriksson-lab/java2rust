@@ -2220,9 +2220,13 @@ pub(crate) fn native_optional_get_value_shape(
         genuine.java_ty = required;
     }
     let value = crate::conversion_plan::native_optional_payload_slot_shape_with_facts(&genuine, ctx.facts?)?;
-    Some(if let Some(representations) = ctx.representations {
+    let mut value = if let Some(representations) = ctx.representations {
         crate::shape_projection::native_collection_storage_value_shape(value, ctx.facts?, representations)
-    } else { value })
+    } else { value };
+    // Reprojection selects dispatch but does not change get's result ABI.
+    value.ownership = OwnershipShape::Owned;
+    value.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    Some(value)
 }
 
 pub(crate) fn native_optional_or_else_value_shape(

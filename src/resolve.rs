@@ -13298,12 +13298,12 @@ mod tests {
         let facts = crate::facts::FactSet::default();
         let parse = crate::parser::parse_hierarchy_type;
         for (cast, target) in [
-            ("IntGet", "p.Host.IntGet"),
-            ("p.Host.IntGet", "IntGet"),
-            ("IntSupplier", "java.util.function.IntSupplier"),
-            ("java.util.function.IntSupplier", "IntSupplier"),
-            ("IntSupplier", "Optional<java.util.function.IntSupplier>"),
-            ("Consumer<? super Integer>", "java.util.function.Consumer<? super Integer>"),
+            ("IntGet", parse("p.Host.IntGet")),
+            ("p.Host.IntGet", parse("IntGet")),
+            ("IntSupplier", parse("java.util.function.IntSupplier")),
+            ("java.util.function.IntSupplier", parse("IntSupplier")),
+            ("IntSupplier", crate::types::nullable_java_type(parse("java.util.function.IntSupplier"))),
+            ("Consumer<? super Integer>", parse("java.util.function.Consumer<? super Integer>")),
         ] {
             let argument = crate::java_ir::Expr::Cast {
                 ty: parse(cast),
@@ -13314,8 +13314,8 @@ mod tests {
                 }),
             };
             let selected = super::exact_functional_creation_cast_inner(
-                &argument, &parse(target), "Host", &symbols, &env, &facts,
-            ).unwrap_or_else(|| panic!("exact creation cast {cast} -> {target}"));
+                &argument, &target, "Host", &symbols, &env, &facts,
+            ).unwrap_or_else(|| panic!("exact creation cast {cast} -> {target:?}"));
             let crate::java_ir::Expr::Cast { expr, .. } = &argument else { unreachable!() };
             assert!(std::ptr::eq(selected, expr.as_ref()));
         }

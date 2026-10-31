@@ -2735,10 +2735,15 @@ fn render_stream_terminal_expr(
                 &LoweredType::Slot(Box::new(actual)), Slot::Return(owned.clone()),
                 ctx.facts.unwrap_or(&default_facts),
             );
-            let value = apply_lowered_slot_conversion_to_expr(
-                RustExpr::Var("__java_first".into()), &conversion,
-            );
             let nullable = crate::types::nullable_element_type(&owned.java_ty).is_some();
+            // Iterator::next lends &Option<Header>, whereas a borrowed Java
+            // nullable slot is Option<&Header>. Project only this synthetic
+            // storage shell; a genuine Optional's empty content is untouched.
+            let input = RustExpr::Var("__java_first".into());
+            let input = if item_is_borrowed && nullable {
+                receiver_method_call_projection_exact(input, "as_ref", Vec::new())
+            } else { input };
+            let value = apply_lowered_slot_conversion_to_expr(input, &conversion);
             let body = if nullable {
                 receiver_method_call_projection_exact(value, "ok_or_else", vec![RustExpr::Closure {
                     is_move: false, params: Vec::new(), return_type: None,

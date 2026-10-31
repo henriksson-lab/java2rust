@@ -1335,6 +1335,18 @@ pub fn stream_terminal_actual(
 /// A terminal returns a required genuine Optional object, including for an
 /// empty stream. A selected Java-null element throws instead of becoming empty.
 pub(crate) fn stream_find_first_result_shape(mut element: RustSlotShape) -> RustSlotShape {
+    // The nominal stream element distinguishes IntStream from Stream<Integer>
+    // even when a physical representation uses the same Rust scalar.
+    if let JavaType::Primitive(primitive) = crate::types::without_nullable(element.nominal_java_type())
+        && let Some(owner) = crate::stdlib::primitive_optional_name(*primitive)
+    {
+        let mut result = RustSlotShape::for_storage(JavaType::Named {
+            name: format!("java.util.{owner}"), args: Vec::new(),
+        });
+        result.ownership = crate::slot_shape::OwnershipShape::Owned;
+        result.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        return result;
+    }
     if let Some(required) = crate::types::nullable_element_type(&element.java_ty) {
         element.java_ty = required;
     }
@@ -1561,6 +1573,33 @@ class Use {
 #[cfg(test)]
 mod nullable_native_optional_terminal_contracts {
     use super::*;
+    #[test]
+    fn native_optional_find_first_primitive_owners_keep_boxed_generic_control() {
+        for (primitive, owner) in [
+            (PrimitiveType::Int, "java.util.OptionalInt"),
+            (PrimitiveType::Long, "java.util.OptionalLong"),
+            (PrimitiveType::Double, "java.util.OptionalDouble"),
+        ] {
+            let result = stream_find_first_result_shape(RustSlotShape::for_storage(JavaType::Primitive(primitive)));
+            assert_eq!(result.java_ty, JavaType::Named { name: owner.into(), args: vec![] });
+            assert_eq!(result.nominal_java_type(), &result.java_ty);
+            assert_eq!(crate::stdlib::canonical_native_optional_payload_type(&result.java_ty, &FactSet::default()),
+                Some(JavaType::Primitive(primitive)));
+            assert_eq!(result.ownership, crate::slot_shape::OwnershipShape::Owned);
+        }
+        let boxed = crate::parser::parse_hierarchy_type("java.lang.Integer");
+        let result = stream_find_first_result_shape(RustSlotShape::for_storage(boxed.clone()));
+        assert_eq!(result.java_ty, JavaType::Named { name: "java.util.Optional".into(), args: vec![boxed.clone()] });
+        // A nominal boxed stream remains generic even if an implementation
+        // chooses a scalar for this particular physical producer.
+        let mut scalar = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
+        scalar.retain_nominal_java_type(&boxed);
+        let result = stream_find_first_result_shape(scalar);
+        assert_eq!(result.nominal_java_type(), &JavaType::Named {
+            name: "java.util.Optional".into(), args: vec![boxed],
+        });
+    }
+
     #[test]
     fn native_optional_find_first_has_required_container_and_required_selected_payload() {
         let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<String>");

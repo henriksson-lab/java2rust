@@ -1508,7 +1508,9 @@ fn boxed_primitive_runtime_rust_type(primitive: PrimitiveType) -> String {
 }
 
 pub fn runtime_type_target_policy(java_ty: &JavaType) -> RuntimeTypeTargetPolicy {
-    match rust_nominal_type_name_policy(java_ty).into_target_type() {
+    // Storage nullability does not erase the nominal runtime/dispatch target.
+    // Genuine Java Optional remains a distinct constructor here.
+    match rust_nominal_type_name_policy(crate::types::without_nullable(java_ty)).into_target_type() {
         Some(target_type) => RuntimeTypeTargetPolicy::Nominal { target_type },
         None => RuntimeTypeTargetPolicy::MissingNominalTarget {
             java_ty: java_ty.clone(),

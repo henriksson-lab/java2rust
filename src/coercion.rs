@@ -5558,7 +5558,7 @@ fn normalize_string_join_optional_item_projection(item: RustExpr) -> RustExpr {
     } else if rust_expr_is_some_call(&item) {
         item
     } else {
-        optional_of_projection(item)
+        option_some_projection(item)
     }
 }
 
@@ -5639,9 +5639,9 @@ fn rust_type_arg_text_is_balanced(rendered: &str) -> bool {
 
 fn rust_expr_is_some_call(expr: &RustExpr) -> bool {
     matches!(
-        expr,
-        RustExpr::Call { function, .. }
-            if matches!(function.as_ref(), RustExpr::Var(name) if name == "Some")
+        expr.unshaped(),
+        RustExpr::Call { function, args }
+            if args.len() == 1 && rust_expr_is_single_segment_name(function, "Some")
     )
 }
 
@@ -26852,7 +26852,7 @@ mod tests {
             RustExpr::VecLiteral(vec![
                 RustExpr::Literal("\"a\"".to_string()),
                 RustExpr::Var("None".to_string()),
-                optional_of_projection(RustExpr::Literal("\"b\"".to_string())),
+                option_some_projection(RustExpr::Literal("\"b\"".to_string())),
             ]),
         );
         assert_eq!(
