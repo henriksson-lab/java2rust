@@ -1848,6 +1848,7 @@ fn optional_map_projection_expr(
 ) -> RustExpr {
     let receiver_was_result_propagated =
         expr_is_result_propagated(&expr) || matches!(expr.unshaped(), RustExpr::Try(..));
+    let receiver_was_panic_recovered = rust_expr_is_result_panic_recovered(&expr);
     let mapped_value = if (receiver_projection == OptionalMapReceiverProjection::AsRef
         || rust_expr_ends_with_zero_arg_method_call(&expr, "as_ref"))
         && rust_expr_is_java_clone_erased_object_ref_call(&mapped_value)
@@ -1875,6 +1876,8 @@ fn optional_map_projection_expr(
         // Result. Preserve the marker immediately around the map so an outer
         // OptionalProjected marker can retain both facts.
         RustExpr::shaped(RustExprShape::ResultPropagated, mapped)
+    } else if receiver_was_panic_recovered {
+        RustExpr::shaped(RustExprShape::ResultPanicRecovered, mapped)
     } else {
         mapped
     }
@@ -11656,6 +11659,31 @@ fn parenthesize_raw_deref_operand(expr: RustExpr) -> RustExpr {
 }
 
 pub(crate) fn unwrap_result_or_panic_uncaught_java_exception(expr: RustExpr) -> RustExpr {
+    let original_family = expr.recorded_shape();
+    let original_actual = expr.recorded_slot_shape().cloned();
+    let recovered = unwrap_result_or_panic_uncaught_java_exception_inner(expr);
+    if rust_expr_is_result_panic_recovered(&recovered) {
+        // Rewriting a producer's `?` into panic recovery changes the error
+        // boundary, not its success carrier. The structural rewriter may
+        // discard tags, so retain that carrier proof from its original input.
+        let family = recovered.recorded_shape().or(original_family);
+        let actual = recovered.recorded_slot_shape().cloned().or(original_actual);
+        let value = RustExpr::shaped_as(RustExprShape::ResultPanicRecovered, actual.clone(), recovered);
+        if let Some(family) = family
+            && !matches!(family, RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)
+        {
+            RustExpr::shaped_as(family, actual, value)
+        } else {
+            value
+        }
+    } else {
+        // Recovering an operand's `?` does not prove that an enclosing call
+        // has discharged its own fresh Result, or that all operands completed.
+        recovered
+    }
+}
+
+fn unwrap_result_or_panic_uncaught_java_exception_inner(expr: RustExpr) -> RustExpr {
     if expr.is_plain_value() {
         return expr;
     }
@@ -11718,7 +11746,15 @@ pub(crate) fn rust_expr_is_result_panic_recovered(expr: &RustExpr) -> bool {
     if expr.recorded_shape() == Some(RustExprShape::ResultPanicRecovered) {
         return true;
     }
-    match expr.unshaped() {
+    match expr {
+        RustExpr::Shaped { expr, .. }
+        | RustExpr::Grouped(expr)
+        | RustExpr::Cast { expr, .. }
+        | RustExpr::PostfixComment { expr, .. }
+        | RustExpr::MarkedBlock { expr, .. } => rust_expr_is_result_panic_recovered(expr),
+        // A block's successful value is its tail. A completed initializer is
+        // not evidence that the tail's fresh Result has been discharged.
+        RustExpr::Block { tail: Some(tail), .. } => rust_expr_is_result_panic_recovered(tail),
         RustExpr::MethodCall { method, args, .. } => {
             method == "unwrap_or_else"
                 && matches!(args.as_slice(), [arg] if arg == &panic_uncaught_java_exception_closure_expr())
@@ -31717,6 +31753,62 @@ mod tests {
             emit::emit_expr(&propagate_result_projection(fresh_result)),
             "convert(read()?)?"
         );
+    }
+
+    #[test]
+    fn result_discharge_optional_payload_map_retains_carrier_and_both_completion_modes() {
+        let element = RustSlotShape::for_storage(JavaType::String);
+        for panic_boundary in [false, true] {
+            let call = function_call_projection(RustExpr::path(["read"]), Vec::new());
+            let completed = if panic_boundary {
+                unwrap_result_or_panic_uncaught_java_exception(call)
+            } else { propagate_result_projection(call) };
+            let mapped = optional_projected_structured_expr(
+                optional_map_projection_expr(completed, OptionalMapReceiverProjection::AsRef,
+                    RustExpr::Var("value".into())), &element,
+            );
+            assert_eq!(mapped.recorded_shape(), Some(RustExprShape::OptionalProjected));
+            assert_eq!(mapped.recorded_slot_shape(), Some(&element));
+            let rendered = emit::emit_expr(&mapped);
+            assert!(rendered.contains(".as_ref().map("), "{rendered}");
+            if panic_boundary {
+                assert!(rust_expr_is_result_panic_recovered(&mapped));
+                assert_eq!(emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(mapped)), rendered);
+            } else {
+                assert!(expr_is_result_propagated(&mapped));
+                assert_eq!(emit::emit_expr(&propagate_result_projection(mapped)), rendered);
+            }
+        }
+    }
+
+    #[test]
+    fn result_discharge_panic_conversion_retains_original_success_slot() {
+        let slot = RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::String));
+        let value = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(slot.clone()),
+            propagate_result_projection(function_call_projection(RustExpr::path(["read"]), Vec::new())));
+        let recovered = unwrap_result_or_panic_uncaught_java_exception(value);
+        assert_eq!(recovered.recorded_shape(), Some(RustExprShape::SlotAdapted));
+        assert_eq!(recovered.recorded_slot_shape(), Some(&slot));
+        assert!(rust_expr_is_result_panic_recovered(&recovered));
+        assert!(!recovered.has_unbound_try());
+        let rendered = emit::emit_expr(&recovered);
+        assert_eq!(rendered.matches("unwrap_or_else").count(), 1, "{rendered}");
+        assert_eq!(emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(recovered)), rendered);
+    }
+
+    #[test]
+    fn result_discharge_fresh_call_does_not_inherit_completed_receiver_or_argument() {
+        let read = || function_call_projection(RustExpr::path(["read"]), Vec::new());
+        for argument in [false, true] {
+            let completed = unwrap_result_or_panic_uncaught_java_exception(read());
+            let fresh = if argument {
+                function_call_projection(RustExpr::path(["fresh"]), vec![completed])
+            } else { method_call_projection(completed, "fresh", Vec::new()) };
+            assert!(!rust_expr_is_result_panic_recovered(&fresh));
+            assert!(!expr_is_result_propagated(&fresh));
+            let rendered = emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(fresh));
+            assert_eq!(rendered.matches("unwrap_or_else").count(), 2, "each distinct Result is discharged once: {rendered}");
+        }
     }
 
     #[test]

@@ -17228,7 +17228,7 @@ fn signature_declared_type_has_parsed_source_capability(
     java_ty: &JavaType,
     facts: &EffectiveFacts<'_>,
 ) -> bool {
-    match java_ty {
+    match crate::types::without_nullable(java_ty) {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
             facts.has_parsed_source_type_capability_for_name(name)
         }
@@ -24961,6 +24961,142 @@ mod tests {
     }
 
     #[test]
+    fn nullable_declared_source_static_fields_keep_canonical_storage_under_erased_uses() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source(
+            r#"
+            final class FP64 {
+                private static final FP64 ZERO = new FP64();
+                private static final FP64 ONE = new FP64();
+            }
+            final class FP64Field {
+                private static final FP64 ZERO = new FP64();
+                private static final FP64 ONE = new FP64();
+                static Object escaped;
+                static void save(FP64 value) { escaped = value; }
+            }
+        "#,
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        semantic.facts.storage_strategies =
+            crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program,
+                &semantic.usage,
+                &resolved.facts,
+            );
+        semantic
+            .facts
+            .dispatch_requirement_facts
+            .push(crate::facts::DispatchRequirementFact {
+                type_name: "FP64".into(),
+                requirement: DispatchRequirementKind::NeedsUnknownRuntimeObject,
+                provenance: FactProvenance::CorpusAnalysis,
+            });
+        let representations =
+            crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let mut count = 0;
+        for owner in &resolved.program.types {
+            for member in &owner.members {
+                let Member::Field(field) = member else {
+                    continue;
+                };
+                if !matches!(field.name.as_str(), "ZERO" | "ONE") {
+                    continue;
+                }
+                count += 1;
+                for nullability in [
+                    NullabilityState::DefinitelyNonNull,
+                    NullabilityState::MaybeNull,
+                ] {
+                    let shape = constrained_field_shape(
+                        &field.ty,
+                        &representations,
+                        &[
+                            SignatureConstraint::StorageSlot,
+                            SignatureConstraint::RequiredStorageNullability(nullability),
+                        ],
+                        &semantic.facts,
+                        &[],
+                    );
+                    assert_eq!(
+                        shape.dispatch,
+                        DispatchShape::Concrete,
+                        "{}::{} {shape:?}",
+                        owner.name,
+                        field.name
+                    );
+                    assert_eq!(
+                        shape.optional_element_type().is_some(),
+                        nullability == NullabilityState::MaybeNull,
+                        "{shape:?}"
+                    );
+                    let rendered = crate::emit::emit_type(
+                        &crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                            &shape,
+                            &semantic.facts,
+                            &representations,
+                        ),
+                    );
+                    assert!(
+                        rendered.contains("Arc<") && rendered.contains("FP64"),
+                        "{rendered}"
+                    );
+                    assert!(
+                        !rendered.contains("Any"),
+                        "concrete field erases only at its Object consumer: {rendered}"
+                    );
+                }
+            }
+        }
+        assert_eq!(count, 4);
+    }
+
+    #[test]
+    fn nullable_declared_source_capability_preserves_owner_and_container_boundaries() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("class FP64 {} class SourceOptional<T> {}");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        let facts = EffectiveFacts::new(&semantic.facts);
+        let source = crate::parser::parse_hierarchy_type("FP64");
+        for ty in [
+            source.clone(),
+            crate::types::nullable_java_type(source.clone()),
+        ] {
+            assert!(signature_declared_type_has_parsed_source_capability(
+                &ty, &facts
+            ));
+        }
+        for ty in [
+            JavaType::Array(Box::new(source.clone())),
+            crate::parser::parse_hierarchy_type("java.util.Optional<FP64>"),
+            crate::parser::parse_hierarchy_type("MissingContainer<FP64>"),
+            crate::parser::parse_hierarchy_type("unrelated.FP64"),
+        ] {
+            assert!(!signature_declared_type_has_parsed_source_capability(
+                &crate::types::nullable_java_type(ty),
+                &facts
+            ));
+        }
+        let declared_container = crate::types::nullable_java_type(
+            crate::parser::parse_hierarchy_type("SourceOptional<FP64>"),
+        );
+        assert!(signature_declared_type_has_parsed_source_capability(
+            &declared_container,
+            &facts
+        ));
+    }
+
+    #[test]
     fn generic_stream_native_sam_factory_keeps_solved_nullable_binding_and_result() {
         use super::*;
         std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
@@ -25779,6 +25915,50 @@ mod tests {
                     DispatchShape::ErasedObject
                 ))
         );
+    }
+
+    #[test]
+    fn mapped_nullable_nominal_storage_retains_mapping_proof_without_peeling_java_containers() {
+        use super::*;
+        let parsed = crate::external_packs::parse_external_pack_manifest(
+            "external-pack dep.value dep.Value rust-crate-mapping mapped target=value_runtime\n",
+        );
+        assert!(!parsed.diagnostics().has_errors());
+        let declared = JavaType::Named { name: "dep.Value".into(), args: Vec::new() };
+        let mut unknown = FactSet::default();
+        unknown.dispatch_requirement_facts.push(crate::facts::DispatchRequirementFact {
+            type_name: "dep.Value".into(),
+            requirement: DispatchRequirementKind::NeedsUnknownRuntimeObject,
+            provenance: FactProvenance::ParsedSource,
+        });
+        let mut mapped = parsed.facts().clone();
+        mapped.extend_from(unknown.clone());
+        for java_ty in [declared.clone(), crate::types::nullable_java_type(declared.clone())] {
+            let policy = |facts: &FactSet| signature_slot_dispatch_requirement_policy_in_scope(
+                &java_ty, SignatureSlotRole::Storage, DispatchShape::Concrete, facts, &[],
+            );
+            assert!(policy(&unknown).constraints().contains(
+                &SignatureConstraint::RequiredDispatch(DispatchShape::ErasedObject)), "{java_ty:?}");
+            assert!(!policy(&mapped).constraints().contains(
+                &SignatureConstraint::RequiredDispatch(DispatchShape::ErasedObject)), "{java_ty:?}");
+        }
+        // A Java constructor is not a storage-null shell. Mapping its child
+        // must not classify the whole native or source container as mapped.
+        for name in ["java.util.Optional", "source.Optional"] {
+            let genuine = JavaType::Named { name: name.into(), args: vec![declared.clone()] };
+            assert!(!java_type_is_rust_crate_mapped_external(&genuine, &mapped));
+            assert!(!java_type_is_rust_crate_mapped_external(
+                &crate::types::nullable_java_type(genuine), &mapped));
+        }
+        // An exact qualified source owner keeps authority over an unrelated
+        // pack whose mapped type has the same leaf name.
+        let source = crate::parser::parse_java_source("package source; class Value {}");
+        let source = crate::resolve::resolve_program(&source.program, source.diagnostics);
+        mapped.extend_from(source.facts);
+        let source_value = JavaType::Named { name: "source.Value".into(), args: Vec::new() };
+        assert!(!java_type_is_rust_crate_mapped_external(&source_value, &mapped));
+        assert!(!java_type_is_rust_crate_mapped_external(
+            &crate::types::nullable_java_type(source_value), &mapped));
     }
 
     #[test]
@@ -40768,7 +40948,7 @@ fn java_type_is_rust_crate_mapped_external_with_effective_facts(
     java_ty: &JavaType,
     facts: &EffectiveFacts<'_>,
 ) -> bool {
-    let Some(name) = java_type_name(java_ty) else {
+    let Some(name) = java_type_name(crate::types::without_nullable(java_ty)) else {
         return false;
     };
     facts

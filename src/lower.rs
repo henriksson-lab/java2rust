@@ -54178,7 +54178,18 @@ fn wrap_call_expr_with_argument_temporaries(
     if temporaries.is_empty() {
         return call;
     }
-    RustExpr::Block {
+    // Only the invocation's successful value supplies this witness. Argument
+    // initializers may propagate errors without discharging a fresh call Result.
+    let completed = if crate::coercion::expr_is_result_propagated(&call) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&call) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        None
+    };
+    let family = call.recorded_shape();
+    let actual = call.recorded_slot_shape().cloned();
+    let block = RustExpr::Block {
         stmts: temporaries
             .into_iter()
             .map(|temporary| RustStmt::Let {
@@ -54189,6 +54200,17 @@ fn wrap_call_expr_with_argument_temporaries(
             })
             .collect(),
         tail: Some(Box::new(call)),
+    };
+    if let Some(completed) = completed {
+        let value = RustExpr::shaped_as(completed, actual.clone(), block);
+        if let Some(family) = family
+            && !matches!(family, RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)
+        {
+            return RustExpr::shaped_as(family, actual, value);
+        }
+        value
+    } else {
+        block
     }
 }
 
@@ -133424,6 +133446,79 @@ class Source {
             "each sibling Child reference has an owned Parent adapter: {repeat}");
         assert!(repeat.contains("Clone::clone") || repeat.contains("clone_box"), "copy source header before consuming adapters: {repeat}");
         assert!(!repeat.contains("value as &mut dyn"), "never cast Child payload to Parent: {repeat}");
+    }
+
+    #[test]
+    fn result_discharge_static_fluent_companions_complete_each_result_once() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class ResultDischargeBuilderEmission {
+                static class Builder {
+                    Builder alias;
+                    int value;
+                    Builder() { alias = this; }
+                    Builder set(int next) { if (next < 0) throw new IllegalArgumentException(); value = next; return this; }
+                    int build() { return value; }
+                }
+                static Builder builder() { return new Builder(); }
+                static final int READY = builder().set(1).set(2).build();
+                static int read() { return READY; }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl ResultDischargeBuilderEmission {").nth(1).expect("source owner");
+        let initializer = owner.split("fn __static_READY").nth(1).expect("lazy source static initializer").split("\n    }").next().unwrap();
+        assert_eq!(initializer.matches("set_with_outer(").count(), 2, "both original setter calls execute: {initializer}");
+        assert_eq!(initializer.matches("uncaught Java exception:").count(), 2, "each throwing setter discharges exactly once: {initializer}");
+        assert!(initializer.contains("__java_staged_receiver"), "exercise completed fluent receiver staging: {initializer}");
+        assert!(!initializer.contains("compile_error!"), "{initializer}");
+    }
+
+    #[test]
+    fn result_discharge_nullable_generic_return_erasure_does_not_propagate_option() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| crate::translate_source(r#"
+            class ResultDischargeReturnEmission {
+                interface Field<T> { T add(T first, T second); }
+                static class Value { int number; Value(int n) { number = n; } }
+                static class Impl implements Field<Value> {
+                    public Value add(Value first, Value second) { return first == null ? null : first; }
+                }
+                static <T> T add(Field<T> field, T first, T second) {
+                    if (field == null) throw new IllegalArgumentException();
+                    return field.add(first, second);
+                }
+                static Object escaped(Field<Value> field, Value value) { return add(field, value, value); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl ResultDischargeReturnEmission {").nth(1).expect("source owner");
+        let escaped = owner.split("pub fn escaped").nth(1).expect("source erased return").split("\n    }").next().unwrap();
+        assert!(escaped.contains("Option<Box<dyn std::any::Any>>"), "nullable erased result carrier: {escaped}");
+        assert!(escaped.contains(".as_ref().map("), "exercise retained nullable return projection: {escaped}");
+        assert_eq!(escaped.matches('?').count(), 1, "only the producer Result propagates; projected Option is a value: {escaped}");
+        assert!(!escaped.contains("compile_error!"), "{escaped}");
+    }
+
+    #[test]
+    fn result_discharge_argument_staging_preserves_only_completed_tail() {
+        let call = || RustExpr::Call { function: Box::new(RustExpr::path(["read"])), args: Vec::new() };
+        let slot = RustSlotShape::for_storage(JavaType::String);
+        for panic_boundary in [false, true] {
+            let completed = if panic_boundary { unwrap_result_or_panic_uncaught_java_exception(call()) }
+                else { propagate_result_projection(call()) };
+            let completed = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(slot.clone()), completed);
+            let staged = wrap_call_expr_with_argument_temporaries(completed,
+                vec![CallArgumentTemporary::new("argument".into(), RustExpr::Try(Box::new(call())))]) ;
+            assert_eq!(staged.recorded_shape(), Some(RustExprShape::SlotAdapted));
+            assert_eq!(staged.recorded_slot_shape(), Some(&slot));
+            assert!(staged.has_unbound_try(), "completion witness never clears argument exception effects");
+            assert_eq!(crate::coercion::rust_expr_is_result_panic_recovered(&staged), panic_boundary);
+            assert_eq!(crate::coercion::expr_is_result_propagated(&staged), !panic_boundary);
+        }
+        let fresh = wrap_call_expr_with_argument_temporaries(call(), vec![CallArgumentTemporary::new(
+            "argument".into(), propagate_result_projection(call()))]);
+        assert!(!crate::coercion::expr_is_result_propagated(&fresh), "initializer completion is not call completion");
+        assert!(!crate::coercion::rust_expr_is_result_panic_recovered(&fresh));
+        assert!(fresh.has_unbound_try());
+        let rendered = emit_expr(&propagate_result_projection(fresh));
+        assert_eq!(rendered.matches('?').count(), 2, "argument and fresh tail Result both propagate: {rendered}");
     }
 
     #[test]

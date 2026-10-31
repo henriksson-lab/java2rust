@@ -509,8 +509,9 @@ impl RustExpr {
     }
 
     /// Tag an expression with what an adapter made it. Re-tagging replaces the
-    /// previous tag rather than nesting: the shape of an expression is what the
-    /// *last* adapter made it.
+    /// previous carrier-family tag. An independent terminal Result-discharge
+    /// witness is retained inside that family: a metadata adapter cannot put
+    /// a Result back around an already completed payload.
     pub fn shaped(shape: RustExprShape, expr: RustExpr) -> RustExpr {
         RustExpr::shaped_as(shape, None, expr)
     }
@@ -528,6 +529,14 @@ impl RustExpr {
             shape,
             actual: actual.map(Box::new),
             expr: Box::new(match expr {
+                // A carrier-family tag cannot put a completed Result back
+                // around its payload. Keep that independent producer witness
+                // inside the new family; the new `actual` still owns the slot.
+                previous @ RustExpr::Shaped { shape: previous_shape, .. }
+                    if matches!(previous_shape,
+                        RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)
+                        && !matches!(shape,
+                            RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered) => previous,
                 RustExpr::Shaped { expr, .. } => *expr,
                 other => other,
             }),
@@ -883,6 +892,22 @@ impl RustStmt {
 mod tests {
     use super::*;
     use crate::emit::emit_expr;
+
+    #[test]
+    fn result_discharge_witness_survives_carrier_retags_without_becoming_plain_value() {
+        for effect in [RustExprShape::ResultPropagated, RustExprShape::ResultPanicRecovered] {
+            let slot = crate::slot_shape::RustSlotShape::for_storage(crate::java_ir::JavaType::String);
+            let value = RustExpr::shaped(effect, RustExpr::Var("completed".into()));
+            let projected = RustExpr::shaped_as(RustExprShape::OptionalProjected, Some(slot.clone()), value);
+            let retagged = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(slot.clone()), projected);
+            assert_eq!(retagged.recorded_shape(), Some(RustExprShape::SlotAdapted));
+            assert_eq!(retagged.recorded_slot_shape(), Some(&slot));
+            assert!(!retagged.is_plain_value(), "do not broaden PlainValue admission");
+            assert_eq!(crate::coercion::expr_is_result_propagated(&retagged), effect == RustExprShape::ResultPropagated);
+            assert_eq!(crate::coercion::rust_expr_is_result_panic_recovered(&retagged), effect == RustExprShape::ResultPanicRecovered);
+            assert_eq!(emit_expr(&retagged), "completed");
+        }
+    }
 
     #[test]
     fn stream_callback_unbound_try_effect_respects_callable_and_statement_scopes() {
