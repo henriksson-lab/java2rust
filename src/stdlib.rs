@@ -2833,6 +2833,12 @@ fn add_jdk_optional_abi_facts(facts: &mut FactSet) {
                 args: Vec::new(),
             }];
             facts.external_api_effect_facts.push(effect);
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(
+                &owner, "isPresent", 0, "Option::is_some", Vec::new(), FacadeSlot::Owned,
+            ));
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(
+                &owner, "orElse", 1, "Option::unwrap_or", vec![FacadeSlot::Owned], FacadeSlot::Owned,
+            ));
             facts.facade_abi_facts.push(jdk_result_method_abi(
                 &owner,
                 accessor,
@@ -5542,10 +5548,8 @@ fn primitive_stream_name(primitive: PrimitiveType) -> Option<String> {
 }
 
 fn is_optional_like_receiver(name: &str) -> bool {
-    matches!(
-        name.rsplit('.').next().unwrap_or(name),
-        "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"
-    )
+    matches!(name, "Optional" | "java.util.Optional" | "OptionalInt" | "java.util.OptionalInt"
+        | "OptionalLong" | "java.util.OptionalLong" | "OptionalDouble" | "java.util.OptionalDouble")
 }
 
 fn external_builder_product_type(receiver: &str) -> Option<String> {
@@ -5641,11 +5645,11 @@ pub fn known_external_method_return_type(
         return Some(JavaType::Primitive(primitive));
     }
     if arg_count == 0
-        && matches!(name, "min" | "max" | "findFirst" | "find_first")
+        && matches!(name, "min" | "max" | "findFirst" | "find_first" | "findAny" | "find_any")
         && let Some(primitive) = receiver_type.and_then(primitive_stream_payload)
     {
         return Some(JavaType::Named {
-            name: primitive_optional_name(primitive)?.to_string(),
+            name: format!("java.util.{}", primitive_optional_name(primitive)?),
             args: Vec::new(),
         });
     }
@@ -6417,6 +6421,14 @@ pub fn known_external_method_return_type_for_receiver(
     arg_count: usize,
 ) -> Option<JavaType> {
     if let Some(receiver) = receiver_type {
+        let reference = crate::types::nullable_element_type(receiver).unwrap_or_else(|| receiver.clone());
+        if let Some(payload) = canonical_native_optional_payload_from_selected_owner(&reference) {
+            match (name, arg_count) {
+                ("get" | "getAsInt" | "get_as_int" | "getAsLong" | "get_as_long" | "getAsDouble" | "get_as_double", 0) | ("orElse" | "or_else", 1) => return Some(payload),
+                ("isPresent" | "is_present", 0) => return Some(JavaType::Primitive(PrimitiveType::Boolean)),
+                _ => {}
+            }
+        }
         let receiver = crate::types::optional_element_type(receiver)
             .unwrap_or_else(|| receiver.clone());
         if let JavaType::Named { name: owner, .. } = &receiver {
@@ -6922,9 +6934,7 @@ fn known_argument_sensitive_external_method_return_type(
         // element type is supplied by the destination. A raw zero-argument
         // Optional type loses that carrier and gets wrapped as a non-null
         // payload a second time at source argument boundaries.
-        return Some(crate::types::optional_java_type(JavaType::Unknown(
-            "Optional.empty element".to_string(),
-        )));
+        return Some(JavaType::Named { name: "java.util.Optional".into(), args: vec![JavaType::Unknown("Optional.empty element".into())] });
     }
     if let Some(return_type) =
         known_math_argument_sensitive_return_type(receiver_key.as_deref(), name, arg_types)
@@ -6962,43 +6972,22 @@ fn known_argument_sensitive_external_method_return_type(
 
     match (receiver_key.as_deref(), name, arg_types) {
         (Some(owner), "get", []) if is_optional_like_receiver(owner) => receiver_type
-            .and_then(crate::types::optional_element_type)
-            .or_else(|| {
-                if let Some(JavaType::Named { args, .. }) = receiver_type {
-                    args.first().cloned()
-                } else {
-                    None
-                }
-            }),
-        (Some(owner), "orElse", [fallback]) if is_optional_like_receiver(owner) => receiver_type
-            .and_then(crate::types::optional_element_type)
-            .or_else(|| {
-                if let Some(JavaType::Named { args, .. }) = receiver_type {
-                    args.first().cloned()
-                } else {
-                    None
-                }
-            })
+            .and_then(canonical_native_optional_payload_from_selected_owner),
+        (Some(owner), "orElse" | "or_else", [fallback]) if is_optional_like_receiver(owner) => receiver_type
+            .and_then(canonical_native_optional_payload_from_selected_owner)
             .or_else(|| Some(generic_read_type(fallback))),
         (Some(owner), "empty", []) if is_optional_like_receiver(owner) => Some(JavaType::Named {
-            name: "Optional".to_string(),
-            args: Vec::new(),
+            name: format!("java.util.{}", owner.rsplit('.').next().unwrap_or(owner)),
+            args: if primitive_optional_payload(owner).is_some() { vec![] } else { vec![JavaType::Named { name: "java.lang.Object".into(), args: vec![] }] },
         }),
         (Some(owner), "of", [value]) if is_optional_like_receiver(owner) => Some(JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![generic_read_type(value)],
+            name: format!("java.util.{}", owner.rsplit('.').next().unwrap_or(owner)),
+            args: if primitive_optional_payload(owner).is_some() { vec![] } else { vec![generic_read_type(value)] },
         }),
-        (Some(owner), "ofNullable" | "of_nullable", [value])
-            if is_optional_like_receiver(owner) =>
-        {
-            Some(JavaType::Named {
-                name: "Optional".to_string(),
-                args: vec![
-                    crate::types::optional_element_type(value)
-                        .unwrap_or_else(|| generic_read_type(value)),
-                ],
-            })
-        }
+        (Some("Optional"), "ofNullable" | "of_nullable", [value]) => Some(JavaType::Named {
+            name: "java.util.Optional".into(),
+            args: vec![crate::types::nullable_element_type(value).unwrap_or_else(|| generic_read_type(value))],
+        }),
         (Some("Option"), "apply", [value]) => Some(JavaType::Named {
             name: "Option".to_string(),
             args: vec![generic_read_type(value)],
@@ -8229,20 +8218,13 @@ pub(crate) fn external_api_method_receiver_owner_key(
     types: &TypeEnv,
     method_name: &str,
 ) -> Option<String> {
-    if crate::types::optional_element_type(receiver_type).is_some()
-        && java_optional_receiver_method_uses_container_owner(method_name)
-    {
-        return Some("Optional".to_string());
+    let payload = crate::types::nullable_element_type(receiver_type).unwrap_or_else(|| receiver_type.clone());
+    if canonical_native_optional_payload_from_selected_owner(&payload).is_some() {
+        if let JavaType::Named { name, .. } = payload { return Some(name); }
     }
     external_api_receiver_owner_key(receiver_type, types)
 }
 
-fn java_optional_receiver_method_uses_container_owner(method_name: &str) -> bool {
-    matches!(
-        method_name,
-        "get" | "isPresent" | "is_present" | "orElse" | "or_else"
-    )
-}
 
 fn rust_path_simple_type_name(name: &str) -> &str {
     name.rsplit_once("::")
@@ -46048,13 +46030,9 @@ mod source_summary_method_identity_tests {
         );
         assert_eq!(
             external_api_receiver_owner_key(
-                &JavaType::Named {
-                    name: "Optional".to_string(),
-                    args: vec![JavaType::Named {
-                        name: "Widget".to_string(),
-                        args: Vec::new(),
-                    }],
-                },
+                &crate::types::nullable_java_type(JavaType::Named {
+                    name: "Widget".to_string(), args: Vec::new(),
+                }),
                 &types,
             ),
             Some("Widget".to_string())
@@ -46081,27 +46059,14 @@ mod source_summary_method_identity_tests {
 
     #[test]
     fn external_api_method_receiver_owner_key_keeps_optional_container_methods() {
-        let optional_widget = JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![JavaType::Named {
-                name: "Widget".to_string(),
-                args: Vec::new(),
-            }],
-        };
+        let native = crate::parser::parse_hierarchy_type("java.util.Optional<Widget>");
+        let nullable = crate::types::nullable_java_type(crate::parser::parse_hierarchy_type("Widget"));
         let types = TypeEnv::new();
-
-        assert_eq!(
-            external_api_method_receiver_owner_key(&optional_widget, &types, "get"),
-            Some("Optional".to_string())
-        );
-        assert_eq!(
-            external_api_method_receiver_owner_key(&optional_widget, &types, "or_else"),
-            Some("Optional".to_string())
-        );
-        assert_eq!(
-            external_api_method_receiver_owner_key(&optional_widget, &types, "label"),
-            Some("Widget".to_string())
-        );
+        for method in ["get", "or_else", "label"] {
+            assert_eq!(external_api_method_receiver_owner_key(&native, &types, method),
+                Some("java.util.Optional".into()));
+            assert_eq!(external_api_method_receiver_owner_key(&nullable, &types, method), Some("Widget".into()));
+        }
     }
 
     #[test]
@@ -49151,19 +49116,29 @@ class Factory {
     }
 }
 
-/// Future physical-domain admission: only a canonical, selected JDK Optional
-/// owner qualifies. This does not inspect legacy synthetic null constructors
-/// and is intentionally not connected to production rendering in Stage0.
+/// Only a canonical, selected JDK Optional owner qualifies. Synthetic Nullable
+/// shells are removed separately by the caller; source owners never qualify.
 #[allow(dead_code)]
 pub(crate) fn canonical_native_optional_payload_type(
     java_ty: &JavaType,
     facts: &FactSet,
 ) -> Option<JavaType> {
-    if EffectiveFacts::new(facts).has_parsed_source_definition(java_ty) {
-        return None;
-    }
+    canonical_native_optional_payload_type_with_effective_facts(java_ty, &EffectiveFacts::new(facts))
+}
+
+pub(crate) fn canonical_native_optional_payload_type_with_effective_facts(
+    java_ty: &JavaType,
+    facts: &EffectiveFacts<'_>,
+) -> Option<JavaType> {
+    if facts.has_parsed_source_definition(java_ty) { return None; }
+    canonical_native_optional_payload_from_selected_owner(java_ty)
+}
+
+/// Type-only external metadata already selected this canonical platform owner.
+/// This is not admission for a source spelling or a synthetic storage wrapper.
+fn canonical_native_optional_payload_from_selected_owner(java_ty: &JavaType) -> Option<JavaType> {
     match java_ty {
-        JavaType::Named { name, args } if name == "java.util.Optional" && args.len() == 1 => Some(args[0].clone()),
+        JavaType::Named { name, args } if name == "java.util.Optional" && args.len() <= 1 => Some(args.first().cloned().unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: vec![] })),
         JavaType::Named { name, args } if args.is_empty() => match name.as_str() {
             "java.util.OptionalInt" => Some(JavaType::Primitive(PrimitiveType::Int)),
             "java.util.OptionalLong" => Some(JavaType::Primitive(PrimitiveType::Long)),
@@ -49188,5 +49163,30 @@ mod nullable_stage0_native_optional_tests {
         assert_eq!(canonical_native_optional_payload_type(&native, &facts), Some(JavaType::String));
         assert_eq!(canonical_native_optional_payload_type(&crate::types::nullable_java_type(native), &facts), None);
         assert_eq!(canonical_native_optional_payload_type(&crate::parser::parse_hierarchy_type("java.util.OptionalInt"), &facts), Some(JavaType::Primitive(PrimitiveType::Int)));
+    }
+}
+
+#[cfg(test)]
+mod nullable_phase1_optional_metadata_tests {
+    use super::*;
+    #[test]
+    fn nullable_phase1_optional_factories_and_stream_metadata_keep_native_domain() {
+        let parse = crate::parser::parse_hierarchy_type;
+        for owner in ["java.util.OptionalInt", "java.util.OptionalLong", "java.util.OptionalDouble"] {
+            let ty = parse(owner);
+            let payload = canonical_native_optional_payload_type(&ty, &FactSet::default()).unwrap();
+            assert_eq!(known_external_method_return_type_for_call(Some(&ty), "of", &[payload.clone()]), Some(ty.clone()));
+            assert_eq!(known_external_method_return_type_for_call(Some(&ty), "empty", &[]), Some(ty.clone()));
+            let stream = format!("{}Stream", owner.trim_start_matches("java.util.Optional"));
+            for terminal in ["min", "max", "findFirst", "findAny"] {
+                assert_eq!(known_external_method_return_type(Some(&stream), terminal, 0), Some(ty.clone()));
+            }
+        }
+        let native = parse("java.util.Optional");
+        let inner = parse("java.util.Optional<String>");
+        assert_eq!(known_external_method_return_type_for_call(Some(&native), "ofNullable", &[crate::types::nullable_java_type(inner.clone())]),
+            Some(JavaType::Named { name: "java.util.Optional".into(), args: vec![inner] }));
+        assert_eq!(canonical_native_optional_payload_type(&native, &FactSet::default()), Some(parse("java.lang.Object")));
+        assert!(known_external_method_return_type_for_call(Some(&parse("q.Optional<String>")), "of", &[JavaType::String]).is_none());
     }
 }

@@ -81,6 +81,15 @@ pub fn apply_call_target(
     lowered_receiver: Option<RustExpr>,
     args: Vec<RustExpr>,
 ) -> RustExpr {
+    apply_call_target_with_facts(target, lowered_receiver, args, &FactSet::default())
+}
+
+pub(crate) fn apply_call_target_with_facts(
+    target: &CallTargetPlan<'_>,
+    lowered_receiver: Option<RustExpr>,
+    args: Vec<RustExpr>,
+    facts: &FactSet,
+) -> RustExpr {
     match target {
         CallTargetPlan::StaticSelf { rust_name } => {
             function_call_projection(self_associated_path_projection(rust_name), args)
@@ -166,7 +175,7 @@ pub fn apply_call_target(
             args,
         ),
         CallTargetPlan::NativeJavaStatic { method } => {
-            apply_native_java_static_method(*method, args)
+            apply_native_java_static_method(*method, args, facts)
         }
         CallTargetPlan::ExternalCrateReceiver {
             crate_name,
@@ -734,6 +743,7 @@ pub(crate) fn native_checked_numeric_result_projection(
 fn apply_native_java_static_method(
     method: NativeJavaStaticMethod,
     args: Vec<RustExpr>,
+    facts: &FactSet,
 ) -> RustExpr {
     match method {
         NativeJavaStaticMethod::MathMultiplyExact { .. }
@@ -1234,13 +1244,22 @@ fn apply_native_java_static_method(
             let Some(value) = args.into_iter().next() else {
                 return compile_error_call("Optional.of requires one argument");
             };
+            let value = if crate::coercion::checked_identity_argument_is_nullable(&value, facts) {
+                crate::coercion::unwrap_java_null_receiver_projection(value)
+            } else { value };
             optional_of_projection(value)
         }
         NativeJavaStaticMethod::OptionalOfNullable => {
             let Some(value) = args.into_iter().next() else {
                 return compile_error_call("Optional.ofNullable requires one argument");
             };
-            value
+            let shape = value.recorded_slot_shape().cloned().map(|mut payload| {
+                if let Some(required) = crate::types::nullable_element_type(&payload.java_ty) {
+                    payload.java_ty = required;
+                }
+                crate::expr_shape::native_cursor_shape_with_element("java.util.Optional", payload)
+            });
+            RustExpr::shaped_as(RustExprShape::OptionalConstructed, shape, value)
         }
         NativeJavaStaticMethod::ObjectsEquals => {
             let mut args = args.into_iter();
@@ -1270,9 +1289,9 @@ fn apply_native_java_static_method(
                 return compile_error_call("Objects.requireNonNull requires one or two arguments");
             };
             match args.next() {
-                None => objects_require_non_null_projection(value),
+                None => objects_require_non_null_projection(value, facts),
                 Some(message) if args.next().is_none() => {
-                    let nullable = crate::coercion::checked_identity_argument_is_nullable(&value);
+                    let nullable = crate::coercion::checked_identity_argument_is_nullable(&value, facts);
                     let value_name = "_java_require_non_null_value";
                     let tail = RustExpr::Var(value_name.to_string());
                     let tail = if nullable {

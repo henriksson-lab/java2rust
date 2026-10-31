@@ -597,14 +597,6 @@ fn specialize_nominal_descriptor(
     if nominal == physical {
         return specialized.clone();
     }
-    if let Some(payload) = optional_element_type(physical)
-        && optional_element_type(nominal).is_none()
-    {
-        let specialized_payload = optional_element_type(specialized);
-        return specialize_nominal_descriptor(
-            nominal, &payload, specialized_payload.as_ref().unwrap_or(specialized),
-        );
-    }
     match (nominal, physical, specialized) {
         (
             JavaType::Named { name, args: nominal },
@@ -660,13 +652,6 @@ pub(crate) fn specialize_resolved_argument_preserving_source_wildcards(
         if let JavaType::Nullable(inner) = solved {
             return crate::types::nullable_java_type(overlay(
                 inner, crate::types::without_nullable(inferred),
-            ));
-        }
-        if let Some(element) = optional_element_type(solved) {
-            let inferred_element = optional_element_type(inferred);
-            return optional_java_type(overlay(
-                &element,
-                inferred_element.as_ref().unwrap_or(inferred),
             ));
         }
         match (solved, inferred) {
@@ -797,19 +782,9 @@ pub(crate) fn nullable_callback_result_shape(shape: &RustSlotShape) -> RustSlotS
     nullable
 }
 
-/// Compare the leading carrier layers only; nullable generic children do not
-/// prove the containing reference nullable. For a genuine native Optional,
-/// its value cannot contain Java null, so additional leading layers describe
-/// the enclosing reference rather than the Optional object's empty value.
+/// Only an explicit physical nullability shell makes the outer reference nullable.
 pub(crate) fn has_synthetic_outer_optional(shape: &RustSlotShape) -> bool {
-    if matches!(shape.java_ty, JavaType::Nullable(_)) {
-        return true;
-    }
-    leading_optional_layers(&shape.java_ty) > leading_optional_layers(shape.nominal_java_type())
-}
-
-fn leading_optional_layers(ty: &JavaType) -> usize {
-    optional_element_type(ty).map_or(0, |inner| 1 + leading_optional_layers(&inner))
+    matches!(shape.java_ty, JavaType::Nullable(_))
 }
 
 /// The selected nominal subtree is never unwrapped to match a solved storage
@@ -827,17 +802,6 @@ fn replay_nominal_storage_qualifiers(
     }
     if nominal == physical {
         return selected.clone();
-    }
-    if let Some(payload) = optional_element_type(physical)
-        && leading_optional_layers(physical) > leading_optional_layers(nominal)
-    {
-        // Consume proven storage layers before aligning Java constructors.
-        // Otherwise Optional<java.util.Optional<T>> aligns the synthetic
-        // outer node with nominal java.util.Optional<T> and incorrectly
-        // replays its nullability inside the genuine Optional object.
-        return optional_java_type(replay_nominal_storage_qualifiers(
-            nominal, &payload, selected,
-        ));
     }
     match (nominal, physical, selected) {
         (
@@ -940,14 +904,6 @@ fn specialize_java_type_preserving_optionality(
     if let JavaType::Nullable(inner) = solved {
         return crate::types::nullable_java_type(specialize_java_type_preserving_optionality(
             inner, crate::types::without_nullable(specialized),
-        ));
-    }
-    if let Some(solved_inner) = optional_element_type(solved) {
-        let specialized_inner =
-            optional_element_type(specialized).unwrap_or_else(|| specialized.clone());
-        return optional_java_type(specialize_java_type_preserving_optionality(
-            &solved_inner,
-            &specialized_inner,
         ));
     }
     match (solved, specialized) {
@@ -1235,9 +1191,6 @@ pub(crate) fn retained_iteration_element_shape(
 pub(crate) fn java_type_is_erased_object_boundary(java_ty: &JavaType) -> bool {
     if let JavaType::Nullable(inner) = java_ty {
         return java_type_is_erased_object_boundary(inner);
-    }
-    if let Some(element) = crate::types::optional_element_type(java_ty) {
-        return java_type_is_erased_object_boundary(&element);
     }
     matches!(
         java_ty,
@@ -1880,10 +1833,32 @@ pub fn sequence_element_projection_policy_with_effective_facts(
 
 #[cfg(test)]
 mod tests {
+    // Test-only physical storage notation; Java source parsing has no Nullable alias.
+    fn storage_type(text: &str) -> crate::java_ir::JavaType {
+        fn project(ty: crate::java_ir::JavaType) -> crate::java_ir::JavaType {
+            use crate::java_ir::{JavaType, WildcardBound};
+            match ty {
+                JavaType::Named { name, mut args } if name == "Nullable" && args.len() == 1 =>
+                    crate::types::nullable_java_type(project(args.remove(0))),
+                JavaType::Named { name, args } => JavaType::Named {
+                    name, args: args.into_iter().map(project).collect(),
+                },
+                JavaType::Array(inner) => JavaType::Array(Box::new(project(*inner))),
+                JavaType::Intersection(parts) => JavaType::Intersection(parts.into_iter().map(project).collect()),
+                JavaType::Wildcard(Some(WildcardBound::Extends(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(project(*inner))))),
+                JavaType::Wildcard(Some(WildcardBound::Super(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Super(Box::new(project(*inner))))),
+                other => other,
+            }
+        }
+        project(crate::parser::parse_hierarchy_type(text))
+    }
+
     #[test]
     fn nullable_stage0_specialization_replays_null_shells_without_retagging_java_optional() {
         use super::*;
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let nullable = crate::types::nullable_java_type;
         let nominal_child = parse("java.util.Optional<T>");
         let nominal = JavaType::Named { name: "Holder".into(), args: vec![nominal_child.clone()] };
@@ -1908,16 +1883,16 @@ mod tests {
     #[test]
     fn generic_stream_null_optional_result_retains_genuine_inner_optional() {
         use super::*;
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let genuine = RustSlotShape::for_storage(parse("java.util.Optional<Value>"));
         let nullable = nullable_callback_result_shape(&genuine);
-        assert_eq!(nullable.java_ty, parse("Optional<java.util.Optional<Value>>"));
+        assert_eq!(nullable.java_ty, parse("Nullable<java.util.Optional<Value>>"));
         assert_eq!(nullable.nominal_java_type(), genuine.nominal_java_type());
         assert_eq!(nullable_callback_result_shape(&nullable), nullable);
         let selected = specialize_nominal_slot_shape_java_type(&nullable, &parse("java.util.Optional<Other>"));
-        assert_eq!(selected.java_ty, parse("Optional<java.util.Optional<Other>>"));
+        assert_eq!(selected.java_ty, parse("Nullable<java.util.Optional<Other>>"));
         assert_eq!(selected.nominal_java_type(), &parse("java.util.Optional<Other>"));
-        let mut nested = RustSlotShape::for_storage(parse("java.util.Optional<Supplier<Optional<Value>>>"));
+        let mut nested = RustSlotShape::for_storage(parse("java.util.Optional<Supplier<Nullable<Value>>>"));
         nested.retain_nominal_java_type(&parse("java.util.Optional<Supplier<Value>>"));
         assert!(!has_synthetic_outer_optional(&nested), "a nullable nested result does not make the outer Optional reference null");
     }
@@ -1953,15 +1928,15 @@ mod tests {
         use crate::binding_id::{BindingId, BindingKind};
         use crate::java_ir::Member;
         use crate::signature::{LocalPlan, MethodSignaturePlan, ParamPlan, ReceiverPlan};
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let parsed = crate::parser::parse_java_source(
             "class Frame<A> { A echo(A input) { List<Set<A>> local = null; return input; } }",
         );
         let Member::Method(method) = &parsed.program.types[0].members[0] else {
             panic!("method");
         };
-        let value = super::RustSlotShape::for_storage(parse("Optional<A>"));
-        let mut nested = super::RustSlotShape::for_storage(parse("List<Optional<Set<A>>>"));
+        let value = super::RustSlotShape::for_storage(parse("Nullable<A>"));
+        let mut nested = super::RustSlotShape::for_storage(parse("List<Nullable<Set<A>>>"));
         nested
             .nested_collection_views
             .push((parse("Set<A>"), super::ViewShape::JavaSemanticHash));
@@ -1997,18 +1972,18 @@ mod tests {
         assert_eq!(actual.params()[0].java_ty(), &parse("String"));
         assert_eq!(
             actual.params()[0].shape().java_ty,
-            parse("Optional<String>")
+            parse("Nullable<String>")
         );
         assert!(actual.params()[0].binding_mutable());
         assert_eq!(
             actual.return_shape().unwrap().java_ty,
-            parse("Optional<String>")
+            parse("Nullable<String>")
         );
         let local = &actual.locals()[0];
         assert_eq!(local.binding(), &binding);
         assert!(local.proven_non_null() && local.binding_mutable());
         assert_eq!(local.java_ty(), &parse("List<Set<String>>"));
-        assert_eq!(local.shape().java_ty, parse("List<Optional<Set<String>>>"));
+        assert_eq!(local.shape().java_ty, parse("List<Nullable<Set<String>>>"));
         assert_eq!(
             local.shape().nested_collection_views,
             vec![(parse("Set<String>"), super::ViewShape::JavaSemanticHash)]
@@ -2016,7 +1991,7 @@ mod tests {
         assert_eq!(actual.receiver(), ReceiverPlan::Mutable);
         assert_eq!(
             signature.return_shape().unwrap().java_ty,
-            parse("Optional<A>")
+            parse("Nullable<A>")
         );
     }
 
@@ -2024,7 +1999,7 @@ mod tests {
     fn source_method_contract_specialization_respects_method_binder_shadowing() {
         use crate::java_ir::Member;
         use crate::signature::{MethodSignaturePlan, ParamPlan, ReceiverPlan};
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let parsed = crate::parser::parse_java_source(
             "class Shadow<A> { <A> A same(A input) { return input; } }",
         );
@@ -2196,9 +2171,9 @@ mod tests {
 
     #[test]
     fn resolver_argument_specialization_protects_only_reified_witnesses() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut solved =
-            RustSlotShape::for_storage(parse("Optional<Set<Pair<MethodItem, __JavaWildcard0>>>"));
+            RustSlotShape::for_storage(parse("Nullable<Set<Pair<MethodItem, __JavaWildcard0>>>"));
         solved.ownership = OwnershipShape::MutableBorrow;
         solved.nested_collection_views.push((
             parse("Set<Pair<MethodItem, __JavaWildcard0>>"),
@@ -2210,7 +2185,7 @@ mod tests {
         );
         assert_eq!(
             specialized.java_ty,
-            parse("Optional<Set<Pair<String, __JavaWildcard0>>>")
+            parse("Nullable<Set<Pair<String, __JavaWildcard0>>>")
         );
         assert_eq!(specialized.ownership, OwnershipShape::MutableBorrow);
         assert_eq!(
@@ -2233,7 +2208,7 @@ mod tests {
 
     #[test]
     fn resolver_argument_specialization_does_not_restore_a_pre_reification_owner() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let solved = RustSlotShape::for_storage(parse("Model<__JavaWildcard0>"));
         let specialized =
             specialize_resolved_argument_preserving_source_wildcards(&solved, &parse("H"));
@@ -2242,7 +2217,7 @@ mod tests {
 
     #[test]
     fn collection_child_slots_inherit_only_relevant_carrier_decisions() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse("List<List<Set<Item>>>"));
         parent
             .nested_collection_views
@@ -2261,11 +2236,11 @@ mod tests {
 
     #[test]
     fn retained_iteration_projects_only_covariant_read_bounds() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let facts = FactSet::default();
         for (source, expected) in [
             ("Set<? extends T>", "T"),
-            ("Set<Optional<? extends T>>", "Optional<T>"),
+            ("Set<Nullable<? extends T>>", "Nullable<T>"),
             ("Set<? super T>", "? super T"),
             ("Set<?>", "?"),
         ] {
@@ -2283,48 +2258,48 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_specializes_without_storage_nullability() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut shape = RustSlotShape::for_storage(parse(
-            "ToIntBiFunction<Child<T>, Optional<Integer>>",
+            "ToIntBiFunction<Child<T>, Nullable<Integer>>",
         ));
         shape.retain_nominal_java_type(&parse("ToIntBiFunction<Child<T>, Integer>"));
         let specialized = specialize_slot_shape_java_type(
             &shape, &parse("ToIntBiFunction<Child<String>, Integer>"),
         );
         assert_eq!(specialized.java_ty,
-            parse("ToIntBiFunction<Child<String>, Optional<Integer>>"));
+            parse("ToIntBiFunction<Child<String>, Nullable<Integer>>"));
         assert_eq!(specialized.nominal_java_type(),
             &parse("ToIntBiFunction<Child<String>, Integer>"));
     }
 
     #[test]
     fn nominal_sam_descriptor_preserves_genuine_optional_arguments() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut shape = RustSlotShape::for_storage(parse(
-            "ToIntBiFunction<Optional<Child<T>>, Optional<T>>",
+            "ToIntBiFunction<Nullable<Child<T>>, java.util.Optional<T>>",
         ));
-        shape.retain_nominal_java_type(&parse("ToIntBiFunction<Child<T>, Optional<T>>"));
+        shape.retain_nominal_java_type(&parse("ToIntBiFunction<Child<T>, java.util.Optional<T>>"));
         let specialized = specialize_slot_shape_java_type(
-            &shape, &parse("ToIntBiFunction<Child<String>, Optional<String>>"),
+            &shape, &parse("ToIntBiFunction<Child<String>, java.util.Optional<String>>"),
         );
         assert_eq!(specialized.java_ty,
-            parse("ToIntBiFunction<Optional<Child<String>>, Optional<String>>"));
+            parse("ToIntBiFunction<Nullable<Child<String>>, java.util.Optional<String>>"));
         assert_eq!(specialized.nominal_java_type(),
-            &parse("ToIntBiFunction<Child<String>, Optional<String>>"));
+            &parse("ToIntBiFunction<Child<String>, java.util.Optional<String>>"));
     }
 
     #[test]
     fn nominal_sam_resolved_return_retains_genuine_optional_actual_below_storage() {
-        let parse = crate::parser::parse_hierarchy_type;
-        let mut shape = RustSlotShape::for_storage(parse("Supplier<Optional<T>>"));
+        let parse = storage_type;
+        let mut shape = RustSlotShape::for_storage(parse("Supplier<Nullable<T>>"));
         shape.retain_nominal_java_type(&parse("Supplier<T>"));
         let actual = specialize_nominal_resolved_return_shape(
-            &RepresentationPlan::default(), &shape, &parse("Supplier<Optional<String>>"),
+            &RepresentationPlan::default(), &shape, &parse("Supplier<java.util.Optional<String>>"),
         );
-        assert_eq!(actual.java_ty, parse("Supplier<Optional<Optional<String>>>"));
-        assert_eq!(actual.nominal_java_type(), &parse("Supplier<Optional<String>>"));
+        assert_eq!(actual.java_ty, parse("Supplier<Nullable<java.util.Optional<String>>>"));
+        assert_eq!(actual.nominal_java_type(), &parse("Supplier<java.util.Optional<String>>"));
         let pure = specialize_nominal_slot_shape_java_type(
-            &shape, &parse("Supplier<Optional<String>>"),
+            &shape, &parse("Supplier<java.util.Optional<String>>"),
         );
         assert_eq!(pure.java_ty, actual.java_ty);
         assert_eq!(pure.nominal_java_type(), actual.nominal_java_type());
@@ -2332,24 +2307,24 @@ mod tests {
 
     #[test]
     fn nominal_sam_resolved_return_retains_nullable_generic_wrapper_and_descriptor() {
-        let parse = crate::parser::parse_hierarchy_type;
-        let mut shape = RustSlotShape::for_storage(parse("Optional<T>"));
+        let parse = storage_type;
+        let mut shape = RustSlotShape::for_storage(parse("Nullable<T>"));
         shape.retain_nominal_java_type(&parse("T"));
         shape.dispatch = DispatchShape::ErasedObject;
         let placement = crate::storage_strategy::StoragePlacement::new(true, true, false);
         shape.native_allocation = placement;
         let actual = specialize_nominal_resolved_return_shape(
-            &RepresentationPlan::default(), &shape, &parse("Supplier<Optional<String>>"),
+            &RepresentationPlan::default(), &shape, &parse("Supplier<java.util.Optional<String>>"),
         );
-        assert_eq!(actual.java_ty, parse("Optional<Supplier<Optional<String>>>"));
-        assert_eq!(actual.nominal_java_type(), &parse("Supplier<Optional<String>>"));
+        assert_eq!(actual.java_ty, parse("Nullable<Supplier<java.util.Optional<String>>>"));
+        assert_eq!(actual.nominal_java_type(), &parse("Supplier<java.util.Optional<String>>"));
         assert_eq!(actual.native_allocation, placement);
     }
 
     #[test]
     fn nominal_sam_resolved_return_does_not_replay_unmapped_generic_owner_children() {
-        let parse = crate::parser::parse_hierarchy_type;
-        let mut shape = RustSlotShape::for_storage(parse("Parent<Optional<T>>"));
+        let parse = storage_type;
+        let mut shape = RustSlotShape::for_storage(parse("Parent<Nullable<T>>"));
         shape.retain_nominal_java_type(&parse("Parent<T>"));
         let actual = specialize_nominal_resolved_return_shape(
             &RepresentationPlan::default(), &shape, &parse("Child<String>"),
@@ -2362,13 +2337,13 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_follows_direct_invocation_result_domain() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse(
-            "Supplier<ToIntBiFunction<Child, Optional<Integer>>>",
+            "Supplier<ToIntBiFunction<Child, Nullable<Integer>>>",
         ));
         parent.retain_nominal_java_type(&parse("Supplier<ToIntBiFunction<Child, Integer>>"));
         let mut result = RustSlotShape::for_storage(parse(
-            "ToIntBiFunction<Child, Optional<Integer>>",
+            "ToIntBiFunction<Child, Nullable<Integer>>",
         ));
         let physical = result.java_ty.clone();
         inherit_native_functional_value_domain(
@@ -2380,16 +2355,16 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_keeps_applied_result_wrapper_above_child_domain() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse(
-            "Iterable<ToIntBiFunction<Child, Optional<Integer>>>",
+            "Iterable<ToIntBiFunction<Child, Nullable<Integer>>>",
         ));
         parent.retain_nominal_java_type(&parse("Iterable<ToIntBiFunction<Child, Integer>>"));
         let child_placement =
             crate::storage_strategy::StoragePlacement::new(true, true, false);
         parent.require_native_allocation_at(&[0], child_placement);
         let mut result = RustSlotShape::for_storage(parse(
-            "Iterator<ToIntBiFunction<Child, Optional<Integer>>>",
+            "Iterator<ToIntBiFunction<Child, Nullable<Integer>>>",
         ));
         let physical = result.java_ty.clone();
         let owner_placement = result.native_allocation;
@@ -2407,21 +2382,21 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_uses_input_variance_and_keeps_shared_endpoint_ambiguity() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse(
-            "ToIntFunction<Optional<? super Supplier<Optional<Integer>>>>",
+            "ToIntFunction<Nullable<? super Supplier<Nullable<Integer>>>>",
         ));
         parent.retain_nominal_java_type(&parse("ToIntFunction<? super Supplier<Integer>>"));
-        let mut input = RustSlotShape::for_storage(parse("Optional<Supplier<Optional<Integer>>>"));
+        let mut input = RustSlotShape::for_storage(parse("Nullable<Supplier<Nullable<Integer>>>"));
         inherit_native_functional_value_domain(
             &mut input, &parent, crate::stdlib::FunctionalTypeSource::TypeArgument(0),
         );
         assert_eq!(input.nominal_java_type(), &parse("Supplier<Integer>"));
         let mut shared = RustSlotShape::for_storage(parse(
-            "UnaryOperator<Optional<? super Supplier<Optional<Integer>>>>",
+            "UnaryOperator<Nullable<? super Supplier<Nullable<Integer>>>>",
         ));
         shared.retain_nominal_java_type(&parse("UnaryOperator<? super Supplier<Integer>>"));
-        let mut value = RustSlotShape::for_storage(parse("Supplier<Optional<Integer>>"));
+        let mut value = RustSlotShape::for_storage(parse("Supplier<Nullable<Integer>>"));
         value.retain_nominal_java_type(&parse("Supplier<Integer>"));
         let original = value.clone();
         inherit_native_functional_value_domain(
@@ -2432,23 +2407,23 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_survives_native_stored_child_projection() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse(
-            "List<ToIntBiFunction<Child, Optional<Integer>>>",
+            "List<ToIntBiFunction<Child, Nullable<Integer>>>",
         ));
         parent.retain_nominal_java_type(&parse("List<ToIntBiFunction<Child, Integer>>"));
         let child = native_collection_stored_child_shape(
             &parent, 0, &FactSet::default(), &RepresentationPlan::default(),
         ).unwrap();
-        assert_eq!(child.java_ty, parse("ToIntBiFunction<Child, Optional<Integer>>"));
+        assert_eq!(child.java_ty, parse("ToIntBiFunction<Child, Nullable<Integer>>"));
         assert_eq!(child.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
     }
 
     #[test]
     fn nominal_sam_descriptor_follows_map_value_view_instead_of_key() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut parent = RustSlotShape::for_storage(parse(
-            "Map<String, ToIntBiFunction<Child, Optional<Integer>>>",
+            "Map<String, ToIntBiFunction<Child, Nullable<Integer>>>",
         ));
         parent.retain_nominal_java_type(&parse(
             "Map<String, ToIntBiFunction<Child, Integer>>",
@@ -2468,9 +2443,9 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_survives_native_storage_normalization() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut value = RustSlotShape::for_storage(parse(
-            "ToIntBiFunction<Child, Optional<Integer>>",
+            "ToIntBiFunction<Child, Nullable<Integer>>",
         ));
         value.retain_nominal_java_type(&parse("ToIntBiFunction<Child, Integer>"));
         let normalized = native_collection_storage_value_shape(
@@ -2481,40 +2456,40 @@ mod tests {
 
     #[test]
     fn nominal_sam_binding_substitution_preserves_genuine_optional_actual() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let mut shape = RustSlotShape::for_storage(parse(
-            "Function<Optional<T>, Optional<Integer>>",
+            "Function<Nullable<T>, Nullable<Integer>>",
         ));
         shape.retain_nominal_java_type(&parse("Function<T, Integer>"));
         let bindings = std::collections::HashMap::from([
-            ("T".into(), parse("Optional<String>")),
+            ("T".into(), parse("java.util.Optional<String>")),
         ]);
         let specialized = substitute_slot_shape_java_types(&shape, &bindings, &bindings);
         assert_eq!(specialized.java_ty,
-            parse("Function<Optional<Optional<String>>, Optional<Integer>>"));
+            parse("Function<Nullable<java.util.Optional<String>>, Nullable<Integer>>"));
         assert_eq!(specialized.nominal_java_type(),
-            &parse("Function<Optional<String>, Integer>"));
+            &parse("Function<java.util.Optional<String>, Integer>"));
     }
 
     #[test]
     fn nominal_sam_binding_substitution_separates_physical_actual_qualifiers() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let shape = RustSlotShape::for_storage(parse("Function<T, Integer>"));
         let specialized = substitute_slot_shape_java_types(
             &shape,
-            &std::collections::HashMap::from([("T".into(), parse("Optional<String>"))]),
+            &std::collections::HashMap::from([("T".into(), parse("Nullable<String>"))]),
             &std::collections::HashMap::from([("T".into(), parse("String"))]),
         );
-        assert_eq!(specialized.java_ty, parse("Function<Optional<String>, Integer>"));
+        assert_eq!(specialized.java_ty, parse("Function<Nullable<String>, Integer>"));
         assert_eq!(specialized.nominal_java_type(), &parse("Function<String, Integer>"));
     }
 
     #[test]
     fn nominal_sam_descriptor_specializes_inside_both_wildcard_bounds() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         for bound in ["extends", "super"] {
             let mut shape = RustSlotShape::for_storage(parse(&format!(
-                "Supplier<? {bound} Function<T, Optional<Integer>>>",
+                "Supplier<? {bound} Function<T, Nullable<Integer>>>",
             )));
             shape.retain_nominal_java_type(&parse(&format!(
                 "Supplier<? {bound} Function<T, Integer>>",
@@ -2523,7 +2498,7 @@ mod tests {
                 "Supplier<? {bound} Function<String, Integer>>",
             )));
             assert_eq!(specialized.java_ty, parse(&format!(
-                "Supplier<? {bound} Function<String, Optional<Integer>>>",
+                "Supplier<? {bound} Function<String, Nullable<Integer>>>",
             )));
             assert_eq!(specialized.nominal_java_type(), &parse(&format!(
                 "Supplier<? {bound} Function<String, Integer>>",
@@ -2533,9 +2508,9 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_specializes_inside_intersection_bounds() {
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let physical = JavaType::Intersection(vec![
-            parse("Function<T, Optional<Integer>>"), parse("Marker"),
+            parse("Function<T, Nullable<Integer>>"), parse("Marker"),
         ]);
         let nominal = JavaType::Intersection(vec![
             parse("Function<T, Integer>"), parse("Marker"),
@@ -2546,7 +2521,7 @@ mod tests {
             parse("Function<String, Integer>"), parse("Marker"),
         ]));
         assert_eq!(specialized.java_ty, JavaType::Intersection(vec![
-            parse("Function<String, Optional<Integer>>"), parse("Marker"),
+            parse("Function<String, Nullable<Integer>>"), parse("Marker"),
         ]));
         assert_eq!(specialized.nominal_java_type(), &JavaType::Intersection(vec![
             parse("Function<String, Integer>"), parse("Marker"),
@@ -2555,27 +2530,27 @@ mod tests {
 
     #[test]
     fn nominal_sam_descriptor_survives_direct_source_contract_reprojection() {
-        let parse = crate::parser::parse_hierarchy_type;
-        let mut shape = RustSlotShape::for_storage(parse("Optional<T>"));
+        let parse = storage_type;
+        let mut shape = RustSlotShape::for_storage(parse("Nullable<T>"));
         shape.retain_nominal_java_type(&parse("T"));
         let specialized = specialize_source_contract_shape(
             &shape,
             &std::collections::HashMap::from([("T".into(), parse("Function<String, Integer>"))]),
             &RepresentationPlan::default(),
         );
-        assert_eq!(specialized.java_ty, parse("Optional<Function<String, Integer>>"));
+        assert_eq!(specialized.java_ty, parse("Nullable<Function<String, Integer>>"));
         assert_eq!(specialized.nominal_java_type(), &parse("Function<String, Integer>"));
     }
 
     #[test]
     fn slot_specialization_retains_nested_collection_carriers_and_nullability() {
-        let parse = crate::parser::parse_hierarchy_type;
-        let mut shape = RustSlotShape::for_storage(parse("List<Optional<Set<Item>>>"));
+        let parse = storage_type;
+        let mut shape = RustSlotShape::for_storage(parse("List<Nullable<Set<Item>>>"));
         shape
             .nested_collection_views
             .push((parse("Set<Item>"), ViewShape::JavaSemanticHash));
         let specialized = specialize_slot_shape_java_type(&shape, &parse("List<Set<String>>"));
-        assert_eq!(specialized.java_ty, parse("List<Optional<Set<String>>>"));
+        assert_eq!(specialized.java_ty, parse("List<Nullable<Set<String>>>"));
         assert_eq!(
             specialized.nested_collection_views,
             vec![(parse("Set<String>"), ViewShape::JavaSemanticHash)]

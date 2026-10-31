@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 mod inference_capture;
+mod native_optional;
+pub(crate) use native_optional::normalize_units as normalize_native_optional_units;
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::diagnostics::DiagnosticBag;
@@ -30,6 +32,7 @@ pub struct ResolvedProgram {
 
 #[derive(Debug, Clone)]
 pub struct SourceSymbols {
+    native_optional_units_canonical: bool,
     symbols: ProgramSymbols,
     type_parameter_catalog: crate::scoped_type_parameters::BinderCatalog,
 }
@@ -463,10 +466,19 @@ pub fn resolve_program_with_source_program_and_facts(
 }
 
 pub fn source_symbols_from_program(source_program: &Program) -> SourceSymbols {
+    source_symbols_from_program_mode(source_program, false)
+}
+
+pub(crate) fn source_symbols_from_canonical_program(source_program: &Program) -> SourceSymbols {
+    source_symbols_from_program_mode(source_program, true)
+}
+
+fn source_symbols_from_program_mode(source_program: &Program, canonical: bool) -> SourceSymbols {
     let mut symbol_program = source_program.clone();
     let type_parameter_catalog =
         crate::scoped_type_parameters::BinderCatalog::collect(&mut symbol_program);
     type_parameter_catalog.normalize(&mut symbol_program);
+    if !canonical { normalize_native_optional_units(&mut [&mut symbol_program]); }
     crate::class_initialization::materialize(&mut symbol_program);
     let mut diagnostics = DiagnosticBag::new();
     qualify_nested_type_names(&mut symbol_program);
@@ -490,6 +502,7 @@ pub fn source_symbols_from_program(source_program: &Program) -> SourceSymbols {
         assign_type_rust_names(ty, &mut diagnostics, &program_counts);
     }
     SourceSymbols {
+        native_optional_units_canonical: canonical,
         symbols: ProgramSymbols::from_program(&symbol_program),
         type_parameter_catalog,
     }
@@ -550,6 +563,7 @@ pub fn resolve_program_with_source_symbols_and_facts(
     let mut diagnostics = diagnostics;
     let mut program = program.clone();
     source_symbols.normalize_type_parameters(&mut program);
+    if !source_symbols.native_optional_units_canonical { normalize_native_optional_units(&mut [&mut program]); }
     crate::class_initialization::materialize(&mut program);
     qualify_explicitly_imported_nested_type_names(&mut program);
     qualify_nested_type_names(&mut program);
@@ -7299,24 +7313,37 @@ fn native_optional_empty_call(
     symbols: &ProgramSymbols,
     env: &TypeEnv,
 ) -> Option<ResolvedCall> {
-    if name != "empty" || !args.is_empty() || type_args.len() > 1 { return None; }
+    if type_args.len() > 1 { return None; }
     let owner = unshadowed_intrinsic_static_owner(receiver, current_type, symbols, env)?;
-    let crate::call_plan::CallTargetPlan::NativeJavaStatic {
-        method: crate::call_plan::NativeJavaStaticMethod::OptionalEmpty,
-    } = crate::call_plan::plan_native_java_static_owner_call(&owner, name, Some(args), env)? else { return None; };
-    let expected_element = expected.and_then(|ty| match ty {
-        JavaType::Named { name, args } if args.len() == 1
-            && matches!(name.as_str(), "Optional" | "java.util.Optional")
-            && symbols.source_type_kind(name).is_none() => args.first(),
-        _ => None,
+    let crate::call_plan::CallTargetPlan::NativeJavaStatic { method } =
+        crate::call_plan::plan_native_java_static_owner_call(&owner, name, Some(args), env)? else { return None; };
+    if !matches!(method, crate::call_plan::NativeJavaStaticMethod::OptionalEmpty
+        | crate::call_plan::NativeJavaStaticMethod::OptionalOf
+        | crate::call_plan::NativeJavaStaticMethod::OptionalOfNullable) { return None; }
+    let simple = owner.strip_prefix("java.util.").unwrap_or(&owner);
+    if !matches!(simple, "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble") { return None; }
+    let canonical_owner = format!("java.util.{simple}");
+    let primitive = crate::stdlib::primitive_optional_payload(&canonical_owner);
+    if primitive.is_some() && (name == "ofNullable" || !type_args.is_empty()) { return None; }
+    let expected_element = expected.and_then(|ty| {
+        let ty = crate::types::nullable_element_type(ty).unwrap_or_else(|| ty.clone());
+        match ty {
+            JavaType::Named { name, args } if name == "java.util.Optional" && args.len() == 1
+                && symbols.source_type_kind(&name).is_none() => args.into_iter().next(),
+            _ => None,
+        }
     });
-    let result = type_args.first().cloned().or_else(|| expected_element.cloned())
+    let result = primitive.map(JavaType::Primitive).or_else(|| type_args.first().cloned())
+        .or(expected_element).or_else(|| args.first().map(|arg| {
+            let actual = infer_expr_type(arg, env);
+            crate::types::nullable_element_type(&actual).unwrap_or_else(|| crate::types::generic_read_type(&actual))
+        })).filter(|ty| !is_null_type(ty))
         .unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() });
     Some(ResolvedCall {
-        declaring_type: "java.util.Optional".into(), rust_name: "empty".into(), kind: CallKind::Static,
-        type_args: vec![result.clone()],
-        return_type: JavaType::Named { name: "java.util.Optional".into(), args: vec![result] },
-        arg_target_types: Vec::new(), arg_coercions: Vec::new(),
+        declaring_type: canonical_owner.clone(), rust_name: crate::parser::to_snake_case(name), kind: CallKind::Static,
+        type_args: if primitive.is_some() { vec![] } else { vec![result.clone()] },
+        return_type: JavaType::Named { name: canonical_owner, args: if primitive.is_some() { vec![] } else { vec![result.clone()] } },
+        arg_target_types: if args.is_empty() { vec![] } else { vec![result] }, arg_coercions: Vec::new(),
     })
 }
 
@@ -14939,5 +14966,37 @@ mod nullable_stage0_frontend_tests {
         assert!(!contains_type_parameter(&solved, "__ScopedT"));
         assert_eq!(crate::java_type_substitution::java_type_text(&solved),
             "Nullable<java.util.List<? extends Nullable<java.lang.String>>>");
+    }
+}
+
+#[cfg(test)]
+mod nullable_phase1_optional_factory_tests {
+    use super::*;
+    #[test]
+    fn nullable_phase1_selected_optional_factories_keep_own_owner_and_target_argument() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.Optional;
+            import java.util.OptionalInt;
+            class Probe {
+                static class Base {} static class Child extends Base {}
+                static Optional<Base> wide(Child child) { return Optional.<Base>of(child); }
+                static Optional<String> absent() { return Optional.empty(); }
+                static Optional<String> nullable(String value) { return Optional.ofNullable(value); }
+                static Optional raw() { return Optional.empty(); }
+                static OptionalInt primitive() { return OptionalInt.of(4); }
+            }
+        "#);
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        let owner = resolved.program.types.iter().find(|ty| ty.name == "Probe").unwrap();
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let Some(body) = &method.body else { continue; };
+            let Stmt::Return(Some(Expr::Call { resolved: Some(call), .. })) = &body.statements[0] else { panic!("selected {}", method.name); };
+            let JavaType::Named { name, args } = &call.return_type else { panic!("factory return"); };
+            assert_eq!(name, if method.name == "primitive" { "java.util.OptionalInt" } else { "java.util.Optional" });
+            if method.name == "primitive" { assert!(args.is_empty()); }
+            else if method.name == "raw" { assert_eq!(args, &[crate::parser::parse_hierarchy_type("java.lang.Object")]); }
+            else { assert_eq!(&call.return_type, &method.return_type, "{}", method.name); }
+        }
     }
 }

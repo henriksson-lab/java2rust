@@ -4278,6 +4278,6 @@ mod nullable_stage0_source_name_tests {
         assert_ne!(storage, field.ty);
         assert_ne!(storage, parse_hierarchy_type("Optional<String>"));
         assert_ne!(storage, parse_hierarchy_type("java.util.Optional<String>"));
-        assert!(matches!(crate::types::optional_java_type(JavaType::String), JavaType::Named { ref name, .. } if name == "Optional"));
+        assert!(matches!(crate::types::optional_java_type(JavaType::String), JavaType::Nullable(_)));
     }
 }

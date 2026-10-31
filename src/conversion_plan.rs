@@ -2106,10 +2106,14 @@ pub fn optional_shape_coercion_policy_with_facts(
                 && actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
                 && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
             {
-                let actual_element_ty = actual.optional_element_type().unwrap();
-                let target_element_ty = target.optional_element_type().unwrap();
-                let actual_element = optional_element_slot_shape_with_facts(actual, actual_element_ty.clone(), facts);
-                let target_element = optional_element_slot_shape_with_facts(target, target_element_ty.clone(), facts);
+                let mut actual_element = native_optional_payload_slot_shape_with_facts(actual, facts)
+                    .expect("positive required native Optional payload");
+                let target_element = native_optional_payload_slot_shape_with_facts(target, facts)
+                    .expect("positive required native Optional payload");
+                actual_element.ownership = OwnershipShape::SharedBorrow;
+                actual_element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                let actual_element_ty = actual_element.java_ty.clone();
+                let target_element_ty = target_element.java_ty.clone();
                 // Borrow the genuine container, then recover each contained
                 // reference with its existing header/clone_box adapter. The
                 // map preserves an empty Optional; it is not an outer-null map.
@@ -2203,11 +2207,10 @@ pub(crate) fn genuine_native_optional_reference(
     facts: &EffectiveFacts<'_>,
 ) -> bool {
     let nominal = shape.nominal_java_type();
-    matches!(nominal, JavaType::Named { name, .. }
-        if matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
-            "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"))
-        && shape.optional_element_type().is_some()
-        && !facts.has_parsed_source_definition(nominal)
+    let physical = crate::types::nullable_element_type(&shape.java_ty)
+        .unwrap_or_else(|| shape.java_ty.clone());
+    crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(nominal, facts).is_some()
+        && crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(&physical, facts).is_some()
 }
 
 pub(crate) fn native_optional_descriptors_match(left: &JavaType, right: &JavaType) -> bool {
@@ -2261,8 +2264,7 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         if matches!(
             element_shape.ownership,
             OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
-        ) && !(option_shape.borrow_target == crate::slot_shape::BorrowTarget::Carrier
-            && genuine_native_optional_reference(option_shape, &EffectiveFacts::new(facts)))
+        ) && option_shape.borrow_target != crate::slot_shape::BorrowTarget::Carrier
             && let DispatchShape::BoxedDynTrait { trait_name } = &element_shape.dispatch
         {
             // Match signature rendering: a borrowed optional interface is
@@ -2292,23 +2294,6 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         element_shape.java_ty = element_ty;
     }
     element_shape.normalize_owned_string_payload_view();
-    if genuine_native_optional_reference(option_shape, &EffectiveFacts::new(facts))
-        && !crate::shape_projection::has_synthetic_outer_optional(option_shape)
-    {
-        // A genuine Java container consumes its logical child; unwrapping a
-        // synthetic null shell above leaves the original descriptor intact.
-        let nominal = RustSlotShape::nominal_child_type_at_path(option_shape.nominal_java_type(), &[0])
-            .or_else(|| match option_shape.nominal_java_type() {
-                JavaType::Named { name, .. } => crate::stdlib::primitive_optional_payload(name)
-                    .map(JavaType::Primitive),
-                _ => None,
-            });
-        if let Some(nominal) = nominal {
-            element_shape.retain_nominal_java_type(&nominal);
-        }
-        element_shape.nested_native_allocations.clear();
-        element_shape.inherit_native_collection_child(option_shape, 0);
-    }
     if matches!(element_shape.java_ty, JavaType::String)
         && matches!(element_shape.ownership, OwnershipShape::SharedBorrow)
         && matches!(element_shape.view, ViewShape::Str)
@@ -2316,6 +2301,59 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         element_shape.dispatch = DispatchShape::Concrete;
     }
     element_shape
+}
+
+/// Project a genuine Java Optional's present value. This consumes logical
+/// child zero; removing a Nullable reference shell is a separate operation.
+/// Present native Optional payloads cannot be Java null, including ofNullable.
+pub(crate) fn native_optional_payload_slot_shape_with_facts(
+    container: &RustSlotShape,
+    facts: &FactSet,
+) -> Option<RustSlotShape> {
+    native_optional_payload_slot_shape_with_effective_facts(container, &EffectiveFacts::new(facts))
+}
+
+pub(crate) fn native_optional_payload_slot_shape_with_effective_facts(
+    container: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+) -> Option<RustSlotShape> {
+    let payload = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(
+        &container.java_ty, facts,
+    )?;
+    let nominal = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(
+        container.nominal_java_type(), facts,
+    )?;
+    let payload = crate::types::nullable_element_type(&payload).unwrap_or(payload);
+    let mut value = RustSlotShape::for_storage(payload);
+    value.ownership = OwnershipShape::Owned;
+    value.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    value.retain_nominal_java_type(&nominal);
+    value.inherit_native_collection_child(container, 0);
+    value.inherit_nested_collection_views(container);
+    // Existing solved container annotations may already select the contained
+    // source hierarchy/reference ABI. Retain that proof rather than replacing
+    // it with a context-free source-type guess.
+    if !matches!(container.dispatch, DispatchShape::Concrete)
+        && !matches!(value.java_ty, JavaType::Primitive(_) | JavaType::Void)
+        && crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(&value.java_ty, facts).is_none()
+    {
+        value.dispatch = crate::shape_projection::escaping_role_dispatch_policy(container.dispatch.clone())
+            .into_projected_dispatch();
+        value.view = container.view.clone();
+        return Some(value);
+    }
+    if let JavaType::Named { name, .. } = &value.java_ty
+        && facts.object_safe_trait_fact_for_name(name) == Some(true)
+    {
+        value.dispatch = DispatchShape::BoxedDynTrait { trait_name: name.clone() };
+        value.view = ViewShape::DynTraitView;
+    } else if let Some(HierarchyStrategy::DynTrait { trait_name }) =
+        facts.object_representation_override_strategy_for(&value.java_ty)
+    {
+        value.dispatch = DispatchShape::BoxedDynTrait { trait_name: trait_name.clone() };
+        value.view = ViewShape::DynTraitView;
+    }
+    Some(value)
 }
 
 pub fn optional_element_target_match_policy(
@@ -6196,6 +6234,44 @@ fn java_type_is_erased_object_like(java_ty: &JavaType) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_optional_payload_projection_consumes_child_and_requires_present_value() {
+        let facts = FactSet::default();
+        let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<java.util.Optional<Packet>>");
+        let inner = crate::parser::parse_hierarchy_type("java.util.Optional<Packet>");
+        let mut parent = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Optional".into(),
+            args: vec![crate::types::nullable_java_type(inner.clone())],
+        });
+        parent.retain_nominal_java_type(&nominal);
+        parent.ownership = OwnershipShape::SharedBorrow;
+        parent.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        let domain = crate::storage_strategy::StoragePlacement::new(true, false, true);
+        parent.require_native_allocation_at(&[0, 0], domain);
+        let payload = native_optional_payload_slot_shape_with_facts(&parent, &facts).unwrap();
+        assert_eq!(payload.java_ty, inner, "present Java payload cannot be null, but may be an empty genuine Optional");
+        assert_eq!(payload.nominal_java_type(), &inner);
+        assert_eq!(payload.ownership, OwnershipShape::Owned, "get copies canonical payload independently of container borrowing");
+        assert_eq!(payload.borrow_target, crate::slot_shape::BorrowTarget::Carrier);
+        assert!(payload.nested_native_allocations.contains(&(vec![0], domain)), "native Optional consumes logical child zero: {payload:?}");
+        let nullable = RustSlotShape::for_storage(crate::types::nullable_java_type(parent.java_ty.clone()));
+        assert!(native_optional_payload_slot_shape_with_facts(&nullable, &facts).is_none(), "caller must check only the synthetic outer receiver first");
+        for (name, primitive) in [
+            ("java.util.OptionalInt", PrimitiveType::Int),
+            ("java.util.OptionalLong", PrimitiveType::Long),
+            ("java.util.OptionalDouble", PrimitiveType::Double),
+        ] {
+            let value = native_optional_payload_slot_shape_with_facts(
+                &RustSlotShape::for_storage(JavaType::Named { name: name.into(), args: vec![] }), &facts,
+            ).unwrap();
+            assert_eq!(value.java_ty, JavaType::Primitive(primitive));
+            assert_eq!(value.ownership, OwnershipShape::Owned);
+        }
+        assert!(native_optional_payload_slot_shape_with_facts(
+            &RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("Optional<Packet>")), &facts,
+        ).is_none(), "unproven source-name Optional never gains native payload projection");
+    }
+
     #[test]
     fn native_optional_owned_storage_preserves_empty_and_canonical_reference_recovery() {
         let parsed = crate::parser::parse_java_source("interface Source {} class Packet {}");

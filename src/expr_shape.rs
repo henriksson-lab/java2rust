@@ -1691,7 +1691,7 @@ fn infer_expr_shape_with_context_and_external_index(
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
-        && name == "get" && args.is_empty()
+        && matches!(name.as_str(), "get" | "getAsInt" | "getAsLong" | "getAsDouble") && args.is_empty()
         && let Some(facts) = ctx.facts
         && matches!(crate::call_plan::plan_call_target_with_facts_and_arity(
             Some(receiver), name, 0, resolved.as_ref(), facts, env.type_env(),
@@ -2215,25 +2215,14 @@ pub(crate) fn native_optional_get_value_shape(
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
     let parent = infer_expr_shape_with_context(receiver, env, ctx);
-    let JavaType::Named { name, args } = parent.nominal_java_type() else { return None; };
-    let owner = env.type_env().static_type_alias(name).unwrap_or(name);
-    if args.len() != 1
-        || !matches!(owner, "Optional" | "java.util.Optional" | "JavaUtilOptional")
-        || crate::call_plan::java_type_owner_is_parsed_source(owner, env.type_env(), ctx.facts?)
-    { return None; }
-    let nominal = args[0].clone();
     let mut genuine = parent.clone();
-    if crate::shape_projection::has_synthetic_outer_optional(&genuine) {
-        genuine.java_ty = genuine.optional_element_type()?;
+    if let Some(required) = crate::types::nullable_element_type(&genuine.java_ty) {
+        genuine.java_ty = required;
     }
-    let payload = genuine.optional_element_type()?;
-    let mut value = crate::conversion_plan::optional_element_slot_shape_with_facts(
-        &genuine, payload, ctx.facts?,
-    );
-    value.ownership = OwnershipShape::Owned;
-    value.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    value.retain_nominal_java_type(&nominal);
-    Some(value)
+    let value = crate::conversion_plan::native_optional_payload_slot_shape_with_facts(&genuine, ctx.facts?)?;
+    Some(if let Some(representations) = ctx.representations {
+        crate::shape_projection::native_collection_storage_value_shape(value, ctx.facts?, representations)
+    } else { value })
 }
 
 pub(crate) fn native_optional_or_else_value_shape(
@@ -2615,13 +2604,14 @@ fn native_java_call_expr_shape(
         env.type_env(),
     );
     if matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaStatic {
-        method: crate::call_plan::NativeJavaStaticMethod::OptionalEmpty,
+        method: crate::call_plan::NativeJavaStaticMethod::OptionalEmpty
+            | crate::call_plan::NativeJavaStaticMethod::OptionalOf
+            | crate::call_plan::NativeJavaStaticMethod::OptionalOfNullable,
     }) && let Some(call) = resolved
-        && matches!(&call.return_type, JavaType::Named { name, args }
-            if matches!(name.as_str(), "Optional" | "java.util.Optional") && args.len() == 1)
+        && crate::stdlib::canonical_native_optional_payload_type(&call.return_type, facts).is_some()
     {
-        // This is an empty genuine Optional object, not a Java null result.
-        // The resolver has already applied its Java target type.
+        // Factories create a required genuine container. Java null belongs to
+        // ofNullable's input, never to its returned container.
         return Some(value_shape_or_conservative(ctx, call.return_type.clone()));
     }
     if matches!(&target, crate::call_plan::CallTargetPlan::NativeJavaStatic {
@@ -3969,24 +3959,29 @@ fn infer_indexed_assignment_target_shape(
 
 #[cfg(test)]
 mod tests {
+    fn nullable(ty: JavaType) -> JavaType { JavaType::Nullable(Box::new(ty)) }
+    fn generic(owner: &str, args: Vec<JavaType>) -> JavaType {
+        JavaType::Named { name: owner.into(), args }
+    }
+
     #[test]
     fn native_optional_or_else_result_joins_fallback_null_without_peeling_genuine_optional() {
         let parse = crate::parser::parse_hierarchy_type;
         let facts = FactSet::default();
         let representations = RepresentationPlan::default();
         let mut env = ShapeEnv::new();
-        let mut receiver = RustSlotShape::for_storage(parse("Optional<java.util.Optional<Value>>"));
+        let mut receiver = RustSlotShape::for_storage(nullable(parse("java.util.Optional<Value>")));
         receiver.retain_nominal_java_type(&parse("java.util.Optional<Value>"));
         env.insert_local_shape("option", receiver);
         env.insert_local_shape("required", RustSlotShape::for_storage(parse("Value")));
-        let mut nullable = RustSlotShape::for_storage(parse("Optional<Value>"));
-        nullable.retain_nominal_java_type(&parse("Value"));
-        env.insert_local_shape("nullable", nullable);
+        let mut nullable_shape = RustSlotShape::for_storage(nullable(parse("Value")));
+        nullable_shape.retain_nominal_java_type(&parse("Value"));
+        env.insert_local_shape("nullable", nullable_shape);
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
-        for (fallback, expected) in [("required", "Value"), ("nullable", "Optional<Value>"), ("null", "Optional<Value>")] {
+        for (fallback, expected) in [("required", parse("Value")), ("nullable", nullable(parse("Value"))), ("null", nullable(parse("Value")))] {
             let expr = crate::parser::parse_expr(&format!("option.orElse({fallback})"));
             let result = infer_expr_shape_with_context(&expr, &env, ctx);
-            assert_eq!(result.java_ty, parse(expected), "{fallback}: {result:?}");
+            assert_eq!(result.java_ty, expected, "{fallback}: {result:?}");
             assert_eq!(result.nominal_java_type(), &parse("Value"));
             assert_eq!(result.ownership, OwnershipShape::Owned);
         }
@@ -4011,18 +4006,18 @@ mod tests {
         let parse = crate::parser::parse_hierarchy_type;
         let facts = FactSet::default();
         let representations = RepresentationPlan::default();
-        let mut source = RustSlotShape::for_storage(parse("Stream<Optional<Value>>"));
+        let mut source = RustSlotShape::for_storage(generic("Stream", vec![nullable(parse("Value"))]));
         source.retain_nominal_java_type(&parse("Stream<Value>"));
         let mut env = ShapeEnv::new();
         env.insert_local_shape("stream", source);
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
         let collect = crate::parser::parse_expr("stream.limit(1).collect(Collectors.toList())");
         let collection = native_stream_materialized_collection_shape(&collect, &env, ctx).unwrap();
-        assert_eq!(collection.java_ty, parse("List<Optional<Value>>"));
+        assert_eq!(collection.java_ty, generic("List", vec![nullable(parse("Value"))]));
         assert_eq!(collection.nominal_java_type(), &parse("List<Value>"));
         let get = crate::parser::parse_expr("stream.limit(1).collect(Collectors.toList()).get(0)");
         let value = infer_expr_shape_with_context(&get, &env, ctx);
-        assert_eq!(value.java_ty, parse("Optional<Value>"));
+        assert_eq!(value.java_ty, nullable(parse("Value")));
         assert_eq!(value.nominal_java_type(), &parse("Value"));
         assert_eq!(value.ownership, OwnershipShape::Owned);
     }
@@ -4032,7 +4027,7 @@ mod tests {
         let parse = crate::parser::parse_hierarchy_type;
         let facts = FactSet::default();
         let representations = RepresentationPlan::default();
-        let mut parent = RustSlotShape::for_storage(parse("Optional<java.util.Optional<Value>>"));
+        let mut parent = RustSlotShape::for_storage(nullable(parse("java.util.Optional<Value>")));
         parent.retain_nominal_java_type(&parse("java.util.Optional<Value>"));
         parent.ownership = OwnershipShape::SharedBorrow;
         parent.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
@@ -4053,9 +4048,7 @@ mod tests {
         let parse = crate::parser::parse_hierarchy_type;
         let facts = FactSet::default();
         let representations = RepresentationPlan::default();
-        let mut supplier = RustSlotShape::for_storage(parse(
-            "Supplier<Optional<java.util.Optional<Value>>>",
-        ));
+        let mut supplier = RustSlotShape::for_storage(generic("Supplier", vec![nullable(parse("java.util.Optional<Value>"))]));
         supplier.retain_nominal_java_type(&parse("Supplier<java.util.Optional<Value>>"));
         supplier.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
         let result_domain = crate::storage_strategy::StoragePlacement::new(true, false, false);
@@ -4075,7 +4068,7 @@ mod tests {
         };
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
         let shape = native_iterator_stream_factory_shape(&expr, &env, ctx).unwrap();
-        assert_eq!(shape.java_ty, parse("java.util.stream.Stream<Optional<java.util.Optional<Value>>>"));
+        assert_eq!(shape.java_ty, generic("java.util.stream.Stream", vec![nullable(parse("java.util.Optional<Value>"))]));
         assert_eq!(shape.nominal_java_type(), &parse("java.util.stream.Stream<java.util.Optional<Value>>"));
         assert!(!shape.native_allocation.sync(), "captured owner does not own produced value domain");
         assert_eq!(shape.nested_native_allocations.iter().find(|(path, _)| path.as_slice() == [0]).map(|(_, value)| *value), Some(result_domain));
@@ -4095,7 +4088,7 @@ mod tests {
             type_args: Vec::new(), args: vec![Expr::Literal(crate::java_ir::Literal::Int(0))], resolved: None,
         };
         let read = infer_expr_shape_with_context(&get, &env, ctx);
-        assert_eq!(read.java_ty, parse("Optional<java.util.Optional<Value>>"));
+        assert_eq!(read.java_ty, nullable(parse("java.util.Optional<Value>")));
         assert_eq!(read.nominal_java_type(), &parse("java.util.Optional<Value>"));
     }
 
@@ -4104,13 +4097,13 @@ mod tests {
         let parse = crate::parser::parse_hierarchy_type;
         let facts = FactSet::default();
         let representations = RepresentationPlan::default();
-        let mut supplier = RustSlotShape::for_storage(parse("Supplier<Supplier<Optional<Integer>>>"));
+        let mut supplier = RustSlotShape::for_storage(generic("Supplier", vec![generic("Supplier", vec![nullable(parse("Integer"))])]));
         supplier.retain_nominal_java_type(&parse("Supplier<Supplier<Integer>>"));
         let mut env = ShapeEnv::new();
         env.insert_local_shape("supplier", supplier);
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
         let result = native_stream_generate_supplier_result_shape(&Expr::Var("supplier".into()), &env, ctx).unwrap();
-        assert_eq!(result.java_ty, parse("Supplier<Optional<Integer>>"));
+        assert_eq!(result.java_ty, generic("Supplier", vec![nullable(parse("Integer"))]));
         assert_eq!(result.nominal_java_type(), &parse("Supplier<Integer>"));
         assert!(native_stream_generate_supplier_result_shape(
             &Expr::Literal(crate::java_ir::Literal::Null), &env, ctx,
@@ -4129,7 +4122,7 @@ mod tests {
         };
         let facts = FactSet::default();
         let shape = infer_expr_shape_with_context(&expr, &env, ExprShapeContext::new(None, None, Some(&facts)));
-        assert_eq!(shape.java_ty, parse("Optional<java.util.Optional<Value>>"));
+        assert_eq!(shape.java_ty, nullable(parse("java.util.Optional<Value>")));
         assert_eq!(shape.nominal_java_type(), &parse("java.util.Optional<Value>"));
     }
 
@@ -4164,12 +4157,9 @@ mod tests {
         let ctx = ExprShapeContext::new(None, Some(&representations), Some(&facts));
         for retained in [false, true] {
             for nullable_facade in [false, true] {
-                let callback = if nullable_facade {
-                    "Optional<ToIntBiFunction<Child, Optional<Integer>>>"
-                } else {
-                    "ToIntBiFunction<Child, Optional<Integer>>"
-                };
-                let mut parent = RustSlotShape::for_storage(parse(&format!("List<{callback}>")));
+                let required_callback = generic("ToIntBiFunction", vec![parse("Child"), nullable(parse("Integer"))]);
+                let callback = if nullable_facade { nullable(required_callback) } else { required_callback };
+                let mut parent = RustSlotShape::for_storage(generic("List", vec![callback.clone()]));
                 parent.retain_nominal_java_type(&parse("List<ToIntBiFunction<Child, Integer>>"));
                 if retained {
                     parent.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
@@ -4185,7 +4175,7 @@ mod tests {
                     arg_target_types: vec![parse("int")], arg_coercions: vec![],
                 });
                 let actual = native_stored_call_result_shape(&get, &env, ctx).unwrap();
-                assert_eq!(actual.java_ty, parse(callback));
+                assert_eq!(actual.java_ty, callback);
                 assert_eq!(actual.optional_element_type().is_some(), nullable_facade);
                 assert_eq!(actual.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
                 assert_eq!(actual.ownership, crate::slot_shape::OwnershipShape::Owned);
@@ -4203,9 +4193,7 @@ mod tests {
     #[test]
     fn native_sam_cursor_read_preserves_physical_child_and_nominal_descriptor() {
         let parse = crate::parser::parse_hierarchy_type;
-        let mut parent = RustSlotShape::for_storage(parse(
-            "Iterator<ToIntBiFunction<Child, Optional<Integer>>>",
-        ));
+        let mut parent = RustSlotShape::for_storage(generic("Iterator", vec![generic("ToIntBiFunction", vec![parse("Child"), nullable(parse("Integer"))])]));
         parent.retain_nominal_java_type(&parse("Iterator<ToIntBiFunction<Child, Integer>>"));
         let mut env = ShapeEnv::new();
         env.insert_local_shape("cursor", parent);
@@ -4215,7 +4203,7 @@ mod tests {
         let actual = native_stored_call_result_shape(
             &crate::parser::parse_expr("cursor.next()"), &env, ctx,
         ).unwrap();
-        assert_eq!(actual.java_ty, parse("ToIntBiFunction<Child, Optional<Integer>>"));
+        assert_eq!(actual.java_ty, generic("ToIntBiFunction", vec![parse("Child"), nullable(parse("Integer"))]));
         assert_eq!(actual.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
         assert_eq!(actual.ownership, crate::slot_shape::OwnershipShape::Owned);
     }
@@ -4223,18 +4211,19 @@ mod tests {
     #[test]
     fn nominal_sam_descriptor_survives_cursor_result_wrapping() {
         let parse = crate::parser::parse_hierarchy_type;
+        let physical = generic("ToIntBiFunction", vec![parse("Child"), nullable(parse("Integer"))]);
+        let nominal = parse("ToIntBiFunction<Child, Integer>");
         for (owner, physical, nominal) in [
-            ("Iterator", "ToIntBiFunction<Child, Optional<Integer>>",
-                "ToIntBiFunction<Child, Integer>"),
-            ("Spliterator", "Optional<ToIntBiFunction<Child, Optional<Integer>>>",
-                "Optional<ToIntBiFunction<Child, Integer>>"),
+            ("Iterator", physical.clone(), nominal.clone()),
+            ("Spliterator", generic("java.util.Optional", vec![physical]),
+                generic("java.util.Optional", vec![nominal])),
         ] {
-            let mut child = RustSlotShape::for_storage(parse(physical));
-            child.retain_nominal_java_type(&parse(nominal));
+            let mut child = RustSlotShape::for_storage(physical.clone());
+            child.retain_nominal_java_type(&nominal);
             child.ownership = crate::slot_shape::OwnershipShape::SharedBorrow;
             let result = native_cursor_shape_with_element(owner, child);
-            assert_eq!(result.java_ty, parse(&format!("{owner}<{physical}>")));
-            assert_eq!(result.nominal_java_type(), &parse(&format!("{owner}<{nominal}>")));
+            assert_eq!(result.java_ty, generic(owner, vec![physical]));
+            assert_eq!(result.nominal_java_type(), &generic(owner, vec![nominal]));
             assert_eq!(result.ownership, crate::slot_shape::OwnershipShape::Owned);
         }
     }

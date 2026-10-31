@@ -24939,6 +24939,27 @@ fn next_local_binding_id(
 
 #[cfg(test)]
 mod tests {
+    // Test-only physical-tree notation. Java parser source snippets remain Java.
+    pub(super) fn storage_type(text: &str) -> crate::java_ir::JavaType {
+        fn project(ty: crate::java_ir::JavaType) -> crate::java_ir::JavaType {
+            use crate::java_ir::{JavaType, WildcardBound};
+            match ty {
+                JavaType::Named { name, mut args } if name == "Nullable" && args.len() == 1 =>
+                    crate::types::nullable_java_type(project(args.remove(0))),
+                JavaType::Named { name, args } => JavaType::Named {
+                    name, args: args.into_iter().map(project).collect(),
+                },
+                JavaType::Array(inner) => JavaType::Array(Box::new(project(*inner))),
+                JavaType::Wildcard(Some(WildcardBound::Extends(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(project(*inner))))),
+                JavaType::Wildcard(Some(WildcardBound::Super(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Super(Box::new(project(*inner))))),
+                other => other,
+            }
+        }
+        project(crate::parser::parse_hierarchy_type(text))
+    }
+
     #[test]
     fn generic_stream_native_sam_factory_keeps_solved_nullable_binding_and_result() {
         use super::*;
@@ -24973,8 +24994,8 @@ mod tests {
             for (name, element) in [("native_value", "Child"), ("native_wide", "Base")] {
                 let local = signatures.method_local_shapes_or_empty(owner, method).iter()
                     .find(|local| local.name() == name).unwrap();
-                assert_eq!(local.shape().java_ty, crate::parser::parse_hierarchy_type(&format!(
-                    "Optional<Supplier<Optional<CallbackCaptureReplayProbe.{element}>>>"
+                assert_eq!(local.shape().java_ty, storage_type(&format!(
+                    "Nullable<Supplier<Nullable<CallbackCaptureReplayProbe.{element}>>>"
                 )), "root binding null and invocation null are independent: {local:?}");
                 assert_eq!(local.shape().nominal_java_type(), &crate::parser::parse_hierarchy_type(
                     &format!("Supplier<CallbackCaptureReplayProbe.{element}>")
@@ -25893,26 +25914,26 @@ mod tests {
     #[test]
     fn generic_stream_supplier_signature_null_qualifiers_preserve_genuine_optional() {
         use super::*;
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let qualify = |actual: &str, nominal: &str, path: Vec<usize>| {
             java_type_with_nullable_value_at_nominal_path(&parse(actual), &parse(nominal), &path)
         };
         for (actual, nominal, path, expected) in [
             ("Supplier<java.util.Optional<Value>>", "Supplier<java.util.Optional<Value>>", vec![0],
-                "Supplier<Optional<java.util.Optional<Value>>>"),
+                "Supplier<Nullable<java.util.Optional<Value>>>"),
             ("List<java.util.Optional<Value>>", "List<java.util.Optional<Value>>", vec![0],
-                "List<Optional<java.util.Optional<Value>>>"),
-            ("Supplier<Optional<Value>>", "Supplier<Value>", vec![0],
-                "Supplier<Optional<Value>>"),
-            ("Supplier<Optional<java.util.Optional<Value>>>", "Supplier<java.util.Optional<Value>>", vec![0],
-                "Supplier<Optional<java.util.Optional<Value>>>"),
+                "List<Nullable<java.util.Optional<Value>>>"),
+            ("Supplier<Nullable<Value>>", "Supplier<Value>", vec![0],
+                "Supplier<Nullable<Value>>"),
+            ("Supplier<Nullable<java.util.Optional<Value>>>", "Supplier<java.util.Optional<Value>>", vec![0],
+                "Supplier<Nullable<java.util.Optional<Value>>>"),
             ("Supplier<user.Optional<Value>>", "Supplier<user.Optional<Value>>", vec![0],
-                "Supplier<Optional<user.Optional<Value>>>"),
+                "Supplier<Nullable<user.Optional<Value>>>"),
             ("Supplier<Optional<Value>>", "Supplier<Optional<Value>>", vec![0],
-                "Supplier<Optional<Optional<Value>>>"),
+                "Supplier<Nullable<Optional<Value>>>"),
             ("java.util.Optional<Value>", "java.util.Optional<Value>", vec![],
-                "Optional<java.util.Optional<Value>>"),
-            ("Optional<Value>", "Value", vec![], "Optional<Value>"),
+                "Nullable<java.util.Optional<Value>>"),
+            ("Nullable<Value>", "Value", vec![], "Nullable<Value>"),
         ] {
             let result = qualify(actual, nominal, path.clone());
             assert_eq!(result, parse(expected), "actual={actual}, nominal={nominal}, path={path:?}");
@@ -25925,18 +25946,18 @@ mod tests {
         ), nominal, "a genuine Optional result alone does not require Java-null storage");
         assert_eq!(local_java_type_with_signature_constraints_and_nominal(
             &nominal, &nominal, &[SignatureConstraint::NullableValueAtPath(vec![0])],
-        ), parse("Supplier<Optional<java.util.Optional<Value>>>"));
+        ), parse("Supplier<Nullable<java.util.Optional<Value>>>"));
         // The genuine Java Optional's own type argument remains addressable;
         // an outer synthetic qualifier does not consume that logical child.
-        assert_eq!(qualify("List<Optional<java.util.Optional<Value>>>",
+        assert_eq!(qualify("List<Nullable<java.util.Optional<Value>>>",
             "List<java.util.Optional<Value>>", vec![0, 0]),
-            parse("List<Optional<java.util.Optional<Optional<Value>>>>"));
+            parse("List<Nullable<java.util.Optional<Nullable<Value>>>>"));
     }
 
     #[test]
     fn generic_stream_supplier_signature_intrinsic_presence_uses_original_descriptor() {
         use super::*;
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         let endpoint = |actual: &str, original: &str, path: Vec<usize>| (
             SignatureDependencyNode::MethodReturn { method: MethodKey::rust_identity("Example", "value") },
             path, parse(actual), parse(original),
@@ -25945,10 +25966,10 @@ mod tests {
             "java.util.Optional<Value>", "Supplier<java.util.Optional<Value>>", vec![0],
         )), "Optional.empty is a present Java Optional reference");
         assert!(storage_endpoint_has_synthetic_null(&endpoint(
-            "Optional<java.util.Optional<Value>>", "Supplier<java.util.Optional<Value>>", vec![0],
+            "Nullable<java.util.Optional<Value>>", "Supplier<java.util.Optional<Value>>", vec![0],
         )), "a literal-null result adds independent reference presence");
         assert!(storage_endpoint_has_synthetic_null(&endpoint(
-            "Optional<Value>", "Supplier<Value>", vec![0],
+            "Nullable<Value>", "Supplier<Value>", vec![0],
         )), "ordinary source reference nullable evidence remains intact");
         assert!(!storage_endpoint_has_synthetic_null(&endpoint(
             "user.Optional<Value>", "Supplier<user.Optional<Value>>", vec![0],
@@ -33647,7 +33668,7 @@ class Holder { public Holder(Sink sink) { Ops.apply(sink, 0); } }
         for ty in [
             crate::parser::parse_hierarchy_type("List<Integer>"),
             crate::parser::parse_hierarchy_type("Iterable<String>"),
-            crate::parser::parse_hierarchy_type("Optional<List<Integer>>"),
+            storage_type("Nullable<List<Integer>>"),
         ] {
             let shape = apply_signature_constraints(
                 RustSlotShape::conservative(ty),
@@ -34149,15 +34170,8 @@ fn local_java_type_with_signature_constraints_and_nominal(
 }
 
 fn physical_type_has_extra_nullable_layer(actual: &JavaType, nominal: &JavaType) -> bool {
-    fn depth(mut ty: JavaType) -> usize {
-        let mut depth = 0;
-        while let Some(inner) = optional_element_type(&ty) {
-            depth += 1;
-            ty = inner;
-        }
-        depth
-    }
-    depth(actual.clone()) > depth(nominal.clone())
+    crate::types::nullable_element_type(actual).is_some()
+        && crate::types::nullable_element_type(nominal).is_none()
 }
 
 fn java_type_with_nullable_value_at_nominal_path(
@@ -40809,6 +40823,7 @@ fn constructor_rust_name(ctor: &ConstructorDecl) -> String {
 #[cfg(test)]
 mod native_contract_tests {
     use super::*;
+    use super::tests::storage_type;
     use crate::plan_contracts::{NativeRequirement, NativeSlotKey, SlotResolution};
     use crate::source_generic_allocations::GenericAllocationEdge;
     use crate::storage_strategy::StoragePlacement;
@@ -41182,8 +41197,8 @@ mod native_contract_tests {
         // deterministic parameter ABI projection must preserve this descriptor
         // independently of its decision to pass an owned source handle.
         let mut semantic_shape = RustSlotShape::for_storage(
-            crate::parser::parse_hierarchy_type(
-                "Holder<java.util.function.Function<java.util.Set<Optional<Integer>>, Optional<Integer>>>",
+            storage_type(
+                "Holder<java.util.function.Function<java.util.Set<Nullable<Integer>>, Nullable<Integer>>>",
             ),
         );
         semantic_shape.ownership = OwnershipShape::SharedBorrow;
@@ -41193,7 +41208,7 @@ mod native_contract_tests {
             StoragePlacement::new(true, true, false),
         );
         semantic_shape.nested_collection_views.push((
-            crate::parser::parse_hierarchy_type("java.util.Set<Optional<Integer>>"),
+            storage_type("java.util.Set<Nullable<Integer>>"),
             ViewShape::JavaSemanticHash,
         ));
         let signature = MethodSignaturePlan::new(

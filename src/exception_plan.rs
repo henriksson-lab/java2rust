@@ -1022,7 +1022,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             facts,
             signatures,
             representations,
-            |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "of" | "map" | "filter" | "count" | "collect" | "anyMatch" | "any_match" | "allMatch" | "all_match" | "forEach" | "forEachOrdered" | "iterator")),
+            |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "of" | "map" | "filter" | "count" | "collect" | "anyMatch" | "any_match" | "allMatch" | "all_match" | "forEach" | "forEachOrdered" | "iterator" | "findFirst")),
             None,
             block_has_unhandled_retained_stream,
         ) {
@@ -2528,7 +2528,11 @@ fn block_has_unhandled_retained_stream(
     .into_iter()
     .any(|thrown| {
         let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
-            let mut found = false;
+            let mut found = thrown == "NullPointerException"
+                && ctx.facts().is_some_and(|facts| {
+                    crate::stream::build_stream_plan_with_shape_context(expr, env, ctx, facts)
+                        .is_some_and(|plan| plan.find_first_may_throw_null_element())
+                });
             crate::stream_shape::visit_retained_stream_sources(
                 expr,
                 env,
@@ -3880,13 +3884,8 @@ fn solved_binding_reference_may_be_null(
     shape: &crate::slot_shape::RustSlotShape,
     facts: &FactSet,
 ) -> bool {
-    if shape.optional_element_type().is_none() { return false; }
-    let nominal = shape.nominal_java_type();
-    let native_optional = matches!(nominal, JavaType::Named { name, .. }
-        if matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
-            "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"))
-        && !crate::effective_facts::EffectiveFacts::new(facts).has_parsed_source_definition(nominal);
-    !native_optional || crate::shape_projection::has_synthetic_outer_optional(shape)
+    let _ = facts;
+    crate::types::nullable_element_type(&shape.java_ty).is_some()
 }
 
 fn java_type_can_be_null(ty: &JavaType) -> bool {

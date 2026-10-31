@@ -13,7 +13,7 @@ use crate::array_lowering::{
 use crate::array_plan::plan_array_expr;
 use crate::binding_id::{BindingId, BindingKind};
 use crate::call_lowering::{
-    apply_call_target, apply_class_literal_token, apply_class_literal_token_with_rust_type,
+    apply_class_literal_token, apply_class_literal_token_with_rust_type,
     apply_collection_remove_if, apply_native_collection_extend, apply_new_target_with_facts,
     apply_new_target_with_facts_and_representations, array_blocking_queue_add_result_projection,
     array_blocking_queue_offer_result_projection, array_blocking_queue_put_result_projection,
@@ -439,6 +439,17 @@ pub fn lower_program(program: &Program, diagnostics: DiagnosticBag) -> LoweredPr
 }
 
 pub fn lower_program_with_facts(
+    program: &Program,
+    diagnostics: DiagnosticBag,
+    facts: &FactSet,
+) -> LoweredProgram {
+    let mut original_unit = program.clone();
+    crate::resolve::normalize_native_optional_units(&mut [&mut original_unit]);
+    lower_program_with_facts_already_canonical(&original_unit, diagnostics, facts)
+}
+
+/// The caller normalized each original compilation unit before merging.
+pub(crate) fn lower_program_with_facts_already_canonical(
     program: &Program,
     diagnostics: DiagnosticBag,
     facts: &FactSet,
@@ -37458,6 +37469,12 @@ fn lower_call_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, actual)) = lower_native_optional_factory(expr, None, env, ctx, refinements) {
+        return RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), value);
+    }
+    if let Some(value) = lower_native_optional_get_expr(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Some(value) = lower_native_optional_or_else_expr(expr, env, ctx, refinements) {
         return value;
     }
@@ -38958,6 +38975,57 @@ fn lower_call_expr_variant_with_refinements(
     }
 }
 
+/// Snapshot the immutable container through the ordinary canonical payload
+/// conversion; a borrowed interface payload needs clone_box rather than Clone.
+fn lower_native_optional_receiver_snapshot(
+    receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let actual = physical_call_value_shape(receiver, env, ctx);
+    if !shape_has_native_optional_nominal(&actual, env, ctx) { return None; }
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let mut value = lower_expr_with_refinements(receiver, env, ctx, refinements);
+    if !(matches!(actual.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue)
+        && owned_call_result_shape(receiver, env, ctx).is_some())
+    {
+        let mut loan = actual.clone();
+        loan.ownership = OwnershipShape::SharedBorrow;
+        loan.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if matches!(actual.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue) {
+            value = if crate::types::nullable_element_type(&actual.java_ty).is_some() {
+                receiver_method_call_projection_exact(value, "as_ref", vec![])
+            } else { force_shared_borrow_projection(value) };
+        }
+        value = apply_expr_to_slot_via_plan(value, loan, &Slot::Assignment(owned), ctx.facts);
+    }
+    Some((value, actual))
+}
+
+fn lower_native_optional_get_expr(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+    if !args.is_empty() || !matches!(name.as_str(), "get" | "getAsInt" | "getAsLong" | "getAsDouble") { return None; }
+    if !matches!(crate::call_plan::plan_call_target_with_facts_and_arity(
+        Some(receiver), name, 0, resolved.as_ref(), ctx.facts, env.type_env(),
+    ), CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::OptionalGet, .. })
+    { return None; }
+    let result = crate::expr_shape::native_optional_get_value_shape(receiver, env, ctx.expr_shape_context())?;
+    let (value, actual) = lower_native_optional_receiver_snapshot(receiver, env, ctx, refinements)?;
+    let required = if crate::types::nullable_element_type(&actual.java_ty).is_some() {
+        make_java_null_expect_catchable_in_propagating_ctx(unwrap_java_null_receiver_projection(value), ctx)
+    } else { value };
+    let get = receiver_method_call_projection_exact(required, "ok_or_else", vec![RustExpr::Closure {
+        is_move: false, params: Vec::new(), return_type: None,
+        body: RustClosureBody::Expr(Box::new(crate::exception_lowering::new_exception_expr(
+            "NoSuchElementException", rust_string_literal_projection("Java Optional.get on empty value"),
+        ))),
+    }]);
+    Some(RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(result),
+        apply_result_value_policy_from_ctx(get, ctx)))
+}
+
 fn lower_native_optional_or_else_expr(
     expr: &Expr,
     env: &ShapeEnv,
@@ -38972,27 +39040,7 @@ fn lower_native_optional_or_else_expr(
     { return None; }
     let payload = crate::expr_shape::native_optional_get_value_shape(receiver, env, ctx.expr_shape_context())?;
     let result = crate::expr_shape::native_optional_or_else_value_shape(receiver, &args[0], env, ctx.expr_shape_context())?;
-    let actual = physical_call_value_shape(receiver, env, ctx);
-    if !shape_has_native_optional_nominal(&actual, env, ctx) { return None; }
-    let mut owned = actual.clone();
-    owned.ownership = OwnershipShape::Owned;
-    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-    let mut value = lower_expr_with_refinements(receiver, env, ctx, refinements);
-    if matches!(actual.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue)
-        && owned_call_result_shape(receiver, env, ctx).is_some()
-    {
-        // Fresh source results already own their reference snapshot.
-    } else {
-        let mut loan = actual.clone();
-        loan.ownership = OwnershipShape::SharedBorrow;
-        loan.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-        if matches!(actual.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue) {
-            value = if crate::shape_projection::has_synthetic_outer_optional(&actual) {
-                receiver_method_call_projection_exact(value, "as_ref", vec![])
-            } else { force_shared_borrow_projection(value) };
-        }
-        value = apply_expr_to_slot_via_plan(value, loan, &Slot::Assignment(owned), ctx.facts);
-    }
+    let (value, actual) = lower_native_optional_receiver_snapshot(receiver, env, ctx, refinements)?;
     let fallback = lower_argument_for_explicit_slot(&args[0], env, Slot::Argument(result.clone()), ctx);
     let needs_null_check = crate::shape_projection::has_synthetic_outer_optional(&actual);
     let emitted = crate::coercion::staged_instance_call_projection(value, vec![fallback], |bound, args| {
@@ -63396,31 +63444,16 @@ fn apply_call_target_with_lower_context(
         } = target
         && let Some(receiver) = lowered_receiver.clone()
     {
-        let value = apply_result_value_policy_from_ctx(
-            optional_get_owned_value_result_projection(receiver), ctx,
+        let payload = crate::expr_shape::native_optional_get_value_shape(
+            java_receiver, env, ctx.expr_shape_context(),
         );
+        let result = if let Some(payload) = payload.as_ref() {
+            crate::coercion::native_optional_get_payload_result_projection(receiver, payload, ctx.facts)
+        } else { optional_get_owned_value_result_projection(receiver) };
         return RustExpr::shaped_as(
-            RustExprShape::ResultPropagated,
-            crate::expr_shape::native_optional_get_value_shape(
-                java_receiver, env, ctx.expr_shape_context(),
-            ),
-            value,
+            RustExprShape::ResultPropagated, payload,
+            apply_result_value_policy_from_ctx(result, ctx),
         );
-    }
-    if ctx.result_propagation_mode == ResultPropagationMode::Propagate
-        && let CallTargetPlan::NativeJavaStatic {
-            method: crate::call_plan::NativeJavaStaticMethod::OptionalOf,
-        } = target
-        && let Some(arg) = args.first().cloned()
-    {
-        let arg = unwrap_some_expr(&arg).unwrap_or(arg);
-        if rust_expr_may_be_java_null_value(&arg) {
-            let required = unwrap_java_null_receiver_projection(arg);
-            return function_call_projection(
-                RustExpr::Var("Some".to_string()),
-                vec![make_java_null_expect_catchable(required)],
-            );
-        }
     }
     if let CallTargetPlan::NativeCollectionMethod {
         method: NativeCollectionMethod::ListGet,
@@ -63949,7 +63982,7 @@ fn apply_call_target_with_lower_context(
         return receiver_method_call_projection_exact(receiver, "read_line_identity", Vec::new());
     }
     let arg_count = args.len();
-    let lowered = apply_call_target(target, lowered_receiver, args);
+    let lowered = crate::call_lowering::apply_call_target_with_facts(target, lowered_receiver, args, ctx.facts);
     // The mapped invocation is the final ABI boundary: argument shortcuts
     // (notably typed nulls) may introduce required-payload projections after
     // ordinary slot lowering. Discharge their Java null checks through the
@@ -66453,7 +66486,7 @@ fn lower_abstract_feature_reader_get_feature_reader_args(
         .map(|(index, arg)| {
             if index == 1
                 && let Some(shape) = shapes.as_ref().and_then(|shapes| shapes.get(index))
-                && matches!(&shape.java_ty, JavaType::Named { name, args } if name == "Optional" && args == &[JavaType::String])
+                && matches!(&shape.java_ty, JavaType::Nullable(inner) if inner.as_ref() == &JavaType::String)
             {
                 return lower_expr_for_slot(arg, env, argument_slot(shape.clone()), ctx);
             }
@@ -74605,116 +74638,73 @@ fn lower_unmodifiable_collection_call_for_optional_slot(
     ))
 }
 
-fn lower_optional_of_call_for_optional_slot(
+/// Native Optional factories consume a Java-null argument shell and create a
+/// required genuine container. Rust `None` inside a genuine Optional is never
+/// used as evidence that its Java reference was null.
+fn lower_native_optional_factory(
     expr: &Expr,
+    expected: Option<&RustSlotShape>,
     env: &ShapeEnv,
-    slot: &Slot,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
-) -> Option<RustExpr> {
-    let target = slot_target_shape(slot)?;
-    let element_ty = target.optional_element_type()?;
-    let Expr::Call {
-        receiver: Some(receiver),
-        name,
-        args,
-        ..
-    } = expr
-    else {
-        return None;
-    };
-    if name != "of" || args.len() != 1 || !expr_is_optional_static_receiver(receiver) {
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
+    let CallExprPlan::Target(CallTargetPlan::NativeJavaStatic { method }) =
+        plan_call_expr_with_lower_context(receiver.as_deref(), name, args, resolved.as_ref(), ctx, env)
+        else { return None; };
+    use crate::call_plan::NativeJavaStaticMethod::{OptionalEmpty, OptionalOf, OptionalOfNullable};
+    if !matches!(method, OptionalEmpty | OptionalOf | OptionalOfNullable) { return None; }
+    let mut container = expected.cloned().unwrap_or_else(|| {
+        infer_expr_shape_with_context(expr, env, ctx.expr_shape_context())
+    });
+    if let Some(required) = crate::types::nullable_element_type(&container.java_ty) {
+        container.java_ty = required;
+    }
+    if crate::stdlib::canonical_native_optional_payload_type(container.nominal_java_type(), ctx.facts).is_none() {
         return None;
     }
-
-    let element_shape = optional_element_slot_shape_with_facts(target, element_ty, ctx.facts);
-    let optional_arg = lower_expr_for_slot_with_refinements(
-        &args[0],
-        env,
-        Slot::Return(element_shape.clone()),
-        ctx,
-        refinements,
-    );
-    // A null literal is normally rendered as the destination type's default
-    // value.  Here the destination is `Optional`'s *element* type, but Java
-    // checks the source null before constructing that element.  Keep it as an
-    // `Option` long enough for the required-value conversion below.
-    let optional_arg = if matches!(args[0], Expr::Literal(Literal::Null)) {
-        RustExpr::Var("None".to_string())
-    } else {
-        optional_arg
+    container.ownership = OwnershipShape::Owned;
+    container.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let payload = crate::conversion_plan::native_optional_payload_slot_shape_with_facts(&container, ctx.facts)?;
+    let value = match (method, args.as_slice()) {
+        (OptionalEmpty, []) => {
+            let ty = rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations);
+            typed_none_projection(&emit::emit_type(&ty))
+        }
+        (OptionalOf | OptionalOfNullable, [argument]) => {
+            let primitive = matches!(&container.java_ty, JavaType::Named { name, .. }
+                if name != "java.util.Optional");
+            if primitive {
+                if method != OptionalOf { return None; }
+                option_some_projection(lower_expr_for_slot_with_refinements(
+                    argument, env, Slot::Return(payload), ctx, refinements,
+                ))
+            } else {
+                let mut nullable = payload;
+                nullable.java_ty = crate::types::nullable_java_type(nullable.java_ty.clone());
+                let argument = lower_expr_for_slot_with_refinements(
+                    argument, env, Slot::Return(nullable), ctx, refinements,
+                );
+                if method == OptionalOf {
+                    option_some_projection(make_java_null_expect_catchable_in_propagating_ctx(
+                        unwrap_java_null_receiver_projection(argument), ctx,
+                    ))
+                } else {
+                    argument
+                }
+            }
+        }
+        _ => return None,
     };
-    // `Optional.of` rejects a Java null argument.  This slot-specialized path
-    // bypasses `apply_optional_of_required_argument_policy`, so it must retain
-    // the same check here rather than allowing a null literal to become the
-    // target type's Rust default value.
-    let required_arg = if expr_type_is_optional(&args[0], env)
-        || optional_of_argument_requires_null_check(&args[0], env, ctx)
-    {
-        unwrap_java_null_receiver_projection(optional_arg)
-    } else {
-        optional_arg
-    };
-    let required_arg = make_java_null_expect_catchable_in_propagating_ctx(required_arg, ctx);
-    Some(planned_optional_value_for_target_with_representations(
-        required_arg,
-        element_shape,
-        target,
-        ctx,
-    ))
+    Some((RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(container.clone()), value), container))
 }
 
 fn shape_has_native_optional_nominal(
     shape: &RustSlotShape,
-    env: &ShapeEnv,
+    _env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> bool {
-    let JavaType::Named { name, args } = shape.nominal_java_type() else { return false; };
-    let owner = env.type_env().static_type_alias(name).unwrap_or(name);
-    args.len() == 1
-        && matches!(owner, "Optional" | "java.util.Optional" | "JavaUtilOptional")
-        && !crate::call_plan::java_type_owner_is_parsed_source(owner, env.type_env(), ctx.facts)
-}
-
-/// Optional.empty constructs a non-null Java Optional object. Its Rust None
-/// is the object's empty content, distinct from an enclosing nullable slot.
-fn lower_native_optional_empty_for_slot(
-    expr: &Expr,
-    env: &ShapeEnv,
-    slot: &Slot,
-    ctx: LowerCtx,
-) -> Option<RustExpr> {
-    let target = slot_target_shape(slot)?;
-    if !matches!(target.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue)
-        || !shape_has_native_optional_nominal(target, env, ctx)
-    { return None; }
-    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
-    if !args.is_empty() || !matches!(
-        plan_call_expr_with_lower_context(receiver.as_deref(), name, args, resolved.as_ref(), ctx, env),
-        CallExprPlan::Target(CallTargetPlan::NativeJavaStatic {
-            method: crate::call_plan::NativeJavaStaticMethod::OptionalEmpty,
-        })
-    ) { return None; }
-    let RustType::Option(payload) = rust_type_for_slot_with_facts_and_representations(
-        target, ctx.facts, ctx.representations,
-    ) else { return None; };
-    let value = if crate::shape_projection::has_synthetic_outer_optional(target) {
-        let RustType::Option(content) = payload.as_ref() else { return None; };
-        option_some_projection(typed_none_projection(&emit::emit_type(content)))
-    } else {
-        typed_none_projection(&emit::emit_type(&payload))
-    };
-    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value))
-}
-
-fn expr_is_optional_static_receiver(expr: &Expr) -> bool {
-    let Expr::Var(name) = expr else {
-        return false;
-    };
-    matches!(
-        crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
-        "Optional" | "JavaUtilOptional"
-    )
+    crate::stdlib::canonical_native_optional_payload_type(shape.nominal_java_type(), ctx.facts).is_some()
 }
 
 fn adapt_native_collection_receiver(
@@ -85476,8 +85466,10 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
-    if let Some(value) = lower_native_optional_empty_for_slot(expr, env, &slot, ctx) {
-        return value;
+    if let Some((value, actual)) = lower_native_optional_factory(
+        expr, slot_target_shape(&slot), env, ctx, refinements,
+    ) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Expr::New { ty, args, body: None, qualifier: None, .. } = expr
         && args.is_empty()
@@ -86592,10 +86584,6 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(expr) =
         lower_unmodifiable_collection_call_for_optional_slot(expr, env, &slot, ctx, refinements)
-    {
-        return expr;
-    }
-    if let Some(expr) = lower_optional_of_call_for_optional_slot(expr, env, &slot, ctx, refinements)
     {
         return expr;
     }
@@ -103110,7 +103098,7 @@ fn receiver_shape_java_type<'a>(receiver: &Expr, env: &'a ShapeEnv) -> Option<&'
 
 fn optional_element_type_ref(java_ty: &JavaType) -> Option<&JavaType> {
     match java_ty {
-        JavaType::Named { name, args } if name == "Optional" && args.len() == 1 => Some(&args[0]),
+        JavaType::Nullable(inner) => Some(inner.as_ref()),
         _ => None,
     }
 }
@@ -126379,13 +126367,9 @@ class Path {
 
     #[test]
     fn java_type_names_match_after_optional_uses_exact_java_identity() {
-        let optional_a_node = JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![JavaType::Named {
-                name: "a.Node".to_string(),
-                args: Vec::new(),
-            }],
-        };
+        let optional_a_node = JavaType::Nullable(Box::new(JavaType::Named {
+            name: "a.Node".to_string(), args: Vec::new(),
+        }));
 
         assert!(java_type_names_match_after_optional(
             &optional_a_node,
@@ -126790,10 +126774,7 @@ class Path {
                 rust_name: None,
                 type_params: Vec::new(),
                 type_param_bounds: Vec::new(),
-                return_type: JavaType::Named {
-                    name: "Optional".to_string(),
-                    args: vec![JavaType::String],
-                },
+                return_type: JavaType::Nullable(Box::new(JavaType::String)),
                 throws: Vec::new(),
                 params: Vec::new(),
                 modifiers: Vec::new(),
@@ -126804,10 +126785,7 @@ class Path {
 
         fn optional_int_method(name: &str) -> MethodDecl {
             MethodDecl {
-                return_type: JavaType::Named {
-                    name: "Optional".to_string(),
-                    args: vec![JavaType::Primitive(PrimitiveType::Int)],
-                },
+                return_type: JavaType::Nullable(Box::new(JavaType::Primitive(PrimitiveType::Int))),
                 ..optional_string_method(name)
             }
         }
@@ -126924,10 +126902,7 @@ class Path {
                 kind: CallKind::Instance,
                 declaring_type: "Base".to_string(),
                 rust_name: "name".to_string(),
-                return_type: JavaType::Named {
-                    name: "Optional".to_string(),
-                    args: vec![JavaType::String],
-                },
+                return_type: JavaType::Nullable(Box::new(JavaType::String)),
                 arg_target_types: Vec::new(),
                 arg_coercions: Vec::new(),
             }),
@@ -138176,5 +138151,34 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
             1,
             "only nullable receiver evaluation may carry `?`; the primitive overload returns bool: {wrapper_return}"
         );
+    }
+}
+
+#[cfg(test)]
+mod nullable_native_optional_factory_contracts {
+    #[test]
+    fn native_optional_factories_use_typed_null_shell_before_genuine_container() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                import java.util.Optional;
+                class NativeOptionalTypedFactory {
+                    static Optional<Optional<String>> nested() {
+                        return Optional.of(Optional.<String>empty());
+                    }
+                    static Optional<String> nullable(String value) { return Optional.ofNullable(value); }
+                    static Optional<String> required(String value) { return Optional.of(value); }
+                    static boolean identity() { return java.util.Objects.requireNonNull(Optional.empty()).isPresent(); }
+                }
+            "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl NativeOptionalTypedFactory {").nth(1).unwrap();
+        let nested = owner.split("pub fn nested").nth(1).unwrap().split("pub fn nullable").next().unwrap();
+        assert!(nested.contains("Some("), "native inner empty is a present payload: {nested}");
+        assert!(!nested.contains("NoSuchElementException"), "construction never calls inner get: {nested}");
+        let nullable = owner.split("pub fn nullable").nth(1).unwrap().split("pub fn required").next().unwrap();
+        assert!(!nullable.contains("NullPointerException"), "ofNullable consumes its argument null: {nullable}");
+        let required = owner.split("pub fn required").nth(1).unwrap().split("pub fn identity").next().unwrap();
+        assert!(required.contains("NullPointerException") || required.contains("Java null receiver"), "of rejects null: {required}");
+        let identity = owner.split("pub fn identity").nth(1).unwrap();
+        assert!(!identity.contains("NullPointerException"), "genuine empty is a non-null object: {identity}");
     }
 }

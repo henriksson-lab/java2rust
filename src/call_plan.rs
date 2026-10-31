@@ -5806,7 +5806,7 @@ fn plan_native_java_receiver_call<'a>(
         .or_else(|| java_type_name(&receiver_ty))
         .is_some_and(|owner| !java_type_owner_is_parsed_source(owner, types, facts))
         && let Some(method) =
-            native_optional_receiver_method(receiver, &receiver_ty, name, arg_count, types)
+            native_optional_receiver_method(receiver, &receiver_ty, name, arg_count, types, facts)
     {
         return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
     }
@@ -5821,7 +5821,7 @@ fn plan_native_java_receiver_call<'a>(
         return None;
     }
     if let Some(method) =
-        native_optional_receiver_method(receiver, &receiver_ty, name, arg_count, types)
+        native_optional_receiver_method(receiver, &receiver_ty, name, arg_count, types, facts)
     {
         return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
     }
@@ -5994,30 +5994,26 @@ fn platform_type_has_direct_object_to_string(type_name: &str) -> bool {
 }
 
 fn native_optional_receiver_method(
-    receiver: &Expr,
+    _receiver: &Expr,
     receiver_ty: &JavaType,
     name: &str,
     arg_count: usize,
-    types: &TypeEnv,
+    _types: &TypeEnv,
+    facts: &FactSet,
 ) -> Option<NativeJavaInstanceMethod> {
-    // Chained producers have a semantic return type too. Restricting this
-    // contract to variable/field syntax sends Optional-returning calls through
-    // the generic nullable-reference adapter, which unwraps their payload.
-    let receiver_name =
-        receiver_source_type_name(receiver, types).or_else(|| java_type_name(receiver_ty))?;
-    if !matches!(
-        receiver_name.rsplit('.').next().unwrap_or(receiver_name),
-        "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"
-    ) {
-        return None;
-    }
+    let required = crate::types::without_nullable(receiver_ty);
+    let payload = crate::stdlib::canonical_native_optional_payload_type(required, facts)?;
+    let JavaType::Named { name: owner, .. } = required else { return None; };
     match (name, arg_count) {
-        (_, 0) if crate::stdlib::primitive_optional_get_payload(receiver_name, name).is_some() => {
+        (_, 0) if crate::stdlib::primitive_optional_get_payload(owner, name).is_some() => {
             Some(NativeJavaInstanceMethod::OptionalGet)
         }
         ("isPresent" | "is_present", 0) => Some(NativeJavaInstanceMethod::OptionalIsPresent),
-        ("get", 0) => Some(NativeJavaInstanceMethod::OptionalGet),
-        ("orElse" | "or_else", 1) => Some(NativeJavaInstanceMethod::OptionalOrElse),
+        ("get", 0) if owner == "java.util.Optional" => Some(NativeJavaInstanceMethod::OptionalGet),
+        ("orElse" | "or_else", 1) => {
+            let _ = payload;
+            Some(NativeJavaInstanceMethod::OptionalOrElse)
+        }
         _ => None,
     }
 }
@@ -6279,8 +6275,8 @@ pub(crate) fn checked_identity_argument_has_null_carrier(
     actual: &RustSlotShape,
     resolved: Option<&ResolvedCall>,
 ) -> bool {
-    actual.optional_element_type().is_some()
-        && !resolved.is_some_and(|call| call.return_type == actual.java_ty)
+    let _ = resolved;
+    crate::types::nullable_element_type(&actual.java_ty).is_some()
 }
 
 /// Recover the source through the same guarded call plan used by lowering.
@@ -6557,6 +6553,9 @@ fn native_static_owner_qualified_names(native_owner: &str) -> &'static [&'static
         "StringBuffer" => &["java.lang.StringBuffer"],
         "Optional" => &["java.util.Optional"],
         "JavaUtilOptional" => &["java.util.Optional"],
+        "OptionalInt" => &["java.util.OptionalInt"],
+        "OptionalLong" => &["java.util.OptionalLong"],
+        "OptionalDouble" => &["java.util.OptionalDouble"],
         _ => &[],
     }
 }
@@ -6827,8 +6826,8 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
         ("String", "format") => NativeJavaStaticMethod::StringFormat,
         ("String", "join") => NativeJavaStaticMethod::StringJoin,
         ("String", "valueOf" | "value_of") => NativeJavaStaticMethod::StringValueOf,
-        ("Optional" | "JavaUtilOptional", "empty") => NativeJavaStaticMethod::OptionalEmpty,
-        ("Optional" | "JavaUtilOptional", "of") => NativeJavaStaticMethod::OptionalOf,
+        ("Optional" | "JavaUtilOptional" | "OptionalInt" | "OptionalLong" | "OptionalDouble", "empty") => NativeJavaStaticMethod::OptionalEmpty,
+        ("Optional" | "JavaUtilOptional" | "OptionalInt" | "OptionalLong" | "OptionalDouble", "of") => NativeJavaStaticMethod::OptionalOf,
         ("Optional" | "JavaUtilOptional", "ofNullable" | "of_nullable") => {
             NativeJavaStaticMethod::OptionalOfNullable
         }

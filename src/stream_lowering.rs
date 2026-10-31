@@ -562,7 +562,24 @@ fn stream_call_target_projection(
     args: Vec<RustExpr>,
     ctx: StreamRenderContext<'_>,
 ) -> RustExpr {
-    let result = crate::call_lowering::apply_call_target(target, receiver, args);
+    if let crate::call_plan::CallTargetPlan::NativeJavaInstance {
+        method: crate::call_plan::NativeJavaInstanceMethod::OptionalGet,
+        receiver: java_receiver,
+    } = target
+        && let (Some(value), Some(env), Some(facts)) = (receiver.as_ref(), ctx.env, ctx.facts)
+        && let Some(payload) = crate::expr_shape::native_optional_get_value_shape(
+            java_receiver, env, ExprShapeContext::new(ctx.signatures, ctx.representations, Some(facts)),
+        )
+    {
+        return RustExpr::shaped_as(crate::rust_ir::RustExprShape::ResultPropagated, Some(payload.clone()),
+            stream_result_boundary(crate::coercion::native_optional_get_payload_result_projection(
+                value.clone(), &payload, facts,
+            ), ctx));
+    }
+    let default_facts = FactSet::default();
+    let result = crate::call_lowering::apply_call_target_with_facts(
+        target, receiver, args, ctx.facts.unwrap_or(&default_facts),
+    );
     if crate::call_plan::intrinsic_call_result_abi(target)
         == Some(crate::facts::ResultAbi::ResultWrapped)
     {
@@ -2700,25 +2717,44 @@ fn render_stream_terminal_expr(
             )))
         }
         StreamTerminal::Collect(crate::stdlib::JavaCollectionKind::Map) => None,
-        StreamTerminal::FindFirst if item_is_result => {
+        StreamTerminal::FindFirst => {
             let next = receiver_method_call_projection_exact(receiver, "next", Vec::new());
-            let result = stream_result_boundary(
-                receiver_method_call_projection_exact(next, "transpose", Vec::new()),
-                ctx,
+            let next = if item_is_result {
+                stream_result_boundary(receiver_method_call_projection_exact(next, "transpose", Vec::new()), ctx)
+            } else { next };
+            let mut actual = item_shape.clone();
+            if item_is_borrowed {
+                actual.ownership = OwnershipShape::SharedBorrow;
+                actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            }
+            let mut owned = actual.clone();
+            owned.ownership = OwnershipShape::Owned;
+            owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            let default_facts = FactSet::default();
+            let conversion = plan_lowered_slot_conversion(
+                &LoweredType::Slot(Box::new(actual)), Slot::Return(owned.clone()),
+                ctx.facts.unwrap_or(&default_facts),
             );
-            Some(if item_is_borrowed {
-                receiver_method_call_projection_exact(result, "cloned", Vec::new())
-            } else {
-                result
-            })
-        }
-        StreamTerminal::FindFirst if item_is_borrowed => {
-            let next = receiver_method_call_projection_exact(receiver, "next", Vec::new());
-            Some(receiver_method_call_projection_exact(
-                next,
-                "cloned",
-                Vec::new(),
-            ))
+            let value = apply_lowered_slot_conversion_to_expr(
+                RustExpr::Var("__java_first".into()), &conversion,
+            );
+            let nullable = crate::types::nullable_element_type(&owned.java_ty).is_some();
+            let body = if nullable {
+                receiver_method_call_projection_exact(value, "ok_or_else", vec![RustExpr::Closure {
+                    is_move: false, params: Vec::new(), return_type: None,
+                    body: RustClosureBody::Expr(Box::new(crate::exception_lowering::new_exception_expr(
+                        "NullPointerException", rust_string_literal_projection("null stream element"),
+                    ))),
+                }])
+            } else { value };
+            let mapped = receiver_method_call_projection_exact(next, "map", vec![RustExpr::Closure {
+                is_move: false,
+                params: vec![RustClosureParam { pattern: "__java_first".into(), ty: None }],
+                return_type: None, body: RustClosureBody::Expr(Box::new(body)),
+            }]);
+            Some(if nullable {
+                stream_result_boundary(receiver_method_call_projection_exact(mapped, "transpose", Vec::new()), ctx)
+            } else { mapped })
         }
         _ if item_is_result => None,
         _ => no_op_stream_terminal_method(plan.terminal(), materialization_target)
@@ -2880,6 +2916,9 @@ fn stream_terminal_actual_after_rendered_ops(
     item_shape: &RustSlotShape,
     materialization_target: Option<&RustSlotShape>,
 ) -> LoweredType {
+    if matches!(plan.terminal(), StreamTerminal::FindFirst) {
+        return LoweredType::Slot(Box::new(crate::stream::stream_find_first_result_shape(item_shape.clone())));
+    }
     if item_is_borrowed {
         match plan.terminal() {
             StreamTerminal::Collect(crate::stdlib::JavaCollectionKind::List)
@@ -2888,11 +2927,6 @@ fn stream_terminal_actual_after_rendered_ops(
             }
             StreamTerminal::Collect(kind) if kind.is_set_like() => {
                 return stream_collected_set_actual(item_shape, *kind, materialization_target);
-            }
-            StreamTerminal::FindFirst => {
-                if let LoweredType::OptionalElementBorrow { option_shape, .. } = &plan.actual() {
-                    return LoweredType::Slot(option_shape.clone());
-                }
             }
             _ => {}
         }

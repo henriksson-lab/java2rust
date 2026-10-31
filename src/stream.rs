@@ -19,6 +19,7 @@ pub struct StreamPlan<'a> {
     collection_empty_add_changes: bool,
     source_element: StreamElement,
     actual: LoweredType,
+    selected_element_may_be_null: bool,
 }
 
 impl<'a> StreamPlan<'a> {
@@ -64,6 +65,10 @@ impl<'a> StreamPlan<'a> {
 
     pub fn source_element(&self) -> &StreamElement {
         &self.source_element
+    }
+
+    pub(crate) fn find_first_may_throw_null_element(&self) -> bool {
+        matches!(self.terminal, StreamTerminal::FindFirst) && self.selected_element_may_be_null
     }
 
     pub fn actual(&self) -> &LoweredType {
@@ -537,6 +542,7 @@ fn build_stream_plan_core<'a>(
         ops,
         terminal,
         collection_empty_add_changes,
+        selected_element_may_be_null: crate::types::nullable_element_type(&current_shape.java_ty).is_some(),
         source_element: StreamElement::new(source_shape),
         actual,
     })
@@ -1284,9 +1290,8 @@ pub fn stream_terminal_actual(
                 }
             };
             LoweredType::from_java(JavaType::Named {
-                name: crate::stdlib::primitive_optional_name(primitive)
-                    .unwrap_or("Optional")
-                    .to_string(),
+                name: format!("java.util.{}", crate::stdlib::primitive_optional_name(primitive)
+                    .unwrap_or("Optional")),
                 args: Vec::new(),
             })
         }
@@ -1320,11 +1325,22 @@ pub fn stream_terminal_actual(
         }
         StreamTerminal::Join { .. } => LoweredType::from_java(JavaType::String),
         StreamTerminal::ToArray => stream_collect_actual(element_shape),
-        StreamTerminal::FindFirst => LoweredType::optional_element_borrow_shape(element_shape),
+        StreamTerminal::FindFirst => LoweredType::Slot(Box::new(stream_find_first_result_shape(element_shape))),
         StreamTerminal::AnyMatch(_) | StreamTerminal::AllMatch(_) => {
             LoweredType::from_java(JavaType::Primitive(PrimitiveType::Boolean))
         }
     }
+}
+
+/// A terminal returns a required genuine Optional object, including for an
+/// empty stream. A selected Java-null element throws instead of becoming empty.
+pub(crate) fn stream_find_first_result_shape(mut element: RustSlotShape) -> RustSlotShape {
+    if let Some(required) = crate::types::nullable_element_type(&element.java_ty) {
+        element.java_ty = required;
+    }
+    element.ownership = crate::slot_shape::OwnershipShape::Owned;
+    element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    crate::expr_shape::native_cursor_shape_with_element("java.util.Optional", element)
 }
 
 fn infer_terminal_lambda_output_shape(
@@ -1539,5 +1555,20 @@ class Use {
             stream_collect_terminal(&collector, &env, &facts),
             Some(StreamTerminal::Collect(JavaCollectionKind::List))
         ));
+    }
+}
+
+#[cfg(test)]
+mod nullable_native_optional_terminal_contracts {
+    use super::*;
+    #[test]
+    fn native_optional_find_first_has_required_container_and_required_selected_payload() {
+        let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<String>");
+        let mut item = RustSlotShape::for_storage(crate::types::nullable_java_type(nominal.clone()));
+        item.retain_nominal_java_type(&nominal);
+        let result = stream_find_first_result_shape(item);
+        assert_eq!(result.java_ty, JavaType::Named { name: "java.util.Optional".into(), args: vec![nominal.clone()] });
+        assert_eq!(result.nominal_java_type(), &JavaType::Named { name: "java.util.Optional".into(), args: vec![nominal] });
+        assert!(crate::types::nullable_element_type(&result.java_ty).is_none());
     }
 }

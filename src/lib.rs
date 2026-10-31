@@ -602,9 +602,10 @@ pub fn translate_source_with_context_sources_and_summary_sources(
             programs.push(&mut summary.program);
         }
         let binder_catalog = scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
-        for program in programs {
+        for program in &mut programs {
             binder_catalog.normalize(program);
         }
+        resolve::normalize_native_optional_units(&mut programs);
     }
     let mut source_program = parsed.program.clone();
     for context_parsed in &parsed_context {
@@ -779,9 +780,10 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
             programs.push(&mut summary.program);
         }
         let binder_catalog = scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
-        for program in programs {
+        for program in &mut programs {
             binder_catalog.normalize(program);
         }
+        resolve::normalize_native_optional_units(&mut programs);
     }
     for (_, parsed) in &parsed_primary {
         merge_program_context(&mut source_program, parsed.program.clone());
@@ -1105,7 +1107,7 @@ fn build_batch_translation_context(
         "resolve_program_with_source_program_and_facts",
     );
     let resolve_start = Instant::now();
-    let source_symbols = resolve::source_symbols_from_program(&source_program);
+    let source_symbols = resolve::source_symbols_from_canonical_program(&source_program);
     source_symbols.normalize_type_parameters(&mut summary_program);
     let resolved_context = resolve::resolve_program_with_source_symbols_and_facts(
         &source_program,
@@ -1589,7 +1591,7 @@ fn emit_batch_translations(
 }
 
 fn translate_parsed_source_with_context(
-    parsed: parser::ParsedProgram,
+    mut parsed: parser::ParsedProgram,
     source_program_context: Option<Program>,
     semantic_program_context: Option<Program>,
     support_program_context: Option<Program>,
@@ -1597,8 +1599,9 @@ fn translate_parsed_source_with_context(
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
 ) -> Translation {
+    if source_program_context.is_none() { resolve::normalize_native_optional_units(&mut [&mut parsed.program]); }
     let source_program = source_program_context.as_ref().unwrap_or(&parsed.program);
-    let source_symbols = resolve::source_symbols_from_program(source_program);
+    let source_symbols = resolve::source_symbols_from_canonical_program(source_program);
     if let Some(summary) = &mut summary_program_context {
         source_symbols.normalize_type_parameters(summary);
     }

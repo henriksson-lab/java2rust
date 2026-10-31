@@ -3396,6 +3396,27 @@ fn optional_get_owned_value_projection(receiver: RustExpr) -> RustExpr {
     )
 }
 
+/// Copy the selected native payload through its canonical slot contract.
+/// The Rust reference obtained from Option::as_ref borrows the complete
+/// payload carrier, including genuine nested Option values and trait boxes.
+pub(crate) fn native_optional_get_payload_result_projection(
+    receiver: RustExpr, payload: &RustSlotShape, facts: &FactSet,
+) -> RustExpr {
+    let mut actual = payload.clone();
+    actual.ownership = OwnershipShape::SharedBorrow;
+    actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let value = apply_expr_to_slot_with_facts(
+        RustExpr::Var("__java_optional_payload".into()), actual,
+        &Slot::Return(payload.clone()), facts,
+    );
+    let mapped = method_call_projection(zero_arg_method_projection(receiver, "as_ref"), "map",
+        vec![single_param_closure_expr("__java_optional_payload", value)]);
+    RustExpr::shaped(RustExprShape::OwnedRecovery, method_call_projection(mapped, "ok_or_else", vec![RustExpr::Closure {
+        is_move: false, params: Vec::new(), return_type: None,
+        body: RustClosureBody::Expr(Box::new(no_such_element_exception_expr("Java Optional.get on empty value"))),
+    }]))
+}
+
 pub(crate) fn optional_get_owned_value_result_projection(receiver: RustExpr) -> RustExpr {
     RustExpr::shaped(
         RustExprShape::OwnedRecovery,
@@ -3436,42 +3457,43 @@ pub(crate) fn optional_or_else_owned_value_projection(
 }
 
 pub(crate) fn optional_of_projection(value: RustExpr) -> RustExpr {
-    let value = unwrap_some_expr(&value).unwrap_or(value);
-    let value = if rust_expr_may_be_java_null_value(&value) {
-        unwrap_java_null_receiver_projection(value)
-    } else {
-        value
-    };
-    RustExpr::shaped(
-        RustExprShape::OptionalConstructed,
-        function_call_projection(RustExpr::Var("Some".to_string()), vec![value]),
-    )
+    // Low-level callers already supply the selected required Java argument.
+    // Typed Java null checks are performed before reaching this projection.
+    RustExpr::shaped(RustExprShape::OptionalConstructed, option_some_projection(value))
 }
 
-pub(crate) fn objects_require_non_null_projection(value: RustExpr) -> RustExpr {
-    if checked_identity_argument_is_semantic_optional(&value) {
+pub(crate) fn objects_require_non_null_projection(value: RustExpr, facts: &crate::facts::FactSet) -> RustExpr {
+    if checked_identity_argument_is_semantic_optional(&value, facts) {
         return value;
     }
-    let value = unwrap_some_expr(&value).unwrap_or(value);
-    if rust_expr_may_be_java_null_value(&value) {
-        unwrap_java_null_receiver_projection(value)
-    } else {
-        value
+    if checked_identity_argument_is_nullable(&value, facts) {
+        // Consume precisely the synthetic argument shell. Peeling Some first
+        // would expose a genuine Optional.empty payload as a second null.
+        return unwrap_java_null_receiver_projection(value);
     }
+    unwrap_some_expr(&value).unwrap_or(value)
 }
 
 /// At a typed identity boundary, an Option may be the Java Optional object
 /// itself rather than an extra null carrier. Empty Optional is not Java null.
-fn checked_identity_argument_is_semantic_optional(value: &RustExpr) -> bool {
-    value.recorded_shape() == Some(RustExprShape::SlotAdapted)
-        && value
-            .recorded_slot_shape()
-            .is_some_and(|shape| shape.optional_element_type().is_some())
+fn checked_identity_argument_is_semantic_optional(
+    value: &RustExpr,
+    facts: &crate::facts::FactSet,
+) -> bool {
+    value.recorded_slot_shape().is_some_and(|shape| {
+        crate::stdlib::canonical_native_optional_payload_type(&shape.java_ty, facts).is_some()
+    }) || (value.recorded_slot_shape().is_none()
+        && value.recorded_shape() == Some(RustExprShape::OptionalConstructed))
 }
 
-pub(crate) fn checked_identity_argument_is_nullable(value: &RustExpr) -> bool {
-    !checked_identity_argument_is_semantic_optional(value)
-        && rust_expr_may_be_java_null_value(value)
+pub(crate) fn checked_identity_argument_is_nullable(
+    value: &RustExpr,
+    facts: &crate::facts::FactSet,
+) -> bool {
+    !checked_identity_argument_is_semantic_optional(value, facts)
+        && (value.recorded_slot_shape().is_some_and(|shape| {
+            crate::types::nullable_element_type(&shape.java_ty).is_some()
+        }) || rust_expr_may_be_java_null_value(value))
 }
 
 pub(crate) fn rust_expr_may_be_java_null_value(expr: &RustExpr) -> bool {
@@ -20035,10 +20057,7 @@ mod tests {
             "key.as_ref().expect(\"Java null receiver\")"
         );
 
-        let mut borrowed_optional = RustSlotShape::conservative(JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![JavaType::String],
-        });
+        let mut borrowed_optional = RustSlotShape::conservative(JavaType::Nullable(Box::new(JavaType::String)));
         borrowed_optional.ownership = OwnershipShape::SharedBorrow;
         let direct_checked = RustExpr::MethodCall {
             receiver: Box::new(RustExpr::Var("key".to_string())),
@@ -22105,10 +22124,7 @@ mod tests {
             "a later slot pass must not reinterpret Array2 as a slice"
         );
 
-        let optional_matrix_ty = JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![matrix_target.java_ty.clone()],
-        };
+        let optional_matrix_ty = JavaType::Nullable(Box::new(matrix_target.java_ty.clone()));
         let actual_optional = RustSlotShape::for_storage(optional_matrix_ty.clone());
         let mut borrowed_optional = RustSlotShape::conservative(optional_matrix_ty);
         borrowed_optional.ownership = OwnershipShape::SharedBorrow;
@@ -31902,5 +31918,31 @@ mod tests {
             emit::emit_expr(&lowered),
             "std::clone::Clone::clone(match &line { HeaderLineValue::FilterHeaderLine(value, ..) => value, _ => panic!(\"invalid Java cast\") })"
         );
+    }
+}
+
+#[cfg(test)]
+mod nullable_native_optional_identity_contracts {
+    use super::*;
+    #[test]
+    fn native_optional_require_non_null_checks_only_synthetic_outer_shell() {
+        let facts = crate::facts::FactSet::default();
+        let native = crate::parser::parse_hierarchy_type("java.util.Optional<String>");
+        let value = |ty| RustExpr::shaped_as(RustExprShape::SlotAdapted,
+            Some(crate::slot_shape::RustSlotShape::for_storage(ty)), RustExpr::Var("value".into()));
+        let required = objects_require_non_null_projection(value(native.clone()), &facts);
+        assert_eq!(crate::emit::emit_expr(&required), "value");
+        let nullable = value(crate::types::nullable_java_type(native));
+        assert!(checked_identity_argument_is_nullable(&nullable, &facts));
+        let checked = crate::emit::emit_expr(&objects_require_non_null_projection(nullable, &facts));
+        assert!(checked.contains("expect(\"Java null receiver\")"), "{checked}");
+        let source = value(crate::parser::parse_hierarchy_type("q.Optional<String>"));
+        assert!(!checked_identity_argument_is_semantic_optional(&source, &facts));
+    }
+    #[test]
+    fn native_optional_of_never_peels_required_inner_empty() {
+        let inner = RustExpr::shaped(RustExprShape::OptionalConstructed, RustExpr::Var("None".into()));
+        let rendered = crate::emit::emit_expr(&optional_of_projection(inner));
+        assert_eq!(rendered, "Some(None)");
     }
 }

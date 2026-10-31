@@ -337,6 +337,16 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     }) {
         return rendered;
     }
+    if let Some(rendered) = native_optional_slot_rust_type(shape, &effective_facts, |payload| {
+        let payload = crate::shape_projection::native_collection_storage_value_shape(
+            payload.clone(), facts, representations,
+        );
+        rust_type_for_slot_with_effective_facts_and_representations(
+            &payload, facts, effective_facts.clone(), representations,
+        )
+    }) {
+        return rendered;
+    }
     if let Some(rendered) =
         list_interface_slot_rust_type(shape, &effective_facts, Some((facts, representations)))
     {
@@ -722,6 +732,11 @@ pub fn rust_type_for_slot_with_effective_facts(
     }) {
         return rendered;
     }
+    if let Some(rendered) = native_optional_slot_rust_type(shape, facts, |payload| {
+        rust_type_for_slot_with_effective_facts(payload, facts)
+    }) {
+        return rendered;
+    }
     if let Some(rendered) = list_interface_slot_rust_type(shape, facts, None) {
         return rendered;
     }
@@ -956,9 +971,13 @@ fn project_nested_native_allocations(
     ) -> RustType {
         if let RustType::Option(inner) = rendered {
             let mut element = shape.clone();
-            element.java_ty = shape
-                .optional_element_type()
-                .unwrap_or_else(|| shape.java_ty.clone());
+            if let Some(payload) = crate::types::nullable_element_type(&shape.java_ty) {
+                element.java_ty = payload;
+            } else if let Some(payload) = crate::conversion_plan::native_optional_payload_slot_shape_with_effective_facts(shape, facts) {
+                element = payload;
+            } else {
+                return RustType::Option(inner);
+            }
             return RustType::Option(Box::new(wrap_child(&element, facts, *inner)));
         }
         synchronized_erased_object_slot_rust_type(shape, facts)
@@ -976,7 +995,13 @@ fn project_nested_native_allocations(
     match rendered {
         RustType::Option(inner) => {
             let mut element = shape.clone();
-            element.java_ty = java_ty;
+            if let Some(payload) = crate::types::nullable_element_type(&shape.java_ty) {
+                element.java_ty = payload;
+            } else if let Some(payload) = crate::conversion_plan::native_optional_payload_slot_shape_with_effective_facts(shape, facts) {
+                element = payload;
+            } else {
+                return RustType::Option(inner);
+            }
             return RustType::Option(Box::new(project_nested_native_allocations(
                 &element, facts, *inner,
             )));
@@ -1226,6 +1251,23 @@ fn explicit_nullable_slot_rust_type(
         payload.nominal_java_ty = Some((**nominal).clone());
     }
     Some(RustType::Option(Box::new(render_payload(&payload))))
+}
+
+fn native_optional_slot_rust_type(
+    shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+    render_payload: impl FnOnce(&RustSlotShape) -> RustType,
+) -> Option<RustType> {
+    let payload = crate::conversion_plan::native_optional_payload_slot_shape_with_effective_facts(shape, facts)?;
+    let value = RustType::Option(Box::new(render_payload(&payload)));
+    Some(match shape.ownership {
+        OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow => RustType::Ref {
+            mutable: shape.ownership == OwnershipShape::MutableBorrow,
+            lifetime: None,
+            inner: Box::new(value),
+        },
+        OwnershipShape::Owned | OwnershipShape::CopyValue => value,
+    })
 }
 
 fn carrier_borrow_slot_rust_type(
@@ -2718,6 +2760,10 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     if let JavaType::Nullable(inner) = ty {
         return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
     }
+    if let Some(element_ty) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts) {
+        let element_ty = crate::types::nullable_element_type(&element_ty).unwrap_or(element_ty);
+        return NativeJavaRustTypePolicy::Optional { element_ty };
+    }
 
     if optional_element_type(ty).is_none()
         && let Some(element) = facts.native_iterable_element_type(ty)
@@ -3829,7 +3875,7 @@ fn nominal_dispatch_type(mut java_ty: &JavaType) -> &JavaType {
     // Dispatch has already selected a carrier from this bound. Retain its
     // complete nominal identity when rendering, without changing wildcard
     // variance or claiming that arbitrary reads/writes are permitted.
-    while let JavaType::Wildcard(Some(
+    while let JavaType::Nullable(bound) | JavaType::Wildcard(Some(
         crate::java_ir::WildcardBound::Extends(bound) | crate::java_ir::WildcardBound::Super(bound),
     )) = java_ty
     {
@@ -3973,21 +4019,8 @@ fn parameterized_closed_enum_type_name_with_arg_renderer(
 /// selected by that dispatch, not the surrounding nullability carrier. A
 /// genuine Optional trait still owns its own arguments and must not be peeled.
 fn dyn_trait_dispatch_type<'a>(trait_name: &str, java_ty: &'a JavaType) -> &'a JavaType {
-    let mut nominal = nominal_dispatch_type(java_ty);
-    loop {
-        let JavaType::Named { name, args } = nominal else {
-            return nominal;
-        };
-        if crate::stdlib::canonical_external_receiver_type_key(trait_name)
-            == crate::stdlib::canonical_external_receiver_type_key(name)
-        {
-            return nominal;
-        }
-        if !matches!(name.as_str(), "Optional" | "java.util.Optional") || args.len() != 1 {
-            return nominal;
-        }
-        nominal = nominal_dispatch_type(&args[0]);
-    }
+    let _ = trait_name;
+    nominal_dispatch_type(java_ty)
 }
 
 pub(crate) fn parameterized_dyn_trait_path(
@@ -4387,6 +4420,27 @@ pub(crate) fn builtin_or_conservative_erased_external_representation(
 
 #[cfg(test)]
 mod tests {
+    // Test-only physical-tree notation. Java parser source snippets remain Java.
+    fn storage_type(text: &str) -> crate::java_ir::JavaType {
+        fn project(ty: crate::java_ir::JavaType) -> crate::java_ir::JavaType {
+            use crate::java_ir::{JavaType, WildcardBound};
+            match ty {
+                JavaType::Named { name, mut args } if name == "Nullable" && args.len() == 1 =>
+                    crate::types::nullable_java_type(project(args.remove(0))),
+                JavaType::Named { name, args } => JavaType::Named {
+                    name, args: args.into_iter().map(project).collect(),
+                },
+                JavaType::Array(inner) => JavaType::Array(Box::new(project(*inner))),
+                JavaType::Wildcard(Some(WildcardBound::Extends(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(project(*inner))))),
+                JavaType::Wildcard(Some(WildcardBound::Super(inner))) =>
+                    JavaType::Wildcard(Some(WildcardBound::Super(Box::new(project(*inner))))),
+                other => other,
+            }
+        }
+        project(crate::parser::parse_hierarchy_type(text))
+    }
+
     #[test]
     fn nullable_stage0_explicit_carrier_borrow_keeps_null_outside_complete_payload() {
         let parsed = crate::parser::parse_java_source("class Packet {}");
@@ -4542,21 +4596,21 @@ mod tests {
         let facts = FactSet::default();
         let effective = EffectiveFacts::new(&facts);
         let representations = RepresentationPlan::default();
-        let parse = crate::parser::parse_hierarchy_type;
+        let parse = storage_type;
         for (trait_name, spelling, expected) in [
             (
                 "Pair",
-                "Optional<Pair<String, Integer>>",
+                "Nullable<Pair<String, Integer>>",
                 "Pair<String, JavaBoxedInteger>",
             ),
             (
-                "Pair",
+                "Optional",
                 "java.util.Optional<Pair<String, Integer>>",
-                "Pair<String, JavaBoxedInteger>",
+                "Optional<Pair<String, JavaBoxedInteger>>",
             ),
             (
                 "Pair",
-                "Optional<Optional<Pair<String, Integer>>>",
+                "Nullable<Nullable<Pair<String, Integer>>>",
                 "Pair<String, JavaBoxedInteger>",
             ),
             ("Optional", "java.util.Optional<String>", "Optional<String>"),
@@ -4859,7 +4913,7 @@ mod tests {
                 "std::collections::HashMap<String, Vec<Box<dyn Port<String>>>>",
             ),
             (
-                "Optional<List<Port<String>>>",
+                "Nullable<List<Port<String>>>",
                 "Option<Vec<Box<dyn Port<String>>>>",
             ),
             (
@@ -4883,7 +4937,7 @@ mod tests {
                 "Vec<(String, Box<dyn Port<String>>)>",
             ),
         ] {
-            let ty = crate::parser::parse_hierarchy_type(java_type);
+            let ty = storage_type(java_type);
             for rendered in [
                 rust_type_for_java_type_with_facts_and_representations(
                     &ty,
@@ -5162,7 +5216,7 @@ class ConcreteReader extends Reader<Item> {}
             crate::representation::plan_representations(&parsed.program, &FactSet::default());
         for (java_type, expected) in [
             ("List<Packet>", "Vec<Packet<Item>>"),
-            ("List<Optional<Packet>>", "Vec<Option<Packet<Item>>>"),
+            ("List<Nullable<Packet>>", "Vec<Option<Packet<Item>>>"),
             (
                 "Map<String, Packet>",
                 "std::collections::HashMap<String, Packet<Item>>",
@@ -5170,7 +5224,7 @@ class ConcreteReader extends Reader<Item> {}
         ] {
             assert_eq!(
                 crate::emit::emit_type(&rust_type_for_java_type_with_facts_and_representations(
-                    &crate::parser::parse_hierarchy_type(java_type),
+                    &storage_type(java_type),
                     &FactSet::default(),
                     &representations,
                 )),

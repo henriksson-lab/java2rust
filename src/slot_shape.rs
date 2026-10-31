@@ -132,7 +132,6 @@ impl RustSlotShape {
             // projection, which deliberately leaves super bounds opaque.
             ty = crate::types::generic_read_type_preserving_optional(&ty);
             ty = crate::types::without_nullable(&ty).clone();
-            ty = optional_element_type(&ty).unwrap_or(ty);
             ty = match ty {
                 JavaType::Array(element) if *index == 0 => *element,
                 JavaType::Named { args, .. } => args.get(*index)?.clone(),
@@ -559,7 +558,9 @@ mod tests {
         assert_eq!(RustSlotShape::nominal_child_type_at_path(&wildcard, &[0]),
             Some(parse("java.util.Optional<? super q.Value>")));
         assert_eq!(RustSlotShape::native_child_type_at_path(&nested, &[0]),
-            Some(parse("Optional<Supplier<q.Value>>")), "existing physical Optional normalization stays separate");
+            Some(parse("java.util.Optional<Supplier<q.Value>>")));
+        assert_eq!(RustSlotShape::native_child_type_at_path(&nested, &[0, 0]),
+            Some(parse("Supplier<q.Value>")));
     }
 
     use super::*;

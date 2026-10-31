@@ -829,23 +829,12 @@ fn two_dimensional_array_element_type_after_optional(java_ty: &JavaType) -> Opti
     })
 }
 
+/// Compatibility query for physical nullability, never a declared Java Optional.
 pub fn optional_element_type(java_ty: &JavaType) -> Option<JavaType> {
-    match java_ty {
-        JavaType::Named { name, args } if args.is_empty() => {
-            crate::stdlib::primitive_optional_payload(name).map(JavaType::Primitive)
-        }
-        JavaType::Named { name, args }
-            if matches!(name.as_str(), "Optional" | "java.util.Optional") && args.len() == 1 =>
-        {
-            Some(args[0].clone())
-        }
-        _ => None,
-    }
+    nullable_element_type(java_ty)
 }
 
-/// Query only the explicit physical nullability constructor. The legacy
-/// Optional spelling remains active until the coordinated storage migration;
-/// a declared Java Optional is never admitted by this query.
+/// Query only the explicit physical nullability constructor.
 pub fn nullable_element_type(java_ty: &JavaType) -> Option<JavaType> {
     match java_ty {
         JavaType::Nullable(inner) => Some((**inner).clone()),
@@ -871,7 +860,7 @@ pub fn is_named_java_type(java_ty: &JavaType, expected: &str) -> bool {
 }
 
 pub fn is_optional_or_result_type(java_ty: &JavaType) -> bool {
-    is_named_java_type(java_ty, "Optional") || is_named_java_type(java_ty, "Result")
+    matches!(java_ty, JavaType::Nullable(_)) || is_named_java_type(java_ty, "Result")
 }
 
 pub fn contains_wildcard_type(java_ty: &JavaType) -> bool {
@@ -1124,6 +1113,7 @@ pub(crate) fn is_known_raw_generic_type(java_ty: &JavaType) -> bool {
                         | "Set"
                         | "Map"
                         | "Optional"
+                        | "java.util.Optional"
                         | "Iterator"
                         | "ListIterator"
                         | "Iterable"
@@ -1169,17 +1159,13 @@ pub fn set_java_type(element_ty: JavaType) -> JavaType {
     }
 }
 
+/// Compatibility constructor for physical nullable storage.
 pub fn optional_java_type(element_ty: JavaType) -> JavaType {
-    JavaType::Named {
-        name: "Optional".to_string(),
-        args: vec![element_ty],
-    }
+    nullable_java_type(element_ty)
 }
 
 /// Build one physical nullability shell. Repeated nullable requirements on
 /// the same value do not create additional Java references or generic paths.
-/// This constructor is deliberately separate from the active legacy helper
-/// while the visitor and native-payload boundaries are being migrated.
 pub fn nullable_java_type(element_ty: JavaType) -> JavaType {
     match element_ty {
         nullable @ JavaType::Nullable(_) => nullable,
@@ -1192,20 +1178,24 @@ mod nullable_stage0_tests {
     use super::*;
 
     #[test]
-    fn nullable_stage0_constructor_has_no_java_source_alias() {
+    fn nullable_constructor_has_no_java_source_alias() {
         let value = crate::parser::parse_hierarchy_type("Packet");
         let nullable = nullable_java_type(value.clone());
-        for declared in ["Optional<Packet>", "java.util.Optional<Packet>", "Nullable<Packet>"] {
+        for declared in [
+            "Optional<Packet>", "java.util.Optional<Packet>", "q.Optional<Packet>",
+            "Nullable<Packet>", "OptionalInt", "java.util.OptionalInt",
+            "java.util.OptionalLong", "java.util.OptionalDouble",
+        ] {
             let declared = crate::parser::parse_hierarchy_type(declared);
             assert_ne!(nullable, declared);
             assert_eq!(nullable_element_type(&declared), None);
+            assert_eq!(optional_element_type(&declared), None);
             assert_eq!(without_nullable(&declared), &declared);
         }
         assert_eq!(nullable_element_type(&nullable), Some(value.clone()));
         assert_eq!(without_nullable(&nullable), &value);
         assert_eq!(nullable_java_type(nullable.clone()), nullable);
-        assert!(matches!(optional_java_type(value), JavaType::Named { name, .. } if name == "Optional"),
-            "Stage0 must not activate the new storage encoding");
+        assert_eq!(optional_java_type(value), nullable);
     }
 
     #[test]

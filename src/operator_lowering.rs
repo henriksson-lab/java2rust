@@ -1428,10 +1428,7 @@ mod equality_symmetry_tests {
     }
 
     fn optional(inner: JavaType) -> JavaType {
-        JavaType::Named {
-            name: "Optional".to_string(),
-            args: vec![inner],
-        }
+        crate::types::nullable_java_type(inner)
     }
 
     /// Every shape worth crossing with every other.
@@ -1742,13 +1739,9 @@ mod shared_handle_identity_tests {
 
     fn node(ownership: OwnershipShape, optional: bool) -> RustSlotShape {
         let java_ty = if optional {
-            JavaType::Named {
-                name: "Optional".to_string(),
-                args: vec![JavaType::Named {
-                    name: "Node".to_string(),
-                    args: Vec::new(),
-                }],
-            }
+            crate::types::nullable_java_type(JavaType::Named {
+                name: "Node".to_string(), args: Vec::new(),
+            })
         } else {
             JavaType::Named {
                 name: "Node".to_string(),

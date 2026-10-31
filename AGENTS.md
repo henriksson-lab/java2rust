@@ -20,6 +20,7 @@
 
 ## Verification cadence
 
+- The user authorizes staging and committing coherent changes once they compile. Verify the batch before committing and keep temporary build outputs, scratch evidence and pinned corpus inputs out of commits.
 - Batch related translator fixes so that expensive compile and corpus-test cycles cover several coherent changes.
 - While building a batch, use focused regression tests and cheap checks to catch failures early.
 - In generated-code assertions, locate the source owner's implementation before selecting a method. Shared runtime helpers reuse common method names, and emitted signatures may include lifetime or type parameters.

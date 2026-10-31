@@ -12039,9 +12039,15 @@ fn record_returned_subtype_use(
     let Some(declared_return_type) = declared_return_type else {
         return;
     };
-    let target_type = crate::types::optional_element_type(declared_return_type)
+    let declared = crate::types::nullable_element_type(declared_return_type)
         .unwrap_or_else(|| declared_return_type.clone());
-    let value_expr = optional_of_present_argument(expr).unwrap_or(expr);
+    let (target_type, value_expr) = if let Some(value) = optional_of_present_argument(expr, type_env, semantic_facts)
+        && let Some(payload) = crate::stdlib::canonical_native_optional_payload_type(&declared, semantic_facts.facts)
+    {
+        (payload, value)
+    } else {
+        (declared, expr)
+    };
     if let Expr::Ternary {
         then_expr,
         else_expr,
@@ -12092,24 +12098,20 @@ fn record_returned_subtype_use(
     });
 }
 
-fn optional_of_present_argument(expr: &Expr) -> Option<&Expr> {
-    let Expr::Call {
-        receiver: Some(receiver),
-        name,
-        args,
-        ..
-    } = expr
-    else {
-        return None;
-    };
-    if name == "of"
-        && args.len() == 1
-        && matches!(receiver.as_ref(), Expr::Var(owner) if matches!(owner.as_str(), "Optional" | "optional"))
-    {
-        args.first()
-    } else {
-        None
-    }
+fn optional_of_present_argument<'a>(
+    expr: &'a Expr,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Option<&'a Expr> {
+    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
+    if args.len() != 1 { return None; }
+    let selected = crate::call_plan::plan_call_target_with_external_index_and_args(
+        receiver.as_deref(), name, args, resolved.as_ref(),
+        context.facts, &context.external_lookup, types,
+    );
+    matches!(selected, crate::call_plan::CallTargetPlan::NativeJavaStatic {
+        method: crate::call_plan::NativeJavaStaticMethod::OptionalOf,
+    }).then(|| &args[0])
 }
 
 fn resolved_call_for_usage(
@@ -16006,6 +16008,24 @@ class Use {
                 } if target_name == "Base" && actual_name == "Sub"
             )
         }));
+    }
+
+    #[test]
+    fn native_optional_return_payload_subtype_ignores_source_factory_name() {
+        let parsed = crate::parser::parse_java_source(r#"
+            class Base {} class Sub extends Base {}
+            class Optional<T> {
+                static Optional<Base> of(Sub value) { return new Optional<Base>(); }
+            }
+            class Use { Optional<Base> make() { return Optional.of(new Sub()); } }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let usage = analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        let method = usage.method_usage_by_key(&UsageMethodKey::current_rust_method_name("Use", "make")).unwrap();
+        assert!(!method.field_uses().iter().any(|site| matches!(site,
+            FieldUse::AssignedSubtypeToReturn { target_type: JavaType::Named { name, .. }, .. }
+                if name == "Base"
+        )), "source Optional.of does not project its argument as a native container payload: {:?}", method.field_uses());
     }
 
     #[test]
