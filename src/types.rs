@@ -1304,7 +1304,10 @@ fn external_pack_field_type(receiver_ty: &JavaType, member: &str) -> Option<Java
 }
 
 fn source_type_field_type(receiver_ty: &JavaType, member: &str, env: &TypeEnv) -> Option<JavaType> {
-    let receiver_name = match receiver_ty {
+    // A synthetic null qualifier changes the reference carrier, not the Java
+    // declaration that owns its fields. Genuine Optional remains a named
+    // container and must not expose the fields of its payload here.
+    let receiver_name = match without_nullable(receiver_ty) {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name,
         _ => return None,
     };
@@ -1548,6 +1551,87 @@ mod raw_rust_type_tests {
     }
 
     use super::*;
+
+    #[test]
+    fn nullable_source_field_lookup_keeps_declared_results_and_math_overloads() {
+        let mut env = TypeEnv::new();
+        let owner = JavaType::Named {
+            name: "Fraction".into(),
+            args: vec![JavaType::String],
+        };
+        env.insert_local("rhs", nullable_java_type(owner));
+        let field_expr =
+            |field: &str| Expr::FieldAccess(Box::new(Expr::Var("rhs".into())), field.into());
+        for primitive in [
+            PrimitiveType::Byte,
+            PrimitiveType::Short,
+            PrimitiveType::Char,
+            PrimitiveType::Int,
+            PrimitiveType::Long,
+            PrimitiveType::Float,
+            PrimitiveType::Double,
+        ] {
+            env.insert_type_field("Fraction", "value", JavaType::Primitive(primitive));
+            assert_eq!(
+                infer_expr_type(&field_expr("value"), &env),
+                JavaType::Primitive(primitive)
+            );
+            let abs = Expr::Call {
+                type_args: Vec::new(),
+                receiver: Some(Box::new(Expr::Var("Math".into()))),
+                name: "abs".into(),
+                args: vec![field_expr("value")],
+                resolved: None,
+            };
+            let promoted = match primitive {
+                PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char => {
+                    PrimitiveType::Int
+                }
+                other => other,
+            };
+            assert_eq!(infer_expr_type(&abs, &env), JavaType::Primitive(promoted));
+        }
+        for ty in [
+            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int))),
+            JavaType::Named {
+                name: "java.util.List".into(),
+                args: vec![JavaType::String],
+            },
+            nullable_java_type(JavaType::String),
+        ] {
+            env.insert_type_field("Fraction", "payload", ty.clone());
+            assert_eq!(infer_expr_type(&field_expr("payload"), &env), ty);
+        }
+    }
+
+    #[test]
+    fn nullable_source_field_lookup_does_not_peel_genuine_optional_payloads() {
+        let mut env = TypeEnv::new();
+        let payload = JavaType::Named {
+            name: "Payload".into(),
+            args: Vec::new(),
+        };
+        env.insert_type_field("Payload", "value", JavaType::Primitive(PrimitiveType::Int));
+        for owner in ["java.util.Optional", "Optional", "source.Optional"] {
+            let container = JavaType::Named {
+                name: owner.into(),
+                args: vec![payload.clone()],
+            };
+            for ty in [container.clone(), nullable_java_type(container)] {
+                env.insert_local("holder", ty);
+                let field = Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "value".into());
+                assert_eq!(
+                    infer_expr_type(&field, &env),
+                    JavaType::Unknown("value".into())
+                );
+            }
+            // A parsed source Optional owns its own members; null transparency
+            // must retain that owner instead of switching to its type argument.
+            env.insert_type_field(owner, "ownField", JavaType::String);
+            let own = Expr::FieldAccess(Box::new(Expr::Var("holder".into())), "ownField".into());
+            assert_eq!(infer_expr_type(&own, &env), JavaType::String);
+        }
+    }
 
     #[test]
     fn field_type_accepts_java_spelling_for_normalized_field_binding() {

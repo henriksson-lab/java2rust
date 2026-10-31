@@ -138450,3 +138450,40 @@ mod borrowed_array_find_first_contracts {
         assert!(!nested.contains("compile_error!"), "{nested}");
     }
 }
+
+#[cfg(test)]
+mod shared_number_primitive_field_contracts {
+    #[test]
+    fn shared_number_primitive_fields_preserve_numeric_overload_and_runtime_null_check() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(include_str!("../tests/fixtures/SharedNumberFieldProbe.java")).rust)
+            .unwrap().join().unwrap();
+        let owner = translated.split("impl SharedNumberFieldProbe {").nth(1).expect("source implementation");
+        let equals = owner.split("pub fn equals_with_outer").nth(1).expect("shared Number equality body")
+            .split("pub fn max_with").next().unwrap();
+        assert!(equals.contains("wrapping_abs()"), "Math.abs selects Java int: {equals}");
+        assert!(!equals.contains("as f64") && !equals.contains("as f32"), "integer field equality does not widen from stale nullable-owner inference: {equals}");
+        for (method, next) in [("pub fn max_with", "pub fn min_with"), ("pub fn min_with", "pub fn long_max_with")] {
+            let body = owner.split(method).nth(1).expect("source numeric consumer").split(next).next().unwrap();
+            let signature = body.split('{').next().unwrap();
+            assert!(signature.contains("i32") && !signature.contains("f64"), "selected result is int: {signature}");
+            assert!(!body.contains("as f64"), "selected scalar producer is not Number/Any: {body}");
+            assert!(body.contains("NullPointerException") || body.contains("Java null receiver"), "nullable qualified receiver still checks at read: {body}");
+        }
+    }
+    #[test]
+    fn shared_number_field_inference_does_not_select_native_math_for_source_math() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                class Math { static double abs(int value) { return 7.5; } }
+                class SourceMathFieldProbe {
+                    int value;
+                    double compute(SourceMathFieldProbe rhs) { return Math.abs(rhs.value); }
+                }
+            "#).rust).unwrap().join().unwrap();
+        let owner = translated.split("impl SourceMathFieldProbe {").nth(1).expect("source implementation");
+        let body = owner.split("pub fn compute").nth(1).expect("source Math consumer");
+        assert!(body.contains("Math::abs("), "parsed source Math owns its result: {body}");
+        assert!(!body.contains("wrapping_abs()"), "source Math is not the native intrinsic: {body}");
+    }
+}
