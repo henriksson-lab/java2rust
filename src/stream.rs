@@ -546,7 +546,8 @@ pub(crate) fn native_stored_stream_source(expr: &Expr, env: &TypeEnv, facts: &Fa
     let ty = crate::types::infer_expr_type(expr, env);
     let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
     matches!(ty, JavaType::Named { ref name, .. }
-        if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+        if (crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+            || crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some())
             && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts))
 }
 

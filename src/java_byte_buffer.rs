@@ -9,6 +9,7 @@ struct JavaHeapByteBufferState {
     bytes: std::sync::Arc<std::sync::Mutex<Vec<i8>>>,
     position: usize,
     capacity: usize,
+    limit: usize,
 }
 impl JavaNioByteBuffer {
     pub fn allocate(capacity: i32) -> Result<Self, JavaException> {
@@ -23,6 +24,51 @@ impl JavaNioByteBuffer {
                 bytes: std::sync::Arc::new(std::sync::Mutex::new(vec![0; capacity as usize])),
                 position: 0,
                 capacity: capacity as usize,
+                limit: capacity as usize,
+            })),
+        })
+    }
+    pub fn wrap(
+        array: Option<&std::sync::Arc<std::sync::Mutex<Vec<i8>>>>,
+    ) -> Result<Self, JavaException> {
+        let array = array.ok_or_else(|| {
+            JavaException::new(
+                "NullPointerException",
+                "Cannot read the array length because \"array\" is null".to_string(),
+            )
+        })?;
+        let capacity = array.lock().expect("Java byte array mutex poisoned").len();
+        Self::wrap_range(Some(array), 0, capacity as i32)
+    }
+    pub fn wrap_range(
+        array: Option<&std::sync::Arc<std::sync::Mutex<Vec<i8>>>>,
+        offset: i32,
+        length: i32,
+    ) -> Result<Self, JavaException> {
+        let array = array.ok_or_else(|| {
+            JavaException::new(
+                "NullPointerException",
+                "Cannot read the array length because \"buf\" is null".to_string(),
+            )
+        })?;
+        let capacity = array.lock().expect("Java byte array mutex poisoned").len();
+        if offset < 0
+            || length < 0
+            || offset as usize > capacity
+            || length as usize > capacity - offset as usize
+        {
+            return Err(JavaException::from_constructor(
+                "IndexOutOfBoundsException",
+                None,
+                None,
+            ));
+        }
+        Ok(Self {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaHeapByteBufferState {
+                bytes: std::sync::Arc::clone(array),
+                position: offset as usize,
+                capacity,
+                limit: offset as usize + length as usize,
             })),
         })
     }
@@ -31,7 +77,7 @@ impl JavaNioByteBuffer {
         let end = state
             .position
             .checked_add(bytes.len())
-            .filter(|end| *end <= state.capacity)
+            .filter(|end| *end <= state.limit)
             .ok_or_else(|| {
                 JavaException::from_constructor("java.nio.BufferOverflowException", None, None)
             })?;
@@ -73,7 +119,13 @@ impl JavaNioByteBuffer {
     }
     pub fn remaining(&self) -> i32 {
         let state = self.state.lock().expect("Java byte buffer mutex poisoned");
-        (state.capacity - state.position) as i32
+        (state.limit - state.position) as i32
+    }
+    pub fn limit(&self) -> i32 {
+        self.state
+            .lock()
+            .expect("Java byte buffer mutex poisoned")
+            .limit as i32
     }
     pub fn has_remaining(&self) -> bool {
         self.remaining() != 0
@@ -85,7 +137,7 @@ impl std::fmt::Display for JavaNioByteBuffer {
         write!(
             out,
             "java.nio.HeapByteBuffer[pos={} lim={} cap={}]",
-            state.position, state.capacity, state.capacity
+            state.position, state.limit, state.capacity
         )
     }
 }

@@ -38,6 +38,11 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepresentationPlan {
+    /// Exact canonical/binary source aliases name the emitted declaration.
+    /// Ambiguous aliases never justify a representation or storage choice.
+    source_type_aliases: HashMap<String, Option<String>>,
+    /// Non-generic namespaces for statics of actual parsed source interfaces.
+    source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
     shared_source_interfaces: HashMap<String, bool>,
     pub(crate) hierarchy_products:
@@ -70,6 +75,9 @@ pub struct RepresentationPlan {
     /// unbounded wildcard's runtime value without pretending it is `Any`.
     /// Entries align with the generic declaration's type parameters.
     erased_wildcard_bound_carriers: HashMap<String, Vec<Option<String>>>,
+    /// Binder roles for open, fixed-input source producer interfaces. Keeping
+    /// effect binders distinct prevents inventing value operations on throws E.
+    producer_erasure_contracts: HashMap<String, crate::source_callback_erasure::ProducerErasureContract>,
     /// A source `java.util.Map.Entry` implementation needs a virtual value
     /// carrier; tuple snapshots cannot retain its override or shared state.
     source_map_entry_value_carrier: bool,
@@ -254,6 +262,27 @@ impl SourceSummarySuperclassBoundaryPolicy {
 
 pub fn plan_representations(program: &Program, facts: &FactSet) -> RepresentationPlan {
     let mut plan = RepresentationPlan::default();
+    for ty in all_types(program) {
+        if ty.kind == TypeKind::Interface
+            && crate::effective_facts::EffectiveFacts::new(facts)
+                .has_parsed_source_type_capability_for_name(&ty.name)
+        {
+            plan.source_interface_static_owners.insert(ty.name.clone(), format!(
+                "__JavaInterfaceStatics{}", crate::java_naming::rust_name_for_java_named_type(&ty.name),
+            ));
+        }
+    }
+    for ty in all_types(program) {
+        if let Some(names) = &ty.source_names {
+            for alias in [&names.canonical, &names.binary] {
+                plan.source_type_aliases.entry(alias.clone())
+                    .and_modify(|existing| {
+                        if existing.as_ref() != Some(&ty.name) { *existing = None; }
+                    })
+                    .or_insert_with(|| Some(ty.name.clone()));
+            }
+        }
+    }
     plan.abstract_source_types = all_types(program)
         .into_iter()
         .filter(|ty| ty.kind == TypeKind::Class && ty.modifiers.contains(&Modifier::Abstract))
@@ -262,6 +291,10 @@ pub fn plan_representations(program: &Program, facts: &FactSet) -> Representatio
     collect_declared_supertype_names(program, &mut plan.declared_supertype_by_subtype);
     collect_raw_generic_arguments(program, &mut plan.raw_generic_arguments);
     collect_erased_wildcard_bound_carriers(program, &mut plan.erased_wildcard_bound_carriers);
+    plan.producer_erasure_contracts = all_types(program).into_iter().filter_map(|ty| {
+        crate::source_callback_erasure::producer_contract(program, ty)
+            .map(|contract| (ty.name.clone(), contract))
+    }).collect();
     plan.comparator_backed_native_map_carrier = program_uses_comparator_backed_tree_map(program);
     plan.live_native_map_fields = live_native_map_fields(program, false);
     plan.live_static_native_map_fields = live_native_map_fields(program, true);
@@ -342,6 +375,16 @@ pub fn plan_representations(program: &Program, facts: &FactSet) -> Representatio
     promote_anonymous_class_bases_to_source_hierarchy_carriers(&mut plan);
     record_statically_constructed_concrete_leaf_hierarchy_edges(program, &mut plan);
     record_simple_super_copyback_hierarchy_edges(program, &mut plan);
+    // Number adds no instance state. Its direct source descendants use the
+    // generated JavaNumberAccess provider on their existing source owner.
+    for ty in all_types(program) {
+        if let Some(parent) = ty.extends.as_deref()
+            && effective_facts.native_number_reference_carrier(&crate::parser::parse_hierarchy_type(parent))
+            && crate::java_number_plan::source_type_extends_native_number(ty, program, facts)
+        {
+            plan.concretely_lowered_hierarchy_edges.insert((ty.name.clone(), parent.to_string()));
+        }
+    }
     plan_existential_interface_carriers(program, &mut plan);
     plan.declaration_only_abstract_owners =
         crate::abstract_declaration::declaration_only_abstract_owners(program, &facts.captures);
@@ -2027,6 +2070,13 @@ fn representation_for_strategy_with_external_final_facade_policy(
     provenance: FactProvenance,
     facts: &EffectiveFacts<'_>,
 ) -> ObjectRepresentation {
+    if facts.native_number_reference_carrier(&JavaType::Named {
+        name: type_name.to_string(), args: Vec::new(),
+    }) || facts.native_boxed_number_primitive(&JavaType::Named {
+        name: type_name.to_string(), args: Vec::new(),
+    }).is_some() {
+        return ObjectRepresentation::ConcreteStruct;
+    }
     if facts
         .native_functional_carrier(&JavaType::Named {
             name: type_name.to_string(),
@@ -2123,6 +2173,12 @@ impl RepresentationPlan {
         self.storage.insert(type_name.into(), facts);
     }
 
+    pub(crate) fn extend_solved_source_storage(&mut self, storage: crate::storage_strategy::StoragePlan) -> bool {
+        let before = self.storage.clone();
+        self.storage.extend_from(storage);
+        self.storage != before
+    }
+
     pub(crate) fn raw_generic_arguments_for(&self, type_name: &str) -> Option<&[JavaType]> {
         self.raw_generic_arguments
             .get(type_name)
@@ -2151,6 +2207,39 @@ impl RepresentationPlan {
                 matches.next().is_none().then_some(carriers)
             })?;
         carriers.get(index)?.as_deref()
+    }
+
+    pub(crate) fn producer_erasure_contract(
+        &self,
+        interface: &TypeDecl,
+    ) -> Option<&crate::source_callback_erasure::ProducerErasureContract> {
+        self.producer_erasure_contracts.get(&interface.name)
+    }
+
+    pub(crate) fn source_interface_static_owner(&self, owner: &str) -> Option<&str> {
+        let owner = self.type_representation(owner).map(|entry| entry.java_name()).unwrap_or(owner);
+        self.source_interface_static_owners.get(owner).map(String::as_str)
+    }
+
+    pub(crate) fn producer_erasure_contract_for_name(
+        &self,
+        name: &str,
+    ) -> Option<&crate::source_callback_erasure::ProducerErasureContract> {
+        let declaration = self.type_representation(name)?;
+        self.producer_erasure_contracts.get(declaration.java_name())
+    }
+
+    pub(crate) fn uses_erased_producer_result(&self, ty: &JavaType) -> bool {
+        let JavaType::Named { name, args } = ty else {
+            return false;
+        };
+        self.producer_erasure_contract_for_name(name)
+            .is_some_and(|contract| {
+                matches!(
+                    args.get(contract.result_parameter),
+                    Some(JavaType::Wildcard(None))
+                )
+            })
     }
 
     pub fn source_map_entry_uses_value_carrier(&self) -> bool {
@@ -2247,6 +2336,10 @@ impl RepresentationPlan {
     pub fn type_representation(&self, type_name: &str) -> Option<&TypeRepresentation> {
         self.types
             .get(type_name)
+            .or_else(|| {
+                self.source_type_aliases.get(type_name)?.as_ref()
+                    .and_then(|name| self.types.get(name))
+            })
             .or_else(|| self.unique_type_representation_by_simple_name(type_name))
     }
 
@@ -2318,7 +2411,7 @@ impl RepresentationPlan {
         else {
             return None;
         };
-        let variant = crate::java_naming::rust_name_for_java_named_type(type_name);
+        let variant = crate::java_naming::rust_name_for_java_named_type(representation.java_name());
         variants
             .iter()
             .any(|candidate| candidate == &variant)
@@ -2329,7 +2422,9 @@ impl RepresentationPlan {
         &self,
         type_name: &str,
     ) -> Option<(&str, String)> {
-        let variant = crate::java_naming::rust_name_for_java_named_type(type_name);
+        let declared_name = self.type_representation(type_name)
+            .map_or(type_name, TypeRepresentation::java_name);
+        let variant = crate::java_naming::rust_name_for_java_named_type(declared_name);
         let mut matches = self.types.values().filter_map(|representation| {
             let ObjectRepresentation::SourceHierarchyCarrier {
                 carrier_name,
@@ -2432,7 +2527,9 @@ impl RepresentationPlan {
         &self,
         type_name: &str,
     ) -> crate::storage_strategy::StoragePlacement {
-        self.storage.placement(type_name)
+        let declared_name = self.source_type_aliases.get(type_name)
+            .and_then(Option::as_deref).unwrap_or(type_name);
+        self.storage.placement(declared_name)
     }
 
     pub fn representation_lookup_policy(&self, java_ty: &JavaType) -> RepresentationLookupPolicy {
@@ -4705,6 +4802,14 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
         let mut aliases = inherited_aliases.clone();
         block.statements.iter().all(|stmt| {
             let admitted = match stmt {
+                // Java definite assignment can initialize a primitive local
+                // in subsequent branches. The ordinary statement renderer
+                // preserves that declaration; it is not a defaulted field.
+                Stmt::VarDecl {
+                    ty: JavaType::Primitive(_),
+                    initializer: None,
+                    ..
+                } => true,
                 Stmt::VarDecl {
                     ty: JavaType::Primitive(_) | JavaType::String,
                     initializer: Some(expr),

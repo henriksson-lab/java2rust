@@ -1,0 +1,809 @@
+S25 charset runtime entry and current implementation boundary (2026-10-29)
+
+Production trigger: pinned Codec1.17.1 binary/StringUtils.java lines126-127,
+172,286,313 passes Charset or runtime string names to String.getBytes/new String.
+These names can select any registered provider. Existing byte-constructor
+emission drops charset arguments, and getBytes uses an incorrect AsRef<str>
+boundary. This is observable text/byte behavior; merely making those calls
+compile would not satisfy Codec. IO additionally exposes mutable charset
+encoders/decoders and persistent reader/writer transformations.
+
+Representation decision from original-JVM evidence
+-------------------------------------------------
+S24/provider-audit rejects blind iconv/ICU forwarding: concrete replacement,
+mapping, malformed grouping and shift-state differences remain after native
+replacement configuration. Keep pinned data plus independent Rust protocols.
+Native Java Charset object identity must remain separate from codec profile IDs.
+Rust raw UTF16 units are the text boundary, including isolated surrogates.
+
+Implemented private snapshot kernel: runtime/java-charset. Full173-name/790-alias
+registry retained;104 SBCS +11 Unicode +27 stateless DBCS profiles now implemented.
+JDK19.0.2 is checked before generation. Default replacements and canEncode flags
+come from the public provider APIs. No encoder on ISO-2022-CN/x-JISAutoDetect is
+preserved even for empty strings.31 profiles remain explicitly unfinished.
+
+Unicode concrete rewrites: UTF8 malformed prefix consumption must differ from
+Rust lossy conversion; ED A0 80 replaces once. CESU8 permits surrogate units on
+decode and encodes a valid UTF16 pair as two triples. UTF16 high-surrogate plus
+non-low unit consumes both units on malformed decode. UTF32 accepts raw BMP
+surrogate values on decode; Rust scalar validation would incorrectly replace
+them. Initial BOM detection/removal and default byte order differ by profile.
+These are local protocol drivers behind a common raw-unit snapshot signature.
+Existing JavaUtf8Encoder remains the shared UTF8 encoding authority.
+
+Stateless DBCS concrete rewrite: first byte alone may be malformed while the
+same prefix plus a valid trail maps a unit; an invalid trail can change malformed
+or unmappable consumption from1 to2 bytes. Store terminal single-byte actions,
+second-byte-dependent token actions, consumed lengths and error kinds. Store
+BMP encoder mappings independently: inverse decoding is not a correct encoder.
+Every supplementary scalar is queried under REPORT before selecting the generic
+one-unmappable-pair replacement kernel. Original whole-string pair and longer
+context tests check composition/replacement, rather than only raw mapping counts.
+Successful single-byte prefixes bypass second-byte tables only after all256
+second bytes preserve that first token. This is a local table/protocol addition;
+it does not change Java object/array storage or claim stream support.
+
+The decoder-class inventory selected27 profiles, including x-IBM834's custom
+encoder; selecting only generic encoder class names would have missed it. Its
+encoder also passed all BMP, supplementary and longer context checks. Compact
+little-endian data uses deduplicated decoder rows and sorted encoder entries;
+the Rust runtime borrows those bytes and binary-searches mappings. Full data
+regeneration is repeatable and byte-compared before runtime tests.
+
+Next coherent batches and architectural gaps
+-------------------------------------------
+Local protocol/data work:31 remaining profiles include HKSCS supplementary maps,
+EUC variants/TW, GB18030, JIS0213 combining pairs and IBM extensions. Reaudit raw
+REPORT behavior including consumption, supplementary output and prefix lookahead
+before extending the stateless token representation. State-dependent ISO2022,
+EBCDIC, ISCII and autodetection require explicit state transitions. A two-byte
+mapping table cannot represent their full behavior.
+
+Cross-function translation contracts: native Charset producer/constant/name ABI,
+logical equality versus object identity, nullable locals/fields/parameters and
+qualified/imported overload selection. String producers must capture array roots
+before later arguments, preserve snapshot-after-argument-effects timing, and
+return fresh canonical arrays/String identities. Constructor null/range/name
+precedence depends on the exact overload (corrected by the S35 audit below);
+getBytes evaluates arguments before
+receiver null checks. Trace fallible constructors/calls through source and escaping
+callback Result signatures, reusing S24's typed char/codepoint boundary lessons.
+Do not feed owned Vec results into shared array consumers without producer-domain
+planning, or hold guards while evaluating Java arguments/callbacks.
+
+Framework/state redesign: ReaderInputStream/WriterOutputStream and native
+InputStreamReader/OutputStreamWriter need persistent encoder/decoder state,
+underlying IO identity, underflow/overflow, reset/end/flush, replacement policy,
+and short loans across callbacks. Reading an entire stream during construction
+or reencoding each write independently would change observable behavior. Audit
+source subclasses and escaping callbacks before choosing the storage/signature
+batch. Explain that design before beginning the integration campaign.
+
+Verification evidence
+---------------------
+scripts/verify-java-charset-runtime.py regenerates both codebook families and all
+independent fixtures, compares their exact bytes, runs offline locked Rust tests,
+and verifies54 input hashes stayed unchanged. Fresh complete run:
+.tmp/commons-sweep/s25/runtime-verification/verification.json; exit0.
+10 Rust tests pass:7 individual-case/registry/boundary tests,1 full raw-UTF16 name
+grammar test,2 digest sweep tests. Sweeps cover9,824,786 snapshots across38 profiles
+(all two-byte inputs/all BMP units/stride17 supplementary/random raw sequences).
+Name grammar checks131,072 original-Java lookup outcomes. Generator checks include
+13,527,720 SBCS pair observations and28,311,552 supplementary REPORT queries for
+DBCS, plus exhaustive BMP/pair and longer-context checks per DBCS profile.
+
+This is a private runtime milestone. Translator integration, stream lifecycle and
+remaining31 profiles are unverified/incomplete. S24's255 producer/1409 test hashes
+remain unchanged; S24 is still latest fully preserved translator. No full corpus
+rerun is justified by this unintegrated code. Accepted2/8 remains unchanged; the
+all-eight goal retains every original scope/resource/dependency/semantic gate.
+
+S26 HKSCS extension and next-family audit (supersedes S25 counts above)
+--------------------------------------------------------------------
+Original-JDK generation establishes that Big5-HKSCS, x-Big5-HKSCS-2001 and
+x-MS950-HKSCS encode1713,1651,1713 supplementary scalars respectively. The XP
+variant encodes none. For example9c71 decodes to U+20021 in the first three
+profiles and U+EBD8 in x-MS950-HKSCS-XP. Native alias forwarding or forcing BMP
+decoder output would erase this observable difference.
+
+Smallest correct rewrite: retain the existing one/two-byte action topology,
+extend successful tokens to21-bit code points and encoder keys to supplementary
+scalars, and convert valid input surrogate pairs to those keys before lookup.
+Expand successful supplementary decoder tokens to two raw UTF16 units. Isolated
+units and unmappable pairs retain independent replacement consumption. JDB2
+stores that widened domain; the loader continues accepting unchanged JDB1 data.
+This is local runtime representation/emission work with the same private UTF16
+snapshot signatures; no Java object/storage/signature adaptation is claimed.
+
+The generator now has a separate hkscs mode and preserves all27 original codebooks
+byte-for-byte under its ordinary mode. Each of four new profiles is audited over
+all BMP units, every supplementary scalar under both REPORT and independent
+String snapshots, all byte pairs, and longer raw contexts. The independent Rust
+sweep covers every scalar for HKSCS plus25 per-profile compositions containing
+mapped and unmappable pairs, isolated surrogate units and ordinary BMP text.
+
+Final fresh runner exit0:
+.tmp/commons-sweep/s26/runtime-verification-final/verification.json.
+11 Rust tests pass;60 source/data/oracle input hashes unchanged during verification.
+146/173 private snapshot profiles implemented,27 pending.42 Unicode/DBCS/HKSCS
+profiles cover14,806,654 digest-sweep snapshots. The additional HKSCS generator
+checks4,194,304 supplementary REPORT/snapshot inputs. Full regeneration also
+revalidates prior SBCS/DBCS, registry, aliases and raw-UTF16 name grammar. S24
+producer/test hashes remain unchanged; accepted corpus count stays2/8. Native
+Charset/getBytes/byte-constructor integration and all stream lifecycle work remain
+required. S24 remains latest fully preserved translator.
+
+Next JIS0213 family was audited on original JDK before a fix campaign:
+.tmp/commons-sweep/s26/JisCombiningAudit.java and jis-combining-audit.txt.
+Both x-SJIS_0213 and x-MS932_0213 expose25 tokens yielding two non-surrogate BMP
+units:82f5 ->304B,309A,82f6 ->304D,309A, etc. These are sequences, not Unicode
+scalar pairs; JDB2 must not interpret them as supplementary characters. Encoder
+evidence: encode U+304B with end=false returns UNDERFLOW, consumes1 unit and emits0
+bytes; a subsequent U+309A/end=true consumes1 and emits2 bytes. Thus this family
+requires a token-output sequence representation and independently queried
+two-character encoder mappings. Snapshot lookup needs candidate-base lookahead;
+streaming retains a pending base and end/flush semantics across calls. Audit
+replacement/reset/overflow interactions before generalizing this into the shared
+stateful codec ABI. Adding25 inverse decoder mappings alone would be insufficient.
+
+S27 JIS0213 snapshot batch (supersedes S26 counts above)
+------------------------------------------------------
+Both original providers have21 consumed-without-output encoder bases,25 combined
+encodings,25 decoder tokens yielding two ordinary BMP units, and303 supplementary
+scalar mappings. The generator now learns all BMP/supplementary encoder mappings
+plus every UTF16 successor after each pending base through independent String
+snapshots. Any difference from scalar concatenation must also be a successful
+raw REPORT/flush encoding; unexpected contextual error behavior rejects the model.
+Every learned pair is checked against that encoder, not inferred from decoding.
+
+Smallest rewrite is a local runtime representation extension: JDB3 appends a
+two-BMP-unit output pool and independent sorted combined-encoding entries. A
+successful sequence token sets bit23 and indexes that pool; it does not reuse
+supplementary scalar values. Snapshot encoding checks a pair before scalar
+lookup, flushes unmatched bases through their independently learned scalar map,
+and keeps isolated-surrogate/unmappable-pair consumption. All JDB1/2 data remain
+unchanged. The private signatures remain &[u16]/&[u8] -> owned snapshot vectors.
+Persistent encoder state, overflow, reset and stream lifecycle are still open;
+the generator's streaming probe discovers candidates, not implemented NIO support.
+
+Independent JisCombiningOracle.java rediscovers the21 bases/25 token sequences
+through public JDK APIs and supplies original String.getBytes/new String results.
+Rust checks all2,752,512 base-successor inputs, adjacent/repeated combined pairs,
+base-at-end flushing, malformed UTF16 neighbors and decoder truncation contexts.
+The generic JIS sweeps check every scalar and every one/two-byte input. All13
+runtime tests pass, including prior families and raw-UTF16 name grammar.
+
+Fresh complete regeneration/byte-comparison/test run exits0:
+.tmp/commons-sweep/s27/runtime-verification/verification.json.
+67 source/data/oracle hashes stay unchanged;20,052,050 digest-sweep snapshots
+cover44 Unicode/DBCS/HKSCS/JIS profiles. Both previous codebook families and HKSCS
+regenerate byte-identically.148/173 private snapshot profiles now implemented;
+25 pending. Root S24 producer255/tests1409 remain unchanged; latest preserved
+translatorS24, accepted2/8, native text/Charset integration/stream lifecycle open.
+
+Next EUC entry evidence, original JDK only, no implementation yet:
+.tmp/commons-sweep/s27/EucPrefixAudit.java and euc-prefix-audit.txt.
+Seven related providers span EUC-JP/Linux/Open, IBM29626C/33722/964 and EUC-TW.
+EUC-JP8FA2AF consumes3 bytes and yields U+02D8. Linux rejects that character as
+UNMAPPABLE[3] despite maxBytesPerChar=2, so selecting decoder width from encoder
+width would be wrong. EUC-JP8FA1 is incomplete with end=false but MALFORMED[2] at
+end=true;8FA141 is UNMAPPABLE[3]. EUC-TW/IBM9648EA2A1A1 consumes4 bytes for U+4E42,
+whereas Japanese profiles decode the same bytes as two units U+FF62/U+3000.
+The next local codec-framework batch needs bounded variable-width prefix actions
+with separate end-of-input behavior and exact error consumption. Preserve the
+distinction between mapping width and decoder error width. Inspect supplementary
+output and complete prefix families before selecting the compressed data layout;
+do not squeeze these profiles into the one/two-byte driver or derive decoding
+from encoding tables. Full native storage/signature/consumer integration remains
+a separate required cross-function boundary after complete provider support.
+
+S28 seven-profile EUC batch (supersedes S27 counts above)
+-------------------------------------------------------
+All seven profiles passed public-JDK generation. A bounded prefix graph stores
+end-of-input actions and256 transitions per incomplete prefix, preserving error
+kind and consumed length separately from lookahead. Success stores a BMP unit or
+supplementary scalar. Identical nodes are interned:150/82/157/165/163/230/618 nodes
+for EUC-JP/Linux/Open/IBM29626C/33722/964/EUC-TW, about3MB combined. Encoder keys and
+one-to-four-byte mappings are independent REPORT+flush observations. EUC-TW has
+30,712 supplementary mappings, e.g. U+20000 ->8EA5A1A5. Stateful/unbounded behavior
+would reject the generator. Java storage/signature/consumer contracts stay open.
+
+Generator validation covers34,353,704 decoder queries, all7,798,784 BMP raw-unit/
+supplementary encoder inputs versus String.getBytes, mapped encodings and each
+truncated prefix versus new String, all byte pairs and longer contexts. Independent
+EucPrefixOracle.java uses whole-String APIs without generated data or raw REPORT
+actions. Rust checks10,956,302 prefix/invalid-trail snapshots plus every scalar,
+all byte pairs and longer raw contexts. The EUC snapshot test covers all210 original
+per-provider examples and default replacements. Fresh complete regeneration,
+earlier-data byte comparisons and all16 tests pass:
+.tmp/commons-sweep/s28/runtime-verification/verification.json, exit0.
+81 unchanged hashes;39,726,446 digest-sweep observations.155/173 private snapshot
+profiles implemented,18 pending. Root S24 producer255/tests1409 unchanged; latest
+preserved translatorS24, accepted2/8/full all-eight scope unchanged. Native text/
+Charset integration and stream lifecycle remain required.
+
+Next GB18030 entry audit, original JDK only:
+.tmp/commons-sweep/s28/Gb18030Audit.java and gb18030-audit.txt.
+All1,587,600 shaped four-byte pointers queried:1,087,996 mappings/499,604 errors
+compress into209 mapping/error runs. Prefer generated ranges over a large generic
+prefix table; independently query encoder preferences instead of inverting the
+decoder. Exact grammar remains required:8130/813081 are incomplete and terminal
+MALFORMED[2]/[3];81304130 is MALFORMED[3],81308141 is MALFORMED[4],817F is
+MALFORMED[2].81308130 maps U+0080;90308130 maps U+10000;E3329A35 maps U+10FFFF;
+the following pointer is MALFORMED[4]. This is local protocol/range-data work with
+the same snapshot signatures; streaming and cross-function native ownership/
+exception contracts remain subsequent architectural batches.
+
+S29 GB18030 snapshot batch (supersedes S28 counts above)
+------------------------------------------------------
+The first general grammar probe exposed a missing lookahead boundary:813000
+at end=false remains UNDERFLOW; Java waits for a fourth byte even after the
+invalid third. A subsequent byte can trigger MALFORMED[3], leaving that fourth
+byte for another token. Eager third-byte validation would alter text. The complete
+public-JDK grammar audit therefore covers both third/fourth suffix bytes after
+all1260 lead pairs, alongside terminal two/three-byte probes and single/pair
+entries.83,287,532 decoder queries pass; third/suffix action tables retain this
+lookahead separately from consumed length. Valid-shaped quad pointers retain
+1,087,996 mappings and499,604 four-byte errors in209 mapping/error runs.
+
+Independent REPORT/flush encoder queries plus String.getBytes snapshots cover
+all1,114,112 BMP-raw/supplementary inputs:1,112,064 valid scalars map. Preferred
+encodings are24,068 one/two-byte entries plus207 linear quad-pointer ranges,
+queried independently rather than inferred by reversing the decoder. Mapped
+encodings and every truncated prefix are checked against original new String;
+longer raw contexts also pass. The compact GBR1 data is about801KB. Rust performs
+exact action/range lookup, preserves malformed-surrogate replacement and emits
+fresh owned UTF16/byte snapshots. This is local protocol/range data work; native
+Java object/array ownership, exception staging and stream lifecycle stay open.
+
+Independent Gb18030Oracle.java uses only String APIs to cover all82,899,180
+lead-pair/triple/quad inputs plus64 compositions combining scalar boundaries,
+preferred-encoding examples and isolated surrogates. The generic oracle covers
+every scalar, every byte pair and longer raw contexts. Existing EUC snapshot test
+also checks GB18030's30 per-provider cases/default replacements. All18 focused
+Rust tests pass. Full repeatable regeneration/earlier-data comparison and hashes
+pass at .tmp/commons-sweep/s29/runtime-verification/verification.json, exit0:
+88 unchanged input hashes and123,871,132 digest-sweep observations. All processes
+are terminal. S29 checkpoint archives the runtime source and diagnostic evidence.
+156/173 private snapshot profiles implemented;17 pending. Native Charset/String/
+stream integration and all-eight corpus gates remain required. S24 remains the
+latest preserved translator; accepted2/8 and full requested scope are unchanged.
+
+Next six-profile EBCDIC entry audit, original public JDK only:
+.tmp/commons-sweep/s29/EbcdicStateAudit.java and ebcdic-state-audit.txt.
+Profiles IBM1364/930/933/935/937/939 share stateful EBCDIC encoder/decoder families.
+SO0E enters double-byte mode, SI0F leaves it; shift bytes consume input with no
+character output, and encoder flush emits SI. A real example, IBM930 U+4E00,
+encodes0E45410F. ASCII A between two such characters forces SI/C1/SO. However a
+valid unmappable supplementary pair leaves the encoder in double-byte mode;
+String.getBytes writes raw replacement6F without SI, then emits the next DBCS
+mapping. The resulting0E45416F45410F is Java's observable output and does not
+round-trip as the original text. Do not insert a convenience shift to repair it.
+A lone high surrogate with end=false is UNDERFLOW and remains unconsumed; this
+needs caller retention, unlike JIS0213's consumed-but-unemitted base.
+
+Decoder examples: SO alone produces empty text; SI in initial mode is malformed;
+SO/SO errors after consuming the first shift; SO/SI produces empty text. SO/6F/SI
+is MALFORMED[2] after consuming SO, rather than treating SI as a separate shift.
+The next coherent runtime batch needs explicit mode transitions, token/error
+consumption and replacement state, with independent mapping tables per mode.
+Audit reset/end/flush/overflow and malformed-error recovery in both modes before
+exposing a reusable streaming codec API. Trace persistent state and retained input
+through IO producers/storage/signatures/consumers as the separate integration
+boundary; a stateless byte-map wrapper cannot implement these six profiles.
+
+Direct EBCDIC end/flush/reset probes on all six providers confirm: end=true
+encoding a DBCS character emits SO+mapping without SI; flush with zero output
+space returns OVERFLOW, then flush with one byte returns UNDERFLOW and writes0F.
+Reset followed by ASCII A emits C1 directly, restoring the initial single-byte
+mode. These are diagnostic observations for the next batch, not implemented
+stream lifecycle support.
+
+S30 six-profile EBCDIC snapshot batch (supersedes S29 counts above)
+----------------------------------------------------------------
+Public generation confirms a two-mode snapshot model for IBM1364/930/933/935/937/
+939. Decoder actions retain consumed length, error class, optional BMP output and
+next mode, including shift effects preceding a REPORT result. A public SI probe
+identifies the mode after each observed action/error; the driver does not infer
+mode solely from emitted bytes. Two-mode single-byte terminal actions and all
+DBCS pair actions preserve coalesced shift/character/error consumption. SO alone
+remains empty at end; malformed input does not spuriously reset the mode.
+
+Encoder data is independently learned in both modes. Mapped BMP units share a
+payload with appropriate SO/SI transitions; unmappable/malformed input emits no
+prefix and leaves raw encoder mode unchanged. String snapshots validate raw6F
+replacement in that mode, then final SI if still in DBCS. Every valid supplementary
+pair is queried in both modes and is unmappable once; isolated surrogates remain
+individual errors. Generic insertion of SI before replacement would be wrong.
+Data about2.2MB. This is a local stateful snapshot driver and data extension,
+using unchanged UTF16/byte snapshot signatures; native object/array domains,
+source Result propagation and persistent IO ownership still require integration.
+
+Generator audits396,288 decoder mode/token observations and13,369,344 two-mode
+encoder observations, all BMP DBCS contexts, all byte pairs in both modes, error
+recovery continuations and longer raw contexts. Independent EbcdicStateOracle
+uses only original String APIs to test524,288 decoder contexts and131,080 encoder
+contexts per profile, plus existing per-provider examples. Generic sweeps cover
+every scalar, every byte pair and random raw contexts for all six profiles.
+
+Fresh complete regeneration, previous-data byte comparisons and all21 Rust tests
+pass: .tmp/commons-sweep/s30/runtime-verification/verification.json, exit0.
+102 source/data/oracle hashes unchanged;135,275,992 digest-sweep observations.
+162/173 private snapshot profiles implemented,11 pending. No reusable NIO codec
+lifecycle, native Charset/String or reader/writer integration claim. Root S24
+producer255/tests1409 unchanged; latest preserved translatorS24, accepted2/8 and
+all-eight scope remain intact. All S30 checks terminal.
+
+Next five-profile ISO2022-JP entry audit, original public APIs only:
+.tmp/commons-sweep/s30/Iso2022JpAudit.java and iso2022jp-audit.txt.
+Profiles ISO-2022-JP/JP-2/windows-50220/50221/windows-iso2022jp differ in mappings,
+JIS0212 support and halfwidth preferences. JP halfwidth FF76/FF9E emits ESC(I365E,
+while windows50220 uses ESC$B252B212B (two mapped characters, not a composed kana).
+Decoder state includes both current mode and a saved mode preceding SO. From JIS
+mode, SO then ESC(B/A then SI restores JIS: the following2422 decodes U+3042.
+A current-mode-only representation would lose that saved state.
+
+The audit refines earlier replacement-state notes: behavior depends on the
+configured error action, not just REPORT result kind. From ASCII, an unmappable
+supplementary pair under REPORT emits no prefix and leaves ASCII. With REPLACE,
+it emits ESC$B2129 and leaves JIS mode; String.getBytes additionally flushes ESC(B.
+An isolated high surrogate under REPLACE emits2129 without switching mode.
+Therefore a generic REPORT-then-copy-replacement adapter cannot implement this
+family. Record policy-dependent transition/output effects alongside independently
+queried preferred mappings; malformed and unmappable actions stay distinct.
+
+The next coherent local codec-framework batch needs explicit escape parsing,
+current/saved decoder modes, exact incomplete/error consumption, and encoder
+replacement-policy transitions. Reaudit all supported modes and invalid escapes
+before choosing the compact layout. Reusable NIO error-action/reset/end/overflow
+contracts and source IO state/storage/callback loans remain a separate required
+framework integration boundary. Do not claim that the EBCDIC snapshot state API
+already implements that lifecycle or that approximate host converters suffice.
+
+S31 five-profile ISO2022-JP snapshot batch (supersedes S30 counts above)
+---------------------------------------------------------------------
+All five public-JDK generators pass with explicit decoder current/saved modes,
+separate decoder/encoder capability masks, observed escape-prefix actions and
+encoder REPLACE actions. Basic JP/windows-iso2022jp use four modes; JP2/windows
+50220/windows50221 decode five. Windows50220 encodes four (kana prefers JIS),
+while JP2/windows50221 encode five. It would be wrong to infer encoder modes from
+accepted decoder escapes. JIS0208 ESC$@ alias mappings were also exhaustively
+compared with the canonical ESC$B plane.
+
+Ordinary decoder tables retain exact unit/error consumption; SO saves current
+mode and enters kana, SI restores saved, escapes change current without losing
+saved. Escape-prefix nodes separately retain end-of-input errors. Encoder data
+records REPLACE actions directly; emitting a raw replacement after REPORT would
+miss policy-specific shifts. Valid unmappable pairs and isolated surrogates use
+separate actions. Final snapshots restore ASCII. These remain local snapshot
+protocol/data changes with unchanged UTF16/byte signatures; reusable NIO policy/
+reset/end/overflow and source IO lifetime/callback contracts are still open.
+
+Generation audits854,979 decoder token/escape observations and26,019,170 encoder
+mode/policy observations, every BMP/supplementary input, all current/saved mode
+pair contexts, old escape aliases and longer compositions. Escape nodes and
+encoder rows are interned. Unreachable direct-row surrogate slots are normalized
+only after all semantic checks; runtime uses explicit malformed/pair actions.
+This reduces data from9.4MB to3.9MB without dropping modes or input behavior.
+
+Independent Iso2022JpStateOracle uses original String APIs for14,052,417 decoder
+and1,441,990 encoder contexts. Continuation probes expose current and saved mode
+after successes/errors, every two-byte body/escape suffix, extended fourth bytes,
+incomplete prefixes and replacement kinds. Generic sweeps cover every scalar,
+every byte pair and random raw contexts. Per-provider examples/replacements pass.
+Fresh complete regeneration, earlier-data byte comparisons and all24 Rust tests
+pass: .tmp/commons-sweep/s31/runtime-verification/verification.json, exit0.
+115 source/data/oracle hashes unchanged;156,997,609 digest-sweep observations.
+167/173 private snapshot profiles implemented,6 pending. Root S24 producer255/
+tests1409 remain unchanged; latest preserved translatorS24, accepted2/8 and the
+complete all-eight goal stay intact. No native Charset/String/stream integration
+or reusable NIO lifecycle support claim. All verification processes terminal.
+
+Next four-profile ISO2022 CN/KR entry audit, original public APIs only:
+.tmp/commons-sweep/s31/Iso2022CnKrAudit.java and iso2022cnkr-audit.txt.
+ISO2022KR and x-CN-CNS/x-CN-GB encode; ISO2022CN is decoder-only and must still
+throw on newEncoder, including empty String encoding. CN decoders default to GB
+without designation and accept different GB/CNS designations, while KR uses its
+Korean plane. Designations can change mappings during shift-out. CN SS2/SS3
+(single-shift ESC N/O) differ from SO/SI and accept absent prior designation.
+SS2 2121 decodes U+4E42; SS3 2125 decodes U+4E05. ISO2022CN rejects plane5
+ESC$+K as MALFORMED[4], then processes following SS3 using its supported plane.
+CNS plane3 U+2000B exists in EUC-TW (8EA3A1C4), but ISO2022CN SS3 2144 reports
+UNMAPPABLE[4] and its encoders replace that supplementary pair. Reusing all EUC-TW
+supplementary mappings would be incorrect. KR's unsupported SS2/SS3 produces a
+literal U+FFFD with REPORT returning UNDERFLOW, distinct from a coder error.
+
+Encoding differs from JP/EBCDIC: a completed DBCS snapshot does not append SI.
+Direct end/flush probes confirm flush with zero output space is UNDERFLOW and
+emits nothing. Newline emits SI/LF and clears designation flags, causing a fresh
+designation on the next DBCS character. Replacement remains raw3F in shift-out.
+Reset restores the initial designation state. The next batch therefore needs
+explicit designation flags, shift state, SS2/SS3 token consumption, line resets,
+profile-specific mappings and literal-output/error distinctions. Audit all
+reachable states and grammar before choosing shared encoding/decoding tables;
+source IO ownership and NIO lifecycle remain the separate integration boundary.
+
+S32 four-profile ISO2022 CN/KR batch (supersedes S31 counts above)
+----------------------------------------------------------------
+The broader decoder audit exposed legacy ESC$A (three bytes) and a significant
+error effect: invalid escapes can reset CNS designation to GB while preserving
+shift-out before returning an error at input position0. A model recording only
+successful designations was rejected by original-JVM composition tests. ICK2 now
+records post-token state for ordinary actions and a source-state transition map
+for every escape leaf, including errors. State observations use public decoder
+continuations after REPORT; consumed length and inspected lookahead remain distinct.
+Literal U+FFFD from KR single-shift handling is retained as output, not a coder
+error. Two Korean/four Chinese canonical states distinguish shift and designation.
+
+Independent encoder data covers ASCII, G1, SS2 and SS3 payload kinds. The snapshot
+driver keeps designation flags, clears them at newline, preserves raw replacement
+while shifted and emits no final SI. All reachable flag/shift combinations and
+BMP/error contexts are checked through String APIs. Valid supplementary pairs
+are unmappable once; ISO2022CN's decoder-only/no-encoder contract remains exact,
+including empty input. No dummy encoder or approximate EUC-TW substitution is used.
+These are local snapshot state/data changes; native object/array identities,
+exception staging, reusable NIO lifecycle and IO ownership remain open.
+
+Generation passes for KR/CN/CN-CNS/CN-GB:35,804,690 decoder state/token observations,
+3,342,336 encoder REPORT inputs, full flag/shift/BMP contexts, all decoder-state
+byte-pair continuations and longer random contexts. About5.8MB data. An independent
+String oracle covers4,857,926 decoder and1,179,792 encoder contexts, including bare
+bytes/pairs, SS2/SS3, all designation suffixes and error recovery. Generic sweeps
+cover every scalar for the three encoders; original per-provider tests check all
+120 E/D examples and replacements, including CN's exact unsupported encoder class.
+
+Fresh complete regeneration/previous-data comparisons and all27 Rust tests pass:
+.tmp/commons-sweep/s32/runtime-verification/verification.json, exit0.
+127 source/data/oracle hashes unchanged;166,771,653 digest-sweep observations.
+171/173 private snapshot profiles implemented; ISCII/JISAutoDetect pending. Root
+S24 producer255/tests1409 unchanged; latest preserved translatorS24, accepted2/8
+and complete all-eight scope unchanged. Native Charset/String/stream integration
+and reusable NIO lifecycle remain required. All verification processes terminal.
+
+Next ISCII entry audit, original public JDK only:
+.tmp/commons-sweep/s32/IsciiEntryAudit.java and iscii-entry-audit.txt.
+The pinned x-ISCII91 profile encodes Devanagari (other sampled Indic scripts are
+unmappable); encoder mappings are not inverse decoder preferences. U+0958 and
+U+0915/U+093C both encode B3E9, but decoding yields decomposed0915/093C. Halant E8
+followed by E8/E9 decodes094D/200C or094D/200D. U+200C alone encodes E8, which
+alone decodes094D. U+0965 encodes EAEA, which decodes0964/0964. Preserve these
+observed distinctions instead of normalizing Unicode or inferring inverse maps.
+
+Decoder byte EA consumes input and produces no immediate output; flush emits
+U+0964. Thus snapshot decode needs an explicit terminal action. EF and F0 emit
+literal U+FFFD with REPORT returning UNDERFLOW, whereas FF is UNMAPPABLE[1]. EF
+followed by42 emits two U+FFFD units; assuming general ISCII script switching
+would change the pinned JDK behavior. Split B3/E9 produces0915 then093C, matching
+whole input. Next batch must audit contextual states, error recovery, pending
+terminal output, overflow/reset and all independent encoder mappings before
+choosing a finite-state data layout. Japanese autodetection remains separately
+required; neither unfinished registered name may become a fake unsupported name.
+
+S33 ISCII snapshot batch (supersedes S32 counts above)
+---------------------------------------------------
+The initial observation harness incorrectly assumed reset() produced a fresh
+ISCII decoder. Direct original-JDK probes show pending/context data survives reset:
+A1 then reset then41 emits0901/0041; E8 then reset thenE9 emits200D; EA retains its
+pending danda, and EF retains its selector context. A new decoder behaves
+differently. The generator therefore uses a new decoder for each snapshot-state
+observation, matching String construction. Preserve this reset quirk separately
+when implementing reusable NIO state; do not silently fix the JDK behavior.
+
+A candidate finite transducer is inferred from continuation signatures (empty,
+every byte, plus REPORT distinctions) and supports counterexample refinement.
+The learned217 states/224 output vectors pass all16,777,216 byte triples, every
+state representative plus every byte pair, and65,536 longer random strings with
+zero refinements.28,554,458 context observations are retained in metadata. An
+explicit terminal output is necessary for pending vowels/danda. Default-REPLACE
+outputs and raw REPORT kind/consumed-position diagnostics distinguish literal
+U+FFFD from errors. Independent REPORT/flush encoder queries cover all1,114,112
+BMP-raw/supplementary inputs and yield234 mappings; composition checks preserve
+non-inverse Unicode/decomposition behavior. Data about656KiB.
+
+The Rust snapshot driver starts at state0 for each call, applies byte transitions
+and appends terminal output. Encoder handling keeps valid surrogate pairs as one
+unmappable input and isolated units separate. This is a local context/terminal
+data-driver extension with the same private UTF16/byte snapshot signatures;
+source identities/argument staging/Result propagation and NIO/IO lifetimes remain
+open. No live Java/original source is used by the Rust runtime.
+
+Independent IsciiContextOracle uses only original String APIs for16,780,544
+decoding and131,076 encoding contexts, including every triple, longer error/
+pending contexts and all BMP units between script controls. Generic sweeps cover
+every scalar/byte pair and longer raw sequences. Exact original examples and
+explicit terminal/joiner/decomposition cases also pass. Fresh complete data/
+oracle regeneration, previous-data comparisons and all30 Rust tests pass:
+.tmp/commons-sweep/s33/runtime-verification/verification.json, exit0.
+135 source/data/oracle hashes unchanged;184,928,715 digest-sweep observations.
+172/173 private snapshot profiles implemented; only x-JISAutoDetect remains.
+Root S24 producer255/tests1409 unchanged; latest preserved translatorS24,
+accepted2/8 and complete all-eight scope remain unchanged. All checks terminal;
+native Charset/String/stream integration and reusable NIO lifecycle still open.
+
+Final-profile entry evidence, original public JDK only:
+.tmp/commons-sweep/s33/JisAutoEntryAudit.java, jis-auto-entry-audit.txt,
+JisAutoChoiceAudit.java and jis-auto-choice-audit.txt. No implementation yet.
+x-JISAutoDetect is decoder-only and exposes detection state. Empty/ASCII input
+leaves detection unset; invalid/incomplete single high bytes can also finish
+with replacement while detection remains unset. ESC/ESC$ select ISO2022JP, but
+ESC X A and unsupported ESC$(D select Shift_JIS and remain literal ASCII.
+A4A2 selects Shift_JIS (FF64/FF62), while A4A2A4A4 selects EUC-JP (3042/3044).
+EUC fullwidth katakana A5ABA5AD still selects Shift_JIS; two halfwidth kana in
+EUC bytes8EA68EA7 select EUC-JP. Mixed one hiragana/one halfwidth kana remains
+Shift_JIS. Candidate validity/progress and kana evidence both need auditing;
+opening an ICU alias as fixed Shift-JIS is demonstrably insufficient.
+
+Chunk behavior is observable: feeding A4A2A4A4 incrementally with limit1 first
+selects Shift_JIS immediately and yields four halfwidth characters, unlike the
+whole-buffer two-hiragana result. Future streaming must retain the selected
+charset; applying whole-snapshot detection independently to each read would be
+wrong. Next batch needs independent strict probes from existing JP/SJIS/EUC
+kernels, verified selection/no-selection rules, exact incomplete/error handling,
+and broad ambiguous/random contexts. Snapshot selection and later NIO detection
+state/overflow/underflow must stay distinct requirements.
+
+S34 Japanese autodetection rewrite audit and implementation (verification pending)
+-------------------------------------------------------------------------
+The strict Java-only model audit in .tmp/commons-sweep/s34/JisAutoModelAudit.java
+matches all65,536 byte pairs, all16,777,216 triples and200,000 random longer
+buffers. Candidate choice is whole-buffer and starts after leading ASCII,
+excluding ESC. At ESC, ISO2022JP wins only if its entire strict end=false probe
+has no error; any later error rejects it. For SJIS/EUC, both errors choose SJIS;
+otherwise a non-error candidate wins, then greater consumed input, then a tie
+uses two or more EUC hiragana OR two or more halfwidth kana (separate counts).
+Both probes underflowing without progress leaves selection unset. Fullwidth
+katakana is not evidence for EUC. Incomplete ESC still selects ISO2022JP.
+
+This is a local snapshot driver extension, not a new text representation. Three
+existing kernels now have private strict candidate probes: errors stop before
+the token and incomplete tokens stay unconsumed. Ordinary default-REPLACE paths
+use the same token/output logic. The selector returns a profile ID (not Java
+object identity), and the fresh chosen snapshot decoder handles the remaining
+bytes. Leading ASCII is copied, and a remaining no-selection incomplete token
+is replaced at terminal input. No new mappings or inverse-map guesses are used.
+
+Independent JapaneseAutoOracle observes actual detection, whole-String output
+and all three candidate REPORT/end=false probes. It covers every buffer length
+0..3, all byte pairs after nine ISO/ASCII/EUC primers,200,000 longer random
+buffers, and6,561 four-token ambiguous compositions. Rust fingerprints compare
+selection, decoded units and each probe's input position/error/output separately.
+Streaming still requires persistent selection, retained input and proper coder
+lifecycle; applying this snapshot selector on every read is incorrect. Existing
+S24 native byte[]/charset lowering remains unchanged and unaccepted.
+
+S34 verification completed: fresh complete mapping/oracle regeneration and
+previous-data byte comparisons pass;32 Rust tests pass with no failures.
+.tmp/commons-sweep/s34/runtime-verification/verification.json, exit0.
+138 source/data/oracle hashes unchanged;202,568,109 digest-sweep snapshot
+observations, including17,639,394 new autodetection buffers. Independent strict
+candidate fingerprints cover52,918,182 additional REPORT observations. All173
+private snapshot profiles implemented; no pending profiles. No new mapping data
+was needed for autodetection. Root S24 producer255/tests1409 and frozen binary
+remain unchanged. Latest preserved translatorS24; accepted2/8 and all-eight
+scope remain unchanged. Translator integration, native object semantics and
+reusable NIO/reader/writer lifecycle are still open; this is not corpus acceptance.
+
+Next coherent integration entry gate: rebaseline the exact Codec StringUtils
+Charset/name overloads and representative CLI paths with frozen S24, retain
+independent Java identity/effect/error observations, then audit native Charset
+producer/constants/storage/signatures/consumers and typed byte-array String/
+getBytes staging together. Existing value-backed Charset cannot automatically
+serve as Java object identity, and profile IDs must remain separate. Reuse the
+S24 char/codepoint constructor staging and fallible escaping-callback contracts.
+Resolve native array allocation domains before connecting returned getBytes
+arrays to nullable/local/shared consumers. Reaudit the hardest stream callers
+separately before persistent codec/IO design; snapshot support alone is not that
+redesign. Do not modify pinned sources or generated bodies to close these gaps.
+
+S35 native boundary entry audit and producer-owned asset export
+--------------------------------------------------------------
+Fresh original-JDK evidence: .tmp/commons-sweep/s35/CharsetBoundaryAudit.java and
+charset-boundary-java.tsv (106 records), compiled with untouched pinned Codec
+StringUtils/CharSequenceUtils/CharEncoding. Exact Codec HEAD remains
+965109705c5236b05011e1c45f47d991abfa521e; production Java/resources have no diff.
+The original source and wrapper compile/run successfully. The audit covers
+named/Charset snapshots, raw-surrogate text and charset names, unsupported and
+illegal names, decoder-only profiles, null receiver argument effects, null/range
+precedence, array-root capture/mutation/rebinding and fresh empty identities.
+
+Correction to the older broad precedence statement: String(byte[],String) and
+String(byte[],Charset) forward bytes.length, so null bytes win over invalid/null
+charset. The range overloads resolve/check the charset before bytes/range:
+missing or illegal names produce UnsupportedEncodingException even for null
+bytes or bad ranges; null charset produces a null-message NullPointerException.
+For valid charset and null bytes, the message is the helpful bytes.length NPE.
+Charset.forName itself distinguishes IllegalCharsetNameException from
+UnsupportedCharsetException; String's named overload wraps both as
+UnsupportedEncodingException with the original raw UTF16 name as message.
+Decoder-only encode raises UnsupportedOperationException; decoding remains valid.
+Existing JavaExceptionText and from_constructor(None) can represent raw names
+and absent messages, so this needs precise emission/helper contracts rather than
+an exception-storage redesign.
+
+Argument staging evidence: new String(shared,offset(),count(),encoding()) records
+123, retains the original byte-array root, sees its changed F1/41 bytes, and does
+not follow the field's replacement with42. A null String receiver still evaluates
+its charset argument before throwing. Empty String/byte[] snapshots are fresh
+objects. All173 native provider canonical/alias handles stay identical through
+provider-cache churn in this pinned workload, including StandardCharsets. This
+supports a cached native-object pool for builtins; it does not justify treating
+profile IDs as Java object identity or asserting arbitrary custom-provider/GC
+behavior. IO ReversedLinesFileReader uses Charset reference equality directly.
+
+Fresh frozen-S24 three-unit production entry:
+.tmp/commons-sweep/s35/codec-string-entry-absolute. Generation0 failures/parse0;
+43 compile errors include unrelated dependency-context facades, which are not
+acceptance evidence. Generated StringUtils getBytes takes JavaString and Charset
+but calls AsRef<str> helpers; get_bytes returns shared arrays while collecting a
+fresh Vec with a spurious Result projection. Both newString overloads drop the
+charset and pass nullable/local/shared array roots to scalar UTF8 decoding.
+Full S24 Charsets factory additionally emits unmodelled qualified forName/default
+calls and a separate JavaNioCharsetCharset facade. These representative bodies
+confirm the whole-path batch required; no generated-body correction is shipped.
+
+Rewrite classification and smallest coherent paths:
+1. Cross-function Charset contract: canonicalize qualified/imported native owners
+   and return metadata; cached immutable native handles carry identity separate
+   from codec IDs. Standard constants, forName/default, names/equality and nullable
+   fields/arguments/results must share that handle. Source-defined owners retain
+   precedence; custom subclass/coder callbacks remain an explicit design boundary.
+2. Local overload plan plus cross-function staging: distinguish byte/default,
+   byte/name, byte/Charset, ranged forms and deprecated hibyte forms by Java types,
+   not arity. Reuse S24 array-root capture and JavaArrayReadInput; evaluate all
+   arguments, then execute the exact overload's checks/snapshot. Core returns raw
+   units; wrap once in fresh JavaString. No scalar-lossy decoder or ignored arg.
+3. Fresh getBytes producer: JavaTextView snapshots raw units, separate named versus
+   Charset lookup/errors, and return one fresh byte allocation. Trace its physical
+   result contract into nullable/local/shared source returns, fields, callbacks
+   and ByteBuffer.wrap. Repair source return/allocation planning rather than add
+   blanket Vec/shared casts or a second Result unwrap.
+4. Framework packaging: 24MiB data cannot remain repository-relative in emitted
+   Rust, and inlining each binary table in every unit would multiply output and
+   parse/compile work. Producer-owned RuntimeBundle embeds the complete package,
+   tests/fixtures and src/java_text.rs dependency. emit-runtime-assets exports to
+   a fresh directory; callers can link its relative Cargo path after relocation.
+   Existing destinations are refused to prevent mixing frozen-producer assets.
+   General emission/assembly dependency selection is still to be connected in
+   the integration batch; the new exporter alone does not fix StringUtils.
+
+S35 export verification: complete130-file independent package census and exact
+byte comparisons, copied producer invoked from an unrelated directory, complete
+consumer relocation and offline compilation/execution of registry173/aliases790,
+Windows1252/surrogate replacement, UTF16BE, ISO2022JP and autodetection paths.
+An altered destination registry is not overwritten by a second export. All26
+CLI/unit tests and three new integration tests pass. Core source/data remains
+identical to the S34 verified inputs; no repeat of the full 173-profile sweep is
+needed for this asset-only producer change. No full corpus acceptance or new
+fully preserved translation checkpoint is claimed; S24 remains last preserved.
+
+Asset assembly provenance is prepared by focused_prepare_runtime_assets in
+scripts/focused-provenance.sh and scripts/focused-runtime-assets.py. First export
+verifies the actual producer SHA256 before/after, validates the producer file
+census/size descriptors and records every asset SHA256 in an atomic cache.
+Resume verifies exact tree census/content and producer/kind against the snapshot,
+without substituting the validator/current repository or requiring the executable.
+Changed/missing/extra assets, wrong kind/producer and mixed destination trees are
+rejected. All three existing focused-provenance tests still pass. S35 focused
+coverage totals32 tests:26 CLI,3 asset/relocation/cache,3 existing provenance.
+
+Fresh updated-producer output for all three Codec entry units is byte-identical
+to frozen S24 raw output: .tmp/commons-sweep/s35/producer-output-parity.json.
+All138 S34 runtime verification inputs and1409 original S24 test hashes remain
+unchanged. Among255 S24 producer/pipeline inputs, only src/lib.rs,src/main.rs
+and scripts/focused-provenance.sh change; new asset/export/inventory/test files
+are explicit in the S35 checkpoint. S24 frozen binary remains unchanged. Current
+emission has no semantic integration changes, so the audited native factory,
+overload/array/exception and stream gaps remain open. Accepted corpus count2/8.
+
+S36 partial String encoding integration (not a preserved translator checkpoint)
+
+String.getBytes() now encodes raw UTF16 through the existing UTF8 kernel,
+including terminal high-surrogate replacement. Named and native-constant Charset
+overloads use the complete snapshot package. Argument nulls keep absent exception
+messages; invalid/unknown names keep the original raw UTF16 name in
+UnsupportedEncodingException. Decoder-only encoders reject even empty input.
+The legacy native Charset object representation remains in use; forName/default,
+logical name results and Java object identity still need the S35 contract batch.
+Byte-array String decode constructors and persistent NIO/IO remain open.
+
+The physical byte-result contract is one fresh canonical signed-byte allocation.
+Usage and signature planning propagate that allocation through returns, field
+initializers, direct/escaping callbacks and method references. Native SAM result
+requirements use their actual result paths rather than aliasing unrelated roots.
+Default-only UTF8 calls do not select the charset registry package; source-owned
+getBytes methods do not select any Java String helper by name alone.
+
+Selected helper emission declares the portable runtime bundle. Standalone test
+crates and production package assembly link producer-owned assets; verified
+consumer copies reject changed destinations. Shared runtime traits are assigned
+canonical ownership before source-item splitting. No generated-body or pinned
+Java source correction is a deliverable.
+
+New staging audit found an additional general call-lowering bug: a temporary for
+the charset argument was evaluated before a side-effecting String receiver.
+The independent Java receiver-order probe returns0 while the pre-fix generated
+Rust returns1. The shared immutable-reference staging path now captures native
+String receivers before argument temporaries, evaluates argument effects, then
+checks/invokes the captured receiver. Explicit rebinding arguments also select
+this path. It copies the immutable Java reference, never mutable object state or
+a guard held across argument evaluation. The executable source fixture verifies
+receiver-before-argument order, old-reference use after rebinding and argument
+effects before null receiver failure.
+
+Six focused encoding contract tests pass, including all2076 pinned-JDK provider
+encoding cases, raw surrogates, aliases, absent messages, fresh empty arrays,
+mutation isolation, field-stored/escaping method references, default-only UTF8,
+source-owner precedence and mixed two-unit production assembly. Three asset and
+three provenance tests also pass. Broader post-staging verification is in
+.tmp/commons-sweep/s36; this entry does not claim full preservation or acceptance.
+
+S37 native Charset reference/factory batch (verification in progress)
+
+Fresh independent NativeCharsetProbe original Java returns0. Frozen S36 emits
+six compile errors plus unresolved forName returns/callbacks: qualified factories
+produce a separate facade, name/toString return scalar String and canEncode is
+absent. Baseline raw output, compiler evidence, original Java observations and
+whole-path rewrite classification are retained in .tmp/commons-sweep/s37.
+
+All builtin native Charset slots now use JavaNioCharsetCharset. Its immutable
+descriptor is a cached Java object allocation; conversion profile IDs remain
+inside the snapshot package. Six static descriptors back StandardCharsets;
+other canonical providers use one cached descriptor per canonical name. Aliases
+resolve before object selection. Cloning/copying a native handle preserves its
+descriptor address, without cloning mutable provider/coder state. forName,
+defaultCharset, fields, source returns, escaping Supplier results and constants
+share the native type and identity contract. canEncode comes from descriptor
+metadata, populated from the pinned profile capability. Constant-only name and
+capability access does not require the registry bundle.
+
+name/toString use logical JavaString when selected by the text representation,
+with the observed builtin canonical-name identity. forName preserves nullable
+raw UTF16 names: null gives IllegalArgumentException("Null charset name"),
+invalid grammar gives IllegalCharsetNameException and unknown valid names give
+UnsupportedCharsetException, with the unchanged raw name as message.
+isSupported returns false only for unknown valid names, preserving null/grammar
+errors. String.getBytes continues using its distinct checked exception contract.
+
+New source-shadowing audit found qualification erased in the parser and a
+blanket platform-support suppression when a source class was named Charset.
+Preserving the explicit java.nio.charset owner and suppressing only the short
+native alias lets source Charset and the qualified native carrier coexist.
+The source/native original-Java executable probe passes. This is a lexical/type
+emission correction; the existing source owner/representation framework can
+express both types without a representation redesign.
+
+Independent original-JDK inventory now records all173 profiles/790 aliases,
+canonical names, canEncode and observed object/name/intern/toString identities.
+The corresponding thin runtime caller verifies every observation without
+replacing any source algorithm. Native factory/source-shadowing/escaping-handle
+and mixed production-package tests pass. The earlier encoding-only package
+exposed two general assembly issues: unused registry helper imports and a
+coherence check counting merger formatting as an independent ABI. Imports now
+follow actual emitted declarations; the shared comparison implementation is
+restored from the one exact raw producer implementation, still refusing real
+producer disagreements. Updated tests also use the logical name ABI and the
+already-plain latch count return; the six earlier concurrency fixture errors
+were independently reproduced with frozen S24 before those thin caller changes.
+
+Remaining scope includes the full Charset API (including collection surfaces,
+Java equals/hashCode/ordering protocol coverage), custom providers/subclasses/coder callbacks,
+typed byte[] String decoding, reusable NIO lifecycle and persistent IO state.
+These native builtin observations do not establish arbitrary custom-provider or
+GC behavior. Full corpus and preservation gates remain required; accepted2/8.
+
+Post-pass generated-code audit found that qualified factory/default results
+bypassed mapped-reference identity lowering when compared with short-name slots.
+The helper required equal Java spellings even when both names explicitly map to
+one carrier. A new original-Java nested-rebinding case returns0; the preserved
+pre-fix producer emits an immutable borrow across assignment and Rust E0506.
+The general mapped-reference helper now accepts qualification aliases only after
+proving equal mapped Rust type, crate target, generic arguments and identity
+method, excluding parsed source owners on either side. It retains each operand's
+own optional/direct type while capturing both references left to right. No
+global Java-type normalization or payload-equality shortcut is introduced.
+The new qualified/short rebinding and both optional directions pass, as do all
+four native contracts, six String encoding contracts and nine mapped numeric
+contracts. Initial numeric runs stopped before compilation on nested Cargo's
+registry DNS access; rerunning with inherited offline mode passes9/9. Frozen
+pre-fix producer, original Java0, exact baseline source/output and E0506 evidence
+are retained under s37/identity-rebinding-baseline and adjacent provenance files.

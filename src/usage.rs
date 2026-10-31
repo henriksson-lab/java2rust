@@ -20,6 +20,7 @@ pub struct UsageFacts {
     methods_by_rust_name: HashMap<UsageMethodKey, MethodUsageFacts>,
     methods_by_java_key: HashMap<JavaCallableKey, MethodUsageFacts>,
     constructors: HashMap<UsageConstructorKey, MethodUsageFacts>,
+    field_initializers: HashMap<crate::signature::FieldKey, MethodUsageFacts>,
 }
 
 /// Immutable semantic facts and their shared external-member index for one
@@ -30,6 +31,7 @@ struct UsageAnalysisContext<'a> {
     external_lookup: ExternalFactLookupIndex<'a>,
     source_symbols: Option<crate::resolve::SourceSymbols>,
     source_return_tables: HashMap<String, HashMap<(String, usize), NullabilityState>>,
+    nullable_native_results: HashSet<(String, usize)>,
 }
 
 impl<'a> UsageAnalysisContext<'a> {
@@ -39,6 +41,10 @@ impl<'a> UsageAnalysisContext<'a> {
             external_lookup: facts.external_lookup_index(),
             source_symbols: None,
             source_return_tables: HashMap::new(),
+            nullable_native_results: facts.facade_abi_facts.iter()
+                .filter(|abi| matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_)))
+                .map(|abi| (abi.key.member_name().to_string(), abi.args.len()))
+                .collect(),
         }
     }
 
@@ -85,11 +91,16 @@ pub struct CallGraph {
     edges: Vec<CallGraphEdge>,
     anonymous_methods: HashMap<CallableKey, crate::java_ir::MethodDecl>,
     callback_bodies: HashMap<CallableKey, (Vec<Param>, Block)>,
+    callback_adapter_throws: HashSet<CallableKey>,
 }
 
 impl CallGraph {
     pub fn nodes(&self) -> &HashSet<CallableKey> {
         &self.nodes
+    }
+
+    pub(crate) fn callback_adapter_throws(&self) -> &HashSet<CallableKey> {
+        &self.callback_adapter_throws
     }
 
     pub fn edges(&self) -> &[CallGraphEdge] {
@@ -130,6 +141,7 @@ impl CallGraph {
             edges,
             anonymous_methods: HashMap::new(),
             callback_bodies: HashMap::new(),
+            callback_adapter_throws: HashSet::new(),
         }
     }
 
@@ -139,6 +151,7 @@ impl CallGraph {
             edges: Vec::new(),
             anonymous_methods: HashMap::new(),
             callback_bodies: HashMap::new(),
+            callback_adapter_throws: HashSet::new(),
         }
     }
 }
@@ -557,9 +570,15 @@ pub struct MethodUsageFacts {
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     native_callback_environment_domains:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
+    native_retained_input_domains:
+        Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot, bool, bool)>,
     nullable_collection_storage_flows:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     native_collection_retention_requirements: Vec<NativeCollectionStorageSlot>,
+    native_value_allocation_requirements: Vec<(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)>,
+    // Fresh source allocations and `this` need no intermediate local slot.
+    // Retain their concrete type until the destination's domain is solved.
+    erased_source_producers: Vec<(JavaType, NativeCollectionStorageSlot)>,
     native_list_projection_slots: Vec<NativeCollectionStorageSlot>,
     native_map_entry_backing_storage: HashMap<BindingId, NativeCollectionStorageSlot>,
     null_assigned_source_fields: Vec<crate::facts::FieldKey>,
@@ -630,6 +649,19 @@ impl UsageFacts {
         &self,
     ) -> impl Iterator<Item = (&UsageConstructorKey, &MethodUsageFacts)> {
         self.constructors.iter()
+    }
+
+    pub(crate) fn field_initializer_entries(
+        &self,
+    ) -> impl Iterator<Item = (&crate::signature::FieldKey, &MethodUsageFacts)> {
+        self.field_initializers.iter()
+    }
+
+    pub(crate) fn field_initializer_usage(
+        &self,
+        field: &crate::signature::FieldKey,
+    ) -> Option<&MethodUsageFacts> {
+        self.field_initializers.get(field)
     }
 
     pub(crate) fn method_usages(&self) -> impl Iterator<Item = &MethodUsageFacts> {
@@ -843,6 +875,14 @@ impl MethodUsageFacts {
         &self,
     ) -> &[NativeCollectionStorageSlot] {
         &self.native_collection_retention_requirements
+    }
+
+    pub(crate) fn native_value_allocation_requirements(&self) -> &[(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)] {
+        &self.native_value_allocation_requirements
+    }
+
+    pub(crate) fn erased_source_producers(&self) -> &[(JavaType, NativeCollectionStorageSlot)] {
+        &self.erased_source_producers
     }
 
     /// Whether evaluating the body reads the enclosing instance, including
@@ -1473,6 +1513,12 @@ impl MethodUsageFacts {
         &self,
     ) -> &[(NativeCollectionStorageSlot, NativeCollectionStorageSlot)] {
         &self.native_collection_storage_flows
+    }
+
+    pub(crate) fn native_retained_input_domains(
+        &self,
+    ) -> &[(NativeCollectionStorageSlot, NativeCollectionStorageSlot, bool, bool)] {
+        &self.native_retained_input_domains
     }
 
     pub(crate) fn native_collection_view_backings(
@@ -2409,6 +2455,54 @@ fn analyze_type_usage(
                     ctor_facts,
                 );
             }
+            Member::Field(field) => {
+                if let Some(initializer) = &field.initializer {
+                    let mut initializer_facts = MethodUsageFacts::default();
+                    initializer_facts.declared_field_types =
+                        std::sync::Arc::clone(&declared_field_types);
+                    initializer_facts.static_field_names =
+                        std::sync::Arc::clone(&static_field_names);
+                    initializer_facts.same_type_method_arg_targets =
+                        same_type_method_arg_targets.clone();
+                    initializer_facts.type_params_in_scope = ty.type_params.clone();
+                    let type_env = usage_type_env(ty, &[], &[]);
+                    record_native_value_domain_storage(
+                        initializer,
+                        NativeCollectionStorageSlot {
+                            root: NativeCollectionStorageRoot::Origin(
+                                CollectionArgumentOrigin::Field {
+                                    owner: ty.name.clone(),
+                                    name: field.name.clone(),
+                                },
+                            ),
+                            path: vec![],
+                            ty: field.ty.clone(),
+                            root_ty: field.ty.clone(),
+                        },
+                        &mut initializer_facts,
+                        &ty.name,
+                        &type_env,
+                        semantic_facts,
+                    );
+                    analyze_expr(
+                        initializer,
+                        &mut initializer_facts,
+                        &ty.name,
+                        current_super_type,
+                        &internal_methods,
+                        &field_names,
+                        &field_types,
+                        semantic_facts,
+                        &type_env,
+                        &source_return_nullability,
+                    );
+                    initializer_facts.callback_value_domains.clear();
+                    facts.field_initializers.insert(
+                        crate::signature::FieldKey::source_field(ty, field),
+                        initializer_facts,
+                    );
+                }
+            }
             Member::Type(nested) => analyze_type_usage(program, nested, facts, semantic_facts),
             _ => {}
         }
@@ -2986,6 +3080,8 @@ fn collect_source_callback_arguments(
                 CallGraphEdgeKind::LambdaBody,
             )
         };
+        let result = source_sam.as_ref().map(|call| call.return_type.clone())
+            .or_else(|| shape.as_ref().and_then(|shape| shape.return_type(type_args)));
         let contract = context.child_for(formal.clone());
         match argument {
             Expr::Var(name) if context.callback_parameters.contains_key(name) => {
@@ -2999,12 +3095,14 @@ fn collect_source_callback_arguments(
                     );
                 }
             }
-            Expr::Lambda { .. } | Expr::MethodReference { .. } => {
+            Expr::Lambda { .. } | Expr::MethodReference { .. } | Expr::Cast { .. }
+                if callback_value_needs_contract(argument) =>
+            {
                 collect_typed_callback_body(
                     argument,
                     formal,
                     inputs,
-                    source_sam.as_ref().map(|call| call.return_type.clone()),
+                    result,
                     body_edge,
                     graph,
                     context,
@@ -3016,7 +3114,7 @@ fn collect_source_callback_arguments(
                     argument,
                     formal,
                     inputs,
-                    source_sam.as_ref().map(|call| call.return_type.clone()),
+                    result,
                     body_edge,
                     graph,
                     context,
@@ -3120,6 +3218,49 @@ fn callback_value_needs_contract(expr: &Expr) -> bool {
     }
 }
 
+/// Selected argument evidence already accounts for expanded varargs, generic
+/// substitutions and source precedence. Declaration parameter zips do not.
+fn reference_arguments_may_unbox(coercions: &[crate::java_ir::JavaCoercionEvidence]) -> bool {
+    coercions.iter().any(|coercion| {
+        coercion.kind == crate::java_ir::JavaCoercionKind::Unboxing
+    })
+}
+
+/// Result adaptation is not part of ResolvedCall.arg_coercions. Compare the
+/// selected return type with the nominal target SAM descriptor, admitting only
+/// a known platform wrapper rather than a source type sharing its simple name.
+fn reference_result_may_unbox(
+    actual: &JavaType,
+    result: Option<&JavaType>,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> bool {
+    let actual = crate::types::optional_element_type(actual)
+        .unwrap_or_else(|| actual.clone());
+    matches!(result, Some(JavaType::Primitive(_)))
+        && matches!(&actual, JavaType::Named { name, args }
+            if args.is_empty()
+                && !crate::call_plan::java_type_owner_is_parsed_source(name, types, facts)
+                && crate::stdlib::boxed_primitive_type(
+                    &crate::stdlib::canonical_external_receiver_type_key(name),
+                ).is_some())
+}
+
+fn callback_cast_descriptor(
+    ty: &JavaType,
+    context: &CallGraphBuildContext<'_>,
+    facts: &FactSet,
+) -> Option<(Vec<JavaType>, JavaType)> {
+    if let Some(call) = context.source_symbols.source_functional_interface_call(ty) {
+        return Some((call.arg_target_types, call.return_type));
+    }
+    let JavaType::Named { args, .. } = ty else {
+        return None;
+    };
+    let sam = crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(ty)?;
+    Some((sam.input_types(args)?, sam.return_type(args)?))
+}
+
 fn collect_typed_callback_body(
     expr: &Expr,
     formal: CallableKey,
@@ -3162,6 +3303,9 @@ fn collect_typed_callback_body(
                         facts,
                     )
             {
+                if reference_arguments_may_unbox(&call.arg_coercions) {
+                    graph.callback_adapter_throws.insert(formal.clone());
+                }
                 add_call_graph_edge(
                     graph,
                     &contract,
@@ -3184,6 +3328,20 @@ fn collect_typed_callback_body(
                 &context.type_env,
                 facts,
             ) {
+                let unbound = crate::resolve::source_method_reference_receiver_is_input(
+                    target, receiver.as_deref(), &call,
+                    context.source_symbols, &context.type_env,
+                );
+                let may_unbox = reference_arguments_may_unbox(&call.arg_coercions)
+                    || reference_result_may_unbox(
+                        &call.return_type, result.as_ref(), &context.type_env, facts,
+                    );
+                if unbound || may_unbox {
+                    // Java invocation adaptations can throw even when the
+                    // referenced method body is infallible. Keep that effect
+                    // on the SAM adapter rather than changing its target.
+                    graph.callback_adapter_throws.insert(formal.clone());
+                }
                 // Only the adapter shares the SAM contract. An infallible
                 // referenced method need not acquire a fallible signature.
                 add_call_graph_edge(
@@ -3218,6 +3376,17 @@ fn collect_typed_callback_body(
                     &params, &body, formal, inputs, result, body_edge, graph, context, facts,
                 );
             }
+        }
+        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+            // The cast supplies the Java selection descriptor even when the
+            // outer formal has a wider wildcard input. Invocation still uses
+            // the same declaration-scoped callback effect contract.
+            let (inputs, result) = callback_cast_descriptor(ty, context, facts)
+                .map(|(inputs, result)| (inputs, Some(result)))
+                .unwrap_or((inputs, result));
+            collect_typed_callback_body(
+                expr, formal, inputs, result, body_edge, graph, context, facts,
+            );
         }
         Expr::Ternary {
             then_expr,
@@ -5285,9 +5454,8 @@ fn analyze_stmt(
             let native_callback = crate::effective_facts::EffectiveFacts::new(semantic_facts.facts)
                 .native_functional_carrier(var_type)
                 .is_some();
-            if (native_storage_value_type(var_type, type_env, semantic_facts) || native_callback)
-                && let Some(binding) = binding
-            {
+            let reference_element = !matches!(var_type, JavaType::Primitive(_));
+            if reference_element && let Some(binding) = binding {
                 // Resolve the iterable in the enclosing scope: the loop
                 // declaration may shadow the very binding being iterated.
                 let storage_types = native_storage_type_env(
@@ -5335,8 +5503,17 @@ fn analyze_stmt(
                         facts
                             .native_collection_reference_transfers
                             .push((source, target));
-                    } else {
+                    } else if native_storage_value_type(var_type, type_env, semantic_facts) {
                         facts.native_collection_storage_flows.push((source, target));
+                    } else {
+                        // Reading a reference element can produce null even
+                        // though its Java loop declaration is plain String,
+                        // Object or a source class. Preserve this value flow
+                        // into the scoped binding and its consumers without
+                        // demanding a native allocation for the referent.
+                        facts
+                            .nullable_collection_storage_flows
+                            .push((source, target));
                     }
                 }
             }
@@ -6088,9 +6265,75 @@ fn native_storage_expr_type(
                 .map(|(_, _, ty)| ty)
                 .unwrap_or_else(|| crate::types::infer_expr_type(expr, types))
         }
+        Expr::Call { receiver: Some(receiver), name, args, resolved, .. } => {
+            let receiver_ty = native_storage_expr_type(receiver, facts, owner, types, context);
+            let base = crate::types::optional_element_type(&receiver_ty)
+                .unwrap_or_else(|| receiver_ty.clone());
+            let source_owned = resolved.as_ref().is_some_and(|call| {
+                crate::call_plan::java_type_owner_is_parsed_source(
+                    &call.declaring_type, types, context.facts,
+                )
+            });
+            let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+            let native_result = (!source_owned).then(|| {
+                effective.native_functional_carrier(&receiver_ty)
+                    .filter(|sam| sam.method() == name && sam.inputs().len() == args.len())
+                    .and_then(|sam| match &base {
+                        JavaType::Named { args, .. } => sam.return_type(args),
+                        _ => None,
+                    })
+                    .or_else(|| native_stored_call_result_type(
+                        receiver, name, args, &receiver_ty, types, context,
+                    ))
+            }).flatten();
+            native_result.unwrap_or_else(|| crate::types::infer_expr_type(expr, types))
+        }
         _ => crate::types::infer_expr_type(expr, types),
     };
     native_storage_bound_type(ty, types, context)
+}
+
+/// Successful native reads retain their stored child's Java domain. A nominal
+/// external compatibility return (such as E/V) is not a new storage root.
+fn native_stored_call_result_type(
+    receiver: &Expr,
+    name: &str,
+    args: &[Expr],
+    receiver_ty: &JavaType,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Option<JavaType> {
+    use crate::call_plan::NativeCollectionMethod;
+    let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+    let child = |index| crate::shape_projection::native_protocol_child_java_type(
+        receiver_ty, index, &effective,
+    );
+    if let Some(element) = crate::call_plan::native_cursor_returned_child(
+        receiver_ty, name, args.len(), types, context.facts,
+    ) {
+        return Some(element);
+    }
+    if args.is_empty() && effective.native_map_entry_type_args(receiver_ty).is_some()
+        && let Some(index) = crate::call_plan::native_map_entry_accessor_index(name)
+    {
+        return child(index);
+    }
+    let method = native_storage_method_for_type(receiver, name, args, receiver_ty, types, context)?;
+    if let Some(index) = method.result_child() {
+        return child(index);
+    }
+    let (owner, element) = match method {
+        NativeCollectionMethod::MapKeys => ("java.util.Set", child(0)?),
+        NativeCollectionMethod::MapValues => ("java.util.Collection", child(1)?),
+        NativeCollectionMethod::Iterator => ("java.util.Iterator", child(0)?),
+        NativeCollectionMethod::ListIterator => ("java.util.ListIterator", child(0)?),
+        NativeCollectionMethod::MapIter => ("java.util.Set", JavaType::Named {
+            name: "java.util.Map.Entry".into(), args: vec![child(0)?, child(1)?],
+        }),
+        NativeCollectionMethod::ListSubList => return Some(receiver_ty.clone()),
+        _ => return None,
+    };
+    Some(JavaType::Named { name: owner.into(), args: vec![element] })
 }
 
 fn native_storage_bound_type(
@@ -6130,13 +6373,21 @@ fn native_storage_type_env(
     let mut types = types.clone();
     for expr in expressions {
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
-            if let Expr::Var(name) = expr {
+            // A simple bound method-reference receiver is stored as a target
+            // string, not a Var child visited by the expression walker.
+            let name = match expr {
+                Expr::Var(name) => Some(name),
+                Expr::MethodReference { target, receiver: None, .. } => Some(target),
+                _ => None,
+            };
+            if let Some(name) = name {
                 if let Some(ty) = agreed_binding_java_type(facts, name) {
                     types.insert_local(name, ty);
-                } else if let Some((_, _, ty)) = context
+                } else if let Some((_, java_name, ty)) = context
                     .source_symbols
                     .as_ref()
                     .and_then(|symbols| symbols.source_lexical_field_identity(owner, name))
+                    && (!matches!(expr, Expr::MethodReference { .. }) || java_name == *name)
                 {
                     types.insert_field(name, ty);
                 }
@@ -6182,6 +6433,11 @@ fn native_storage_value_type(
 ) -> bool {
     let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
     matches!(ty, JavaType::Array(_))
+        || crate::effective_facts::EffectiveFacts::new(context.facts).native_sequence_reference_carrier(&ty)
+        || crate::effective_facts::EffectiveFacts::new(context.facts).native_matcher_reference_carrier(&ty)
+        || crate::effective_facts::EffectiveFacts::new(context.facts).native_number_reference_carrier(&ty)
+        || crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(&ty)
+        || crate::effective_facts::EffectiveFacts::new(context.facts).native_boxed_number_primitive(&ty).is_some()
         || (crate::stdlib::java_collection_kind_for_type(&ty).is_some()
             && usage_java_type_name(&ty).is_some_and(|name| {
                 crate::stdlib::is_known_java_platform_subtype(name, "Collection")
@@ -6209,6 +6465,61 @@ fn record_native_call_input_domains(
     else {
         return;
     };
+    // Interface append can execute an overriding implementation which retains
+    // its source argument. There need not be an intermediate CharSequence
+    // declaration to establish this canonical provider requirement.
+    let append_types = (name == "append").then(|| {
+        let mut operands = vec![receiver.as_ref()];
+        operands.extend(args.iter());
+        native_storage_type_env(&operands, facts, owner, types, context)
+    });
+    if append_types.as_ref().is_some_and(|types| matches!(crate::java_append_plan::NativeAppendableOperation::for_call(expr, types, context.facts)
+        .or_else(|| crate::java_append_plan::builder_scalar_append_type(expr, types, context.facts).map(|(_, operation)| operation))
+        .or_else(|| crate::java_append_plan::builder_sequence_range_type(expr, types, context.facts).map(|_| crate::java_append_plan::NativeAppendableOperation::Range))
+        .map(|operation| if let [argument] = args.as_slice() {
+            operation.with_selected_argument_type(&native_storage_expr_type(argument, facts, owner, types, context), context.facts)
+        } else { operation }),
+        Some(crate::java_append_plan::NativeAppendableOperation::Sequence | crate::java_append_plan::NativeAppendableOperation::Range))
+    )
+        && let Some(input) = args.first()
+    {
+        if let Some(input) = native_collection_storage_slot(input, facts, owner, append_types.as_ref().unwrap(), context) {
+            let placement = crate::storage_strategy::StoragePlacement::new(true, false, false);
+            facts.native_collection_retention_requirements.push(input.clone());
+            if !facts.native_value_allocation_requirements.contains(&(input.clone(), placement)) {
+                facts.native_value_allocation_requirements.push((input, placement));
+            }
+        }
+    }
+    if context.facts.native_argument_allocations.keys()
+        .any(|key| key.member_name() == name && key.arity() == args.len())
+    {
+        let mut inspected = vec![receiver.as_ref()];
+        inspected.extend(args.iter());
+        let storage_types = native_storage_type_env(&inspected, facts, owner, types, context);
+        if let Some(abi) = crate::call_plan::facade_abi_for_receiver_call(
+            receiver, name, args, context.facts, &context.external_lookup, &storage_types,
+        )
+            && let Some(contract) = context.facts.native_argument_allocation_for_abi(abi)
+        {
+            for (index, path, placement) in &contract.arguments {
+                if let Some(arg) = args.get(*index)
+                    && let Some(source) = native_collection_storage_slot(
+                        arg, facts, owner, &storage_types, context,
+                    )
+                    && let Some(target) = source.child(path)
+                {
+                    if placement.shared() {
+                        facts.native_collection_retention_requirements.push(target.clone());
+                    }
+                    let requirement = (target, *placement);
+                    if !facts.native_value_allocation_requirements.contains(&requirement) {
+                        facts.native_value_allocation_requirements.push(requirement);
+                    }
+                }
+            }
+        }
+    }
     let foreach_types = (name == "forEach" && args.len() == 1)
         .then(|| native_storage_type_env(&[receiver], facts, owner, types, context));
     if let Some((values, action)) = foreach_types
@@ -6217,9 +6528,29 @@ fn record_native_call_input_domains(
     {
         let storage_types =
             native_storage_type_env(&[values, action], facts, owner, types, context);
+        if let Expr::Lambda { params, body } = action
+            && let [param] = params.as_slice()
+            && let Some(source) = native_sequence_element_storage_slot(
+                values, facts, owner, &storage_types, context,
+            )
+        {
+            facts.callback_value_domains.insert(
+                SourceLambdaBodyKey::for_lambda(body).domain_key(),
+                NativeCallbackValueDomains { result: None, inputs: vec![source.ty.clone()] },
+            );
+            if let Some(binding) = &param.binding {
+                let local = NativeCollectionStorageSlot {
+                    root: NativeCollectionStorageRoot::Binding(binding.clone()),
+                    path: vec![],
+                    ty: source.ty.clone(),
+                    root_ty: source.ty.clone(),
+                };
+                record_functional_value_domain_transfer(source, local, facts, &storage_types, context);
+            }
+            return;
+        }
         if let (Some(source), Some(action)) = (
-            native_collection_storage_slot(values, facts, owner, &storage_types, context)
-                .and_then(|slot| slot.child(&[0])),
+            native_sequence_element_storage_slot(values, facts, owner, &storage_types, context),
             native_collection_storage_slot(action, facts, owner, &storage_types, context),
         ) && let Some(target) = native_functional_value_slot(&action, Some(0), context)
         {
@@ -6239,8 +6570,10 @@ fn record_native_call_input_domains(
         if let Some(array) =
             native_collection_storage_slot(&args[0], facts, owner, &storage_types, context)
             && let Some(mut child) = array.child(&[0])
-            && crate::types::optional_element_type(&child.ty).unwrap_or_else(|| child.ty.clone())
-                == JavaType::String
+            && !matches!(
+                crate::types::optional_element_type(&child.ty).unwrap_or_else(|| child.ty.clone()),
+                JavaType::Primitive(_) | JavaType::Void
+            )
         {
             // Calls with discarded results still evaluate and may reuse an
             // existing destination. Their operands need the same retained
@@ -6649,6 +6982,29 @@ fn record_native_assignment_value_domains(
     types: &TypeEnv,
     context: &UsageAnalysisContext<'_>,
 ) {
+    // An Object[] cast of an erased header is an operation view, not a
+    // structural child slot beneath Object. Couple only the stored reference
+    // domain to that original backing header, never nullability or identity.
+    if let Expr::ArrayAccess(array, _) = target
+        && let Expr::Cast { ty: JavaType::Array(element), expr: original } = array.as_ref()
+    {
+        let storage_types = native_storage_type_env(&[original, value], facts, owner, types, context);
+        let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+        let original_ty = native_storage_expr_type(original, facts, owner, &storage_types, context);
+        if effective.native_erased_object_carrier(element)
+            && effective.native_erased_object_carrier(&original_ty)
+            && let Some(backing) = native_collection_storage_slot(original, facts, owner, &storage_types, context)
+        {
+            if let Some(stored) = native_collection_storage_slot(value, facts, owner, &storage_types, context) {
+                record_retained_input_domains(stored, backing.clone(), facts, context.facts);
+            }
+            if let Expr::New { ty, .. } = value
+                && effective.has_parsed_source_definition(ty)
+            {
+                facts.erased_source_producers.push((ty.clone(), backing));
+            }
+        }
+    }
     if !has_projectable_native_value_domain(value) {
         return;
     }
@@ -7376,6 +7732,34 @@ fn record_iterator_stream_factory_domains(
     else {
         return false;
     };
+    if !matches!(name.as_str(), "limit" | "sequential" | "generate"
+        | "spliteratorUnknownSize" | "spliterator_unknown_size" | "stream")
+    {
+        return false;
+    }
+    // Native transparent stages preserve the yielded value contract, not the
+    // presence or allocation identity of their receiver/protocol object.
+    let storage_types = native_storage_type_env(&[expr], usage, owner, types, context);
+    if matches!(crate::call_plan::plan_call_target_with_facts_and_arity(
+        receiver.as_deref(), name, args.len(), resolved.as_ref(), context.facts, &storage_types,
+    ), CallTargetPlan::NativeJavaInstance {
+        method: crate::call_plan::NativeJavaInstanceMethod::StreamLimit
+            | crate::call_plan::NativeJavaInstanceMethod::StreamSequential, ..
+    }) && let Some(receiver) = receiver.as_deref()
+    {
+        if !record_iterator_stream_factory_domains(
+            receiver, destination, usage, owner, &storage_types, context,
+        ) && let Some(source) = native_collection_storage_slot(
+            receiver, usage, owner, &storage_types, context,
+        ).and_then(|source| source.child(&[0]))
+            && let Some(target) = destination.child(&[0])
+        {
+            record_functional_value_domain_transfer(
+                source, target, usage, &storage_types, context,
+            );
+        }
+        return true;
+    }
     let Some(CallTargetPlan::NativeCollectionStatic { method }) =
         crate::call_plan::plan_native_collection_static_call(
             receiver.as_deref(),
@@ -7387,6 +7771,69 @@ fn record_iterator_stream_factory_domains(
     else {
         return false;
     };
+    if method == NativeCollectionStaticMethod::StreamGenerate && args.len() == 1 {
+        let Some(target) = destination.child(&[0]) else {
+            return false;
+        };
+        let supplier_ty = JavaType::Named {
+            name: "java.util.function.Supplier".into(), args: vec![target.ty.clone()],
+        };
+        let callback = context.source_symbols.as_ref().and_then(|symbols| {
+            crate::resolve::exact_functional_creation_cast_inner(
+                &args[0], &supplier_ty, owner, symbols, &storage_types, context.facts,
+            )
+        }).unwrap_or(&args[0]);
+        if let Expr::Lambda { params, body } = callback
+            && params.is_empty()
+        {
+            record_native_lambda_environment(
+                params, body, destination, usage, &storage_types, context,
+            );
+            usage.callback_value_domains.insert(
+                SourceLambdaBodyKey::for_lambda(body).domain_key(),
+                NativeCallbackValueDomains { result: Some(target), inputs: Vec::new() },
+            );
+        } else if let Some(source) = native_collection_storage_slot(
+            callback, usage, owner, &storage_types, context,
+        ).filter(|source| crate::effective_facts::EffectiveFacts::new(context.facts)
+            .native_functional_carrier(&source.ty).is_some_and(|sam| sam.inputs().is_empty()))
+        {
+            if let Some(result) = native_functional_value_slot(&source, None, context) {
+                record_functional_value_domain_transfer(
+                    result, target, usage, &storage_types, context,
+                );
+            }
+            // Retain the supplier's environment separately from the produced
+            // values. A nullable Supplier never makes every element nullable.
+            usage.native_callback_environment_domains.push((source, destination.clone()));
+        } else if let Expr::MethodReference { target: callback_owner, method, receiver } = callback
+            && let Some(symbols) = context.source_symbols.as_ref()
+        {
+            if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
+                callback_owner, receiver.as_deref(), method, &[], owner, symbols,
+                &storage_types, context.facts,
+            ).filter(|call| symbols.has_source_type(&call.declaring_type)) {
+                let ty = call.return_type.clone();
+                record_functional_value_domain_transfer(
+                    NativeCollectionStorageSlot {
+                        root: NativeCollectionStorageRoot::Origin(
+                            CollectionArgumentOrigin::MethodReturn(call),
+                        ), path: vec![], ty: ty.clone(), root_ty: ty,
+                    }, target, usage, &storage_types, context,
+                );
+            } else if let Some(Expr::Lambda { body: LambdaBody::Expr(body), .. }) =
+                crate::resolve::native_method_reference_lambda_with_receiver(
+                    callback_owner, receiver.as_deref(), method, &[], symbols,
+                    &storage_types, context.facts, &context.external_lookup,
+                )
+            {
+                record_native_value_domain_storage(
+                    &body, target, usage, owner, &storage_types, context,
+                );
+            }
+        }
+        return true;
+    }
     if !matches!(
         method,
         NativeCollectionStaticMethod::SpliteratorUnknownSize
@@ -7456,6 +7903,23 @@ fn record_iterator_stream_factory_domains(
     true
 }
 
+fn record_retained_input_domains(
+    input: NativeCollectionStorageSlot, result: NativeCollectionStorageSlot,
+    usage: &mut MethodUsageFacts, facts: &FactSet,
+) {
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let native = |slot: &NativeCollectionStorageSlot| {
+        let ty = crate::types::optional_element_type(&slot.ty).unwrap_or_else(|| slot.ty.clone());
+        crate::slot_render::native_allocation_has_outer_carrier(&ty, &effective)
+            || effective.native_functional_carrier(&ty).is_some()
+            || effective.native_appendable_reference_carrier(&ty)
+            || effective.native_shared_reference_carrier(&ty)
+    };
+    let input_native = native(&input);
+    let result_native = native(&result);
+    usage.native_retained_input_domains.push((input, result, input_native, result_native));
+}
+
 fn record_native_value_domain_storage(
     expr: &Expr,
     destination: NativeCollectionStorageSlot,
@@ -7464,12 +7928,117 @@ fn record_native_value_domain_storage(
     types: &TypeEnv,
     context: &UsageAnalysisContext<'_>,
 ) {
+    // Native calls have no source method-return node. Their selected physical
+    // nullable result still qualifies the destination, including a SAM's
+    // projected result child. Never infer this from a method spelling alone.
+    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+        && !matches!(destination.ty, JavaType::Primitive(_) | JavaType::Void)
+        && context.nullable_native_results.contains(&(name.clone(), args.len()))
+    {
+        let mut operands = vec![receiver.as_ref()];
+        operands.extend(args.iter());
+        let storage_types = native_storage_type_env(&operands, facts, owner, types, context);
+        let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        if !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(&receiver_ty)
+            && let Some(abi) = crate::call_plan::facade_abi_for_receiver_call(
+                receiver, name, args, context.facts, &context.external_lookup, &storage_types,
+            )
+            && matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_))
+        {
+            let mut nullable = destination.clone();
+            nullable.ty = crate::types::optional_java_type(
+                crate::types::optional_element_type(&nullable.ty).unwrap_or_else(|| nullable.ty.clone()),
+            );
+            let requirement = (nullable.clone(), nullable);
+            if !facts.nullable_collection_storage_flows.contains(&requirement) {
+                facts.nullable_collection_storage_flows.push(requirement);
+            }
+        }
+    }
+    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+        && context.facts.native_retained_inputs.keys()
+            .any(|key| key.member_name() == name && key.arity() == args.len())
+    {
+        let mut inspected = vec![receiver.as_ref()];
+        inspected.extend(args.iter());
+        let storage_types = native_storage_type_env(&inspected, facts, owner, types, context);
+        let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        let source_receiver = usage_java_type_name(&receiver_ty).is_some_and(|name|
+            crate::call_plan::java_type_owner_is_parsed_source(name, &storage_types, context.facts));
+        if let Some(abi) = crate::call_plan::facade_abi_for_receiver_call(
+            receiver, name, args, context.facts, &context.external_lookup, &storage_types,
+        ) && !source_receiver && let Some(contract) = context.facts.native_retained_input_for_abi(abi) {
+            for (index, input_path, result_path) in &contract.inputs {
+                if let Some(input) = args.get(*index)
+                    && let Some(input) = native_collection_storage_slot(input, facts, owner, &storage_types, context)
+                    && let (Some(input), Some(result)) = (input.child(input_path), destination.child(result_path))
+                {
+                    record_retained_input_domains(input, result, facts, context.facts);
+                }
+            }
+        }
+    }
+    // Native producers have no source method-return node. Seed the actual
+    // physical result directly at its destination, including a callback's
+    // projected generic result child. This is a requirement, not an alias edge.
+    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+        && context.facts.native_return_allocations.keys().any(|key| key.member_name() == name && key.arity() == args.len())
+    {
+        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
+        let receiver_owner = match &ty {
+            JavaType::String => Some("String"),
+            JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name.as_str()),
+            _ => None,
+        };
+        if let Some(receiver_owner) = receiver_owner
+            && !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(&ty)
+            && let Some(contract) = context.facts.native_return_allocation_for(receiver_owner, name, args.len())
+        {
+            for (path, placement) in &contract.allocations {
+                if let Some(target) = destination.child(path) {
+                    let requirement = (target, *placement);
+                    if !facts.native_value_allocation_requirements.contains(&requirement) {
+                        facts.native_value_allocation_requirements.push(requirement);
+                    }
+                }
+            }
+        }
+    }
     // Upcasting a source Iterator creates a live native capability whose child
     // contract is the selected source next() result, including nullability and
     // retained allocation. The nominal source object is not its yielded value.
     let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
     let destination_ty = crate::types::optional_element_type(&destination.ty)
         .unwrap_or_else(|| destination.ty.clone());
+    if let Expr::Cast { ty: JavaType::Array(_), expr: source } = expr
+        && matches!(destination_ty, JavaType::Array(_))
+    {
+        let storage_types = native_storage_type_env(&[source], facts, owner, types, context);
+        let source_ty = native_storage_expr_type(source, facts, owner, &storage_types, context);
+        if effective.native_erased_object_carrier(&source_ty)
+            && let Some(backing) = native_collection_storage_slot(source, facts, owner, &storage_types, context)
+        {
+            // Couple the original erased header's domain to this operation
+            // view without attaching array element paths to Object storage.
+            record_retained_input_domains(backing.clone(), destination.clone(), facts, context.facts);
+            facts.nullable_collection_storage_flows.push((backing, destination));
+            return;
+        }
+    }
+    if effective.native_erased_object_carrier(&destination_ty)
+        && matches!(expr, Expr::New { body: None, .. } | Expr::This)
+    {
+        let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+        let source_ty = native_storage_expr_type(expr, facts, owner, &storage_types, context);
+        if effective.has_parsed_source_definition(&source_ty) {
+            let producer = (source_ty, destination.clone());
+            if !facts.erased_source_producers.contains(&producer) {
+                facts.erased_source_producers.push(producer);
+            }
+        }
+    }
     if effective
         .native_cursor_element_type(&destination_ty)
         .is_some()
@@ -7621,6 +8190,24 @@ fn record_native_value_domain_storage(
         // A fresh array has distinct outer identity but retains each element's
         // reference. Project those elements through the existing value graph.
         if let Some(child) = destination.child(&[0]) {
+            let ty = crate::types::optional_element_type(&destination.ty)
+                .unwrap_or_else(|| destination.ty.clone());
+            if crate::types::ndarray_array2_element_type(&ty).is_some() && !values.is_empty() {
+                let row_length = |value: &Expr| match value {
+                    Expr::ArrayInitializer(items)
+                    | Expr::ArrayCreation { initializer: Some(items), .. } => Some(items.len()),
+                    _ => None,
+                };
+                let length = row_length(&values[0]);
+                if length.is_none() || values.iter().any(|value| row_length(value) != length) {
+                    // A rectangular value carrier cannot express varying or
+                    // unknown row lengths. Plan native references here so the
+                    // producer, declaration, signatures and indexed consumers
+                    // all select the same nested-array representation.
+                    facts.native_collection_retention_requirements.push(destination.clone());
+                    facts.native_collection_retention_requirements.push(child.clone());
+                }
+            }
             for value in values {
                 record_native_value_domain_storage(
                     value,
@@ -7790,7 +8377,7 @@ fn record_native_value_domain_storage(
             symbols,
             &storage_types,
             context.facts,
-        ) {
+        ) && symbols.has_source_type(&call.declaring_type) {
             // Source references and source-to-native SAM adapters share the
             // same invocation domains. Unbound instance references consume
             // their first SAM input as a receiver rather than a parameter.
@@ -7874,6 +8461,29 @@ fn record_native_value_domain_storage(
                 );
             }
             return;
+        }
+    }
+    if let Expr::MethodReference { target, receiver, method } = expr
+        && let Some(inputs) = functional_value_input_types(&destination.ty, context)
+        && let Some(symbols) = context.source_symbols.as_ref()
+    {
+        let mut storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+        if let Some(Expr::Lambda { params, body: LambdaBody::Expr(body) }) =
+            crate::resolve::native_method_reference_lambda_with_receiver(
+                target, receiver.as_deref(), method, &inputs, symbols,
+                &storage_types, context.facts, &context.external_lookup,
+            )
+        {
+            // Read the synthetic adapter's typed result without registering a
+            // temporary lambda address or manufacturing source binding IDs.
+            for param in params {
+                if let Some(ty) = param.ty { storage_types.insert_local(param.name, ty); }
+            }
+            for (result, path) in functional_value_domain_slots(&destination, None, context) {
+                if let Some(result) = result.child(&path) {
+                    record_native_value_domain_storage(&body, result, facts, owner, &storage_types, context);
+                }
+            }
         }
     }
     if let Expr::Call {
@@ -8012,24 +8622,17 @@ fn record_native_value_domain_storage(
                 context.facts,
             ),
             Some(crate::call_plan::NativeCollectionNewTarget::FromSource { .. })
-        ) && let Some(mut source) =
-            native_collection_storage_slot(source, facts, owner, &storage_types, context)
-            && let Some(child) =
-                crate::slot_shape::RustSlotShape::native_child_type_at_path(&source.ty, &[0])
-            && crate::slot_shape::RustSlotShape::native_child_type_at_path(&destination.ty, &[0])
-                .is_some()
+        ) && let Some(source) = native_sequence_element_storage_slot(
+            source, facts, owner, &storage_types, context,
+        )
+            && let Some(target) = destination.child(&[0])
         {
-            let mut target = destination;
-            source.path.push(0);
-            source.ty = child.clone();
-            target.path.push(0);
-            target.ty = child.clone();
             // A copy preserves child values/references, never outer identity
             // or writes from the new collection back into its input.
             facts
                 .nullable_collection_storage_flows
                 .push((source.clone(), target.clone()));
-            if native_storage_value_type(&child, &storage_types, context) {
+            if native_storage_value_type(&source.ty, &storage_types, context) {
                 facts.native_collection_storage_flows.push((source, target));
             }
             return;
@@ -8068,7 +8671,15 @@ fn record_native_value_domain_storage(
             facts
                 .nullable_collection_storage_flows
                 .push((cursor.clone(), source.clone()));
-            if native_storage_value_type(&child, &storage_types, context) {
+            let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+            if effective.native_functional_carrier(&child).is_some() {
+                // Mutable cursors read and replace the same callable headers;
+                // bidirectional null value edges alone do not join their
+                // canonical SAM reference/argument allocation domains.
+                record_functional_value_domain_transfer(
+                    source, cursor, facts, &storage_types, context,
+                );
+            } else if native_storage_value_type(&child, &storage_types, context) {
                 facts.native_collection_storage_flows.push((source, cursor));
             }
             return;
@@ -8122,8 +8733,11 @@ fn record_native_value_domain_storage(
                 _ => None,
             });
         let cursor_child = applied_cursor.or_else(|| {
-            (native_storage_method(receiver, name, args, &storage_types, context)
-                == Some(crate::call_plan::NativeCollectionMethod::Iterator))
+            (native_storage_method_for_type(
+                receiver, name, args, &receiver_ty, &storage_types, context,
+            ).is_some_and(|method| matches!(method,
+                crate::call_plan::NativeCollectionMethod::Iterator
+                    | crate::call_plan::NativeCollectionMethod::ListIterator)))
             .then_some(0)
         });
         if effective
@@ -8190,25 +8804,27 @@ fn record_native_value_domain_storage(
             .native_cursor_element_type(&destination.ty)
             .is_some()
             && let Some(child_index) = cursor_child
-            && let Some(mut source) =
+            && let Some(source) = if applied_cursor.is_some() {
                 native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
-            && let Some(element) = crate::slot_shape::RustSlotShape::native_child_type_at_path(
-                &source.ty,
-                &[child_index],
-            )
-            && let Some(target_element) =
-                crate::slot_shape::RustSlotShape::native_child_type_at_path(&destination.ty, &[0])
+                    .and_then(|source| source.child(&[child_index]))
+            } else {
+                native_sequence_element_storage_slot(receiver, facts, owner, &storage_types, context)
+            }
+            && let Some(target) = destination.child(&[0])
         {
-            // Read the producer's qualified elements without equating the
-            // cursor facade's root with the backing collection allocation.
-            source.path.push(child_index);
-            source.ty = element;
-            let mut target = destination;
-            target.path.push(0);
-            target.ty = target_element;
-            facts
-                .nullable_collection_storage_flows
-                .push((source, target));
+            // A cursor has its own identity; its stored callback elements are
+            // canonical references to the producer's same callable headers.
+            // Their invocation ABI must join in both directions, including a
+            // later nullable input used only after escape from the collection.
+            if effective.native_functional_carrier(&source.ty).is_some()
+                && effective.native_functional_carrier(&target.ty).is_some()
+            {
+                record_functional_value_domain_transfer(
+                    source, target, facts, &storage_types, context,
+                );
+            } else {
+                facts.nullable_collection_storage_flows.push((source, target));
+            }
             return;
         }
         if args.is_empty()
@@ -8325,14 +8941,26 @@ fn record_native_value_domain_storage(
             return;
         }
     }
-    if matches!(expr, Expr::Call { name, args, .. } if name == "collect" && args.len() == 1)
+    if matches!(expr, Expr::Call { name, args, .. }
+        if (name == "collect" && args.len() == 1)
+            || (matches!(name.as_str(), "toArray" | "to_array") && args.is_empty()))
         && native_storage_value_type(&destination.ty, types, context)
     {
         let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
         if let Some(stream) = crate::stream::build_stream_plan(expr, &storage_types, context.facts)
-            && matches!(stream.terminal(), crate::stream::StreamTerminal::Collect(_))
+            && matches!(stream.terminal(), crate::stream::StreamTerminal::Collect(_)
+                | crate::stream::StreamTerminal::ToArray)
             && stream.forwards_source_reference_domain()
-            && let Some(mut source) = native_collection_storage_slot(
+        {
+            // Inline factories/stages have no independent source return
+            // storage. Trace their original producer directly to the terminal
+            // child before a compatibility return invents an external origin.
+            if record_iterator_stream_factory_domains(
+                stream.source().expr(), &destination, facts, owner, &storage_types, context,
+            ) {
+                return;
+            }
+            if let Some(mut source) = native_collection_storage_slot(
                 stream.source().expr(),
                 facts,
                 owner,
@@ -8343,26 +8971,24 @@ fn record_native_value_domain_storage(
                 crate::slot_shape::RustSlotShape::native_child_type_at_path(&source.ty, &[0])
             && let Some(target_element) =
                 crate::slot_shape::RustSlotShape::native_child_type_at_path(&destination.ty, &[0])
-        {
-            let mut target = destination;
-            source.path.push(0);
-            source.ty = element.clone();
-            target.path.push(0);
-            target.ty = target_element;
-            // Collect creates a different outer allocation. Only values flow
-            // forward; nullable writes to the copy must not widen the input.
-            facts
-                .nullable_collection_storage_flows
-                .push((source.clone(), target.clone()));
-            if native_storage_value_type(&element, &storage_types, context) {
-                // Copied child references still denote their original Java
-                // allocations; never make an outer allocation alias here.
+            {
+                let mut target = destination;
+                source.path.push(0);
+                source.ty = element.clone();
+                target.path.push(0);
+                target.ty = target_element;
+                // Materialization creates a distinct outer allocation. Only
+                // values flow forward; writes to the copy cannot widen input.
                 facts
-                    .native_collection_storage_flows
+                    .nullable_collection_storage_flows
                     .push((source.clone(), target.clone()));
-                facts.native_collection_storage_flows.push((target, source));
+                if native_storage_value_type(&element, &storage_types, context) {
+                    // Copied children denote their original Java allocations.
+                    facts.native_collection_storage_flows.push((source.clone(), target.clone()));
+                    facts.native_collection_storage_flows.push((target, source));
+                }
+                return;
             }
-            return;
         }
     }
     if let Expr::Cast { ty, expr: source } = expr {
@@ -8582,9 +9208,11 @@ fn record_native_value_domain_storage(
             if matches!(target, JavaType::Named { ref name, .. } | JavaType::Unknown(ref name)
                 if matches!(name.as_str(), "Object" | "java.lang.Object"))
                 && native_storage_value_type(&source.ty, &storage_types, context)
+                && !effective.native_erased_object_carrier(&source.ty)
             {
                 // Erasure owns the original Java reference. Retain the native
                 // source, but do not give Object an array/collection shell.
+                record_retained_input_domains(source.clone(), destination.clone(), facts, context.facts);
                 facts
                     .native_collection_retention_requirements
                     .push(source.clone());
@@ -8703,6 +9331,18 @@ fn record_native_value_domain_storage(
                 return;
             }
             if source.path.is_empty() {
+                if ((effective.native_sequence_reference_carrier(&destination.ty)
+                    && !effective.native_sequence_reference_carrier(&source.ty))
+                    || (effective.native_number_reference_carrier(&destination.ty)
+                        && !effective.native_number_reference_carrier(&source.ty))
+                    || (effective.native_erased_object_carrier(&destination.ty)
+                        && !effective.native_erased_object_carrier(&source.ty)))
+                    && !matches!(source.ty, JavaType::Primitive(_) | JavaType::Void)
+                {
+                    // Interface erasure retains the actual provider owner.
+                    // Its domain is independent from the wrapper's null slot.
+                    record_retained_input_domains(source.clone(), destination.clone(), facts, context.facts);
+                }
                 // Nullability belongs to every Java reference value, including
                 // source-class results of a typed callback. Allocation tier
                 // propagation remains restricted to native carriers below.
@@ -9033,7 +9673,10 @@ fn record_native_factory_storage(
         && let Some(array_slot) =
             native_collection_storage_slot(array, facts, owner, types, context)
         && array_slot.child(&[0]).is_some_and(|child| {
-            crate::types::optional_element_type(&child.ty).unwrap_or(child.ty) == JavaType::String
+            !matches!(
+                crate::types::optional_element_type(&child.ty).unwrap_or(child.ty),
+                JavaType::Primitive(_) | JavaType::Void
+            )
         })
     {
         // This factory can return its existing argument. Keep that allocation
@@ -9048,6 +9691,14 @@ fn record_native_factory_storage(
                 .native_collection_retention_requirements
                 .push(source.clone());
             if let (Some(source), Some(target)) = (source.child(&[0]), destination.child(&[0])) {
+                if native_storage_value_type(&source.ty, types, context) {
+                    // Copy nested array/collection references, retaining the
+                    // original child allocation independently of the outer
+                    // destination's reuse-or-grow decision.
+                    facts
+                        .native_collection_storage_flows
+                        .push((source.clone(), target.clone()));
+                }
                 facts
                     .nullable_collection_storage_flows
                     .push((source, target.clone()));
@@ -9277,6 +9928,62 @@ fn record_native_factory_storage(
     }
 }
 
+/// An inline map view has a distinct root and may have no bound storage node.
+/// Its element still belongs to the backing map's key/value domain. Project
+/// that child directly without treating the map and collection as aliases.
+fn native_sequence_element_storage_slot(
+    expr: &Expr,
+    facts: &MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Option<NativeCollectionStorageSlot> {
+    if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+        && args.is_empty()
+    {
+        let child = match native_storage_method_for_type(
+            receiver, name, args,
+            &native_storage_expr_type(receiver, facts, owner, types, context), types, context,
+        ) {
+            Some(crate::call_plan::NativeCollectionMethod::MapKeys) => Some(0),
+            Some(crate::call_plan::NativeCollectionMethod::MapValues) => Some(1),
+            _ => None,
+        };
+        if let Some(child) = child {
+            return native_collection_storage_slot(receiver, facts, owner, types, context)?
+                .child(&[child]);
+        }
+    }
+    native_collection_storage_slot(expr, facts, owner, types, context)?.child(&[0])
+}
+
+/// Inline iterator factories need no invented facade storage node: a read
+/// still belongs to the producer's stored element, including a map value view.
+fn native_inline_cursor_element_storage_slot(
+    expr: &Expr,
+    facts: &MethodUsageFacts,
+    owner: &str,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Option<NativeCollectionStorageSlot> {
+    let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
+    let receiver_ty = native_storage_expr_type(receiver, facts, owner, types, context);
+    if native_storage_method_for_type(receiver, name, args, &receiver_ty, types, context)
+        .is_some_and(|method| matches!(method,
+            crate::call_plan::NativeCollectionMethod::Iterator
+                | crate::call_plan::NativeCollectionMethod::ListIterator))
+    {
+        return native_sequence_element_storage_slot(receiver, facts, owner, types, context);
+    }
+    let sam = crate::effective_facts::EffectiveFacts::new(context.facts)
+        .native_functional_carrier(&receiver_ty)?;
+    if sam.method() != name || sam.inputs().len() != args.len() { return None; }
+    let crate::stdlib::FunctionalTypeSource::AppliedUnary { argument, .. } = sam.returns()? else {
+        return None;
+    };
+    native_collection_storage_slot(receiver, facts, owner, types, context)?.child(&[argument])
+}
+
 fn native_collection_storage_slot(
     expr: &Expr,
     facts: &MethodUsageFacts,
@@ -9381,6 +10088,11 @@ fn native_collection_storage_slot(
         )
         .is_some() =>
         {
+            if let Some(element) = native_inline_cursor_element_storage_slot(
+                receiver, facts, owner, types, context,
+            ) {
+                return Some(element);
+            }
             let mut slot = native_collection_storage_slot(receiver, facts, owner, types, context)?;
             slot.ty = crate::slot_shape::RustSlotShape::native_child_type_at_path(&slot.ty, &[0])?;
             slot.path.push(0);
@@ -9407,8 +10119,13 @@ fn native_collection_storage_slot(
                 return None;
             };
             let mut slot = native_collection_storage_slot(receiver, facts, owner, types, context)?;
+            // The selected SAM descriptor identifies the stored result child.
+            // Context-free expression inference can erase a nested callback's
+            // type here and disconnect nullable input demands on that result.
+            slot.ty = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &slot.ty, &[child],
+            )?;
             slot.path.push(child);
-            slot.ty = crate::types::infer_expr_type(expr, types);
             return Some(slot);
         }
         Expr::Call {
@@ -9416,15 +10133,20 @@ fn native_collection_storage_slot(
             name,
             args,
             ..
-        } if native_storage_method(receiver, name, args, types, context)
-            .and_then(|method| method.result_child())
-            .is_some() =>
+        } if native_storage_method_for_type(
+            receiver, name, args,
+            &native_storage_expr_type(receiver, facts, owner, types, context), types, context,
+        ).and_then(|method| method.result_child()).is_some() =>
         {
-            let child =
-                native_storage_method(receiver, name, args, types, context)?.result_child()?;
+            let child = native_storage_method_for_type(
+                receiver, name, args,
+                &native_storage_expr_type(receiver, facts, owner, types, context), types, context,
+            )?.result_child()?;
             let mut slot = native_collection_storage_slot(receiver, facts, owner, types, context)?;
+            slot.ty = crate::shape_projection::native_protocol_child_java_type(
+                &slot.ty, child, &crate::effective_facts::EffectiveFacts::new(context.facts),
+            )?;
             slot.path.push(child);
-            slot.ty = crate::types::infer_expr_type(expr, types);
             return Some(slot);
         }
         Expr::Call {
@@ -9537,7 +10259,15 @@ fn collection_argument_origins(
 }
 
 fn expr_is_null_literal(expr: &Expr) -> bool {
-    matches!(expr, Expr::Literal(crate::java_ir::Literal::Null))
+    match expr {
+        Expr::Literal(crate::java_ir::Literal::Null) => true,
+        // A reference cast preserves the null value. Primitive casts instead
+        // unbox at invocation and can throw rather than yield a null result.
+        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => {
+            expr_is_null_literal(expr)
+        }
+        _ => false,
+    }
 }
 
 fn nullable_source_call_arg_indices(
@@ -9605,6 +10335,7 @@ fn native_return_argument_calls(
                 let owner = call
                     .receiver_type()
                     .and_then(|ty| match ty {
+                        JavaType::String => Some("String"),
                         JavaType::Named { name, .. } | JavaType::Unknown(name) => {
                             Some(name.as_str())
                         }
@@ -10230,7 +10961,19 @@ fn analyze_expr_with_context(
                     }
                 }
             }
-            if let Some(call) = resolved {
+            // A selected native generator's callback result already belongs
+            // to its produced stream child. Its external generic formal has
+            // no emitted source ABI node; recording it again would overwrite
+            // that body domain before analyze_lambda_body consumes it.
+            let native_generator_domain = name == "generate" && matches!(
+                crate::call_plan::plan_native_collection_static_call(
+                    receiver.as_deref(), name, resolved.as_ref(), type_env, semantic_facts.facts,
+                ),
+                Some(crate::call_plan::CallTargetPlan::NativeCollectionStatic {
+                    method: crate::call_plan::NativeCollectionStaticMethod::StreamGenerate,
+                })
+            );
+            if let Some(call) = resolved && !native_generator_domain {
                 for (actual_index, arg) in args.iter().enumerate() {
                     if !has_projectable_native_value_domain(arg) {
                         continue;
@@ -10543,6 +11286,7 @@ fn analyze_expr_with_context(
                 for (arg_index, arg) in args.iter().enumerate() {
                     record_collection_element_subtype_use(
                         facts,
+                        current_type,
                         receiver,
                         name,
                         args.len(),
@@ -10937,6 +11681,23 @@ fn analyze_expr_with_context(
         Expr::New {
             ty, args, resolved, ..
         } => {
+            if crate::call_plan::plan_native_string_constructor(
+                ty, args.len(), Some((args, type_env)),
+            ).is_some_and(|plan| plan.array_runtime_function().is_some())
+                && let Some(array) = args.first()
+            {
+                let storage_types = native_storage_type_env(
+                    &[array], facts, current_type, type_env, semantic_facts,
+                );
+                if let Some(array) = native_collection_storage_slot(
+                    array, facts, current_type, &storage_types, semantic_facts,
+                ) {
+                    // The constructor snapshots after all index/count
+                    // expressions. Retain the reference so those expressions
+                    // can mutate/replace the original array without a loan.
+                    facts.native_collection_retention_requirements.push(array);
+                }
+            }
             if let Some(call) = resolved {
                 record_constructor_argument_value_domains(
                     args,
@@ -11457,6 +12218,7 @@ fn record_call_arg_use(
 
 fn record_collection_element_subtype_use(
     facts: &mut MethodUsageFacts,
+    current_type: &str,
     receiver: &Expr,
     call_name: &str,
     arg_count: usize,
@@ -11467,14 +12229,23 @@ fn record_collection_element_subtype_use(
     type_env: &TypeEnv,
     semantic_facts: &UsageAnalysisContext<'_>,
 ) {
-    let (collection_name, targets_field) = match receiver {
-        Expr::Var(name) => (name, is_unshadowed_field_name(facts, field_names, name)),
-        Expr::FieldAccess(owner, name) if matches!(owner.as_ref(), Expr::This) => (name, true),
-        _ => return,
-    };
-    let Some(receiver_type) = receiver_type else {
+    if !matches!(call_name, "add" | "set" | "put") {
+        return;
+    }
+    let physical =
+        native_storage_expr_type(receiver, facts, current_type, type_env, semantic_facts);
+    let receiver_type = if crate::stdlib::java_collection_kind_for_type(&physical).is_some() {
+        &physical
+    } else if let Some(receiver_type) = receiver_type {
+        receiver_type
+    } else {
         return;
     };
+    if crate::effective_facts::EffectiveFacts::new(semantic_facts.facts)
+        .parsed_source_controls_native_carrier(receiver_type)
+    {
+        return;
+    }
     let Some(element_type) =
         collection_stored_argument_type(receiver_type, call_name, arg_count, arg_index)
     else {
@@ -11484,6 +12255,33 @@ fn record_collection_element_subtype_use(
         assigned_subtype_local_actual_type(arg, &element_type, type_env, semantic_facts, facts)
     else {
         return;
+    };
+    let (collection_name, targets_field) = match receiver {
+        Expr::Var(name) => (name, is_unshadowed_field_name(facts, field_names, name)),
+        Expr::FieldAccess(owner, name) if matches!(owner.as_ref(), Expr::This) => (name, true),
+        _ => {
+            // Other owners and returned collection views still consume a
+            // subtype as their declared element. Record the value boundary
+            // without pretending that their field belongs to this receiver.
+            if let Expr::Var(name) = arg {
+                record_use(
+                    facts,
+                    name,
+                    BindingUse::AssignedSubtypeToCallArgument {
+                        target_type: element_type,
+                        actual_type,
+                    },
+                );
+            } else {
+                facts
+                    .field_uses
+                    .push(FieldUse::AssignedSubtypeToCallArgument {
+                        target_type: element_type,
+                        actual_type,
+                    });
+            }
+            return;
+        }
     };
     if targets_field {
         facts
@@ -12606,6 +13404,392 @@ fn restore_binding_use_facts(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn generic_stream_supplier_source_generate_keeps_formal_callback_domain() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.function.Supplier;
+            class Stream {
+                static <T> T generate(Supplier<T> callback) { return callback.get(); }
+                static String run() { return Stream.generate(() -> (String) null); }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        assert!(usage.nullable_collection_storage_flows().iter().any(|(from, to)| {
+            from == to && from.path == [0]
+                && matches!(&from.root, super::NativeCollectionStorageRoot::MethodArgument { call, index: 0 }
+                    if call.declaring_type == "Stream" && call.rust_name == "generate")
+                && crate::types::optional_element_type(&from.ty).is_some()
+        }), "a source generate method retains its emitted formal callback contract: {usage:?}");
+    }
+
+    #[test]
+    fn generic_stream_supplier_cast_null_result_does_not_treat_unboxing_as_null() {
+        let reference = Expr::Cast {
+            ty: crate::parser::parse_hierarchy_type("Integer"),
+            expr: Box::new(Expr::Literal(Literal::Null)),
+        };
+        assert!(super::expr_is_null_literal(&reference));
+        let unboxing = Expr::Cast {
+            ty: JavaType::Primitive(PrimitiveType::Int), expr: Box::new(reference),
+        };
+        assert!(!super::expr_is_null_literal(&unboxing),
+            "unboxing can throw but cannot seed a nullable primitive result");
+    }
+
+    #[test]
+    fn generic_stream_supplier_nested_results_keep_nominal_and_nullable_domains() {
+        let parsed = crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/GenericStreamSupplierContractsProbe.java",
+        ));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let factory = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Type(ty) if ty.name.ends_with("Factory") => Some(ty),
+            _ => None,
+        }).unwrap();
+        let stream = factory.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "stream" => Some(method),
+            _ => None,
+        }).unwrap();
+        let result = signatures.method_signature(factory, stream).unwrap().return_shape().unwrap();
+        let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+            &result.java_ty, &[0],
+        ).unwrap();
+        assert!(crate::types::optional_element_type(&child).is_some(),
+            "generic default source invocation preserves nullable T: {result:?}");
+        let run = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let signature = signatures.method_signature(owner, run).unwrap();
+        let local = |name| signature.locals().iter().find(|local| local.name() == name).unwrap();
+        for name in ["first", "supplier", "widened", "expected", "bases"] {
+            let shape = local(name).shape();
+            let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &shape.java_ty, &[0],
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&child).is_some(),
+                "{name} preserves actual nullable result through source/generic covariance: {shape:?}");
+        }
+        for name in ["options", "optional_values"] {
+            let optional = local(name).shape();
+            let actual = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &optional.java_ty, &[0],
+            ).unwrap();
+            let nominal = crate::slot_shape::RustSlotShape::nominal_child_type_at_path(
+                optional.nominal_java_type(), &[0],
+            ).unwrap();
+            assert_eq!(crate::types::optional_element_type(&actual), Some(nominal),
+                "{name}: null Optional reference and a present empty Optional need separate layers: {optional:?}");
+        }
+        let usage = semantic.usage.source_method_usage(owner, run).unwrap();
+        assert!(usage.native_collection_reference_transfers().iter().any(|(from, to)| {
+            matches!(&from.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "outer")
+                && from.path == [0]
+                && matches!(&to.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "nested")
+                && to.path == [0]
+        }), "nested Supplier result retains the original callback reference: {usage:?}");
+    }
+
+    #[test]
+    fn generic_stream_supplier_source_result_reaches_return_and_collected_storage() {
+        let parsed = crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/GenericStreamSupplierProbe.java",
+        ));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let source = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Type(ty) if ty.name.ends_with("Source") => Some(ty),
+            _ => None,
+        }).unwrap();
+        let jumps = source.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "jumps" => Some(method),
+            _ => None,
+        }).unwrap();
+        let result = signatures.method_signature(source, jumps).unwrap().return_shape().unwrap();
+        let child = result.sequence_element_type().or_else(||
+            crate::slot_shape::RustSlotShape::native_child_type_at_path(&result.java_ty, &[0])
+        ).unwrap();
+        assert!(crate::types::optional_element_type(&child).is_some(),
+            "nullable source invocation must qualify the default method's stream result: {result:?}");
+        let usage = semantic.usage.source_method_usage(source, jumps).unwrap();
+        assert!(usage.nullable_collection_storage_flows().iter().any(|(from, to)| {
+            matches!(&from.root, super::NativeCollectionStorageRoot::Origin(
+                super::CollectionArgumentOrigin::MethodReturn(call)) if call.rust_name == "jump")
+                && matches!(to.root, super::NativeCollectionStorageRoot::Return)
+                && to.path == [0]
+        }), "factory must connect actual source result to returned child: {usage:?}");
+        let run = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let signature = signatures.method_signature(owner, run).unwrap();
+        for name in ["stream", "values", "returned"] {
+            let local = signature.locals().iter().find(|local| local.name() == name).unwrap();
+            let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &local.shape().java_ty, &[0],
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&child).is_some(),
+                "{name} must preserve nullable produced values: {local:?}");
+            let nominal = crate::slot_shape::RustSlotShape::nominal_child_type_at_path(
+                local.shape().nominal_java_type(), &[0],
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&nominal).is_none(),
+                "solver nullability must preserve nominal Value: {local:?}");
+        }
+    }
+
+    #[test]
+    fn generic_stream_supplier_result_and_supplier_presence_have_distinct_domains() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.List;
+            import java.util.function.Supplier;
+            import java.util.stream.Stream;
+            import java.util.stream.Collectors;
+            class SupplierDomains {
+                static String nullable() { return null; }
+                static void run() {
+                    Supplier<String> supplier = SupplierDomains::nullable;
+                    Stream<String> generated = Stream.generate(supplier);
+                    List<String> values = generated.limit(2).collect(Collectors.toList());
+                    Supplier<String> absent = null;
+                    Stream<String> required = Stream.generate(absent);
+                    Stream<String> lambda = Stream.generate(() -> (String) null);
+                    Stream<String> nestedCast = Stream.generate(() -> (String) (Object) null);
+                    List<String> direct = Stream.generate(SupplierDomains::nullable).limit(2).collect(Collectors.toList());
+                    Object[] array = Stream.generate(SupplierDomains::nullable).limit(2).toArray();
+                    Supplier<java.util.Optional<String>> optional = () -> java.util.Optional.empty();
+                    Stream<java.util.Optional<String>> genuine = Stream.generate(optional);
+                }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let signature = signatures.method_signature(owner, method).unwrap();
+        let local = |name| signature.locals().iter().find(|local| local.name() == name).unwrap();
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        for name in ["lambda", "nested_cast"] {
+            assert!(usage.nullable_collection_storage_flows().iter().any(|(from, to)| {
+                from == to && from.path == [0]
+                    && matches!(&from.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == name)
+                    && crate::types::optional_element_type(&from.ty).is_some()
+            }), "{name} callback's null seed must belong to produced storage, not an external formal: {usage:?}");
+        }
+        for name in ["supplier", "generated", "values", "lambda", "nested_cast", "direct", "array"] {
+            let shape = local(name).shape();
+            let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &shape.java_ty, &[0],
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&child).is_some(),
+                "{name} must carry the nullable produced value: {shape:?}");
+        }
+        assert!(local("absent").shape().optional_element_type().is_some());
+        assert!(local("required").shape().optional_element_type().is_none(),
+            "generate checks Supplier presence rather than returning a nullable stream");
+        let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+            &local("required").shape().java_ty, &[0],
+        ).unwrap();
+        assert!(crate::types::optional_element_type(&child).is_none(),
+            "a null Supplier root must not seed its uninvoked result domain: {child:?}");
+        let nominal = crate::slot_shape::RustSlotShape::nominal_child_type_at_path(
+            local("genuine").shape().nominal_java_type(), &[0],
+        ).unwrap();
+        assert_eq!(nominal, crate::parser::parse_hierarchy_type("java.util.Optional<String>"),
+            "genuine Optional result remains the original nominal instantiation");
+        let genuine = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+            &local("genuine").shape().java_ty, &[0],
+        ).unwrap();
+        let mut genuine = crate::slot_shape::RustSlotShape::for_storage(genuine);
+        genuine.retain_nominal_java_type(&nominal);
+        assert!(!crate::shape_projection::has_synthetic_outer_optional(&genuine),
+            "a present Optional.empty result alone must not introduce a nullable reference layer: {genuine:?}");
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        assert!(usage.nullable_collection_storage_flows().iter().any(|(from, to)| {
+            matches!(&from.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "supplier")
+                && from.path == [0]
+                && matches!(&to.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "generated")
+                && to.path == [0]
+        }), "stored Supplier result must reach the stream child: {usage:?}");
+        assert!(!usage.nullable_collection_storage_flows().iter().any(|(from, to)| {
+            matches!(&from.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "absent")
+                && from.path.is_empty()
+                && matches!(&to.root, super::NativeCollectionStorageRoot::Binding(id) if id.name() == "required")
+                && to.path == [0]
+        }), "Supplier root presence never becomes a produced-value flow");
+    }
+
+    #[test]
+    fn native_sam_collection_routes_join_nullable_inputs_in_original_storage() {
+        let parsed = crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/NativeSamCollectionDescriptorProbe.java",
+        ));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let signature = signatures.method_signature(owner, method).unwrap();
+        for (name, path) in [
+            ("values", vec![0, 1]), ("cursor", vec![0, 1]), ("map", vec![1, 1]),
+            ("iterator", vec![0, 1]), ("escaped", vec![1]),
+        ] {
+            let local = signature.locals().iter().find(|local| local.name() == name).unwrap();
+            let input = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &local.shape().java_ty, &path,
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&input).is_some(),
+                "{name}{path:?} must admit null before entering the stored callback: {local:?}");
+            let nominal = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                local.shape().nominal_java_type(), &path,
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&nominal).is_none(),
+                "{name}{path:?} must still select the Java Integer descriptor: {local:?}");
+            let callback_path = &path[..path.len() - 1];
+            let callback = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+                &local.shape().java_ty, callback_path,
+            ).unwrap();
+            assert!(crate::types::optional_element_type(&callback).is_none(),
+                "nullable callback input must not invent a nullable facade: {local:?}");
+        }
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        for (producer, producer_path, consumer) in [
+            ("values", vec![0], "cursor"), ("map", vec![1], "iterator"),
+        ] {
+            assert!(usage.native_collection_reference_transfers().iter().any(|(source, target)| {
+                matches!(&source.root, super::NativeCollectionStorageRoot::Binding(id)
+                    if id.name() == producer) && source.path == producer_path
+                    && matches!(&target.root, super::NativeCollectionStorageRoot::Binding(id)
+                        if id.name() == consumer) && target.path == [0]
+            }), "canonical callback ABI must join {producer} with {consumer}: {:?}",
+                usage.native_collection_reference_transfers());
+        }
+    }
+
+    #[test]
+    fn native_sam_inline_map_value_cursor_reads_keep_backing_domain() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.Map;
+            import java.util.HashMap;
+            import java.util.function.ToIntFunction;
+            class InlineCallbackView {
+                static int run() {
+                    Map<String, ToIntFunction<Integer>> map = new HashMap<>();
+                    map.put("key", value -> value == null ? -100 : value);
+                    return map.values().iterator().next().applyAsInt(null);
+                }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &crate::facts::FactSet::default(),
+        );
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "run" => Some(method),
+            _ => None,
+        }).unwrap();
+        let signature = signatures.method_signature(owner, method).unwrap();
+        let map = signature.locals().iter().find(|local| local.name() == "map").unwrap();
+        let input = crate::slot_shape::RustSlotShape::native_child_type_at_path(
+            &map.shape().java_ty, &[1, 0],
+        ).unwrap();
+        assert!(crate::types::optional_element_type(&input).is_some(),
+            "inline cursor invocation must qualify the map-stored lambda input: {map:?}");
+    }
+
+    #[test]
+    fn source_reference_result_unboxing_respects_qualified_platform_owner_and_source_shadow() {
+        let parsed = crate::parser::parse_java_source(
+            "class Integer {} class UserResult { static Integer value() { return null; } }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let parse = crate::parser::parse_hierarchy_type;
+        let target = parse("int");
+        let types = crate::types::TypeEnv::new();
+        assert!(!super::reference_result_may_unbox(
+            &parse("Integer"), Some(&target), &types, &resolved.facts,
+        ));
+        assert!(super::reference_result_may_unbox(
+            &parse("java.lang.Integer"), Some(&target), &types, &resolved.facts,
+        ));
+        assert!(!super::reference_result_may_unbox(
+            &parse("user.Integer"), Some(&target), &types, &crate::facts::FactSet::default(),
+        ));
+    }
+
+    #[test]
     fn array_view_sync_requirement_flows_from_view_to_backing_only() {
         let parsed = crate::parser::parse_java_source(include_str!(
             "../tests/corpus/csv/ArrayViewDomainContracts.java"
@@ -12714,11 +13898,19 @@ mod tests {
             &semantic.facts,
         );
         let signature = signatures.method_signature(owner, method).unwrap();
-        assert!(
-            !signature.params()[0].shape().native_allocation.shared(),
-            "{:#?}",
-            signature.params()[0]
+        // Object owns a synchronized erased header, not an array payload
+        // allocation. Keep the collection-retention separation above, and
+        // verify the complete physical ABI rather than rejecting header-domain
+        // metadata. The unchanged JVM/Rust list callback fixture exercises
+        // aliasing and reentry through this exact parameter.
+        let parameter = signature.params()[0].shape();
+        assert!(parameter.native_allocation.sync(), "{parameter:#?}");
+        assert!(!parameter.native_allocation.interior_mutable(), "{parameter:#?}");
+        assert!(parameter.nested_native_allocations.is_empty(), "{parameter:#?}");
+        let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            parameter, &semantic.facts, &representations,
         );
+        assert_eq!(crate::emit::emit_type(&rendered), "Option<JavaSyncErasedReference>");
         let result = signature.return_shape().unwrap();
         let child =
             crate::slot_shape::RustSlotShape::native_child_type_at_path(&result.java_ty, &[0])
@@ -12885,6 +14077,159 @@ mod tests {
         FacadeSlot, FactProvenance, ReceiverAbi, ResultAbi, Staticness,
     };
     use crate::java_ir::{PrimitiveType, TypeKind};
+
+    #[test]
+    fn native_bifunction_nullable_result_survives_other_callback_scopes() {
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/corpus/commons-sweep/NativeNullableSamProbe.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+        builtins.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &builtins, &FactSet::default());
+        let integer = crate::parser::parse_hierarchy_type("Integer");
+        let abi = semantic.facts.facade_abi_for_external_call("CharSequence", "subSequence", 2, &[integer.clone(), integer.clone()]).unwrap();
+        assert!(matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_)), "{abi:?}");
+        let mut types = TypeEnv::new();
+        types.insert_local("chars", crate::parser::parse_hierarchy_type("CharSequence"));
+        let symbols = crate::resolve::source_symbols_from_program(&resolved.program);
+        let adapter = crate::resolve::native_method_reference_lambda_with_receiver(
+            "chars", None, "subSequence", &[integer.clone(), integer], &symbols, &types,
+            &semantic.facts, &semantic.facts.external_lookup_index(),
+        );
+        assert!(adapter.is_some(), "selected native ABI was dropped before building its typed invocation: {abi:?}");
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = crate::signature::solve_signatures_with_facts(&resolved.program, &representations, &semantic.usage, &semantic.facts);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "run" => Some(method), _ => None,
+        }).unwrap();
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        let signature = signatures.method_signature(owner, method).unwrap();
+        let slice = signature.locals().iter().find(|local| local.name() == "slice").unwrap();
+        let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(&slice.shape().java_ty, &[2]).unwrap();
+        let flows: Vec<_> = usage.nullable_collection_storage_flows.iter().filter(|(a,b)| [a,b].iter().any(|s|
+            matches!(&s.root, NativeCollectionStorageRoot::Binding(id) if id.name() == "slice"))).collect();
+        assert!(crate::types::optional_element_type(&child).is_some(), "{slice:?}\n{flows:?}\narg0={:?}\narg1={:?}",
+            usage.current_visible_binding_facts_for_name("__java_reference_arg_0"),
+            usage.current_visible_binding_facts_for_name("__java_reference_arg_1"));
+    }
+
+    #[test]
+    fn native_method_reference_nullable_result_qualifies_sam_child() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.function.Supplier;
+            class Callback {
+                static Supplier<String> text(Appendable value) { return value::toString; }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+        builtins.extend_from(resolved.facts.clone());
+        let usage = analyze_usage_with_facts(&resolved.program, &builtins);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "text" => Some(method), _ => None,
+        }).unwrap();
+        let facts = usage.source_method_usage(owner, method).unwrap();
+        assert!(facts.nullable_collection_storage_flows.iter().any(|(source, target)| {
+            matches!(source.root, NativeCollectionStorageRoot::Return)
+                && source.path == [0] && target.path == [0]
+                && crate::types::optional_element_type(&source.ty).is_some()
+        }), "{:?}", facts.nullable_collection_storage_flows);
+    }
+
+    #[test]
+    fn escaping_native_method_reference_keeps_nullable_result_in_local_signature() {
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/corpus/commons-sweep/AppendableNullableCallbackProbe.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+        builtins.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &builtins, &FactSet::default());
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = crate::signature::solve_signatures_with_facts(&resolved.program, &representations, &semantic.usage, &semantic.facts);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "run" => Some(method), _ => None,
+        }).unwrap();
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        let signature = signatures.method_signature(owner, method).unwrap();
+        let later = signature.locals().iter().find(|local| local.name() == "later").unwrap();
+        let child = crate::slot_shape::RustSlotShape::native_child_type_at_path(&later.shape().java_ty, &[0]).unwrap();
+        assert!(crate::types::optional_element_type(&child).is_some(), "{later:?}\n{:?}", usage.nullable_collection_storage_flows);
+    }
+
+    #[test]
+    fn native_retained_inputs_do_not_alias_nullability_or_source_shadowing() {
+        for source_shadow in [false, true] {
+            let declaration = if source_shadow {
+                "static class Pattern { static Pattern compile(String text) { return new Pattern(); } Matcher matcher(CharSequence input) { return null; } }"
+            } else { "" };
+            let source = format!("import java.util.regex.*; class Audit {{ {declaration} static Matcher retain(CharSequence input) {{ Matcher result = Pattern.compile(\".\").matcher(input); return result; }} }}");
+            let parsed = crate::parser::parse_java_source(&source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+            builtins.extend_from(resolved.facts.clone());
+            let usage = analyze_usage_with_facts(&resolved.program, &builtins);
+            let owner = &resolved.program.types[0];
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "retain" => Some(method), _ => None,
+            }).unwrap();
+            let facts = usage.source_method_usage(owner, method).unwrap();
+            assert_eq!(facts.native_retained_input_domains.len(), usize::from(!source_shadow));
+            if source_shadow { continue; }
+            let (input, result, input_native, result_native) = &facts.native_retained_input_domains[0];
+            assert!(*input_native && *result_native);
+            assert!(matches!(&input.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "input"));
+            assert!(matches!(&result.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "result"));
+            assert!(!facts.nullable_collection_storage_flows.iter().any(|(a,b)| (a == input && b == result) || (a == result && b == input)));
+            assert!(!facts.native_collection_storage_flows.iter().any(|(a,b)| (a == input && b == result) || (a == result && b == input)));
+        }
+    }
+
+    #[test]
+    fn direct_native_append_parameters_require_original_sequence_owners() {
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/corpus/commons-sweep/SequenceAppendOracle.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "run" => Some(method), _ => None,
+        }).unwrap();
+        let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+        assert!(usage.native_value_allocation_requirements.iter().any(|(slot, placement)| {
+            matches!(&slot.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "value") && placement.shared()
+        }), "{:?}", usage.native_value_allocation_requirements);
+    }
+
+    #[test]
+    fn native_retained_inputs_keep_nominal_source_placement_distinct() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.regex.*;
+            class Audit {
+                static class CharSequence implements java.lang.CharSequence {
+                    String value;
+                    CharSequence(String text) { value = text; }
+                    public int length() { return value.length(); }
+                    public char charAt(int index) { return value.charAt(index); }
+                    public java.lang.CharSequence subSequence(int a, int b) { return value.subSequence(a, b); }
+                }
+                static Matcher keep(CharSequence input) { return Pattern.compile(".").matcher(input); }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+        builtins.extend_from(resolved.facts.clone());
+        let usage = analyze_usage_with_facts(&resolved.program, &builtins);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "keep" => Some(method), _ => None,
+        }).unwrap();
+        let facts = usage.source_method_usage(owner, method).unwrap();
+        assert_eq!(facts.native_retained_input_domains.len(), 1);
+        let (_, _, input_native, result_native) = &facts.native_retained_input_domains[0];
+        assert!(!input_native && *result_native, "{:?}", facts.native_retained_input_domains);
+    }
 
     #[test]
     fn unmodifiable_native_views_retain_policy_without_other_alias_requirements() {

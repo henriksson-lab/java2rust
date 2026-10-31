@@ -13,6 +13,10 @@ mod plan_contracts;
 pub mod representation_cost;
 mod representation_solver;
 mod scoped_type_parameters;
+mod java_charset_assets;
+mod java_text_case_assets;
+mod java_charset_emission;
+pub mod runtime_assets;
 
 /// Producer-owned runtime snippets needed by package assemblers as well as
 /// individual translation units. Assemblers must not maintain forked bodies.
@@ -21,6 +25,7 @@ pub enum RuntimeSupport {
     FloatingPointDisplay,
     LosslessJavaText,
     CheckedIterator,
+    CheckedEnumeration,
 }
 
 impl RuntimeSupport {
@@ -29,6 +34,7 @@ impl RuntimeSupport {
             "floating-point-display" => Some(Self::FloatingPointDisplay),
             "lossless-java-text" => Some(Self::LosslessJavaText),
             "checked-iterator" => Some(Self::CheckedIterator),
+            "checked-enumeration" => Some(Self::CheckedEnumeration),
             _ => None,
         }
     }
@@ -38,6 +44,7 @@ impl RuntimeSupport {
             Self::FloatingPointDisplay => stdlib::java_floating_point_display_support_item(),
             Self::LosslessJavaText => stdlib::java_utf16_string_support_item(),
             Self::CheckedIterator => stdlib::java_iterator_runtime_support_item(),
+            Self::CheckedEnumeration => stdlib::java_enumeration_runtime_support_item(),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
     }
@@ -68,6 +75,8 @@ mod inherited_members;
 mod inner_class_capture;
 mod item_assembly;
 mod java_append_plan;
+mod java_sequence_plan;
+mod java_number_plan;
 mod java_float_parse;
 mod java_reference_array_plan;
 // Staged lossless payload; activated only with a coherent String/char consumer
@@ -114,6 +123,7 @@ pub mod operator_lowering;
 mod outer_field_capture;
 pub mod output_markers;
 pub mod parser;
+pub mod source_input;
 pub mod representation;
 mod representation_lowering;
 pub mod resolve;
@@ -128,6 +138,7 @@ pub mod slot_policy;
 pub mod slot_render;
 pub mod slot_shape;
 mod source_callbacks;
+mod source_callback_erasure;
 mod source_constant_values;
 mod source_emission;
 mod source_generic_allocations;
@@ -163,6 +174,12 @@ use std::time::Instant;
 pub struct Translation {
     pub rust: String,
     pub diagnostics: DiagnosticBag,
+}
+
+impl Translation {
+    pub fn runtime_bundles(&self) -> impl Iterator<Item = runtime_assets::RuntimeBundle> + '_ {
+        runtime_assets::RuntimeBundle::required_by_rust(&self.rust)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +227,10 @@ impl BatchTranslation {
 
     pub fn rust(&self) -> &str {
         &self.rust
+    }
+
+    pub fn runtime_bundles(&self) -> impl Iterator<Item = runtime_assets::RuntimeBundle> + '_ {
+        runtime_assets::RuntimeBundle::required_by_rust(&self.rust)
     }
 
     pub fn diagnostics(&self) -> &DiagnosticBag {
@@ -1175,11 +1196,11 @@ fn build_batch_translation_context(
         );
     };
     let profiled_signatures =
-        signature::solve_signatures_with_facts_and_support_context_profiled_with_progress(
+        signature::solve_signatures_and_provider_storage(
             &support_program,
-            &representations,
+            &mut representations,
             &semantic.usage,
-            &semantic.facts,
+            &mut semantic.facts,
             &support_program,
             event_sink.map(|_| &signature_progress as signature::SignatureSolverProgressSink<'_>),
         );
@@ -1618,7 +1639,7 @@ fn translate_parsed_source_with_context(
         &semantic.usage,
         &semantic_resolved_facts,
     );
-    let representations = representation::plan_representations(&semantic_program, &semantic.facts);
+    let mut representations = representation::plan_representations(&semantic_program, &semantic.facts);
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let resolved_support_program =
         support_program_context
@@ -1639,13 +1660,12 @@ fn translate_parsed_source_with_context(
     let summary_program = summary_program_context
         .as_ref()
         .unwrap_or(&empty_summary_program);
-    let signatures = signature::solve_signatures_with_facts_and_support_context(
-        &semantic_program,
-        &representations,
-        &semantic.usage,
-        &semantic.facts,
-        support_program,
-    );
+    let signatures = signature::solve_signatures_and_provider_storage(
+        &semantic_program, &mut representations, &semantic.usage,
+        &mut semantic.facts, support_program, None,
+    ).into_parts().0;
+    representations.source_generic_allocations = signatures.source_generic_allocations.clone();
+    representations.install_hierarchy_products(support_program, &signatures);
     let mut lowered = lower::lower_program_with_semantic_plans_and_support_context(
         &resolved.program,
         resolved.diagnostics,
@@ -2555,8 +2575,8 @@ fn prepare_program_after_parse(program: &mut Program, source: &str) {
 
 /// Java permits a method or constructor type parameter to shadow one declared
 /// by its enclosing class (`class C<T> { static <T> T make(...) }`). Rust does
-/// not permit the same generic name on an `impl<T>` method. Primitive-wrapper
-/// spellings also need distinct identities before platform type mapping. Use
+/// not permit the same generic name on an `impl<T>` method. Platform scalar
+/// and Object spellings also need distinct identities before carrier mapping. Use
 /// binder-aware alpha-renaming before resolution so all later plans agree,
 /// without changing qualified references to the actual platform classes.
 fn rename_callable_type_params_shadowing_enclosing_type(program: &mut Program, source: &str) {
@@ -2572,6 +2592,12 @@ fn rename_callable_type_params_shadowing_enclosing_type(program: &mut Program, s
     }
 }
 
+// These names otherwise select intrinsic scalar or erased-header carriers
+// after lexical scope has been lowered into name-based type facts.
+fn platform_type_parameter_requires_distinct_identity(name: &str) -> bool {
+    stdlib::boxed_primitive_type(name).is_some() || name == "Object"
+}
+
 fn rename_shadowing_callable_type_params_in_type(
     ty: &mut TypeDecl,
     used: &mut BTreeSet<String>,
@@ -2581,7 +2607,7 @@ fn rename_shadowing_callable_type_params_in_type(
         .type_params
         .iter()
         .enumerate()
-        .filter(|(_, name)| stdlib::boxed_primitive_type(name).is_some())
+        .filter(|(_, name)| platform_type_parameter_requires_distinct_identity(name))
         .map(|(index, name)| (index, name.clone()))
         .collect::<Vec<_>>();
     for (index, old) in collisions {
@@ -2601,7 +2627,7 @@ fn rename_shadowing_callable_type_params_in_type(
                     .iter()
                     .enumerate()
                     .filter(|(_, name)| {
-                        enclosing.contains(*name) || stdlib::boxed_primitive_type(name).is_some()
+                        enclosing.contains(*name) || platform_type_parameter_requires_distinct_identity(name)
                     })
                     .map(|(index, name)| (index, name.clone()))
                     .collect::<Vec<_>>();
@@ -2620,7 +2646,7 @@ fn rename_shadowing_callable_type_params_in_type(
                     .iter()
                     .enumerate()
                     .filter(|(_, name)| {
-                        enclosing.contains(*name) || stdlib::boxed_primitive_type(name).is_some()
+                        enclosing.contains(*name) || platform_type_parameter_requires_distinct_identity(name)
                     })
                     .map(|(index, name)| (index, name.clone()))
                     .collect::<Vec<_>>();

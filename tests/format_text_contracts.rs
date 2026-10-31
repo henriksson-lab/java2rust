@@ -3,6 +3,9 @@ mod common;
 
 #[test]
 fn formatting_retains_units_and_defers_display_until_requested() {
+    // Recursive compiler lowering needs an explicit host stack on Rust's
+    // smaller test threads. Java execution and every parity check are unchanged.
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
     common::verify_java_fixture_zero_contract(
         "lossless_formatting",
         "FormatTextProbe",
@@ -15,4 +18,5 @@ impl<E: std::fmt::Debug> Value for Result<i32,E> { fn value(self) -> i32 { self.
 #[test] fn format_text() { assert_eq!(FormatTextProbe::run().value(), 0); }
 "#,
     );
+    }).unwrap().join().unwrap();
 }

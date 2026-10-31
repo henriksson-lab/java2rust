@@ -2,6 +2,29 @@
 mod common;
 
 #[test]
+fn nullable_generic_upcasts_keep_reused_captured_and_null_references() {
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            common::verify_java_fixture_zero_contract(
+                "nullable_interface_reuse",
+                "NullableInterfaceReuseProbe",
+                "tests/fixtures/NullableInterfaceReuseProbe.java",
+                include_str!("fixtures/NullableInterfaceReuseProbe.java"),
+                r#"
+trait Value {fn value(self)->i32;}
+impl Value for i32 {fn value(self)->i32 {self}}
+impl<E:std::fmt::Debug> Value for Result<i32,E> {fn value(self)->i32 {self.unwrap()}}
+#[test] fn retained_aliases_match_java() {assert_eq!(NullableInterfaceReuseProbe::run().value(),0);}
+"#,
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn interface_erasure_preserves_canonical_handles_through_adapters() {
     let translation =
         new_java2rust::translate_source(include_str!("fixtures/interface_object_erasure.java"));

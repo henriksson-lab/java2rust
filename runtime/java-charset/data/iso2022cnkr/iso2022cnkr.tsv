@@ -1,0 +1,5 @@
+#java.version=19.0.2; ICK2 next-state/designation snapshots
+ISO-2022-KR	1	true	7	3	33817088	1114112	161,-1,-1
+ISO-2022-CN	0	false	160	0	662534	0	-1,-1,-1
+x-ISO-2022-CN-CNS	0	true	160	15	662534	1114112	167,19975,13345
+x-ISO-2022-CN-GB	0	true	160	3	662534	1114112	164,-1,-1

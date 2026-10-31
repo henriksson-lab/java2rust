@@ -347,6 +347,10 @@ pub enum RustExprShape {
     /// Compiler-owned null projection with an explicit Java exception payload.
     /// The catchable lowering consumes this marker, never its message text.
     ExplicitJavaNullFailure,
+    /// Checked array-view domain adapter with default uncaught recovery.
+    /// A propagating context unwraps the Result and preserves its Java error.
+    CheckedReferenceArrayView,
+    CheckedErasedSequenceView,
     /// A compiler-generated contextual NPE error value. Source rewrites can
     /// preserve the original operation without recognizing diagnostic prose
     /// or changing a source-written exception message.

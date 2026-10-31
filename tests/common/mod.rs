@@ -63,7 +63,7 @@ pub(crate) fn cargo_check_translated_batch_sources(
     name: &str,
     sources: &[new_java2rust::BatchSource],
 ) {
-    verify_translated_batch_sources(name, sources, None, None);
+    verify_translated_batch_sources(name, sources, None, None, None, false);
 }
 
 pub(crate) fn cargo_run_translated_batch_sources(
@@ -71,7 +71,16 @@ pub(crate) fn cargo_run_translated_batch_sources(
     sources: &[new_java2rust::BatchSource],
     probe_main: &str,
 ) {
-    verify_translated_batch_sources(name, sources, Some(probe_main), None);
+    verify_translated_batch_sources(name, sources, Some(probe_main), None, None, false);
+}
+
+pub(crate) fn cargo_observe_translated_batch_sources(
+    name: &str,
+    sources: &[new_java2rust::BatchSource],
+    probe_main: &str,
+) -> (WatchedOutput, PathBuf) {
+    verify_translated_batch_sources(name, sources, Some(probe_main), None, None, true)
+        .expect("batch probe output")
 }
 
 pub(crate) fn cargo_run_translated_batch_sources_with_facts(
@@ -80,7 +89,18 @@ pub(crate) fn cargo_run_translated_batch_sources_with_facts(
     probe_main: &str,
     facts: &str,
 ) {
-    verify_translated_batch_sources(name, sources, Some(probe_main), Some(facts));
+    verify_translated_batch_sources(name, sources, Some(probe_main), Some(facts), None, false);
+}
+
+/// Observe only the program's streams, excluding Cargo/compiler diagnostics.
+pub(crate) fn cargo_observe_translated_batch_sources_with_external_pack(
+    name: &str,
+    sources: &[new_java2rust::BatchSource],
+    probe_main: &str,
+    manifest: &Path,
+) -> (WatchedOutput, PathBuf) {
+    verify_translated_batch_sources(name, sources, Some(probe_main), None, Some(manifest), true)
+        .expect("batch probe output")
 }
 
 fn verify_translated_batch_sources(
@@ -88,7 +108,9 @@ fn verify_translated_batch_sources(
     sources: &[new_java2rust::BatchSource],
     probe_main: Option<&str>,
     facts: Option<&str>,
-) {
+    external_pack_manifest: Option<&Path>,
+    capture_output: bool,
+) -> Option<(WatchedOutput, PathBuf)> {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -116,6 +138,9 @@ fn verify_translated_batch_sources(
         fs::write(&facts_path, facts).unwrap();
         command.arg("--facts").arg(facts_path);
     }
+    if let Some(manifest) = external_pack_manifest {
+        command.arg("--external-pack-manifest").arg(manifest);
+    }
     command
         .args([
             "--skip-resolver-bench",
@@ -138,6 +163,7 @@ fn verify_translated_batch_sources(
         output.stderr,
         dir.display()
     );
+    let mut observed = None;
     if let Some(main) = probe_main {
         // A separate consumer checks behavior without changing generated Rust.
         let probe = dir.join("probe");
@@ -149,7 +175,11 @@ fn verify_translated_batch_sources(
         fs::write(probe.join("src/main.rs"), main).unwrap();
         let mut command = Command::new(env!("CARGO"));
         command
-            .args(["run", "--quiet", "--offline"])
+            .args([
+                if capture_output { "build" } else { "run" },
+                "--quiet",
+                "--offline",
+            ])
             .current_dir(&probe)
             .env("CARGO_TARGET_DIR", probe.join("target"))
             .env_remove("CARGO_MAKEFLAGS")
@@ -162,8 +192,23 @@ fn verify_translated_batch_sources(
             output.stderr,
             dir.display()
         );
+        if capture_output {
+            let mut command = Command::new(probe.join("target/debug/batch-behavior-probe"));
+            let output = run_with_watchdog(&mut command, generated_crate_verify_timeout());
+            assert!(
+                output.status.is_some_and(|status| status.success()),
+                "{}\n{}\nfixture: {}",
+                output.stdout,
+                output.stderr,
+                dir.display()
+            );
+            observed = Some((output, dir.clone()));
+        }
     }
-    fs::remove_dir_all(dir).unwrap();
+    if !capture_output {
+        fs::remove_dir_all(dir).unwrap();
+    }
+    observed
 }
 
 pub(crate) fn cargo_check_generated_modules_fails_with(
@@ -350,10 +395,27 @@ fn cargo_run_generated_modules_with_dependencies(
     let src_dir = crate_dir.join("src");
     fs::create_dir_all(&src_dir).unwrap();
     let mut dependency_manifest = String::new();
-    if !dependencies.is_empty() {
+    let mut runtime_bundles = Vec::new();
+    for module in &modules {
+        for bundle in new_java2rust::runtime_assets::RuntimeBundle::required_by_rust(&module.rust) {
+            if !runtime_bundles.contains(&bundle) {
+                runtime_bundles.push(bundle);
+            }
+        }
+    }
+    if !dependencies.is_empty() || !runtime_bundles.is_empty() {
         dependency_manifest.push_str("\n[dependencies]\n");
         for (name, path) in dependencies {
             dependency_manifest.push_str(&format!("{name} = {{ path = {:?} }}\n", path));
+        }
+        for bundle in runtime_bundles {
+            let destination = crate_dir.join(format!("java-runtime-{}", bundle.name()));
+            bundle.write_to(&destination).unwrap();
+            dependency_manifest.push_str(&format!(
+                "{} = {{ path = {:?} }}\n",
+                bundle.cargo_package_name(),
+                bundle.cargo_path_at(&destination),
+            ));
         }
     }
     fs::write(

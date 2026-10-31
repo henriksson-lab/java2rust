@@ -1,5 +1,14 @@
 # Repository working rules
 
+## Parallel reasoning and planning
+
+- The user explicitly authorizes proactive parallel agents for translator development and asks that tokens be treated as cheap. Use available agents for independent semantic reviews, architectural lookahead and identifying missing regression cases before expensive rebuilds.
+- Split reviews across distinct contracts or failure families. Ask for concrete code paths, minimal counterexamples and whole-path rewrite plans; distinguish verified failures from hypotheses.
+- Use `followup_task` to assign new work or restart an idle/completed agent. `send_message` does not restart a completed agent; reserve it for information during an active task and verify agent status before waiting on work.
+- Coordinate implementation centrally and give agents read-only tasks while source guards or frozen-producer verification runs are active. Delegate edits only with clear file ownership and integration boundaries.
+- Give diagnostic agents the explicit producer path and hash. Verify both before and after emission; do not assume `target/debug` contains the currently tested translator when builds use a separate `CARGO_TARGET_DIR`. Label historical producer evidence accordingly.
+- Reconcile agent findings into coherent implementation batches and cheap contract tests before broad compilation/parity cycles. Parallelism must preserve pinned sources, evidence provenance and the existing correctness gates.
+
 ## Corpus feasibility and architectural planning
 
 - For each new corpus, first establish a baseline and audit representative failing generated code before starting a fix campaign. If generation fails, diagnose that boundary first, then perform the rewrite audit as soon as output is available.
@@ -13,6 +22,8 @@
 
 - Batch related translator fixes so that expensive compile and corpus-test cycles cover several coherent changes.
 - While building a batch, use focused regression tests and cheap checks to catch failures early.
+- In generated-code assertions, locate the source owner's implementation before selecting a method. Shared runtime helpers reuse common method names, and emitted signatures may include lifetime or type parameters.
+- Put standalone Rust test helpers in a probe-local module so they cannot collide with generated source-type aliases such as `Value`.
 - Do not rerun the full real-world corpus after every individual fix. Rerun it after a substantial related batch, when a broad interaction needs verification, or when a fresh measurement is needed to choose the next work.
 - Batching changes must not weaken correctness checks or replace focused regression coverage.
 

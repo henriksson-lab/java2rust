@@ -109,8 +109,8 @@ pub(crate) fn java_accessor_method_reference_fallback_name(name: &str) -> bool {
 
 pub(crate) fn rust_name_for_java_named_type(name: &str) -> String {
     if !name.contains('.') {
-        if name == "Result" {
-            return "JavaResult".to_string();
+        if matches!(name, "Result" | "Option") {
+            return format!("Java{name}");
         }
         if name.contains('$') {
             let mut out = String::with_capacity(name.len());

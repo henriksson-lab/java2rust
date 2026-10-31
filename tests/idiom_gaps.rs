@@ -7092,37 +7092,32 @@ class JavaStringBytesAndIndex {
 "#,
     );
 
+    let body = translation.rust.split("impl JavaStringBytesAndIndex {")
+        .nth(1).unwrap().split("\n}\n").next().unwrap();
     assert!(
-        translation
-            .rust
-            .contains("value.as_bytes().iter().map(|byte| (*byte) as i8).collect::<Vec<i8>>()")
-            && translation
-                .rust
-                .contains("java_string_get_bytes_result(&value, \"UTF-8\")?")
-            && translation
-                .rust
-                .contains("java_string_index_of(&value, \"&\")")
-            && translation
-                .rust
-                .contains("java_string_index_of(&value, \"=\")")
-            && translation
-                .rust
-                .contains("java_string_index_of_from(&value, \"\\t\", from)")
-            && translation
-                .rust
-                .contains("java_string_last_index_of(&value, \".\")")
-            && translation
-                .rust
-                .contains("java_string_last_index_of_from(&value, \"/\", from)")
-            && !translation.rust.contains("&'='")
-            && !translation.rust.contains("&'\\t'")
-            && !translation.rust.contains("&'.'")
-            && !translation.rust.contains("&'/'")
-            && !translation.rust.contains(".get_bytes_1(")
-            && !translation.rust.contains(".get_bytes()")
-            && !translation.rust.contains(".index_of("),
+        body
+            .contains("java_string_get_bytes(&value)")
+            && body
+                .contains("java_string_get_bytes_result(&value, Some(&JavaString::intern_literal(\"UTF-8\")))?")
+            && body
+                .contains("java_string_index_of(&value, &JavaString::intern_literal(\"&\"))")
+            && body
+                .contains("java_string_index_of(&value, &JavaCodeUnit(61u16))")
+            && body
+                .contains("java_string_index_of_from(&value, &JavaCodeUnit(9u16), from)")
+            && body
+                .contains("java_string_last_index_of(&value, &JavaCodeUnit(46u16))")
+            && body
+                .contains("java_string_last_index_of_from(&value, &JavaCodeUnit(47u16), from)")
+            && !body.contains("&'='")
+            && !body.contains("&'\\t'")
+            && !body.contains("&'.'")
+            && !body.contains("&'/'")
+            && !body.contains(".get_bytes_1(")
+            && !body.contains(".get_bytes()")
+            && !body.contains(".index_of("),
         "{}",
-        translation.rust
+        body
     );
 
     cargo_check_generated_modules(
@@ -7156,7 +7151,7 @@ class JavaStringGetBytesCharsetCatch {
     assert!(
         translation
             .rust
-            .contains("java_string_get_bytes_result(&value, \"NO_SUCH_CHARSET\")?.len()")
+            .contains("java_string_get_bytes_result(&value, Some(&JavaString::intern_literal(\"NO_SUCH_CHARSET\")))?.lock()")
             && translation
                 .rust
                 .contains("Err(ex) if ex.is_instance(&[\"UnsupportedEncodingException\"")
@@ -7177,7 +7172,8 @@ mod generated_tests {
 
     #[test]
     fn unsupported_charset_is_catchable() {
-        assert_eq!(JavaStringGetBytesCharsetCatch::run("abc").unwrap(), "caught");
+        let actual = JavaStringGetBytesCharsetCatch::run(&JavaString::intern_literal("abc"));
+        assert_eq!(actual.java_text_view().units(), "caught".encode_utf16().collect::<Vec<_>>());
     }
 }
 "#,
@@ -64601,7 +64597,7 @@ public class ArrayLengthConstantOwner {
 }
 
 #[test]
-fn source_static_final_facade_fields_emit_associated_defaults_not_storage() {
+fn source_static_final_pattern_fields_initialize_once() {
     let translation = translate_source(
         r#"
 import java.util.regex.Matcher;
@@ -64619,18 +64615,13 @@ public class UsesStaticFinalPattern {
     );
 
     assert!(
-        translation
-            .rust
-            .contains("const LINE_PATTERN: Pattern = Pattern::compile_static(\"<line/>\");")
-            && translation
-                .rust
-                .contains("let m: Matcher = UsesStaticFinalPattern::LINE_PATTERN.matcher(line.trim().to_string());")
-            && !translation.rust.contains("LINE_PATTERN: Pattern,"),
-        "{}",
-        translation.rust
+        translation.rust.contains("fn __static_LINE_PATTERN() -> Pattern")
+            && translation.rust.contains("Pattern::compile_result(")
+            && !translation.rust.contains("const LINE_PATTERN: Pattern"),
+        "{}", translation.rust
     );
 
-    cargo_check_generated_modules(
+    cargo_test_generated_modules(
         "source_static_final_pattern",
         vec![GeneratedCrateModule {
             name: "fixture",
@@ -64642,8 +64633,9 @@ mod generated_tests {
 
     #[test]
     fn static_pattern_matches_runtime_input() {
-        assert!(UsesStaticFinalPattern::matches_line("  <line/>  ".to_string()).unwrap());
-        assert!(!UsesStaticFinalPattern::matches_line("<rect/>".to_string()).unwrap());
+        assert!(UsesStaticFinalPattern::matches_line(&JavaString::intern_literal("  <line/>  ")).unwrap());
+        assert!(!UsesStaticFinalPattern::matches_line(&JavaString::intern_literal("<rect/>")).unwrap());
+        assert!(java_reference_equals(Some(&UsesStaticFinalPattern::__static_LINE_PATTERN()), Some(&UsesStaticFinalPattern::__static_LINE_PATTERN())));
     }
 }
 "#,
@@ -64652,7 +64644,7 @@ mod generated_tests {
 }
 
 #[test]
-fn source_static_final_pattern_with_flags_keeps_const_runtime_semantics() {
+fn source_static_final_pattern_flags_use_static_storage() {
     let translation = translate_source(
         r#"
 import java.util.regex.Pattern;
@@ -64669,13 +64661,11 @@ public class UsesStaticFinalFlaggedPattern {
     );
 
     assert!(
-        translation.rust.contains(
-            "const VALUE: Pattern = Pattern::compile_static_with_flags(\"alpha\", Pattern::CASE_INSENSITIVE);"
-        ) && !translation
-            .rust
-            .contains("java.util.regex.Pattern.compile is not modelled"),
-        "{}",
-        translation.rust
+        translation.rust.contains("fn __static_VALUE() -> Pattern")
+            && translation.rust.contains("Pattern::compile_result_2(")
+            && !translation.rust.contains("const VALUE: Pattern")
+            && !translation.rust.contains("java.util.regex.Pattern.compile is not modelled"),
+        "{}", translation.rust
     );
 
     cargo_test_generated_modules(
@@ -64690,8 +64680,10 @@ mod generated_tests {
 
     #[test]
     fn flagged_static_pattern_matches_case_insensitively() {
-        assert!(UsesStaticFinalFlaggedPattern::matches("ALPHA".to_string()));
-        assert!(!UsesStaticFinalFlaggedPattern::matches("beta".to_string()));
+        assert!(UsesStaticFinalFlaggedPattern::matches(Some(&JavaString::intern_literal("ALPHA"))).unwrap());
+        assert!(!UsesStaticFinalFlaggedPattern::matches(Some(&JavaString::intern_literal("beta"))).unwrap());
+        assert_eq!(UsesStaticFinalFlaggedPattern::__static_VALUE().flags(), Pattern::CASE_INSENSITIVE);
+        assert!(java_reference_equals(Some(&UsesStaticFinalFlaggedPattern::__static_VALUE()), Some(&UsesStaticFinalFlaggedPattern::__static_VALUE())));
     }
 }
 "#,
@@ -64732,20 +64724,20 @@ mod generated_tests {
         assert!(Pattern::compile_static("^[-+]?$").matcher("+").matches());
         assert!(Pattern::compile_static("^(INF|INFINITY)$").matcher("INFINITY").matches());
         assert!(Pattern::compile_static("^(?<inf>(INF|INFINITY))$").matcher("INFINITY").matches());
-        let infinity = UsesVcfNumericPattern::VALUE.matcher("+infinity");
+        let infinity = UsesVcfNumericPattern::__static_VALUE().matcher("+infinity");
         assert!(infinity.matches());
-        assert_eq!(infinity.group("sign"), Some("+".to_string()));
-        assert_eq!(infinity.group("inf"), Some("infinity".to_string()));
+        assert_eq!(infinity.group("sign"), Some(JavaString::intern_literal("+")));
+        assert_eq!(infinity.group("inf"), Some(JavaString::intern_literal("infinity")));
         assert_eq!(infinity.group("nan"), None);
 
-        let nan = UsesVcfNumericPattern::VALUE.matcher("-NaN");
+        let nan = UsesVcfNumericPattern::__static_VALUE().matcher("-NaN");
         assert!(nan.matches());
-        assert_eq!(nan.group("sign"), Some("-".to_string()));
+        assert_eq!(nan.group("sign"), Some(JavaString::intern_literal("-")));
         assert_eq!(nan.group("inf"), None);
-        assert_eq!(nan.group("nan"), Some("NaN".to_string()));
+        assert_eq!(nan.group("nan"), Some(JavaString::intern_literal("NaN")));
 
-        assert!(!UsesVcfNumericPattern::matches("12.5".to_string()));
-        assert!(!UsesVcfNumericPattern::matches("INFx".to_string()));
+        assert!(!UsesVcfNumericPattern::matches(Some(&JavaString::intern_literal("12.5"))).unwrap());
+        assert!(!UsesVcfNumericPattern::matches(Some(&JavaString::intern_literal("INFx"))).unwrap());
     }
 }
 "#,

@@ -8,18 +8,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use new_java2rust::output_markers;
+use new_java2rust::source_input::SourceEncoding;
 
 fn main() -> ExitCode {
-    let Some(args) = parse_args(env::args().skip(1)) else {
+    let Some((args, source_encoding)) = parse_args_with_encoding(env::args().skip(1)) else {
         eprintln!(
             "usage: new-java2rust [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt] <file.java>\n       new-java2rust translate-batch --primary dir [--primary-file relative/or/absolute.java ...] [--emit-primary-file relative/or/absolute.java ...] --out-dir dir [--generated-dir dir] [--jobs n, default 10] [--phase-events path] [--worker-events path] [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt]\n       new-java2rust resolver-bench [--source-root mode:path] [--source-root-package mode:path:package.prefix] [--no-builtin-external-packs] [--builtin-external-pack name] [--facts facts.txt] [--external-pack-manifest pack.txt] <dir>\n       new-java2rust count-invalid-patterns <file.rs>"
         );
         eprintln!(
             "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator>"
         );
+        eprintln!("       new-java2rust emit-runtime-assets <java-charset|java-text-case> <fresh-directory>");
         eprintln!(
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
         );
+        eprintln!("Java source option: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8)");
         return ExitCode::from(2);
     };
 
@@ -61,6 +64,29 @@ fn main() -> ExitCode {
         print!("{}", kind.emit_rust());
         return ExitCode::SUCCESS;
     }
+    if let Args::EmitRuntimeAssets {
+        bundle,
+        destination,
+    } = args
+    {
+        return match bundle.write_to(Path::new(&destination)) {
+            Ok(()) => {
+                println!(
+                    "cargo-package\t{}\t{}",
+                    bundle.cargo_package_name(),
+                    bundle.cargo_relative_path()
+                );
+                for asset in bundle.files() {
+                    println!("asset\t{}\t{}", asset.relative_path(), asset.bytes().len());
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("runtime asset export to {destination}: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if let Args::CountInvalidPatterns { rust_path } = args {
         return match fs::read_to_string(&rust_path) {
             Ok(rust) => {
@@ -95,6 +121,7 @@ fn main() -> ExitCode {
                 );
             }
         }
+        config.set_source_encoding(source_encoding);
         config.set_builtin_external_packs_enabled(external_inputs.enable_builtin_external_packs);
         let fact_diagnostics = match load_external_fact_providers(&external_inputs, &mut config) {
             Ok(diagnostics) => diagnostics,
@@ -149,6 +176,7 @@ fn main() -> ExitCode {
             jobs,
             phase_events_path.as_deref(),
             worker_events_path.as_deref(),
+            source_encoding,
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -170,7 +198,7 @@ fn main() -> ExitCode {
         unreachable!();
     };
 
-    let source = match fs::read_to_string(&source_path) {
+    let source = match source_encoding.read(&source_path) {
         Ok(source) => source,
         Err(err) => {
             eprintln!("failed to read {}: {err}", source_path);
@@ -186,7 +214,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let context_sources = match load_context_sources(&context_dirs, &[]) {
+    let context_sources = match load_context_sources(&context_dirs, &[], source_encoding) {
         Ok(sources) => sources,
         Err(err) => {
             eprintln!("{err}");
@@ -194,7 +222,7 @@ fn main() -> ExitCode {
         }
     };
     let context_summary_sources =
-        match load_context_sources(&context_summary_dirs, &context_dir_packages) {
+        match load_context_sources(&context_summary_dirs, &context_dir_packages, source_encoding) {
             Ok(sources) => sources,
             Err(err) => {
                 eprintln!("{err}");
@@ -232,6 +260,10 @@ enum Args {
     },
     EmitRuntimeSupport {
         kind: new_java2rust::RuntimeSupport,
+    },
+    EmitRuntimeAssets {
+        bundle: new_java2rust::runtime_assets::RuntimeBundle,
+        destination: String,
     },
     Translate {
         source_path: String,
@@ -298,7 +330,21 @@ impl Default for ExternalInputPaths {
     }
 }
 
+#[cfg(test)]
 fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
+    parse_args_with_encoding(args).map(|(args, _)| args)
+}
+
+fn parse_args_with_encoding(args: impl Iterator<Item = String>) -> Option<(Args, SourceEncoding)> {
+    let mut encoding = None;
+    let command = parse_args_inner(args, &mut encoding)?;
+    Some((command, encoding.unwrap_or_default()))
+}
+
+fn parse_args_inner(
+    args: impl Iterator<Item = String>,
+    source_encoding: &mut Option<SourceEncoding>,
+) -> Option<Args> {
     let mut source_path = None;
     let mut external_inputs = ExternalInputPaths::default();
     let mut context_dirs = Vec::new();
@@ -306,6 +352,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
     let mut context_dir_packages = Vec::new();
     let mut context_dirs_are_emitted = false;
     let mut args = args.peekable();
+    if args.peek().is_some_and(|arg| arg == "emit-runtime-assets") {
+        args.next();
+        let bundle = new_java2rust::runtime_assets::RuntimeBundle::from_name(&args.next()?)?;
+        let destination = args.next()?;
+        if destination.starts_with('-') || args.next().is_some() {
+            return None;
+        }
+        return Some(Args::EmitRuntimeAssets {
+            bundle,
+            destination,
+        });
+    }
     if args.peek().is_some_and(|arg| arg == "representation-cost") {
         args.next();
         let path = args.next()?;
@@ -363,7 +421,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
         let mut phase_events_path = None;
         let mut worker_events_path = None;
         while let Some(arg) = args.next() {
-            if arg == "--primary" {
+            if arg == "--source-encoding" {
+                if source_encoding.is_some() { return None; }
+                *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+            } else if arg == "--primary" {
                 primary_path = Some(args.next()?);
             } else if arg == "--primary-file" {
                 primary_files.push(args.next()?);
@@ -420,7 +481,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
         let mut root_path = None;
         let mut source_roots = Vec::new();
         while let Some(arg) = args.next() {
-            if arg == "--facts" {
+            if arg == "--source-encoding" {
+                if source_encoding.is_some() { return None; }
+                *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+            } else if arg == "--facts" {
                 external_inputs.facts_paths.push(args.next()?);
             } else if arg == "--external-pack-manifest" {
                 external_inputs.pack_manifest_paths.push(args.next()?);
@@ -445,7 +509,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
         });
     }
     while let Some(arg) = args.next() {
-        if arg == "--facts" {
+        if arg == "--source-encoding" {
+            if source_encoding.is_some() { return None; }
+            *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+        } else if arg == "--facts" {
             external_inputs.facts_paths.push(args.next()?);
         } else if arg == "--external-pack-manifest" {
             external_inputs.pack_manifest_paths.push(args.next()?);
@@ -533,6 +600,7 @@ fn parse_positive_usize(value: &str) -> Option<usize> {
 fn load_context_sources(
     context_dirs: &[String],
     context_dir_packages: &[ContextDirPackage],
+    source_encoding: SourceEncoding,
 ) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
     for context_dir in context_dirs {
@@ -543,6 +611,7 @@ fn load_context_sources(
             &context_dir_package.path,
             &context_dir_package.package_prefix,
             &mut paths,
+            source_encoding,
         )?;
     }
     paths.sort();
@@ -550,12 +619,12 @@ fn load_context_sources(
     paths
         .into_iter()
         .map(|path| {
-            fs::read_to_string(&path).map_err(|err| format!("failed to read {path}: {err}"))
+            source_encoding.read(&path).map_err(|err| format!("failed to read {path}: {err}"))
         })
         .collect()
 }
 
-fn load_batch_sources(path: &str) -> Result<Vec<new_java2rust::BatchSource>, String> {
+fn load_batch_sources(path: &str, source_encoding: SourceEncoding) -> Result<Vec<new_java2rust::BatchSource>, String> {
     let mut paths = Vec::new();
     collect_java_paths(path, &mut paths)?;
     paths.sort();
@@ -563,7 +632,7 @@ fn load_batch_sources(path: &str) -> Result<Vec<new_java2rust::BatchSource>, Str
     paths
         .into_iter()
         .map(|path| {
-            fs::read_to_string(&path)
+            source_encoding.read(&path)
                 .map(|source| new_java2rust::BatchSource::new(path.clone(), source))
                 .map_err(|err| format!("failed to read {path}: {err}"))
         })
@@ -573,9 +642,10 @@ fn load_batch_sources(path: &str) -> Result<Vec<new_java2rust::BatchSource>, Str
 fn load_selected_batch_sources(
     primary_path: &str,
     primary_files: &[String],
+    source_encoding: SourceEncoding,
 ) -> Result<Vec<new_java2rust::BatchSource>, String> {
     if primary_files.is_empty() {
-        return load_batch_sources(primary_path);
+        return load_batch_sources(primary_path, source_encoding);
     }
     let primary_root = Path::new(primary_path);
     let mut paths = primary_files
@@ -600,7 +670,7 @@ fn load_selected_batch_sources(
                     path.display()
                 ));
             }
-            fs::read_to_string(&path)
+            source_encoding.read(&path)
                 .map(|source| {
                     new_java2rust::BatchSource::new(path.to_string_lossy().into_owned(), source)
                 })
@@ -623,6 +693,7 @@ fn run_translate_batch(
     jobs: usize,
     phase_events_path: Option<&str>,
     worker_events_path: Option<&str>,
+    source_encoding: SourceEncoding,
 ) -> Result<(), String> {
     let command_start = Instant::now();
     fs::create_dir_all(out_dir).map_err(|err| format!("failed to create {out_dir}: {err}"))?;
@@ -635,7 +706,7 @@ fn run_translate_batch(
     )?;
 
     let input_start = Instant::now();
-    let primary_sources = load_selected_batch_sources(primary_path, primary_files)?;
+    let primary_sources = load_selected_batch_sources(primary_path, primary_files, source_encoding)?;
     if primary_sources.is_empty() {
         return Err(format!("no Java files found under: {primary_path}"));
     }
@@ -658,8 +729,8 @@ fn run_translate_batch(
     )?;
 
     let context_load_start = Instant::now();
-    let context_sources = load_context_sources(context_dirs, &[])?;
-    let context_summary_sources = load_context_sources(context_summary_dirs, context_dir_packages)?;
+    let context_sources = load_context_sources(context_dirs, &[], source_encoding)?;
+    let context_summary_sources = load_context_sources(context_summary_dirs, context_dir_packages, source_encoding)?;
     append_batch_phase_event(
         phase_events_path,
         "batch_context_load",
@@ -733,7 +804,7 @@ fn run_translate_batch(
     let emission_paths = if emit_primary_files.is_empty() {
         None
     } else {
-        let paths = load_selected_batch_sources(primary_path, emit_primary_files)?
+        let paths = load_selected_batch_sources(primary_path, emit_primary_files, source_encoding)?
             .into_iter()
             .map(|source| source.path().to_string())
             .collect::<Vec<_>>();
@@ -1297,6 +1368,7 @@ fn collect_java_paths_for_package(
     path: &str,
     package_prefix: &str,
     out: &mut Vec<String>,
+    source_encoding: SourceEncoding,
 ) -> Result<(), String> {
     let mut candidates = Vec::new();
     let package_dir =
@@ -1312,7 +1384,7 @@ fn collect_java_paths_for_package(
         collect_java_paths(path, &mut candidates)?;
     }
     for candidate in candidates {
-        let source = fs::read_to_string(&candidate)
+        let source = source_encoding.read(&candidate)
             .map_err(|err| format!("failed to read {candidate}: {err}"))?;
         if java_source_package_matches(&source, package_prefix) {
             out.push(candidate);
@@ -2503,6 +2575,27 @@ impl Other {
     use new_java2rust::facts::{FactProvenance, NullabilityState};
 
     #[test]
+    fn runtime_assets_cli_requires_a_known_bundle_and_one_destination() {
+        let parse = |args: &[&str]| parse_args(args.iter().map(|arg| arg.to_string()));
+        assert_eq!(
+            parse(&["emit-runtime-assets", "java-charset", "out/vendor"]),
+            Some(Args::EmitRuntimeAssets {
+                bundle: new_java2rust::runtime_assets::RuntimeBundle::JavaCharset,
+                destination: "out/vendor".into(),
+            })
+        );
+        for args in [
+            vec!["emit-runtime-assets"],
+            vec!["emit-runtime-assets", "java-charset"],
+            vec!["emit-runtime-assets", "unknown", "out"],
+            vec!["emit-runtime-assets", "java-charset", "--out"],
+            vec!["emit-runtime-assets", "java-charset", "out", "extra"],
+        ] {
+            assert_eq!(parse(&args), None);
+        }
+    }
+
+    #[test]
     fn runtime_support_cli_validates_named_producer_owned_snippets() {
         let parse = |args: &[&str]| parse_args(args.iter().map(|arg| arg.to_string()));
         assert_eq!(
@@ -2932,6 +3025,7 @@ impl Other {
                 path: temp_dir.join("src").to_string_lossy().to_string(),
                 package_prefix: "org.example.engine".to_string(),
             }],
+            SourceEncoding::Utf8,
         )
         .unwrap();
 

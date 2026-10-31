@@ -1,0 +1,6 @@
+#java.version=19.0.2; JJP1 REPLACE actions/current-saved decoder modes
+ISO-2022-JP	15	15	4	1	131829	4755844
+ISO-2022-JP-2	31	31	5	1	197107	5898086
+x-windows-50220	31	27	5	1	197107	4723376
+x-windows-50221	31	31	5	1	197107	5887836
+x-windows-iso2022jp	15	15	4	1	131829	4754028

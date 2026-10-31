@@ -69,6 +69,7 @@ pub enum JavaErasedIterableProjection {
     Unknown,
     Absent,
     Present(JavaErasedIterableView),
+    Synchronized(JavaSyncErasedProjection<JavaErasedIterableView>),
 }
 impl JavaErasedIterableProjection {
     pub fn type_test(&self) -> Option<bool> {
@@ -76,6 +77,7 @@ impl JavaErasedIterableProjection {
             Self::Unknown => None,
             Self::Absent => Some(false),
             Self::Present(_) => Some(true),
+            Self::Synchronized(projection) => projection.type_test(),
         }
     }
     pub fn try_cast(&self) -> Option<Result<JavaErasedIterableView, JavaException>> {
@@ -86,6 +88,7 @@ impl JavaErasedIterableProjection {
                 "java.lang.Iterable".to_string(),
             ))),
             Self::Present(view) => Some(Ok(view.clone())),
+            Self::Synchronized(projection) => projection.try_cast("java.lang.Iterable"),
         }
     }
 }
@@ -98,6 +101,9 @@ pub fn java_erased_iterable_type_test_result(
     };
     if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {
         return java_erased_iterable_type_test_result(Some(value.as_ref()));
+    }
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {
+        return java_erased_iterable_type_test_result(Some(&value.local_view()));
     }
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {
         if let Some(result) = value.iterable_projection().type_test() {
@@ -121,6 +127,9 @@ pub fn java_erased_iterable_cast_result(
     };
     if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {
         return java_erased_iterable_cast_result(Some(value.as_ref()));
+    }
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {
+        return java_erased_iterable_cast_result(Some(&value.local_view()));
     }
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {
         if let Some(result) = value.iterable_projection().try_cast() {

@@ -34091,10 +34091,10 @@ fn rendered_string_heuristics_have_centralization_guardrails() {
         })
         .expect("string getBytes projection should remain discoverable");
     assert!(
-        string_get_bytes_source.contains("single_param_closure_expr")
-            && string_get_bytes_source.contains("RustExpr::Cast")
+        string_get_bytes_source.contains("function_call_projection")
+            && string_get_bytes_source.contains("string_helper_receiver_projection")
             && !string_get_bytes_source.contains("RustExpr::Raw(\"|byte| *byte as i8\""),
-        "string getBytes byte-map closure should compose structurally"
+        "string getBytes must structurally call the lossless UTF-16 runtime"
     );
     assert!(
         !coercion_source.contains(
@@ -47248,7 +47248,10 @@ fn stdlib_owns_known_jdk_content_method_facts() {
     let get_bytes_abi = stdlib_signature_facts
         .facade_abi_for_external_method("String", "getBytes", 1)
         .expect("String.getBytes(charset) ABI should come from selected Rust stdlib facts");
-    assert_eq!(get_bytes_abi.args, vec![FacadeSlot::Borrowed]);
+    assert_eq!(
+        get_bytes_abi.args,
+        vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))]
+    );
     assert_eq!(get_bytes_abi.return_slot, FacadeSlot::Owned);
 
     let split_abi = stdlib_signature_facts

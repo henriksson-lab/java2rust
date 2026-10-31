@@ -1,0 +1,286 @@
+Commons Numbers 1.3 Field campaign
+
+Goal and fixed scope
+
+Untouched ae8abefb51c2c4d1a05882d61cefc8015e493a8f. All8 Field production files,
+all11 Core files and all6 Fraction files, including package-info metadata:25.
+Field's POM declares Core and Fraction; their imports require no further Numbers
+module. The shared manifest now inventories Field and the normal runner selects
+core/fraction/field for NUMBERS_MODULE=field. No default module scope changes.
+scripts/run-commons-numbers-1.3-field.sh is the selected wrapper. Existing staged
+work and paused campaigns are preserved; no new changes are staged or committed.
+
+Entry baseline and provenance
+
+scripts/prepare-commons-numbers-1.3.sh verifies clean exact pin. Independent javac
+compiles all25 original sources into .tmp/field-continuation/entry/java-classes.
+entry/pinned-source-sha256.tsv freezes every original production source.
+The current source producer is identical to frozen CSV B36:
+  .tmp/csv-continuation/translator-b36
+  aacccb559397f9be3c723080105c9afb7710b1bbd3359af6f350d4c9f1223ea8
+An offline release freshness build confirms the same binary SHA; saved log is
+/tmp/java2rust-field-current-build.log. B36 src input hashes still match.
+
+Fresh entry/translation (entry/driver.log): all25 emit; translation/parse
+failures, unsupported constructs, stubbed constants and invalid-pattern files0.
+Complete crate cargo check FAILS8 errors. All eight are two missing source object
+constants, each emitted in ordinary/companion bodies in FractionField and
+BigFractionField: Fraction::ONE/ZERO and BigFraction::ONE/ZERO. Producers instead
+emit __static_ONE/__static_ZERO accessors retaining the canonical Arc owner.
+No source or emitted implementation was altered for this baseline.
+Translation27756ms, assembly26524ms, check3151ms, total58520ms. Warnings are not
+acceptance: unmodelled types225/call sites22; noop methods55/call sites0.
+
+Hard-case feasibility witness
+
+tests/real_world/commons_numbers_field_1_3/FieldEntryProbe.java is an ENTRY probe,
+not the final oracle. It invokes a generic Field<T> consumer at FP64, DD, Fraction
+and BigFraction, aliases the interface, compares repeated singleton references,
+returns values from the generic scope and catches a null-argument NPE. It also
+observes FP64.byteValue(130/-130). Original Java prints7 independent lines in
+entry/java-entry.out: singleton=true; FP64 and DD raw bits for4; fractions3/2;
+narrow=-126:126; null=NullPointerException.
+
+Fresh entry-client/translation includes the SAME25 untouched files plus this
+caller, normal big-integer facts and frozen producer. It also FAILS only the
+eight static references; no additional generic/null/interface compile family.
+The emitted shared Field wrapper preserves identity, and concrete overrides of
+one/zero are selected rather than abstract placeholder implementations.
+AbstractField's forwarding methods carry instantiated NativeOperators bounds,
+checked results and nullable returns where selected; the caller agrees with the
+shared generic ABI at all four instantiations. No callback escape occurs inside
+these actual Field algorithms; existing source ownership protocols suffice.
+
+Diagnostic generated-code experiments (NEVER deliverables)
+
+Separate entry-client-diagnostic-crate is copied from the failed client crate.
+Only8 erroneous static reads are replaced with calls to the ALREADY emitted
+source accessors. entry-client-diagnostic-rewrites.json records exact changes.
+A thin external launcher invokes unchanged generated FieldEntryProbe.main.
+The full diagnostic crate compiles and executes: every line except narrow agrees
+with Java. Rust prints narrow=127:-128, proving direct saturating float->i8 casts
+are wrong for actual FP64.byteValue workloads, not a libm rounding discrepancy.
+Adding i32 before the two i8 casts ONLY in that separate diagnostic FP64 unit
+makes all7 lines match (entry-client-diagnostic-narrow.out). Actual production
+baseline outputs, Java inputs and translator code were untouched by experiments.
+No diagnostic correction can satisfy final acceptance.
+
+Smallest whole-path rewrites and batch F1
+
+1. Source static field owner resolution (local emission/lookup correction).
+   Resolve the exact imported Java owner through SourceSymbols before querying
+   authoritative emitted declarations. Preserve lexical value shadowing and
+   qualified owner identities; do not strip packages or invent Fraction-specific
+   constants. Read the existing storage accessor and feed its solved owner shape
+   through ordinary destination conversion. Return/argument/initializer/equality
+   consumers must preserve the same singleton owner, not allocate a replacement.
+   Three small cross-package producer/consumer sources reproduce missing
+   Atom::ONE/ZERO and Peer::ONE without numeric names or dependencies. Their
+   Java0/Rust compile failure is /tmp/java2rust-field-static-owner-baseline.log.
+
+2. Java float->narrow integral casts (local semantic emission correction).
+   Java first converts float/double to saturated int (NaN->0), then narrows to
+   byte/short/char by discarding high bits. Direct Rust as i8/i16/u16 saturates at
+   the wrong width. Stage as i32 before narrowing, evaluate the operand once,
+   and reuse one primitive-cast projection at ordinary, slotted and arithmetic
+   operand boundaries. Integer->integer and primitive widening retain their
+   existing rules. Add JVM-backed focused checks for ordinary actual-range
+   values, sign, NaN/infinity and single evaluation; no libm tolerances involved.
+
+Current framework can express both rewrites. No representation redesign is
+justified by current evidence. Batch focused checks for static identity/source
+precedence, numeric conversion, inherited/generic source dispatch and existing
+array/code-unit conversion before the next producer/full-corpus measurement.
+Reaudit if new behavioral families appear. Goal remains ACTIVE: the final oracle
+still needs every Field operation/implementation, conversion/equality/hash/order,
+exception/null behavior, full provenance and justified preservation gates.
+
+F1 implementation and focused checks
+
+Static owner root cause confirmed by the small nonnumeric cross-package batch:
+import aliases are qualified Java owners, while emitted source declarations and
+field/signature inventories use the canonical source owner. The authoritative
+static-storage lookup now asks SourceSymbols.source_type_name before querying
+those inventories. No package stripping, source-name allowlist, global owner
+guess, fabricated constant or change to lexical shadowing is introduced.
+
+Primitive numeric cast emission is centralized in conversion_lowering's
+apply_primitive_numeric_cast. Ordinary cast plans and the specialized numeric
+operand lowerer share it. Float/double -> byte/short/char stages as i32 first;
+integer/character conversions and widening keep their existing behavior.
+Tests use Java's observed values, ordinary range crossings and finite/NaN/
+infinity rules; this is integer conversion correctness, not floating tolerance.
+
+f1-focused.log PASS both the cross-package source static identity batch and the
+12-case numeric narrowing Java0/Rust0 fixture, including side-effecting operands
+in locals, arguments and arithmetic. f1-static-preservation.log PASS the existing
+nested source static field/summary-copy batch. f1-cast-unit.log has2 passes and
+one pre-existing textual instanceof expectation mismatch: actual
+AnimalValue::Dog(..) versus expected Dog(_). Its earlier numeric cast assertions
+pass; the instance-check projection and relevant coercion source are unchanged
+from frozen B36. No stale expectation was edited to conceal a regression.
+
+All /tmp/java2rust-field-*.log files are mirrored under .tmp/field-continuation/
+with the prefix removed. entry and entry-client raw-emission hash inventories
+preserve the failed baselines. The diagnostic narrow correction's7 output lines
+now match original Java exactly; it remains a separate modified scratch crate,
+never an accepted production translation. f1-input-sha256.tsv freezes current
+compiler/pipeline inputs before the optimized F1 build. No F1 full corpus result
+or complete Field acceptance is established at this checkpoint.
+
+F1 authoritative combined checkpoint and F2 entry audit
+
+Frozen translator-f1 SHA256:
+a09985de8920fa25b7bc999c3aedeb4e984dfd917c85a7cb9246995895a7540a.
+f1/translation freshly translates all25 production files plus FieldEntryProbe;
+all required translation metrics zero and complete cargo check succeeds.
+f1/rust-entry.out equals independent f1/java/output.txt: all7 observations.
+No generated implementation repairs in this accepted output. Frozen input and
+verification manifests were rechecked. Fresh complete CSV32-line behavioral
+preservation and Numbers Core gate pass (f1-csv-preservation.log and
+f1-core-preservation.log). The broader Field acceptance is still incomplete.
+
+FieldContractsOracle.java now independently compiles with all25 pinned original
+sources and produces121 observations. It exercises every Field operation across
+all4 implementations, generic/interface dispatch, repeated singleton and
+zero/one identities, aliases, escaping results, FP64 conversion/equality/hash/
+order/ordinary powers, signed zero and NaN, generic null positions and rational
+zero exceptions. contracts-java-oracle/provenance.json records original inputs.
+
+Fresh contracts-f1/translation emits all26 inputs with zero required emission
+failures, but complete compilation fails with2 E0308 errors. Generic borrowed
+optional Field<T> formals receive Some(owned converted reference wrapper) in
+Fraction divide-zero and BigFraction reciprocal-zero probes. Staging preserves
+an original concrete Arc but converts to the interface capability only at the
+final argument; a converted wrapper owner must instead be staged before lending
+its reference. This is a cross-function conversion/staging contract using the
+existing representation, not a framework redesign. Preserve nullable mapping,
+canonical Java identity and operand order; no receiver guard may cross the call.
+
+Separate contracts-f1-diagnostic-crate changes exactly those2 arguments: convert
+at the existing owner declaration, then borrow that owner. Full crate compiles
+and all121 output lines match Java byte-for-byte. Exact hypothetical changes
+are in contracts-f1-diagnostic-rewrites.json. This modified scratch output is
+rewrite evidence ONLY; it is not accepted production translation.
+
+F2 extends the existing borrowed-conversion owner detector to ReferenceDynTrait
+plans, including recursive optional mapping. The source handle is first captured
+in its canonical owned carrier, converted into the owned target wrapper, then
+adapted to the borrowed formal. New JVM-backed nullable generic-interface test
+covers alias identity, fresh factories, nullable factories, argument effects and
+null-receiver exception timing. Focused verification and fresh production
+regeneration remain pending at this writing. Goal ACTIVE.
+
+Repeatable full gate: scripts/verify-commons-numbers-field.sh. A unique fresh run
+includes the pinned independent javac oracle, full26 translation, required zero
+metrics, complete cargo check and thin translated-main launcher, exact output
+diff, producer verification and matching original/staged source SHA256 inventory.
+FIELD_GATE_ROOT controls artifact parent. NEW_JAVA2RUST_BIN and caller-declared
+NEW_JAVA2RUST_BUILD_PROFILE select a frozen producer through the existing driver.
+
+F2 final accepted checkpoint
+
+Frozen producer: .tmp/field-continuation/translator-f2
+SHA256: 6bd696f1e740eeb7665c155cb2c6b48ed7aa457c7f5ec0416c5ac13995bd780c
+Optimized offline build: f2-build.log, 1m46s. f2-input-sha256.tsv freezes all
+compiler/runtime/pipeline inputs; hashes reverified after every final gate.
+Focused JVM-backed borrowed-interface regression and all3 existing shared
+interface tests PASS (f2-focused.log). No source changes after producer freeze.
+
+Authoritative full gate: f2/full/run.cSPQ7T. All25 untouched production inputs
+plus the independent FieldContractsOracle emit and complete crate compiles.
+Required translation/parse/unsupported/stubbed/invalid metrics and cargo errors
+are0; noop facade CALL SITES0. 121 original-Java observations equal generated
+Rust byte-for-byte (java/output.txt and rust.out). All four Field implementations
+and both multiplication overloads execute production bodies through generic
+Field<T> dispatch. No generated implementation was patched or supplied by a Rust
+caller; examples/field_contracts.rs only invokes translated Java main.
+Translation35134ms, assembly29765ms, check3846ms, driver69860ms.
+
+acceptance-sha256.json in that run identifies the frozen producer, all26 original
+and staged source hashes, generated crate Rust units, raw pre-strip emissions,
+output and batch/summary manifests. Rechecked after the remaining preservation
+gates: every recorded hash still agrees. Java provenance independently records
+all25 original sources and the client; original/staged equality is asserted.
+
+Fresh preservation on this SAME frozen F2 producer:
+- Core all11 production files + translated contract client: compile and exact
+  Java match; f2/core/run.pvm3je, contract=0 and oracle=ok.
+- CSV all12 production files + full32-line behavior: PASS,
+  new-java2rust-commons-csv.6fpiRL, f2-csv-preservation.log.
+- Fraction complete17-file Core/Fraction closure: all required metrics0 and full
+  crate compiles, f2/fraction/translation. Independent FractionOracle1560 rows,
+  BigFractionOracle1318 rows and FractionExceptionIdentityOracle5 rows each
+  match exactly. f2-fraction-oracle.log, f2-bigfraction-abi-oracle.log and
+  f2-exception-oracle.log.
+
+The first BigFraction independent Rust caller build had3 ABI mismatches: the
+current generated denominator formal is Option<BigInteger>, whereas the old
+external caller passed BigInteger. Only that independent caller is adapted with
+`.into()` at3 arguments. This is identity conversion for an owned formal or
+Some(value) for an optional formal, never a numeric algorithm or output rewrite.
+Original failing artifacts are behavior-bigfraction; the successful fresh caller
+snapshot is behavior-bigfraction-abi, with own source provenance. No generated
+production file changed. f2-test-sha256.tsv retains the pre-adaptation inventory;
+f2-final-verification-sha256.tsv records final callers and new full gate.
+
+Declaration and reachable-support audit
+
+f2/declaration-census.tsv records all source declarations parsed from original
+inputs:29 named types (including nested types),324 methods,26 constructors and
+97 fields. All25 production files are present in the batch manifest, including
+metadata units with no named declarations. declaration-coverage.tsv checks name
+presence across emitted source units AND hoisted shared support. This lexical
+inventory is supporting evidence, not a substitute for compilation or semantics.
+The scratch census program is preserved as f2/declaration-census.rs.
+
+Nested Norm.Two/Three/Array and Precision.DoubleEquivalence traits/default methods
+are in generated-shared-support.rs, not missing from their original unit. Both
+Norm constructors are emitted as __java_enum_new_norm_* helpers, storing callback
+handles in enum payloads; class initialization publishes constants and preserves
+alias callback handles. No callback captures a temporary owner/guard. Field itself
+has no escaping callbacks. Numeric source bodies, nested types and overloads are
+retained; no source-method emission filter is used.
+
+Every concrete Field operation forwards to the translated numeric implementation;
+concrete one/zero overrides bypass AbstractField's abstract panic bodies. Field's
+synthesized anonymous factory is not a Java production construction path. FP64's
+actual non-source operations use primitive arithmetic/casts, modeled Double bit/
+hash helpers, Java f64 ordering/display and powf for ordinary pow workloads.
+Clone recovery here copies Arc/reference capability handles, not numeric state;
+shared singleton, repeated identity, new-object distinction, returned aliases and
+escaping-result observations agree with Java. Nullable generic operands/receiver
+and rational zero exception class paths execute checked JavaException behavior.
+No tolerance is used in this acceptance or the preservation comparisons.
+
+The global shared support inventory still contains230 Box<dyn Any> markers,
+32 unmodelled shim method definitions,57 default facade methods and61 unrelated
+upcast shims. These are NOT a claim of complete Java platform support. The32
+unmodelled definitions include AWT drawing, generic getClass and boxed Long
+facades; no such facade call is in the Field numeric path. Long bit operations
+in dependency bodies lower to primitive intrinsics. Double bit/hash helpers
+have actual implementations. Box<dyn Any> also implements source clone_any and
+downcast protocols. Abstract methods and unrelated platform shims are not used
+to satisfy a required operation. Reflection/serialization/AWT/foreign-framework
+coverage outside these pinned production paths is not established by this gate.
+
+Completion requirements inspected against current evidence:
+1. Exact clean pin/census/dependency closure + independent javac: PASS.
+2. Whole-path entry and new-family audits before fixes, with isolated diagnostic
+   corrections and general translator fixes only: PASS (B36/F1/F2 records).
+3. Fresh frozen-producer full25 translation/zero required failures/full cargo
+   check, untouched original/staged/accepted emissions and provenance: PASS.
+4. Every implementation/operation/overload, generics/inheritance, singleton and
+   alias ownership, escaping results, FP64 conversions/equality/hash/order,
+   ordinary IEEE signed-zero/NaN and null/zero exceptions:121-row exact PASS.
+5. Required general regressions and justified Core/Fraction/CSV preservation:
+   PASS as listed. A previously documented unrelated textual instanceof unit
+   expectation remains stale (Dog(_) versus Dog(..)); no full-suite-green claim.
+6. Repeatable corpus/oracle/full acceptance runners and execution record: PASS.
+7. Pinned production sources and paused campaigns preserved; no new files staged
+   or committed: PASS, index empty. Scratch output is not a deliverable patch.
+
+All Field goal requirements are satisfied by F2. No implementation work remains
+for this corpus acceptance. Numerical platform differences outside observed
+ordinary workloads retain the established scope policy, not a new compatibility
+promise for JVM-specific elementary-function rounding.

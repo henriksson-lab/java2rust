@@ -2747,6 +2747,9 @@ fn source_hierarchy_specialized_type_param_forwarded_arg(
     storage_shape.native_allocation = payload_shape.native_allocation;
     storage_shape.nested_native_allocations = payload_shape.nested_native_allocations.clone();
     storage_shape.nested_collection_views = payload_shape.nested_collection_views.clone();
+    if storage_shape.java_ty == payload_shape.java_ty {
+        storage_shape.retain_nominal_java_type(payload_shape.nominal_java_type());
+    }
     if matches!(
         payload_shape.view,
         ViewShape::ListInterface | ViewShape::JavaSemanticHash
@@ -6726,6 +6729,14 @@ pub(crate) fn source_interface_trait_item_with_surface(
     )
     .map(|item| format!("\n\n{item}"))
     .unwrap_or_default();
+    let producer_erasure = producer_erasure_adapter_item(
+        ty, program, signatures, facts, exceptions, representations,
+    )
+        .map(|item| format!("\n\n{item}"))
+        .unwrap_or_default();
+    let producer_recovery = producer_recovery_adapter_item(ty, program, signatures, facts, exceptions, representations)
+        .map(|item| format!("\n\n{item}"))
+        .unwrap_or_default();
     let reference_forwarding = representations.source_interface_reference_sync(&ty.name).and_then(|sync| {
         let methods = forwarding_signatures.iter().map(|signature| forwarded_trait_method(signature, SharedTraitHandle::Boxed, Some(&trait_path))).collect::<Option<Vec<_>>>()?;
         let generics = if ty.type_params.is_empty() { String::new() } else { format!("<{}>", ty.type_params.join(", ")) };
@@ -6736,7 +6747,7 @@ pub(crate) fn source_interface_trait_item_with_surface(
     }).unwrap_or_default();
     materialize_trait_object_support_defaults(&mut methods, &trait_path);
     format!(
-        "pub trait {trait_path}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}{upcasts}{generic_retarget}{reference_forwarding}",
+        "pub trait {trait_path}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}{upcasts}{generic_retarget}{producer_erasure}{producer_recovery}{reference_forwarding}",
         methods.join("\n"),
         dyn_trait_anonymous_impl_with_generics(&trait_path, &ty.type_params),
         boxed_dyn_trait_clone_impl_with_generics(&trait_path, &ty.type_params),
@@ -6748,6 +6759,336 @@ pub(crate) fn source_interface_trait_item_with_surface(
             ""
         },
     )
+}
+
+/// Erase a fixed-input producer's result without evaluating the callback or
+/// requiring its result to implement Clone. Exception binders occur only in
+/// throws clauses, whose physical ABI already preserves JavaException.
+fn producer_default_forwarders(
+    interface: &TypeDecl,
+    source_args: &str,
+    program: &Program,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: &ProgramExceptionPlan,
+    representations: &RepresentationPlan,
+) -> Option<String> {
+    let mut items = Vec::new();
+    let trait_name = rust_name_for_java_named_type(&interface.name);
+    for method in crate::source_callback_erasure::independent_default_methods(interface)? {
+        let receiver = trait_method_receiver_plan(interface, method, program, signatures, representations);
+        let signature = trait_method_signature_with_receiver_and_return_shape(
+            interface, method, signatures, facts,
+            trait_method_exception_plan(interface, method, program, exceptions), receiver,
+            trait_method_return_shape_plan(interface, method, program, signatures),
+            program, representations,
+        );
+        let signature = signature.trim().strip_suffix(';')?;
+        let inner = if receiver == Some(ReceiverPlan::Mutable) {
+            "&mut *self.__java_inner"
+        } else {
+            "&*self.__java_inner"
+        };
+        let args = method.params.iter().map(|param| rust_identifier_token(&param.name))
+            .collect::<Vec<_>>();
+        items.push(format!("{signature} {{ {trait_name}::<{source_args}>::{name}({inner}{comma}{args}) }}",
+            name = crate::java_signature::source_method_rust_name(method),
+            comma = if args.is_empty() { "" } else { ", " }, args = args.join(", ")));
+    }
+    Some(items.join("\n"))
+}
+
+fn producer_erasure_adapter_item(
+    interface: &TypeDecl,
+    program: &Program,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: &ProgramExceptionPlan,
+    representations: &RepresentationPlan,
+) -> Option<String> {
+    let contract = representations.producer_erasure_contract(interface)?;
+    let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
+    let source_shape = specialized_interface_method_return_shape(
+        interface,
+        method,
+        &method.return_type,
+        program,
+        signatures,
+        representations,
+    )?;
+    if !matches!(
+        source_shape.ownership,
+        OwnershipShape::Owned | OwnershipShape::CopyValue
+    ) {
+        return None;
+    }
+    let target_args = (0..interface.type_params.len())
+        .map(|index| {
+            if index == contract.result_parameter {
+                "JavaErasedValue"
+            } else {
+                "JavaException"
+            }
+        })
+        .collect::<Vec<_>>();
+    let substitutions = interface
+        .type_params
+        .iter()
+        .cloned()
+        .zip(target_args.iter().map(|name| JavaType::Named {
+            name: (*name).to_string(),
+            args: Vec::new(),
+        }))
+        .collect::<HashMap<_, _>>();
+    let effective_return =
+        crate::resolve::substitute_method_type_variables(&method.return_type, &substitutions);
+    let target_shape = specialized_interface_method_return_shape(
+        interface,
+        method,
+        &effective_return,
+        program,
+        signatures,
+        representations,
+    )?;
+    let receiver =
+        trait_method_receiver_plan(interface, method, program, signatures, representations);
+    let exception_plan = trait_method_exception_plan(interface, method, program, exceptions);
+    let signature = trait_method_signature_with_receiver_and_return_shape_and_params(
+        interface,
+        method,
+        signatures,
+        facts,
+        exception_plan,
+        receiver,
+        Some(target_shape),
+        program,
+        Some(&contract.parameter_types),
+        representations,
+        Some(&substitutions),
+    );
+    let signature = signature.trim().strip_suffix(';')?;
+    let args = method
+        .params
+        .iter()
+        .map(|param| rust_identifier_token(&param.name))
+        .collect::<Vec<_>>();
+    let trait_name = rust_name_for_java_named_type(&interface.name);
+    let source_args = interface.type_params.join(", ");
+    let defaults = producer_default_forwarders(
+        interface, &source_args, program, signatures, facts, exceptions, representations,
+    )?;
+    let target_args = target_args.join(", ");
+    let adapter = producer_erasure_adapter_name(&interface.name);
+    let generics = interface
+        .type_params
+        .iter()
+        .map(|parameter| format!("{parameter}: 'static"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let inner = if receiver == Some(ReceiverPlan::Mutable) {
+        "&mut *self.__java_inner"
+    } else {
+        "&*self.__java_inner"
+    };
+    let call = format!(
+        "{trait_name}::<{source_args}>::{}({inner}{comma}{args})",
+        contract.rust_method_name,
+        comma = if args.is_empty() { "" } else { ", " },
+        args = args.join(", ")
+    );
+    // Only the solver's nullable storage wrapper is traversed. A nominal
+    // Optional in T remains the payload itself, not another nullable layer.
+    let converted = if crate::types::optional_element_type(&source_shape.java_ty).is_some() {
+        "__java_value.map(JavaErasedValue::new)"
+    } else {
+        "JavaErasedValue::new(__java_value)"
+    };
+    let body = if exception_plan.wrap_returns_in_result() {
+        format!("{call}.map(|__java_value| {converted})")
+    } else {
+        format!("{{ let __java_value = {call}; {converted} }}")
+    };
+    Some(format!(
+        r#"pub struct {adapter}<{generics}> {{
+    __java_inner: std::boxed::Box<dyn {trait_name}<{source_args}>>,
+}}
+impl<{generics}> {adapter}<{source_args}> {{
+    pub fn new(__java_inner: std::boxed::Box<dyn {trait_name}<{source_args}>>) -> Self {{ Self {{ __java_inner }} }}
+}}
+impl<{generics}> Clone for {adapter}<{source_args}> {{
+    fn clone(&self) -> Self {{ Self {{ __java_inner: self.__java_inner.clone() }} }}
+}}
+impl<{generics}> {trait_name}<{target_args}> for {adapter}<{source_args}> {{
+    {signature} {{ {body} }}
+    {defaults}
+    fn as_any(&self) -> &dyn std::any::Any {{ {trait_name}::<{source_args}>::as_any(&*self.__java_inner) }}
+    fn __java_reference_identity(&self) -> *const () {{ {trait_name}::<{source_args}>::__java_reference_identity(&*self.__java_inner) }}
+    fn clone_any(&self) -> std::boxed::Box<dyn std::any::Any> {{ {trait_name}::<{source_args}>::clone_any(&*self.__java_inner) }}
+    fn clone_box(&self) -> std::boxed::Box<dyn {trait_name}<{target_args}>> {{ std::boxed::Box::new(self.clone()) }}
+}}"#
+    ))
+}
+
+pub(crate) fn producer_erasure_adapter_name(interface_name: &str) -> String {
+    format!(
+        "__JavaEraseProducer{}",
+        rust_name_for_java_named_type(interface_name)
+    )
+}
+
+pub(crate) fn producer_recovery_adapter_name(interface_name: &str) -> String {
+    format!(
+        "__JavaRecoverProducer{}",
+        rust_name_for_java_named_type(interface_name)
+    )
+}
+
+fn producer_recovery_adapter_item(
+    interface: &TypeDecl,
+    program: &Program,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: &ProgramExceptionPlan,
+    representations: &RepresentationPlan,
+) -> Option<String> {
+    let contract = representations.producer_erasure_contract(interface)?;
+    let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
+    let exception_plan = trait_method_exception_plan(interface, method, program, exceptions);
+    // A view may fail at invocation. Its public trait ABI must retain that
+    // Java exception instead of turning it into a panic in an infallible SAM.
+    if !exception_plan.wrap_returns_in_result() {
+        return None;
+    }
+    let source_shape = specialized_interface_method_return_shape(
+        interface,
+        method,
+        &method.return_type,
+        program,
+        signatures,
+        representations,
+    )?;
+    if !matches!(
+        source_shape.ownership,
+        OwnershipShape::Owned | OwnershipShape::CopyValue
+    ) {
+        return None;
+    }
+    let mut recovered = "__JavaRecoveredResult".to_string();
+    while interface.type_params.contains(&recovered) {
+        recovered.push('_');
+    }
+    let effects = contract
+        .effect_parameters
+        .iter()
+        .map(|index| interface.type_params[*index].clone())
+        .collect::<Vec<_>>();
+    let mut parameters = vec![format!("{recovered}: 'static")];
+    parameters.extend(effects.iter().map(|effect| format!("{effect}: 'static")));
+    let generics = parameters.join(", ");
+    let mut adapter_args = vec![recovered.clone()];
+    adapter_args.extend(effects.clone());
+    let adapter_args = adapter_args.join(", ");
+    let source_args = (0..interface.type_params.len())
+        .map(|index| {
+            if index == contract.result_parameter {
+                "JavaErasedValue".to_string()
+            } else {
+                interface.type_params[index].clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let defaults = producer_default_forwarders(
+        interface, &source_args, program, signatures, facts, exceptions, representations,
+    )?;
+    let target_args = (0..interface.type_params.len())
+        .map(|index| {
+            if index == contract.result_parameter {
+                recovered.clone()
+            } else {
+                "JavaException".to_string()
+            }
+        })
+        .collect::<Vec<_>>();
+    let substitutions = interface
+        .type_params
+        .iter()
+        .cloned()
+        .zip(target_args.iter().map(|name| JavaType::Named {
+            name: name.clone(),
+            args: Vec::new(),
+        }))
+        .collect::<HashMap<_, _>>();
+    let effective_return =
+        crate::resolve::substitute_method_type_variables(&method.return_type, &substitutions);
+    let target_shape = specialized_interface_method_return_shape(
+        interface,
+        method,
+        &effective_return,
+        program,
+        signatures,
+        representations,
+    )?;
+    let receiver =
+        trait_method_receiver_plan(interface, method, program, signatures, representations);
+    let signature = trait_method_signature_with_receiver_and_return_shape_and_params(
+        interface,
+        method,
+        signatures,
+        facts,
+        exception_plan,
+        receiver,
+        Some(target_shape),
+        program,
+        Some(&contract.parameter_types),
+        representations,
+        Some(&substitutions),
+    );
+    let signature = signature.trim().strip_suffix(';')?;
+    let args = method
+        .params
+        .iter()
+        .map(|param| rust_identifier_token(&param.name))
+        .collect::<Vec<_>>();
+    let inner = if receiver == Some(ReceiverPlan::Mutable) {
+        "&mut *self.__java_inner"
+    } else {
+        "&*self.__java_inner"
+    };
+    let trait_name = rust_name_for_java_named_type(&interface.name);
+    let target_args = target_args.join(", ");
+    let adapter = producer_recovery_adapter_name(&interface.name);
+    let call = format!(
+        "{trait_name}::<{source_args}>::{}({inner}{comma}{args})",
+        contract.rust_method_name,
+        comma = if args.is_empty() { "" } else { ", " },
+        args = args.join(", ")
+    );
+    let converted = if source_shape.optional_element_type().is_some() {
+        "__java_value.map(self.__java_recover).transpose()".to_string()
+    } else {
+        "(self.__java_recover)(__java_value)".to_string()
+    };
+    Some(format!(
+        r#"pub struct {adapter}<{generics}> {{
+    __java_inner: std::boxed::Box<dyn {trait_name}<{source_args}>>,
+    __java_recover: fn(JavaErasedValue) -> Result<{recovered}, JavaException>,
+}}
+impl<{generics}> {adapter}<{adapter_args}> {{
+    pub fn new(__java_inner: std::boxed::Box<dyn {trait_name}<{source_args}>>, __java_recover: fn(JavaErasedValue) -> Result<{recovered}, JavaException>) -> Self {{ Self {{ __java_inner, __java_recover }} }}
+}}
+impl<{generics}> Clone for {adapter}<{adapter_args}> {{
+    fn clone(&self) -> Self {{ Self {{ __java_inner: self.__java_inner.clone(), __java_recover: self.__java_recover }} }}
+}}
+impl<{generics}> {trait_name}<{target_args}> for {adapter}<{adapter_args}> {{
+    {signature} {{ {call}.and_then(|__java_value| {converted}) }}
+    {defaults}
+    fn as_any(&self) -> &dyn std::any::Any {{ {trait_name}::<{source_args}>::as_any(&*self.__java_inner) }}
+    fn __java_reference_identity(&self) -> *const () {{ {trait_name}::<{source_args}>::__java_reference_identity(&*self.__java_inner) }}
+    fn clone_any(&self) -> std::boxed::Box<dyn std::any::Any> {{ {trait_name}::<{source_args}>::clone_any(&*self.__java_inner) }}
+    fn clone_box(&self) -> std::boxed::Box<dyn {trait_name}<{target_args}>> {{ std::boxed::Box::new(self.clone()) }}
+}}"#
+    ))
 }
 
 /// Emit an invariant-generic trait adapter for Java's explicitly unchecked
@@ -6782,7 +7123,7 @@ fn generic_interface_retarget_adapter_item(
     let needs_java_key = contracts.iter().any(|contract| {
         std::iter::once(&contract.return_type)
             .chain(contract.param_types.iter())
-            .any(|ty| crate::item_assembly::java_type_uses_type_param_as_hash_key(ty, type_param))
+            .any(|ty| crate::item_assembly::java_type_uses_type_param_as_hash_key(ty, type_param, &[program]))
     });
     let from = "__JavaFrom";
     let to = "__JavaTo";
@@ -9688,13 +10029,21 @@ pub(crate) fn specialized_interface_method_return_shape(
         // An escaping type parameter uses an owned generic value, not the
         // erased or borrowed view inferred from one implementation. Preserve
         // the solver's optionality while selecting that value's representation.
-        let mut stored =
-            crate::shape_projection::storage_shape_for_java_type(representations, shape.java_ty);
+        let mut stored = crate::shape_projection::storage_shape_for_java_type(
+            representations,
+            shape.java_ty.clone(),
+        );
         // Owning a generic result does not detach its Java allocation. These
         // qualifiers belong to the solved value domain, independently of the
         // borrow/view selected for a particular implementation's return.
         stored.native_allocation = shape.native_allocation;
-        stored.nested_native_allocations = shape.nested_native_allocations;
+        stored.nested_native_allocations = shape.nested_native_allocations.clone();
+        if stored.java_ty == shape.java_ty {
+            // Reprojection changes the Rust passing representation, not the
+            // Java descriptor or its already-solved nested collection views.
+            stored.retain_nominal_java_type(shape.nominal_java_type());
+            stored.nested_collection_views = shape.nested_collection_views;
+        }
         Some(stored)
     } else {
         Some(shape)

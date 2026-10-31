@@ -327,6 +327,7 @@ pub enum Coercion {
     ExternalInto {
         from_type: JavaType,
         to_type: JavaType,
+        target_carrier: Option<String>,
     },
     BoxDynTrait {
         trait_name: String,
@@ -342,6 +343,15 @@ pub enum Coercion {
         trait_name: String,
     },
     EraseObject,
+    EraseSequenceReference { policy: crate::conversion_plan::SequenceErasurePolicy },
+    CheckedSequenceCast { synchronized: bool },
+    EraseSynchronizedObject,
+    EraseSynchronizedArrayReference {
+        source: Box<RustSlotShape>,
+        adapter: crate::conversion_plan::ErasedArrayAdapter,
+    },
+    LocalizeSynchronizedObject,
+    ReferenceArrayDomainView { sync: bool },
     EraseNativeReference {
         source: Box<RustSlotShape>,
         adapter: crate::conversion_plan::ErasedArrayAdapter,
@@ -490,9 +500,21 @@ impl ShapeCoercionPlan {
         if !optional_coercions.is_empty() {
             return optional_coercions;
         }
-        if matches!(self.dispatch(), DispatchCoercionPolicy::EraseObject) {
+        if matches!(self.dispatch(), DispatchCoercionPolicy::EraseObject
+            | DispatchCoercionPolicy::EraseSynchronizedObject
+            | DispatchCoercionPolicy::LocalizeSynchronizedObject)
+        {
+            if self.actual().native_allocation.sync()
+                && matches!(self.actual().java_ty, JavaType::Array(_))
+                && matches!(self.dispatch(), DispatchCoercionPolicy::EraseSynchronizedObject)
+            {
+                return vec![Coercion::EraseSynchronizedArrayReference {
+                    source: Box::new(self.actual().clone()), adapter: self.erased_array_adapter(),
+                }];
+            }
             if self.actual().native_allocation.shared()
                 && matches!(self.actual().java_ty, JavaType::Array(_))
+                && matches!(self.dispatch(), DispatchCoercionPolicy::EraseObject)
             {
                 return vec![Coercion::EraseNativeReference {
                     source: Box::new(self.actual().clone()),
@@ -500,7 +522,9 @@ impl ShapeCoercionPlan {
                 }];
             }
             plan.extend(self.ownership().coercions());
-            plan.push(Coercion::EraseObject);
+            if let Some(policy) = self.sequence_erasure() {
+                plan.push(Coercion::EraseSequenceReference { policy });
+            } else { plan.extend(self.dispatch().coercions()); }
             return non_identity_or_identity(plan);
         }
         if matches!(
@@ -636,6 +660,7 @@ impl ViewCoercionPolicy {
     pub fn coercions(&self) -> Vec<Coercion> {
         match self {
             ViewCoercionPolicy::NoViewChange => Vec::new(),
+            ViewCoercionPolicy::ReferenceArrayDomain { sync } => vec![Coercion::ReferenceArrayDomainView { sync: *sync }],
             ViewCoercionPolicy::BorrowStringView => vec![Coercion::AsStr],
             ViewCoercionPolicy::OwnStringFromView => vec![Coercion::ToOwnedString],
             ViewCoercionPolicy::BorrowStringReferenceView {
@@ -834,10 +859,11 @@ impl DispatchCoercionPolicy {
                     target_type: target_type.clone(),
                 }]
             }
-            DispatchCoercionPolicy::ExternalInto { from_type, to_type } => {
+            DispatchCoercionPolicy::ExternalInto { from_type, to_type, target_carrier } => {
                 vec![Coercion::ExternalInto {
                     from_type: from_type.clone(),
                     to_type: to_type.clone(),
+                    target_carrier: target_carrier.clone(),
                 }]
             }
             DispatchCoercionPolicy::ReferenceDynTrait { trait_name, sync } => {
@@ -871,6 +897,9 @@ impl DispatchCoercionPolicy {
                 coercions
             }
             DispatchCoercionPolicy::EraseObject => vec![Coercion::EraseObject],
+            DispatchCoercionPolicy::CheckedSequenceCast { synchronized } => vec![Coercion::CheckedSequenceCast { synchronized: *synchronized }],
+            DispatchCoercionPolicy::EraseSynchronizedObject => vec![Coercion::EraseSynchronizedObject],
+            DispatchCoercionPolicy::LocalizeSynchronizedObject => vec![Coercion::LocalizeSynchronizedObject],
             DispatchCoercionPolicy::CloneHierarchyToErasedObject => {
                 vec![Coercion::CloneHierarchyToErasedObject]
             }
@@ -1060,6 +1089,27 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                     }))
     }) {
         return expr;
+    }
+    if let Some(numeric) = plan.numeric_reference() {
+        use crate::conversion_plan::NumericReferenceCoercion;
+        let (value, followup) = match numeric {
+            NumericReferenceCoercion::Box { wrapper, followup } => (
+                function_call_projection(RustExpr::raw_leaf(format!("{wrapper}::value_of")), vec![expr]), followup,
+            ),
+            NumericReferenceCoercion::Unbox { followup } => (zero_arg_method_projection(expr, "primitive_value"), followup),
+            NumericReferenceCoercion::NumberView { sync, followup } => {
+                let carrier = if *sync { "JavaSyncNumber" } else { "JavaLocalNumber" };
+                // A view owns a cloned immutable header, never a borrowed
+                // adapter or a second scalar-to-wrapper allocation.
+                let value = apply_clone_projection(expr);
+                (function_call_projection(RustExpr::raw_leaf(format!("{carrier}::from")), vec![value]), followup)
+            }
+        };
+        // The producer is completed before this value conversion. Preserve
+        // that boundary across boxing/unboxing so call-effect handling cannot
+        // append another propagation operator to a header or primitive.
+        return RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(plan.target().clone()),
+            apply_shape_coercion_plan(value, followup));
     }
     if let Some(diagnostic) = plan.native_allocation().unsupported_diagnostic() {
         return crate::unsupported::compile_error_expr(diagnostic.message());
@@ -1384,7 +1434,8 @@ fn record_view_coercion_target_shape(expr: RustExpr, plan: &ShapeCoercionPlan) -
             Some(plan.target().clone()),
             expr,
         ),
-        ViewCoercionPolicy::OwnStringFromView | ViewCoercionPolicy::OwnStringReferenceFromView => {
+        ViewCoercionPolicy::OwnStringFromView | ViewCoercionPolicy::OwnStringReferenceFromView
+        | ViewCoercionPolicy::ReferenceArrayDomain { .. } => {
             RustExpr::shaped_as(
                 RustExprShape::OwnedRecovery,
                 Some(plan.target().clone()),
@@ -2058,6 +2109,13 @@ pub fn apply_syntax_coercion_plan(expr: RustExpr, plan: &SyntaxCoercionPlan) -> 
 
 pub fn apply_slot_conversion_plan(expr: RustExpr, plan: &SlotConversionPlan) -> RustExpr {
     match plan {
+        SlotConversionPlan::NativeSequenceReturn { carrier, optional, followup } => {
+            let factory = RustExpr::raw_leaf(format!("{carrier}::from_native"));
+            let value = if *optional {
+                receiver_method_call_projection_exact(expr, "map", vec![factory])
+            } else { function_call_projection(factory, vec![expr]) };
+            RustExpr::shaped(RustExprShape::ResultPropagated, apply_slot_conversion_plan(value, followup))
+        }
         SlotConversionPlan::Shape(plan) => apply_shape_coercion_plan(expr, plan),
         SlotConversionPlan::Syntax(plan) => apply_syntax_coercion_plan(expr, plan),
         SlotConversionPlan::OptionalConstruction(plan) => {
@@ -2431,6 +2489,12 @@ pub(crate) fn expr_is_result_propagated(expr: &RustExpr) -> bool {
         // must not acquire another try operator at an enclosing value slot.
         RustExpr::Binary { left, right, .. } => {
             expr_is_result_propagated(left) || expr_is_result_propagated(right)
+        }
+        // A conditional selecting already-unwrapped branch values also has
+        // a value ABI. A fallible condition alone proves nothing about the
+        // arms, which may still both return a fresh Result.
+        RustExpr::If { then_expr, else_expr, .. } => {
+            expr_is_result_propagated(then_expr) || expr_is_result_propagated(else_expr)
         }
         // Argument staging wraps a call in `{ let tmp = ...; call(tmp) }`.
         // When the tail already contains `?`, the block evaluates to that
@@ -4571,6 +4635,7 @@ pub(crate) fn integral_checked_binary_result_projection(
     right: RustExpr,
     primitive: PrimitiveType,
     unsigned_remainder: Option<bool>,
+    operation: &'static str,
 ) -> RustExpr {
     let long = primitive == PrimitiveType::Long;
     let signed = if long { "i64" } else { "i32" };
@@ -4578,11 +4643,6 @@ pub(crate) fn integral_checked_binary_result_projection(
         if long { "u64" } else { "u32" }
     } else {
         signed
-    };
-    let operation = match unsigned_remainder {
-        None => "checked_mul",
-        Some(false) => "checked_div",
-        Some(true) => "checked_rem",
     };
     let message = if unsigned_remainder.is_some() {
         "/ by zero"
@@ -5822,25 +5882,9 @@ fn string_one_arg_runtime_helper_projection(
 }
 
 pub(crate) fn string_get_bytes_projection(receiver: RustExpr) -> RustExpr {
-    typed_collect_projection(
-        RustExpr::MethodCall {
-            receiver: Box::new(zero_arg_method_projection(
-                zero_arg_method_projection(receiver, "as_bytes"),
-                "iter",
-            )),
-            method: "map".to_string(),
-            args: vec![single_param_closure_expr(
-                "byte",
-                RustExpr::Cast {
-                    expr: Box::new(RustExpr::Unary {
-                        op: "*".to_string(),
-                        expr: Box::new(RustExpr::Var("byte".to_string())),
-                    }),
-                    ty: "i8".to_string(),
-                },
-            )],
-        },
-        "Vec<i8>",
+    function_call_projection(
+        RustExpr::path(["java_string_get_bytes"]),
+        vec![string_helper_receiver_projection(receiver)],
     )
 }
 
@@ -9837,7 +9881,11 @@ pub(crate) fn clone_native_allocation_reference_for_evaluation(
         return clone_reference_carrier_for_evaluation(
             value,
             shape,
-            RustExpr::path(["JavaReferenceArrayView", "clone"]),
+            RustExpr::path([if shape.native_allocation.sync() {
+                "JavaSyncReferenceArrayView"
+            } else {
+                "JavaReferenceArrayView"
+            }, "clone"]),
         );
     }
     let payload_clone = RustExpr::TraitAssociatedPath {
@@ -12207,6 +12255,16 @@ pub(crate) fn erased_object_constructor_projection(args: Vec<RustExpr>) -> RustE
     erased_object_box_projection(value)
 }
 
+pub(crate) fn java_sync_plain_object_constructor_projection() -> RustExpr {
+    function_call_projection(
+        RustExpr::path(["JavaSyncErasedReference", "from_native_reference"]),
+        vec![function_call_projection(
+            RustExpr::path(["std", "sync", "Arc", "new"]),
+            vec![function_call_projection(RustExpr::path(["JavaPlainObject", "new"]), Vec::new())],
+        )],
+    )
+}
+
 pub(crate) fn java_plain_object_constructor_projection() -> RustExpr {
     erased_object_box_projection(function_call_projection(
         RustExpr::path(["std", "rc", "Rc", "new"]),
@@ -12850,6 +12908,16 @@ pub(crate) fn generic_object_string_result_projection(
     shape: &RustSlotShape,
     borrowed_native_storage: bool,
 ) -> RustExpr {
+    generic_object_text_result_projection(expr, shape, borrowed_native_storage,
+        "java_generic_object_string_result")
+}
+
+pub(crate) fn generic_object_text_result_projection(
+    expr: RustExpr,
+    shape: &RustSlotShape,
+    borrowed_native_storage: bool,
+    helper: &str,
+) -> RustExpr {
     let receiver = if shape.optional_element_type().is_some() {
         let method = if !borrowed_native_storage
             && matches!(
@@ -12873,7 +12941,7 @@ pub(crate) fn generic_object_string_result_projection(
         function_call_projection(RustExpr::path(["Some"]), vec![value])
     };
     function_call_projection(
-        RustExpr::path(["java_generic_object_string_result"]),
+        RustExpr::path([helper]),
         vec![receiver],
     )
 }
@@ -14383,7 +14451,21 @@ fn rendered_deref_string_view_projection(rendered: &str) -> Option<RustExpr> {
 
 pub(crate) fn instanceof_check_projection(expr: RustExpr, check: &InstanceOfCheck) -> RustExpr {
     match check {
+        InstanceOfCheck::ErasedArrayRuntimeClass { class_name, optional } => {
+            let input = if *optional {
+                method_call_projection(zero_arg_method_projection(expr, "as_ref"), "map", vec![
+                    single_param_closure_expr("value", zero_arg_method_projection(RustExpr::Var("value".into()), "as_ref")),
+                ])
+            } else {
+                option_some_projection(zero_arg_method_projection(expr, "as_ref"))
+            };
+            unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+                RustExpr::path(["java_array_runtime_type_test_result"]),
+                vec![input, rust_string_literal_projection(class_name)],
+            ))
+        }
         InstanceOfCheck::ErasedIterable { optional }
+        | InstanceOfCheck::ErasedSequence { optional }
         | InstanceOfCheck::ErasedReferenceArray { optional } => {
             let as_any = |value| zero_arg_method_projection(value, "as_ref");
             let input = if *optional {
@@ -14402,6 +14484,8 @@ pub(crate) fn instanceof_check_projection(expr: RustExpr, check: &InstanceOfChec
                 RustExpr::path(
                     [if matches!(check, InstanceOfCheck::ErasedIterable { .. }) {
                         "java_erased_iterable_type_test_result"
+                    } else if matches!(check, InstanceOfCheck::ErasedSequence { .. }) {
+                        "java_erased_sequence_type_test_result"
                     } else {
                         "java_reference_array_type_test_result"
                     }],
@@ -17217,15 +17301,15 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
                 )
             }
         }
-        Coercion::ExternalInto { to_type, .. } => {
+        Coercion::ExternalInto { to_type, target_carrier, .. } => {
             // `.into()` is ambiguous as soon as an external value has more
             // than one modeled facade conversion (for example a byte-array
             // stream can become either the public `OutputStream` carrier or
             // its internal Java-IO facade). The Java destination slot already
             // chose the conversion, so preserve that information in Rust
             // instead of asking inference to rediscover it.
-            let target =
-                crate::emit::emit_type(&crate::slot_render::rust_type_for_java_type(to_type));
+            let target = target_carrier.clone().unwrap_or_else(||
+                crate::emit::emit_type(&crate::slot_render::rust_type_for_java_type(to_type)));
             let result_propagated = expr_is_result_propagated(&expr);
             let converted = function_call_projection(
                 RustExpr::raw_leaf(format!("std::convert::Into::<{target}>::into")),
@@ -17267,6 +17351,65 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
             vec![expr],
         ),
         Coercion::EraseObject => erased_object_box_projection(expr),
+        Coercion::EraseSequenceReference { policy } => {
+            use crate::conversion_plan::SequenceErasureKind::*;
+            let function = match (policy.kind, policy.synchronized) {
+                (Native, false) => "java_erase_local_native_sequence",
+                (Native, true) => "java_erase_sync_native_sequence",
+                (Provider, false) => "java_erase_local_sequence_provider",
+                (Provider, true) => "java_erase_sync_sequence_provider",
+                (LocalView, false) => "java_erase_local_sequence_view",
+                (SyncView, false) => "java_erase_local_sync_sequence_view",
+                (SyncView, true) => "java_erase_sync_sequence_view",
+                (LocalView, true) => return crate::unsupported::compile_error_expr("local CharSequence cannot acquire a synchronized owner after erasure"),
+            };
+            function_call_projection(RustExpr::path([function]), vec![expr])
+        }
+        Coercion::CheckedSequenceCast { synchronized } => RustExpr::shaped(
+            RustExprShape::CheckedErasedSequenceView,
+            unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+                RustExpr::path([if *synchronized { "java_sync_erased_sequence_non_null_cast_result" } else { "java_erased_sequence_non_null_cast_result" }]),
+                vec![zero_arg_method_projection(expr, "as_ref")],
+            )),
+        ),
+        Coercion::EraseSynchronizedObject => function_call_projection(
+            RustExpr::path(["JavaSyncErasedReference", "new"]), vec![expr],
+        ),
+        Coercion::EraseSynchronizedArrayReference { source, adapter } => {
+            if source.view == ViewShape::ReferenceArray {
+                let view = clone_native_allocation_reference_for_evaluation(expr, source);
+                return if source.native_allocation.sync() {
+                    zero_arg_method_projection(view, "original_reference")
+                } else {
+                    RustExpr::shaped(RustExprShape::CheckedReferenceArrayView,
+                        unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+                            RustExpr::path(["java_erase_sync_reference_array_view"]), vec![view],
+                        )))
+                };
+            }
+            let function = match adapter {
+                crate::conversion_plan::ErasedArrayAdapter::Primitive => "java_erase_sync_primitive_array_reference",
+                crate::conversion_plan::ErasedArrayAdapter::FinalReference => "java_erase_sync_final_reference_array",
+                crate::conversion_plan::ErasedArrayAdapter::ErasedObject => "java_erase_sync_object_array",
+                crate::conversion_plan::ErasedArrayAdapter::IdentityOnly => "JavaSyncErasedReference::new",
+            };
+            function_call_projection(RustExpr::raw_leaf(function), vec![
+                clone_native_allocation_reference_for_evaluation(expr, source),
+            ])
+        }
+        Coercion::LocalizeSynchronizedObject => erased_object_box_projection(expr),
+        Coercion::ReferenceArrayDomainView { sync } => RustExpr::shaped(
+            RustExprShape::CheckedReferenceArrayView,
+            unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+                RustExpr::path([if *sync { "java_reference_array_sync_view_result" } else { "java_reference_array_local_view_result" }]),
+                vec![force_shared_borrow_projection(expr)],
+            )),
+        ),
+        Coercion::EraseNativeReference { source, adapter } if source.view == ViewShape::ReferenceArray => {
+            let _ = adapter;
+            function_call_projection(RustExpr::path(["java_erase_reference_array_view"]),
+                vec![clone_native_allocation_reference_for_evaluation(expr, source)])
+        }
         Coercion::EraseNativeReference { source, adapter } => function_call_projection(
             RustExpr::path([match adapter {
                 crate::conversion_plan::ErasedArrayAdapter::Primitive => {
@@ -17920,14 +18063,17 @@ pub(crate) fn erased_object_owned_downcast_clone_projection(
 }
 
 pub(crate) fn erased_object_is_type_projection(receiver: RustExpr, target_type: &str) -> RustExpr {
-    typed_zero_arg_method_projection(receiver, "is", target_type)
+    zero_arg_method_projection(
+        erased_object_downcast_ref_projection(receiver, target_type),
+        "is_some",
+    )
 }
 
 pub(crate) fn erased_object_downcast_ref_projection(
     receiver: RustExpr,
     target_type: &str,
 ) -> RustExpr {
-    typed_zero_arg_method_projection(receiver, "downcast_ref", target_type)
+    typed_zero_arg_method_projection(receiver, "java_erased_object_downcast_ref", target_type)
 }
 
 fn value_as_ref_closure_expr() -> RustExpr {
@@ -18360,6 +18506,14 @@ fn rust_clone_trait_projection(expr: RustExpr) -> RustExpr {
 }
 
 fn rust_clone_trait_argument_is_already_borrowed(expr: &RustExpr) -> bool {
+    if matches!(
+        expr.unshaped(),
+        RustExpr::Call { function, .. }
+            if matches!(function.unshaped(), RustExpr::GenericPath { base, .. }
+                if base == &["java_erased_object_downcast_ref".to_string()])
+    ) {
+        return true;
+    }
     if expr.recorded_slot_shape().is_some_and(|shape| {
         matches!(
             shape.ownership,
@@ -18376,6 +18530,7 @@ fn rust_clone_trait_argument_is_already_borrowed(expr: &RustExpr) -> bool {
         RustExpr::MethodCall { method, .. }
             if matches!(method.as_str(), "as_ref" | "as_deref" | "downcast_ref")
                 || method.starts_with("downcast_ref::<")
+                || method.starts_with("java_erased_object_downcast_ref::<")
     ) {
         return true;
     }
@@ -19473,7 +19628,7 @@ mod tests {
             .expect("erased string view");
         assert_eq!(
             emit::emit_expr(&erased_projected),
-            "maybe.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "maybe.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
         assert!(matches!(
             erased_projected.into_unshaped(),
@@ -19509,7 +19664,7 @@ mod tests {
                 .expect("borrowed erased string view");
         assert_eq!(
             emit::emit_expr(&borrowed_erased_projected),
-            "maybe.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "maybe.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
 
         let dotted_borrowed_item = borrowed_item_string_view_projection("owner.value()");
@@ -26464,7 +26619,7 @@ mod tests {
                 "Target",
                 false,
             )),
-            "obj.downcast_ref::<Target>().expect(\"invalid Java cast\")"
+            "obj.java_erased_object_downcast_ref::<Target>().expect(\"invalid Java cast\")"
         );
         assert!(matches!(
             erased_object_borrowed_downcast_ref_projection(
@@ -26480,7 +26635,7 @@ mod tests {
                 "Target",
                 true,
             )),
-            "obj.as_ref().and_then(|value| value.downcast_ref::<Target>()).expect(\"invalid Java cast\")"
+            "obj.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<Target>()).expect(\"invalid Java cast\")"
         );
         assert!(matches!(
             erased_object_borrowed_downcast_ref_projection(
@@ -26496,7 +26651,7 @@ mod tests {
                 "Target",
                 false,
             )),
-            "(left + right).downcast_ref::<Target>().expect(\"invalid Java cast\")"
+            "(left + right).java_erased_object_downcast_ref::<Target>().expect(\"invalid Java cast\")"
         );
         assert_eq!(
             emit::emit_expr(&erased_object_borrowed_downcast_ref_projection(
@@ -26504,7 +26659,7 @@ mod tests {
                 "GuideTree.Node",
                 false,
             )),
-            "obj.downcast_ref::<GuideTree_Node>().expect(\"invalid Java cast\")"
+            "obj.java_erased_object_downcast_ref::<GuideTree_Node>().expect(\"invalid Java cast\")"
         );
         let shared_handle_downcast = erased_object_borrowed_downcast_ref_projection(
             RustExpr::Var("object".to_string()),
@@ -26513,7 +26668,7 @@ mod tests {
         );
         assert_eq!(
             emit::emit_expr(&shared_handle_downcast),
-            "object.downcast_ref::<std::rc::Rc<Dog>>().map(|value| value.as_ref()).expect(\"invalid Java cast\")"
+            "object.java_erased_object_downcast_ref::<std::rc::Rc<Dog>>().map(|value| value.as_ref()).expect(\"invalid Java cast\")"
         );
         assert!(matches!(
             shared_handle_downcast,
@@ -26527,19 +26682,19 @@ mod tests {
                     )
         ));
         let is_type = erased_object_is_type_projection(RustExpr::Var("obj".to_string()), "Target");
-        assert_eq!(emit::emit_expr(&is_type), "obj.is::<Target>()");
+        assert_eq!(emit::emit_expr(&is_type), "obj.java_erased_object_downcast_ref::<Target>().is_some()");
         assert!(matches!(
             is_type.unshaped(),
             RustExpr::MethodCall { method, args, .. }
-                if method == "is::<Target>" && args.is_empty()
+                if method == "is_some" && args.is_empty()
         ));
         let downcast =
             erased_object_downcast_ref_projection(RustExpr::Var("obj".to_string()), "Target");
-        assert_eq!(emit::emit_expr(&downcast), "obj.downcast_ref::<Target>()");
+        assert_eq!(emit::emit_expr(&downcast), "obj.java_erased_object_downcast_ref::<Target>()");
         assert!(matches!(
             downcast.unshaped(),
             RustExpr::MethodCall { method, args, .. }
-                if method == "downcast_ref::<Target>" && args.is_empty()
+                if method == "java_erased_object_downcast_ref::<Target>" && args.is_empty()
         ));
     }
 
@@ -26906,20 +27061,20 @@ mod tests {
     #[test]
     fn erased_object_type_method_projections_are_structured() {
         let is_type = erased_object_is_type_projection(RustExpr::Var("obj".to_string()), "Target");
-        assert_eq!(emit::emit_expr(&is_type), "obj.is::<Target>()");
+        assert_eq!(emit::emit_expr(&is_type), "obj.java_erased_object_downcast_ref::<Target>().is_some()");
         assert!(matches!(
             is_type.unshaped(),
             RustExpr::MethodCall { method, args, .. }
-                if method == "is::<Target>" && args.is_empty()
+                if method == "is_some" && args.is_empty()
         ));
 
         let downcast =
             erased_object_downcast_ref_projection(RustExpr::Var("obj".to_string()), "Target");
-        assert_eq!(emit::emit_expr(&downcast), "obj.downcast_ref::<Target>()");
+        assert_eq!(emit::emit_expr(&downcast), "obj.java_erased_object_downcast_ref::<Target>()");
         assert!(matches!(
             downcast.unshaped(),
             RustExpr::MethodCall { method, args, .. }
-                if method == "downcast_ref::<Target>" && args.is_empty()
+                if method == "java_erased_object_downcast_ref::<Target>" && args.is_empty()
         ));
     }
 
@@ -27039,12 +27194,8 @@ mod tests {
             target_type: "Dog".to_string(),
         };
         assert_eq!(
-            instanceof_check_projection(RustExpr::Var("object".to_string()), &erased_check),
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::Var("object".to_string())),
-                method: "is::<Dog>".to_string(),
-                args: Vec::new(),
-            }
+            emit::emit_expr(&instanceof_check_projection(RustExpr::Var("object".to_string()), &erased_check)),
+            "object.java_erased_object_downcast_ref::<Dog>().is_some()"
         );
         let erased_downcast = instanceof_pattern_downcast_ref_projection(
             RustExpr::Var("object".to_string()),
@@ -27053,7 +27204,7 @@ mod tests {
         .expect("erased-object instanceof should expose a downcast projection");
         assert_eq!(
             emit::emit_expr(&erased_downcast),
-            "object.downcast_ref::<Dog>()"
+            "object.java_erased_object_downcast_ref::<Dog>()"
         );
         assert!(matches!(erased_downcast, RustExpr::MethodCall { .. }));
 
@@ -27066,7 +27217,7 @@ mod tests {
         );
         assert_eq!(
             emit::emit_expr(&optional_erased_predicate),
-            "object.as_ref().is_some_and(|value| value.is::<Dog>())"
+            "object.as_ref().is_some_and(|value| value.java_erased_object_downcast_ref::<Dog>().is_some())"
         );
         assert!(matches!(
             optional_erased_predicate,
@@ -27079,7 +27230,7 @@ mod tests {
         .expect("optional erased-object instanceof should expose a downcast projection");
         assert_eq!(
             emit::emit_expr(&optional_erased_downcast),
-            "object.as_ref().and_then(|value| value.downcast_ref::<Dog>())"
+            "object.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<Dog>())"
         );
         assert!(matches!(
             optional_erased_downcast,
@@ -27101,15 +27252,15 @@ mod tests {
             "{rendered}"
         );
         assert!(
-            rendered.contains("__java_instanceof_value.is::<AnimalValue>()"),
+            rendered.contains("__java_instanceof_value.java_erased_object_downcast_ref::<AnimalValue>().is_some()"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("__java_instanceof_value.is::<Animal>()"),
+            rendered.contains("__java_instanceof_value.java_erased_object_downcast_ref::<Animal>().is_some()"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("__java_instanceof_value.is::<Dog>()"),
+            rendered.contains("__java_instanceof_value.java_erased_object_downcast_ref::<Dog>().is_some()"),
             "{rendered}"
         );
         let erased_carrier_downcast = instanceof_pattern_downcast_ref_projection(
@@ -27123,15 +27274,15 @@ mod tests {
             "{rendered}"
         );
         assert!(
-            rendered.contains("Some(std::clone::Clone::clone(__java_instanceof_value.downcast_ref::<AnimalValue>().expect(\"invalid Java cast\")))"),
+            rendered.contains("Some(std::clone::Clone::clone(__java_instanceof_value.java_erased_object_downcast_ref::<AnimalValue>().expect(\"invalid Java cast\")))"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("Some(AnimalValue::__java_from_payload_Animal(std::clone::Clone::clone(__java_instanceof_value.downcast_ref::<Animal>().expect(\"invalid Java cast\"))))"),
+            rendered.contains("Some(AnimalValue::__java_from_payload_Animal(std::clone::Clone::clone(__java_instanceof_value.java_erased_object_downcast_ref::<Animal>().expect(\"invalid Java cast\"))))"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("Some(AnimalValue::__java_from_payload_Dog(std::clone::Clone::clone(__java_instanceof_value.downcast_ref::<Dog>().expect(\"invalid Java cast\"))))"),
+            rendered.contains("Some(AnimalValue::__java_from_payload_Dog(std::clone::Clone::clone(__java_instanceof_value.java_erased_object_downcast_ref::<Dog>().expect(\"invalid Java cast\"))))"),
             "{rendered}"
         );
     }
@@ -27145,7 +27296,7 @@ mod tests {
             instanceof_check_projection(RustExpr::Var("object".to_string()), &shared_check);
         assert_eq!(
             emit::emit_expr(&shared_predicate),
-            "object.as_ref().is_some_and(|value| value.is::<std::rc::Rc<Dog>>())"
+            "object.as_ref().is_some_and(|value| value.java_erased_object_downcast_ref::<std::rc::Rc<Dog>>().is_some())"
         );
         assert!(matches!(shared_predicate, RustExpr::MethodCall { .. }));
         let shared_downcast = instanceof_pattern_downcast_ref_projection(
@@ -27157,7 +27308,7 @@ mod tests {
         .expect("erased-object instanceof should expose a pattern downcast");
         assert_eq!(
             emit::emit_expr(&shared_downcast),
-            "object.downcast_ref::<std::rc::Rc<Dog>>()"
+            "object.java_erased_object_downcast_ref::<std::rc::Rc<Dog>>()"
         );
         assert!(matches!(shared_downcast, RustExpr::MethodCall { .. }));
 
@@ -27165,12 +27316,8 @@ mod tests {
             target_type: "Vec<Box<dyn std::any::Any>>".to_string(),
         };
         assert_eq!(
-            instanceof_check_projection(RustExpr::Var("value".to_string()), &raw_list_check),
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::Var("value".to_string())),
-                method: "is::<Vec<Box<dyn std::any::Any>>>".to_string(),
-                args: Vec::new(),
-            }
+            emit::emit_expr(&instanceof_check_projection(RustExpr::Var("value".to_string()), &raw_list_check)),
+            "value.java_erased_object_downcast_ref::<Vec<Box<dyn std::any::Any>>>().is_some()"
         );
 
         let unsupported = InstanceOfCheck::Unsupported {
@@ -27419,76 +27566,14 @@ mod tests {
     }
 
     #[test]
-    fn string_get_bytes_projection_owns_byte_view_spelling() {
+    fn string_get_bytes_projection_borrows_receiver_once_for_utf16_encoding() {
         let bytes = string_get_bytes_projection(RustExpr::Var("value".to_string()));
-        assert_eq!(
-            emit::emit_expr(&bytes),
-            "value.as_bytes().iter().map(|byte| (*byte) as i8).collect::<Vec<i8>>()"
-        );
-        assert_eq!(
-            bytes,
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::MethodCall {
-                    receiver: Box::new(RustExpr::MethodCall {
-                        receiver: Box::new(RustExpr::MethodCall {
-                            receiver: Box::new(RustExpr::Var("value".to_string())),
-                            method: "as_bytes".to_string(),
-                            args: Vec::new(),
-                        }),
-                        method: "iter".to_string(),
-                        args: Vec::new(),
-                    }),
-                    method: "map".to_string(),
-                    args: vec![single_param_closure_expr(
-                        "byte",
-                        RustExpr::Cast {
-                            expr: Box::new(RustExpr::Unary {
-                                op: "*".to_string(),
-                                expr: Box::new(RustExpr::Var("byte".to_string())),
-                            }),
-                            ty: "i8".to_string(),
-                        },
-                    )],
-                }),
-                method: "collect::<Vec<i8>>".to_string(),
-                args: Vec::new(),
-            }
-        );
-        assert_eq!(
-            emit::emit_expr(&string_get_bytes_projection(RustExpr::Raw(
-                "make_value()".to_string()
-            ))),
-            "make_value().as_bytes().iter().map(|byte| (*byte) as i8).collect::<Vec<i8>>()"
-        );
-        assert_eq!(
-            string_get_bytes_projection(RustExpr::Raw("make_value()".to_string())),
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::MethodCall {
-                    receiver: Box::new(RustExpr::MethodCall {
-                        receiver: Box::new(RustExpr::MethodCall {
-                            receiver: Box::new(RustExpr::Raw("make_value()".to_string())),
-                            method: "as_bytes".to_string(),
-                            args: Vec::new(),
-                        }),
-                        method: "iter".to_string(),
-                        args: Vec::new(),
-                    }),
-                    method: "map".to_string(),
-                    args: vec![single_param_closure_expr(
-                        "byte",
-                        RustExpr::Cast {
-                            expr: Box::new(RustExpr::Unary {
-                                op: "*".to_string(),
-                                expr: Box::new(RustExpr::Var("byte".to_string())),
-                            }),
-                            ty: "i8".to_string(),
-                        },
-                    )],
-                }),
-                method: "collect::<Vec<i8>>".to_string(),
-                args: Vec::new(),
-            }
-        );
+        assert_eq!(emit::emit_expr(&bytes), "java_string_get_bytes(&value)");
+        assert!(matches!(bytes, RustExpr::Call { args, .. } if args.len() == 1));
+        let call = string_get_bytes_projection(RustExpr::Raw("make_value()".to_string()));
+        let emitted = emit::emit_expr(&call);
+        assert_eq!(emitted, "java_string_get_bytes(&make_value())");
+        assert_eq!(emitted.matches("make_value()").count(), 1);
         let chars = string_to_char_array_projection(RustExpr::Var("value".to_string()));
         assert_eq!(emit::emit_expr(&chars), "java_string_to_char_array(&value)");
         assert!(matches!(chars, RustExpr::Call { args, .. } if args.len() == 1));
@@ -29471,7 +29556,7 @@ mod tests {
 
         assert_eq!(
             emit::emit_expr(&rewritten),
-            "name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
         assert!(!matches!(rewritten, RustExpr::Raw(..)));
     }
@@ -29504,7 +29589,7 @@ mod tests {
 
         assert_eq!(
             emit::emit_expr(&rewritten),
-            "name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
         assert!(!matches!(rewritten, RustExpr::Raw(..)));
     }
@@ -29524,7 +29609,7 @@ mod tests {
 
         assert_eq!(
             emit::emit_expr(&rewritten),
-            "name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
         assert!(!rewritten.is_raw_leaf());
 
@@ -29539,7 +29624,7 @@ mod tests {
 
         assert_eq!(
             emit::emit_expr(&nested),
-            "use_name(name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str())"
+            "use_name(name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str())"
         );
         assert!(!nested.is_raw_leaf());
         let raw_call = rewrite_optional_erased_borrowed_string_view_call_args(
@@ -29549,7 +29634,7 @@ mod tests {
         );
         assert_eq!(
             emit::emit_expr(&raw_call),
-            "use_name(name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str())"
+            "use_name(name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str())"
         );
         assert!(!raw_call.is_raw_leaf());
     }
@@ -30788,6 +30873,7 @@ mod tests {
                 Coercion::ExternalInto {
                     from_type: source_ty.clone(),
                     to_type: target_ty,
+                    target_carrier: None,
                 },
                 Coercion::CloneRecovery {
                     policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty: source_ty },
@@ -31301,7 +31387,7 @@ mod tests {
                 &optional_erased_string_downcast_ref_view_projection(&format!("name{suffix}"))
                     .expect("plain optional erased-string local")
             ),
-            "name.as_ref().and_then(|value| value.downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
+            "name.as_ref().and_then(|value| value.java_erased_object_downcast_ref::<String>()).expect(\"invalid Java cast\").as_str()"
         );
         assert!(
             optional_erased_string_downcast_ref_view_projection(&format!("helper(name{suffix})"))
@@ -31708,8 +31794,8 @@ mod tests {
         );
         let rendered = emit::emit_expr(&lowered);
         assert!(
-            rendered.contains("is::<HmmValue<Box<dyn std::any::Any>>>()")
-                && rendered.contains("downcast_ref::<HmmValue<Box<dyn std::any::Any>>>()"),
+            rendered.contains("__java_erased_object.java_erased_object_downcast_ref::<HmmValue<Box<dyn std::any::Any>>>().is_some()")
+                && rendered.contains("__java_erased_object.java_erased_object_downcast_ref::<HmmValue<Box<dyn std::any::Any>>>().expect("),
             "{rendered}"
         );
         assert!(
@@ -31718,7 +31804,7 @@ mod tests {
         );
         assert!(
             rendered.contains(
-                "downcast_ref::<std::rc::Rc<std::cell::RefCell<Hmm<Box<dyn std::any::Any>>>>>()"
+                "__java_erased_object.java_erased_object_downcast_ref::<std::rc::Rc<std::cell::RefCell<Hmm<Box<dyn std::any::Any>>>>>()"
             ),
             "{rendered}"
         );

@@ -77,7 +77,7 @@ fn main() {
         let n = integer(n);
         let d = integer(d);
         emit(format!("of-big-pair:{i}"), || {
-            view(Fraction::of_big_integer_big_integer(n.clone(), d.clone())?)
+            view(Fraction::of_big_integer_big_integer(n.clone(), d.clone().into())?)
         });
         emit(format!("of-big:{i}"), || {
             view(Fraction::of_big_integer(n.clone()))
@@ -94,7 +94,7 @@ fn main() {
         emit(format!("of-long-pair:{i}"), || {
             view(Fraction::of_long_long(n.long_value(), d.long_value())?)
         });
-        let Ok(value) = Fraction::of_big_integer_big_integer(n.clone(), d.clone()) else {
+        let Ok(value) = Fraction::of_big_integer_big_integer(n.clone(), d.clone().into()) else {
             continue;
         };
         emit(format!("retained-integer:{i}"), || {
@@ -184,7 +184,7 @@ fn main() {
         }
         let others = [
             value.clone(),
-            Fraction::of_big_integer_big_integer(n.clone(), d.clone()).unwrap(),
+            Fraction::of_big_integer_big_integer(n.clone(), d.clone().into()).unwrap(),
             Fraction::__static_ZERO(),
             Fraction::__static_ONE(),
             Fraction::of_int_int(-2, 3).unwrap(),

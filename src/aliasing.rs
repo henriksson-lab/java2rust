@@ -176,6 +176,7 @@ pub(crate) fn report_observable_aliases(
 ) {
     for alias in observable_aliases_with_signatures(program, usage, facts, Some(signatures)) {
         if alias.native_allocation_preserved
+            || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
             || source_same_type_reference_copy_is_represented(&alias, representations)
@@ -206,6 +207,34 @@ pub(crate) fn report_observable_aliases(
     }
 }
 
+fn native_protocol_reference_alias_is_represented(
+    alias: &ObservableAlias, program: &Program, facts: &FactSet, representations: &RepresentationPlan,
+) -> bool {
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let protocol = |ty: &JavaType| effective.native_appendable_reference_carrier(ty)
+        || effective.native_sequence_reference_carrier(ty)
+        || effective.native_number_reference_carrier(ty);
+    let Some(original) = alias.original_ty.as_ref() else { return false; };
+    if crate::shape_projection::java_type_is_erased_object_storage(alias.aliased_ty()) && protocol(original) {
+        // Object boxing owns a clone of this intrinsic capability header.
+        return true;
+    }
+    if !protocol(alias.aliased_ty()) { return false; }
+    if protocol(original) { return true; }
+    let original = crate::types::optional_element_type(original).unwrap_or_else(|| original.clone());
+    let JavaType::Named { name, .. } = &original else { return false; };
+    let context = alias.callable().rsplit_once('.').map(|(owner, _)| owner).unwrap_or("");
+    let Some(source) = crate::inherited_members::find_type_decl_for_owner_context(program, context, name) else { return false; };
+    let supported = if effective.native_appendable_reference_carrier(alias.aliased_ty()) {
+        crate::java_append_plan::source_type_implements_native_appendable(source, program, facts)
+    } else if effective.native_number_reference_carrier(alias.aliased_ty()) {
+        crate::java_number_plan::source_type_extends_native_number(source, program, facts)
+    } else { crate::java_sequence_plan::source_type_implements_native_sequence(source, program, facts) };
+    let placement = representations.storage_placement_for(&source.name);
+    supported && placement.shared() && placement.is_implemented()
+        && (!matches!(alias.mutation(), MutationKind::FieldWrite { .. }) || placement.interior_mutable())
+}
+
 fn source_iterator_alias_mutation_is_represented(
     alias: &ObservableAlias,
     program: &Program,
@@ -229,6 +258,15 @@ fn source_iterator_alias_mutation_is_represented(
     let JavaType::Named { name, .. } = &original else {
         return false;
     };
+    if effective.native_cursor_element_type(&original).is_some()
+        && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "Iterator" | "java.util.Iterator")
+        && facts.hierarchy_subtype_policy(&original, &target).reaches()
+    {
+        // The selected JavaIterator facade clones its Rc state, including
+        // live source callbacks. Parsed source lookalikes are excluded by
+        // native_cursor_element_type; no source payload copy is certified.
+        return true;
+    }
     let placement = representations.storage_placement_for(name);
     if !placement.shared()
         || !placement.is_implemented()

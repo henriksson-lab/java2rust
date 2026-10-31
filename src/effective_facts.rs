@@ -674,19 +674,71 @@ impl<'a> EffectiveFacts<'a> {
         };
         matches!(
             crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
-            "StringBuilder" | "StringBuffer" | "CharSequence"
+            "StringBuilder" | "StringBuffer" | "CharSequence" | "CharBuffer"
         ) && self.allows_platform_hierarchy_fallback(name)
     }
 
     /// These native values own their reference-counted Java state internally.
     /// An owned Rust Clone retains identity rather than copying the payload.
     pub(crate) fn native_shared_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        if self.native_erased_object_carrier(java_ty) {
+            return true;
+        }
         let ty = crate::types::optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
         capability_type_name(&ty).is_some_and(|name| {
             crate::stdlib::NATIVE_SHARED_REFERENCE_TYPES
                 .contains(&crate::stdlib::canonical_external_receiver_type_key(name).as_str())
                 && self.allows_platform_hierarchy_fallback(name)
         })
+    }
+
+    /// Object's domain describes its erased reference header, not an outer
+    /// allocation around the concrete Java payload. Parsed source names win.
+    pub(crate) fn native_erased_object_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(java_ty)
+            .unwrap_or_else(|| java_ty.clone());
+        matches!(&ty, JavaType::Named { name, args } if args.is_empty()
+            && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
+                "Object" | "java.lang.Object")
+            && self.allows_platform_hierarchy_fallback(name))
+    }
+
+    pub(crate) fn native_appendable_reference_carrier(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        matches!(&ty, JavaType::Named { name, args } if args.is_empty()
+            && crate::java_append_plan::native_appendable_bound_name(name)
+            && self.allows_platform_hierarchy_fallback(name))
+    }
+
+    pub(crate) fn native_sequence_reference_carrier(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        capability_type_name(&ty).is_some_and(|name|
+            crate::stdlib::canonical_external_receiver_type_key(name) == "CharSequence"
+                && self.allows_platform_hierarchy_fallback(name))
+    }
+
+    pub(crate) fn native_boxed_number_primitive(&self, ty: &JavaType) -> Option<crate::java_ir::PrimitiveType> {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        let JavaType::Named { name, args } = &ty else { return None; };
+        if !args.is_empty() || !self.allows_platform_hierarchy_fallback(name) { return None; }
+        let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
+        let primitive = crate::stdlib::boxed_primitive_type(&canonical)?;
+        crate::java_number_plan::numeric_wrapper_rust_name(primitive)?;
+        Some(primitive)
+    }
+
+    pub(crate) fn native_number_reference_carrier(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        capability_type_name(&ty).is_some_and(|name|
+            crate::stdlib::canonical_external_receiver_type_key(name) == "Number"
+                && self.allows_platform_hierarchy_fallback(name))
+    }
+
+    pub(crate) fn native_matcher_reference_carrier(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        capability_type_name(&ty).is_some_and(|name|
+            crate::stdlib::canonical_external_receiver_type_key(name) == "Matcher"
+                && self.allows_platform_hierarchy_fallback(name))
     }
 
     /// Cursor element domains flow independently of the cursor's own handle.
@@ -1097,7 +1149,7 @@ mod type_fact_lookup_session_tests {
             EffectiveFacts::new(facts)
                 .native_text_reference_carrier(&crate::parser::parse_hierarchy_type(name))
         };
-        for name in ["StringBuilder", "java.lang.StringBuffer", "CharSequence"] {
+        for name in ["StringBuilder", "java.lang.StringBuffer", "CharSequence", "CharBuffer", "java.nio.CharBuffer"] {
             assert!(query(name, &facts), "{name}");
         }
         assert!(!query("String", &facts));
@@ -1113,6 +1165,37 @@ mod type_fact_lookup_session_tests {
         });
         assert!(!query("CharSequence", &facts));
         assert!(query("StringBuffer", &facts));
+        let mut source = facts.type_capability_overrides[0].clone();
+        source.type_name = "CharBuffer".into();
+        source.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source);
+        assert!(!query("CharBuffer", &facts));
+        assert!(query("java.nio.CharBuffer", &facts));
+    }
+
+    #[test]
+    fn erased_object_headers_respect_parsed_source_authority() {
+        let mut facts = facts_for(false);
+        let query = |name: &str, facts: &FactSet| {
+            let ty = crate::parser::parse_hierarchy_type(name);
+            let effective = EffectiveFacts::new(facts);
+            (effective.native_erased_object_carrier(&ty),
+                effective.native_shared_reference_carrier(&ty))
+        };
+        assert_eq!(query("Object", &facts), (true, true));
+        assert_eq!(query("java.lang.Object", &facts), (true, true));
+        let mut source = facts.type_capability_overrides[0].clone();
+        source.type_name = "Object".into();
+        source.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source);
+        assert_eq!(query("Object", &facts), (false, false));
+        assert_eq!(query("java.lang.Object", &facts), (true, true));
+        facts.hierarchy_overrides.push(HierarchyOverride {
+            type_name: "java.lang.Object".into(),
+            strategy: HierarchyStrategy::ConcreteStruct,
+            provenance: FactProvenance::UserOverride,
+        });
+        assert_eq!(query("java.lang.Object", &facts), (false, false));
     }
 
     #[test]
@@ -1123,17 +1206,35 @@ mod type_fact_lookup_session_tests {
                 .native_shared_reference_carrier(&crate::parser::parse_hierarchy_type(name))
         };
         for name in [
+            "Pattern",
+            "java.util.regex.Pattern",
+            "Matcher",
+            "java.util.regex.Matcher",
             "SplittableRandom",
             "java.util.SplittableRandom",
             "StringBuffer",
             "StringWriter",
             "java.io.OutputStreamWriter",
             "Writer",
+            "PrintStream",
+            "java.io.PrintStream",
             "java.lang.Appendable",
         ] {
             assert!(query(name, &facts), "{name}");
         }
         assert!(!query("Random", &facts));
+        let mut source_pattern = facts.type_capability_overrides[0].clone();
+        source_pattern.type_name = "Pattern".into();
+        source_pattern.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source_pattern);
+        assert!(!query("Pattern", &facts));
+        assert!(query("java.util.regex.Pattern", &facts));
+        let mut source_matcher = facts.type_capability_overrides[0].clone();
+        source_matcher.type_name = "Matcher".into();
+        source_matcher.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source_matcher);
+        assert!(!query("Matcher", &facts));
+        assert!(query("java.util.regex.Matcher", &facts));
         let mut source = facts.type_capability_overrides[0].clone();
         source.type_name = "SplittableRandom".into();
         source.provenance = FactProvenance::ParsedSource;
@@ -1149,6 +1250,12 @@ mod type_fact_lookup_session_tests {
         facts.type_capability_overrides.push(source);
         assert!(!query("Appendable", &facts));
         assert!(query("java.lang.Appendable", &facts));
+        let mut source = facts.type_capability_overrides[0].clone();
+        source.type_name = "PrintStream".into();
+        source.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source);
+        assert!(!query("PrintStream", &facts));
+        assert!(query("java.io.PrintStream", &facts));
     }
 
     #[test]

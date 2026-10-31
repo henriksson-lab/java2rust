@@ -172,6 +172,7 @@ pub enum SyntaxSlotCoercionPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewCoercionPolicy {
     NoViewChange,
+    ReferenceArrayDomain { sync: bool },
     BorrowStringView,
     OwnStringFromView,
     /// A view of an identity-preserving String borrows its reference carrier,
@@ -452,6 +453,8 @@ pub enum DispatchCoercionPolicy {
     ExternalInto {
         from_type: JavaType,
         to_type: JavaType,
+        /// Selected native protocol ABI; the Java name alone loses its domain.
+        target_carrier: Option<String>,
     },
     BoxDynTrait {
         trait_name: String,
@@ -469,6 +472,9 @@ pub enum DispatchCoercionPolicy {
         clone_source: bool,
     },
     EraseObject,
+    CheckedSequenceCast { synchronized: bool },
+    EraseSynchronizedObject,
+    LocalizeSynchronizedObject,
     CloneHierarchyToErasedObject,
     /// Clone the concrete Java reference, not its interface adapter box.
     CloneDynTraitToErasedObject {
@@ -512,6 +518,7 @@ impl DispatchCoercionPolicy {
     fn checked_cast_failure_policy(&self) -> Option<&InvalidCastPolicy> {
         match self {
             Self::NativeIterableListView { invalid_cast } => Some(invalid_cast),
+            Self::CheckedSequenceCast { .. } => Some(&InvalidCastPolicy::Panic),
             Self::DowncastClosedEnum { invalid_cast, .. }
             | Self::DowncastDynTrait { invalid_cast, .. }
             | Self::DowncastBoxedDynTrait { invalid_cast, .. }
@@ -1446,7 +1453,8 @@ pub fn rust_nominal_type_name_policy(java_ty: &JavaType) -> RustNominalTypeNameP
                 Some("JavaException".to_string())
             } else {
                 crate::stdlib::boxed_primitive_type(&canonical)
-                    .map(boxed_primitive_runtime_rust_type)
+                    .map(|primitive| crate::java_number_plan::numeric_wrapper_rust_name(primitive)
+                        .map(str::to_owned).unwrap_or_else(|| boxed_primitive_runtime_rust_type(primitive)))
                     .or_else(|| Some(crate::java_naming::rust_name_for_java_named_type(name)))
             }
         }
@@ -1630,6 +1638,11 @@ pub fn view_coercion_policy_with_effective_facts(
     target: &RustSlotShape,
     facts: &EffectiveFacts,
 ) -> ViewCoercionPolicy {
+    if actual.view == ViewShape::ReferenceArray && target.view == ViewShape::ReferenceArray
+        && actual.native_allocation.sync() != target.native_allocation.sync()
+    {
+        return ViewCoercionPolicy::ReferenceArrayDomain { sync: target.native_allocation.sync() };
+    }
     if actual.ownership == OwnershipShape::Owned
         && actual.view == ViewShape::Native
         && target.ownership == OwnershipShape::SharedBorrow
@@ -1754,6 +1767,21 @@ pub fn ownership_coercion_policy_with_effective_facts(
     target: &RustSlotShape,
     facts: &EffectiveFacts,
 ) -> OwnershipCoercionPolicy {
+    if actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+        && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        && target.ownership == OwnershipShape::Owned
+        && actual.java_ty == target.java_ty
+        && actual.dispatch == DispatchShape::Concrete && target.dispatch == DispatchShape::Concrete
+        && actual.view == ViewShape::Native && target.view == ViewShape::Native
+        && let JavaType::Named { name, .. } = &actual.java_ty
+        && { let placement = facts.storage_placement_for(name);
+            placement.shared() && placement.is_implemented() }
+    {
+        // The loan is of a canonical Rc/Arc carrier, not its class payload.
+        return OwnershipCoercionPolicy::RecoverOwnedWithClone {
+            policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty: actual.java_ty.clone() },
+        };
+    }
     if actual.ownership == OwnershipShape::Owned
         && target.ownership == OwnershipShape::Owned
         && matches!(actual.dispatch, DispatchShape::Concrete)
@@ -1847,6 +1875,28 @@ pub fn ownership_coercion_policy_with_effective_facts(
         && target.ownership == OwnershipShape::CopyValue
     {
         return OwnershipCoercionPolicy::RecoverOwnedCopyValue;
+    }
+    // A modeled Iterable owns a retained provider/factory header. Recovering
+    // an owned reference must retain that header, not materialize a sequence
+    // or require the erased element type to be Clone.
+    if actual.dispatch == DispatchShape::ErasedObject && actual.native_allocation.sync()
+        && target.ownership == OwnershipShape::Owned
+        && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+    {
+        return OwnershipCoercionPolicy::RecoverOwnedWithClone {
+            policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty: actual.java_ty.clone() },
+        };
+    }
+    if actual.java_ty == target.java_ty
+        && actual.dispatch == target.dispatch
+        && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        && actual.view == ViewShape::Native && target.view == ViewShape::Native
+        && target.ownership == OwnershipShape::Owned
+        && facts.native_iterable_element_type(&actual.java_ty).is_some()
+    {
+        return OwnershipCoercionPolicy::RecoverOwnedWithClone {
+            policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty:actual.java_ty.clone() },
+        };
     }
     if actual.java_ty == target.java_ty
         && actual.dispatch == target.dispatch
@@ -2042,6 +2092,54 @@ pub fn optional_shape_coercion_policy_with_facts(
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> OptionalShapeCoercionPolicy {
+    if (target.ownership == OwnershipShape::Owned
+        || (target.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+            && matches!(target.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)))
+        && genuine_native_optional_reference(target, &EffectiveFacts::new(facts))
+        && genuine_native_optional_reference(actual, &EffectiveFacts::new(facts))
+        && native_optional_descriptors_match(actual.nominal_java_type(), target.nominal_java_type())
+    {
+        let actual_null = crate::shape_projection::has_synthetic_outer_optional(actual);
+        let target_null = crate::shape_projection::has_synthetic_outer_optional(target);
+        if !actual_null && !target_null {
+            if target.ownership == OwnershipShape::Owned
+                && actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+                && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+            {
+                let actual_element_ty = actual.optional_element_type().unwrap();
+                let target_element_ty = target.optional_element_type().unwrap();
+                let actual_element = optional_element_slot_shape_with_facts(actual, actual_element_ty.clone(), facts);
+                let target_element = optional_element_slot_shape_with_facts(target, target_element_ty.clone(), facts);
+                // Borrow the genuine container, then recover each contained
+                // reference with its existing header/clone_box adapter. The
+                // map preserves an empty Optional; it is not an outer-null map.
+                return OptionalShapeCoercionPolicy::MapElement {
+                    actual_element_ty, target_element_ty, borrow_receiver: true,
+                    element_plan: Box::new(shape_coercion_plan_with_facts(&actual_element, &target_element, facts)),
+                };
+            }
+            // Borrow the immutable Java Optional container, not its payload.
+            return OptionalShapeCoercionPolicy::NoChange;
+        }
+        if !actual_null && target_null {
+            let element = optional_element_slot_shape_with_facts(
+                target, target.optional_element_type().unwrap(), facts,
+            );
+            return OptionalShapeCoercionPolicy::Wrap {
+                element_ty: actual.java_ty.clone(),
+                element_plan: Box::new(shape_coercion_plan_with_facts(actual, &element, facts)),
+            };
+        }
+        if actual_null && !target_null {
+            let element = optional_element_slot_shape_with_facts(
+                actual, actual.optional_element_type().unwrap(), facts,
+            );
+            return OptionalShapeCoercionPolicy::Unwrap {
+                element_ty: target.java_ty.clone(),
+                element_plan: Box::new(shape_coercion_plan_with_facts(&element, target, facts)),
+            };
+        }
+    }
     if let Some(element_ty) = target.optional_element_type()
         && actual.optional_element_type().is_none()
     {
@@ -2100,6 +2198,27 @@ pub fn optional_shape_coercion_policy_with_facts(
     OptionalShapeCoercionPolicy::NoChange
 }
 
+pub(crate) fn genuine_native_optional_reference(
+    shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+) -> bool {
+    let nominal = shape.nominal_java_type();
+    matches!(nominal, JavaType::Named { name, .. }
+        if matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
+            "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"))
+        && shape.optional_element_type().is_some()
+        && !facts.has_parsed_source_definition(nominal)
+}
+
+pub(crate) fn native_optional_descriptors_match(left: &JavaType, right: &JavaType) -> bool {
+    matches!((left, right), (
+        JavaType::Named { name: left, args: left_args },
+        JavaType::Named { name: right, args: right_args },
+    ) if crate::stdlib::canonical_external_receiver_type_key(left)
+        == crate::stdlib::canonical_external_receiver_type_key(right)
+        && left_args == right_args)
+}
+
 pub(crate) fn optional_element_slot_shape(
     option_shape: &RustSlotShape,
     element_ty: JavaType,
@@ -2142,7 +2261,9 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         if matches!(
             element_shape.ownership,
             OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
-        ) && let DispatchShape::BoxedDynTrait { trait_name } = &element_shape.dispatch
+        ) && !(option_shape.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+            && genuine_native_optional_reference(option_shape, &EffectiveFacts::new(facts)))
+            && let DispatchShape::BoxedDynTrait { trait_name } = &element_shape.dispatch
         {
             // Match signature rendering: a borrowed optional interface is
             // Option<&[mut] dyn Trait>, not an optional owned Box. Storage
@@ -2171,6 +2292,23 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         element_shape.java_ty = element_ty;
     }
     element_shape.normalize_owned_string_payload_view();
+    if genuine_native_optional_reference(option_shape, &EffectiveFacts::new(facts))
+        && !crate::shape_projection::has_synthetic_outer_optional(option_shape)
+    {
+        // A genuine Java container consumes its logical child; unwrapping a
+        // synthetic null shell above leaves the original descriptor intact.
+        let nominal = RustSlotShape::nominal_child_type_at_path(option_shape.nominal_java_type(), &[0])
+            .or_else(|| match option_shape.nominal_java_type() {
+                JavaType::Named { name, .. } => crate::stdlib::primitive_optional_payload(name)
+                    .map(JavaType::Primitive),
+                _ => None,
+            });
+        if let Some(nominal) = nominal {
+            element_shape.retain_nominal_java_type(&nominal);
+        }
+        element_shape.nested_native_allocations.clear();
+        element_shape.inherit_native_collection_child(option_shape, 0);
+    }
     if matches!(element_shape.java_ty, JavaType::String)
         && matches!(element_shape.ownership, OwnershipShape::SharedBorrow)
         && matches!(element_shape.view, ViewShape::Str)
@@ -2593,6 +2731,48 @@ pub fn dispatch_coercion_policy_with_facts(
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> DispatchCoercionPolicy {
+    let effective = EffectiveFacts::new(facts);
+    if effective.native_erased_object_carrier(&actual.java_ty)
+        && effective.native_erased_object_carrier(&target.java_ty)
+    {
+        // Nullable Object storage still contains the same erased reference.
+        // Optionality is adapted separately; a generic declaration's Concrete
+        // dispatch must not rebox an already erased nullable header.
+        return match (actual.native_allocation.sync(), target.native_allocation.sync()) {
+            (true, false) => DispatchCoercionPolicy::LocalizeSynchronizedObject,
+            (false, true) => unsupported_dispatch_coercion_policy(actual, target),
+            _ => DispatchCoercionPolicy::NoDispatchChange,
+        };
+    }
+    if actual.optional_element_type().is_none() && target.optional_element_type().is_none() {
+        if effective.native_erased_object_carrier(&actual.java_ty)
+            && effective.native_sequence_reference_carrier(&target.java_ty)
+        { return DispatchCoercionPolicy::CheckedSequenceCast { synchronized: target.native_allocation.sync() }; }
+        if effective.native_erased_object_carrier(&target.java_ty)
+            && target.native_allocation.sync() && actual.dispatch == DispatchShape::Concrete
+        {
+            return DispatchCoercionPolicy::EraseSynchronizedObject;
+        }
+        if target.dispatch == DispatchShape::ErasedObject && target.native_allocation.sync() {
+            if actual.dispatch == DispatchShape::ErasedObject {
+                return if actual.native_allocation.sync() {
+                    DispatchCoercionPolicy::NoDispatchChange
+                } else {
+                    // Any has already forgotten the original Send/Sync proof.
+                    // The solver must carry this demand back to the producer.
+                    unsupported_dispatch_coercion_policy(actual, target)
+                };
+            }
+            if actual.dispatch == DispatchShape::Concrete {
+                return DispatchCoercionPolicy::EraseSynchronizedObject;
+            }
+        }
+        if actual.dispatch == DispatchShape::ErasedObject && actual.native_allocation.sync()
+            && target.dispatch == DispatchShape::ErasedObject && !target.native_allocation.sync()
+        {
+            return DispatchCoercionPolicy::LocalizeSynchronizedObject;
+        }
+    }
     if target.view == ViewShape::ListInterface
         && EffectiveFacts::new(facts)
             .native_iterable_list_projection_element(&actual.java_ty, &target.java_ty)
@@ -2829,6 +3009,7 @@ pub fn dispatch_coercion_policy_with_facts(
         return DispatchCoercionPolicy::ExternalInto {
             from_type: actual.java_ty.clone(),
             to_type: target.java_ty.clone(),
+            target_carrier: None,
         };
     }
     match (&actual.dispatch, &target.dispatch) {
@@ -3089,15 +3270,7 @@ pub fn dispatch_coercion_policy_with_facts(
                 RuntimeTypeTargetPolicy::Nominal { target_type } => {
                     // The carrier holds the handle, so the downcast must ask for
                     // it; recovering `T` would hand back a copy.
-                    let placement = match &target.java_ty {
-                        JavaType::Named { name, .. } => facts.storage_placement_for(name),
-                        _ => Default::default(),
-                    };
-                    let target_type = if placement.shared() && placement.is_implemented() {
-                        placement.wrap(target_type)
-                    } else {
-                        target_type
-                    };
+                    let target_type = erased_runtime_target_type(target, target_type, facts);
                     DispatchCoercionPolicy::DowncastErasedObject {
                         target_type,
                         borrowed: matches!(
@@ -3153,11 +3326,13 @@ fn source_boxed_interface_upcast_policy(
         DispatchShape::Concrete => java_type_name_for_dispatch(&actual.java_ty)?,
         _ => return None,
     };
-    let DispatchShape::BoxedDynTrait {
-        trait_name: target_trait,
-    } = &target.dispatch
-    else {
-        return None;
+    // An owned DynTrait slot has the same physical Box carrier as an
+    // explicitly boxed slot. Borrowed trait views remain excluded below.
+    let target_trait = match &target.dispatch {
+        DispatchShape::BoxedDynTrait { trait_name } | DispatchShape::DynTrait { trait_name } => {
+            trait_name
+        }
+        _ => return None,
     };
     if target.ownership != OwnershipShape::Owned
         || !object_safe_trait_boundary(&actual.java_ty, facts)
@@ -3418,6 +3593,18 @@ fn external_conversion_adapter_policy(
         ExternalConversionAdapterKind::Into => Some(DispatchCoercionPolicy::ExternalInto {
             from_type: actual.java_ty.clone(),
             to_type: target.java_ty.clone(),
+            // A native String/sequence facade conversion must construct the
+            // selected Local/Sync protocol carrier. Re-rendering CharSequence
+            // from its Java name silently chooses Local even for Sync storage.
+            // Source definitions are excluded by EffectiveFacts, and the
+            // explicit adapter above still proves this widening is modeled.
+            target_carrier: (EffectiveFacts::new(facts)
+                .native_sequence_reference_carrier(&target.java_ty)
+                && (actual.java_ty == JavaType::String || EffectiveFacts::new(facts)
+                    .native_text_reference_carrier(&actual.java_ty)))
+                .then(|| crate::slot_render::functional_slot_carrier_name(
+                    target, &EffectiveFacts::new(facts)))
+                .flatten(),
         }),
     }
 }
@@ -3473,6 +3660,7 @@ fn java_collection_conversion_policy(
     (actual_kind != target_kind && compatible).then(|| DispatchCoercionPolicy::ExternalInto {
         from_type: actual.java_ty.clone(),
         to_type: target.java_ty.clone(),
+        target_carrier: None,
     })
 }
 
@@ -3640,6 +3828,18 @@ fn unsupported_dispatch_coercion_policy_with_fallback(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NumericReferenceCoercion {
+    Box { wrapper: String, followup: Box<ShapeCoercionPlan> },
+    Unbox { followup: Box<ShapeCoercionPlan> },
+    NumberView { sync: bool, followup: Box<ShapeCoercionPlan> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SequenceErasureKind { Native, LocalView, SyncView, Provider }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SequenceErasurePolicy { pub kind: SequenceErasureKind, pub synchronized: bool }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeCoercionPlan {
     actual: RustSlotShape,
     target: RustSlotShape,
@@ -3650,6 +3850,8 @@ pub struct ShapeCoercionPlan {
     primitive_widening: Option<PrimitiveWideningPolicy>,
     native_allocation: NativeAllocationCoercionPolicy,
     erased_array_adapter: ErasedArrayAdapter,
+    numeric_reference: Option<NumericReferenceCoercion>,
+    sequence_erasure: Option<SequenceErasurePolicy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3701,19 +3903,29 @@ pub fn shape_coercion_plan_with_facts(
             .optional_element_type()
             .unwrap_or_else(|| shape.java_ty.clone());
         let native_sam = effective.native_functional_carrier(&base).is_some();
+        let native_sequence = effective.native_sequence_reference_carrier(&base);
         let retained_view = matches!(shape.view, ViewShape::Slice | ViewShape::JavaSemanticHash)
             && effective
                 .retained_native_collection_kind(&shape.java_ty)
                 .is_some();
         let allocation = if matches!(
             shape.view,
-            ViewShape::ListInterface | ViewShape::ReferenceArray
+            ViewShape::ListInterface
         ) {
             // This operation view owns its receiver reference internally.
             // A synchronized receiver does not add an outer Arc/Mutex or
             // change the local view's ABI.
             Default::default()
-        } else if native_sam {
+        } else if shape.view == ViewShape::ReferenceArray {
+            // The operation header owns the backing reference internally;
+            // sync chooses its physical view ABI, never an outer payload shell.
+            if shape.native_allocation.sync() {
+                crate::storage_strategy::StoragePlacement::new(true, false, true)
+            } else { Default::default() }
+        } else if native_sam || native_sequence || effective.native_erased_object_carrier(&base)
+            || (effective.native_erased_object_carrier(&counterpart.java_ty)
+                && !crate::slot_render::native_allocation_has_outer_carrier(&shape.java_ty, &effective))
+        {
             if shape.native_allocation.sync() {
                 crate::storage_strategy::StoragePlacement::new(true, false, true)
             } else {
@@ -3764,6 +3976,31 @@ pub fn shape_coercion_plan_with_facts(
         primitive_widening_policy(&actual.java_ty, &target.java_ty)
             .filter(|policy| policy.widens()),
     );
+    if actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+        && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        && target.ownership == OwnershipShape::Owned
+        && genuine_native_optional_reference(actual, &EffectiveFacts::new(facts))
+        && matches!(plan.optional(), OptionalShapeCoercionPolicy::MapElement { borrow_receiver: true, .. })
+    {
+        // Recovery is fully described by the genuine contained-reference
+        // plan. Do not advertise a blanket Option<T>:Clone shortcut: a source
+        // interface payload may require clone_box rather than Rust Clone.
+        plan.ownership = OwnershipCoercionPolicy::NoOwnershipChange;
+    }
+    if actual.optional_element_type().is_none() && target.optional_element_type().is_none()
+        && EffectiveFacts::new(facts).native_erased_object_carrier(&target.java_ty)
+        && matches!(plan.dispatch(), DispatchCoercionPolicy::EraseObject | DispatchCoercionPolicy::EraseSynchronizedObject)
+    {
+        let effective = EffectiveFacts::new(facts);
+        let kind = if effective.native_sequence_reference_carrier(&actual.java_ty) {
+            Some(if actual.native_allocation.sync() { SequenceErasureKind::SyncView } else { SequenceErasureKind::LocalView })
+        } else if actual.java_ty == JavaType::String || effective.native_text_reference_carrier(&actual.java_ty) {
+            Some(SequenceErasureKind::Native)
+        } else if effective.has_parsed_source_definition(&actual.java_ty)
+            && facts.hierarchy_subtype_policy(&actual.java_ty, &crate::parser::parse_hierarchy_type("java.lang.CharSequence")).reaches()
+        { Some(SequenceErasureKind::Provider) } else { None };
+        plan.sequence_erasure = kind.map(|kind| SequenceErasurePolicy { kind, synchronized: target.native_allocation.sync() });
+    }
     if let JavaType::Array(element) = &actual.java_ty {
         let element =
             crate::types::optional_element_type(element).unwrap_or_else(|| (**element).clone());
@@ -3774,6 +4011,32 @@ pub fn shape_coercion_plan_with_facts(
         {
             plan.erased_array_adapter = ErasedArrayAdapter::ErasedObject;
         }
+    }
+    if actual.optional_element_type().is_none() && target.optional_element_type().is_none() {
+        let effective = EffectiveFacts::new(facts);
+        let source_wrapper = effective.native_boxed_number_primitive(&actual.java_ty);
+        let target_wrapper = effective.native_boxed_number_primitive(&target.java_ty);
+        let target_number = effective.native_number_reference_carrier(&target.java_ty);
+        let target_object = matches!(&target.java_ty, JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "Object" | "java.lang.Object") && effective.allows_platform_hierarchy_fallback(name));
+        plan.numeric_reference = if let JavaType::Primitive(primitive) = actual.java_ty
+            && let Some(wrapper) = crate::java_number_plan::numeric_wrapper_rust_name(primitive)
+            && (target_wrapper == Some(primitive) || target_number || target_object)
+        {
+            let mut produced = RustSlotShape::for_storage(crate::java_number_plan::numeric_wrapper_java_type(primitive).unwrap());
+            produced.dispatch = DispatchShape::Concrete; produced.ownership = OwnershipShape::Owned;
+            Some(NumericReferenceCoercion::Box { wrapper: wrapper.into(),
+                followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
+        } else if let Some(primitive) = source_wrapper
+            && matches!(target.java_ty, JavaType::Primitive(_))
+        {
+            let produced = RustSlotShape::for_storage(JavaType::Primitive(primitive));
+            Some(NumericReferenceCoercion::Unbox { followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
+        } else if source_wrapper.is_some() && target_number {
+            let mut produced = target.clone(); produced.ownership = OwnershipShape::Owned;
+            Some(NumericReferenceCoercion::NumberView { sync: target.native_allocation.sync(),
+                followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
+        } else { None };
     }
     plan
 }
@@ -3811,12 +4074,35 @@ impl ShapeCoercionPlan {
         } else {
             ErasedArrayAdapter::IdentityOnly
         };
-        let native_allocation = if actual.native_allocation == target.native_allocation
+        let native_allocation = if matches!(view, ViewCoercionPolicy::ReferenceArrayDomain { .. })
+            || actual.native_allocation == target.native_allocation
             || (!actual.native_allocation.shared() && !target.native_allocation.shared())
             // Erasure boxes the existing carrier; the Object slot has no
             // collection allocation to convert to. Preserve its identity.
             || matches!(dispatch, DispatchCoercionPolicy::EraseObject
-                | DispatchCoercionPolicy::NativeIterableListView { .. })
+                | DispatchCoercionPolicy::EraseSynchronizedObject
+                | DispatchCoercionPolicy::LocalizeSynchronizedObject
+                | DispatchCoercionPolicy::CheckedSequenceCast { .. }
+                // A checked payload cast recovers the original typed handle;
+                // it does not change the erased storage's allocation domain.
+                | DispatchCoercionPolicy::DowncastErasedObject { .. }
+                | DispatchCoercionPolicy::NativeIterableListView { .. }
+                // A selected native sequence adapter copies the original
+                // String/builder/buffer header into its protocol carrier.
+                // It does not relocate an allocation or upgrade local Any.
+                | DispatchCoercionPolicy::ExternalInto { target_carrier: Some(_), .. })
+            // Optional transport delegates its complete carrier conversion to
+            // the element plan. Option itself introduces no allocation shell.
+            || match &optional {
+                OptionalShapeCoercionPolicy::MapElement { element_plan, .. }
+                | OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+                | OptionalShapeCoercionPolicy::Unwrap { element_plan, .. } =>
+                    matches!(element_plan.native_allocation(), NativeAllocationCoercionPolicy::Preserve),
+                OptionalShapeCoercionPolicy::NoChange => false,
+            }
+            || (actual.dispatch == DispatchShape::ErasedObject
+                && target.dispatch == DispatchShape::ErasedObject
+                && !matches!(optional, OptionalShapeCoercionPolicy::NoChange))
         {
             NativeAllocationCoercionPolicy::Preserve
         } else {
@@ -3835,6 +4121,8 @@ impl ShapeCoercionPlan {
             primitive_widening,
             native_allocation,
             erased_array_adapter,
+            numeric_reference: None,
+            sequence_erasure: None,
         }
     }
 
@@ -3870,6 +4158,9 @@ impl ShapeCoercionPlan {
         self.primitive_widening
     }
 
+    pub fn numeric_reference(&self) -> Option<&NumericReferenceCoercion> { self.numeric_reference.as_ref() }
+    pub fn sequence_erasure(&self) -> Option<SequenceErasurePolicy> { self.sequence_erasure }
+
     pub fn native_allocation(&self) -> &NativeAllocationCoercionPolicy {
         &self.native_allocation
     }
@@ -3880,6 +4171,12 @@ impl ShapeCoercionPlan {
     }
 
     pub fn unsupported_diagnostics(&self) -> Vec<ConversionDiagnostic> {
+        if let Some(numeric) = &self.numeric_reference {
+            return match numeric {
+                NumericReferenceCoercion::Box { followup, .. } | NumericReferenceCoercion::Unbox { followup }
+                | NumericReferenceCoercion::NumberView { followup, .. } => followup.unsupported_diagnostics(),
+            };
+        }
         let mut diagnostics = Vec::new();
         diagnostics.extend(self.native_allocation.unsupported_diagnostic());
         diagnostics.extend(self.dispatch.unsupported_diagnostics());
@@ -4092,7 +4389,12 @@ pub enum InstanceOfCheck {
     ErasedIterable {
         optional: bool,
     },
+    ErasedSequence { optional: bool },
     ErasedReferenceArray {
+        optional: bool,
+    },
+    ErasedArrayRuntimeClass {
+        class_name: String,
         optional: bool,
     },
     ThrowableType {
@@ -4264,11 +4566,21 @@ pub fn instanceof_target_policy(target: &RustSlotShape, facts: &FactSet) -> Inst
 ///
 /// A shared source type is boxed as its handle, so both the runtime type test
 /// and the downcast have to name `Rc<T>`/`Arc<T>` rather than `T`.
-fn erased_runtime_target_type(
+pub(crate) fn erased_runtime_target_type(
     target: &RustSlotShape,
     target_type: String,
     facts: &FactSet,
 ) -> String {
+    if matches!(&target.java_ty, JavaType::Named { args, .. } if !args.is_empty())
+        && EffectiveFacts::new(facts).has_parsed_source_definition(&target.java_ty)
+    {
+        // The original payload keeps its complete instantiated source type.
+        // A nominal base name alone is not a Rust runtime downcast target.
+        return crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts(
+            &RustSlotShape::for_storage(target.java_ty.clone()),
+            facts,
+        ));
+    }
     if target.java_ty == JavaType::String {
         // Erasure stores the canonical owning carrier, never a borrowed view
         // or its nominal Java/Rust spelling. Keep type tests and downcasts on
@@ -4294,6 +4606,9 @@ pub fn plan_instanceof_check_with_facts(
     target: &RustSlotShape,
     facts: &FactSet,
 ) -> InstanceOfCheck {
+    if EffectiveFacts::new(facts).native_erased_object_carrier(&actual.java_ty)
+        && EffectiveFacts::new(facts).native_sequence_reference_carrier(&target.java_ty)
+    { return InstanceOfCheck::ErasedSequence { optional: actual.optional_element_type().is_some() }; }
     if actual.dispatch == DispatchShape::ErasedObject {
         let effective = EffectiveFacts::new(facts);
         if let JavaType::Named { name, args } = &target.java_ty
@@ -4331,7 +4646,9 @@ pub fn plan_instanceof_check_with_facts(
     if is_java_serializable_marker_type(&target.java_ty) {
         return InstanceOfCheck::JavaSerializableMarker;
     }
-    if is_java_number_marker_type(&target.java_ty) {
+    if is_java_number_marker_type(&target.java_ty)
+        && EffectiveFacts::new(facts).native_number_reference_carrier(&target.java_ty)
+    {
         return InstanceOfCheck::JavaNumberMarker;
     }
     let actual_ty = actual
@@ -4725,6 +5042,7 @@ fn closed_enum_name(shape: &RustSlotShape) -> &str {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotConversionPlan {
+    NativeSequenceReturn { carrier: String, optional: bool, followup: Box<SlotConversionPlan> },
     Shape(ShapeCoercionPlan),
     Syntax(SyntaxCoercionPlan),
     OptionalConstruction(OptionalSlotConstructionPlan),
@@ -4741,6 +5059,7 @@ pub enum SlotConversionPlan {
 impl SlotConversionPlan {
     pub fn unsupported_diagnostics(&self) -> Vec<ConversionDiagnostic> {
         match self {
+            SlotConversionPlan::NativeSequenceReturn { followup, .. } => followup.unsupported_diagnostics(),
             SlotConversionPlan::Shape(plan) => plan.unsupported_diagnostics(),
             SlotConversionPlan::OptionalConstruction(plan) => {
                 plan.element_plan().unsupported_diagnostics()
@@ -5084,6 +5403,7 @@ pub fn plan_cast_conversion_from_actual(
     crate::shape_projection::preserve_reference_cast_nullability(&actual, &mut target);
     let default_facts = FactSet::default();
     let facts = ctx.facts().unwrap_or(&default_facts);
+    crate::shape_projection::preserve_erased_sequence_cast_domain(&actual, &mut target, facts);
     crate::shape_projection::preserve_owned_interface_upcast(&actual, &mut target, facts);
     let list_projection =
         crate::shape_projection::project_native_iterable_list_view(&actual, &mut target, facts);
@@ -5580,6 +5900,36 @@ pub fn lowered_slot_conversion_plan_with_facts(
             Slot::Assignment(_) | Slot::Return(_) | Slot::Argument(_),
         ) => slot_conversion_plan_with_facts(java_shape, slot, facts),
         (
+            LoweredType::RustOwned { java_shape, rust_type_name },
+            Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target),
+        ) if rust_type_name == "CharSequence"
+            && EffectiveFacts::new(facts).native_sequence_reference_carrier(&java_shape.java_ty)
+            && EffectiveFacts::new(facts).native_sequence_reference_carrier(&target.java_ty) => {
+            let mut produced = (**java_shape).clone();
+            produced.ownership = OwnershipShape::Owned;
+            produced.native_allocation = target.native_allocation;
+            SlotConversionPlan::NativeSequenceReturn {
+                carrier: crate::slot_render::functional_slot_carrier_name(target, &EffectiveFacts::new(facts)).unwrap(),
+                optional: false,
+                followup: Box::new(slot_conversion_plan_with_facts(&produced, slot, facts)),
+            }
+        }
+        (
+            LoweredType::OptionalRustOwned { option_shape, rust_type_name },
+            Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target),
+        ) if rust_type_name == "CharSequence"
+            && EffectiveFacts::new(facts).native_sequence_reference_carrier(&option_shape.java_ty)
+            && EffectiveFacts::new(facts).native_sequence_reference_carrier(&target.java_ty) => {
+            let mut produced = (**option_shape).clone();
+            produced.ownership = OwnershipShape::Owned;
+            produced.native_allocation = target.native_allocation;
+            SlotConversionPlan::NativeSequenceReturn {
+                carrier: crate::slot_render::functional_slot_carrier_name(target, &EffectiveFacts::new(facts)).unwrap(),
+                optional: true,
+                followup: Box::new(slot_conversion_plan_with_facts(&produced, slot, facts)),
+            }
+        }
+        (
             LoweredType::RustOwned { java_shape: _, .. },
             Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target),
         ) if slot_or_optional_element_targets_erased_object(target) => {
@@ -5650,6 +6000,19 @@ pub fn lowered_slot_conversion_plan_with_facts(
             },
             Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target),
         ) => {
+            if element_shape.native_allocation.sync()
+                && EffectiveFacts::new(facts).native_erased_object_carrier(&element_shape.java_ty)
+                && EffectiveFacts::new(facts).native_erased_object_carrier(&target.java_ty)
+            {
+                // This nullable payload is a typed Clone header, not a local
+                // Box<dyn Any>. Preserve its physical domain through unwrap
+                // and let the normal shape plan copy/borrow the header.
+                let mut carrier = (**option_shape).clone();
+                carrier.ownership = element_shape.ownership;
+                return SlotConversionPlan::Shape(shape_coercion_plan_with_facts(
+                    &carrier, target, facts,
+                ));
+            }
             if slot_or_optional_element_targets_erased_object(target) {
                 SlotConversionPlan::OptionalRustBorrowedFacadeReturn(
                     RustBorrowedFacadeReturnPolicy::with_source_erased_object(
@@ -5831,6 +6194,161 @@ fn java_type_is_erased_object_like(java_ty: &JavaType) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn native_optional_owned_storage_preserves_empty_and_canonical_reference_recovery() {
+        let parsed = crate::parser::parse_java_source("interface Source {} class Packet {}");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = resolved.facts.clone();
+        facts.storage_strategies.insert("Packet".into(),
+            crate::storage_strategy::TypeStorageFacts::default()
+                .with_locally_aliased(true).with_mutated(true));
+        let shape = |payload: &str, nullable: bool, ownership| {
+            let nominal = crate::parser::parse_hierarchy_type(&format!("java.util.Optional<{payload}>"));
+            let mut shape = RustSlotShape::for_storage(if nullable {
+                crate::types::optional_java_type(nominal.clone())
+            } else { nominal.clone() });
+            shape.retain_nominal_java_type(&nominal);
+            shape.ownership = ownership;
+            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            shape
+        };
+        let emit = |actual: &RustSlotShape, target: &RustSlotShape| {
+            let plan = shape_coercion_plan_with_facts(actual, target, &facts);
+            let emitted = crate::emit::emit_expr(&crate::coercion::apply_shape_coercion_plan(
+                crate::rust_ir::RustExpr::Var("value".into()), &plan,
+            ));
+            (plan, emitted)
+        };
+        let target = shape("Packet", true, OwnershipShape::Owned);
+        let (plan, emitted) = emit(&shape("Packet", false, OwnershipShape::Owned), &target);
+        assert!(matches!(plan.optional(), OptionalShapeCoercionPolicy::Wrap { .. }));
+        assert_eq!(emitted, "Some(value)", "empty inner None is a present Java Optional");
+        for target_null in [false, true] {
+            let actual = shape("Packet", false, OwnershipShape::SharedBorrow);
+            let (plan, emitted) = emit(&actual, &shape("Packet", target_null, OwnershipShape::Owned));
+            assert!(emitted.contains("value.as_ref().map("), "{plan:?}: {emitted}");
+            assert!(emitted.contains("Clone::clone(value)"), "clone the canonical Rc/Arc payload header: {emitted}");
+            assert!(!emitted.contains("compile_error!"), "{plan:?}: {emitted}");
+            assert_eq!(emitted.starts_with("Some("), target_null, "{emitted}");
+        }
+        let actual = shape("Packet", true, OwnershipShape::SharedBorrow);
+        let (plan, emitted) = emit(&actual, &target);
+        assert!(emitted.contains("value.as_ref().map("), "preserve both null and empty layers: {plan:?}: {emitted}");
+        assert!(!emitted.contains("compile_error!"), "{plan:?}: {emitted}");
+        assert!(!emitted.ends_with(".cloned()"), "contained-reference adapter owns recovery: {emitted}");
+
+        let mut source = shape("Source", false, OwnershipShape::SharedBorrow);
+        source.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Source".into() };
+        source.view = ViewShape::DynTraitView;
+        let mut target = source.clone();
+        target.ownership = OwnershipShape::Owned;
+        let (plan, emitted) = emit(&source, &target);
+        assert!(emitted.contains(".clone_box()"), "source interface retains its canonical header: {plan:?}: {emitted}");
+        assert!(!emitted.contains("Clone::clone"), "source trait objects do not gain blanket Rust Clone: {emitted}");
+        assert!(!emitted.contains("compile_error!"), "{plan:?}: {emitted}");
+    }
+
+    #[test]
+    fn native_optional_carrier_arguments_borrow_container_before_nullable_projection() {
+        let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<Packet>");
+        let shape = |nullable, ownership| {
+            let mut shape = RustSlotShape::for_storage(if nullable {
+                crate::types::optional_java_type(nominal.clone())
+            } else { nominal.clone() });
+            shape.retain_nominal_java_type(&nominal);
+            shape.ownership = ownership;
+            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            shape
+        };
+        let facts = FactSet::default();
+        for (actual_null, target_null) in [(false, false), (false, true), (true, true), (true, false)] {
+            let actual = shape(actual_null, OwnershipShape::Owned);
+            let target = shape(target_null, OwnershipShape::SharedBorrow);
+            let plan = shape_coercion_plan_with_facts(&actual, &target, &facts);
+            match (actual_null, target_null, plan.optional()) {
+                (false, false, OptionalShapeCoercionPolicy::NoChange) => {
+                    assert_eq!(plan.ownership(), &OwnershipCoercionPolicy::BorrowOwnedValue);
+                }
+                (false, true, OptionalShapeCoercionPolicy::Wrap { element_plan, .. })
+                | (true, false, OptionalShapeCoercionPolicy::Unwrap { element_plan, .. })
+                | (true, true, OptionalShapeCoercionPolicy::MapElement { element_plan, .. }) => {
+                    assert!(matches!(element_plan.optional(), OptionalShapeCoercionPolicy::NoChange),
+                        "the genuine Optional must remain whole: {plan:?}");
+                    assert_eq!(element_plan.ownership(), &OwnershipCoercionPolicy::BorrowOwnedValue);
+                }
+                _ => panic!("unexpected logical-container conversion: {plan:?}"),
+            }
+            let emitted = crate::emit::emit_expr(&crate::coercion::apply_shape_coercion_plan(
+                crate::rust_ir::RustExpr::Var("value".into()), &plan,
+            ));
+            let expected = match (actual_null, target_null) {
+                (false, false) => Some("&value"),
+                (false, true) => Some("Some(&value)"),
+                (true, true) => Some("value.as_ref()"),
+                _ => None,
+            };
+            if let Some(expected) = expected {
+                assert_eq!(emitted, expected,
+                    "argument adaptation preserves one logical container: {plan:?}");
+            }
+        }
+        let parsed = crate::parser::parse_java_source("class Optional<T> {}");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let shadow = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("Optional<Packet>"));
+        assert!(!genuine_native_optional_reference(&shadow, &EffectiveFacts::new(&resolved.facts)),
+            "a source Optional declaration does not use the native container protocol");
+    }
+
+    #[test]
+    fn nullable_object_carriers_preserve_their_domain_across_generic_dispatch_views() {
+        use super::*;
+        let facts = FactSet::default();
+        for nullable in [false, true] {
+            let java_ty = crate::parser::parse_type("Object");
+            let java_ty = if nullable { crate::types::optional_java_type(java_ty) } else { java_ty };
+            let mut actual = RustSlotShape::for_storage(java_ty);
+            actual.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
+            let mut target = actual.clone();
+            actual.dispatch = DispatchShape::Concrete;
+            target.dispatch = DispatchShape::ErasedObject;
+            target.view = ViewShape::ErasedObjectView;
+            assert_eq!(dispatch_coercion_policy_with_facts(&actual, &target, &facts),
+                DispatchCoercionPolicy::NoDispatchChange);
+            actual.native_allocation = crate::storage_strategy::StoragePlacement::default();
+            assert!(matches!(dispatch_coercion_policy_with_facts(&actual, &target, &facts),
+                DispatchCoercionPolicy::Unsupported { .. }));
+        }
+    }
+
+    #[test]
+    fn native_number_type_test_respects_parsed_source_shadowing() {
+        use crate::{facts::{FactProvenance, FactSet, TypeCapabilityOverride}, java_ir::JavaType, slot_shape::{DispatchShape, RustSlotShape}};
+        let mut actual = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("Object"));
+        actual.dispatch = DispatchShape::ErasedObject;
+        let mut facts = FactSet::default();
+        facts.type_capability_overrides.push(TypeCapabilityOverride {
+            type_name: "Number".into(), copy: None, clone: None, string_like: None,
+            sequence_like: None, implements: vec![], extends: None, final_type: None,
+            object_safe_trait: None, provenance: FactProvenance::ParsedSource,
+        });
+        let source = RustSlotShape::for_storage(JavaType::Named { name: "Number".into(), args: vec![] });
+        assert!(!matches!(super::plan_instanceof_check_with_facts(&actual, &source, &facts), super::InstanceOfCheck::JavaNumberMarker));
+        let native = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.lang.Number"));
+        assert!(matches!(super::plan_instanceof_check_with_facts(&actual, &native, &facts), super::InstanceOfCheck::JavaNumberMarker));
+    }
+    #[test]
+    fn explicit_sequence_adapter_keeps_the_selected_physical_domain() {
+        let actual = crate::slot_shape::RustSlotShape::conservative(crate::java_ir::JavaType::String);
+        for (sync, carrier) in [(false, "JavaLocalCharSequence"), (true, "JavaSyncCharSequence")] {
+            let mut target = crate::slot_shape::RustSlotShape::conservative(
+                crate::parser::parse_hierarchy_type("CharSequence"));
+            target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, sync);
+            let plan = super::shape_coercion_plan_with_facts(&actual, &target, &crate::facts::FactSet::default());
+            assert_eq!(plan.native_allocation(), &super::NativeAllocationCoercionPolicy::Preserve);
+            let policy = plan.dispatch();
+            assert!(matches!(policy, super::DispatchCoercionPolicy::ExternalInto { target_carrier: Some(selected), .. } if selected == carrier), "{policy:?}");
+        }
+    }
+    #[test]
     fn selected_trait_dispatch_uses_payload_arguments_through_nullable_carriers() {
         use super::*;
         let pair = crate::parser::parse_type("Pair<String, Integer>");
@@ -5900,7 +6418,7 @@ mod tests {
                 | DispatchCoercionPolicy::CloneBoxDynTrait { trait_name } => trait_name,
                 other => panic!("unexpected policy: {other:?}"),
             };
-            assert_eq!(path, "Pair<String, i32>");
+            assert_eq!(path, "Pair<String, JavaBoxedInteger>");
         }
     }
 
@@ -6960,6 +7478,34 @@ mod tests {
             dispatch_coercion_policy_with_facts(&actual, &target, &FactSet::default()),
             DispatchCoercionPolicy::NoDispatchChange
         );
+    }
+
+    #[test]
+    fn nullable_erased_class_cast_recovers_owner_without_promoting_erased_storage() {
+        let facts = FactSet::default();
+        let object = JavaType::Named { name: "java.lang.Object".into(), args: vec![] };
+        let mut source = RustSlotShape::for_storage(crate::types::optional_java_type(object.clone()));
+        source.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
+        for name in ["StringBuilder", "StringBuffer", "java.nio.CharBuffer"] {
+            let target = RustSlotShape::for_storage(crate::types::optional_java_type(JavaType::Named {
+                name: name.into(), args: vec![],
+            }));
+            let plan = shape_coercion_plan_with_facts(&source, &target, &facts);
+            assert!(plan.may_throw_class_cast(), "{name}: {plan:?}");
+            assert!(plan.unsupported_diagnostics().is_empty(), "{name}: {plan:?}");
+        }
+        let mut local = source.clone();
+        local.native_allocation = Default::default();
+        let promotion = shape_coercion_plan_with_facts(&local, &source, &facts);
+        assert!(!promotion.unsupported_diagnostics().is_empty(), "local Any has no transferable storage proof");
+        let mut local_sequence = RustSlotShape::for_storage(crate::types::optional_java_type(JavaType::Named {
+            name: "java.lang.CharSequence".into(), args: vec![],
+        }));
+        local_sequence.native_allocation = Default::default();
+        let mut sync_sequence = local_sequence.clone();
+        sync_sequence.native_allocation = source.native_allocation;
+        let promotion = shape_coercion_plan_with_facts(&local_sequence, &sync_sequence, &facts);
+        assert!(!promotion.unsupported_diagnostics().is_empty(), "local sequence has no transferable provider proof");
     }
 
     #[test]

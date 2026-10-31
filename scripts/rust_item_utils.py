@@ -350,3 +350,77 @@ def top_level_macro_items(text: str) -> list[dict]:
         outer_depths = rust_delimiter_depths(line, outer_depths)
         index += 1
     return items
+
+
+_RUST_CHAR_LITERAL = re.compile(r"'(?:[^'\\\r\n]|\\(?:[nrt0\\'\"]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}))'")
+_RUST_RAW_LITERAL = re.compile(r'(?:b|c)?r(#+)?"')
+
+
+@cache
+def _rust_structural_brace_line(line: str, lexical_state: tuple[str, int]):
+    """Carry Rust literal/comment state across lines of an item-copy pass."""
+    mode, level = lexical_state
+    opened = closed = index = 0
+    while index < len(line):
+        if mode == "raw":
+            end = line.find('"' + '#' * level, index)
+            if end < 0:
+                return (opened, closed), (mode, level)
+            index = end + 1 + level
+            mode, level = "code", 0
+            continue
+        ch, following = line[index], line[index:index + 2]
+        if mode == "block":
+            if following == "/*":
+                level += 1
+                index += 2
+            elif following == "*/":
+                level -= 1
+                index += 2
+                if level == 0:
+                    mode = "code"
+            else:
+                index += 1
+            continue
+        if mode in {"string", "char"}:
+            if ch == "\\":
+                index += 2
+            elif ch == ('"' if mode == "string" else "'"):
+                mode = "code"
+                index += 1
+            else:
+                index += 1
+            continue
+        if following == "//":
+            break
+        if following == "/*":
+            mode, level = "block", 1
+            index += 2
+            continue
+        raw = _RUST_RAW_LITERAL.match(line, index)
+        if raw:
+            mode, level = "raw", len(raw.group(1) or "")
+            index = raw.end()
+            continue
+        if ch == '"':
+            mode = "string"
+        elif ch == "'" and _RUST_CHAR_LITERAL.match(line, index):
+            mode = "char"
+        elif ch == "{":
+            opened += 1
+        elif ch == "}":
+            closed += 1
+        index += 1
+    return (opened, closed), (mode, level)
+
+
+def rust_structural_brace_lines(lines):
+    """Count code braces, excluding even multiline literals and nested comments."""
+    state = ("code", 0)
+    for line in lines:
+        counts, state = _rust_structural_brace_line(line, state)
+        yield counts
+
+
+def rust_structural_brace_counts(line: str) -> tuple[int, int]:
+    return _rust_structural_brace_line(line, ("code", 0))[0]

@@ -6,7 +6,8 @@ module="${NUMBERS_MODULE:-primes}"
 case "$module" in
   primes|rootfinder|core|complex|arrays) modules=("$module") ;;
   quaternion|angle|fraction) modules=(core "$module") ;;
-  *) echo 'NUMBERS_MODULE must be primes, rootfinder, core, complex, quaternion, angle, fraction or arrays' >&2; exit 1 ;;
+  field) modules=(core fraction field) ;;
+  *) echo 'NUMBERS_MODULE must be primes, rootfinder, core, complex, quaternion, angle, fraction, arrays or field' >&2; exit 1 ;;
 esac
 bash "$repo_root/scripts/prepare-commons-numbers-1.3.sh"
 manifest="$repo_root/scripts/focus-sets/commons-numbers-1.3-all.txt"

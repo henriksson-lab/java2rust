@@ -564,6 +564,9 @@ pub(crate) fn program_projects_java_enum_bound(
 /// `Comparable` maps to `Ord`; the generated support library blanket-implements
 /// `JavaComparable` (and therefore `compare_to`) for every `T: Ord`.
 pub(crate) fn jdk_type_param_bound_rust_bounds(bound: &str, args: &[JavaType]) -> Vec<String> {
+    if args.is_empty() && crate::java_append_plan::native_appendable_bound_name(bound) {
+        return vec!["JavaAppendableReference".into()];
+    }
     if args.is_empty()
         && let Some(protocol) = crate::stdlib::NativePrimitiveConsumerBound::for_name(bound)
     {
@@ -723,17 +726,45 @@ fn unexpressible_existential_bound_is_unused(
     })
 }
 
-pub(crate) fn java_type_uses_type_param_as_hash_key(ty: &JavaType, type_param: &str) -> bool {
+pub(crate) fn java_type_uses_type_param_as_hash_key(
+    ty: &JavaType, type_param: &str, support_programs: &[&Program],
+) -> bool {
+    if !java_type_payload_contains_type_param(ty, type_param, support_programs) {
+        return false;
+    }
     let JavaType::Named { args, .. } = ty else {
         return false;
     };
-    java_type_directly_uses_type_param_as_hash_key(ty, type_param)
+    java_type_directly_uses_type_param_as_hash_key(ty, type_param, support_programs)
         || args
             .iter()
-            .any(|arg| java_type_uses_type_param_as_hash_key(arg, type_param))
+            .any(|arg| java_type_uses_type_param_as_hash_key(arg, type_param, support_programs))
 }
 
-fn java_type_directly_uses_type_param_as_hash_key(ty: &JavaType, type_param: &str) -> bool {
+// Class<T> names T without storing a T. Its own Clone/key protocols are
+// independent of that marker. Keep ordinary substitution/type-use queries
+// unchanged; this projection is only for payload capability obligations.
+fn java_type_payload_contains_type_param(
+    ty: &JavaType, type_param: &str, support_programs: &[&Program],
+) -> bool {
+    match ty {
+        JavaType::Named { name, args } if args.is_empty() && name == type_param => true,
+        JavaType::Named { name, .. }
+            if crate::stdlib::canonical_external_receiver_type_key(name) == "Class"
+                && source_type_bound_decl(name, support_programs).is_none() => false,
+        JavaType::Named { name, args } => (args.is_empty() && name == type_param)
+            || args.iter().any(|arg| java_type_payload_contains_type_param(arg, type_param, support_programs)),
+        JavaType::Array(inner) => java_type_payload_contains_type_param(inner, type_param, support_programs),
+        JavaType::Intersection(bounds) => bounds.iter().any(|bound| java_type_payload_contains_type_param(bound, type_param, support_programs)),
+        JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner) | crate::java_ir::WildcardBound::Super(inner))) =>
+            java_type_payload_contains_type_param(inner, type_param, support_programs),
+        _ => java_type_contains_type_param(ty, type_param),
+    }
+}
+
+fn java_type_directly_uses_type_param_as_hash_key(
+    ty: &JavaType, type_param: &str, support_programs: &[&Program],
+) -> bool {
     let JavaType::Named { name, args } = ty else {
         return false;
     };
@@ -741,10 +772,10 @@ fn java_type_directly_uses_type_param_as_hash_key(ty: &JavaType, type_param: &st
     match simple {
         "Map" | "HashMap" | "LinkedHashMap" | "Hashtable" | "ConcurrentHashMap" => args
             .first()
-            .is_some_and(|key| java_type_contains_type_param(key, type_param)),
+            .is_some_and(|key| java_type_payload_contains_type_param(key, type_param, support_programs)),
         "Set" | "HashSet" | "LinkedHashSet" => args
             .first()
-            .is_some_and(|element| java_type_contains_type_param(element, type_param)),
+            .is_some_and(|element| java_type_payload_contains_type_param(element, type_param, support_programs)),
         _ => false,
     }
 }
@@ -763,7 +794,7 @@ fn java_type_requires_hash_capability_for_type_param(
         // not hash that carrier's payload. Only this instantiation's own key
         // position supplies the native requirement. Parsed source definitions
         // above take precedence over same-named platform collections.
-        return java_type_directly_uses_type_param_as_hash_key(ty, type_param);
+        return java_type_directly_uses_type_param_as_hash_key(ty, type_param, support_programs);
     };
     owner
         .type_params
@@ -3928,15 +3959,14 @@ fn retained_clone_shielded_names(
         }
         let mut owned = shape.clone();
         owned.ownership = crate::slot_shape::OwnershipShape::Owned;
-        let shields = owned.native_allocation.shared()
-            && !rust_clone_requires_parameter(
-                &rust_type_for_slot_with_facts_and_representations(
-                    &owned,
-                    context.facts,
-                    context.representations,
-                ),
-                type_param,
-            );
+        let stored = rust_type_for_slot_with_facts_and_representations(
+            &owned, context.facts, context.representations,
+        );
+        // Source headers are planned separately from native allocations.
+        // The physical Rc/Arc (or another proven unconditional carrier)
+        // shields its payload regardless of that native allocation marker.
+        let shields = rust_clone_shields_arguments(&stored)
+            && !rust_clone_requires_parameter(&stored, type_param);
         // Old syntax-only analyses use names. Relax them only if every
         // same-named declaration has the same unconditional handle proof.
         *agreed.entry(name.to_string()).or_insert(true) &= shields;
@@ -4779,6 +4809,7 @@ fn unconditional_clone_carrier(base: &str) -> bool {
             | "std::marker::PhantomData"
             | "PhantomData"
             | "JavaListView"
+            | "JavaClass"
     )
 }
 
@@ -5804,15 +5835,16 @@ fn native_map_reference_capability(
         SourceCallableCapability::Clone | SourceCallableCapability::JavaMapKey => {
             crate::stdlib::java_map_type_args(&ty).is_some_and(|(key, value)| {
                 if capability == SourceCallableCapability::JavaMapKey {
-                    method != Method::MapValues && java_type_contains_type_param(key, binder)
+                    method != Method::MapValues && java_type_payload_contains_type_param(key, binder, programs)
                 } else {
-                    java_type_contains_type_param(
+                    java_type_payload_contains_type_param(
                         if method == Method::MapKeys {
                             key
                         } else {
                             value
                         },
                         binder,
+                        programs,
                     )
                 }
             })
@@ -6963,11 +6995,11 @@ fn callable_stream_materialization_capabilities(
             _ => None,
         };
         clone |=
-            element.is_some_and(|shape| java_type_contains_type_param(&shape.java_ty, type_param));
+            element.is_some_and(|shape| java_type_payload_contains_type_param(&shape.java_ty, type_param, support_programs));
         key |= plan
             .actual()
             .java_ty()
-            .is_some_and(|ty| java_type_uses_type_param_as_hash_key(ty, type_param));
+            .is_some_and(|ty| java_type_uses_type_param_as_hash_key(ty, type_param, support_programs));
     });
     (clone, key)
 }
@@ -7338,6 +7370,24 @@ fn rust_stmt_reads_var(stmt: &RustStmt, var_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_class_markers_shield_clone_and_key_payload_capabilities() {
+        for source in ["Map<Class<T>, String>", "Map<Class<Map<T, String>>, String>", "Set<Class<T>>"] {
+            let ty = crate::parser::parse_hierarchy_type(source);
+            assert!(!java_type_uses_type_param_as_hash_key(&ty, "T", &[]), "{source}");
+            assert!(!java_type_requires_hash_capability_for_type_param(&ty, "T", &[], &mut HashSet::new()), "{source}");
+        }
+        assert!(java_type_uses_type_param_as_hash_key(&crate::parser::parse_hierarchy_type("Map<T, Class<T>>"), "T", &[]));
+        assert!(java_type_payload_contains_type_param(&crate::parser::parse_hierarchy_type("Class"), "Class", &[]));
+        let parsed = crate::parser::parse_java_source("class Class<S> { S value; }");
+        assert!(java_type_requires_hash_capability_for_type_param(
+            &crate::parser::parse_hierarchy_type("Map<Class<T>, String>"), "T", &[&parsed.program], &mut HashSet::new()));
+        let marker = RustType::Generic { base: "JavaClass".into(), args: vec![RustType::Named("T".into())] };
+        assert!(!rust_clone_requires_parameter(&marker, "T"));
+        let payload = RustType::Generic { base: "Class".into(), args: vec![RustType::Named("T".into())] };
+        assert!(rust_clone_requires_parameter(&payload, "T"));
+    }
 
     #[test]
     fn java_hash_capability_follows_source_calls_and_owner_fields() {
@@ -8058,7 +8108,7 @@ class SortUse {
             functional_callback_param_type(&callback, &facts, Some(&representations)).unwrap();
         assert_eq!(
             crate::emit::emit_type(&rendered),
-            "impl FnMut(Box<dyn Port<String>>) -> i32"
+            "impl FnMut(Box<dyn Port<String>>) -> JavaBoxedInteger"
         );
     }
 
@@ -8148,7 +8198,7 @@ class QueueUse {
                 .find(|param| param.name.contains("comparator"))
                 .map(|param| &param.ty),
             Some(&RustType::Raw(
-                "impl FnMut(i32, i32) -> i32 + 'static".to_string()
+                "impl FnMut(JavaBoxedInteger, JavaBoxedInteger) -> i32 + 'static".to_string()
             ))
         );
     }
@@ -12959,7 +13009,6 @@ fn static_final_const_infos(ty: &TypeDecl) -> Vec<StaticFinalConstInfo> {
                     .initializer
                     .as_ref()
                     .and_then(|initializer| const_type_and_value(&field.ty, initializer, &infos))
-                    .or_else(|| non_literal_static_final_const_type_and_value(field))
                     .is_some();
             infos.push(StaticFinalConstInfo {
                 normalized: crate::parser::to_snake_case(&field.name),
@@ -13003,7 +13052,7 @@ fn associated_const_for_field(
         .initializer
         .as_ref()
         .and_then(|initializer| const_type_and_value(&field.ty, initializer, const_infos))
-        .or_else(|| non_literal_static_final_const_type_and_value(field))?;
+        ?;
     if let Some(value_override) = value_override {
         value = value_override.clone();
     }
@@ -13014,90 +13063,6 @@ fn associated_const_for_field(
         is_pub: !field.modifiers.contains(&Modifier::Private),
         is_pub_crate: false,
     })
-}
-
-fn non_literal_static_final_const_type_and_value(
-    field: &FieldDecl,
-) -> Option<(RustType, RustExpr)> {
-    if !is_static_final_field(field) || field.initializer.is_none() {
-        return None;
-    }
-    let name = match &field.ty {
-        JavaType::Named { name, .. } | JavaType::Unknown(name) => name,
-        _ => return None,
-    };
-    let rust_name = rust_name_for_java_named_type(name);
-    if matches!(rust_name.as_str(), "Pattern" | "JavaUtilRegexPattern")
-        && let Some((value, flags)) =
-            static_final_pattern_compile_literal(field.initializer.as_ref()?)
-    {
-        let (constructor, args) = if let Some(flags) = flags {
-            (
-                "compile_static_with_flags",
-                vec![rust_string_literal_projection(&value), flags],
-            )
-        } else {
-            (
-                "compile_static",
-                vec![rust_string_literal_projection(&value)],
-            )
-        };
-        return Some((
-            RustType::Named(rust_name),
-            function_call_projection(
-                owner_associated_path_projection("Pattern", constructor),
-                args,
-            ),
-        ));
-    }
-    // An arbitrary Java object initializer is not a Rust const expression.
-    // It must use the static-storage path so construction happens once and
-    // subsequent reads preserve Java object identity.
-    None
-}
-
-fn static_final_pattern_compile_literal(initializer: &Expr) -> Option<(String, Option<RustExpr>)> {
-    let Expr::Call {
-        receiver: Some(receiver),
-        name,
-        args,
-        ..
-    } = initializer
-    else {
-        return None;
-    };
-    if !matches!(
-        name.as_str(),
-        "compile" | "compile_1" | "compile_static" | "Pattern::compile"
-    ) {
-        return None;
-    }
-    let Expr::Var(receiver_name) = receiver.as_ref() else {
-        return None;
-    };
-    let receiver_name = rust_name_for_java_named_type(receiver_name);
-    if !matches!(
-        receiver_name.as_str(),
-        "Pattern" | "JavaUtilRegexPattern" | "pattern" | "java_util_regex_pattern"
-    ) {
-        return None;
-    }
-    let (pattern, flags) = match args.as_slice() {
-        [pattern] => (pattern, None),
-        [pattern, flags] => (
-            pattern,
-            Some(const_expr_value(
-                flags,
-                &[],
-                Some(&JavaType::Primitive(PrimitiveType::Int)),
-            )?),
-        ),
-        _ => return None,
-    };
-    let Expr::Literal(Literal::String(value)) = pattern else {
-        return None;
-    };
-    Some((value.clone(), flags))
 }
 
 fn const_type_and_value(
@@ -13286,6 +13251,12 @@ fn expected_array_element_type(expected_ty: Option<&JavaType>) -> Option<&JavaTy
 }
 
 fn const_literal_expr_value(literal: &Literal, expected_ty: Option<&JavaType>) -> Option<RustExpr> {
+    if let Some(expected @ JavaType::Primitive(_)) = expected_ty {
+        let value = crate::source_constant_values::fold_constant_expr(
+            &Expr::Literal(literal.clone()), &crate::source_constant_values::ConstantScope::new(),
+        )?.for_assignment(expected)?;
+        return value.rust_value_for(expected).map(RustExpr::raw_leaf);
+    }
     match (literal, expected_ty) {
         (Literal::String(value), _) => Some(rust_string_literal_projection(value)),
         (Literal::Int(value), Some(JavaType::Primitive(PrimitiveType::Char))) => {

@@ -40,6 +40,34 @@ pub(crate) enum ConstantValue {
 }
 
 impl ConstantValue {
+    /// A constant variable stores the assignment-converted value. Its declared
+    /// type controls later arithmetic and String concatenation, too.
+    pub(crate) fn for_assignment(&self, java_ty: &JavaType) -> Option<Self> {
+        use PrimitiveType as P;
+        let integral = match self {
+            Self::Int(value) => Some(i64::from(*value)),
+            Self::Char(value) => Some(i64::from(*value)),
+            _ => None,
+        };
+        match java_ty {
+            JavaType::Primitive(P::Byte) => Some(Self::Int(i32::from(i8::try_from(integral?).ok()?))),
+            JavaType::Primitive(P::Short) => Some(Self::Int(i32::from(i16::try_from(integral?).ok()?))),
+            JavaType::Primitive(P::Char) => Some(Self::Char(u16::try_from(integral?).ok()?)),
+            JavaType::Primitive(P::Int) => Some(Self::Int(i32::try_from(integral?).ok()?)),
+            JavaType::Primitive(P::Long) => match self {
+                Self::Long(value) => Some(Self::Long(*value)),
+                _ => Some(Self::Long(integral?)),
+            },
+            JavaType::Primitive(P::Float) if !matches!(self, Self::Double(_)) => {
+                Some(Self::Float(float_value(self)?))
+            }
+            JavaType::Primitive(P::Double) => Some(Self::Double(double_value(self)?)),
+            JavaType::Primitive(P::Boolean) if matches!(self, Self::Bool(_)) => Some(self.clone()),
+            JavaType::String if matches!(self, Self::String(_)) => Some(self.clone()),
+            _ => None,
+        }
+    }
+
     /// The Rust expression text for this value at `java_ty`.
     ///
     /// Returns `None` when the declared type and the folded value disagree —
@@ -71,7 +99,7 @@ impl ConstantValue {
                 double_value(value).map(|value| render_f64(value))
             }
             (JavaType::Primitive(PrimitiveType::Char), Self::Char(value)) => {
-                char::from_u32(u32::from(*value)).map(|value| format!("{value:?}"))
+                Some(format!("JavaCodeUnit({value}u16)"))
             }
             (JavaType::String, Self::String(value)) => String::from_utf16(value)
                 .ok()
@@ -694,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             fold_one("static final char A = (char) 65;").as_deref(),
-            Some("'A'")
+            Some("JavaCodeUnit(65u16)")
         );
     }
 

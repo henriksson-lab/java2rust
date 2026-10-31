@@ -2107,7 +2107,7 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
             "getBytes",
             1,
             "java_string_get_bytes_result",
-            vec![FacadeSlot::Borrowed],
+            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],
             FacadeSlot::Owned,
         ),
         jdk_result_method_abi(
@@ -2115,7 +2115,7 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
             "get_bytes",
             1,
             "java_string_get_bytes_result",
-            vec![FacadeSlot::Borrowed],
+            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))],
             FacadeSlot::Owned,
         ),
         rust_stdlib_static_abi(
@@ -2343,6 +2343,26 @@ pub fn rust_stdlib_signature_facts() -> FactSet {
         }];
         facts.external_api_effect_facts.push(effect);
     }
+    for method in ["getBytes", "get_bytes"] {
+        facts.facade_abi_facts.push(rust_stdlib_method_abi(
+            "String", method, 0, "java_string_get_bytes", vec![], FacadeSlot::Owned,
+        ));
+        facts.external_api_effect_facts.push(jdk_instance_api_fact(
+            "String", method, 0,
+            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte))),
+        ));
+        for arity in [0, 1] {
+            let abi = facts.facade_abi_for_external_method("String", method, arity)
+                .expect("String byte encoder ABI").clone();
+            facts.native_return_allocations.insert(
+                abi.key,
+                crate::facts::NativeReturnAllocationContract {
+                    rust_path: abi.rust_path,
+                    allocations: vec![(vec![], crate::storage_strategy::StoragePlacement::new(true, true, true))],
+                },
+            );
+        }
+    }
     for method in ["getChars", "get_chars"] {
         let mut effect = jdk_instance_api_fact("String", method, 4, JavaType::Void);
         effect.thrown = vec![JavaType::Named {
@@ -2393,7 +2413,7 @@ fn jdk_boxed_primitive_type_capability_facts() -> Vec<TypeCapabilityOverride> {
     .into_iter()
     .map(|type_name| TypeCapabilityOverride {
         type_name: type_name.to_string(),
-        copy: Some(true),
+        copy: Some(matches!(type_name, "Boolean" | "Character")),
         clone: Some(true),
         string_like: None,
         sequence_like: None,
@@ -3168,6 +3188,7 @@ fn add_jdk_collection_abi_facts(facts: &mut FactSet) {
 }
 
 fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
+    add_jdk_charset_facts(facts);
     for owner in ["FileInputStream", "java.io.FileInputStream"] {
         facts
             .external_constructor_rust_result_facts
@@ -3784,6 +3805,12 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             ));
         }
     }
+    add_jdk_regex_matcher_facts(facts);
+    add_jdk_builder_sequence_facts(facts);
+    add_jdk_checked_sequence_facts(facts);
+    add_jdk_checked_builder_append_facts(facts);
+    add_jdk_checked_appendable_text_facts(facts);
+    add_jdk_native_text_boundary_facts(facts);
     for owner in ["Random", "java.util.Random"] {
         for method in ["nextInt", "next_int"] {
             let mut effect =
@@ -3906,6 +3933,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             name: "java.nio.ByteBuffer".into(),
             args: vec![],
         };
+        add_jdk_byte_buffer_wrap_facts(facts, owner);
         for (java_name, rust_name, params, result, checked, is_static) in [
             (
                 "allocate",
@@ -3950,6 +3978,14 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             (
                 "position",
                 "position",
+                vec![],
+                JavaType::Primitive(PrimitiveType::Int),
+                false,
+                false,
+            ),
+            (
+                "limit",
+                "limit",
                 vec![],
                 JavaType::Primitive(PrimitiveType::Int),
                 false,
@@ -4552,6 +4588,498 @@ fn jdk_owned_argument_effect(
         argument_mutability: ReceiverMutabilityFact::ReadOnly,
         alias_policy: ExternalArgumentAliasPolicy::NoAlias,
         provenance: FactProvenance::BuiltinExternalModel,
+    }
+}
+
+fn add_jdk_charset_facts(facts: &mut FactSet) {
+    for owner in [
+        "Charset",
+        "java.nio.charset.Charset",
+        "JavaNioCharsetCharset",
+    ] {
+        facts
+            .external_crate_type_mapping_facts
+            .push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: owner.into(),
+                rust_type_name: "JavaNioCharsetCharset".into(),
+                reference_identity_method: Some("java_identity_eq".into()),
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        facts
+            .type_capability_overrides
+            .push(TypeCapabilityOverride {
+                type_name: owner.into(),
+                copy: Some(false),
+                clone: Some(true),
+                string_like: None,
+                sequence_like: None,
+                implements: vec![],
+                extends: None,
+                final_type: None,
+                object_safe_trait: None,
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        for (java, rust, arity, result, checked, is_static) in [
+            (
+                "forName",
+                "JavaNioCharsetCharset::for_name",
+                1,
+                JavaType::Named {
+                    name: "java.nio.charset.Charset".into(),
+                    args: vec![],
+                },
+                true,
+                true,
+            ),
+            (
+                "isSupported",
+                "JavaNioCharsetCharset::is_supported",
+                1,
+                JavaType::Primitive(PrimitiveType::Boolean),
+                true,
+                true,
+            ),
+            (
+                "defaultCharset",
+                "JavaNioCharsetCharset::default_charset",
+                0,
+                JavaType::Named {
+                    name: "java.nio.charset.Charset".into(),
+                    args: vec![],
+                },
+                false,
+                true,
+            ),
+            (
+                "name",
+                "JavaNioCharsetCharset::name",
+                0,
+                JavaType::String,
+                false,
+                false,
+            ),
+            (
+                "toString",
+                "JavaNioCharsetCharset::to_string",
+                0,
+                JavaType::String,
+                false,
+                false,
+            ),
+            (
+                "canEncode",
+                "JavaNioCharsetCharset::can_encode",
+                0,
+                JavaType::Primitive(PrimitiveType::Boolean),
+                false,
+                false,
+            ),
+        ] {
+            for method in std::collections::BTreeSet::from([
+                java.to_string(),
+                crate::parser::to_snake_case(java),
+            ]) {
+                let mut effect = jdk_instance_api_fact(owner, &method, arity, result.clone());
+                if checked {
+                    for name in if java == "forName" {
+                        &[
+                            "IllegalArgumentException",
+                            "IllegalCharsetNameException",
+                            "UnsupportedCharsetException",
+                        ][..]
+                    } else {
+                        &["IllegalArgumentException", "IllegalCharsetNameException"][..]
+                    } {
+                        effect.thrown.push(JavaType::Named {
+                            name: (*name).into(),
+                            args: vec![],
+                        });
+                    }
+                    facts
+                        .external_api_argument_effect_facts
+                        .push(ExternalApiArgumentEffectFact {
+                            null_message_function: None,
+                            method_name: method.clone(),
+                            receiver_type: Some(owner.into()),
+                            arg_count: Some(arity),
+                            parameter_index: 0,
+                            parameter_type: Some(JavaType::String),
+                            parameter_nullability: NullabilityState::MaybeNull,
+                            argument_mutability: ReceiverMutabilityFact::ReadOnly,
+                            alias_policy: ExternalArgumentAliasPolicy::NoAlias,
+                            provenance: FactProvenance::BuiltinExternalModel,
+                        });
+                }
+                facts.external_api_effect_facts.push(effect);
+                facts
+                    .external_rust_result_facts
+                    .push(crate::facts::ExternalRustResultFact {
+                        receiver_type: Some(owner.into()),
+                        method_name: method.clone(),
+                        arg_count: Some(arity),
+                        returns_result: checked,
+                        provenance: FactProvenance::BuiltinExternalModel,
+                    });
+                let slots = if arity == 0 {
+                    vec![]
+                } else {
+                    vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))]
+                };
+                let abi = if checked {
+                    jdk_result_static_abi(owner, &method, arity, rust, slots, FacadeSlot::Owned)
+                } else if is_static {
+                    rust_stdlib_static_abi(owner, &method, arity, rust, slots, FacadeSlot::Owned)
+                } else {
+                    rust_stdlib_method_abi(owner, &method, arity, rust, slots, FacadeSlot::Owned)
+                };
+                facts.facade_abi_facts.push(abi);
+            }
+        }
+    }
+}
+
+fn add_jdk_native_text_boundary_facts(facts: &mut FactSet) {
+    for owner in ["Class", "java.lang.Class", "JavaClass", "JavaLangClass"] {
+        for (method, runtime) in [("getName", "get_java_name"), ("getSimpleName", "get_java_simple_name")] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, method, 0, JavaType::String));
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, method, 0, &format!("JavaClass::{runtime}"), vec![], FacadeSlot::Owned));
+        }
+    }
+    for owner in ["ByteArrayOutputStream", "java.io.ByteArrayOutputStream", "JavaIoByteArrayOutputStream"] {
+        let mut effect = jdk_instance_api_fact(owner, "toString", 1, JavaType::String);
+        effect.parameter_patterns = Some(vec![TypePattern::exact("String")]);
+        effect.thrown.push(crate::parser::parse_hierarchy_type("UnsupportedEncodingException"));
+        facts.external_api_effect_facts.push(effect);
+        facts.facade_abi_facts.push(jdk_result_method_abi_with_params(owner, "toString",
+            "ByteArrayOutputStream::java_to_string_name_result", vec![TypePattern::exact("String")],
+            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))], FacadeSlot::Owned));
+    }
+}
+
+fn add_jdk_checked_appendable_text_facts(facts: &mut FactSet) {
+    for owner in ["Appendable", "java.lang.Appendable", "JavaLangAppendable"] {
+        let mut effect = jdk_instance_api_fact(owner, "toString", 0, JavaType::String);
+        effect.return_nullability = NullabilityState::MaybeNull;
+        effect.thrown.push(crate::parser::parse_hierarchy_type("Throwable"));
+        facts.external_api_effect_facts.push(effect);
+        facts.facade_abi_facts.push(jdk_result_method_abi(owner, "toString", 0,
+            "JavaAppendableReference::java_appendable_text_result", vec![], FacadeSlot::Optional(Box::new(FacadeSlot::Owned))));
+        facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+            receiver_type: Some(owner.into()), method_name: "toString".into(), arg_count: Some(0),
+            returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
+        });
+    }
+}
+
+fn add_jdk_checked_builder_append_facts(facts: &mut FactSet) {
+    for (owner, runtime) in [("StringBuilder", "StringBuilder"), ("java.lang.StringBuilder", "StringBuilder"), ("JavaLangStringBuilder", "StringBuilder"),
+        ("StringBuffer", "StringBuffer"), ("java.lang.StringBuffer", "StringBuffer"), ("JavaLangStringBuffer", "StringBuffer")] {
+        for (parameters, operation, checked) in [
+            (vec![JavaType::String], "append", false),
+            (vec![crate::parser::parse_hierarchy_type("java.lang.CharSequence")], "append_sequence_result", true),
+            (vec![crate::parser::parse_hierarchy_type("java.lang.CharSequence"), JavaType::Primitive(PrimitiveType::Int), JavaType::Primitive(PrimitiveType::Int)], "append_sequence_range_result", true),
+        ] {
+            let mut effect = jdk_instance_api_fact(owner, "append", parameters.len(), crate::parser::parse_hierarchy_type(owner));
+            let patterns = parameters.iter().map(crate::facts::type_pattern_for_external_java_type).collect::<Vec<_>>();
+            effect.parameter_patterns = Some(patterns.clone());
+            effect.role = ExternalApiRole::FluentMutator;
+            effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+            if checked { effect.thrown.push(crate::parser::parse_hierarchy_type("Throwable")); }
+            facts.external_api_effect_facts.push(effect);
+            let mut abi = jdk_result_method_abi_with_params(owner, "append", &format!("{runtime}::{operation}"), patterns,
+                parameters.iter().enumerate().map(|(index, _)| if index == 0 { FacadeSlot::Optional(Box::new(FacadeSlot::Owned)) } else { FacadeSlot::Owned }).collect(), FacadeSlot::Owned);
+            if !checked { abi.result = ResultAbi::Plain; }
+            if checked {
+                facts.native_argument_allocations.insert(abi.key.clone(), crate::facts::NativeArgumentAllocationContract {
+                    rust_path: abi.rust_path.clone(),
+                    arguments: vec![(0, vec![], crate::storage_strategy::StoragePlacement::new(true, false, false))],
+                });
+            }
+            facts.facade_abi_facts.push(abi);
+            // Argument shape comes from this selected overload's formal
+            // patterns. Arity-only argument facts would corrupt append(int)
+            // and append(char[], offset, length) with a sequence formal.
+
+        }
+        for primitive in [PrimitiveType::Boolean, PrimitiveType::Char, PrimitiveType::Int, PrimitiveType::Long, PrimitiveType::Float, PrimitiveType::Double] {
+            let parameter = JavaType::Primitive(primitive);
+            let patterns = vec![crate::facts::type_pattern_for_external_java_type(&parameter)];
+            let mut effect = jdk_instance_api_fact(owner, "append", 1, crate::parser::parse_hierarchy_type(owner));
+            effect.parameter_patterns = Some(patterns.clone());
+            effect.role = ExternalApiRole::FluentMutator;
+            effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver;
+            facts.external_api_effect_facts.push(effect);
+            let mut abi = jdk_result_method_abi_with_params(owner, "append", &format!("{runtime}::append"), patterns, vec![FacadeSlot::Owned], FacadeSlot::Owned);
+            abi.result = ResultAbi::Plain;
+            facts.facade_abi_facts.push(abi);
+        }
+        for (method, operation, parameters, returned) in [
+            ("capacity", "capacity", vec![], JavaType::Primitive(PrimitiveType::Int)),
+            ("ensureCapacity", "ensure_capacity", vec![JavaType::Primitive(PrimitiveType::Int)], JavaType::Void),
+            ("trimToSize", "trim_to_size", vec![], JavaType::Void),
+        ] {
+            let mut effect = jdk_instance_api_fact(owner, method, parameters.len(), returned);
+            effect.parameter_patterns = Some(parameters.iter().map(crate::facts::type_pattern_for_external_java_type).collect());
+            if method != "capacity" { effect.role = ExternalApiRole::Mutator; effect.receiver_mutability = ReceiverMutabilityFact::MutatesReceiver; }
+            facts.external_api_effect_facts.push(effect);
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, method, parameters.len(), &format!("{runtime}::{operation}"), vec![FacadeSlot::Owned; parameters.len()], FacadeSlot::Owned));
+        }
+    }
+}
+
+fn add_jdk_checked_sequence_facts(facts: &mut FactSet) {
+    // Platform interface dispatch can execute arbitrary source code. Keep
+    // checked operations even when a particular caller currently stores a
+    // native string, and retain nullable source slice/toString results.
+    for owner in ["CharSequence", "java.lang.CharSequence", "JavaLangCharSequence"] {
+        for (method, runtime, arity, returned, nullable) in [
+            ("length", "java_sequence_length_result", 0, JavaType::Primitive(PrimitiveType::Int), false),
+            ("charAt", "java_sequence_char_at_result", 1, JavaType::Primitive(PrimitiveType::Char), false),
+            ("subSequence", "java_sequence_sub_sequence_result", 2, JavaType::Named { name: "java.lang.CharSequence".into(), args: vec![] }, true),
+            ("toString", "java_sequence_text_result", 0, JavaType::String, true),
+        ] {
+            let params = vec![TypePattern::exact("int"); arity];
+            let mut effect = jdk_instance_api_fact(owner, method, arity, returned);
+            effect.parameter_patterns = Some(params.clone());
+            effect.return_nullability = if nullable { NullabilityState::MaybeNull } else { NullabilityState::DefinitelyNonNull };
+            effect.thrown.push(JavaType::Named { name: "Throwable".into(), args: vec![] });
+            facts.external_api_effect_facts.push(effect);
+            facts.facade_abi_facts.push(jdk_result_method_abi_with_params(
+                owner, method, &format!("JavaSequenceAccess::{runtime}"), params,
+                vec![FacadeSlot::Owned; arity],
+                if nullable { FacadeSlot::Optional(Box::new(FacadeSlot::Owned)) } else { FacadeSlot::Owned },
+            ));
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+                receiver_type: Some(owner.into()), method_name: method.into(), arg_count: Some(arity),
+                returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
+            });
+            for index in 0..arity {
+                facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+                    null_message_function: None, method_name: method.into(), receiver_type: Some(owner.into()),
+                    arg_count: Some(arity), parameter_index: index,
+                    parameter_type: Some(JavaType::Primitive(PrimitiveType::Int)),
+                    parameter_nullability: NullabilityState::DefinitelyNonNull,
+                    argument_mutability: ReceiverMutabilityFact::ReadOnly,
+                    alias_policy: ExternalArgumentAliasPolicy::NoAlias,
+                    provenance: FactProvenance::BuiltinExternalModel,
+                });
+            }
+        }
+    }
+}
+
+fn add_jdk_builder_sequence_facts(facts: &mut FactSet) {
+    for owner in ["String", "java.lang.String", "JavaLangString"] {
+        let returned = JavaType::Named { name: "java.lang.CharSequence".into(), args: vec![] };
+        let mut effect = jdk_instance_api_fact(owner, "subSequence", 2, returned);
+        effect.parameter_patterns = Some(vec![TypePattern::exact("int"); 2]);
+        effect.thrown.push(JavaType::Named { name: "StringIndexOutOfBoundsException".into(), args: vec![] });
+        facts.external_api_effect_facts.push(effect);
+        let abi = jdk_result_method_abi_with_params(
+            owner, "subSequence", "JavaStringSubSequence::java_string_sub_sequence_result", vec![TypePattern::exact("int"); 2],
+            vec![FacadeSlot::Owned; 2], FacadeSlot::CrateHandle("CharSequence".into()),
+        );
+        facts.facade_abi_facts.push(abi);
+        facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {
+            receiver_type: Some(owner.into()), method_name: "subSequence".into(), arg_count: Some(2),
+            returns_result: true, provenance: FactProvenance::BuiltinExternalModel,
+        });
+    }
+    for (owner, runtime) in [
+        ("StringBuilder", "StringBuilder"), ("java.lang.StringBuilder", "StringBuilder"),
+        ("JavaLangStringBuilder", "StringBuilder"),
+        ("StringBuffer", "StringBuffer"), ("java.lang.StringBuffer", "StringBuffer"),
+        ("JavaLangStringBuffer", "StringBuffer"),
+    ] {
+        for (method, arity, operation, returns_sequence) in [
+            ("substring", 1, "substring_1_result", false),
+            ("substring", 2, "substring_2_result", false),
+            ("subSequence", 2, "sub_sequence_result", true),
+        ] {
+            let returned = if returns_sequence {JavaType::Named {name:"java.lang.CharSequence".into(),args:vec![]}} else {JavaType::String};
+            let mut effect = jdk_instance_api_fact(owner,method,arity,returned);
+            let params = vec![TypePattern::exact("int");arity];
+            effect.parameter_patterns=Some(params.clone());
+            effect.thrown.push(JavaType::Named {name:"StringIndexOutOfBoundsException".into(),args:vec![]});
+            facts.external_api_effect_facts.push(effect);
+            facts.facade_abi_facts.push(jdk_result_method_abi_with_params(owner,method,&format!("{runtime}::{operation}"),params,vec![FacadeSlot::Owned;arity],if returns_sequence { FacadeSlot::CrateHandle("CharSequence".into()) } else { FacadeSlot::Owned }));
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:method.into(),arg_count:Some(arity),returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
+            for index in 0..arity {
+                facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+                    null_message_function:None,method_name:method.into(),receiver_type:Some(owner.into()),arg_count:Some(arity),parameter_index:index,
+                    parameter_type:Some(JavaType::Primitive(PrimitiveType::Int)),parameter_nullability:NullabilityState::DefinitelyNonNull,
+                    argument_mutability:ReceiverMutabilityFact::ReadOnly,alias_policy:ExternalArgumentAliasPolicy::NoAlias,
+                    provenance:FactProvenance::BuiltinExternalModel,
+                });
+            }
+        }
+    }
+}
+
+fn add_jdk_regex_matcher_facts(facts: &mut FactSet) {
+    let matcher = JavaType::Named { name: "java.util.regex.Matcher".into(), args: vec![] };
+    let pattern = JavaType::Named { name: "java.util.regex.Pattern".into(), args: vec![] };
+    let sequence = JavaType::Named { name: "java.lang.CharSequence".into(), args: vec![] };
+    let integer = JavaType::Primitive(PrimitiveType::Int);
+    let boolean = JavaType::Primitive(PrimitiveType::Boolean);
+    for owner in ["Matcher", "java.util.regex.Matcher", "JavaUtilRegexMatcher"] {
+        for (method, runtime, parameters, result, nullable, mutates, fallible) in [
+            ("find", "find_result", vec![], boolean.clone(), false, true, true),
+            ("find", "find_from_result", vec![integer.clone()], boolean.clone(), false, true, true),
+            ("matches", "matches_result", vec![], boolean.clone(), false, true, true),
+            ("reset", "reset_result", vec![], matcher.clone(), false, true, true),
+            ("group", "group_zero_result", vec![], JavaType::String, true, false, true),
+            ("group", "group_index_result", vec![integer.clone()], JavaType::String, true, false, true),
+            ("group", "group_name_result", vec![JavaType::String], JavaType::String, true, false, true),
+            ("start", "start_result", vec![], integer.clone(), false, false, true),
+            ("start", "start_index_result", vec![integer.clone()], integer.clone(), false, false, true),
+            ("end", "end_result", vec![], integer.clone(), false, false, true),
+            ("end", "end_index_result", vec![integer.clone()], integer.clone(), false, false, true),
+            ("groupCount", "group_count", vec![], integer.clone(), false, false, false),
+            ("pattern", "pattern", vec![], pattern.clone(), false, false, false),
+            ("replaceAll", "replace_all_nullable_result", vec![JavaType::String], JavaType::String, true, true, true),
+            ("replaceFirst", "replace_first_nullable_result", vec![JavaType::String], JavaType::String, true, true, true),
+        ] {
+            let keys = parameters.iter().map(crate::facts::type_pattern_for_external_java_type).collect::<Vec<_>>();
+            let mut effect = jdk_instance_api_fact(owner, method, parameters.len(), result);
+            effect.parameter_patterns = Some(keys.clone());
+            effect.return_nullability = if nullable {NullabilityState::MaybeNull} else {NullabilityState::DefinitelyNonNull};
+            effect.receiver_mutability = if mutates {ReceiverMutabilityFact::MutatesReceiver} else {ReceiverMutabilityFact::ReadOnly};
+            effect.role = if method == "reset" {ExternalApiRole::FluentMutator} else if mutates {ExternalApiRole::Mutator} else {ExternalApiRole::Getter};
+            // A retained CharSequence may invoke arbitrary source operations.
+            // Keep their checked runtime ABI and catch paths until the source
+            // protocol effect graph can supply a narrower proven throw set.
+            if fallible {effect.thrown.push(JavaType::Named {name:"Throwable".into(),args:vec![]});}
+            facts.external_api_effect_facts.push(effect);
+            let slots = parameters.iter().map(|ty| if *ty==JavaType::String {FacadeSlot::Optional(Box::new(FacadeSlot::Owned))} else {FacadeSlot::Owned}).collect();
+            let returned = if nullable {FacadeSlot::Optional(Box::new(FacadeSlot::Owned))} else {FacadeSlot::Owned};
+            let path = format!("JavaMatcherCarrier::{runtime}");
+            let mut abi = jdk_result_method_abi_with_params(owner, method, &path, keys, slots, returned);
+            if !fallible {abi.result=ResultAbi::Plain;}
+            facts.facade_abi_facts.push(abi);
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:method.into(),arg_count:Some(parameters.len()),returns_result:fallible,provenance:FactProvenance::BuiltinExternalModel});
+            for (index,ty) in parameters.iter().enumerate() {
+                facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+                    null_message_function:None,method_name:method.into(),receiver_type:Some(owner.into()),arg_count:Some(parameters.len()),parameter_index:index,parameter_type:Some(ty.clone()),
+                    parameter_nullability:if *ty==JavaType::String {NullabilityState::MaybeNull} else {NullabilityState::DefinitelyNonNull},
+                    argument_mutability:ReceiverMutabilityFact::ReadOnly,alias_policy:ExternalArgumentAliasPolicy::NoAlias,provenance:FactProvenance::BuiltinExternalModel,
+                });
+            }
+        }
+    }
+    for owner in ["Pattern", "java.util.regex.Pattern", "JavaUtilRegexPattern"] {
+        for arity in [1, 2] {
+            let runtime = if arity == 1 {"Pattern::compile_result"} else {"Pattern::compile_result_2"};
+            let mut slots = vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))];
+            if arity == 2 {slots.push(FacadeSlot::Owned);}
+            facts.facade_abi_facts.push(jdk_result_static_abi(owner, "compile", arity, runtime, slots, FacadeSlot::Owned));
+            let mut effect = jdk_instance_api_fact(owner, "compile", arity, pattern.clone());
+            effect.role = ExternalApiRole::SideEffect;
+            effect.thrown = ["NullPointerException", "IllegalArgumentException", "PatternSyntaxException"].iter()
+                .map(|name| JavaType::Named {name:(*name).into(),args:vec![]}).collect();
+            facts.external_api_effect_facts.push(effect);
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:"compile".into(),arg_count:Some(arity),returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
+            for index in 0..arity {
+                facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+                    null_message_function:None,method_name:"compile".into(),receiver_type:Some(owner.into()),arg_count:Some(arity),parameter_index:index,
+                    parameter_type:Some(if index == 0 {JavaType::String} else {integer.clone()}),
+                    parameter_nullability:if index == 0 {NullabilityState::MaybeNull} else {NullabilityState::DefinitelyNonNull},
+                    argument_mutability:ReceiverMutabilityFact::ReadOnly,
+                    alias_policy:if index == 0 {ExternalArgumentAliasPolicy::Escapes} else {ExternalArgumentAliasPolicy::NoAlias},
+                    provenance:FactProvenance::BuiltinExternalModel,
+                });
+            }
+        }
+        for (method, runtime, returned) in [("pattern", "pattern", JavaType::String), ("toString", "to_string", JavaType::String), ("flags", "flags", integer.clone())] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner,method,0,returned));
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(owner,method,0,&format!("Pattern::{runtime}"),vec![],FacadeSlot::Owned));
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:method.into(),arg_count:Some(0),returns_result:false,provenance:FactProvenance::BuiltinExternalModel});
+        }
+        let mut effect = jdk_instance_api_fact(owner, "matcher", 1, matcher.clone());
+        effect.thrown.push(JavaType::Named {name:"Throwable".into(),args:vec![]});
+        facts.external_api_effect_facts.push(effect);
+        let abi = jdk_result_method_abi(owner,"matcher",1,"Pattern::matcher_sequence_result",vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))],FacadeSlot::Owned);
+        facts.native_retained_inputs.insert(abi.key.clone(), crate::facts::NativeRetainedInputContract {
+            rust_path: abi.rust_path.clone(), inputs: vec![(0, vec![], vec![])],
+        });
+        facts.facade_abi_facts.push(abi);
+        facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:"matcher".into(),arg_count:Some(1),returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
+        facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {
+            null_message_function:None,method_name:"matcher".into(),receiver_type:Some(owner.into()),arg_count:Some(1),parameter_index:0,parameter_type:Some(sequence.clone()),parameter_nullability:NullabilityState::MaybeNull,
+            argument_mutability:ReceiverMutabilityFact::ReadOnly,alias_policy:ExternalArgumentAliasPolicy::Escapes,provenance:FactProvenance::BuiltinExternalModel,
+        });
+    }
+}
+
+fn add_jdk_byte_buffer_wrap_facts(facts: &mut FactSet, owner: &str) {
+    use crate::facts::NativeArgumentAllocationContract;
+    use crate::storage_strategy::StoragePlacement;
+    for (arity, runtime) in [(1, "wrap"), (3, "wrap_range")] {
+        let buffer = JavaType::Named {
+            name: "java.nio.ByteBuffer".into(),
+            args: vec![],
+        };
+        let mut effect = jdk_instance_api_fact(owner, "wrap", arity, buffer);
+        effect.thrown.push(JavaType::Named {
+            name: "NullPointerException".into(),
+            args: vec![],
+        });
+        if arity == 3 {
+            effect.thrown.push(JavaType::Named {
+                name: "IndexOutOfBoundsException".into(),
+                args: vec![],
+            });
+        }
+        facts.external_api_effect_facts.push(effect);
+        facts
+            .external_rust_result_facts
+            .push(crate::facts::ExternalRustResultFact {
+                receiver_type: Some(owner.into()),
+                method_name: "wrap".into(),
+                arg_count: Some(arity),
+                returns_result: true,
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        for index in 0..arity {
+            facts
+                .external_api_argument_effect_facts
+                .push(ExternalApiArgumentEffectFact {
+                    null_message_function: None,
+                    method_name: "wrap".into(),
+                    receiver_type: Some(owner.into()),
+                    arg_count: Some(arity),
+                    parameter_index: index,
+                    parameter_type: Some(if index == 0 {
+                        JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Byte)))
+                    } else {
+                        JavaType::Primitive(PrimitiveType::Int)
+                    }),
+                    parameter_nullability: if index == 0 {
+                        NullabilityState::MaybeNull
+                    } else {
+                        NullabilityState::DefinitelyNonNull
+                    },
+                    argument_mutability: ReceiverMutabilityFact::ReadOnly,
+                    alias_policy: if index == 0 {
+                        ExternalArgumentAliasPolicy::Escapes
+                    } else {
+                        ExternalArgumentAliasPolicy::NoAlias
+                    },
+                    provenance: FactProvenance::BuiltinExternalModel,
+                });
+        }
+        let path = format!("JavaNioByteBuffer::{runtime}");
+        let mut slots = vec![FacadeSlot::Optional(Box::new(FacadeSlot::Borrowed))];
+        slots.extend((1..arity).map(|_| FacadeSlot::Owned));
+        let abi = jdk_result_static_abi(owner, "wrap", arity, &path, slots, FacadeSlot::Owned);
+        facts.native_argument_allocations.insert(
+            abi.key.clone(),
+            NativeArgumentAllocationContract {
+                rust_path: path,
+                arguments: vec![(0, vec![], StoragePlacement::new(true, true, true))],
+            },
+        );
+        facts.facade_abi_facts.push(abi);
     }
 }
 
@@ -5883,6 +6411,26 @@ pub fn known_external_method_return_type_for_receiver(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    if let Some(receiver) = receiver_type {
+        let receiver = crate::types::optional_element_type(receiver)
+            .unwrap_or_else(|| receiver.clone());
+        if let JavaType::Named { name: owner, .. } = &receiver {
+            let primitive = crate::call_plan::PrimitiveStreamKind::for_owner(owner);
+            if canonical_external_receiver_type_key(owner) == "Stream" || primitive.is_some() {
+                match (name, arg_count) {
+                    ("limit", 1) | ("sequential", 0) => return Some(receiver),
+                    ("close", 0) => return Some(JavaType::Void),
+                    ("count", 0) => return Some(JavaType::Primitive(PrimitiveType::Long)),
+                    ("toArray" | "to_array", 0) if primitive.is_some() => {
+                        return Some(JavaType::Array(Box::new(JavaType::Primitive(
+                            primitive.unwrap().primitive(),
+                        ))));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     if let Some(receiver) = receiver_type
         && let Some(element) = crate::call_plan::native_class_enum_constants_element(
             receiver,
@@ -5983,6 +6531,9 @@ fn known_java_string_receiver_method_return_type(
 
 pub fn java_string_runtime_method_return_type(name: &str, arg_count: usize) -> Option<JavaType> {
     match (name, arg_count) {
+        ("toCharArray" | "to_char_array", 0) => Some(JavaType::Array(Box::new(
+            JavaType::Primitive(PrimitiveType::Char),
+        ))),
         ("toString" | "toLowerCase" | "toUpperCase" | "trim", 0) => Some(JavaType::String),
         ("replace" | "replaceFirst" | "replace_first" | "replaceAll" | "replace_all", 2) => {
             Some(JavaType::String)
@@ -6361,6 +6912,15 @@ fn known_argument_sensitive_external_method_return_type(
     arg_types: &[JavaType],
 ) -> Option<JavaType> {
     let receiver_key = receiver_type.and_then(external_known_builtin_receiver_owner_key);
+    if receiver_key.as_deref() == Some("Optional") && name == "empty" && arg_types.is_empty() {
+        // This poly producer still returns an Optional carrier before its
+        // element type is supplied by the destination. A raw zero-argument
+        // Optional type loses that carrier and gets wrapped as a non-null
+        // payload a second time at source argument boundaries.
+        return Some(crate::types::optional_java_type(JavaType::Unknown(
+            "Optional.empty element".to_string(),
+        )));
+    }
     if let Some(return_type) =
         known_math_argument_sensitive_return_type(receiver_key.as_deref(), name, arg_types)
     {
@@ -6656,9 +7216,11 @@ fn known_math_argument_sensitive_return_type(
         },
         ("abs", [arg]) => math_unary_integral_promoted_primitive(arg)?,
         ("max" | "min", [left, right]) => math_binary_numeric_promoted_primitive(left, right)?,
-        ("multiplyExact" | "multiply_exact", [left, right]) => {
-            math_binary_numeric_promoted_primitive(left, right)?
-        }
+        (
+            "multiplyExact" | "multiply_exact" | "addExact" | "add_exact" | "subtractExact"
+            | "subtract_exact",
+            [left, right],
+        ) => math_binary_numeric_promoted_primitive(left, right)?,
         ("copySign" | "copy_sign", [left, right]) => {
             if math_binary_numeric_promoted_primitive(left, right)? == PrimitiveType::Double {
                 PrimitiveType::Double
@@ -6667,6 +7229,13 @@ fn known_math_argument_sensitive_return_type(
             }
         }
         ("getExponent" | "get_exponent", [_]) => PrimitiveType::Int,
+        ("nextDown" | "next_down", [value]) => {
+            if math_overload_primitive(value)? == PrimitiveType::Double {
+                PrimitiveType::Double
+            } else {
+                PrimitiveType::Float
+            }
+        }
         ("scalb", [value, _]) => {
             if math_overload_primitive(value)? == PrimitiveType::Double {
                 PrimitiveType::Double
@@ -7021,6 +7590,14 @@ fn known_generic_external_method_return_type(
                     args: vec![generic_read_type(key), generic_read_type(value)],
                 }],
             }),
+            ("keySet" | "key_set", 0, [key, _]) => Some(JavaType::Named {
+                name: "Set".to_string(),
+                args: vec![generic_read_type(key)],
+            }),
+            ("values", 0, [_, value]) => Some(JavaType::Named {
+                name: "Collection".to_string(),
+                args: vec![generic_read_type(value)],
+            }),
             _ => None,
         },
         JavaType::Named {
@@ -7084,7 +7661,7 @@ fn is_integral_like_type(java_ty: &JavaType) -> bool {
     ) || matches!(java_ty, JavaType::Named { name, .. } if matches!(name.as_str(), "Byte" | "Short" | "Character" | "Integer" | "Long"))
 }
 
-fn arrays_as_list_element_type(args: &[JavaType]) -> JavaType {
+pub(crate) fn arrays_as_list_element_type(args: &[JavaType]) -> JavaType {
     if let [JavaType::Array(inner)] = args {
         if matches!(inner.as_ref(), JavaType::Primitive(_)) {
             return args[0].clone();
@@ -7095,7 +7672,9 @@ fn arrays_as_list_element_type(args: &[JavaType]) -> JavaType {
         return JavaType::Unknown("asList".to_string());
     };
     if args.iter().all(|arg| arg == first) {
-        return first.clone();
+        return if let JavaType::Primitive(primitive) = first {
+            crate::java_number_plan::numeric_wrapper_java_type(*primitive).unwrap_or_else(|| first.clone())
+        } else { first.clone() };
     }
     JavaType::Named {
         name: "Object".to_string(),
@@ -7166,17 +7745,54 @@ fn stream_collect_return_type(
     collector: &JavaType,
 ) -> Option<JavaType> {
     let stream_element = match receiver_type {
-        Some(JavaType::Named { name, args }) if name == "Stream" => args.first(),
+        Some(JavaType::Named { name, args })
+            if matches!(name.as_str(), "Stream" | "java.util.stream.Stream") => args.first(),
         _ => None,
     }?;
     let collector_result = match collector {
-        JavaType::Named { name, args } if name == "Collector" => args.get(2),
+        JavaType::Named { name, args }
+            if matches!(name.as_str(), "Collector" | "java.util.stream.Collector") => args.get(2),
         _ => None,
     }?;
     Some(substitute_collector_element_type(
         collector_result,
         stream_element,
     ))
+}
+
+#[cfg(test)]
+mod generic_stream_collector_nominal_tests {
+    use super::*;
+    fn collector(owner: &str) -> JavaType {
+        let element = JavaType::Unknown("collector_element".into());
+        JavaType::Named { name: owner.into(), args: vec![
+            element.clone(), JavaType::Void,
+            JavaType::Named { name: "List".into(), args: vec![element] },
+        ] }
+    }
+    #[test]
+    fn generic_stream_qualified_collect_result_keeps_logical_optional_element() {
+        let parse = crate::parser::parse_hierarchy_type;
+        for stream in ["Stream", "java.util.stream.Stream"] {
+            for collector_owner in ["Collector", "java.util.stream.Collector"] {
+                let receiver = JavaType::Named { name: stream.into(),
+                    args: vec![parse("java.util.Optional<Value>")] };
+                assert_eq!(known_external_method_return_type_for_call(
+                    Some(&receiver), "collect", &[collector(collector_owner)],
+                ), Some(parse("List<java.util.Optional<Value>>")));
+            }
+        }
+    }
+    #[test]
+    fn generic_stream_collect_result_rejects_unrelated_qualified_owners() {
+        let parse = crate::parser::parse_hierarchy_type;
+        assert!(stream_collect_return_type(Some(&parse("q.Stream<Value>")),
+            &collector("Collector")).is_none());
+        assert!(stream_collect_return_type(Some(&parse("java.util.stream.Stream<Value>")),
+            &collector("q.Collector")).is_none());
+        assert!(known_external_method_return_type_for_call(Some(&parse("q.Stream<Value>")),
+            "collect", &[collector("Collector")]).is_none());
+    }
 }
 
 fn substitute_collector_element_type(java_ty: &JavaType, stream_element: &JavaType) -> JavaType {
@@ -7745,15 +8361,21 @@ fn is_object_list_domain_getter(name: &str) -> bool {
 }
 
 pub(crate) const NATIVE_SHARED_REFERENCE_TYPES: &[&str] = &[
+    "Byte", "Short", "Integer", "Long", "Float", "Double",
+    "Number",
     "StringBuilder",
     "StringBuffer",
     "CharSequence",
+    "CharBuffer",
     "StringWriter",
     "OutputStreamWriter",
     "Writer",
+    "PrintStream",
     "Appendable",
     "SplittableRandom",
     "ByteBuffer",
+    "Matcher",
+    "Pattern",
 ];
 
 pub fn canonical_external_receiver_type_key(name: &str) -> String {
@@ -7779,13 +8401,20 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         | "stream_support"
         | "java_util_stream_stream_support" => "StreamSupport",
         "java.util.stream.Stream" | "JavaUtilStreamStream" | "java_util_stream_stream" => "Stream",
+        "java.util.stream.IntStream" | "JavaUtilStreamIntStream" | "java_util_stream_int_stream" => "IntStream",
+        "java.util.stream.LongStream" | "JavaUtilStreamLongStream" | "java_util_stream_long_stream" => "LongStream",
+        "java.util.stream.DoubleStream" | "JavaUtilStreamDoubleStream" | "java_util_stream_double_stream" => "DoubleStream",
         "java.lang.Iterable" | "JavaLangIterable" | "java_lang_iterable" => "Iterable",
+        "java.lang.Number" | "JavaLangNumber" | "java_lang_number" => "Number",
         "string" => "String",
         "java.lang.StringBuilder" | "JavaLangStringBuilder" | "java_lang_string_builder" => {
             "StringBuilder"
         }
         "java.lang.StringBuffer" | "JavaLangStringBuffer" | "java_lang_string_buffer" => {
             "StringBuffer"
+        }
+        "java.lang.CharSequence" | "JavaLangCharSequence" | "java_lang_char_sequence" => {
+            "CharSequence"
         }
         "class" => "Class",
         "boolean" => "Boolean",
@@ -8176,6 +8805,13 @@ mod class_literal_token_plan_tests {
 }
 
 fn class_literal_rust_token_type<'a>(ty: &'a JavaType, facts: &FactSet) -> Option<JavaType> {
+    if let JavaType::Array(element) = ty {
+        // Array class tokens name the same emitted component allocation as
+        // scalar tokens. Preserve the Java descriptor separately; qualified
+        // source names are not necessarily Rust item names in one unit.
+        return class_literal_rust_token_type(element, facts)
+            .map(|element| JavaType::Array(Box::new(element)));
+    }
     let JavaType::Named { name, args } = ty else {
         return None;
     };
@@ -8373,6 +9009,17 @@ impl<T, U> PartialEq<JavaClass<U>> for JavaClass<T> {
 
 impl<T> Eq for JavaClass<T> {}
 
+impl<T> std::hash::Hash for JavaClass<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.name, state);
+    }
+}
+
+impl<T> JavaMapKey for JavaClass<T> {
+    fn java_map_key_eq(&self, other: &Self) -> bool { self == other }
+    fn java_map_key_identity_eq(&self, other: &Self) -> bool { self == other }
+}
+
 impl<T> Default for JavaClass<T> {
     fn default() -> Self {
         Self { name: String::new(), __enum_constants: None, _marker: std::marker::PhantomData }
@@ -8380,6 +9027,10 @@ impl<T> Default for JavaClass<T> {
 }
 
 impl<T> JavaClass<T> {
+    pub fn from_token<U>(token: &JavaClass<U>) -> Self {
+        Self { name: token.name.clone(), __enum_constants: token.__enum_constants, _marker: std::marker::PhantomData }
+    }
+
     pub fn literal(name: &'static str) -> JavaClass<T> {
         JavaClass { name: java_runtime_class_canonical_name(name), __enum_constants: None, _marker: std::marker::PhantomData }
     }
@@ -8417,6 +9068,9 @@ impl<T> JavaClass<T> {
     pub fn get_simple_name(&self) -> String {
         self.name.rsplit('.').next().unwrap_or(&self.name).to_string()
     }
+
+    pub fn get_java_name(&self) -> __JAVA_CLASS_TEXT__ { self.get_name().into() }
+    pub fn get_java_simple_name(&self) -> __JAVA_CLASS_TEXT__ { self.get_simple_name().into() }
 
     pub fn is_array(&self) -> bool {
         self.name.starts_with('[')
@@ -8509,6 +9163,7 @@ impl<T> std::fmt::Display for JavaClass<T> {
 }"#
     .to_string();
     support.push_str(&crate::runtime_class::support(programs, facts));
+    support = support.replace("__JAVA_CLASS_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" });
     support.push_str(classloader_shim);
     crate::rust_ir::RustItem::Raw(support)
 }
@@ -8845,9 +9500,11 @@ pub fn java_natural_compare_result<T: JavaTreeKey>(left: T, right: T) -> Result<
     left.java_compare_to_result(&right)
 }
 
-pub fn java_string_compare_to<L: AsRef<str>, R: AsRef<str>>(left: L, right: R) -> i32 {
-    let mut left = left.as_ref().encode_utf16();
-    let mut right = right.as_ref().encode_utf16();
+pub fn java_string_compare_to<L: JavaTextView, R: JavaTextView>(left: L, right: R) -> i32 {
+    let left_text = left.java_text_view();
+    let right_text = right.java_text_view();
+    let mut left = left_text.units().iter().copied();
+    let mut right = right_text.units().iter().copied();
     loop {
         match (left.next(), right.next()) {
             (Some(left), Some(right)) if left != right => return left as i32 - right as i32,
@@ -9498,6 +10155,22 @@ impl<K, V> JavaMapEntryValue<K, V> {
 }
 
 const JAVA_MATH_SCALAR_SUPPORT: &str = r#"
+// Adjacent-value correction is used by bounded RNG sampling. Keep each
+// overload in its original precision, including subnormal and zero results.
+pub fn java_math_next_down_f64(value: f64) -> f64 {
+    if value.is_nan() || value == f64::NEG_INFINITY { return value; }
+    if value == 0.0 { return f64::from_bits((1u64 << 63) | 1); }
+    let bits = value.to_bits();
+    f64::from_bits(if value > 0.0 { bits - 1 } else { bits + 1 })
+}
+
+pub fn java_math_next_down_f32(value: f32) -> f32 {
+    if value.is_nan() || value == f32::NEG_INFINITY { return value; }
+    if value == 0.0 { return f32::from_bits((1u32 << 31) | 1); }
+    let bits = value.to_bits();
+    f32::from_bits(if value > 0.0 { bits - 1 } else { bits + 1 })
+}
+
 pub fn java_math_scalb_f64(mut value: f64, exponent: i32) -> f64 {
     // All factors are exact normal powers of two. Apply the remainder first:
     // the remaining 512-bit steps cannot introduce a second rounding to a
@@ -9761,6 +10434,10 @@ fn java_iterator_methods_runtime_support() -> &'static str {
 }"#
 }
 
+pub(crate) fn java_enumeration_runtime_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_enumeration.rs").into())
+}
+
 pub(crate) fn java_iterator_runtime_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(
         [
@@ -9777,6 +10454,7 @@ pub(crate) fn java_iterator_runtime_support_item() -> crate::rust_ir::RustItem {
 pub(crate) fn java_native_collection_display_adapter_support() -> &'static str {
     concat!(
         include_str!("java_map_runtime.rs"),
+        include_str!("java_enumeration_collection.rs"),
         r#"fn java_cursor_to_string_result<T: 'static>(
     mut cursor: JavaIterator<T>,
     mut display: impl FnMut(T) -> Result<JavaLogicalString, JavaException>,
@@ -10210,13 +10888,37 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
 }"#
 }
 
+#[cfg(test)]
 pub(crate) fn java_platform_facade_support_item() -> crate::rust_ir::RustItem {
-    crate::rust_ir::RustItem::Raw([
+    java_platform_facade_support_item_with_charset_text(false, true)
+}
+
+pub(crate) fn java_platform_facade_support_item_with_charset_text(lossless: bool, charset_alias: bool) -> crate::rust_ir::RustItem {
+    let mut text = [
         r#"#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct CharSequence {
     value: JavaString,
     string_builder: Option<StringBuilder>,
     string_buffer: Option<StringBuffer>,
+    char_buffer: Option<CharBuffer>,
+}
+
+pub trait JavaStringSubSequence {
+    fn java_string_sub_sequence_result(&self, begin: i32, end: i32) -> Result<CharSequence, JavaException>;
+}
+impl JavaStringSubSequence for JavaString {
+    fn java_string_sub_sequence_result(&self, begin: i32, end: i32) -> Result<CharSequence, JavaException> {
+        java_string_substring_result(self, begin, end).map(CharSequence::from)
+    }
+}
+
+impl JavaReferenceIdentity for CharSequence {
+    fn java_reference_identity(&self) -> *const () {
+        if let Some(value) = &self.string_builder { value.java_reference_identity() }
+        else if let Some(value) = &self.string_buffer { value.java_reference_identity() }
+        else if let Some(value) = &self.char_buffer { value.java_reference_identity() }
+        else { self.value.java_reference_identity() }
+    }
 }
 
 impl CharSequence {
@@ -10225,12 +10927,14 @@ impl CharSequence {
             value: value.into(),
             string_builder: None,
             string_buffer: None,
+            char_buffer: None,
         }
     }
 
     pub fn length(&self) -> i32 {
         if let Some(value) = &self.string_builder { value.length() }
         else if let Some(value) = &self.string_buffer { value.length() }
+        else if let Some(value) = &self.char_buffer { value.length() }
         else { self.value.len() }
     }
 
@@ -10239,7 +10943,10 @@ impl CharSequence {
     }
 
     pub fn char_at_result(&self, index: i32) -> Result<JavaCodeUnit, JavaException> {
-        java_string_char_at_result(self, index)
+        if let Some(value) = &self.string_builder { return value.char_at_result(index as usize); }
+        if let Some(value) = &self.string_buffer { return value.char_at_result(index as usize); }
+        if let Some(value) = &self.char_buffer { return value.char_at_result(index); }
+        java_string_char_at_result(&self.value, index)
     }
 
     pub fn sub_sequence(&self, start: i32, end: i32) -> CharSequence {
@@ -10247,7 +10954,10 @@ impl CharSequence {
     }
 
     pub fn sub_sequence_result(&self, start: i32, end: i32) -> Result<CharSequence, JavaException> {
-        java_string_substring_result(&self.to_string(), start, end).map(CharSequence::new)
+        if let Some(value) = &self.string_builder { return value.sub_sequence_result(start, end); }
+        if let Some(value) = &self.string_buffer { return value.sub_sequence_result(start, end); }
+        if let Some(value) = &self.char_buffer { return value.sub_sequence_result(start, end).map(CharSequence::from); }
+        java_string_substring_result(&self.value, start, end).map(CharSequence::new)
     }
 
     pub fn trim(&self) -> JavaString {
@@ -10258,18 +10968,22 @@ impl CharSequence {
             value.to_string()
         } else if let Some(value) = &self.string_buffer {
             value.to_string()
+        } else if let Some(value) = &self.char_buffer {
+            value.to_string()
         } else {
             self.value.clone()
         }
     }
     pub fn is_string(&self) -> bool {
-        self.string_builder.is_none() && self.string_buffer.is_none()
+        self.string_builder.is_none() && self.string_buffer.is_none() && self.char_buffer.is_none()
     }
     pub fn as_string(&self) -> Option<&JavaString> {
         self.is_string().then_some(&self.value)
     }
     pub fn is_string_builder(&self) -> bool { self.string_builder.is_some() }
     pub fn is_string_buffer(&self) -> bool { self.string_buffer.is_some() }
+    pub fn is_char_buffer(&self) -> bool { self.char_buffer.is_some() }
+    pub fn as_char_buffer(&self) -> Option<&CharBuffer> { self.char_buffer.as_ref() }
     pub fn as_string_builder(&self) -> Option<&StringBuilder> { self.string_builder.as_ref() }
     pub fn as_string_buffer(&self) -> Option<&StringBuffer> { self.string_buffer.as_ref() }
 }
@@ -10280,6 +10994,8 @@ impl JavaTextView for CharSequence {
             std::borrow::Cow::Owned(value.to_string().into())
         } else if let Some(value) = &self.string_buffer {
             std::borrow::Cow::Owned(value.to_string().into())
+        } else if let Some(value) = &self.char_buffer {
+            std::borrow::Cow::Owned(value.readable_string())
         } else {
             self.value.java_text_view()
         }
@@ -10310,9 +11026,10 @@ impl From<&String> for CharSequence {
 impl From<StringBuilder> for CharSequence {
     fn from(value: StringBuilder) -> Self {
         CharSequence {
-            value: value.to_string(),
+            value: JavaString::default(),
             string_builder: Some(value),
             string_buffer: None,
+            char_buffer: None,
         }
     }
 }
@@ -10320,11 +11037,24 @@ impl From<StringBuilder> for CharSequence {
 impl From<StringBuffer> for CharSequence {
     fn from(value: StringBuffer) -> Self {
         CharSequence {
-            value: value.to_string(),
+            value: JavaString::default(),
             string_builder: None,
             string_buffer: Some(value),
+            char_buffer: None,
         }
     }
+}
+
+impl From<CharBuffer> for CharSequence {
+    fn from(value: CharBuffer) -> Self {
+        Self { value: JavaString::default(), string_builder: None, string_buffer: None, char_buffer: Some(value) }
+    }
+}
+impl From<&CharBuffer> for CharSequence {
+    fn from(value: &CharBuffer) -> Self { Self::from(value.clone()) }
+}
+impl From<&mut CharBuffer> for CharSequence {
+    fn from(value: &mut CharBuffer) -> Self { Self::from(value.clone()) }
 }
 
 impl std::fmt::Display for CharSequence {
@@ -10348,7 +11078,7 @@ pub struct CharBuffer {
 
 #[derive(Debug)]
 struct JavaCharBufferState {
-    value: Vec<JavaCodeUnit>,
+    value: std::sync::Arc<std::sync::Mutex<Vec<JavaCodeUnit>>>,
     position: usize,
     limit: usize,
 }
@@ -10377,7 +11107,7 @@ impl CharBuffer {
         }
         let capacity = capacity as usize;
         Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
-            value: vec![JavaCodeUnit(0); capacity], position: 0, limit: capacity,
+            value: std::sync::Arc::new(std::sync::Mutex::new(vec![JavaCodeUnit(0); capacity])), position: 0, limit: capacity,
         })) })
     }
 
@@ -10397,10 +11127,46 @@ impl CharBuffer {
 
     pub fn has_remaining(&self) -> bool { self.remaining() > 0 }
 
+    pub fn length(&self) -> i32 { self.remaining() }
+    pub fn to_string(&self) -> JavaString { JavaString::from_payload(self.readable_string()) }
+    pub fn char_at(&self, index: i32) -> JavaCodeUnit {
+        self.char_at_result(index).unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
+    }
+    pub fn char_at_result(&self, index: i32) -> Result<JavaCodeUnit, JavaException> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if index < 0 || index as usize >= state.limit - state.position {
+            return Err(JavaException::new("IndexOutOfBoundsException", "CharBuffer index out of bounds".to_string()));
+        }
+        let data = state.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(data[state.position + index as usize])
+    }
+    pub fn sub_sequence(&self, start: i32, end: i32) -> Self {
+        self.sub_sequence_result(start, end).unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
+    }
+    pub fn sub_sequence_result(&self, start: i32, end: i32) -> Result<Self, JavaException> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if start < 0 || end < start || end as usize > state.limit - state.position {
+            return Err(JavaException::new("IndexOutOfBoundsException", "CharBuffer sequence range out of bounds".to_string()));
+        }
+        // A subsequence is a new buffer object/cursor over the original data.
+        Ok(Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaCharBufferState {
+            value: state.value.clone(), position: state.position + start as usize, limit: state.position + end as usize,
+        })) })
+    }
+
     fn readable_string(&self) -> JavaUtf16 {
         let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        JavaUtf16::from_units(state.value[state.position..state.limit].iter().map(|unit| unit.0).collect())
+        let data = state.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        JavaUtf16::from_units(data[state.position..state.limit].iter().map(|unit| unit.0).collect())
     }
+}
+
+impl JavaReferenceIdentity for CharBuffer {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.state) as *const () }
+}
+impl JavaTextView for CharBuffer {
+    fn java_text_view(&self) -> std::borrow::Cow<'_, JavaUtf16> { std::borrow::Cow::Owned(self.readable_string()) }
+    fn java_text_length(&self) -> i32 { self.remaining() }
 }
 
 impl JavaAppendValue for CharBuffer {
@@ -10415,139 +11181,354 @@ impl JavaAppendValue for &mut CharBuffer {
 fn into_java_append_string(self) -> JavaUtf16 { self.readable_string() }
 }
 
-/// Stateful carrier for Java's `Appendable` interface.
-///
-/// An interface-typed slot must retain the concrete sink: replacing an
-/// upcast with a unit facade loses both StringBuilder mutations and stream
-/// output.  The closed set here covers the JDK appendable implementations
-/// modeled by this runtime and keeps clones pointed at the same sink.
+/// Invocation capability of Java's Appendable interface. The interface result
+/// is a nullable reference, independently of the concrete receiver type.
+/// Implementations copy canonical handles; no Clone bound on source payloads
+/// or generic Java owner parameters is part of this protocol.
+pub trait JavaAppendableReference: JavaReferenceIdentity {
+    fn java_appendable_reference(&self) -> Appendable;
+    fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException>;
+    fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException>;
+    fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException>;
+    fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException>;
+    /// Preserve the original concrete Java reference for erasure and casts.
+    fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any>;
+}
+
+impl<T: JavaAppendableReference + ?Sized> JavaAppendableReference for &T {
+    fn java_appendable_reference(&self) -> Appendable { T::java_appendable_reference(*self) }
+    fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { T::java_appendable_text_result(*self) }
+    fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+        T::java_append_sequence(*self, value)
+    }
+    fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+        T::java_append_character(*self, value)
+    }
+    fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+        T::java_append_range(*self, value, start, end)
+    }
+    fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> {
+        T::java_appendable_original_reference(*self)
+    }
+}
+
+// Read the live CharSequence inside the concrete native implementation, after
+// argument evaluation. Source implementations must receive the original nullable
+// view and raw indices, without these native normalizations or validations.
+fn java_writer_append_sequence(value: Option<JavaLocalCharSequence>, null_text: bool) -> Result<JavaUtf16, JavaException> {
+    let Some(value) = value else { return Ok(JavaUtf16::from_scalar("null")); };
+    match value.java_sequence_text_result()? {
+        Some(text) => Ok(text.java_text_view().into_owned()),
+        None if null_text => Ok(JavaUtf16::from_scalar("null")),
+        None => Err(JavaException::new("NullPointerException", "Java Writer cannot write a null String")),
+    }
+}
+fn java_writer_append_range(value: Option<JavaLocalCharSequence>, start: i32, end: i32, null_text: bool) -> Result<JavaUtf16, JavaException> {
+    let value = value.unwrap_or_else(|| JavaLocalCharSequence::from_native(JavaString::intern_literal("null")));
+    java_writer_append_sequence(value.java_sequence_sub_sequence_result(start, end)?, null_text)
+}
+
+macro_rules! java_builder_appendable_reference {
+    ($ty:ty) => {
+        impl JavaAppendableReference for $ty {
+            fn java_appendable_reference(&self) -> Appendable { self.clone().into() }
+            fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { Ok(Some(self.to_string())) }
+            fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+                self.append_sequence_result(value)?; Ok(Some(self.clone().into()))
+            }
+            fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+                self.append(value); Ok(Some(self.clone().into()))
+            }
+            fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+                self.append_sequence_range_result(value, start, end)?; Ok(Some(self.clone().into()))
+            }
+            fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> { Box::new(self.clone()) }
+        }
+    };
+}
+java_builder_appendable_reference!(StringBuilder);
+java_builder_appendable_reference!(StringBuffer);
+
+macro_rules! java_native_appendable_reference {
+    ($ty:ty, $null_text:expr, $text:expr, $write:expr, $original:expr) => {
+        impl JavaAppendableReference for $ty {
+            fn java_appendable_reference(&self) -> Appendable { self.clone().into() }
+            fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { Ok(Some(($text)(self))) }
+            fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+                ($write)(self, java_writer_append_sequence(value, ($null_text)(self))?)?;
+                Ok(Some(self.clone().into()))
+            }
+            fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+                ($write)(self, JavaUtf16::from_units(vec![value.as_u16()]))?;
+                Ok(Some(self.clone().into()))
+            }
+            fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+                ($write)(self, java_writer_append_range(value, start, end, ($null_text)(self))?)?;
+                Ok(Some(self.clone().into()))
+            }
+            fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> {
+                ($original)(self)
+            }
+        }
+    };
+}
+
+java_native_appendable_reference!(StringWriter,
+    |sink: &StringWriter| { let _ = sink; true },
+    |sink: &StringWriter| sink.to_string(),
+    |sink: &StringWriter, value: JavaUtf16| sink.write(value),
+    |sink: &StringWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
+java_native_appendable_reference!(OutputStreamWriter,
+    |sink: &OutputStreamWriter| { let _ = sink; false },
+    |sink: &OutputStreamWriter| java_appendable_identity_text("java.io.OutputStreamWriter", sink),
+    |sink: &OutputStreamWriter, value: JavaUtf16| sink.write(value),
+    |sink: &OutputStreamWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
+java_native_appendable_reference!(Writer,
+    |sink: &Writer| { let _ = sink; matches!(sink, Writer::String(_)) },
+    |sink: &Writer| match sink { Writer::String(value) => value.to_string(), Writer::OutputStream(value) => java_appendable_identity_text("java.io.OutputStreamWriter", value) },
+    |sink: &Writer, value: JavaUtf16| sink.write(value),
+    |sink: &Writer| -> Box<dyn std::any::Any> { match sink {
+        Writer::String(value) => Box::new(value.clone()),
+        Writer::OutputStream(value) => Box::new(value.clone()),
+    } });
+java_native_appendable_reference!(PrintStream,
+    |sink: &PrintStream| { let _ = sink; true },
+    |sink: &PrintStream| java_appendable_identity_text("java.io.PrintStream", sink),
+    |sink: &PrintStream, value: JavaUtf16| -> Result<(), JavaException> { let _ = sink.write_text(value); Ok(()) },
+    |sink: &PrintStream| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
+
+fn java_appendable_identity_text(class: &str, value: &impl JavaReferenceIdentity) -> JavaString {
+    format!("{class}@{:x}", value.java_reference_identity() as usize as u32).into()
+}
+
+impl JavaReferenceIdentity for StringWriter {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.value) as *const () }
+}
+impl JavaReferenceIdentity for OutputStreamWriter {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.encoder) as *const () }
+}
+impl JavaReferenceIdentity for Writer {
+    fn java_reference_identity(&self) -> *const () {
+        match self {
+            Self::String(value) => value.java_reference_identity(),
+            Self::OutputStream(value) => value.java_reference_identity(),
+        }
+    }
+}
+impl JavaReferenceIdentity for PrintStream {
+    fn java_reference_identity(&self) -> *const () {
+        static STDOUT_REFERENCE: u8 = 0;
+        static STDERR_REFERENCE: u8 = 0;
+        match self {
+            Self::Stdout => &STDOUT_REFERENCE as *const u8 as *const (),
+            Self::Stderr => &STDERR_REFERENCE as *const u8 as *const (),
+            Self::Stream(state) => std::sync::Arc::as_ptr(&state.trouble) as *const (),
+        }
+    }
+}
+
+/// Local and synchronized source capabilities retain a canonical Java owner
+/// behind dispatch. The wrapper allocation never becomes the object's identity.
+#[derive(Clone)]
+pub struct JavaLocalAppendableSource(std::rc::Rc<dyn JavaAppendableReference>);
+#[derive(Clone)]
+pub struct JavaSyncAppendableSource(std::sync::Arc<dyn JavaAppendableReference + Send + Sync>);
+
+macro_rules! java_appendable_source_dispatch {
+    ($ty:ty) => {
+        impl JavaReferenceIdentity for $ty {
+            fn java_reference_identity(&self) -> *const () {
+                JavaReferenceIdentity::java_reference_identity(self.0.as_ref())
+            }
+        }
+        impl std::fmt::Debug for $ty {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.debug_tuple("Appendable").field(&self.java_reference_identity()).finish()
+            }
+        }
+        impl JavaAppendableReference for $ty {
+            fn java_appendable_reference(&self) -> Appendable { self.0.java_appendable_reference() }
+            fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { self.0.java_appendable_text_result() }
+            fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+                self.0.java_append_sequence(value)
+            }
+            fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+                self.0.java_append_character(value)
+            }
+            fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+                self.0.java_append_range(value, start, end)
+            }
+            fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> {
+                self.0.java_appendable_original_reference()
+            }
+        }
+    };
+}
+java_appendable_source_dispatch!(JavaLocalAppendableSource);
+java_appendable_source_dispatch!(JavaSyncAppendableSource);
+
+/// An Appendable reference may denote any real source implementation. Its
+/// three Java operations return a nullable interface reference, not Self.
 #[derive(Clone, Debug)]
-pub enum Appendable {
+pub enum JavaAppendableCarrier<S> {
     StringBuilder(StringBuilder),
     StringBuffer(StringBuffer),
     PrintStream(PrintStream),
     Writer(Writer),
+    Source(S),
 }
-
-impl Default for Appendable {
-    fn default() -> Self { Self::StringBuilder(StringBuilder::new()) }
-}
+pub type Appendable = JavaAppendableCarrier<JavaLocalAppendableSource>;
+pub type __JavaSyncAppendable = JavaAppendableCarrier<JavaSyncAppendableSource>;
 
 impl Appendable {
-    pub fn append<T: JavaAppendValue>(&self, value: T) -> Result<Self, JavaException> {
-        self.append_1(value)
+    pub fn from_source<T: JavaAppendableReference + 'static>(source: T) -> Self {
+        Self::Source(JavaLocalAppendableSource(std::rc::Rc::new(source)))
     }
-
-    pub fn append_1<T: JavaAppendValue>(&self, value: T) -> Result<Self, JavaException> {
-        match self {
-            Self::StringBuilder(builder) => { builder.append(value); }
-            Self::StringBuffer(buffer) => { buffer.append(value); }
-            Self::PrintStream(stream) => { stream.write_text(&value.into_java_append_string())?; }
-            Self::Writer(writer) => { writer.write(value.into_java_append_string())?; }
+}
+impl __JavaSyncAppendable {
+    pub fn from_synchronized_source<T: JavaAppendableReference + Send + Sync + 'static>(source: T) -> Self {
+        Self::Source(JavaSyncAppendableSource(std::sync::Arc::new(source)))
+    }
+}
+impl From<__JavaSyncAppendable> for Appendable {
+    fn from(value: __JavaSyncAppendable) -> Self {
+        match value {
+            JavaAppendableCarrier::StringBuilder(value) => Self::StringBuilder(value),
+            JavaAppendableCarrier::StringBuffer(value) => Self::StringBuffer(value),
+            JavaAppendableCarrier::PrintStream(value) => Self::PrintStream(value),
+            JavaAppendableCarrier::Writer(value) => Self::Writer(value),
+            JavaAppendableCarrier::Source(source) => Self::from_source(source),
         }
-        Ok(self.clone())
     }
-
-    pub fn append_3<T: JavaAppendValue>(&self, value: T, start: i32, end: i32) {
-        self.append_3_result(value, start, end).unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error));
+}
+impl<S> Default for JavaAppendableCarrier<S> {
+    fn default() -> Self { Self::StringBuilder(StringBuilder::new()) }
+}
+impl<S: JavaAppendableReference> JavaReferenceIdentity for JavaAppendableCarrier<S> {
+    fn java_reference_identity(&self) -> *const () {
+        match self {
+            Self::StringBuilder(value) => value.java_reference_identity(),
+            Self::StringBuffer(value) => value.java_reference_identity(),
+            Self::PrintStream(value) => value.java_reference_identity(),
+            Self::Writer(value) => value.java_reference_identity(),
+            Self::Source(value) => value.java_reference_identity(),
+        }
     }
-
-    pub fn append_3_result<T: JavaAppendValue>(&self, value: T, start: i32, end: i32) -> Result<Self, JavaException> {
-        let selected = value.into_java_append_string().substring(start, end)
-            .map_err(|_| JavaException::new("IndexOutOfBoundsException", "Appendable range out of bounds".to_string()))?;
-        self.append_1(selected)
+}
+impl<S: JavaAppendableReference> JavaAppendableReference for JavaAppendableCarrier<S> {
+    fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> {
+        match self {
+            Self::StringBuilder(value) => value.java_appendable_text_result(),
+            Self::StringBuffer(value) => value.java_appendable_text_result(),
+            Self::PrintStream(value) => value.java_appendable_text_result(),
+            Self::Writer(value) => value.java_appendable_text_result(),
+            Self::Source(value) => value.java_appendable_text_result(),
+        }
     }
+    fn java_appendable_reference(&self) -> Appendable {
+        match self {
+            Self::StringBuilder(value) => value.java_appendable_reference(),
+            Self::StringBuffer(value) => value.java_appendable_reference(),
+            Self::PrintStream(value) => value.java_appendable_reference(),
+            Self::Writer(value) => value.java_appendable_reference(),
+            Self::Source(value) => value.java_appendable_reference(),
+        }
+    }
+    fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+        match self {
+            Self::StringBuilder(sink) => sink.java_append_sequence(value),
+            Self::StringBuffer(sink) => sink.java_append_sequence(value),
+            Self::PrintStream(sink) => sink.java_append_sequence(value),
+            Self::Writer(sink) => sink.java_append_sequence(value),
+            Self::Source(sink) => sink.java_append_sequence(value),
+        }
+    }
+    fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+        match self {
+            Self::StringBuilder(sink) => sink.java_append_character(value),
+            Self::StringBuffer(sink) => sink.java_append_character(value),
+            Self::PrintStream(sink) => sink.java_append_character(value),
+            Self::Writer(sink) => sink.java_append_character(value),
+            Self::Source(sink) => sink.java_append_character(value),
+        }
+    }
+    fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+        match self {
+            Self::StringBuilder(sink) => sink.java_append_range(value, start, end),
+            Self::StringBuffer(sink) => sink.java_append_range(value, start, end),
+            Self::PrintStream(sink) => sink.java_append_range(value, start, end),
+            Self::Writer(sink) => sink.java_append_range(value, start, end),
+            Self::Source(sink) => sink.java_append_range(value, start, end),
+        }
+    }
+    fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> {
+        match self {
+            Self::StringBuilder(sink) => sink.java_appendable_original_reference(),
+            Self::StringBuffer(sink) => sink.java_appendable_original_reference(),
+            Self::PrintStream(sink) => sink.java_appendable_original_reference(),
+            Self::Writer(sink) => sink.java_appendable_original_reference(),
+            Self::Source(sink) => sink.java_appendable_original_reference(),
+        }
+    }
+}
 
+impl<S> JavaAppendableCarrier<S> {
     pub fn flush(&self) -> Result<(), JavaException> {
         match self {
             Self::PrintStream(stream) => { stream.flush(); Ok(()) }
             Self::Writer(writer) => writer.flush(),
             Self::StringBuilder(_) | Self::StringBuffer(_) => Ok(()),
+            Self::Source(_) => Err(JavaException::new("ClassCastException", "Appendable requires a source Flushable view".to_string())),
         }
     }
-
     pub fn close(&self) -> Result<(), JavaException> {
         match self {
             Self::PrintStream(stream) => { stream.close(); Ok(()) }
             Self::Writer(writer) => writer.close(),
             Self::StringBuilder(_) | Self::StringBuffer(_) => Ok(()),
+            Self::Source(_) => Err(JavaException::new("ClassCastException", "Appendable requires a source Closeable view".to_string())),
         }
     }
-
-    pub fn is_flushable(&self) -> bool {
-        matches!(self, Self::PrintStream(_) | Self::Writer(_))
-    }
-
-    pub fn is_closeable(&self) -> bool {
-        matches!(self, Self::PrintStream(_) | Self::Writer(_))
-    }
+    pub fn is_flushable(&self) -> bool { matches!(self, Self::PrintStream(_) | Self::Writer(_)) }
+    pub fn is_closeable(&self) -> bool { matches!(self, Self::PrintStream(_) | Self::Writer(_)) }
     pub fn as_closeable(&self) -> Option<&Self> { self.is_closeable().then_some(self) }
     pub fn as_flushable(&self) -> Option<&Self> { self.is_flushable().then_some(self) }
-
-    pub fn is_writer(&self) -> bool {
-        matches!(self, Self::Writer(_))
-    }
-
+    pub fn is_writer(&self) -> bool { matches!(self, Self::Writer(_)) }
     pub fn as_writer(&self) -> Option<&Writer> {
-        match self {
-            Self::Writer(writer) => Some(writer),
-            _ => None,
-        }
+        match self { Self::Writer(writer) => Some(writer), _ => None }
     }
 }
 
-impl From<StringBuilder> for Appendable {
+impl<S> From<StringBuilder> for JavaAppendableCarrier<S> {
     fn from(value: StringBuilder) -> Self { Self::StringBuilder(value) }
 }
 
-impl From<StringBuffer> for Appendable {
+impl<S> From<StringBuffer> for JavaAppendableCarrier<S> {
     fn from(value: StringBuffer) -> Self { Self::StringBuffer(value) }
 }
 
-impl From<PrintStream> for Appendable {
+impl<S> From<PrintStream> for JavaAppendableCarrier<S> {
     fn from(value: PrintStream) -> Self { Self::PrintStream(value) }
 }
 
-impl From<Writer> for Appendable {
+impl<S> From<Writer> for JavaAppendableCarrier<S> {
     fn from(value: Writer) -> Self { Self::Writer(value) }
 }
 
-impl From<OutputStreamWriter> for Appendable {
+impl<S> From<OutputStreamWriter> for JavaAppendableCarrier<S> {
     fn from(value: OutputStreamWriter) -> Self { Self::Writer(value.into()) }
 }
 
-impl From<StringWriter> for Appendable {
+impl<S> From<StringWriter> for JavaAppendableCarrier<S> {
     fn from(value: StringWriter) -> Self { Self::Writer(value.into()) }
 }
 
-impl PartialEq for Appendable {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::StringBuilder(left), Self::StringBuilder(right)) => {
-                std::sync::Arc::ptr_eq(&left.value, &right.value)
-            }
-            (Self::StringBuffer(left), Self::StringBuffer(right)) => {
-                std::sync::Arc::ptr_eq(&left.value, &right.value)
-            }
-            (Self::PrintStream(left), Self::PrintStream(right)) => left == right,
-            (Self::Writer(left), Self::Writer(right)) => left == right,
-            _ => false,
-        }
-    }
+impl<S: JavaAppendableReference> PartialEq for JavaAppendableCarrier<S> {
+    fn eq(&self, other: &Self) -> bool { self.java_reference_identity() == other.java_reference_identity() }
 }
-
-impl Eq for Appendable {}
-
-impl std::hash::Hash for Appendable {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
-        match self {
-            Self::StringBuilder(value) => std::sync::Arc::as_ptr(&value.value).hash(state),
-            Self::StringBuffer(value) => std::sync::Arc::as_ptr(&value.value).hash(state),
-            Self::PrintStream(value) => value.hash(state),
-            Self::Writer(value) => value.hash(state),
-        }
-    }
+impl<S: JavaAppendableReference> Eq for JavaAppendableCarrier<S> {}
+impl<S: JavaAppendableReference> std::hash::Hash for JavaAppendableCarrier<S> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.java_reference_identity().hash(state); }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -10766,9 +11747,16 @@ fn into_java_append_string(self) -> JavaUtf16 { ({
     }).into() }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct StringBuilder {
-    value: std::sync::Arc<std::sync::Mutex<JavaUtf16>>,
+    value: std::sync::Arc<JavaBuilderStorage>,
+}
+impl Default for StringBuilder {
+    fn default() -> Self { Self { value: std::sync::Arc::new(JavaBuilderStorage::new(JavaUtf16::default(), 16, false)) } }
+}
+
+impl JavaReferenceIdentity for StringBuilder {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.value) as *const () }
 }
 
 impl StringBuilder {
@@ -10781,19 +11769,13 @@ impl StringBuilder {
     }
 
     pub fn new_1<T: JavaStringBufferInitialValue>(value: T) -> StringBuilder {
-        StringBuilder {
-            value: std::sync::Arc::new(std::sync::Mutex::new(
-                value.into_java_string_buffer_initial_value(),
-            )),
-        }
+        let (value, capacity) = value.into_java_builder_parts();
+        StringBuilder { value: std::sync::Arc::new(JavaBuilderStorage::new(value, capacity, false)) }
     }
 
     pub fn new_capacity_result(capacity: i32) -> Result<StringBuilder, JavaException> {
-        Ok(StringBuilder {
-            value: std::sync::Arc::new(std::sync::Mutex::new(
-                java_string_buffer_capacity_initial_value_result(capacity)?,
-            )),
-        })
+        let value = java_string_buffer_capacity_initial_value_result(capacity)?;
+        Ok(StringBuilder { value: std::sync::Arc::new(JavaBuilderStorage::new(value, capacity as usize, false)) })
     }
 
     pub fn append<T: JavaAppendValue>(&self, value: T) -> Self {
@@ -10804,6 +11786,17 @@ impl StringBuilder {
             .push_text(&value);
         self.clone()
     }
+
+    pub fn append_sequence_result(&self, value: Option<JavaLocalCharSequence>) -> Result<Self, JavaException> {
+        self.value.append_sequence(value)?; Ok(self.clone())
+    }
+    pub fn append_sequence_range_result(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Self, JavaException> {
+        self.value.append_range(value, start, end)?; Ok(self.clone())
+    }
+    pub fn capacity(&self) -> i32 { self.value.capacity() }
+    pub fn ensure_capacity(&self, capacity: i32) { self.value.ensure_capacity(capacity); }
+    pub fn trim_to_size(&self) { self.value.trim_to_size(); }
+
 
     pub fn to_string(&self) -> JavaString {
         JavaString::from_payload(self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
@@ -10989,8 +11982,7 @@ impl StringBuilder {
             .value
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        value.substring(begin.into(), value.len()).map(JavaString::from_payload)
-            .map_err(|_| JavaException::new("StringIndexOutOfBoundsException", "Java string index out of bounds".to_string()))
+        java_string_builder_substring_result(&value, begin.into(), value.len())
     }
 
     pub fn substring_2<T0: Into<i32>, T1: Into<i32>>(&self, begin: T0, end: T1) -> JavaString {
@@ -11007,8 +11999,16 @@ impl StringBuilder {
             .value
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        value.substring(begin.into(), end.into()).map(JavaString::from_payload)
-            .map_err(|_| JavaException::new("StringIndexOutOfBoundsException", "Java string index out of bounds".to_string()))
+        java_string_builder_substring_result(&value, begin.into(), end.into())
+    }
+
+    pub fn sub_sequence(&self, start: i32, end: i32) -> CharSequence {
+        self.sub_sequence_result(start, end)
+            .unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
+    }
+
+    pub fn sub_sequence_result(&self, start: i32, end: i32) -> Result<CharSequence, JavaException> {
+        self.substring_2_result(start, end).map(CharSequence::from)
     }
 }
 
@@ -11044,9 +12044,16 @@ fn into_java_append_string(self) -> JavaUtf16 { ({
     }).into() }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct StringBuffer {
-    value: std::sync::Arc<std::sync::Mutex<JavaUtf16>>,
+    value: std::sync::Arc<JavaBuilderStorage>,
+}
+impl Default for StringBuffer {
+    fn default() -> Self { Self { value: std::sync::Arc::new(JavaBuilderStorage::new(JavaUtf16::default(), 16, true)) } }
+}
+
+impl JavaReferenceIdentity for StringBuffer {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.value) as *const () }
 }
 
 impl StringBuffer {
@@ -11059,19 +12066,13 @@ impl StringBuffer {
     }
 
     pub fn new_1<T: JavaStringBufferInitialValue>(value: T) -> StringBuffer {
-        StringBuffer {
-            value: std::sync::Arc::new(std::sync::Mutex::new(
-                value.into_java_string_buffer_initial_value(),
-            )),
-        }
+        let (value, capacity) = value.into_java_builder_parts();
+        StringBuffer { value: std::sync::Arc::new(JavaBuilderStorage::new(value, capacity, true)) }
     }
 
     pub fn new_capacity_result(capacity: i32) -> Result<StringBuffer, JavaException> {
-        Ok(StringBuffer {
-            value: std::sync::Arc::new(std::sync::Mutex::new(
-                java_string_buffer_capacity_initial_value_result(capacity)?,
-            )),
-        })
+        let value = java_string_buffer_capacity_initial_value_result(capacity)?;
+        Ok(StringBuffer { value: std::sync::Arc::new(JavaBuilderStorage::new(value, capacity as usize, true)) })
     }
 
     pub fn append<T: JavaAppendValue>(&self, value: T) -> Self {
@@ -11082,6 +12083,17 @@ impl StringBuffer {
             .push_text(&value);
         self.clone()
     }
+
+    pub fn append_sequence_result(&self, value: Option<JavaLocalCharSequence>) -> Result<Self, JavaException> {
+        self.value.append_sequence(value)?; Ok(self.clone())
+    }
+    pub fn append_sequence_range_result(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Self, JavaException> {
+        self.value.append_range(value, start, end)?; Ok(self.clone())
+    }
+    pub fn capacity(&self) -> i32 { self.value.capacity() }
+    pub fn ensure_capacity(&self, capacity: i32) { self.value.ensure_capacity(capacity); }
+    pub fn trim_to_size(&self) { self.value.trim_to_size(); }
+
 
     pub fn to_string(&self) -> JavaString {
         JavaString::from_payload(self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
@@ -11267,8 +12279,7 @@ impl StringBuffer {
             .value
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        value.substring(begin.into(), value.len()).map(JavaString::from_payload)
-            .map_err(|_| JavaException::new("StringIndexOutOfBoundsException", "Java string index out of bounds".to_string()))
+        java_string_builder_substring_result(&value, begin.into(), value.len())
     }
 
     pub fn substring_2<T0: Into<i32>, T1: Into<i32>>(&self, begin: T0, end: T1) -> JavaString {
@@ -11285,8 +12296,16 @@ impl StringBuffer {
             .value
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        value.substring(begin.into(), end.into()).map(JavaString::from_payload)
-            .map_err(|_| JavaException::new("StringIndexOutOfBoundsException", "Java string index out of bounds".to_string()))
+        java_string_builder_substring_result(&value, begin.into(), end.into())
+    }
+
+    pub fn sub_sequence(&self, start: i32, end: i32) -> CharSequence {
+        self.sub_sequence_result(start, end)
+            .unwrap_or_else(|error| panic!("uncaught Java exception: {:?}", error))
+    }
+
+    pub fn sub_sequence_result(&self, start: i32, end: i32) -> Result<CharSequence, JavaException> {
+        self.substring_2_result(start, end).map(CharSequence::from)
     }
 }
 
@@ -11324,6 +12343,11 @@ fn into_java_append_string(self) -> JavaUtf16 { ({
 
 pub trait JavaStringBufferInitialValue {
     fn into_java_string_buffer_initial_value(self) -> JavaUtf16;
+    fn into_java_builder_parts(self) -> (JavaUtf16, usize) where Self: Sized {
+        let value = self.into_java_string_buffer_initial_value();
+        let capacity = value.units().len() + 16;
+        (value, capacity)
+    }
 }
 
 impl JavaStringBufferInitialValue for String {
@@ -11381,6 +12405,9 @@ fn into_java_string_buffer_initial_value(self) -> JavaUtf16 { ({
 }
 
 impl<T: JavaStringBufferInitialValue> JavaStringBufferInitialValue for Option<T> {
+    fn into_java_builder_parts(self) -> (JavaUtf16, usize) {
+        self.expect("uncaught Java exception: NullPointerException").into_java_builder_parts()
+    }
 fn into_java_string_buffer_initial_value(self) -> JavaUtf16 { ({
         self.unwrap_or_else(|| panic!("uncaught Java exception: NullPointerException"))
             .into_java_string_buffer_initial_value()
@@ -11391,6 +12418,12 @@ macro_rules! impl_java_string_buffer_capacity_initial_value {
     ($($ty:ty),* $(,)?) => {
         $(
             impl JavaStringBufferInitialValue for $ty {
+    fn into_java_builder_parts(self) -> (JavaUtf16, usize) {
+        let capacity = self as i32;
+        let value = java_string_buffer_capacity_initial_value_result(capacity)
+            .unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex));
+        (value, capacity as usize)
+    }
 fn into_java_string_buffer_initial_value(self) -> JavaUtf16 { ({
                     java_string_buffer_capacity_initial_value_result(self as i32)
                         .unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
@@ -11406,6 +12439,12 @@ macro_rules! impl_java_string_buffer_unsigned_capacity_initial_value {
     ($($ty:ty),* $(,)?) => {
         $(
             impl JavaStringBufferInitialValue for $ty {
+    fn into_java_builder_parts(self) -> (JavaUtf16, usize) {
+        let capacity = self as i32;
+        let value = java_string_buffer_capacity_initial_value_result(capacity)
+            .unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex));
+        (value, capacity as usize)
+    }
 fn into_java_string_buffer_initial_value(self) -> JavaUtf16 { ({
                     JavaUtf16::from_units(Vec::with_capacity(self as usize))
                 }).into() }
@@ -11447,102 +12486,17 @@ fn java_string_buffer_replace_result(value: &mut JavaUtf16, start: i32, end: i32
     value.replace_range(start, end.min(value.len()), &replacement)
         .map_err(|_| java_string_buffer_bounds_error("Java string buffer replace index out of bounds"))
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Pattern {
-    pattern: &'static str,
-    flags: i32,
+// AbstractStringBuilder substring and subSequence share checked snapshot
+// semantics. Even a full-range result is a String; empty results are interned.
+fn java_string_builder_substring_result(value: &JavaUtf16, start: i32, end: i32) -> Result<JavaString, JavaException> {
+    let length = value.len();
+    if start < 0 || end < start || end > length {
+        return Err(JavaException::new("StringIndexOutOfBoundsException", format!("Range [{start}, {end}) out of bounds for length {length}")));
+    }
+    if start == end { return Ok(JavaString::intern_literal("")); }
+    Ok(JavaString::from_payload(value.substring(start, end).expect("checked builder substring range")))
 }
 
-impl Pattern {
-    pub const UNIX_LINES: i32 = 0x01;
-    pub const CASE_INSENSITIVE: i32 = 0x02;
-    pub const COMMENTS: i32 = 0x04;
-    pub const MULTILINE: i32 = 0x08;
-    pub const LITERAL: i32 = 0x10;
-    pub const DOTALL: i32 = 0x20;
-    pub const UNICODE_CASE: i32 = 0x40;
-    pub const CANON_EQ: i32 = 0x80;
-    pub const UNICODE_CHARACTER_CLASS: i32 = 0x100;
-
-    pub const fn compile_static(pattern: &'static str) -> Pattern {
-        Pattern { pattern, flags: 0 }
-    }
-
-    pub const fn compile_static_with_flags(pattern: &'static str, flags: i32) -> Pattern {
-        Pattern { pattern, flags }
-    }
-
-    pub fn compile<S: AsRef<str>>(pattern: S) -> Pattern {
-        Self::compile_result(pattern).unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
-    }
-
-    pub fn compile_result<S: AsRef<str>>(pattern: S) -> Result<Pattern, JavaException> {
-        let pattern = pattern.as_ref();
-        java_pattern_validate_syntax(pattern)?;
-        Ok(Pattern {
-            pattern: Box::leak(pattern.to_string().into_boxed_str()),
-            flags: 0,
-        })
-    }
-
-    pub fn compile_2<S: AsRef<str>>(pattern: S, flags: i32) -> Pattern {
-        Self::compile_result_2(pattern, flags)
-            .unwrap_or_else(|ex| panic!("uncaught Java exception: {:?}", ex))
-    }
-
-    pub fn compile_result_2<S: AsRef<str>>(
-        pattern: S,
-        flags: i32,
-    ) -> Result<Pattern, JavaException> {
-        let pattern = pattern.as_ref();
-        java_pattern_validate_syntax(pattern)?;
-        Ok(Pattern {
-            pattern: Box::leak(pattern.to_string().into_boxed_str()),
-            flags,
-        })
-    }
-
-    pub fn compile_unchecked<S: AsRef<str>>(pattern: S) -> Pattern {
-        Pattern {
-            pattern: Box::leak(pattern.as_ref().to_string().into_boxed_str()),
-            flags: 0,
-        }
-    }
-
-    pub fn to_string(&self) -> String {
-        self.pattern.to_string()
-    }
-
-    pub fn matcher<S: AsRef<str>>(&self, input: S) -> Matcher {
-        let input = input.as_ref().to_string();
-        let (match_pattern, match_input) = if self.flags & Self::CASE_INSENSITIVE != 0 {
-            (self.pattern.to_ascii_lowercase(), input.to_ascii_lowercase())
-        } else {
-            (self.pattern.to_string(), input.clone())
-        };
-        let full_match = java_regex_first_match(&match_pattern, &match_input, true);
-        let found_match = java_regex_first_match(&match_pattern, &match_input, false);
-        let matched = full_match.is_some();
-        let found = found_match.is_some();
-        let selected = found_match.or(full_match);
-        let (matched_text, groups, group_names) = selected
-            .map(|(matched, group_names)| {
-                let (matched_text, groups) = java_regex_match_strings(&input, &matched);
-                (matched_text, groups, group_names)
-            })
-            .unwrap_or_default();
-        Matcher {
-            pattern: self.pattern,
-            input,
-            matched,
-            found,
-            matched_text,
-            groups,
-            group_names,
-        }
-    }
-}
 
 fn java_pattern_validate_syntax(pattern: &str) -> Result<(), JavaException> {
     let mut escaped = false;
@@ -11585,549 +12539,13 @@ fn java_pattern_syntax_exception(pattern: &str) -> JavaException {
     )
 }
 
-impl std::fmt::Display for Pattern {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.pattern)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct Matcher {
-    pattern: &'static str,
-    input: String,
-    matched: bool,
-    found: bool,
-    matched_text: String,
-    groups: Vec<Option<String>>,
-    group_names: std::collections::BTreeMap<String, usize>,
-}
-
-impl Matcher {
-    pub fn matches(&self) -> bool {
-        self.matched
-    }
-
-    pub fn find(&self) -> bool {
-        self.found
-    }
-
-    pub fn group<T: JavaRegexGroupKey>(&self, key: T) -> Option<String> {
-        let index = key.group_index(&self.group_names)?;
-        if index == 0 && self.found {
-            return Some(self.matched_text.clone());
-        }
-        self.groups
-            .get(index.saturating_sub(1))
-            .cloned()
-            .flatten()
-    }
-
-    pub fn replace_all<S: AsRef<str>>(&self, replacement: S) -> String {
-        java_regex_replace_all(self.pattern, &self.input, replacement.as_ref())
-    }
-}
-
-pub trait JavaRegexGroupKey {
-    fn group_index(self, names: &std::collections::BTreeMap<String, usize>) -> Option<usize>;
-}
-
-impl JavaRegexGroupKey for i32 {
-    fn group_index(self, _names: &std::collections::BTreeMap<String, usize>) -> Option<usize> {
-        usize::try_from(self).ok()
-    }
-}
-
-impl JavaRegexGroupKey for String {
-    fn group_index(self, names: &std::collections::BTreeMap<String, usize>) -> Option<usize> {
-        names.get(&self).copied()
-    }
-}
-
-impl JavaRegexGroupKey for &str {
-    fn group_index(self, names: &std::collections::BTreeMap<String, usize>) -> Option<usize> {
-        names.get(self).copied()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum JavaRegexAtom {
-    Literal(char),
-    Any,
-    Digit,
-    Whitespace,
-    Word,
-    Class {
-        negated: bool,
-        ranges: Vec<(char, char)>,
-    },
-    Group {
-        index: usize,
-        alternatives: Vec<Vec<JavaRegexPiece>>,
-    },
-    Start,
-    End,
-}
-
-#[derive(Debug, Clone)]
-pub struct JavaRegexPiece {
-    atom: JavaRegexAtom,
-    min: usize,
-    max: Option<usize>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct JavaRegexMatch {
-    start: usize,
-    end: usize,
-    groups: Vec<Option<(usize, usize)>>,
-}
-
-fn java_regex_first_match(
-    pattern: &str,
-    input: &str,
-    require_full: bool,
-) -> Option<(JavaRegexMatch, std::collections::BTreeMap<String, usize>)> {
-    let (alternatives, group_count, group_names) = java_regex_parse(pattern)?;
-    let chars = input.chars().collect::<Vec<_>>();
-    let starts: Box<dyn Iterator<Item = usize>> = if require_full {
-        Box::new(std::iter::once(0))
-    } else {
-        Box::new(0..=chars.len())
-    };
-    for start in starts {
-        for pieces in &alternatives {
-            let captures = vec![None; group_count];
-            for (end, groups) in
-                java_regex_match_sequence_all(pieces, 0, &chars, start, captures)
-            {
-                if !require_full || end == chars.len() {
-                    return Some((
-                        JavaRegexMatch { start, end, groups },
-                        group_names,
-                    ));
-                }
-            }
-        }
-    }
-    None
-}
-
-fn java_regex_parse(
-    pattern: &str,
-) -> Option<(
-    Vec<Vec<JavaRegexPiece>>,
-    usize,
-    std::collections::BTreeMap<String, usize>,
-)> {
-    let chars = pattern.chars().collect::<Vec<_>>();
-    let mut position = 0usize;
-    let mut group_count = 0usize;
-    let mut group_names = std::collections::BTreeMap::new();
-    let alternatives = java_regex_parse_alternatives(
-        &chars,
-        &mut position,
-        &mut group_count,
-        &mut group_names,
-        false,
-    )?;
-    (position == chars.len()).then_some((alternatives, group_count, group_names))
-}
-
-fn java_regex_parse_alternatives(
-    chars: &[char],
-    position: &mut usize,
-    group_count: &mut usize,
-    group_names: &mut std::collections::BTreeMap<String, usize>,
-    stop_at_group_end: bool,
-) -> Option<Vec<Vec<JavaRegexPiece>>> {
-    let mut alternatives = Vec::new();
-    loop {
-        alternatives.push(java_regex_parse_sequence(
-            chars,
-            position,
-            group_count,
-            group_names,
-            stop_at_group_end,
-        )?);
-        if chars.get(*position) != Some(&'|') {
-            return Some(alternatives);
-        }
-        *position += 1;
-    }
-}
-
-fn java_regex_parse_sequence(
-    chars: &[char],
-    position: &mut usize,
-    group_count: &mut usize,
-    group_names: &mut std::collections::BTreeMap<String, usize>,
-    stop_at_group_end: bool,
-) -> Option<Vec<JavaRegexPiece>> {
-    let mut pieces = Vec::new();
-    while *position < chars.len() {
-        if chars[*position] == ')' {
-            return stop_at_group_end.then_some(pieces);
-        }
-        let atom = match chars[*position] {
-            '^' => {
-                *position += 1;
-                JavaRegexAtom::Start
-            }
-            '$' => {
-                *position += 1;
-                JavaRegexAtom::End
-            }
-            '.' => {
-                *position += 1;
-                JavaRegexAtom::Any
-            }
-            '(' => {
-                *position += 1;
-                let non_capturing = chars.get(*position) == Some(&'?')
-                    && chars.get(*position + 1) == Some(&':');
-                let named_capture = chars.get(*position) == Some(&'?')
-                    && chars.get(*position + 1) == Some(&'<');
-                if non_capturing {
-                    *position += 2;
-                }
-                let group_index = if !non_capturing {
-                    let index = *group_count;
-                    *group_count += 1;
-                    if named_capture {
-                        *position += 2;
-                        let name_start = *position;
-                        while *position < chars.len() && chars[*position] != '>' {
-                            *position += 1;
-                        }
-                        if *position == name_start || chars.get(*position) != Some(&'>') {
-                            return None;
-                        }
-                        let name = chars[name_start..*position].iter().collect::<String>();
-                        *position += 1;
-                        if group_names.insert(name, index + 1).is_some() {
-                            return None;
-                        }
-                    } else if chars.get(*position) == Some(&'?') {
-                        // Look-around and other Java group extensions need a
-                        // dedicated semantic implementation; do not parse
-                        // their punctuation as literal pattern text.
-                        return None;
-                    }
-                    index
-                } else {
-                    usize::MAX
-                };
-                let alternatives = java_regex_parse_alternatives(
-                    chars,
-                    position,
-                    group_count,
-                    group_names,
-                    true,
-                )?;
-                if chars.get(*position) != Some(&')') {
-                    return None;
-                }
-                *position += 1;
-                JavaRegexAtom::Group {
-                    index: group_index,
-                    alternatives,
-                }
-            }
-            '[' => java_regex_parse_class(chars, position)?,
-            '\\' => {
-                *position += 1;
-                let escaped = *chars.get(*position)?;
-                *position += 1;
-                match escaped {
-                    'd' => JavaRegexAtom::Digit,
-                    's' => JavaRegexAtom::Whitespace,
-                    'w' => JavaRegexAtom::Word,
-                    't' => JavaRegexAtom::Literal('\t'),
-                    'n' => JavaRegexAtom::Literal('\n'),
-                    'r' => JavaRegexAtom::Literal('\r'),
-                    other => JavaRegexAtom::Literal(other),
-                }
-            }
-            '|' => return Some(pieces),
-            literal => {
-                *position += 1;
-                JavaRegexAtom::Literal(literal)
-            }
-        };
-        let (min, max) = match chars.get(*position) {
-            Some('*') => {
-                *position += 1;
-                (0, None)
-            }
-            Some('+') => {
-                *position += 1;
-                (1, None)
-            }
-            Some('?') => {
-                *position += 1;
-                (0, Some(1))
-            }
-            _ => (1, Some(1)),
-        };
-        pieces.push(JavaRegexPiece { atom, min, max });
-    }
-    (!stop_at_group_end).then_some(pieces)
-}
-
-fn java_regex_parse_class(chars: &[char], position: &mut usize) -> Option<JavaRegexAtom> {
-    *position += 1;
-    let negated = chars.get(*position) == Some(&'^');
-    if negated {
-        *position += 1;
-    }
-    let mut values = Vec::new();
-    while *position < chars.len() && chars[*position] != ']' {
-        let first_in_class = values.is_empty();
-        let start = java_regex_parse_class_char(chars, position)?;
-        if !(first_in_class && start == '-')
-            && chars.get(*position) == Some(&'-')
-            && chars.get(*position + 1) != Some(&']')
-        {
-            *position += 1;
-            let end = java_regex_parse_class_char(chars, position)?;
-            values.push((start, end));
-        } else {
-            values.push((start, start));
-        }
-    }
-    if chars.get(*position) != Some(&']') {
-        return None;
-    }
-    *position += 1;
-    Some(JavaRegexAtom::Class {
-        negated,
-        ranges: values,
-    })
-}
-
-fn java_regex_parse_class_char(chars: &[char], position: &mut usize) -> Option<char> {
-    let value = *chars.get(*position)?;
-    *position += 1;
-    if value != '\\' {
-        return Some(value);
-    }
-    let escaped = *chars.get(*position)?;
-    *position += 1;
-    Some(match escaped {
-        't' => '\t',
-        'n' => '\n',
-        'r' => '\r',
-        other => other,
-    })
-}
-
-fn java_regex_match_sequence_all(
-    pieces: &[JavaRegexPiece],
-    piece_index: usize,
-    input: &[char],
-    position: usize,
-    captures: Vec<Option<(usize, usize)>>,
-) -> Vec<(usize, Vec<Option<(usize, usize)>>)> {
-    if piece_index == pieces.len() {
-        return vec![(position, captures)];
-    }
-    let piece = &pieces[piece_index];
-    let repeat_limit = piece.max.unwrap_or(input.len().saturating_sub(position) + 1);
-    let mut layers = vec![vec![(position, captures)]];
-    for _ in 0..repeat_limit {
-        let mut next = Vec::new();
-        let mut made_progress = false;
-        for (start, state) in layers.last().cloned().unwrap_or_default() {
-            for (end, next_state) in java_regex_match_atom(&piece.atom, input, start, state) {
-                made_progress |= end != start;
-                next.push((end, next_state));
-            }
-        }
-        if next.is_empty() {
-            break;
-        }
-        layers.push(next);
-        // Anchors and empty groups are successful zero-width atoms. Preserve
-        // that one successful repetition so their minimum can be satisfied,
-        // but never iterate an unbounded quantifier without consuming input.
-        if !made_progress {
-            break;
-        }
-    }
-    let mut results = Vec::new();
-    for repeat_count in (piece.min..layers.len()).rev() {
-        for (end, state) in layers[repeat_count].iter().cloned() {
-            results.extend(java_regex_match_sequence_all(
-                pieces,
-                piece_index + 1,
-                input,
-                end,
-                state,
-            ));
-        }
-    }
-    results
-}
-
-fn java_regex_match_atom(
-    atom: &JavaRegexAtom,
-    input: &[char],
-    position: usize,
-    captures: Vec<Option<(usize, usize)>>,
-) -> Vec<(usize, Vec<Option<(usize, usize)>>)> {
-    match atom {
-        JavaRegexAtom::Start => (position == 0)
-            .then_some((position, captures))
-            .into_iter()
-            .collect(),
-        JavaRegexAtom::End => (position == input.len())
-            .then_some((position, captures))
-            .into_iter()
-            .collect(),
-        JavaRegexAtom::Group {
-            index,
-            alternatives,
-        } => {
-            let mut results = Vec::new();
-            for pieces in alternatives {
-                results.extend(
-                    java_regex_match_sequence_all(
-                        pieces,
-                        0,
-                        input,
-                        position,
-                        captures.clone(),
-                    )
-                    .into_iter()
-                    .map(|(end, mut state)| {
-                        if *index != usize::MAX {
-                            state[*index] = Some((position, end));
-                        }
-                        (end, state)
-                    }),
-                );
-            }
-            results
-        }
-        atom => {
-            let Some(ch) = input.get(position).copied() else {
-                return Vec::new();
-            };
-            let matched = match atom {
-                JavaRegexAtom::Literal(expected) => ch == *expected,
-                JavaRegexAtom::Any => ch != '\n' && ch != '\r',
-                JavaRegexAtom::Digit => ch.is_ascii_digit(),
-                JavaRegexAtom::Whitespace => ch.is_whitespace(),
-                JavaRegexAtom::Word => ch.is_ascii_alphanumeric() || ch == '_',
-                JavaRegexAtom::Class { negated, ranges } => {
-                    let included = ranges.iter().any(|(start, end)| *start <= ch && ch <= *end);
-                    included != *negated
-                }
-                JavaRegexAtom::Group { .. } | JavaRegexAtom::Start | JavaRegexAtom::End => false,
-            };
-            matched
-                .then_some((position + 1, captures))
-                .into_iter()
-                .collect()
-        }
-    }
-}
-
-fn java_regex_match_strings(
-    input: &str,
-    matched: &JavaRegexMatch,
-) -> (String, Vec<Option<String>>) {
-    let chars = input.chars().collect::<Vec<_>>();
-    let matched_text = chars[matched.start..matched.end].iter().collect();
-    let groups = matched
-        .groups
-        .iter()
-        .map(|span| span.map(|(start, end)| chars[start..end].iter().collect()))
-        .collect();
-    (matched_text, groups)
-}
-
-fn java_regex_replace_all(pattern: &str, input: &str, replacement: &str) -> String {
-    let mut output = String::new();
-    let mut remaining = input;
-    while let Some((matched, _)) = java_regex_first_match(pattern, remaining, false) {
-        let chars = remaining.chars().collect::<Vec<_>>();
-        output.extend(chars[..matched.start].iter());
-        output.push_str(&java_regex_expand_replacement(replacement, remaining, &matched));
-        let consumed = if matched.end == matched.start {
-            (matched.end + 1).min(chars.len())
-        } else {
-            matched.end
-        };
-        if matched.end == matched.start && matched.end < chars.len() {
-            output.push(chars[matched.end]);
-        }
-        remaining = &remaining[java_regex_char_to_byte_index(remaining, consumed)..];
-        if consumed == chars.len() {
-            break;
-        }
-    }
-    output.push_str(remaining);
-    output
-}
-
-fn java_regex_replace_first(pattern: &str, input: &str, replacement: &str) -> Option<String> {
-    let (matched, _) = java_regex_first_match(pattern, input, false)?;
-    let chars = input.chars().collect::<Vec<_>>();
-    let mut output = String::new();
-    output.extend(chars[..matched.start].iter());
-    output.push_str(&java_regex_expand_replacement(replacement, input, &matched));
-    output.extend(chars[matched.end..].iter());
-    Some(output)
-}
-
-fn java_regex_expand_replacement(
-    replacement: &str,
-    input: &str,
-    matched: &JavaRegexMatch,
-) -> String {
-    let chars = input.chars().collect::<Vec<_>>();
-    let mut output = String::new();
-    let replacement_chars = replacement.chars().collect::<Vec<_>>();
-    let mut index = 0usize;
-    while index < replacement_chars.len() {
-        if replacement_chars[index] == '$'
-            && replacement_chars.get(index + 1).is_some_and(|ch| ch.is_ascii_digit())
-        {
-            index += 1;
-            let mut group = 0usize;
-            while index < replacement_chars.len() && replacement_chars[index].is_ascii_digit() {
-                group = group * 10 + replacement_chars[index].to_digit(10).unwrap_or(0) as usize;
-                index += 1;
-            }
-            let span = if group == 0 {
-                Some((matched.start, matched.end))
-            } else {
-                matched.groups.get(group - 1).copied().flatten()
-            };
-            if let Some((start, end)) = span {
-                output.extend(chars[start..end].iter());
-            }
-            continue;
-        }
-        if replacement_chars[index] == '\\' && index + 1 < replacement_chars.len() {
-            index += 1;
-        }
-        output.push(replacement_chars[index]);
-        index += 1;
-    }
-    output
-}
-
-fn java_regex_char_to_byte_index(value: &str, char_index: usize) -> usize {
-    value
-        .char_indices()
-        .nth(char_index)
-        .map(|(index, _)| index)
-        .unwrap_or(value.len())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+"#,
+        include_str!("java_regex_runtime.rs"),
+        include_str!("java_sequence_access.rs"),
+        include_str!("java_builder_storage.rs"),
+        include_str!("java_regex_pattern.rs"),
+        include_str!("java_regex_matcher.rs"),
+        r#"#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct URLConnection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -12257,26 +12675,9 @@ impl AttributesName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Enumeration<T = ZipEntry>(std::marker::PhantomData<T>);
-
-impl<T> Default for Enumeration<T> {
-    fn default() -> Self {
-        Enumeration(std::marker::PhantomData)
-    }
-}
-
-impl<T: Default> Enumeration<T> {
-    pub fn has_more_elements(&self) -> Result<bool, JavaException> {
-        Ok(false)
-    }
-
-    pub fn next_element(&self) -> Result<T, JavaException> {
-        Ok(T::default())
-    }
-}
 
 "#,
+        include_str!("java_enumeration.rs"),
         java_iterator_storage_runtime_support(),
         r#"
 
@@ -14056,46 +14457,9 @@ impl Runtime {
     }
 }
 
-/// Value-backed model of `java.nio.charset.Charset`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Charset {
-    canonical_name: &'static str,
-}
-
-impl Charset {
-    pub const fn new(canonical_name: &'static str) -> Charset {
-        Charset { canonical_name }
-    }
-
-    pub fn name(&self) -> String { self.canonical_name.to_string() }
-    pub fn to_string(&self) -> String { self.name() }
-}
-
-impl Default for Charset {
-    fn default() -> Self { StandardCharsets::UTF_8 }
-}
-
-impl std::fmt::Display for Charset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.canonical_name)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct JavaNioCharsetStandardCharsets;
-
-pub type StandardCharsets = JavaNioCharsetStandardCharsets;
-
-impl JavaNioCharsetStandardCharsets {
-    pub const US_ASCII: Charset = Charset::new("US-ASCII");
-    pub const ISO_8859_1: Charset = Charset::new("ISO-8859-1");
-    pub const UTF_8: Charset = Charset::new("UTF-8");
-    pub const UTF_16BE: Charset = Charset::new("UTF-16BE");
-    pub const UTF_16LE: Charset = Charset::new("UTF-16LE");
-    pub const UTF_16: Charset = Charset::new("UTF-16");
-}
-
-#[derive(Clone)]
+"#,
+        include_str!("java_native_charset.rs"),
+        r#"#[derive(Clone)]
 pub struct CountDownLatch {
     state: std::sync::Arc<(std::sync::Mutex<i64>, std::sync::Condvar)>,
 }
@@ -15018,7 +15382,10 @@ impl Reader {
             };
             let mut state = buffer.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let position = state.position;
-            state.value[position] = JavaCodeUnit(unit);
+            {
+                let mut data = state.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                data[position] = JavaCodeUnit(unit);
+            }
             state.position += 1;
             count += 1;
         }
@@ -15072,19 +15439,32 @@ impl Reader {
     }
 
     pub fn read_line(&self) -> Result<Option<String>, JavaException> {
-        let mut line = String::new();
+        self.read_line_utf16()?.map(|line| line.scalar_string().map_err(|_| JavaException::new(
+            "IOException", "Native scalar character buffer cannot represent an isolated UTF-16 surrogate".to_string(),
+        ))).transpose()
+    }
+
+    pub fn read_line_utf16(&self) -> Result<Option<JavaUtf16>, JavaException> {
+        let mut line = Vec::new();
         let mut saw_input = false;
         loop {
-            let Some(ch) = self.read_char()? else { break };
+            let Some(unit) = self.read_code_unit()? else { break };
             saw_input = true;
-            if ch == '\n' {
+            if unit == 10 {
                 break;
             }
-            if ch != '\r' {
-                line.push(ch);
+            if unit == 13 {
+                // CR terminates a line independently of LF. Consume only its
+                // optional LF partner, retaining the next line's first unit.
+                let position = self.state.position.get();
+                if self.state.chars.get(position) == Some(&10) {
+                    self.state.position.set(position + 1);
+                }
+                break;
             }
+            line.push(unit);
         }
-        Ok(saw_input.then_some(line))
+        Ok(saw_input.then(|| JavaUtf16::from_units(line)))
     }
 }
 
@@ -15514,18 +15894,18 @@ struct JavaOutputState {
 
 /// Shared carrier for the stateful `java.io.OutputStream` family.
 ///
-/// Java stream wrappers retain and delegate to the same sink. `Rc<RefCell<_>>`
+/// Java stream wrappers retain and delegate to the same sink. `Arc<Mutex<_>>`
 /// models that identity directly, so converting a concrete file or byte-array
 /// stream to its base type cannot silently replace the destination.
 #[derive(Clone)]
 pub struct OutputStream {
-    state: std::rc::Rc<std::cell::RefCell<JavaOutputState>>,
+    state: std::sync::Arc<std::sync::Mutex<JavaOutputState>>,
 }
 
 impl OutputStream {
     fn memory() -> OutputStream {
         OutputStream {
-            state: std::rc::Rc::new(std::cell::RefCell::new(JavaOutputState {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
                 target: JavaOutputTarget::Memory(Vec::new()),
                 closed: false,
             })),
@@ -15538,7 +15918,7 @@ impl OutputStream {
             Err(error) => JavaOutputTarget::Failed(error.to_string()),
         };
         OutputStream {
-            state: std::rc::Rc::new(std::cell::RefCell::new(JavaOutputState {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
                 target,
                 closed: false,
             })),
@@ -15547,7 +15927,7 @@ impl OutputStream {
 
     fn stdout() -> OutputStream {
         OutputStream {
-            state: std::rc::Rc::new(std::cell::RefCell::new(JavaOutputState {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
                 target: JavaOutputTarget::Stdout,
                 closed: false,
             })),
@@ -15556,7 +15936,7 @@ impl OutputStream {
 
     fn stderr() -> OutputStream {
         OutputStream {
-            state: std::rc::Rc::new(std::cell::RefCell::new(JavaOutputState {
+            state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
                 target: JavaOutputTarget::Stderr,
                 closed: false,
             })),
@@ -15565,7 +15945,7 @@ impl OutputStream {
 
     fn write_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> {
         use std::io::Write as _;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.closed {
             return Err(JavaException::new("IOException", "stream closed".to_string()));
         }
@@ -15630,7 +16010,7 @@ impl OutputStream {
 
     pub fn flush(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.closed {
             return Err(JavaException::new("IOException", "stream closed".to_string()));
         }
@@ -15653,7 +16033,7 @@ impl OutputStream {
 
     pub fn close(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.closed {
             return Ok(());
         }
@@ -15683,7 +16063,7 @@ impl OutputStream {
     }
 
     fn memory_bytes(&self) -> Vec<i8> {
-        let state = self.state.borrow();
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match &state.target {
             JavaOutputTarget::Memory(bytes) => bytes.iter().map(|byte| *byte as i8).collect(),
             _ => panic!("toByteArray called on a non-memory output stream"),
@@ -15702,20 +16082,20 @@ impl std::fmt::Debug for OutputStream {
 }
 
 impl PartialEq for OutputStream {
-    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.state, &other.state) }
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.state, &other.state) }
 }
 
 impl Eq for OutputStream {}
 
 impl std::hash::Hash for OutputStream {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::ptr::hash(std::rc::Rc::as_ptr(&self.state), state);
+        std::ptr::hash(std::sync::Arc::as_ptr(&self.state), state);
     }
 }
 
 impl std::fmt::Display for OutputStream {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "java.io.OutputStream@{:p}", std::rc::Rc::as_ptr(&self.state))
+        write!(f, "java.io.OutputStream@{:p}", std::sync::Arc::as_ptr(&self.state))
     }
 }
 
@@ -15793,7 +16173,20 @@ impl JavaIntoOutputStream for FileOutputStream {
 pub enum PrintStream {
     Stdout,
     Stderr,
-    Stream(OutputStreamWriter),
+    Stream(JavaPrintStreamState),
+}
+
+#[derive(Clone, Debug)]
+pub struct JavaPrintStreamState {
+    writer: OutputStreamWriter,
+    trouble: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+impl PartialEq for JavaPrintStreamState {
+    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.trouble, &other.trouble) }
+}
+impl Eq for JavaPrintStreamState {}
+impl std::hash::Hash for JavaPrintStreamState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { std::sync::Arc::as_ptr(&self.trouble).hash(state); }
 }
 
 impl Default for PrintStream {
@@ -15878,40 +16271,56 @@ impl JavaIntoPrintStream for PrintStream {
 }
 
 impl JavaIntoPrintStream for OutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::Stream(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
 }
 
 impl JavaIntoPrintStream for JavaIoOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::Stream(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
 }
 
 impl JavaIntoPrintStream for FileOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::Stream(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
 }
 
 impl JavaIntoPrintStream for ByteArrayOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::Stream(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
 }
 
 impl JavaIntoPrintStream for File {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::Stream(OutputStreamWriter::new(OutputStream::from_path(self.get_path())))
+        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self.get_path())))
     }
 }
 
 impl JavaIntoPrintStream for String {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::Stream(OutputStreamWriter::new(OutputStream::from_path(self)))
+        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self)))
     }
 }
 
 impl JavaIntoPrintStream for &str {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::Stream(OutputStreamWriter::new(OutputStream::from_path(self.to_string())))
+        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self.to_string())))
     }
 }
 
 impl PrintStream {
+    fn from_writer(writer: OutputStreamWriter) -> Self {
+        Self::Stream(JavaPrintStreamState { writer, trouble: Default::default() })
+    }
+    fn trouble(&self) -> &std::sync::atomic::AtomicBool {
+        static STDOUT_TROUBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static STDERR_TROUBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        match self {
+            Self::Stdout => &STDOUT_TROUBLE,
+            Self::Stderr => &STDERR_TROUBLE,
+            Self::Stream(state) => &state.trouble,
+        }
+    }
+    fn record_io_result(&self, result: Result<(), JavaException>) -> Result<(), JavaException> {
+        if result.is_err() { self.trouble().store(true, std::sync::atomic::Ordering::Relaxed); }
+        result
+    }
     pub fn new<T: JavaIntoPrintStream>(target: T) -> PrintStream {
         target.into_print_stream()
     }
@@ -15921,20 +16330,22 @@ impl PrintStream {
     }
 
     fn write_text<T: JavaTextView>(&self, text: T) -> Result<(), JavaException> {
-        if let Self::Stream(writer) = self { return writer.write(text); }
-        java_standard_write_text(matches!(self, Self::Stderr), text)
-            .map_err(|error| JavaException::from_display("IOException", error))
+        let result = if let Self::Stream(state) = self { state.writer.write(text) }
+        else { java_standard_write_text(matches!(self, Self::Stderr), text)
+            .map_err(|error| JavaException::from_display("IOException", error)) };
+        self.record_io_result(result)
     }
 
     fn write_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> {
         use std::io::Write as _;
-        match self {
+        let result = match self {
             Self::Stdout => std::io::stdout().write_all(bytes)
                 .map_err(|error| JavaException::from_display("IOException", error)),
             Self::Stderr => std::io::stderr().write_all(bytes)
                 .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stream(writer) => writer.stream.write_bytes(bytes),
-        }
+            Self::Stream(writer) => writer.writer.stream.write_bytes(bytes),
+        };
+        self.record_io_result(result)
     }
 
     pub fn print<T: JavaPrintValue>(&self, value: T) { let _ = self.write_text(&value.java_print_value()); }
@@ -15954,19 +16365,7 @@ impl PrintStream {
         let Some(end) = start.checked_add(length as usize) else { return; };
         let Some(bytes) = bytes.get(start..end) else { return; };
         let bytes = bytes.iter().map(|byte| *byte as u8).collect::<Vec<_>>();
-        let _ = match self {
-            Self::Stream(stream) => stream.stream.write_bytes(&bytes),
-            Self::Stdout => {
-                use std::io::Write as _;
-                std::io::stdout().write_all(&bytes)
-                    .map_err(|error| JavaException::from_display("IOException", error))
-            }
-            Self::Stderr => {
-                use std::io::Write as _;
-                std::io::stderr().write_all(&bytes)
-                    .map_err(|error| JavaException::from_display("IOException", error))
-            }
-        };
+        let _ = self.write_bytes(&bytes);
     }
 
     pub fn printf<T1, T2, T3, T4, T5>(
@@ -15999,17 +16398,18 @@ impl PrintStream {
 
     pub fn flush(&self) {
         use std::io::Write as _;
-        let _ = match self {
+        let result = match self {
             Self::Stdout => std::io::stdout().flush()
                 .map_err(|error| JavaException::from_display("IOException", error)),
             Self::Stderr => std::io::stderr().flush()
                 .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stream(stream) => stream.flush(),
+            Self::Stream(state) => state.writer.flush(),
         };
+        let _ = self.record_io_result(result);
     }
 
     pub fn close(&self) {
-        if let Self::Stream(stream) = self { let _ = stream.close(); }
+        if let Self::Stream(state) = self { let _ = self.record_io_result(state.writer.close()); }
         else {
             let mut encoder = Self::standard_encoder(matches!(self, Self::Stderr))
                 .lock().expect("Java standard output encoder mutex poisoned");
@@ -16018,17 +16418,8 @@ impl PrintStream {
     }
 
     pub fn check_error(&self) -> bool {
-        match self {
-            Self::Stream(stream) => stream.flush().is_err(),
-            Self::Stdout => {
-                use std::io::Write as _;
-                std::io::stdout().flush().is_err()
-            }
-            Self::Stderr => {
-                use std::io::Write as _;
-                std::io::stderr().flush().is_err()
-            }
-        }
+        self.flush();
+        self.trouble().load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn checkError(&self) -> bool { self.check_error() }
@@ -16045,7 +16436,7 @@ impl From<PrintStream> for OutputStream {
         match value {
             PrintStream::Stdout => OutputStream::stdout(),
             PrintStream::Stderr => OutputStream::stderr(),
-            PrintStream::Stream(stream) => stream.stream,
+            PrintStream::Stream(state) => state.writer.stream,
         }
     }
 }
@@ -16071,6 +16462,10 @@ impl ByteArrayOutputStream {
     }
     pub fn flush(&self) -> Result<(), JavaException> { self.stream.flush() }
     pub fn close(&self) -> Result<(), JavaException> { Ok(()) }
+    pub fn size(&self) -> i32 {
+        let state = self.stream.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &state.target { JavaOutputTarget::Memory(bytes) => bytes.len() as i32, _ => unreachable!("ByteArrayOutputStream retains memory") }
+    }
     pub fn to_byte_array(&self) -> Vec<i8> { self.stream.memory_bytes() }
     pub fn to_string(&self) -> String {
         String::from_utf8_lossy(
@@ -16133,7 +16528,7 @@ impl OutputStreamWriter {
         Self::new(stream)
     }
 
-    pub fn new_2<S: JavaIntoOutputStream>(stream: S, _charset: Charset) -> OutputStreamWriter {
+    pub fn new_2<S: JavaIntoOutputStream>(stream: S, _charset: JavaNioCharsetCharset) -> OutputStreamWriter {
         // This facade currently selects UTF-8. Retaining the
         // selected charset in this facade will be needed when non-UTF-8
         // encoder behavior is exercised.
@@ -16493,8 +16888,18 @@ pub mod logger {
         JAVA_MATH_SCALAR_SUPPORT,
         include_str!("java_byte_buffer.rs"),
         include_str!("java_float_parse.rs"),
-    ].concat(),
-    )
+    ].concat()
+        .replace("__JAVA_CHARSET_TEXT__", if lossless { "JavaString" } else { "String" })
+        .replace("__JAVA_CHARSET_NAME_VALUE__", if lossless { "JavaString::intern_literal(self.object.canonical_name)" } else { "self.object.canonical_name.to_string()" })
+        .replace("__JAVA_REGEX_EXCEPTION_TEXT__", if lossless { "JavaString" } else { "String" })
+        .replace("__JAVA_REGEX_EXCEPTION_VALUE__", if lossless { "JavaString::from_units(units)" } else { "String::from_utf16_lossy(&units)" });
+    if charset_alias {
+        text.push_str("\npub type Charset = JavaNioCharsetCharset;\n");
+    }
+    if let crate::rust_ir::RustItem::Raw(monitor) = java_monitor_support_item() {
+        text.insert_str(0, &(monitor + "\n"));
+    }
+    crate::rust_ir::RustItem::Raw(text)
 }
 
 pub(crate) fn java_arrays_set_all_support_item() -> crate::rust_ir::RustItem {
@@ -16599,7 +17004,7 @@ pub fn java_arrays_set_all_result<T, E, B: JavaArrayWriteInput<T>, F: FnMut(i32)
     Ok(())
 }
 
-"#].concat(),
+"#, include_str!("java_string_array_constructors.rs")].concat(),
     )
 }
 
@@ -16659,6 +17064,16 @@ impl<T> Clone for JavaStream<T> {
     fn clone(&self) -> Self { Self { source: self.source.clone(), closed: self.closed.clone() } }
 }
 
+impl<T> PartialEq for JavaStream<T> {
+    fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.source, &other.source) }
+}
+impl<T> Eq for JavaStream<T> {}
+impl<T> std::hash::Hash for JavaStream<T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(std::rc::Rc::as_ptr(&self.source), state);
+    }
+}
+
 impl<T> Default for JavaStream<T> {
     fn default() -> Self { Self::from_iter(Vec::new()) }
 }
@@ -16679,6 +17094,14 @@ impl Collectors {
 }
 
 impl<T> JavaStream<T> {
+    pub fn java_reference_identity(&self) -> *const () {
+        std::rc::Rc::as_ptr(&self.source).cast()
+    }
+
+    /// Sequential streams return the same Java reference, including aliases
+    /// that have already been linked, consumed or closed.
+    pub fn sequential(&self) -> Self { self.clone() }
+
     /// Sequential unknown-size iterator streams retain the checked cursor.
     pub fn from_spliterator_result(source: Option<JavaIteratorSpliterator<T>>, parallel: bool) -> Result<Self, JavaException>
     where T: 'static {
@@ -16794,6 +17217,38 @@ impl<T> IntoIterator for JavaStream<T> {
 }
 
 impl<T: 'static> JavaStream<T> {
+    /// Validate the supplier now, but invoke it only while traversing. The
+    /// checked cursor stops after an exception without drawing another item.
+    pub fn generate_result<F>(generator: Option<F>) -> Result<Self, JavaException>
+    where F: FnMut() -> Result<T, JavaException> + 'static {
+        let mut generator = generator.ok_or_else(|| {
+            JavaException::from_constructor("NullPointerException", None, None)
+        })?;
+        Ok(Self::from_factory_result(move || {
+            Ok(std::iter::from_fn(move || Some(generator())))
+        }))
+    }
+
+    /// Linking consumes the upstream stage, but does not bind or read its
+    /// factory. Keep the Java long bound even on targets with smaller usize.
+    pub fn limit_result(&self, max_size: i64) -> Result<Self, JavaException> {
+        if max_size < 0 {
+            return Err(JavaException::new("IllegalArgumentException", max_size.to_string()));
+        }
+        let source = self.take_source()?;
+        let mut result = Self::from_factory_result(move || {
+            let mut source = source.start()?;
+            let mut remaining = max_size as u64;
+            Ok(std::iter::from_fn(move || {
+                if remaining == 0 { return None; }
+                remaining -= 1;
+                source.next()
+            }))
+        });
+        result.closed = self.closed.clone();
+        Ok(result)
+    }
+
     pub fn map_result<U, F>(&self, mut mapper: F) -> Result<JavaStream<U>, JavaException>
     where F: FnMut(T) -> Result<U, JavaException> + 'static {
         let source = self.take_source()?;
@@ -16927,38 +17382,118 @@ fn java_erased_display_unwrap<T: JavaErasedDisplayResult>(value: T) -> {object_s
     )
 }
 
+fn native_boxed_number_runtime_types() -> [&'static str; 6] {
+    // Object arrays, erased arguments and generic results can box primitives
+    // without ever naming a wrapper in Java source. The erased runtime owns
+    // these headers and their protocols regardless of that source census.
+    ["JavaBoxedByte", "JavaBoxedShort", "JavaBoxedInteger", "JavaBoxedLong", "JavaBoxedFloat", "JavaBoxedDouble"]
+}
+
 pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(
     programs: &[&Program],
     source_downcast_programs: &[&Program],
     facts: &FactSet,
     representations: Option<&RepresentationPlan>,
+    native_text_runtime: bool,
 ) -> crate::rust_ir::RustItem {
-    let source_to_string_downcasts =
+    // Only reference text protocols when the emitter selected their actual
+    // platform runtime. A Number-only unit has no such input carrier.
+    let numeric_sequence_type_tests = if native_text_runtime {
+        r#"        // Concrete native text classes cannot also extend Number. A sequence
+        // interface view can: recover its original reference without invoking
+        // length/charAt/toString or a numeric conversion callback.
+        if self.is::<StringBuilder>() || self.is::<StringBuffer>()
+            || self.is::<CharBuffer>() || self.is::<CharSequence>() { return false; }
+        if let Some(value) = self.downcast_ref::<JavaLocalCharSequence>() {
+            return value.java_sequence_original_reference().as_ref().java_is_number();
+        }
+        if let Some(value) = self.downcast_ref::<JavaSyncCharSequence>() {
+            return value.java_sequence_original_reference().as_ref().java_is_number();
+        }
+"#
+    } else { "" };
+    let local_sequence_headers = if native_text_runtime { r#"
+    if let Some(view) = value.downcast_ref::<JavaLocalCharSequence>() { return Some(java_local_sequence_reference_header(view.clone())); }
+    if let Some(view) = value.downcast_ref::<JavaSyncCharSequence>() { return Some(java_sync_sequence_reference_header(view.clone()).local_view()); }
+"# } else { "" };
+    let sync_sequence_headers = if native_text_runtime { r#"
+    if let Some(view) = value.downcast_ref::<JavaSyncCharSequence>() { return Some(java_sync_sequence_reference_header(view.clone())); }
+"# } else { "" };
+    let sequence_class_downcasts = if native_text_runtime { r#"
+    if let Some(view) = value.downcast_ref::<JavaLocalCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
+    if let Some(view) = value.downcast_ref::<JavaSyncCharSequence>() { return java_erased_any_class_known(view.java_sequence_original_reference().as_ref()); }
+"# } else { "" };
+    let mut source_to_string_downcasts =
         source_erased_object_to_string_downcasts(source_downcast_programs, facts, representations);
-    let source_to_string_result_downcasts = source_erased_object_to_string_downcasts_with_result(
+    let mut source_to_string_result_downcasts = source_erased_object_to_string_downcasts_with_result(
         source_downcast_programs,
         facts,
         representations,
         true,
     );
-    let source_clone_downcasts =
+    let mut source_clone_downcasts =
         source_erased_object_clone_downcasts(source_downcast_programs, facts, representations);
-    let source_identity_downcasts = source_erased_object_reference_identity_downcasts(
+    let mut source_identity_downcasts = source_erased_object_reference_identity_downcasts(
         source_downcast_programs,
         facts,
         representations,
     );
-    let source_optional_identity_downcasts =
+    let mut source_optional_identity_downcasts =
         source_erased_object_reference_identity_downcasts_with_optional(
             source_downcast_programs,
             facts,
             representations,
             true,
         );
-    let source_equals_downcasts =
+    let mut source_equals_downcasts =
         source_erased_object_equals_downcasts(source_downcast_programs, facts, representations);
-    let source_class_downcasts =
+    let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
+    let numeric_types = native_boxed_number_runtime_types();
+    let mut numeric_text_protocols = String::new();
+    for ty in &numeric_types {
+        source_to_string_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return value.java_numeric_text().into(); }}"));
+        source_to_string_result_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(Ok(Some(value.java_numeric_text().into()))); }}"));
+        numeric_text_protocols.push_str(&format!(r#"
+impl JavaArraysDeepToStringElement for {ty} {{
+    fn java_arrays_deep_to_string(&self) -> JavaLogicalString {{ self.java_numeric_text().into() }}
+}}
+impl JavaArraysToStringElement for {ty} {{
+    fn java_arrays_to_string_element(&self) -> String {{ self.java_numeric_text() }}
+}}
+impl JavaHashCode for {ty} {{
+    fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ Ok(self.java_hash()) }}
+}}
+impl JavaArraysHashElement for {ty} {{
+    fn java_arrays_hash_code(&self) -> i32 {{ self.java_hash() }}
+}}
+impl JavaErasedCollectionDisplayElement for {ty} {{
+    fn java_erased_collection_display(&self) -> JavaLogicalString {{ self.java_numeric_text().into() }}
+}}
+impl JavaErasedOptionalDisplayElement for {ty} {{
+    fn java_erased_optional_display(&self) -> JavaLogicalString {{ self.java_numeric_text().into() }}
+}}
+"#));
+    }
+    if !numeric_types.is_empty() {
+        for ty in ["JavaLocalNumber", "JavaSyncNumber"] {
+            source_to_string_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return java_erased_any_to_string(original.as_ref()); }}"));
+            source_to_string_result_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return Some(java_erased_any_object_string_result(original.as_ref())); }}"));
+        }
+    }
+    for ty in numeric_types.iter().copied().chain(
+        (!numeric_types.is_empty()).then_some(["JavaLocalNumber", "JavaSyncNumber"]).into_iter().flatten(),
+    ) {
+        source_clone_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Box::new(value.clone()); }}"));
+        source_identity_downcasts.push_str(&format!("\n    if let Some(value) = self.downcast_ref::<{ty}>() {{ return value.java_reference_identity(); }}"));
+        source_optional_identity_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(value.java_reference_identity()); }}"));
+        source_class_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(value.number_class()); }}"));
+        if numeric_types.contains(&ty) {
+            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ return Some(Ok(value.java_equals_object(right))); }}"));
+        } else {
+            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return Some(java_erased_any_equals_result(original.as_ref(), right)); }}"));
+        }
+    }
     let java_string_class_downcast = if facts.java_string_identity_representation {
         "    if value.is::<JavaString>() { return Some(JavaClass::<()>::literal(\"java.lang.String\")); }"
     } else {
@@ -16969,7 +17504,18 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     } else {
         ""
     };
+    let optional_string_identity_downcast = if facts.java_string_identity_representation {
+        "    if let Some(value) = value.downcast_ref::<JavaString>() { return Some(value.java_reference_identity()); }"
+    } else {
+        ""
+    };
     let platform_to_string_downcasts = platform_erased_object_to_string_downcasts(programs);
+    let platform_checked_object_string_downcasts = if programs.iter().any(|program| program_mentions_java_type(program, "Appendable")) {
+        ["Appendable", "__JavaSyncAppendable"].into_iter().flat_map(|carrier| {
+            [carrier.to_string(), format!("&{carrier}"), format!("std::rc::Rc<{carrier}>"), format!("std::sync::Arc<{carrier}>")]
+        }).map(|carrier| format!("    if let Some(value) = value.downcast_ref::<{carrier}>() {{ return Some(value.java_appendable_text_result().map(|text| text.map(Into::into))); }}"))
+        .collect::<Vec<_>>().join("\n")
+    } else { String::new() };
     let java_class_to_string_downcast =
         java_class_erased_object_to_string_downcast(programs, facts);
     let external_to_string_downcasts = external_erased_object_to_string_downcasts(programs, facts);
@@ -17003,9 +17549,17 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     };
     let object_string_result_protocol = java_object_string_result_protocol_support_text(facts);
     let reference_array_support = concat!(
+        include_str!("java_erased_storage.rs"),
+        "\n",
+        include_str!("java_sync_erased_reference.rs"),
+        "\n",
         include_str!("java_reference_array.rs"),
         "\n",
-        include_str!("java_erased_iterable.rs")
+        include_str!("java_erased_iterable.rs"),
+        "\n",
+        include_str!("java_erased_sequence_projection.rs"),
+        "\n",
+        include_str!("java_erased_object_borrow.rs")
     );
     let object_string_identity_downcast = if facts.java_string_identity_representation {
         "    if let Some(value) = value.downcast_ref::<JavaString>() { return Some(Ok(Some(std::clone::Clone::clone(value)))); }"
@@ -17126,17 +17680,51 @@ macro_rules! java_native_number_instanceof {{
     )* }};
 }}
 
-java_native_number_instanceof!(i8, i16, i32, i64, f32, f64);
+java_native_number_instanceof!(i8, i16, i32, i64, f32, f64,
+    JavaBoxedByte, JavaBoxedShort, JavaBoxedInteger, JavaBoxedLong,
+    JavaBoxedFloat, JavaBoxedDouble, JavaBoxedNumber, JavaLocalNumber, JavaSyncNumber);
 
 impl JavaNumberInstanceOf for dyn std::any::Any {{
     fn java_is_number(&self) -> bool {{
-        self.is::<i8>()
-            || self.is::<i16>()
-            || self.is::<i32>()
-            || self.is::<i64>()
-            || self.is::<f32>()
-            || self.is::<f64>()
+        if let Some(value) = self.downcast_ref::<JavaErasedValue>() {{ return value.java_is_number(); }}
+        if let Some(value) = self.downcast_ref::<JavaSyncErasedReference>() {{ return value.java_is_number(); }}
+        if let Some(value) = self.downcast_ref::<Box<dyn std::any::Any>>() {{ return value.as_ref().java_is_number(); }}
+        // The admitted Number view itself proves this ancestry even for a
+        // caller-provided numeric implementation whose class is not in this
+        // compilation unit's metadata. No virtual conversion is required.
+        if self.is::<JavaLocalNumber>() || self.is::<JavaSyncNumber>()
+            || self.is::<JavaBoxedNumber>() {{ return true; }}
+{numeric_sequence_type_tests}
+        let class = java_erased_any_class_known(self)
+            .expect("unsupported Java Number type test: original class metadata is not registered");
+        let class = class.get_name();
+        // These final platform classes have a proved nonnumeric superclass
+        // chain. Do not claim that their unrelated interface tables are closed.
+        if matches!(class.as_str(), "java.lang.String" | "java.lang.Boolean" | "java.lang.Character") {{
+            return false;
+        }}
+        java_runtime_class_is_assignable("java.lang.Number", &class)
+            .unwrap_or_else(|error| panic!("unsupported Java Number type test: {{:?}}", error))
     }}
+}}
+
+impl JavaNumberInstanceOf for JavaErasedValue {{
+    fn java_is_number(&self) -> bool {{
+        if java_erased_any_class_known(self).is_some_and(|class| class.get_name().starts_with('[')) {{ return false; }}
+        self.as_any().java_is_number()
+    }}
+}}
+impl JavaNumberInstanceOf for JavaSyncErasedReference {{
+    fn java_is_number(&self) -> bool {{
+        if java_erased_any_class_known(self).is_some_and(|class| class.get_name().starts_with('[')) {{ return false; }}
+        self.as_any().java_is_number()
+    }}
+}}
+impl<T: JavaNumberInstanceOf + ?Sized> JavaNumberInstanceOf for &T {{
+    fn java_is_number(&self) -> bool {{ (**self).java_is_number() }}
+}}
+impl<T: JavaNumberInstanceOf + ?Sized> JavaNumberInstanceOf for &mut T {{
+    fn java_is_number(&self) -> bool {{ (**self).java_is_number() }}
 }}
 
 impl JavaNumberInstanceOf for std::boxed::Box<dyn std::any::Any> {{
@@ -17170,6 +17758,7 @@ pub fn java_clone_erased_object_ref<T: std::any::Any>(value: &T) -> std::boxed::
 }}
 
 pub fn java_clone_erased_any_ref(value: &dyn std::any::Any) -> std::boxed::Box<dyn std::any::Any> {{
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return Box::new(value.clone()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         return Box::new(std::clone::Clone::clone(value));
     }}
@@ -17254,6 +17843,7 @@ pub struct JavaPlainObject;
 
 impl JavaReferenceIdentity for dyn std::any::Any {{
     fn java_reference_identity(&self) -> *const () {{
+        if let Some(value) = self.downcast_ref::<JavaSyncErasedReference>() {{ return value.java_reference_identity(); }}
         if let Some(value) = self.downcast_ref::<JavaErasedValue>() {{
             return value.java_reference_identity();
         }}
@@ -17278,21 +17868,112 @@ impl JavaPlainObject {{
 /// preserved across Rust's invariant generic boundary. The payload retains
 /// its concrete runtime type; generated bridge adapters recover that type
 /// when a method consumes the wildcard value.
+pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
+{local_sequence_headers}
+    None
+}}
+pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
+{sync_sequence_headers}
+    None
+}}
+
 pub struct JavaErasedValue {{
-    value: std::rc::Rc<dyn std::any::Any>,
+    value: JavaErasedStorage,
     reference_identity: Option<usize>,
     reference_array: JavaReferenceArrayProjection,
     iterable: JavaErasedIterableProjection,
+    sequence: JavaErasedSequenceProjection,
+}}
+
+// Borrow the complete erased header, including its lazy array/iterable
+// capabilities, through the same protocol as Box<dyn Any> and the sync header.
+impl AsRef<dyn std::any::Any> for JavaErasedValue {{
+    fn as_ref(&self) -> &(dyn std::any::Any + 'static) {{ self }}
 }}
 
 impl JavaErasedValue {{
+    // Known operation carriers already retain the original Java allocation.
+    // Preserve their complete header at generic/boxed/native producer paths;
+    // do not replace capability evidence with only a cached identity token.
+    fn array_view_reference_header(value: &dyn std::any::Any) -> Option<Self> {{
+        if let Some(view) = value.downcast_ref::<JavaSyncReferenceArrayView>() {{
+            return Some(view.original_reference().local_view());
+        }}
+        let view = value.downcast_ref::<JavaReferenceArrayView>()?;
+        if let Some(original) = view.synchronized_original() {{
+            return Some(original.local_view());
+        }}
+        Some(Self {{
+            value: JavaErasedStorage::local(view.clone()),
+            reference_identity: Some(view.java_reference_identity() as usize),
+            reference_array: JavaReferenceArrayProjection::Present(view.clone()),
+            iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown,
+        }})
+    }}
+
     pub fn new<T: std::any::Any>(value: T) -> Self {{
-        Self {{ value: std::rc::Rc::new(value), reference_identity: None, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown }}
+        // Erasure is a view of the same reference, including when a generic
+        // forwarding boundary receives an already erased runtime carrier.
+        if let Some(erased) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {{
+            return erased.clone();
+        }}
+        if let Some(erased) = (&value as &dyn std::any::Any).downcast_ref::<JavaSyncErasedReference>() {{
+            return erased.local_view();
+        }}
+        if let Some(header) = java_erased_known_reference_header(&value) {{ return header; }}
+        if let Some(header) = Self::array_view_reference_header(&value) {{ return header; }}
+        if (&value as &dyn std::any::Any).is::<Box<dyn std::any::Any>>() {{
+            // Object's ABI has already erased the payload. Move that payload
+            // into shared storage instead of making Box<dyn Any> its Java
+            // runtime type. Keep ordinary typed reads on the allocation-free
+            // paths above and in the checked retarget helper.
+            let boxed: Box<dyn std::any::Any> = Box::new(value);
+            return Self::from_boxed_object(*boxed.downcast::<Box<dyn std::any::Any>>()
+                .expect("Java Object carrier type"));
+        }}
+        let reference_identity = java_erased_reference_identity(&value as &dyn std::any::Any)
+            .map(|identity| identity as usize);
+        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+    }}
+
+    pub fn from_boxed_object(mut value: Box<dyn std::any::Any>) -> Self {{
+        // Nested Rust ABI wrappers are views, not Java allocations. Unwrap
+        // iteratively, without requiring Clone on an opaque Object payload.
+        while value.is::<Box<dyn std::any::Any>>() {{
+            value = *value.downcast::<Box<dyn std::any::Any>>()
+                .expect("Java Object carrier type");
+        }}
+        if value.is::<Self>() {{
+            // Preserve projections and fallback identity as well as payload.
+            return *value.downcast::<Self>().expect("Java erased carrier type");
+        }}
+        if let Some(erased) = value.downcast_ref::<JavaSyncErasedReference>() {{ return erased.local_view(); }}
+        if let Some(header) = java_erased_known_reference_header(value.as_ref()) {{ return header; }}
+        if let Some(header) = Self::array_view_reference_header(value.as_ref()) {{ return header; }}
+        let reference_identity = java_erased_reference_identity(value.as_ref())
+            .map(|identity| identity as usize);
+        Self {{ value: JavaErasedStorage::from_boxed_local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
     }}
 
     pub fn from_native_reference<T: JavaReferenceIdentity + std::any::Any>(value: T) -> Self {{
+        if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {{ return existing.clone(); }}
+        if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<JavaSyncErasedReference>() {{ return existing.local_view(); }}
+        if let Some(header) = java_erased_known_reference_header(&value) {{ return header; }}
+        if let Some(header) = Self::array_view_reference_header(&value) {{ return header; }}
         let reference_identity = Some(value.java_reference_identity() as usize);
-        Self {{ value: std::rc::Rc::new(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown }}
+        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+    }}
+
+    /// A local operation view of an already synchronized typed payload.
+    /// Domain-specific array/iterable projections are supplied separately by
+    /// their producers; this constructor never invokes source operations.
+    pub fn from_synchronized_storage(value: JavaSyncErasedStorage) -> Self {{
+        if let Some(existing) = value.as_any().downcast_ref::<JavaSyncErasedReference>() {{ return existing.local_view(); }}
+        if let Some(header) = java_erased_known_reference_header(value.as_any()) {{ return header; }}
+        if let Some(header) = Self::array_view_reference_header(value.as_any()) {{ return header; }}
+        let reference_identity = java_erased_reference_identity(value.as_any())
+            .map(|identity| identity as usize);
+        Self {{ value: value.into_local(), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
     }}
 
     pub fn with_reference_array_projection(mut self, projection: JavaReferenceArrayProjection) -> Self {{
@@ -17309,8 +17990,14 @@ impl JavaErasedValue {{
 
     pub fn iterable_projection(&self) -> &JavaErasedIterableProjection {{ &self.iterable }}
 
+    pub fn with_sequence_projection(mut self, projection: JavaErasedSequenceProjection) -> Self {{
+        self.sequence = projection;
+        self
+    }}
+    pub fn sequence_projection(&self) -> &JavaErasedSequenceProjection {{ &self.sequence }}
+
     pub fn try_downcast_clone<T: Clone + std::any::Any>(&self) -> Result<T, JavaException> {{
-        self.value.downcast_ref::<T>().cloned().ok_or_else(||
+        self.value.as_any().downcast_ref::<T>().cloned().ok_or_else(||
             JavaException::new("ClassCastException", "invalid Java erased generic interface cast".to_string()))
     }}
 
@@ -17319,17 +18006,17 @@ impl JavaErasedValue {{
             .unwrap_or_else(|error| panic!("uncaught Java exception: {{:?}}", error))
     }}
 
-    pub fn as_any(&self) -> &dyn std::any::Any {{ self.value.as_ref() }}
+    pub fn as_any(&self) -> &dyn std::any::Any {{ self.value.as_any() }}
 
     pub fn as_any_mut(&mut self) -> &mut dyn std::any::Any {{
-        std::rc::Rc::get_mut(&mut self.value)
+        self.value.get_mut()
             .expect("mutating aliased Java erased value requires shared source storage")
     }}
 }}
 
 impl Clone for JavaErasedValue {{
     fn clone(&self) -> Self {{
-        Self {{ value: std::clone::Clone::clone(&self.value), reference_identity: self.reference_identity, reference_array: self.reference_array.clone(), iterable: self.iterable.clone() }}
+        Self {{ value: std::clone::Clone::clone(&self.value), reference_identity: self.reference_identity, reference_array: self.reference_array.clone(), iterable: self.iterable.clone(), sequence: self.sequence.clone() }}
     }}
 }}
 
@@ -17352,7 +18039,7 @@ impl Eq for JavaErasedValue {{}}
 impl JavaReferenceIdentity for JavaErasedValue {{
     fn java_reference_identity(&self) -> *const () {{
         self.reference_identity.map(|value| value as *const ())
-            .unwrap_or_else(|| std::rc::Rc::as_ptr(&self.value) as *const ())
+            .unwrap_or_else(|| self.value.identity_ptr())
     }}
 }}
 
@@ -17378,6 +18065,9 @@ pub fn java_retarget_erased_generic_value_result<
     }}
     if let Some(erased) = source.downcast_ref::<JavaErasedValue>() {{
         return erased.try_downcast_clone::<Target>();
+    }}
+    if let Some(erased) = source.downcast_ref::<JavaSyncErasedReference>() {{
+        return erased.local_view().try_downcast_clone::<Target>();
     }}
     Err(JavaException::new("ClassCastException", "invalid Java erased generic interface cast".to_string()))
 }}
@@ -17410,8 +18100,16 @@ pub fn java_generic_object_string_result<T: std::any::Any>(value: Option<&T>) ->
     java_erased_object_string_result(value)
 }}
 
+pub fn java_string_value_of_object_result<T: std::any::Any>(value: Option<&T>) -> Result<Option<{object_string_value_type}>, JavaException> {{
+    match value {{
+        Some(value) => java_erased_object_string_result(value),
+        None => Ok(Some(java_erased_object_string_display(None))),
+    }}
+}}
+
 pub fn java_source_object_string_result(value: &dyn std::any::Any) -> Option<Result<Option<{object_string_value_type}>, JavaException>> {{
     // java2rust: additive-registry-begin object_string
+{platform_checked_object_string_downcasts}
 {source_map_entry_value_result_downcasts}
 {source_to_string_result_downcasts}
 {object_string_identity_downcast}
@@ -17420,6 +18118,7 @@ pub fn java_source_object_string_result(value: &dyn std::any::Any) -> Option<Res
 }}
 
 pub fn java_erased_any_object_string_result(value: &dyn std::any::Any) -> Result<Option<{object_string_value_type}>, JavaException> {{
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_object_string_result(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         return java_erased_any_object_string_result(value.as_any());
     }}
@@ -17470,9 +18169,15 @@ pub trait JavaObjectEquals {{
 }}
 
 pub fn java_erased_any_class_known(value: &dyn std::any::Any) -> Option<JavaClass<()>> {{
+{sequence_class_downcasts}
+    if let Some(view) = value.downcast_ref::<JavaSyncReferenceArrayView>() {{
+        return Some(JavaClass::<()>::literal(view.runtime_class()));
+    }}
     if let Some(view) = value.downcast_ref::<JavaReferenceArrayView>() {{
         return Some(JavaClass::<()>::literal(view.runtime_class()));
     }}
+    if let Some(value) = value.downcast_ref::<JavaBoxedNumber>() {{ return Some(value.number_class()); }}
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_class_known(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         if let Some(name) = value.reference_identity.and_then(java_array_runtime_class) {{
             return Some(JavaClass::<()>::literal(name));
@@ -17535,6 +18240,10 @@ pub fn java_erased_any_class(value: &dyn std::any::Any) -> JavaClass<()> {{
 }}
 
 pub fn java_erased_reference_identity(value: &dyn std::any::Any) -> Option<*const ()> {{
+    if let Some(identity) = java_registered_array_reference_identity(value) {{ return Some(identity); }}
+    if let Some(view) = value.downcast_ref::<JavaSyncReferenceArrayView>() {{ return Some(view.java_reference_identity()); }}
+    if let Some(view) = value.downcast_ref::<JavaReferenceArrayView>() {{ return Some(view.java_reference_identity()); }}
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return Some(value.java_reference_identity()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         return Some(value.java_reference_identity());
     }}
@@ -17548,6 +18257,7 @@ pub fn java_erased_reference_identity(value: &dyn std::any::Any) -> Option<*cons
         return java_erased_reference_identity(value.as_ref().as_ref());
     }}
     // java2rust: additive-registry-begin optional_reference_identity
+{optional_string_identity_downcast}
 {source_optional_identity_downcasts}
     // java2rust: additive-registry-end optional_reference_identity
     None
@@ -17561,8 +18271,10 @@ pub fn java_source_object_equals_result(left: &dyn std::any::Any, right: Option<
 }}
 
 pub fn java_erased_any_equals_result(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> Result<bool, JavaException> {{
+    if let Some(left) = left.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_equals_result(&left.local_view(), right); }}
+    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaSyncErasedReference>()) {{ return java_erased_any_equals_result(left, Some(&right.local_view())); }}
     if let Some(left) = left.downcast_ref::<JavaErasedValue>() {{
-        if left.reference_identity.is_some() {{
+        if left.as_any().is::<JavaPlainObject>() || left.reference_identity.and_then(java_array_runtime_class).is_some() {{
             return Ok(right.and_then(java_erased_reference_identity)
                 .is_some_and(|right| left.java_reference_identity() == right));
         }}
@@ -17571,6 +18283,10 @@ pub fn java_erased_any_equals_result(left: &dyn std::any::Any, right: Option<&dy
     if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaErasedValue>()) {{
         return java_erased_any_equals_result(left, Some(right.as_any()));
     }}
+    if let Some(left) = left.downcast_ref::<JavaLocalNumber>() {{ return java_erased_any_equals_result(left.number_original_reference().as_ref(), right); }}
+    if let Some(left) = left.downcast_ref::<JavaSyncNumber>() {{ return java_erased_any_equals_result(left.number_original_reference().as_ref(), right); }}
+    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaLocalNumber>()) {{ return java_erased_any_equals_result(left, Some(right.number_original_reference().as_ref())); }}
+    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaSyncNumber>()) {{ return java_erased_any_equals_result(left, Some(right.number_original_reference().as_ref())); }}
     if let Some(left) = left.downcast_ref::<Box<dyn std::any::Any>>() {{
         return java_erased_any_equals_result(left.as_ref(), right);
     }}
@@ -17599,6 +18315,14 @@ pub fn java_erased_any_equals(left: &dyn std::any::Any, right: &dyn std::any::An
 }}
 
 fn java_erased_any_native_equals(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> bool {{
+    fn numeric(value: &dyn std::any::Any) -> Option<JavaBoxedNumber> {{
+        if let Some(value) = value.downcast_ref::<JavaBoxedNumber>() {{ return Some(value.clone()); }}
+        macro_rules! nominal {{ ($ty:ty) => {{ if let Some(value) = value.downcast_ref::<$ty>() {{ return Some(value.boxed_reference().clone()); }} }}; }}
+        nominal!(JavaBoxedByte); nominal!(JavaBoxedShort); nominal!(JavaBoxedInteger);
+        nominal!(JavaBoxedLong); nominal!(JavaBoxedFloat); nominal!(JavaBoxedDouble);
+        None
+    }}
+    if let Some(left) = numeric(left) {{ return right.and_then(numeric).is_some_and(|right| left.java_equals(&right)); }}
 {java_string_identity_erased_equals}
     if let Some(left) = left.downcast_ref::<String>() {{
         return right.and_then(|right| right.downcast_ref::<String>()).is_some_and(|right| left == right);
@@ -17630,6 +18354,9 @@ fn java_erased_any_native_equals(left: &dyn std::any::Any, right: Option<&dyn st
     if let Some(left) = left.downcast_ref::<f64>() {{
         return right.and_then(|right| right.downcast_ref::<f64>()).is_some_and(|right| left.to_bits() == right.to_bits() || (left.is_nan() && right.is_nan()));
     }}
+    if let Some(identity) = java_erased_reference_identity(left) {{
+        return right.and_then(java_erased_reference_identity).is_some_and(|right| identity == right);
+    }}
     panic!("unsupported Java erased object equals: runtime target is erased")
 }}
 
@@ -17654,6 +18381,8 @@ macro_rules! impl_java_erased_collection_display {{
 }}
 
 impl_java_erased_collection_display!(bool, i8, i16, i32, i64, char, String);
+
+{numeric_text_protocols}
 
 impl JavaErasedCollectionDisplayElement for f32 {{
     fn java_erased_collection_display(&self) -> {object_string_value_type} {{
@@ -17739,6 +18468,8 @@ fn java_erased_optional_to_string<T: JavaErasedOptionalDisplayElement>(value: &O
 }}
 
 pub fn java_erased_any_to_string(value: &dyn std::any::Any) -> {object_string_value_type} {{
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_to_string(&value.local_view()); }}
+    if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{ return java_erased_any_to_string(value.as_any()); }}
     if let Some(value) = value.downcast_ref::<std::boxed::Box<dyn std::any::Any>>() {{
         return java_erased_any_to_string(value.as_ref());
     }}
@@ -17911,6 +18642,15 @@ pub(crate) fn java_erased_hash_runtime_support_item(
     signatures: &crate::signature::SignaturePlan,
 ) -> crate::rust_ir::RustItem {
     let mut arms = BTreeSet::new();
+    let numeric_types = native_boxed_number_runtime_types();
+    for ty in &numeric_types {
+        arms.insert(format!("    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Ok(value.java_hash()); }}"));
+    }
+    if !numeric_types.is_empty() {
+        for ty in ["JavaLocalNumber", "JavaSyncNumber"] {
+            arms.insert(format!("    if let Some(value) = value.downcast_ref::<{ty}>() {{ return java_erased_any_hash_code_result(value.number_original_reference().as_ref()); }}"));
+        }
+    }
     let mut register = |java_ty: &JavaType, decl: &TypeDecl| {
         let supported = match representations.representation_for(java_ty) {
             ObjectRepresentation::JavaEnum { .. } => true,
@@ -17970,10 +18710,12 @@ pub(crate) fn java_erased_hash_runtime_support_item(
     crate::rust_ir::RustItem::Raw(format!(
         r#"
 pub fn java_erased_any_hash_code_result(value: &dyn std::any::Any) -> Result<i32, JavaException> {{
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_hash_code_result(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
-        if let Some(identity) = value.reference_identity {{ return Ok(identity as i32); }}
+        if value.as_any().is::<JavaPlainObject>() || value.reference_identity.and_then(java_array_runtime_class).is_some() {{ return Ok(value.java_reference_identity() as usize as i32); }}
         return java_erased_any_hash_code_result(value.as_any());
     }}
+    if let Some(value) = value.downcast_ref::<JavaBoxedNumber>() {{ return Ok(value.java_hash()); }}
     if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {{ return java_erased_any_hash_code_result(value.as_ref()); }}
     if let Some(value) = value.downcast_ref::<std::rc::Rc<Box<dyn std::any::Any>>>() {{ return java_erased_any_hash_code_result(value.as_ref().as_ref()); }}
     if let Some(value) = value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>() {{ return java_erased_any_hash_code_result(value.as_ref().as_ref()); }}
@@ -17996,6 +18738,9 @@ pub fn java_erased_any_hash_code_result(value: &dyn std::any::Any) -> Result<i32
 }}
 
 impl JavaHashCode for dyn std::any::Any {{
+    fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ java_erased_any_hash_code_result(self) }}
+}}
+impl JavaHashCode for JavaSyncErasedReference {{
     fn java_hash_code_result(&self) -> Result<i32, JavaException> {{ java_erased_any_hash_code_result(self) }}
 }}
 impl<T: JavaHashCode + ?Sized> JavaHashCode for Box<T> {{
@@ -19170,9 +19915,14 @@ fn platform_erased_object_to_string_downcasts(programs: &[&Program]) -> String {
 }
 
 fn erased_display_to_string_downcast_arms(rust_type: &str) -> String {
+    if rust_type == "Appendable" {
+        return ["Appendable", "&Appendable", "std::rc::Rc<Appendable>", "std::sync::Arc<Appendable>"]
+            .into_iter().map(|carrier| format!("    if let Some(value) = value.downcast_ref::<{carrier}>() {{ return java_erased_display_unwrap(value.java_appendable_text_result()); }}"))
+            .collect::<Vec<_>>().join("\n");
+    }
     if matches!(
         rust_type,
-        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException"
+        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException" | "Pattern"
     ) {
         // Native Rust Display is only an output adapter. Java logical text
         // must call the facade's lossless snapshot, never round-trip through it.
@@ -19384,7 +20134,14 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
                 "JavaException".to_string()
             } else {
                 external_facade_crate_mapped_return_type(external_type, &[], facts, None)
-                    .unwrap_or(rust_name)
+                    .unwrap_or_else(|| {
+                        let ty = JavaType::Named { name: external_type.into(), args: vec![] };
+                        if crate::effective_facts::EffectiveFacts::new(facts).native_shared_reference_carrier(&ty) {
+                            // Qualified/mangled Java spellings share the native
+                            // carrier; no separate nominal facade was emitted.
+                            canonical_external_receiver_type_key(external_type)
+                        } else { rust_name }
+                    })
             };
             arms.insert(erased_display_to_string_downcast_arms(&rust_name));
         }
@@ -20447,6 +21204,7 @@ pub(crate) fn java_string_split_support_item(
     lossless_strings: bool,
 ) -> crate::rust_ir::RustItem {
     let mut support = include_str!("java_text.rs").to_string();
+    support.push_str(include_str!("java_string_utf8_bytes.rs"));
     support.push_str(include_str!("java_character_text.rs"));
     support.push_str(include_str!("java_array_text.rs"));
     support.push_str(if lossless_strings {
@@ -20475,28 +21233,6 @@ pub fn java_string_substring_result<V: AsRef<str>>(value: V, begin: i32, end: i3
 
 pub fn java_string_hash_code(value: impl JavaTextView) -> i32 {
     value.java_text_view().java_hash()
-}
-
-pub fn java_string_get_bytes_result<V: AsRef<str>, C: AsRef<str>>(
-    value: V,
-    charset: C,
-) -> Result<Vec<i8>, JavaException> {
-    let charset = charset.as_ref();
-    if !matches!(
-        charset.to_ascii_uppercase().as_str(),
-        "UTF-8" | "UTF8" | "US-ASCII" | "ASCII"
-    ) {
-        return Err(JavaException::new(
-            "UnsupportedEncodingException",
-            format!("{charset} is not supported"),
-        ));
-    }
-    Ok(value
-        .as_ref()
-        .as_bytes()
-        .iter()
-        .map(|byte| *byte as i8)
-        .collect())
 }
 
 pub fn java_string_get_chars_result<V: JavaTextView>(
@@ -21371,34 +22107,35 @@ pub fn java_value_hash_code<T: std::hash::Hash + ?Sized>(value: &T) -> i32 {
     hasher.finish() as i32
 }
 
-pub fn java_string_compare_to_ignore_case<L: AsRef<str>, R: AsRef<str>>(
+pub fn java_string_compare_to_ignore_case<L: JavaTextView, R: JavaTextView>(
     left: L,
     right: R,
 ) -> i32 {
-    java_string_compare_to(left.as_ref().to_lowercase(), right.as_ref().to_lowercase())
+    java_case_insensitive_string_difference(&left, &right)
 }
 
-pub fn java_string_equals_ignore_case<L: AsRef<str>, R: AsRef<str>>(left: L, right: R) -> bool {
-    left.as_ref().eq_ignore_ascii_case(right.as_ref())
+pub fn java_string_equals_ignore_case<L: JavaTextView, R: JavaTextView>(left: L, right: R) -> bool {
+    left.java_text_length() == right.java_text_length()
+        && java_case_insensitive_string_difference(&left, &right) == 0
 }
 
 pub trait JavaStringComparisonHelper {
-    fn java_string_compare_to<R: AsRef<str>>(&self, other: R) -> i32;
-    fn java_string_compare_to_ignore_case<R: AsRef<str>>(&self, other: R) -> i32;
-    fn java_string_equals_ignore_case<R: AsRef<str>>(&self, other: R) -> bool;
+    fn java_string_compare_to<R: JavaTextView>(&self, other: R) -> i32;
+    fn java_string_compare_to_ignore_case<R: JavaTextView>(&self, other: R) -> i32;
+    fn java_string_equals_ignore_case<R: JavaTextView>(&self, other: R) -> bool;
 }
 
-impl<T: AsRef<str> + ?Sized> JavaStringComparisonHelper for T {
-    fn java_string_compare_to<R: AsRef<str>>(&self, other: R) -> i32 {
-        java_string_compare_to(self.as_ref(), other)
+impl<T: JavaTextView + ?Sized> JavaStringComparisonHelper for T {
+    fn java_string_compare_to<R: JavaTextView>(&self, other: R) -> i32 {
+        java_string_compare_to(self, other)
     }
 
-    fn java_string_compare_to_ignore_case<R: AsRef<str>>(&self, other: R) -> i32 {
-        java_string_compare_to_ignore_case(self.as_ref(), other)
+    fn java_string_compare_to_ignore_case<R: JavaTextView>(&self, other: R) -> i32 {
+        java_string_compare_to_ignore_case(self, other)
     }
 
-    fn java_string_equals_ignore_case<R: AsRef<str>>(&self, other: R) -> bool {
-        java_string_equals_ignore_case(self.as_ref(), other)
+    fn java_string_equals_ignore_case<R: JavaTextView>(&self, other: R) -> bool {
+        java_string_equals_ignore_case(self, other)
     }
 }
 
@@ -21785,7 +22522,7 @@ impl From<JavaString> for InputStreamReader {
 
 impl BufferedReader {
     pub fn read_line_identity(&self) -> Result<Option<JavaString>, JavaException> {
-        self.read_line().map(|line| line.map(JavaString::fresh))
+        self.reader.read_line_utf16().map(|line| line.map(JavaString::from_payload))
     }
 }
 "#
@@ -25478,7 +26215,28 @@ impl ExternalApiFacadeSupport {
                     self.add_declared_external_types_from_expr(&case.value, local_types);
                 }
             }
-            Expr::Call { receiver, args, .. } => {
+            Expr::Call { receiver, args, resolved, .. } => {
+                // Selected native formals can introduce a SAM carrier
+                // even when no import/declaration names it (Stream.generate
+                // with a lambda is one such boundary). Preserve qualified
+                // platform identity; source lookalikes are not native SAMs.
+                if let Some(call) = resolved {
+                    self.add_native_stream_callback_dependencies(&call.return_type, local_types);
+                    for formal in &call.arg_target_types {
+                        if let JavaType::Named { name, .. } = formal
+                            && let Some(owner) = name.strip_prefix("java.util.function.")
+                            && !owner.contains('.')
+                            && functional_interface_shape(owner).is_some()
+                        {
+                            // The facade is universally generic. Its selected
+                            // arguments belong to the call's value contract,
+                            // not global opaque declarations for callee T.
+                            self.add_declared_java_type(&JavaType::Named {
+                                name: owner.to_string(), args: Vec::new(),
+                            }, local_types);
+                        }
+                    }
+                }
                 if let Some(receiver) = receiver {
                     self.add_declared_external_types_from_expr(receiver, local_types);
                 }
@@ -25566,6 +26324,7 @@ impl ExternalApiFacadeSupport {
     }
 
     fn add_declared_java_type(&mut self, java_type: &JavaType, local_types: &BTreeSet<String>) {
+        self.add_native_stream_callback_dependencies(java_type, local_types);
         match java_type {
             JavaType::Intersection(bounds) => {
                 for bound in bounds {
@@ -25605,6 +26364,37 @@ impl ExternalApiFacadeSupport {
             | JavaType::Wildcard(None)
             | JavaType::Unknown(_) => {}
         }
+    }
+
+    fn add_native_stream_callback_dependencies(
+        &mut self,
+        java_type: &JavaType,
+        local_types: &BTreeSet<String>,
+    ) {
+        let JavaType::Named { name, args } = java_type else {
+            return;
+        };
+        let canonical = canonical_external_receiver_type_key(name);
+        let explicit_native_owner = name == "java.util.stream.Stream";
+        if args.len() != 1
+            || !crate::call_plan::native_static_owner_matches(name, "Stream")
+            || local_types.contains(name)
+            || (!explicit_native_owner
+                && (local_types.contains(&canonical)
+                    || self.source_declared_facade_shadows.contains(&canonical)))
+        {
+            return;
+        }
+        // A retained reference Stream can synthesize a Consumer at a terminal
+        // even when its receiver is a generic source/default-method return.
+        // Such receiver chains need not have a usage receiver_type, so close
+        // native Stream's support dependencies at its producer/signature.
+        // Keep the facade universally generic: Stream's element (possibly a
+        // source method T) must not become a global opaque declaration.
+        self.add_declared_java_type(
+            &JavaType::Named { name: "Consumer".into(), args: Vec::new() },
+            local_types,
+        );
     }
 
     fn add_nested_type_aliases_from_fields(
@@ -31702,11 +32492,76 @@ class ReportException extends Exception {}
 mod stdlib_support_item_tests {
     use super::*;
 
+    #[test]
+    fn scalar_object_string_result_protocol_closes_without_dynamic_erasure() {
+        let support = java_object_string_result_protocol_support_text(&FactSet::default());
+        assert!(!support.contains("java_erased_any_"));
+        let source = format!(r#"
+#![allow(dead_code, private_interfaces)]
+#[derive(Debug, PartialEq)] struct JavaException;
+{support}
+struct NativeLabel;
+impl std::fmt::Display for NativeLabel {{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
+        java_native_format_text(f, &java_erased_display_unwrap("native"))
+    }}
+}}
+fn main() {{
+    assert_eq!(NativeLabel.to_string(), "native");
+    assert_eq!(None::<String>.into_java_erased_object_string_result(), Ok(None));
+    assert_eq!(java_erased_display_unwrap(None::<String>), "null");
+    let checked: Result<Option<String>, JavaException> = Ok(Some("value".into()));
+    assert_eq!(java_erased_display_unwrap(checked), "value");
+    let failed: Result<String, JavaException> = Err(JavaException);
+    assert!(failed.into_java_erased_object_string_result().is_err());
+}}
+"#);
+        let dir = std::env::temp_dir().join(format!("java2rust-scalar-object-protocol-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("probe.rs");
+        let binary = dir.join("probe");
+        std::fs::write(&input, source).unwrap();
+        let compiled = std::process::Command::new("rustc").args(["--edition=2024"])
+            .arg(&input).arg("-o").arg(&binary).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+        assert!(std::process::Command::new(&binary).status().unwrap().success());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn raw_support_item_text(item: crate::rust_ir::RustItem) -> String {
         match item {
             crate::rust_ir::RustItem::Raw(raw) => raw,
             other => panic!("expected raw support item, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn regex_replacement_keeps_original_input_anchors_and_empty_match_progression() {
+        let support = raw_support_item_text(java_platform_facade_support_item());
+        let start = support.find("#[derive(Debug, Clone)]\npub enum JavaRegexAtom").unwrap();
+        let end = support.find("// Checked Java CharSequence capability.").unwrap();
+        let source = format!(r#"{}
+fn main() {{
+    assert_eq!(java_regex_replace_all("^a", "aaa", "x"), "xaa");
+    assert_eq!(java_regex_replace_all("a$", "aaa", "x"), "aax");
+    assert_eq!(java_regex_replace_all("", "ab", "x"), "xaxbx");
+    assert_eq!(java_regex_replace_all("a*", "aaab", "x"), "xxbx");
+    assert_eq!(java_regex_replace_all("(a)", "aba", "$1$1"), "aabaa");
+    assert_eq!(java_regex_replace_all("^", "aaa", "x"), "xaaa");
+    assert_eq!(java_regex_replace_all("$", "aaa", "x"), "aaax");
+}}
+"#, &support[start..end]);
+        let stem = format!("new_java2rust_regex_cursor_{}", std::process::id());
+        let path = std::env::temp_dir().join(format!("{stem}.rs"));
+        let binary = std::env::temp_dir().join(stem);
+        std::fs::write(&path, source).unwrap();
+        let compile = std::process::Command::new("rustc")
+            .args(["--edition=2021", "--crate-name", "regex_cursor_contract"])
+            .arg(&path).arg("-o").arg(&binary).output().unwrap();
+        assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+        let run = std::process::Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     }
 
     #[test]
@@ -31718,6 +32573,7 @@ mod stdlib_support_item_tests {
                 &[&program],
                 &FactSet::default(),
                 None,
+                false,
             ),
         );
         assert!(support.contains("value.iter().map(java_clone_erased_object_ref).collect()"));
@@ -31786,7 +32642,7 @@ mod stdlib_support_item_tests {
                     None,
                     true,
                 );
-                for argument in ["String", "i32", "f64"] {
+                for argument in ["String", "JavaBoxedInteger", "JavaBoxedDouble"] {
                     let handle = storage.placement().wrap(format!("Cell<{argument}>"));
                     let downcast = format!("downcast_ref::<{handle}>()");
                     assert!(clones.contains(&downcast), "{clones}");
@@ -31860,6 +32716,19 @@ mod stdlib_support_item_tests {
         assert!(support.contains("JavaArraysDeepToStringElement"));
         assert!(support.contains("JavaArraysDeepEqualsElement"));
         assert!(support.contains("JavaArraysDeepHashElement"));
+    }
+
+    #[test]
+    fn string_sequence_runtime_demand_follows_actual_calls() {
+        let facts = rust_stdlib_signature_facts();
+        for (source, expected) in [
+            ("class Probe { static int read(String text) { return text.length(); } }", false),
+            ("class Probe { static int read(String text) { return text.subSequence(0,1).length(); } }", true),
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            assert_eq!(program_external_api_facts_use_java_platform_facades(&parsed.program, &facts), expected, "{source}");
+        }
     }
 
     #[test]
@@ -32197,6 +33066,7 @@ fn main() {
                 &[],
                 &FactSet::default(),
                 None,
+                false,
             ),
         );
         assert!(!ordinary.contains("downcast_ref::<JavaString>()"));
@@ -32209,6 +33079,7 @@ fn main() {
                 &[],
                 &facts,
                 None,
+                false,
             ),
         );
         assert!(identity.contains("downcast_ref::<JavaString>()"));
@@ -32991,6 +33862,7 @@ class SetDisplay {
                 &[],
                 &FactSet::default(),
                 Some(&representations),
+                false,
             );
         let crate::rust_ir::RustItem::Raw(support) = support else {
             panic!("erased-object runtime support should be emitted as raw support item");
@@ -33054,7 +33926,7 @@ class GenericDisplay<T> {
         .program;
         let arms = source_erased_object_to_string_downcasts(&[&program], &FactSet::default(), None);
         assert!(arms.contains("downcast_ref::<Cell<String>>()"), "{arms}");
-        assert!(arms.contains("downcast_ref::<Cell<i32>>()"), "{arms}");
+        assert!(arms.contains("downcast_ref::<Cell<JavaBoxedInteger>>()"), "{arms}");
         assert!(!arms.contains("Cell<T>"), "{arms}");
     }
 }
@@ -34360,6 +35232,7 @@ fn external_facade_receiver_crate_return_type(
             | "f32"
             | "f64"
             | "String"
+            | "JavaString"
             | "Path"
             | "Box"
             | "Vec"
@@ -34597,12 +35470,12 @@ fn external_facade_static_method_with_facts(
     {
         if return_type == "Result<Pattern, JavaException>" {
             return format!(
-                "    pub fn {escaped_rust_method}<T0: AsRef<str>>(_arg0: T0) -> Result<Pattern, JavaException> {{ Pattern::compile_result(_arg0) }}"
+                "    pub fn {escaped_rust_method}<T0: JavaRegexTextArgument>(_arg0: T0) -> Result<Pattern, JavaException> {{ Pattern::compile_result(_arg0) }}"
             );
         }
         if return_type == "Pattern" {
             return format!(
-                "    pub fn {escaped_rust_method}<T0: AsRef<str>>(_arg0: T0) -> Pattern {{ Pattern::compile(_arg0) }}"
+                "    pub fn {escaped_rust_method}<T0: JavaRegexTextArgument>(_arg0: T0) -> Pattern {{ Pattern::compile(_arg0) }}"
             );
         }
     }
@@ -36268,7 +37141,7 @@ impl {ty}<Option<Box<dyn std::any::Any>>> {{
     /// Arrays.asList over an operation view creates a distinct fixed-size List
     /// allocation. Its cursors read the original array at each next(), and
     /// writes use the original component class's checked store operation.
-    pub fn from_reference_array(view: JavaReferenceArrayView) -> Self {{
+    pub fn from_reference_array<V: JavaReferenceArrayAccess>(view: V) -> Self {{
         let source = std::rc::Rc::new(view);
         let identity = std::rc::Rc::as_ptr(&source) as *const ();
         let get = source.clone();
@@ -39739,6 +40612,7 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "Runtime"
             | "Properties"
             | "Charset"
+            | "JavaNioCharsetCharset"
             | "StandardCharsets"
             | "JavaNioCharsetStandardCharsets"
             | "CountDownLatch"
@@ -41907,7 +42781,19 @@ pub(crate) fn program_external_api_facts_use_java_platform_facades(
     if program_declares_java_platform_facade_support_type(program) {
         return false;
     }
+    let calls = std::cell::OnceCell::new();
     facts.external_api_effect_facts.iter().any(|fact| {
+        // Core String is not a platform-type mention. Its sequence-returning
+        // calls need the protocol runtime, while ordinary String units do not.
+        let sequence_from_string = fact.receiver_type.as_deref().is_some_and(|owner| {
+            matches!(canonical_external_receiver_type_key(owner).as_str(), "String" | "java.lang.String" | "JavaLangString")
+        }) && fact.return_type.as_ref().is_some_and(|ty| {
+            crate::effective_facts::EffectiveFacts::new(facts).native_sequence_reference_carrier(ty)
+        });
+        if sequence_from_string {
+            return calls.get_or_init(|| collect_program_call_arities(program))
+                .get(&crate::parser::to_snake_case(&fact.method_name)).is_some_and(|arities| fact.arg_count.is_none_or(|arity| arities.contains(&arity)));
+        }
         external_api_effect_fact_mentions_program_type(program, fact)
             && (fact
                 .return_type
@@ -41997,7 +42883,6 @@ fn program_declares_java_platform_facade_support_type(program: &Program) -> bool
                     | "ClassLoader"
                     | "Runtime"
                     | "Properties"
-                    | "Charset"
                     | "StandardCharsets"
                     | "CountDownLatch"
                     | "BufferedImage"
@@ -42375,6 +43260,7 @@ fn java_type_uses_java_platform_facade(ty: &JavaType) -> bool {
 /// but its source subclasses still need ordinary source-hierarchy planning.
 pub(crate) fn is_java_platform_value_carrier_type_name(name: &str) -> bool {
     is_java_platform_facade_type_name(name) || is_known_throwable_carrier_type(name)
+        || canonical_external_receiver_type_key(name) == "Number"
 }
 
 pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
@@ -42423,6 +43309,7 @@ pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
             | "Runtime"
             | "Properties"
             | "Charset"
+            | "JavaNioCharsetCharset"
             | "StandardCharsets"
             | "CountDownLatch"
             | "Serializable"
@@ -44412,6 +45299,22 @@ fn canonical_nullability_receiver(receiver_type: Option<&str>) -> Option<String>
     )
 }
 
+/// A non-null Object's toString may itself return null. String.valueOf
+/// preserves that result; only a null argument becomes the literal "null".
+pub(crate) fn string_value_of_has_open_object_result(ty: &JavaType, facts: &FactSet) -> bool {
+    if let Some(element) = crate::types::optional_element_type(ty) {
+        return string_value_of_has_open_object_result(&element, facts);
+    }
+    match ty {
+        JavaType::Primitive(_) | JavaType::String | JavaType::Array(_) => false,
+        JavaType::Named { name, .. } | JavaType::Unknown(name) =>
+            !crate::effective_facts::EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name)
+                || external_api_return_nullability(Some(name), "toString", 0, ExternalApiRole::Getter)
+                != NullabilityState::DefinitelyNonNull,
+        _ => true,
+    }
+}
+
 pub(crate) fn external_api_return_nullability(
     receiver_type: Option<&str>,
     name: &str,
@@ -44995,7 +45898,7 @@ mod source_summary_method_identity_tests {
                 false,
                 false,
             ),
-            "Option<i32>"
+            "Option<JavaBoxedInteger>"
         );
     }
 
@@ -45827,6 +46730,11 @@ mod external_nullability_derivation_tests {
 
     #[test]
     fn virtual_object_string_results_are_nullable_without_closed_native_evidence() {
+        let native = crate::parser::parse_hierarchy_type("Integer");
+        assert!(!string_value_of_has_open_object_result(&native, &FactSet::default()));
+        let parsed = crate::parser::parse_java_source("class Integer { public String toString() { return null; } }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(string_value_of_has_open_object_result(&native, &resolved.facts));
         for receiver in [
             None,
             Some("Object"),
@@ -47342,6 +48250,133 @@ fn main() {
         run_generated_functional_support("facade_display_result_abi", source);
     }
 
+    #[test]
+    fn native_appendable_capabilities_preserve_live_views_identity_utf16_and_effects() {
+        let runtime = crate::translate_source(
+            "class AppendableRuntime { static String text(StringBuilder value) { return value.toString(); } }",
+        );
+        assert!(!runtime.diagnostics.has_errors(), "{:?}", runtime.diagnostics);
+        let mut source = runtime.rust;
+        source.push_str(r#"
+fn same(left: &impl JavaReferenceIdentity, right: &impl JavaReferenceIdentity) {
+    assert_eq!(left.java_reference_identity(), right.java_reference_identity());
+}
+// This source-like capability implementer intentionally has a non-Clone
+// payload and generic owner. Dispatch may return another object or null.
+struct NotClone;
+struct Source<T> {
+    payload: T,
+    calls: i32,
+    next: Option<Appendable>,
+}
+impl<T: 'static> JavaAppendableReference for std::rc::Rc<std::cell::RefCell<Source<T>>> {
+    fn java_appendable_reference(&self) -> Appendable { Appendable::from_source(self.clone()) }
+    fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { Ok(Some(format!("calls:{}", self.borrow().calls).into())) }
+    fn java_append_sequence(&self, value: Option<JavaLocalCharSequence>) -> Result<Option<Appendable>, JavaException> {
+        assert!(value.is_none());
+        let mut source = self.borrow_mut();
+        source.calls += 1;
+        Ok(source.next.clone())
+    }
+    fn java_append_character(&self, _: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
+        Err(JavaException::new("IOException", "source".to_string()))
+    }
+    fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
+        assert!(value.is_none());
+        assert_eq!((start, end), (-7, 20));
+        // Raw range reaches the overriding implementation before validation.
+        self.java_append_sequence(value)
+    }
+    fn java_appendable_original_reference(&self) -> Box<dyn std::any::Any> {
+        Box::new(self.clone())
+    }
+}
+fn main() {
+    let builder = StringBuilder::new_1("abc");
+    let view = JavaLocalCharSequence::from_native(builder.clone());
+    builder.set_char_at(0, JavaCodeUnit(72));
+    let returned = builder.java_append_range(Some(view), 0, 3).unwrap().unwrap();
+    same(&builder, &returned);
+    assert_eq!(builder.to_string(), JavaString::from("HbcHbc"));
+    builder.java_append_character(JavaCodeUnit(0xd800)).unwrap();
+    assert_eq!(builder.char_at(6), JavaCodeUnit(0xd800));
+    builder.java_append_sequence(None).unwrap();
+    builder.java_append_range(None, 1, 3).unwrap();
+    assert_eq!(builder.length(), 13);
+    let before = builder.to_string();
+    assert_eq!(builder.java_append_range(None, -1, 1).unwrap_err().class_name(), "IndexOutOfBoundsException");
+    assert_eq!(builder.to_string(), before);
+    // Original erasure retains the actual builder allocation through the view.
+    let original = returned.java_appendable_original_reference();
+    let original = original.downcast_ref::<StringBuilder>().unwrap();
+    same(original, &builder);
+    let buffer = StringBuffer::new();
+    same(&buffer, &buffer.java_append_sequence(None).unwrap().unwrap());
+    assert_eq!(buffer.to_string(), JavaString::from("null"));
+    let writer = StringWriter::new();
+    let base = Writer::from(writer.clone());
+    let erased = base.java_appendable_original_reference();
+    same(&writer, erased.downcast_ref::<StringWriter>().unwrap());
+    same(&writer, &base.java_append_range(None, 1, 3).unwrap().unwrap());
+    writer.close().unwrap();
+    writer.java_append_character(JavaCodeUnit(0xdfff)).unwrap();
+    assert_eq!(writer.to_string().len(), 3);
+    let bytes = ByteArrayOutputStream::new();
+    let stream = PrintStream::new(bytes.clone());
+    let stream_view = Appendable::from(stream.clone());
+    same(&stream, &stream_view);
+    stream_view.java_append_sequence(Some(JavaLocalCharSequence::from_native("p"))).unwrap();
+    stream_view.java_append_character(JavaCodeUnit(33)).unwrap();
+    assert_eq!(bytes.to_byte_array(), vec![112i8, 33]);
+    stream.close();
+    assert!(stream_view.java_append_sequence(None).is_ok());
+    assert!(stream_view.java_append_sequence(Some(JavaLocalCharSequence::from_native("ignored"))).is_ok());
+    assert!(stream.check_error());
+    let writer = OutputStreamWriter::new(ByteArrayOutputStream::new());
+    writer.close().unwrap();
+    assert_eq!(writer.java_append_sequence(None).unwrap_err().class_name(), "IOException");
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<__JavaSyncAppendable>();
+    let synchronized: __JavaSyncAppendable = buffer.clone().into();
+    let copied = synchronized.clone();
+    let joined = std::thread::spawn(move || {
+        copied.java_append_character(JavaCodeUnit(65)).unwrap();
+        copied
+    }).join().unwrap();
+    same(&synchronized, &joined);
+    let local: Appendable = synchronized.into();
+    same(&buffer, &local);
+    let standard = PrintStream::Stdout;
+    same(&standard, &PrintStream::Stdout);
+    assert_ne!(standard.java_reference_identity(), PrintStream::Stderr.java_reference_identity());
+    let original = stream_view.java_appendable_original_reference();
+    same(&stream, original.downcast_ref::<PrintStream>().unwrap());
+    let source = std::rc::Rc::new(std::cell::RefCell::new(Source {
+        payload: NotClone, calls: 0, next: Some(buffer.clone().into()),
+    }));
+    let escaped = source.java_appendable_reference();
+    same(&source, &escaped);
+    let another_view = Appendable::from_source(source.clone());
+    assert_eq!(escaped, another_view);
+    let mut left_hash = std::collections::hash_map::DefaultHasher::new();
+    let mut right_hash = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(&escaped, &mut left_hash);
+    std::hash::Hash::hash(&another_view, &mut right_hash);
+    assert_eq!(std::hash::Hasher::finish(&left_hash), std::hash::Hasher::finish(&right_hash));
+    let capability: &dyn JavaAppendableReference = &escaped;
+    let other = capability.java_append_sequence(None).unwrap().unwrap();
+    same(&other, &buffer);
+    let original = capability.java_appendable_original_reference();
+    assert!(std::rc::Rc::ptr_eq(&source, original.downcast_ref::<std::rc::Rc<std::cell::RefCell<Source<NotClone>>>>().unwrap()));
+    source.borrow_mut().next = None;
+    assert!(capability.java_append_range(None, -7, 20).unwrap().is_none());
+    assert_eq!(source.borrow().calls, 2);
+    assert_eq!(capability.java_append_character(JavaCodeUnit(33)).unwrap_err().class_name(), "IOException");
+}
+"#);
+        run_generated_functional_support("native_appendable_capabilities", source);
+    }
+
     fn run_generated_functional_support(label: &str, source: String) {
         let stem = format!(
             "new_java2rust_{label}_{}_{}",
@@ -47877,6 +48912,195 @@ class Factory {
         assert!(!java_type_uses_java_platform_facade(
             &crate::parser::parse_hierarchy_type("other.Iterable<String>")
         ));
+    }
+
+    #[test]
+    fn generic_stream_selected_supplier_formal_requests_implicit_native_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+            import java.util.stream.Stream;
+            class ImplicitGenericSupplierSupportProbe {
+                static Stream<String> values() { return Stream.<String>generate(null); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        assert!(translated.contains("pub struct Supplier<T0"),
+            "selected generic Supplier formal must register executable native support");
+        let source = translated.split("impl ImplicitGenericSupplierSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(source.contains("None::<Supplier<"), "{source}");
+        assert!(source.contains("JavaStream::generate_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_source_factory_does_not_request_native_supplier_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+            class SourceFactorySupportProbe {
+                static class Stream {
+                    static Object generate(Object source) { return source; }
+                }
+                static Object values() { return Stream.generate(null); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        assert!(!translated.contains("pub struct Supplier<T0"),
+            "source-owned factory formals do not create native SAM dependencies");
+        let source = translated.split("impl SourceFactorySupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(source.contains("SourceFactorySupportProbe_Stream::generate"), "{source}");
+        assert!(!source.contains("JavaStream::generate_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_block_terminal_requests_implicit_native_consumer_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                import java.util.stream.Stream;
+                class ImplicitStreamConsumerSupportProbe {
+                    static class Value { int id; }
+                    static void run(Stream<Value> stream) {
+                        int[] counts = {0, 0};
+                        stream.forEach(item -> {
+                            if (item == null) ++counts[0];
+                            else counts[1] += item.id;
+                        });
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        assert!(translated.contains("pub struct Consumer<T0"),
+            "selected retained stream terminal must register its synthesized Consumer facade");
+        let source = translated.split("impl ImplicitStreamConsumerSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(source.contains("Consumer::from_shared_fallible_fn"), "{source}");
+        assert!(source.contains("for_each_ordered_result"), "{source}");
+        assert!(source.contains("accept_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_source_terminal_does_not_request_native_consumer_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+            class SourceTerminalSupportProbe {
+                interface Action { void accept(int item); }
+                static class Stream { void forEach(Action action) { action.accept(1); } }
+                static void run(Stream stream) { stream.forEach(item -> { int value = item; }); }
+            }
+        "#).rust).unwrap().join().unwrap();
+        assert!(!translated.contains("pub struct Consumer<T0"),
+            "source forEach does not introduce a native Consumer dependency");
+        let source = translated.split("impl SourceTerminalSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(!source.contains("for_each_ordered_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_default_factory_chain_requests_implicit_native_consumer_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                import java.util.stream.Stream;
+                class ImplicitFactoryStreamConsumerSupportProbe {
+                    static class Value { int id; }
+                    interface Factory<T> {
+                        T next();
+                        default Stream<T> stream() {
+                            return Stream.generate(this::next).sequential();
+                        }
+                    }
+                    static void run(Factory<Value> factory) {
+                        int[] counts = {0, 0};
+                        factory.stream().limit(3).forEach(item -> {
+                            if (item == null) ++counts[0];
+                            else counts[1] += item.id;
+                        });
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        assert!(translated.contains("pub struct Consumer<T0"),
+            "native Stream producer must close synthesized terminal dependencies");
+        let source = translated.split("impl ImplicitFactoryStreamConsumerSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(source.contains("Consumer::from_shared_fallible_fn"), "{source}");
+        assert!(source.contains("for_each_ordered_result"), "{source}");
+        assert!(source.contains("accept_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_source_factory_terminal_chain_does_not_request_native_consumer_facade() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                class SourceFactoryTerminalSupportProbe {
+                    interface Action { void accept(int item); }
+                    static class Stream<T> {
+                        Stream<T> limit(int count) { return this; }
+                        void forEach(Action action) { action.accept(1); }
+                    }
+                    interface Factory<T> {
+                        Stream<T> stream();
+                    }
+                    static void run(Factory<Object> factory) {
+                        factory.stream().limit(3).forEach(item -> { int value = item; });
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        assert!(!translated.contains("pub struct Consumer<T0"),
+            "source Stream return chains must not register platform callback support");
+        let source = translated.split("impl SourceFactoryTerminalSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(!source.contains("for_each_ordered_result"), "{source}");
+    }
+
+    #[test]
+    fn generic_stream_callback_dependency_closure_preserves_owner_and_generic_scope() {
+        for owner in ["Stream", "java.util.stream.Stream"] {
+            let mut support = ExternalApiFacadeSupport::default();
+            support.add_native_stream_callback_dependencies(
+                &JavaType::Named { name: owner.into(), args: vec![
+                    JavaType::Named { name: "T".into(), args: Vec::new() },
+                ] }, &BTreeSet::new(),
+            );
+            assert!(support.opaque_types.contains("Consumer"));
+            assert!(!support.opaque_types.contains("T"));
+            assert!(!support.external_generic_type_arities.contains_key("Consumer"));
+        }
+        for (owner, excluded, admitted) in [("q.Stream", "", false),
+            ("Stream", "Stream", false), ("java.util.stream.Stream", "Stream", true)] {
+            let mut support = ExternalApiFacadeSupport::default();
+            support.add_native_stream_callback_dependencies(
+                &JavaType::Named { name: owner.into(), args: vec![JavaType::String] },
+                &BTreeSet::from([excluded.into()]),
+            );
+            assert_eq!(support.opaque_types.contains("Consumer"), admitted, "{owner}");
+        }
+    }
+
+    #[test]
+    fn generic_stream_explicit_native_factory_terminal_preserves_source_stream_shadow() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                class MixedFactoryStreamConsumerSupportProbe {
+                    static class Stream<T> { }
+                    static class Value { int id; }
+                    interface Factory<T> {
+                        T next();
+                        default java.util.stream.Stream<T> stream() {
+                            return java.util.stream.Stream.generate(this::next).sequential();
+                        }
+                    }
+                    static void run(Factory<Value> factory) {
+                        int[] counts = {0, 0};
+                        factory.stream().limit(3).forEach(item -> {
+                            if (item == null) ++counts[0];
+                            else counts[1] += item.id;
+                        });
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        assert!(translated.contains("pub struct Consumer<T0"),
+            "explicit platform Stream retains native callback support despite a source Stream");
+        let source = translated.split("impl MixedFactoryStreamConsumerSupportProbe {")
+            .nth(1).expect("source implementation");
+        assert!(source.contains("Consumer::from_shared_fallible_fn"), "{source}");
+        assert!(source.contains("for_each_ordered_result"), "{source}");
+        assert!(source.contains("accept_result"), "{source}");
     }
 
     #[test]

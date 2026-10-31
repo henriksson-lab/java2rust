@@ -38,6 +38,25 @@ fn java_sync_array_classes()
     CLASSES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+fn java_array_identity_readers()
+-> &'static std::sync::Mutex<std::collections::HashMap<std::any::TypeId, fn(&dyn std::any::Any) -> Option<usize>>> {
+    static READERS: std::sync::OnceLock<std::sync::Mutex<
+        std::collections::HashMap<std::any::TypeId, fn(&dyn std::any::Any) -> Option<usize>>,
+    >> = std::sync::OnceLock::new();
+    READERS.get_or_init(Default::default)
+}
+
+/// Generic erasure must retain a registered array's original allocation,
+/// rather than the fresh Any-storage header surrounding its typed Rc/Arc.
+/// Readers are compiler-owned function pointers and never invoke Java code.
+pub fn java_registered_array_reference_identity(value: &dyn std::any::Any) -> Option<*const ()> {
+    let reader = java_array_identity_readers().lock().unwrap().get(&value.type_id()).copied()?;
+    let identity = reader(value)?;
+    // A shared Rust carrier type may also be used by a non-array collection.
+    // Only an allocation with live original array-class evidence qualifies.
+    java_array_runtime_class(identity).map(|_| identity as *const ())
+}
+
 /// Only fresh producers may attach class evidence. Aliases retain that evidence
 /// and must never register their declared (possibly covariant) destination type.
 pub fn java_register_local_array_class<T: 'static>(
@@ -46,6 +65,9 @@ pub fn java_register_local_array_class<T: 'static>(
 ) -> std::rc::Rc<T> {
     let name = java_intern_array_runtime_class(name);
     let identity = std::rc::Rc::as_ptr(&owner) as usize;
+    java_array_identity_readers().lock().unwrap().entry(std::any::TypeId::of::<std::rc::Rc<T>>())
+        .or_insert(|value| value.downcast_ref::<std::rc::Rc<T>>()
+            .map(|owner| std::rc::Rc::as_ptr(owner) as usize));
     let erased: std::rc::Rc<dyn std::any::Any> = owner.clone();
     JAVA_LOCAL_ARRAY_CLASSES.with(|classes| {
         let mut classes = classes.borrow_mut();
@@ -74,6 +96,9 @@ pub fn java_register_sync_array_class<T: Send + Sync + 'static>(
 ) -> std::sync::Arc<T> {
     let name = java_intern_array_runtime_class(name);
     let identity = std::sync::Arc::as_ptr(&owner) as usize;
+    java_array_identity_readers().lock().unwrap().entry(std::any::TypeId::of::<std::sync::Arc<T>>())
+        .or_insert(|value| value.downcast_ref::<std::sync::Arc<T>>()
+            .map(|owner| std::sync::Arc::as_ptr(owner) as usize));
     let erased: std::sync::Arc<dyn std::any::Any + Send + Sync> = owner.clone();
     let mut classes = java_sync_array_classes().lock().unwrap();
     if classes.len() % 64 == 0 {
@@ -141,7 +166,7 @@ pub fn java_inherit_sync_array_class<T: Send + Sync + 'static>(
     }
 }
 
-// Admission at the call site proves an exact final reference component and
+// Admission at the call site proves an exact runtime reference component and
 // canonical element copies. Consume those copies into the existing allocation
 // or into one fresh allocation; never clone or rewrap the destination payload.
 pub fn java_collection_to_local_existing_array<T: 'static>(

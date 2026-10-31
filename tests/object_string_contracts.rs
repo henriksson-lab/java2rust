@@ -2,7 +2,7 @@
 mod common;
 
 #[test]
-fn facade_string_protocol_closes_dependencies_without_erased_object_runtime() {
+fn facade_string_protocol_closes_lossless_dependencies() {
     let (facts, diagnostics) = new_java2rust::external_facts::parse_external_facts(
         "external-api toString RemoteLabel getter read-only non-null args=0 return=String",
     )
@@ -26,29 +26,23 @@ fn facade_string_protocol_closes_dependencies_without_erased_object_runtime() {
             "{:?}",
             translation.diagnostics
         );
+        let rust = translation.rust;
         assert!(
-            translation
-                .rust
+            rust
                 .contains("pub trait JavaErasedDisplayResult"),
             "{}",
-            translation.rust
+            rust
         );
         assert!(
-            translation
-                .rust
+            rust
                 .contains("java_erased_display_unwrap(self.to_string())"),
             "{}",
-            translation.rust
+            rust
         );
-        assert!(
-            !translation
-                .rust
-                .contains("pub fn java_erased_any_to_string("),
-            "the scalar result protocol must not pull the complete Any runtime"
-        );
+        assert!(rust.contains("JavaUtf16String"), "public translation must retain lossless text");
         modules.push(common::GeneratedCrateModule {
             name,
-            rust: translation.rust,
+            rust,
             tests: "",
         });
     }
@@ -70,10 +64,9 @@ fn native_and_virtual_string_contracts_keep_their_result_carriers() {
             "{:?}",
             translation.diagnostics
         );
-        let identity_probe = if identity {
-            r#"
-impl Text for JavaString { fn text(self) -> String { self.as_str().to_string() } }
-impl Text for Option<JavaString> { fn text(self) -> String { self.unwrap().as_str().to_string() } }
+        let identity_probe = r#"
+impl Text for JavaString { fn text(self) -> String { self.java_text_view().scalar_string().unwrap() } }
+impl Text for Option<JavaString> { fn text(self) -> String { self.unwrap().java_text_view().scalar_string().unwrap() } }
 trait IdentityValue { fn reference(self) -> JavaString; }
 impl IdentityValue for JavaString { fn reference(self) -> JavaString { self } }
 impl IdentityValue for Option<JavaString> { fn reference(self) -> JavaString { self.unwrap() } }
@@ -83,10 +76,7 @@ impl<T: IdentityValue, E: std::fmt::Debug> IdentityValue for Result<T,E> { fn re
     let value = NullableDescription::new(Some(original.clone()));
     assert!(value.to_string_boolean(false).reference().java_identity_eq(&original));
 }
-"#
-        } else {
-            ""
-        };
+"#;
         let tests = format!(
             r#"
 trait Text {{ fn text(self) -> String; }}

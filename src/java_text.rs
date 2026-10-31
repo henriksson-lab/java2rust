@@ -6,16 +6,16 @@
 pub struct JavaCodeUnit(pub u16);
 
 impl JavaCodeUnit {
-    pub fn from_u16(value: u16) -> Self {
+    pub const fn from_u16(value: u16) -> Self {
         Self(value)
     }
-    pub fn narrow_i32(value: i32) -> Self {
+    pub const fn narrow_i32(value: i32) -> Self {
         Self(value as u16)
     }
-    pub fn as_u16(self) -> u16 {
+    pub const fn as_u16(self) -> u16 {
         self.0
     }
-    pub fn widen_i32(self) -> i32 {
+    pub const fn widen_i32(self) -> i32 {
         self.0 as i32
     }
 }

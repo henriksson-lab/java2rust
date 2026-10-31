@@ -65,6 +65,7 @@ pub struct SignaturePlan {
     rust_method_names_by_java_key: HashMap<JavaCallableKey, String>,
     constructors: HashMap<ConstructorKey, ConstructorSignaturePlan>,
     fields: HashMap<FieldKey, RustSlotShape>,
+    field_initializer_locals: HashMap<FieldKey, Vec<LocalPlan>>,
     type_params_by_owner: HashMap<JavaOwnerKey, Vec<String>>,
     interface_return_shapes: HashMap<MethodKey, Option<RustSlotShape>>,
     solve_iterations: usize,
@@ -1682,6 +1683,7 @@ pub struct SignatureConstraintState {
     method_generic_bounds: HashMap<(MethodKey, usize), method_generic_bounds::MethodGenericBound>,
     method_generic_bound_edges: Vec<NativeCollectionStorageEdge>,
     field_java_types: HashMap<FieldKey, JavaType>,
+    field_initializer_locals: HashMap<FieldKey, Vec<LocalConstraintSet>>,
     methods: HashMap<MethodKey, MethodConstraintSet>,
     constructors: HashMap<ConstructorKey, ConstructorConstraintSet>,
     fields: HashMap<FieldKey, Vec<SignatureConstraint>>,
@@ -1689,6 +1691,11 @@ pub struct SignatureConstraintState {
     method_lookup_index: Option<Arc<SignatureMethodLookupIndex>>,
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
+    native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    method_allocation_slots: Arc<
+        HashMap<SignatureDependencyNode, crate::source_generic_allocations::GenericAllocationSlot>,
+    >,
     generic_allocation_schedule:
         Option<crate::generic_allocation_schedule::GenericAllocationSchedule>,
 }
@@ -1699,6 +1706,7 @@ impl PartialEq for SignatureConstraintState {
             && self.method_generic_bounds == other.method_generic_bounds
             && self.constructors == other.constructors
             && self.fields == other.fields
+            && self.field_initializer_locals == other.field_initializer_locals
             && self.generic_binders == other.generic_binders
     }
 }
@@ -2262,6 +2270,7 @@ impl SignatureSolverPassStats {
 pub enum SignatureCallableKey {
     Method(MethodKey),
     Constructor(ConstructorKey),
+    FieldInitializer(FieldKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2305,6 +2314,10 @@ pub enum SignatureDependencyNode {
     },
     Field {
         field: FieldKey,
+    },
+    FieldInitializerLocal {
+        field: FieldKey,
+        binding: BindingId,
     },
     CapturedValue {
         owner: SignatureCallableKey,
@@ -2369,6 +2382,44 @@ pub enum SignatureDependencyEdgeKind {
     ConstructorDelegationArgument,
     UnknownBoundary,
     Receiver,
+}
+
+/// Source headers and retained native provider domains form one finite joint
+/// problem. Finish that closure before any constructor, field or callable ABI
+/// is rendered; existing immutable solver entry points remain diagnostic tools.
+pub(crate) fn solve_signatures_and_provider_storage(
+    program: &Program, representations: &mut RepresentationPlan,
+    usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
+    progress_sink: Option<SignatureSolverProgressSink<'_>>,
+) -> ProfiledSignaturePlan {
+    let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
+    loop {
+        let solved = solve_signatures_with_facts_and_support_context_profiled_with_progress(
+            program, representations, usage, facts, support_program, progress_sink,
+        );
+        let inventory = &solved.plan.native_contracts;
+        let mut grew = false;
+        for provider in &inventory.source_protocol_providers {
+            for requirement in inventory.requirements.iter().filter(|required| required.slot == provider.slot) {
+                let requested = crate::storage_strategy::StoragePlacement::new(
+                    requirement.placement.shared(), false, requirement.placement.sync(),
+                );
+                let current = requirements.entry(provider.type_name.clone()).or_default();
+                let next = current.join(requested);
+                grew |= next != *current;
+                *current = next;
+            }
+        }
+        if !grew { return solved; }
+        let storage = crate::storage_strategy::plan_storage_with_provider_requirements(
+            support_program, usage, facts, &requirements, &inventory.source_storage_instances,
+        );
+        let before = facts.storage_strategies.clone();
+        facts.storage_strategies.extend_from(storage.clone());
+        let changed = representations.extend_solved_source_storage(storage)
+            | (facts.storage_strategies != before);
+        if !changed { return solved; }
+    }
 }
 
 pub fn solve_signatures_with_facts(
@@ -2450,7 +2501,7 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
     let owner_alias_topology = build_source_owner_alias_receiver_topology(&constraints);
     constraints.rebuild_method_lookup_index();
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
-    install_source_generic_allocation_edges(support_program, &mut constraints);
+    install_source_generic_allocation_edges(support_program, facts, &mut constraints);
     let collect_constraints_ms = collect_start.elapsed().as_millis();
     emit_signature_solver_progress(
         progress_sink,
@@ -2627,6 +2678,7 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
         fixpoint_iterations,
         diagnostics,
         facts,
+        usage,
     );
     let plan_build_ms = plan_build_start.elapsed().as_millis();
     emit_signature_solver_progress(
@@ -2728,20 +2780,107 @@ fn collect_signature_constraints_with_optional_representations(
             &mut constraints,
         );
     }
+    seed_native_appendable_overrides(program, facts, &mut constraints);
+    seed_native_sequence_slice_domains(program, facts, &mut constraints);
     constraints.initializer_storage_edges = initializer_storage_edges(program, &constraints);
     constraints.method_generic_bounds = method_generic_bounds::collect(program, facts);
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     seed_native_list_projection_slots(&mut constraints, usage);
     seed_native_external_returns(program, &mut constraints, usage, facts);
-    install_source_generic_allocation_edges(program, &mut constraints);
+    install_source_generic_allocation_edges(program, facts, &mut constraints);
     constraints
+}
+
+fn seed_native_sequence_slice_domains(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+    fn walk(ty: &TypeDecl, program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+        if facts.storage_placement_for(&ty.name).sync()
+            && crate::java_sequence_plan::source_type_implements_native_sequence(ty, program, facts)
+        {
+            let selected = ty.members.iter().find_map(|member| match member {
+                Member::Method(method) if crate::java_sequence_plan::NativeSequenceOperation::Slice.matches(method) => Some((ty, method)),
+                _ => None,
+            }).or_else(|| crate::inherited_members::inherited_instance_method_refs_for_type(ty, program)
+                .into_iter().find(|entry| crate::java_sequence_plan::NativeSequenceOperation::Slice.matches(entry.method()))
+                .map(|entry| (entry.declaring_ty(), entry.method())));
+            if let Some((owner, method)) = selected
+                && EffectiveFacts::new(facts).native_sequence_reference_carrier(&method.return_type)
+                && let Some(set) = constraints.methods.get_mut(&MethodKey::source_method(owner, method))
+            {
+                push_unique_signature_constraints(&mut set.return_constraints, &[SignatureConstraint::RequiredNativeAllocation(
+                    crate::storage_strategy::StoragePlacement::new(true, false, true))]);
+            }
+        }
+        for member in &ty.members { if let Member::Type(nested) = member { walk(nested, program, facts, constraints); } }
+    }
+    for ty in &program.types { walk(ty, program, facts, constraints); }
+}
+
+fn seed_native_appendable_overrides(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+    fn walk(ty: &TypeDecl, program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+        let implements = crate::java_append_plan::source_type_implements_native_appendable(ty, program, facts);
+        if implements {
+            // A superclass can supply the interface implementation without
+            // declaring implements Appendable itself. Its actual declaration
+            // must accept the same nullable input as the inherited override.
+            for entry in crate::inherited_members::inherited_instance_method_refs_for_type(ty, program) {
+                if matches!(crate::java_append_plan::appendable_override_operation(entry.method(), facts),
+                    Some(crate::java_append_plan::NativeAppendableOperation::Sequence | crate::java_append_plan::NativeAppendableOperation::Range))
+                    && let Some(slots) = constraints.methods.get_mut(&MethodKey::source_method(entry.declaring_ty(), entry.method()))
+                    && let Some(param) = slots.params.first_mut()
+                {
+                    push_unique_signature_constraints(param, &[SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)]);
+                }
+            }
+        }
+        for member in &ty.members {
+            match member {
+                Member::Type(nested) => walk(nested, program, facts, constraints),
+                Member::Method(method) if implements => {
+                    if matches!(crate::java_append_plan::appendable_override_operation(method, facts),
+                        Some(crate::java_append_plan::NativeAppendableOperation::Sequence | crate::java_append_plan::NativeAppendableOperation::Range))
+                        && let Some(slots) = constraints.methods.get_mut(&MethodKey::source_method(ty, method))
+                        && let Some(param) = slots.params.first_mut()
+                    {
+                        push_unique_signature_constraints(param, &[SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for ty in &program.types { walk(ty, program, facts, constraints); }
 }
 
 fn install_source_generic_allocation_edges(
     program: &Program,
+    facts: &FactSet,
     constraints: &mut SignatureConstraintState,
 ) {
-    let edges = source_generic_allocation_edges(program, constraints);
+    let slots = source_generic_allocation_slots(program, constraints);
+    let declared = program_declared_source_type_names(program);
+    constraints.concrete_source_reference_slots = Arc::new(slots.iter().filter(|slot| {
+        !java_type_name(&slot.ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
+            && EffectiveFacts::new(facts).has_parsed_source_definition(&slot.ty)
+    }).map(|slot| slot.node.clone()).collect());
+    constraints.native_reference_slots = Arc::new(
+        slots
+            .iter()
+            .filter(|slot| {
+                !java_type_name(&slot.ty)
+                    .is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
+                    && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
+                    && EffectiveFacts::new(facts).native_shared_reference_carrier(&slot.ty)
+            })
+            .map(|slot| slot.node.clone())
+            .collect(),
+    );
+    let edges = crate::source_generic_allocations::constraint_edges(program, &slots);
+    constraints.method_allocation_slots = Arc::new(
+        slots
+            .into_iter()
+            .map(|slot| (slot.node.clone(), slot))
+            .collect(),
+    );
     for edge in &edges {
         for node in [&edge.source, &edge.target] {
             if let SignatureDependencyNode::GenericParameter { owner, index } = node {
@@ -2754,16 +2893,6 @@ fn install_source_generic_allocation_edges(
     }
     constraints.generic_allocation_edges = Arc::new(edges);
     constraints.generic_allocation_schedule = None;
-}
-
-fn source_generic_allocation_edges(
-    program: &Program,
-    constraints: &SignatureConstraintState,
-) -> Vec<crate::source_generic_allocations::GenericAllocationEdge> {
-    crate::source_generic_allocations::constraint_edges(
-        program,
-        &source_generic_allocation_slots(program, constraints),
-    )
 }
 
 fn source_generic_allocation_slots(
@@ -2782,6 +2911,7 @@ fn source_generic_allocation_slots(
                 owner: ty.name.clone(),
                 ty: java_ty.clone(),
                 shadows: shadows.to_vec(),
+                scope: type_params_in_scope(&ty.type_params, shadows),
                 declaration,
             });
         };
@@ -2863,11 +2993,26 @@ fn source_generic_allocation_slots(
                     let field_key = FieldKey::source_field(ty, field);
                     if constraints.fields.contains_key(&field_key) {
                         push(
-                            SignatureDependencyNode::Field { field: field_key },
+                            SignatureDependencyNode::Field {
+                                field: field_key.clone(),
+                            },
                             &field.ty,
                             &[],
                             true,
                         );
+                    }
+                    if let Some(locals) = constraints.field_initializer_locals.get(&field_key) {
+                        for local in locals {
+                            push(
+                                SignatureDependencyNode::FieldInitializerLocal {
+                                    field: field_key.clone(),
+                                    binding: local.binding.clone(),
+                                },
+                                &local.java_ty,
+                                &[],
+                                false,
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -2905,6 +3050,7 @@ fn seed_native_external_returns(
         let owner = ty
             .as_ref()
             .and_then(|ty| match ty {
+                JavaType::String => Some("String"),
                 JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name.as_str()),
                 _ => None,
             })
@@ -2931,6 +3077,11 @@ fn seed_native_external_returns(
     }
     let mut pending = Vec::new();
     let mut append = |caller: SignatureCallableKey, body: &MethodUsageFacts| {
+        for (slot, placement) in body.native_value_allocation_requirements() {
+            if let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, slot) {
+                pending.push((node, native_allocation_requirement(slot.path.clone(), *placement)));
+            }
+        }
         for assigned in body.assigned_call_results() {
             let Some(binding) = body.binding_facts_for_declaration_id(&assigned.binding) else {
                 continue;
@@ -2941,6 +3092,9 @@ fn seed_native_external_returns(
                 }
                 SignatureCallableKey::Constructor(key) => {
                     constructor_binding_fact_dependency_node(constraints, key, binding)
+                }
+                SignatureCallableKey::FieldInitializer(field) => {
+                    initializer_binding_dependency_node(constraints, field, binding)
                 }
             };
             if let Some(node) = node {
@@ -3045,6 +3199,9 @@ fn seed_native_external_returns(
         if constraints.constructors.contains_key(&key) {
             append(SignatureCallableKey::Constructor(key), body);
         }
+    }
+    for (key, body) in usage.field_initializer_entries() {
+        append(SignatureCallableKey::FieldInitializer(key.clone()), body);
     }
     fn fields(
         ty: &TypeDecl,
@@ -3734,6 +3891,17 @@ fn add_signature_slot_nodes(
             },
         );
     }
+    for (field, locals) in &constraints.field_initializer_locals {
+        for local in locals {
+            add_signature_dependency_node(
+                graph,
+                SignatureDependencyNode::FieldInitializerLocal {
+                    field: field.clone(),
+                    binding: local.binding.clone(),
+                },
+            );
+        }
+    }
 }
 
 fn add_method_usage_dependency_edges(
@@ -3965,6 +4133,29 @@ fn capture_source_dependency_node(
         (SignatureCallableKey::Constructor(constructor), CaptureSource::ThisField) => {
             Some(SignatureDependencyNode::Field {
                 field: FieldKey::rust_identity(constructor.type_name(), name.to_string()),
+            })
+        }
+        (SignatureCallableKey::FieldInitializer(field), CaptureSource::ThisField) => {
+            Some(SignatureDependencyNode::Field {
+                field: FieldKey::rust_identity(field.type_name(), name),
+            })
+        }
+        (
+            SignatureCallableKey::FieldInitializer(field),
+            CaptureSource::Parameter | CaptureSource::Local,
+        ) => {
+            let mut matches = constraints
+                .field_initializer_locals
+                .get(field)?
+                .iter()
+                .filter(|local| local.name == name);
+            let local = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            Some(SignatureDependencyNode::FieldInitializerLocal {
+                field: field.clone(),
+                binding: local.binding.clone(),
             })
         }
         (_, CaptureSource::This | CaptureSource::OuterThis) => None,
@@ -5984,6 +6175,18 @@ fn propagate_call_site_constraints(
             if let Some(callee_constraints) = callee_constraints {
                 if call_site.result_returned() {
                     for constraint in &callee_constraints.return_constraints {
+                        if !method_generic_allocation_transfer_allowed(
+                            constraints,
+                            &SignatureDependencyNode::MethodReturn {
+                                method: callee_key.clone(),
+                            },
+                            &SignatureDependencyNode::MethodReturn {
+                                method: caller_key.clone(),
+                            },
+                            constraint,
+                        ) {
+                            continue;
+                        }
                         if method_usage
                             .declared_return_type()
                             .zip(call_site.resolved().map(|call| &call.return_type))
@@ -6026,6 +6229,14 @@ fn propagate_call_site_constraints(
                         }
                         {
                             for constraint in propagated_callee_argument_constraints_for_binding(
+                                constraints,
+                                &callee_key,
+                                method_binding_fact_dependency_node(
+                                    constraints,
+                                    &caller_key,
+                                    binding,
+                                )
+                                .as_ref(),
                                 callee_constraints,
                                 call_site.resolved(),
                                 *arg_index,
@@ -6217,6 +6428,14 @@ fn propagate_constructor_call_site_constraints(
                         continue;
                     }
                     for constraint in propagated_callee_argument_constraints_for_binding(
+                        constraints,
+                        &callee_key,
+                        constructor_binding_fact_dependency_node(
+                            constraints,
+                            &constructor_key,
+                            binding,
+                        )
+                        .as_ref(),
                         callee_constraints,
                         call_site.resolved(),
                         *arg_index,
@@ -6710,6 +6929,10 @@ fn source_call_argument_constraints_for_caller(
         SignatureCallableKey::Constructor(key) => {
             constraints.constructors.get(key).map(|set| set.public_api)
         }
+        SignatureCallableKey::FieldInitializer(key) => constraints
+            .field_initializer_locals
+            .contains_key(key)
+            .then_some(false),
     };
     if public_api.is_none() {
         return;
@@ -6746,12 +6969,26 @@ fn source_call_argument_constraints_for_caller(
                         binding,
                     )
                 }
+                SignatureCallableKey::FieldInitializer(key) => binding
+                    .binding()
+                    .and_then(|id| {
+                        constraints
+                            .field_initializer_locals
+                            .get(key)?
+                            .iter()
+                            .find(|local| local.binding == *id)
+                    })
+                    .map(|local| local.constraints.iter().collect())
+                    .unwrap_or_default(),
             };
             let erased_transfer = set
                 .param_java_types
                 .get(*index)
                 .is_some_and(|target| erased_reference_transfer(binding.java_ty(), target));
             for requirement in caller_binding_constraints_for_callee_param(requirements) {
+                if !native_reference_allocation_transfer_allowed(constraints,
+                    &SignatureDependencyNode::MethodParam { method: callee.clone(), name: set.param_names[*index].clone(), index: *index }, &requirement)
+                { continue; }
                 if public_api == Some(true)
                     && !(set.native_erased_facade_params.contains(index)
                         && set.param_java_types.get(*index).is_some_and(|target| {
@@ -6848,6 +7085,9 @@ fn resolved_call_arg_is_expanded_varargs_element(
 }
 
 fn propagated_callee_argument_constraints_for_binding(
+    constraints: &SignatureConstraintState,
+    callee_key: &MethodKey,
+    target: Option<&SignatureDependencyNode>,
     callee: &MethodConstraintSet,
     resolved: Option<&ResolvedCall>,
     argument: usize,
@@ -6895,6 +7135,21 @@ fn propagated_callee_argument_constraints_for_binding(
     };
     propagated_callee_param_constraints_for_binding(&projected, binding_ty)
         .into_iter()
+        .filter(|requirement| {
+            target.is_none_or(|target| {
+                method_generic_allocation_transfer_allowed_with_prefix(
+                    constraints,
+                    &SignatureDependencyNode::MethodParam {
+                        method: callee_key.clone(),
+                        name: callee.param_names[index].clone(),
+                        index,
+                    },
+                    target,
+                    requirement,
+                    if expanded { &[0] } else { &[] },
+                )
+            })
+        })
         .cloned()
         .collect()
 }
@@ -8023,6 +8278,9 @@ fn call_result_storage_edges(
                 SignatureCallableKey::Constructor(constructor) => {
                     constructor_binding_fact_dependency_node(constraints, constructor, binding)
                 }
+                SignatureCallableKey::FieldInitializer(field) => {
+                    initializer_binding_dependency_node(constraints, field, binding)
+                }
             };
             if let Some(source) = source {
                 edges.push((
@@ -8086,6 +8344,111 @@ fn call_result_storage_edges(
     edges
 }
 
+/// A generic binder stores the instantiated Rust carrier as T, so placement
+/// observed for T=int[] is not a requirement to wrap T=Leaf in an array shell.
+/// Project only transfers out of a binder position: concrete erased
+/// array requirements remain subject to the ordinary validation gate.
+fn method_generic_allocation_transfer_allowed(
+    constraints: &SignatureConstraintState,
+    source: &SignatureDependencyNode,
+    target: &SignatureDependencyNode,
+    requirement: &SignatureConstraint,
+) -> bool {
+    method_generic_allocation_transfer_allowed_with_prefix(
+        constraints,
+        source,
+        target,
+        requirement,
+        &[],
+    )
+}
+
+fn method_generic_allocation_transfer_allowed_with_prefix(
+    constraints: &SignatureConstraintState,
+    source: &SignatureDependencyNode,
+    target: &SignatureDependencyNode,
+    requirement: &SignatureConstraint,
+    source_prefix: &[usize],
+) -> bool {
+    if !native_reference_allocation_transfer_allowed(constraints, target, requirement) {
+        return false;
+    }
+    let path = match requirement {
+        SignatureConstraint::RequiredNativeAllocation(_) => &[][..],
+        SignatureConstraint::RequiredNestedNativeAllocation { path, .. } => path.as_slice(),
+        _ => return true,
+    };
+    let Some(source) = constraints.method_allocation_slots.get(source) else {
+        return true;
+    };
+    let source_path = source_prefix
+        .iter()
+        .chain(path)
+        .copied()
+        .collect::<Vec<_>>();
+    let Some(source_ty) = RustSlotShape::native_child_type_at_path(&source.ty, &source_path) else {
+        return true;
+    };
+    let source_ty = optional_element_type(&source_ty).unwrap_or(source_ty);
+    if !matches!(&source_ty, JavaType::Named { name, args } if args.is_empty() && source.scope.contains(name))
+    {
+        return true;
+    }
+    let Some(target) = constraints.method_allocation_slots.get(target) else {
+        return true;
+    };
+    if crate::source_generic_allocations::native_argument_allocation_target(&target.ty, path) {
+        return true;
+    }
+    RustSlotShape::native_child_type_at_path(&target.ty, path).is_some_and(|ty| {
+        let ty = optional_element_type(&ty).unwrap_or(ty);
+        matches!(&ty, JavaType::Named { name, args } if args.is_empty() && target.scope.contains(name))
+    })
+}
+
+// An opaque native reference retains the source owner, not its generic type
+// arguments. Project structural allocation requirements at transfer boundaries;
+// do not delete malformed requirements from solved shapes or the checker.
+fn native_reference_allocation_transfer_allowed(
+    constraints: &SignatureConstraintState,
+    target: &SignatureDependencyNode,
+    requirement: &SignatureConstraint,
+) -> bool {
+    if matches!(requirement, SignatureConstraint::RequiredNativeAllocation(placement) if !placement.sync())
+        && constraints.concrete_source_reference_slots.contains(target)
+    {
+        // A local erased header's retention does not impose a native payload
+        // shell on a narrowed source class/interface. Canonical source owner
+        // placement and retained-provider obligations remain separate.
+        return false;
+    }
+    let path = match requirement {
+        SignatureConstraint::RequiredNativeAllocation(_) => &[][..],
+        SignatureConstraint::RequiredNestedNativeAllocation { path, .. } => path.as_slice(),
+        _ => return true,
+    };
+    // Scalar inputs to boxing and immutable String inputs to retained
+    // protocols do not acquire the produced reference's allocation layout.
+    // Project at the transfer boundary; malformed explicit String allocation
+    // requirements must still be rejected by the contract checker.
+    if constraints.method_allocation_slots.get(target).is_some_and(|slot| {
+        RustSlotShape::native_child_type_at_path(&slot.ty, path).is_some_and(|child| {
+            matches!(optional_element_type(&child).unwrap_or(child),
+                JavaType::String | JavaType::Primitive(_) | JavaType::Void)
+        })
+    }) {
+        return false;
+    }
+    let SignatureConstraint::RequiredNestedNativeAllocation { path, .. } = requirement else {
+        return true;
+    };
+    !constraints.native_reference_slots.contains(target)
+        || constraints
+            .method_allocation_slots
+            .get(target)
+            .is_none_or(|slot| RustSlotShape::native_child_type_at_path(&slot.ty, path).is_some())
+}
+
 fn propagate_assigned_call_native_allocation(
     constraints: &mut SignatureConstraintState,
     usage: &UsageFacts,
@@ -8102,6 +8465,14 @@ fn propagate_assigned_call_native_allocation(
             for requirement in
                 collection_storage_node_constraints(constraints, source).unwrap_or_default()
             {
+                if !method_generic_allocation_transfer_allowed(
+                    constraints,
+                    source,
+                    target,
+                    requirement,
+                ) {
+                    continue;
+                }
                 if matches!(
                     requirement,
                     SignatureConstraint::RequiredNativeAllocation(_)
@@ -8129,6 +8500,7 @@ enum CollectionStorageProjection {
     BackingView(usize),
     CallbackCapture,
     CallbackEnvironment,
+    RetainedInput { input_native: bool, result_native: bool },
 }
 
 type NativeCollectionStorageEndpoint = (SignatureDependencyNode, Vec<usize>, JavaType, JavaType);
@@ -8233,6 +8605,7 @@ fn collection_storage_slot_dependency_node(
                 method: method.clone(),
             }),
             SignatureCallableKey::Constructor(_) => None,
+            SignatureCallableKey::FieldInitializer(_) => None,
         },
         NativeCollectionStorageRoot::Binding(binding) => {
             let binding = facts.binding_facts_for_declaration_id(binding)?;
@@ -8242,6 +8615,18 @@ fn collection_storage_slot_dependency_node(
                 }
                 SignatureCallableKey::Constructor(constructor) => {
                     constructor_binding_fact_dependency_node(constraints, constructor, binding)
+                }
+                SignatureCallableKey::FieldInitializer(field) => {
+                    let id = binding.binding()?;
+                    constraints
+                        .field_initializer_locals
+                        .get(field)?
+                        .iter()
+                        .any(|local| local.binding == *id)
+                        .then(|| SignatureDependencyNode::FieldInitializerLocal {
+                            field: field.clone(),
+                            binding: id.clone(),
+                        })
                 }
             }
         }
@@ -8255,6 +8640,23 @@ fn collection_storage_slot_dependency_node(
                 .map(|field| SignatureDependencyNode::Field { field })
         }
     }
+}
+
+fn initializer_binding_dependency_node(
+    constraints: &SignatureConstraintState,
+    field: &FieldKey,
+    binding: &BindingUseFacts,
+) -> Option<SignatureDependencyNode> {
+    let id = binding.binding()?;
+    constraints
+        .field_initializer_locals
+        .get(field)?
+        .iter()
+        .any(|local| local.binding == *id)
+        .then(|| SignatureDependencyNode::FieldInitializerLocal {
+            field: field.clone(),
+            binding: id.clone(),
+        })
 }
 
 fn seed_native_list_projection_slots(
@@ -8359,6 +8761,7 @@ fn collection_storage_edges(
                         )
                     }),
             )
+
         {
             if let (Some(left_node), Some(right_node)) = (
                 collection_storage_slot_dependency_node(constraints, facts, &caller, left),
@@ -8370,6 +8773,17 @@ fn collection_storage_edges(
                     retain,
                     projection,
                 ));
+            }
+        }
+        for (left, right, input_native, result_native) in facts.native_retained_input_domains() {
+            if !matches!(kind, CollectionStorageEdgeKind::NativeAllocation) { continue; }
+            if let (Some(left_node), Some(right_node)) = (
+                collection_storage_slot_dependency_node(constraints, facts, &caller, left),
+                collection_storage_slot_dependency_node(constraints, facts, &caller, right),
+            ) {
+                edges.push((method_generic_bounds::endpoint(constraints, left_node, left),
+                    method_generic_bounds::endpoint(constraints, right_node, right), false,
+                    CollectionStorageProjection::RetainedInput { input_native: *input_native, result_native: *result_native }));
             }
         }
         {
@@ -8409,6 +8823,9 @@ fn collection_storage_edges(
             append(facts, SignatureCallableKey::Constructor(constructor));
         }
     }
+    for (key, facts) in usage.field_initializer_entries() {
+        append(facts, SignatureCallableKey::FieldInitializer(key.clone()));
+    }
     edges
 }
 
@@ -8419,6 +8836,24 @@ fn add_collection_storage_constraint_scoped(
     scope: Option<SignatureMutationScope<'_>>,
 ) -> bool {
     match target {
+        SignatureDependencyNode::FieldInitializerLocal { field, binding } => {
+            if scope.is_some_and(|scope| !scope.permits(target)) {
+                return false;
+            }
+            let Some(local) = constraints
+                .field_initializer_locals
+                .get_mut(field)
+                .and_then(|locals| locals.iter_mut().find(|local| local.binding == *binding))
+            else {
+                return false;
+            };
+            if local.constraints.contains(&requirement) {
+                false
+            } else {
+                local.constraints.push(requirement);
+                true
+            }
+        }
         SignatureDependencyNode::MethodGenericBound { method, index } => {
             if scope.is_some_and(|scope| !scope.permits(target)) {
                 return false;
@@ -8595,6 +9030,9 @@ fn propagate_source_generic_allocations(
     };
     let mut changed = false;
     for (target, requirement) in pending {
+        if !native_reference_allocation_transfer_allowed(constraints, &target, &requirement) {
+            continue;
+        }
         changed |=
             add_collection_storage_constraint_scoped(constraints, &target, requirement, scope);
     }
@@ -8606,15 +9044,107 @@ fn propagate_native_collection_child_allocations(
     usage: &UsageFacts,
     scope: Option<SignatureMutationScope<'_>>,
 ) -> bool {
+    fn stored_path(root: &JavaType, ancestor: &[usize], child: &[usize]) -> bool {
+        let Some(suffix) = child.strip_prefix(ancestor) else {
+            return false;
+        };
+        if suffix.is_empty() {
+            return false;
+        }
+        let Some(mut parent) = RustSlotShape::native_child_type_at_path(root, ancestor) else {
+            return false;
+        };
+        for index in suffix {
+            parent = optional_element_type(&parent).unwrap_or(parent);
+            if !matches!(parent, JavaType::Array(_))
+                && crate::stdlib::java_collection_kind_for_type(&parent).is_none()
+            {
+                // Generic source owners and SAM invocation positions do not
+                // denote stored native fields of their outer allocation.
+                return false;
+            }
+            let Some(next) = RustSlotShape::native_child_type_at_path(&parent, &[*index]) else {
+                return false;
+            };
+            parent = next;
+        }
+        true
+    }
     let mut pending = Vec::new();
+    let mut synchronized_children_scanned = HashSet::new();
     for (left, right, retain, root_only) in native_collection_storage_edges(constraints, usage) {
+        for endpoint in [&left, &right] {
+            if !synchronized_children_scanned.insert(endpoint.0.clone()) { continue; }
+            for requirement in collection_storage_node_constraints(constraints, &endpoint.0).unwrap_or_default() {
+                let (path, placement) = match requirement {
+                    SignatureConstraint::RequiredNativeAllocation(placement) => (vec![], *placement),
+                    SignatureConstraint::RequiredNestedNativeAllocation { path, placement } => (path.clone(), *placement),
+                    _ => continue,
+                };
+                if !placement.sync() { continue; }
+                let declared = constraints.method_allocation_slots.get(&endpoint.0)
+                    .map(|slot| &slot.ty).unwrap_or(&endpoint.3);
+                if let Some(JavaType::Array(child)) = RustSlotShape::native_child_type_at_path(declared, &path)
+                    && is_erased_object_alias_type(&child)
+                {
+                    let mut child_path = path;
+                    child_path.push(0);
+                    pending.push((endpoint.0.clone(), native_allocation_requirement(
+                        child_path, crate::storage_strategy::StoragePlacement::new(true, false, true),
+                    )));
+                }
+            }
+        }
+        if let CollectionStorageProjection::RetainedInput { input_native, result_native } = root_only {
+            // The factory creates a distinct object. Only its provider domain
+            // is coupled to the retained input: no nullability, child values,
+            // receiver mutability or object identity flow through this edge.
+            for (endpoint, native) in [(&left, input_native), (&right, result_native)] {
+                if !native { continue; }
+                pending.push((endpoint.0.clone(), native_allocation_requirement(
+                    endpoint.1.clone(), crate::storage_strategy::StoragePlacement::new(true, false, false),
+                )));
+            }
+            for (source, target, native) in [(&left, &right, result_native), (&right, &left, input_native)] {
+                // Nominal source owners keep type-wide source placement, not
+                // native allocation shells. Their provider obligation remains
+                // explicit in usage for the source placement bridge.
+                if !native { continue; }
+                for constraint in collection_storage_node_constraints(constraints, &source.0)
+                    .unwrap_or_default() {
+                    let placement = match constraint {
+                        SignatureConstraint::RequiredNativeAllocation(placement) if source.1.is_empty() => Some(*placement),
+                        SignatureConstraint::RequiredNestedNativeAllocation { path, placement }
+                            if *path == source.1 => Some(*placement),
+                        _ => None,
+                    };
+                    if let Some(placement) = placement {
+                        pending.push((target.0.clone(), native_allocation_requirement(
+                            target.1.clone(), crate::storage_strategy::StoragePlacement::new(true, false, placement.sync()),
+                        )));
+                    }
+                }
+            }
+            continue;
+        }
         // Java collection/array elements retain references even without an
         // Iterable view. Moving a copied Vec/Set here would lose later writes.
         let retained = crate::storage_strategy::StoragePlacement::new(true, true, false);
         for (direction, (source, target)) in
             [(&left, &right), (&right, &left)].into_iter().enumerate()
         {
-            if retain {
+            if retain && !constraints.native_reference_slots.contains(&target.0)
+                && !is_erased_object_alias_type(&crate::types::generic_read_type(
+                    &optional_element_type(&target.2).unwrap_or_else(|| target.2.clone()),
+                ))
+            {
+                // Intrinsic native references and erased element reads already
+                // own canonical headers. A wildcard read does not expose its
+                // hidden payload layout and cannot require a mutable shell.
+                // Ordinary alias/return retention does not create a mutable
+                // array/container payload contract on CharSequence or Matcher.
+                // Explicit retained-provider and synchronization demands still
+                // seed and propagate their domains through their own edges.
                 if let Some(requirement) =
                     native_array_row_nullability_requirement(&target.3, &target.1)
                 {
@@ -8636,18 +9166,39 @@ fn propagate_native_collection_child_allocations(
                 // Arc, while a synchronized view needs synchronized backing.
                 continue;
             }
-            for constraint in
-                collection_storage_node_constraints(constraints, &source.0).unwrap_or_default()
-            {
-                let (path, placement) = match constraint {
+            let allocations = collection_storage_node_constraints(constraints, &source.0)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|constraint| match constraint {
                     SignatureConstraint::RequiredNativeAllocation(placement) => {
-                        (&[][..], *placement)
+                        Some((Vec::new(), *placement))
                     }
                     SignatureConstraint::RequiredNestedNativeAllocation { path, placement } => {
-                        (path.as_slice(), *placement)
+                        Some((path.clone(), *placement))
                     }
-                    _ => continue,
-                };
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            for (path, mut placement) in allocations.iter().cloned() {
+                if placement.shared()
+                    && !placement.sync()
+                    && allocations.iter().any(|(ancestor, storage)| {
+                        storage.sync() && stored_path(&source.3, ancestor, &path)
+                    })
+                {
+                    // A synchronized stored container cannot contain an Rc
+                    // child. Join the child's original allocation domain and
+                    // propagate it through aliases, never copy its payload.
+                    placement = crate::storage_strategy::StoragePlacement::new(
+                        true,
+                        placement.interior_mutable(),
+                        true,
+                    );
+                    pending.push((
+                        source.0.clone(),
+                        native_allocation_requirement(path.clone(), placement),
+                    ));
+                }
                 if let Some(suffix) = path.strip_prefix(source.1.as_slice()) {
                     if matches!(
                         root_only,
@@ -8668,6 +9219,7 @@ fn propagate_native_collection_child_allocations(
                                         &crate::stdlib::canonical_external_receiver_type_key(name),
                                     )
                                     .is_some()
+                                    || matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "CharSequence" | "Matcher" | "Number" | "Object" | "java.lang.Object")
                                 })
                         },
                     ) {
@@ -8675,6 +9227,10 @@ fn propagate_native_collection_child_allocations(
                     }
                     let mut path = target.1.clone();
                     path.extend_from_slice(suffix);
+                    let requirement = native_allocation_requirement(path.clone(), placement);
+                    if source.1.is_empty() && target.1.is_empty()
+                        && !method_generic_allocation_transfer_allowed(constraints, &source.0, &target.0, &requirement)
+                    { continue; }
                     if let Some(requirement) =
                         native_array_row_nullability_requirement(&target.3, &path)
                     {
@@ -8690,6 +9246,9 @@ fn propagate_native_collection_child_allocations(
     }
     let mut changed = false;
     for (target, requirement) in pending {
+        if !native_reference_allocation_transfer_allowed(constraints, &target, &requirement) {
+            continue;
+        }
         changed |=
             add_collection_storage_constraint_scoped(constraints, &target, requirement, scope);
     }
@@ -8811,8 +9370,11 @@ fn propagate_collection_element_transfer_nullability(
                 let source_child = if source_map { view_child } else { 0 };
                 let target_child = if target_map { view_child } else { 0 };
                 let mut nullable_paths = Vec::new();
+                let mut child_path = source.1.clone();
+                child_path.push(source_child);
                 if RustSlotShape::native_child_type_at_path(&source.2, &[source_child])
-                    .is_some_and(|ty| optional_element_type(&ty).is_some())
+                    .zip(declared_storage_type_at_path(&source.3, &child_path))
+                    .is_some_and(|(actual, nominal)| physical_type_has_extra_nullable_layer(&actual, &nominal))
                 {
                     let mut path = source.1.clone();
                     path.push(source_child);
@@ -8876,7 +9438,7 @@ fn propagate_collection_element_transfer_nullability(
         // forwarded without implying that its keys or values contain null.
         // Alias projections above deliberately do not transfer root presence;
         // this is the directional value edge that reads the source reference.
-        let nullable_reference = optional_element_type(&source.2).is_some()
+        let nullable_reference = storage_endpoint_has_synthetic_null(&source)
             || collection_storage_node_constraints(constraints, &source.0)
                 .unwrap_or_default()
                 .iter()
@@ -8911,7 +9473,7 @@ fn propagate_collection_element_transfer_nullability(
                 })
                 && !matches!(source.2, JavaType::Primitive(_) | JavaType::Void)
         });
-        if (crate::types::optional_element_type(&source.2).is_some() || array_reference_element)
+        if (storage_endpoint_has_synthetic_null(&source) || array_reference_element)
             && !matches!(target.2, JavaType::Primitive(_) | JavaType::Void)
         {
             let requirement = nullable_storage_requirement(&target.3, target.1.clone());
@@ -8969,6 +9531,12 @@ fn collection_storage_node_constraints<'a>(
     node: &SignatureDependencyNode,
 ) -> Option<&'a [SignatureConstraint]> {
     match node {
+        SignatureDependencyNode::FieldInitializerLocal { field, binding } => constraints
+            .field_initializer_locals
+            .get(field)?
+            .iter()
+            .find(|local| local.binding == *binding)
+            .map(|local| local.constraints.as_slice()),
         SignatureDependencyNode::MethodGenericBound { method, index } => constraints
             .method_generic_bounds
             .get(&(method.clone(), *index))
@@ -9903,6 +10471,7 @@ fn propagate_call_result_constraints_to_bindings(
                     *boundary,
                     binding,
                     Some(method_key.type_name()),
+                    method_binding_fact_dependency_node(constraints, &method_key, binding).as_ref(),
                 ) {
                     pending.push((method_key.clone(), binding.clone(), constraint.clone()));
                 }
@@ -9956,6 +10525,7 @@ fn propagate_constructor_call_result_constraints_to_bindings(
                     *boundary,
                     binding,
                     Some(key.type_name()),
+                    constructor_binding_fact_dependency_node(constraints, &key, binding).as_ref(),
                 ) {
                     pending.push((key.clone(), binding.clone(), constraint.clone()));
                 }
@@ -10007,6 +10577,9 @@ fn propagate_call_result_constraints_to_fields(
                 name,
                 *boundary,
                 Some(method_key.type_name()),
+                Some(&SignatureDependencyNode::Field {
+                    field: FieldKey::rust_identity(method_key.type_name(), field_name),
+                }),
             ) {
                 pending.push((
                     method_key.type_name().to_string(),
@@ -10053,6 +10626,9 @@ fn propagate_constructor_call_result_constraints_to_fields(
                 name,
                 *boundary,
                 Some(constructor_key.type_name()),
+                Some(&SignatureDependencyNode::Field {
+                    field: FieldKey::rust_identity(constructor_key.type_name(), field_name),
+                }),
             ) {
                 pending.push((
                     constructor_key.type_name().to_string(),
@@ -10093,6 +10669,9 @@ fn propagate_call_result_constraints_to_returns(
                 returned.name(),
                 returned.boundary(),
                 Some(method_key.type_name()),
+                Some(&SignatureDependencyNode::MethodReturn {
+                    method: method_key.clone(),
+                }),
             ) {
                 if method_usage
                     .declared_return_type()
@@ -10117,6 +10696,7 @@ fn internal_call_return_constraints<'a>(
     name: &str,
     boundary: CallArgumentBoundary,
     caller_type: Option<&str>,
+    target: Option<&SignatureDependencyNode>,
 ) -> Vec<&'a SignatureConstraint> {
     call_sites
         .iter()
@@ -10124,7 +10704,20 @@ fn internal_call_return_constraints<'a>(
         .filter_map(|call_site| {
             internal_call_site_method_constraints(constraints, call_site, caller_type)
         })
-        .flat_map(|callee_constraints| callee_constraints.return_constraints.iter())
+        .flat_map(|(key, callee)| {
+            callee.return_constraints.iter().filter(move |requirement| {
+                target.is_none_or(|target| {
+                    method_generic_allocation_transfer_allowed(
+                        constraints,
+                        &SignatureDependencyNode::MethodReturn {
+                            method: key.clone(),
+                        },
+                        target,
+                        requirement,
+                    )
+                })
+            })
+        })
         .filter(|constraint| signature_shape_constraint_propagation_policy().allows(constraint))
         .collect()
 }
@@ -10136,6 +10729,7 @@ fn internal_call_return_constraints_for_binding<'a>(
     boundary: CallArgumentBoundary,
     binding: &BindingUseFacts,
     caller_type: Option<&str>,
+    target: Option<&SignatureDependencyNode>,
 ) -> Vec<&'a SignatureConstraint> {
     let assigned = usage
         .assigned_call_results()
@@ -10163,7 +10757,7 @@ fn internal_call_return_constraints_for_binding<'a>(
             .flat_map(|assigned| {
                 if let Some(call) = assigned.call.resolved() {
                     return method_key_for_resolved_call(constraints, call)
-                        .and_then(|key| constraints.methods.get(&key))
+                        .and_then(|key| constraints.methods.get_key_value(&key))
                         .into_iter()
                         .collect::<Vec<_>>();
                 }
@@ -10183,7 +10777,7 @@ fn internal_call_return_constraints_for_binding<'a>(
             })
             .collect::<Vec<_>>()
     };
-    let return_slot_is_erased_object = callees.iter().any(|callee_constraints| {
+    let return_slot_is_erased_object = callees.iter().any(|(_, callee_constraints)| {
         callee_constraints
             .return_constraints
             .iter()
@@ -10197,12 +10791,21 @@ fn internal_call_return_constraints_for_binding<'a>(
     });
     callees
         .into_iter()
-        .flat_map(|callee| {
+        .flat_map(|(key, callee)| {
             let nullable = constraints_require_nullable_storage(&callee.return_constraints);
             callee.return_constraints.iter().filter(move |constraint| {
                 // A non-null observation from one caller is not a proof for
                 // every result of a nullable source method (including T -> T).
-                !(nullable
+                target.is_none_or(|target| {
+                    method_generic_allocation_transfer_allowed(
+                        constraints,
+                        &SignatureDependencyNode::MethodReturn {
+                            method: key.clone(),
+                        },
+                        target,
+                        constraint,
+                    )
+                }) && !(nullable
                     && matches!(
                         constraint,
                         SignatureConstraint::RequiredStorageNullability(
@@ -10235,9 +10838,11 @@ fn internal_call_site_method_constraints<'a>(
     constraints: &'a SignatureConstraintState,
     call_site: &crate::usage::CallSiteUse,
     caller_type: Option<&str>,
-) -> Option<&'a MethodConstraintSet> {
+) -> Option<(&'a MethodKey, &'a MethodConstraintSet)> {
     if let Some(resolved) = call_site.resolved() {
-        return constraints.methods.get(&MethodKey::resolved_call(resolved));
+        return constraints
+            .methods
+            .get_key_value(&MethodKey::resolved_call(resolved));
     }
 
     let receiver_type = call_site
@@ -10254,7 +10859,7 @@ fn internal_call_site_method_constraints<'a>(
         (crate::facts::external_type_name_matches(&key.type_name(), receiver_type)
             && constraints.params.len() == call_site.arg_count()
             && method_signature_base_name_matches(&key.rust_name, &base_name))
-        .then_some(constraints)
+        .then_some((key, constraints))
     });
     let matched = matches.next()?;
     matches.next().is_none().then_some(matched)
@@ -10310,6 +10915,11 @@ fn propagate_method_local_alias_constraints(
                         local_name,
                         local_binding.as_ref(),
                     ) {
+                        if method_binding_fact_dependency_node(constraints, &method_key, binding)
+                            .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                        {
+                            continue;
+                        }
                         pending.push((method_key.clone(), binding.clone(), constraint.clone()));
                     }
                 }
@@ -10392,6 +11002,11 @@ fn propagate_constructor_local_alias_constraints(
                     local_name,
                     local_binding.as_ref(),
                 ) {
+                    if constructor_binding_fact_dependency_node(constraints, &key, binding)
+                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                    {
+                        continue;
+                    }
                     pending.push((key.clone(), binding.clone(), constraint.clone()));
                 }
             }
@@ -10447,6 +11062,7 @@ fn propagate_method_local_alias_source_constraints(
                 }
                 for constraint in method_binding_fact_slot_requirements(method_constraints, binding)
                 {
+                    if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodLocal { method: method_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| method_usage.binding_facts_for_declaration_id(id))
@@ -10526,6 +11142,7 @@ fn propagate_constructor_local_alias_source_constraints(
                 for constraint in
                     constructor_binding_fact_slot_requirements(constructor_constraints, binding)
                 {
+                    if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::ConstructorLocal { constructor: key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| constructor_usage.binding_facts_for_declaration_id(id))
@@ -10578,6 +11195,13 @@ fn erased_alias_rejects_native_allocation(
     requirement: &SignatureConstraint,
     ty: &JavaType,
 ) -> bool {
+    // Only the root synchronized-header obligation crosses Object erasure.
+    // Nested allocation paths still belong to the original concrete type.
+    if matches!(requirement, SignatureConstraint::RequiredNativeAllocation(placement)
+        if placement.sync())
+    {
+        return false;
+    }
     if !matches!(
         requirement,
         SignatureConstraint::RequiredNativeAllocation(_)
@@ -10732,6 +11356,7 @@ fn propagate_method_field_local_alias_constraints(
                 {
                     continue;
                 }
+                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodLocal { method: method_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
                 local_pending.push((
                     method_key.clone(),
                     local_name.clone(),
@@ -10777,6 +11402,16 @@ fn propagate_method_field_local_alias_constraints(
         };
     }
     for (type_name, field_name, constraint) in field_pending {
+        // A field read widened to a native protocol is not a payload-layout
+        // alias. In particular String is already an immutable reference;
+        // a Sync CharSequence destination cannot impose a mutable allocation
+        // shell on the original String field or its constructor producers.
+        if let Some(field) = field_key_for_resolved_source(constraints, &type_name, &field_name)
+            && !native_reference_allocation_transfer_allowed(
+                constraints, &SignatureDependencyNode::Field { field }, &constraint)
+        {
+            continue;
+        }
         changed |=
             add_field_constraint_scoped(constraints, &type_name, &field_name, constraint, scope);
     }
@@ -10825,6 +11460,7 @@ fn propagate_constructor_field_local_alias_constraints(
                 {
                     continue;
                 }
+                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::ConstructorLocal { constructor: constructor_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
                 local_pending.push((
                     constructor_key.clone(),
                     local_name.clone(),
@@ -10870,6 +11506,16 @@ fn propagate_constructor_field_local_alias_constraints(
         };
     }
     for (type_name, field_name, constraint) in field_pending {
+        // A field read widened to a native protocol is not a payload-layout
+        // alias. In particular String is already an immutable reference;
+        // a Sync CharSequence destination cannot impose a mutable allocation
+        // shell on the original String field or its constructor producers.
+        if let Some(field) = field_key_for_resolved_source(constraints, &type_name, &field_name)
+            && !native_reference_allocation_transfer_allowed(
+                constraints, &SignatureDependencyNode::Field { field }, &constraint)
+        {
+            continue;
+        }
         changed |=
             add_field_constraint_scoped(constraints, &type_name, &field_name, constraint, scope);
     }
@@ -11024,6 +11670,11 @@ fn propagate_method_return_binding_constraints(
                         && list_interface_constraint_matches_type(constraint, binding.java_ty())
                 })
             {
+                if method_binding_fact_dependency_node(constraints, &method_key, binding)
+                    .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                {
+                    continue;
+                }
                 if method_usage
                     .declared_return_type()
                     .is_some_and(|ty| erased_reference_transfer(binding.java_ty(), ty))
@@ -11082,6 +11733,7 @@ fn propagate_method_binding_return_constraints(
                 continue;
             }
             for constraint in method_binding_fact_slot_requirements(method_constraints, binding) {
+                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodReturn { method: method_key.clone() }, constraint) { continue; }
                 if method_usage.declared_return_type().is_some_and(|ty| {
                     erased_alias_rejects_native_allocation(constraint, ty)
                         || erased_reference_transfer(binding.java_ty(), ty)
@@ -12656,6 +13308,7 @@ fn build_signature_plan_from_constraints(
     solve_iterations: usize,
     fixpoint_diagnostics: Vec<SignatureDiagnostic>,
     facts: &FactSet,
+    usage: &UsageFacts,
 ) -> SignaturePlan {
     let mut plan = SignaturePlan {
         solve_iterations,
@@ -12674,7 +13327,9 @@ fn build_signature_plan_from_constraints(
         if let Some(shape) = solve_signature_shape_with_extra_constraints(
             representations,
             SignatureShapeRequest::new(
-                local_java_type_with_signature_constraints(&bound.java_bound, &bound.constraints),
+                local_java_type_with_signature_constraints_and_nominal(
+                    &bound.java_bound, &bound.java_bound, &bound.constraints,
+                ),
                 SignatureSlotRole::Storage,
                 bound.constraints.clone(),
                 Vec::new(),
@@ -12715,6 +13370,9 @@ fn build_signature_plan_from_constraints(
         for (key, signature) in support_plan.methods {
             plan.methods.entry(key).or_insert(signature);
         }
+        for (key, locals) in support_plan.field_initializer_locals {
+            plan.field_initializer_locals.entry(key).or_insert(locals);
+        }
         for (key, signature) in support_plan.methods_by_java_key.into_entries() {
             plan.methods_by_java_key.insert_if_absent(key, signature);
         }
@@ -12727,7 +13385,7 @@ fn build_signature_plan_from_constraints(
             plan.type_params_by_owner.entry(owner).or_insert(params);
         }
     }
-    plan.native_contracts = native_contract_inventory(support_program, constraints);
+    plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
         crate::source_callbacks::SourceCallbackPlan::build(support_program, facts);
@@ -12941,6 +13599,9 @@ fn verify_source_generic_allocations_finalized(plan: &mut SignaturePlan) {
 fn native_contract_inventory(
     program: &Program,
     constraints: &SignatureConstraintState,
+    representations: &RepresentationPlan,
+    facts: &FactSet,
+    usage: &UsageFacts,
 ) -> crate::plan_contracts::NativeContractInventory {
     use crate::plan_contracts::{NativeContractInventory, NativeRequirement, NativeSlotKey};
     let mut inventory = NativeContractInventory {
@@ -12949,9 +13610,43 @@ fn native_contract_inventory(
         ..NativeContractInventory::default()
     };
     let slots = source_generic_allocation_slots(program, constraints);
+    inventory.source_storage_instances = slots.iter().map(|slot| (slot.owner.clone(), slot.ty.clone())).collect();
     inventory.symbolic_occurrences =
         crate::source_generic_allocations::symbolic_occurrence_paths(program, &slots);
-    for slot in slots {
+    // A constructor or `this` erased straight into Object has no separate
+    // source-valued binding. Its destination still owns a concrete producer
+    // proof, so use that same solved domain in the joint source-storage loop.
+    let mut erased_producer = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
+        for (source_ty, target) in body.erased_source_producers() {
+            let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, target) else { continue; };
+            let Some(name) = java_type_name_for_signature_dispatch(source_ty) else { continue; };
+            let owner = slots.iter().find(|slot| slot.node == node).map(|slot| slot.owner.as_str()).unwrap_or("");
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, owner, name) else { continue; };
+            if !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record) { continue; }
+            let key = NativeSlotKey { node, path: target.path.clone() };
+            if !inventory.source_protocol_providers.iter().any(|provider| provider.slot == key && provider.type_name == decl.name) {
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                    slot: key, type_name: decl.name.clone(),
+                    physical: crate::storage_strategy::effective_storage_placement(
+                        facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name),
+                    ),
+                });
+                inventory.source_storage_instances.push((owner.to_string(), source_ty.clone()));
+            }
+        }
+    };
+    for (key, body) in usage.method_entries() {
+        if let Some(key) = method_key_for_usage(constraints, key) {
+            erased_producer(body, SignatureCallableKey::Method(key));
+        }
+    }
+    for (key, body) in usage.constructor_entries() {
+        let key = ConstructorKey::from_usage_key(key);
+        if constraints.constructors.contains_key(&key) {
+            erased_producer(body, SignatureCallableKey::Constructor(key));
+        }
+    }
+    for slot in &slots {
         for requirement in
             collection_storage_node_constraints(constraints, &slot.node).unwrap_or_default()
         {
@@ -12962,14 +13657,78 @@ fn native_contract_inventory(
                 }
                 _ => continue,
             };
-            inventory.requirements.push(NativeRequirement {
-                slot: NativeSlotKey {
+            let key = NativeSlotKey {
                     node: slot.node.clone(),
                     path,
-                },
+                };
+            if let Some(child) = RustSlotShape::native_child_type_at_path(&slot.ty, &key.path) {
+                let child = optional_element_type(&child).unwrap_or(child);
+                if let Some(name) = java_type_name_for_signature_dispatch(&child)
+                    && let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, &slot.owner, name)
+                    && matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+                    && (crate::java_sequence_plan::source_type_implements_native_sequence(decl, program, facts)
+                        || crate::java_number_plan::source_type_extends_native_number(decl, program, facts))
+                {
+                    let physical = crate::storage_strategy::effective_storage_placement(
+                        facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name),
+                    );
+                    if !inventory.source_protocol_providers.iter().any(|source| source.slot == key) {
+                        inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                            slot: key.clone(), type_name: decl.name.clone(), physical,
+                        });
+                    }
+                }
+            }
+            inventory.requirements.push(NativeRequirement {
+                slot: key,
                 placement,
             });
         }
+    }
+    // Retained native views constrain their original source provider even
+    // when that source slot has no native allocation shell. In particular a
+    // Supplier<Number> result can acquire its synchronized domain from a later
+    // static store. Project that solved demand back to the canonical source
+    // allocation, not into the source slot's native child representation.
+    for (input, result, _, projection) in native_collection_storage_edges(constraints, usage) {
+        if !matches!(projection, CollectionStorageProjection::RetainedInput {
+            input_native: false, result_native: true,
+        }) { continue; }
+        let Some(slot) = slots.iter().find(|slot| slot.node == input.0) else { continue; };
+        let Some(child) = RustSlotShape::native_child_type_at_path(&slot.ty, &input.1) else { continue; };
+        let child = optional_element_type(&child).unwrap_or(child);
+        let Some(name) = java_type_name_for_signature_dispatch(&child) else { continue; };
+        let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, &slot.owner, name) else { continue; };
+        let erased_result = RustSlotShape::native_child_type_at_path(&result.3, &result.1)
+            .is_some_and(|ty| EffectiveFacts::new(facts).native_erased_object_carrier(&ty));
+        if !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+            || !(crate::java_sequence_plan::source_type_implements_native_sequence(decl, program, facts)
+                || crate::java_number_plan::source_type_extends_native_number(decl, program, facts)
+                || erased_result)
+        { continue; }
+        let key = NativeSlotKey { node: input.0.clone(), path: input.1.clone() };
+        let retained_by = NativeSlotKey { node: result.0.clone(), path: result.1.clone() };
+        inventory.retained_source_providers.push((key.clone(), retained_by));
+        if !inventory.source_protocol_providers.iter().any(|source| source.slot == key) {
+            inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                slot: key.clone(), type_name: decl.name.clone(),
+                physical: crate::storage_strategy::effective_storage_placement(
+                    facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name),
+                ),
+            });
+        }
+        let mut domain = crate::storage_strategy::StoragePlacement::new(true, false, false);
+        for requirement in collection_storage_node_constraints(constraints, &result.0).unwrap_or_default() {
+            let placement = match requirement {
+                SignatureConstraint::RequiredNativeAllocation(placement) if result.1.is_empty() => Some(*placement),
+                SignatureConstraint::RequiredNestedNativeAllocation { path, placement } if *path == result.1 => Some(*placement),
+                _ => None,
+            };
+            if let Some(placement) = placement {
+                domain = domain.join(crate::storage_strategy::StoragePlacement::new(true, false, placement.sync()));
+            }
+        }
+        inventory.requirements.push(NativeRequirement { slot: key, placement: domain });
     }
     let mut binders = constraints.generic_binders.iter().collect::<Vec<_>>();
     binders.sort_by(|(left, _), (right, _)| {
@@ -13207,6 +13966,14 @@ impl SignaturePlan {
                 .and_then(|m| m.params.get(*index))
                 .map(|p| &p.shape),
             SignatureDependencyNode::Field { field } => self.fields.get(field),
+            SignatureDependencyNode::FieldInitializerLocal { field, binding } => {
+                return self
+                    .field_initializer_locals
+                    .get(field)
+                    .map_or(SlotResolution::Missing, |locals| {
+                        local(locals, binding.name(), Some(binding))
+                    });
+            }
             SignatureDependencyNode::MethodLocal {
                 method,
                 name,
@@ -13344,8 +14111,9 @@ fn reconcile_inherited_field_storage_shapes_for_type(
             ty,
             declaring_ty,
         ) {
-            shape.java_ty =
-                crate::resolve::substitute_method_type_variables(&shape.java_ty, &substitutions);
+            shape = crate::shape_projection::substitute_slot_shape_java_types(
+                &shape, &substitutions, &substitutions,
+            );
         }
         plan.fields.insert(
             FieldKey::rust_identity(&ty.name, inherited.rust_name()),
@@ -14023,6 +14791,17 @@ impl SignaturePlan {
         })
     }
 
+    pub(crate) fn field_initializer_locals(
+        &self,
+        ty: &TypeDecl,
+        field: &FieldDecl,
+    ) -> &[LocalPlan] {
+        self.field_initializer_locals
+            .get(&FieldKey::source_field(ty, field))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     /// Instantiate a field's solved ABI using the receiver's declared type
     /// parameters, retaining all solver-owned nullability wrappers.
     pub(crate) fn field_shape_for_receiver_type(
@@ -14031,15 +14810,25 @@ impl SignaturePlan {
         field_name: &str,
     ) -> Option<RustSlotShape> {
         let receiver_ty = optional_element_type(receiver_ty).unwrap_or_else(|| receiver_ty.clone());
-        let (name, args) = match &receiver_ty {
-            JavaType::Named { name, args } => (name.as_str(), args.as_slice()),
-            JavaType::Unknown(name) => (name.as_str(), &[][..]),
+        let name = match &receiver_ty {
+            JavaType::Named { name, .. } | JavaType::Unknown(name) => name.as_str(),
             _ => return None,
         };
         let shape = self.field_shape(name, field_name)?;
-        let key = FieldKey::rust_identity(name, field_name);
-        let params = self.type_params_by_owner.get(&key.owner).or_else(|| {
-            // Follow precisely the same unique-owner alias rule as fields.
+        Some(self.instantiate_source_owner_slot(&receiver_ty, shape))
+    }
+
+    /// Source constructor fallback and field consumers must instantiate the
+    /// same complete carrier that renders an owner's generic argument list.
+    pub(crate) fn instantiate_source_owner_slot(
+        &self,
+        owner_ty: &JavaType,
+        declared: &RustSlotShape,
+    ) -> RustSlotShape {
+        let owner_ty = optional_element_type(owner_ty).unwrap_or_else(|| owner_ty.clone());
+        let JavaType::Named { name, args } = &owner_ty else { return declared.clone(); };
+        let owner = JavaOwnerKey::resolved_source(name);
+        let params = self.type_params_by_owner.get(&owner).or_else(|| {
             let mut matches = self.type_params_by_owner.iter().filter(|(owner, _)| {
                 crate::facts::external_type_name_matches(owner.as_str(), name)
             });
@@ -14047,16 +14836,12 @@ impl SignaturePlan {
             matches.next().is_none().then_some(params)
         });
         let Some(params) = params.filter(|params| !args.is_empty() && params.len() == args.len())
-        else {
-            return Some(shape.clone());
-        };
+        else { return declared.clone(); };
         let substitutions = params.iter().cloned().zip(args.iter().cloned()).collect();
-        let specialized =
-            crate::resolve::substitute_method_type_variables(&shape.java_ty, &substitutions);
-        Some(crate::shape_projection::specialize_slot_shape_java_type(
-            shape,
-            &specialized,
-        ))
+        let specialized = crate::resolve::substitute_method_type_variables(&declared.java_ty, &substitutions);
+        let mut instantiated = crate::shape_projection::specialize_slot_shape_java_type(declared, &specialized);
+        self.source_generic_allocations.project_instantiated_declared_slot(name, &declared.java_ty, &mut instantiated);
+        instantiated
     }
 
     pub(crate) fn field_shape(&self, type_name: &str, field_name: &str) -> Option<&RustSlotShape> {
@@ -14705,7 +15490,7 @@ fn collect_type_signatures(
                 let field_storage_ty = partially_specified_array_field_storage_type(ty, field)
                     .unwrap_or_else(|| field.ty.clone());
                 plan.fields.insert(
-                    field_key,
+                    field_key.clone(),
                     constrained_field_shape(
                         &field_storage_ty,
                         representations,
@@ -14714,6 +15499,25 @@ fn collect_type_signatures(
                         &ty.type_params,
                     ),
                 );
+                if let Some(initializer) = &field.initializer {
+                    let block = Block {
+                        statements: vec![Stmt::Expr(initializer.clone())],
+                    };
+                    plan.field_initializer_locals.insert(
+                        field_key.clone(),
+                        collect_local_plans_from_constraints(
+                            &block,
+                            representations,
+                            constraints
+                                .field_initializer_locals
+                                .get(&field_key)
+                                .map(Vec::as_slice)
+                                .unwrap_or_default(),
+                            facts,
+                            &ty.type_params,
+                        ),
+                    );
+                }
             }
             crate::java_ir::Member::Method(method) => {
                 let method_key = MethodKey::source_method(ty, method);
@@ -14744,7 +15548,9 @@ fn collect_type_signatures(
                                 .cloned()
                                 .unwrap_or_default();
                             let original_param = &method.params[index];
-                            let java_ty = if param.ty != original_param.ty {
+                            let java_ty = if representations.uses_erased_producer_result(&param.ty)
+                                || param.ty != original_param.ty
+                            {
                                 &param.ty
                             } else {
                                 method_constraints
@@ -15272,7 +16078,9 @@ fn inherited_source_method_signature(
                     .cloned()
                     .unwrap_or_default();
                 let specialized_param = &specialized_method.params[index];
-                let java_ty = if param.ty != specialized_param.ty {
+                let java_ty = if representations.uses_erased_producer_result(&param.ty)
+                    || param.ty != specialized_param.ty
+                {
                     param.ty.clone()
                 } else {
                     let constrained_java_ty = method_constraints
@@ -17028,11 +17836,14 @@ fn constrained_param_plan(
     }) {
         push_unique_signature_constraints(&mut constraints, &[SignatureConstraint::StorageSlot]);
     }
-    let builtin_boxed_primitive = java_type_boxed_primitive_storage(java_ty).is_some()
+    let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
             .any(|fact| fact.provenance == FactProvenance::ParsedSource);
-    let mut java_ty = local_java_type_with_signature_constraints(java_ty, &constraints);
+    let mut java_ty = local_java_type_with_signature_constraints_and_nominal(
+        java_ty, &param.ty, &constraints,
+    );
     if builtin_boxed_primitive
         && constraints_require_nullable_storage(&constraints)
         && java_type_boxed_primitive_storage(&java_ty).is_some()
@@ -17073,6 +17884,14 @@ fn constrained_param_plan(
         facts,
         representations,
     );
+    shape.retain_nominal_java_type(&param.ty);
+    if shape.ownership == OwnershipShape::SharedBorrow
+        && crate::conversion_plan::genuine_native_optional_reference(&shape, &EffectiveFacts::new(facts))
+    {
+        // A source observer borrows the immutable Optional container while its
+        // payload keeps the owned canonical Java reference representation.
+        shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    }
     ParamPlan::new(
         param.name.clone(),
         java_ty.clone(),
@@ -17093,6 +17912,8 @@ fn normalize_source_hierarchy_dispatch_constraints(
     if EffectiveFacts::new(facts)
         .native_functional_carrier(&declared_ty)
         .is_some()
+        || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
+        || EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
     {
         constraints.retain(|constraint| {
             !matches!(
@@ -17109,6 +17930,22 @@ fn normalize_source_hierarchy_dispatch_constraints(
                 DispatchShape::Concrete,
             )],
         );
+        if EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
+            || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some() {
+            push_unique_signature_constraints(constraints, &[
+                SignatureConstraint::RequiredView(ViewShape::Native),
+            ]);
+        }
+        if EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some() {
+            // Primitive consumers cannot make the declared wrapper header
+            // Copy. Keep source callable/local/storage ABIs as owned Java
+            // references; caller liveness then clones the shared header.
+            constraints.retain(|constraint| !matches!(constraint,
+                SignatureConstraint::RequiredOwnership(OwnershipShape::CopyValue)));
+            push_unique_signature_constraints(constraints, &[
+                SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+            ]);
+        }
         return;
     }
     let mut declared_dispatch = crate::shape_projection::dispatch_for_java_type_or_optional_element(
@@ -17940,12 +18777,24 @@ pub fn field_shape_constraints_with_facts(
         || facts.storage_placement_for(&ty.name).sync()
         || (ty.kind == crate::java_ir::TypeKind::Enum
             && crate::constructor_plan::enum_requires_instance_initialization(ty));
+    // A synchronized owner stores its concrete T as well. Binder allocation
+    // edges project this evidence only to eligible native instantiations;
+    // source objects retain their separate canonical storage layout.
+    let stored_owner_binder = java_type_name(&field.ty)
+        .is_some_and(|name| ty.type_params.iter().any(|binder| binder == name));
     let retained_root = matches!(field.ty, JavaType::Array(_))
         || effective
             .retained_native_container_kind(&field.ty)
             .is_some()
-        || (synchronized_payload && effective.native_functional_carrier(&field.ty).is_some());
-    if (retained_root || effective.native_map_entry_type_args(&field.ty).is_some())
+        || (synchronized_payload && (stored_owner_binder
+            || effective.native_functional_carrier(&field.ty).is_some()
+            || effective.native_appendable_reference_carrier(&field.ty)
+            || effective.native_sequence_reference_carrier(&field.ty)
+            || effective.native_matcher_reference_carrier(&field.ty)));
+    let retained_root = retained_root
+        || (synchronized_payload && (effective.native_number_reference_carrier(&field.ty)
+            || effective.native_erased_object_carrier(&field.ty)));
+    if (retained_root || synchronized_payload || effective.native_map_entry_type_args(&field.ty).is_some())
         && !crate::item_assembly::static_final_field_has_associated_const(ty, field)
     {
         // Stored Java arrays and native containers are allocation references,
@@ -17969,14 +18818,29 @@ pub fn field_shape_constraints_with_facts(
         // primitive rectangular arrays, whose rows use an existing view.
         let placement =
             crate::storage_strategy::StoragePlacement::new(true, true, synchronized_payload);
+        let ragged = crate::semantic_analysis::field_has_ragged_array_initializer(ty, field);
         let mut work = vec![(field.ty.clone(), Vec::new())];
         while let Some((parent, prefix)) = work.pop() {
-            // A SAM's type arguments describe invocation inputs/results, not
-            // hidden stored fields of the callback allocation.
-            if effective.native_functional_carrier(&parent).is_some() {
+            // SAM arguments describe invocation values; Class<T>'s marker
+            // names a type. Neither describes a hidden stored T allocation.
+            // Parsed source wrappers keep their own field/binder contracts.
+            let native_class_token = !effective.has_parsed_source_definition(&parent)
+                && java_type_name(&parent).is_some_and(|name|
+                    crate::stdlib::canonical_external_receiver_type_key(name) == "Class");
+            // Parsed interface declarations carry an object-safety entry
+            // (including false for unsupported generic virtual methods).
+            // Their type arguments describe method contracts, not instance
+            // fields. Source classes can genuinely store their T payload.
+            let source_interface = effective.type_capability_overrides_for(&parent).any(|fact|
+                fact.provenance == crate::facts::FactProvenance::ParsedSource
+                    && fact.object_safe_trait.is_some());
+            if effective.native_functional_carrier(&parent).is_some()
+                || native_class_token
+                || source_interface
+            {
                 continue;
             }
-            if crate::types::ndarray_array2_element_type(&parent).is_some() {
+            if !ragged && crate::types::ndarray_array2_element_type(&parent).is_some() {
                 continue;
             }
             let count = if crate::stdlib::java_map_type_args(&parent).is_some()
@@ -17993,13 +18857,21 @@ pub fn field_shape_constraints_with_facts(
                 };
                 let retained_child = matches!(child, JavaType::Array(_))
                     || effective.retained_native_container_kind(&child).is_some()
-                    || (placement.sync() && effective.native_functional_carrier(&child).is_some());
+                    || (placement.sync() && (effective.native_functional_carrier(&child).is_some()
+                        || effective.native_appendable_reference_carrier(&child)
+                        || effective.native_erased_object_carrier(&child)));
                 if !retained_child && effective.native_map_entry_type_args(&child).is_none() {
                     continue;
                 }
                 let mut path = prefix.clone();
                 path.push(index);
                 if retained_child {
+                    if ragged
+                        && let Some(nullable) =
+                            native_array_row_nullability_requirement(&field.ty, &path)
+                    {
+                        push_unique_signature_constraints(&mut constraints, &[nullable]);
+                    }
                     push_unique_signature_constraints(
                         &mut constraints,
                         &[SignatureConstraint::RequiredNestedNativeAllocation {
@@ -18781,12 +19653,21 @@ fn constrained_field_shape(
     // solving for parameters and locals. Fields must use the same projection;
     // otherwise an alias such as `List<T>` can be `Vec<Option<T>>` at the
     // constructor boundary but `Vec<T>` in the field it initializes.
-    let constraints = constraints.to_vec();
-    let builtin_boxed_primitive = java_type_boxed_primitive_storage(java_ty).is_some()
+    let mut constraints = constraints.to_vec();
+    if java_ty == &JavaType::String {
+        // Object-boundary uses erase the value at that boundary, not the
+        // declared String storage. Keep the same carrier as String parameters
+        // so nullable field copies retain reference identity and are cloneable.
+        normalize_declared_string_param_constraints(&mut constraints);
+    }
+    let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
             .any(|fact| fact.provenance == FactProvenance::ParsedSource);
-    let mut constrained_java_ty = local_java_type_with_signature_constraints(java_ty, &constraints);
+    let mut constrained_java_ty = local_java_type_with_signature_constraints_and_nominal(
+        java_ty, java_ty, &constraints,
+    );
     if builtin_boxed_primitive
         && constraints_require_nullable_storage(&constraints)
         && java_type_boxed_primitive_storage(&constrained_java_ty).is_some()
@@ -18836,6 +19717,7 @@ fn constrained_field_shape(
         representations,
     );
     crate::java_reference_array_plan::select_stored_view(&mut shape, facts, type_param_scope);
+    shape.retain_nominal_java_type(java_ty);
     shape
 }
 
@@ -19065,6 +19947,22 @@ fn collect_type_signature_constraints(
                         declared_source_types,
                     ),
                 );
+                if let Some(initializer) = &field.initializer {
+                    let key = FieldKey::source_field(ty, field);
+                    let block = Block {
+                        statements: vec![Stmt::Expr(initializer.clone())],
+                    };
+                    let locals = collect_local_constraint_sets(
+                        &block,
+                        &[],
+                        usage.field_initializer_usage(&key),
+                        facts,
+                        external_index,
+                        &HashSet::new(),
+                        declared_source_types,
+                    );
+                    constraints.field_initializer_locals.insert(key, locals);
+                }
             }
             crate::java_ir::Member::Method(method) => {
                 let accepts_nullable_object =
@@ -19110,6 +20008,14 @@ fn collect_type_signature_constraints(
                             );
                         }
                         if let Some(representations) = representations {
+                            if representations.uses_erased_producer_result(&param.ty) {
+                                // A wildcard producer view owns its forwarding
+                                // adapter; a borrowed formal cannot retain a
+                                // reference to that temporary vtable.
+                                push_unique_signature_constraints(&mut constraints, &[
+                                    SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                                ]);
+                            }
                             push_unique_signature_constraints(
                                 &mut constraints,
                                 &method_param_representation_cast_constraints(
@@ -19247,6 +20153,16 @@ fn collect_type_signature_constraints(
                                 facts,
                                 declared_source_types,
                             );
+                        if representations
+                            .is_some_and(|plan| plan.uses_erased_producer_result(&param.ty))
+                        {
+                            push_unique_signature_constraints(
+                                &mut constraints,
+                                &[SignatureConstraint::RequiredOwnership(
+                                    OwnershipShape::Owned,
+                                )],
+                            );
+                        }
                         apply_capture_constraints(
                             &mut constraints,
                             &captured,
@@ -20408,6 +21324,23 @@ impl<'a> SourceReturnNullabilityContext<'a> {
                     .as_ref()
                     .and_then(java_type_name_for_signature_dispatch)
             });
+        if args.is_empty() && matches!(name.as_str(), "toString" | "to_string")
+            && receiver_ty.as_ref().is_some_and(|ty| EffectiveFacts::new(self.facts).native_number_reference_carrier(ty))
+        {
+            return Some(NullabilityState::MaybeNull);
+        }
+        if args.len() == 1 && matches!(name.as_str(), "valueOf" | "value_of")
+            && receiver_key.or_else(|| match receiver.as_deref() {
+                Some(Expr::Var(owner)) if !self.binding_types.contains_key(owner) => Some(owner.as_str()),
+                _ => None,
+            }).is_some_and(|owner| crate::stdlib::canonical_external_receiver_type_key(owner) == "String"
+                && EffectiveFacts::new(self.facts).allows_platform_hierarchy_fallback(owner))
+            && self.java_type_for_expr(&args[0]).as_ref()
+                .map(|ty| crate::stdlib::string_value_of_has_open_object_result(ty, self.facts))
+                .unwrap_or(true)
+        {
+            return Some(NullabilityState::MaybeNull);
+        }
         if receiver_key.as_ref().is_some_and(|name| {
             EffectiveFacts::new(self.facts).parsed_source_controls_native_carrier(
                 &JavaType::Named {
@@ -24003,6 +24936,487 @@ fn next_local_binding_id(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn generic_stream_native_sam_factory_keeps_solved_nullable_binding_and_result() {
+        use super::*;
+        std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let parsed = crate::parser::parse_java_source(include_str!(
+                "../tests/fixtures/CallbackCaptureReplayProbe.java"
+            ));
+            let external = crate::stdlib::rust_stdlib_signature_facts();
+            let symbols = crate::resolve::source_symbols_from_program(&parsed.program);
+            let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+                &parsed.program, parsed.diagnostics, &symbols, &external,
+            );
+            let mut semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program, &resolved.facts, &external,
+            );
+            semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program, &semantic.usage, &resolved.facts,
+            );
+            let mut representations = crate::representation::plan_representations(
+                &resolved.program, &semantic.facts,
+            );
+            representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
+            let signatures = solve_signatures_and_provider_storage(
+                &resolved.program, &mut representations, &semantic.usage,
+                &mut semantic.facts, &resolved.program, None,
+            ).into_parts().0;
+            let owner = resolved.program.types.iter()
+                .find(|ty| ty.name == "CallbackCaptureReplayProbe").unwrap();
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "run" => Some(method), _ => None,
+            }).unwrap();
+            for (name, element) in [("native_value", "Child"), ("native_wide", "Base")] {
+                let local = signatures.method_local_shapes_or_empty(owner, method).iter()
+                    .find(|local| local.name() == name).unwrap();
+                assert_eq!(local.shape().java_ty, crate::parser::parse_hierarchy_type(&format!(
+                    "Optional<Supplier<Optional<CallbackCaptureReplayProbe.{element}>>>"
+                )), "root binding null and invocation null are independent: {local:?}");
+                assert_eq!(local.shape().nominal_java_type(), &crate::parser::parse_hierarchy_type(
+                    &format!("Supplier<CallbackCaptureReplayProbe.{element}>")
+                ));
+                assert!(!local.proven_non_null(), "later null write forbids binding-wide proof: {local:?}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn generic_stream_native_sam_factory_nullability_respects_binding_identity() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.function.Supplier;
+            class FactoryLocalScopes {
+                static class Item { }
+                static Supplier<Item> factory() { return () -> null; }
+                static void scopes() {
+                    { Supplier<Item> value = factory(); value = null; }
+                    { Supplier<Item> value = factory(); value.get(); }
+                }
+            }
+        "#);
+        let external = crate::stdlib::rust_stdlib_signature_facts();
+        let symbols = crate::resolve::source_symbols_from_program(&parsed.program);
+        let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &external,
+        );
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &resolved.facts, &external,
+        );
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "scopes" => Some(method), _ => None,
+        }).unwrap();
+        let locals = signatures.method_local_shapes_or_empty(owner, method).iter()
+            .filter(|local| local.name() == "value").collect::<Vec<_>>();
+        assert_eq!(locals.len(), 2);
+        assert_ne!(locals[0].binding(), locals[1].binding());
+        assert!(locals[0].shape().optional_element_type().is_some(), "rebound storage: {:?}", locals[0]);
+        assert!(!locals[0].proven_non_null());
+        assert!(locals[1].shape().optional_element_type().is_none(), "immutable sibling stays required: {:?}", locals[1]);
+        assert!(locals[1].proven_non_null());
+        assert!(matches!(&locals[1].shape().java_ty, JavaType::Named { args, .. }
+            if args.first().is_some_and(|ty| crate::types::optional_element_type(ty).is_some())),
+            "immutable Supplier still has a nullable result: {:?}", locals[1]);
+    }
+
+    #[test]
+    fn generic_stream_native_sam_factory_null_clear_emits_optional_binding() {
+        let translation = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(r#"
+                import java.util.function.Supplier;
+                class FactoryNullableLocalProbe {
+                    static class Item { }
+                    static Supplier<Item> factory() { return () -> null; }
+                    static boolean run() {
+                        Supplier<Item> value = factory();
+                        Supplier<Item> alias = value;
+                        Supplier<Item> immutable = factory();
+                        value = null;
+                        return value == null && alias != null && immutable != null;
+                    }
+                }
+            "#).rust).unwrap().join().unwrap();
+        let source = translation.split("impl FactoryNullableLocalProbe {")
+            .nth(1).expect("source implementation");
+        let body = source.split("pub fn run").nth(1).expect("source run");
+        assert!(body.contains("let mut value: Option<Supplier<"), "nullable facade storage: {body}");
+        assert!(body.contains("value = None;"), "actual null assignment: {body}");
+        assert!(body.contains("value.is_none()"), "null read observes stored shell: {body}");
+        assert!(!body.contains("Default::default()"), "null is never a default callable: {body}");
+        assert!(body.contains("clone(&value)"), "alias retains original callable header: {body}");
+    }
+
+    #[test]
+    fn static_class_token_markers_do_not_own_native_argument_storage() {
+        use super::*;
+        for source_wrapper in [false, true] {
+            let wrapper = if source_wrapper { "class Class<T> { T value; }" } else { "" };
+            let source = format!("import java.util.List; class Tokens {{ static Class<int[]> marker; static List<int[]> arrays; }} {wrapper}");
+            let parsed = crate::parser::parse_java_source(&source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut builtins = crate::stdlib::rust_stdlib_signature_facts();
+            builtins.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &builtins, &FactSet::default());
+            let owner = &resolved.program.types[0];
+            for field in owner.members.iter().filter_map(|member| match member {
+                Member::Field(field) => Some(field), _ => None,
+            }) {
+                let constraints = field_shape_constraints_with_facts(owner, field, &semantic.facts);
+                let nested_array = constraints.iter().any(|constraint| matches!(constraint,
+                    SignatureConstraint::RequiredNestedNativeAllocation { path, placement }
+                    if path == &[0] && placement.shared() && placement.sync()));
+                assert_eq!(nested_array, field.name == "arrays" || source_wrapper,
+                    "source_wrapper={source_wrapper}, {}: {constraints:?}", field.name);
+            }
+            // A source Class<T> really stores T, unlike java.lang.Class<T>.
+            // Its payload must still qualify the final stored field as well
+            // as the seed; the native marker must never retain that payload.
+            let mut facts = semantic.facts;
+            let mut representations = crate::representation::plan_representations(&resolved.program, &facts);
+            let plan = solve_signatures_and_provider_storage(
+                &resolved.program, &mut representations, &semantic.usage, &mut facts,
+                &resolved.program, None,
+            ).into_parts().0;
+            for field in owner.members.iter().filter_map(|member| match member {
+                Member::Field(field) => Some(field), _ => None,
+            }) {
+                let shape = plan.required_declared_field_shape(owner, field);
+                let nested_array = shape.nested_native_allocations.iter().any(|(path, placement)|
+                    path == &[0] && placement.shared() && placement.sync());
+                assert_eq!(nested_array, field.name == "arrays" || source_wrapper,
+                    "source_wrapper={source_wrapper}, {}: {shape:?}", field.name);
+            }
+        }
+    }
+
+    #[test]
+    fn native_retained_inputs_propagate_only_root_placement_through_matcher_storage() {
+        use super::*;
+        for sync in [false, true] {
+            let field = if sync { "static Matcher GLOBAL = keep(null);" } else { "" };
+            let source = format!("import java.util.regex.*; class Audit {{ {field} static Matcher keep(CharSequence input) {{ if (input == null) return Pattern.compile(\".\").matcher(\"\"); Matcher result = Pattern.compile(\".\").matcher(input); return result; }} }}");
+            let parsed = crate::parser::parse_java_source(&source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+            let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+            let plan = solve_signatures_with_facts(&resolved.program, &representations, &semantic.usage, &semantic.facts);
+            let keep = plan.methods.iter().find(|(key,_)| key.rust_name == "keep").unwrap().1;
+            for shape in [keep.params()[0].shape(), keep.return_shape().unwrap()] {
+                assert!(shape.native_allocation.shared(), "{sync}: {shape:?}");
+                assert_eq!(shape.native_allocation.sync(), sync, "{shape:?}");
+            }
+            assert!(keep.params()[0].shape().optional_element_type().is_some(), "{keep:?}");
+            assert!(keep.return_shape().unwrap().optional_element_type().is_none(), "{keep:?}");
+        }
+    }
+
+    #[test]
+    fn native_retained_inputs_validate_actual_source_provider_headers() {
+        use super::*;
+        for sync in [false, true] {
+            let field = if sync { "static Sequence OWNER = new Sequence(\"a\");" } else { "" };
+            let source = format!(r#"import java.util.regex.*; class Audit {{
+                static class Sequence implements CharSequence {{
+                    String value; int reads;
+                    Sequence(String text) {{ value = text; }}
+                    public int length() {{ return value.length(); }}
+                    public char charAt(int index) {{ reads++; return value.charAt(index); }}
+                    public CharSequence subSequence(int a, int b) {{ return value.subSequence(a, b); }}
+                }}
+                {field}
+                static Matcher GLOBAL;
+                static Matcher keep(CharSequence input) {{ Matcher result = Pattern.compile(".").matcher(input); return result; }}
+                static void publish(Sequence value) {{ GLOBAL = keep(value); }}
+                static Sequence local() {{ return new Sequence("a"); }}
+            }}"#);
+            let parsed = crate::parser::parse_java_source(&source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+            let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+            let plan = solve_signatures_with_facts(&resolved.program, &representations, &semantic.usage, &semantic.facts);
+            assert!(!plan.native_contracts.source_protocol_providers.is_empty());
+            let report = crate::plan_contracts::ResolvedNativeContracts::new(&plan, &semantic.facts).check();
+            assert!(!report.diagnostics.iter().any(|d| d.code == "native_contract_non_native_position"), "{report:?}");
+            assert_eq!(report.diagnostics.iter().any(|d| d.code == "native_contract_source_provider_domain"), !sync, "{sync}: {report:?}");
+        }
+    }
+
+    #[test]
+    fn provider_storage_joint_fixpoint_promotes_fields_and_preserves_local_owners() {
+        use super::*;
+        for sync in [false, true] {
+            let source = format!(r#"import java.util.regex.*; import java.util.function.*;
+                class Audit {{
+                    static class Leaf {{ int value; int next() {{ return ++value; }} }}
+                    static class Box<T> {{ T value; Box(T value) {{ this.value = value; }} }}
+                    static class Base {{ Leaf inherited = new Leaf(); }}
+                    static class Sequence extends Base implements CharSequence {{
+                        String value = "a"; int reads;
+                        Box<Leaf> boxed = new Box<Leaf>(new Leaf());
+                        Box<int[]> arrays = new Box<int[]>(new int[]{{1}});
+                        int[] cache = {{1}};
+                        BooleanSupplier callback;
+                        Sequence(Leaf capture) {{ callback = () -> capture.next() > 0; }}
+                        public int length() {{ return value.length(); }}
+                        public char charAt(int index) {{ reads++; return value.charAt(index); }}
+                        public CharSequence subSequence(int a, int b) {{ return value.subSequence(a,b); }}
+                    }}
+                    static class Unrelated {{ int value; }}
+                    static Matcher GLOBAL;
+                    static Matcher keep(CharSequence input) {{ Matcher result = Pattern.compile(".").matcher(input); return result; }}
+                    static void publish(Sequence input) {{ {publish} }}
+                    static Sequence create() {{ return new Sequence(new Leaf()); }}
+                }}"#, publish = if sync { "GLOBAL = keep(input);" } else { "keep(input);" });
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+            let mut facts = semantic.facts;
+            let mut representations = crate::representation::plan_representations(&resolved.program, &facts);
+            let unrelated = representations.storage_placement_for("Audit.Unrelated");
+            let solved = solve_signatures_and_provider_storage(&resolved.program, &mut representations, &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+            let placement = representations.storage_placement_for("Audit.Sequence");
+            assert!(placement.shared(), "{placement:?}"); assert_eq!(placement.sync(), sync);
+            assert_eq!(facts.storage_placement_for("Audit.Sequence"), placement);
+            assert_eq!(representations.storage_placement_for("Audit.Unrelated"), unrelated);
+            if sync {
+                for name in ["Audit.Leaf", "Audit.Base", "Audit.Box"] {
+                    assert!(representations.storage_placement_for(name).sync(), "{name}");
+                }
+                let sequence = find_signature_type_decl(&resolved.program, "Audit.Sequence").unwrap();
+                for name in ["cache", "callback", "arrays"] {
+                    let field = sequence.members.iter().find_map(|m| match m { Member::Field(f) if f.name == name => Some(f), _ => None }).unwrap();
+                    let shape = solved.required_declared_field_shape(sequence, field);
+                    if name == "arrays" { assert!(shape.nested_native_allocations.iter().any(|(path,p)| path == &[0] && p.sync()), "{shape:?}"); }
+                    else { assert!(shape.native_allocation.sync(), "{shape:?}"); }
+                }
+            }
+            let report = crate::plan_contracts::ResolvedNativeContracts::new(&solved, &facts).check();
+            assert!(report.diagnostics.is_empty(), "{report:?}");
+            let stable_facts = facts.storage_strategies.clone();
+            let stable_layout = representations.clone();
+            solve_signatures_and_provider_storage(&resolved.program, &mut representations, &semantic.usage, &mut facts, &resolved.program, None);
+            assert_eq!(facts.storage_strategies, stable_facts);
+            assert_eq!(representations, stable_layout);
+        }
+    }
+
+    #[test]
+    fn direct_number_view_retains_the_mutable_nested_provider_owner() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/corpus/commons-sweep/NumericTextIndexProbe.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        let mut representations = crate::representation::plan_representations(&resolved.program, &facts);
+        let solved = solve_signatures_and_provider_storage(&resolved.program, &mut representations,
+            &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+        let placement = representations.storage_placement_for("NumericTextIndexProbe.TextNumber");
+        assert!(placement.shared() && placement.interior_mutable(), "{placement:?}; retained={:?}", solved.native_contracts.retained_source_providers);
+    }
+
+    #[test]
+    fn callback_result_retention_promotes_only_the_original_protocol_provider_domain() {
+        use super::*;
+        for protocol in ["Number", "CharSequence"] {
+            for sync in [false, true] {
+                let provider = if protocol == "Number" {
+                    "extends Number { int value; public int intValue() { return value; } public long longValue() { return value; } public float floatValue() { return value; } public double doubleValue() { return value; } }"
+                } else {
+                    "implements CharSequence { public int length() { return 1; } public char charAt(int i) { return 'a'; } public CharSequence subSequence(int a, int b) { return this; } }"
+                };
+                let publish = if sync { "GLOBAL = factory.get();" } else { "factory.get();" };
+                let source = format!(r#"import java.util.function.Supplier;
+                    class Audit {{
+                        static class Provider {provider}
+                        static class Unrelated {{ int value; }}
+                        static {protocol} GLOBAL;
+                        static void publish(Provider owner) {{
+                            Supplier<{protocol}> factory = () -> owner;
+                            {publish}
+                        }}
+                        static Provider create() {{ return new Provider(); }}
+                    }}"#);
+                let parsed = crate::parser::parse_java_source(&source);
+                assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+                let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+                let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+                facts.extend_from(resolved.facts.clone());
+                let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+                let mut facts = semantic.facts;
+                let mut representations = crate::representation::plan_representations(&resolved.program, &facts);
+                let unrelated = representations.storage_placement_for("Audit.Unrelated");
+                let solved = solve_signatures_and_provider_storage(&resolved.program, &mut representations,
+                    &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+                let placement = representations.storage_placement_for("Audit.Provider");
+                assert!(placement.shared(), "{protocol}, sync={sync}: {placement:?}");
+                assert_eq!(placement.sync(), sync, "{protocol}: {placement:?}");
+                assert_eq!(representations.storage_placement_for("Audit.Unrelated"), unrelated);
+                assert!(!solved.native_contracts.retained_source_providers.is_empty(), "{protocol}");
+                let report = crate::plan_contracts::ResolvedNativeContracts::new(&solved, &facts).check();
+                assert!(report.diagnostics.is_empty(), "{protocol}, sync={sync}: {report:?}");
+                if sync {
+                    // Retained-view evidence never licenses a local source
+                    // header in a synchronized view.
+                    let mut invalid = solved.clone();
+                    for provider in &mut invalid.native_contracts.source_protocol_providers {
+                        provider.physical = crate::storage_strategy::StoragePlacement::new(
+                            provider.physical.shared(), provider.physical.interior_mutable(), false,
+                        );
+                    }
+                    let rejected = crate::plan_contracts::ResolvedNativeContracts::new(&invalid, &facts).check();
+                    assert!(rejected.diagnostics.iter().any(|d| d.code == "native_contract_source_provider_domain"), "{rejected:?}");
+                }
+                let stable = representations.clone();
+                solve_signatures_and_provider_storage(&resolved.program, &mut representations,
+                    &semantic.usage, &mut facts, &resolved.program, None);
+                assert_eq!(representations, stable);
+            }
+        }
+    }
+
+    #[test]
+    fn generic_source_sequence_erasure_preserves_stored_array_without_facade_children() {
+        use super::*;
+        for sync in [false, true] {
+            let source = include_str!("../tests/corpus/commons-sweep/GenericSequenceStorage.java")
+                .replace(
+                    "GLOBAL = keep(input)",
+                    if sync {
+                        "GLOBAL = keep(input)"
+                    } else {
+                        "keep(input)"
+                    },
+                );
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program,
+                &facts,
+                &FactSet::default(),
+            );
+            let mut facts = semantic.facts;
+            let mut representations =
+                crate::representation::plan_representations(&resolved.program, &facts);
+            let plan = solve_signatures_and_provider_storage(
+                &resolved.program,
+                &mut representations,
+                &semantic.usage,
+                &mut facts,
+                &resolved.program,
+                None,
+            )
+            .into_parts()
+            .0;
+            assert_eq!(
+                representations
+                    .storage_placement_for("GenericSequenceStorage.Sequence")
+                    .sync(),
+                sync
+            );
+            let keep = plan
+                .methods
+                .iter()
+                .find(|(key, _)| key.rust_name == "keep")
+                .unwrap()
+                .1;
+            assert_eq!(keep.params()[0].shape().native_allocation.sync(), sync);
+            assert!(
+                keep.params()[0]
+                    .shape()
+                    .nested_native_allocations
+                    .is_empty(),
+                "{keep:?}"
+            );
+            let publish = plan
+                .methods
+                .iter()
+                .find(|(key, _)| key.rust_name == "publish")
+                .unwrap()
+                .1;
+            assert!(
+                publish.params()[0]
+                    .shape()
+                    .nested_native_allocations
+                    .iter()
+                    .any(|(path, placement)| path == &[0]
+                        && placement.shared()
+                        && placement.sync() == sync),
+                "{publish:?}"
+            );
+            let create = plan
+                .methods
+                .iter()
+                .find(|(key, _)| key.rust_name == "create")
+                .unwrap()
+                .1;
+            representations.source_generic_allocations = plan.source_generic_allocations.clone();
+            let rendered = crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                create.return_shape().unwrap(), &facts, &representations,
+            ));
+            let array = if sync { "std::sync::Arc<std::sync::Mutex<Vec<i32>>>" } else { "std::rc::Rc<std::cell::RefCell<Vec<i32>>>" };
+            assert!(rendered.contains(&format!("GenericSequenceStorage_Sequence<{array}>")), "{rendered}");
+            assert_eq!(
+                create.params()[0].shape().native_allocation.sync(),
+                sync,
+                "{create:?}"
+            );
+            for name in ["erase_return", "erase_local", "erase_call", "read"] {
+                let erased = plan
+                    .methods
+                    .iter()
+                    .find(|(key, _)| key.rust_name == name)
+                    .unwrap()
+                    .1;
+                assert!(
+                    erased
+                        .return_shape()
+                        .unwrap()
+                        .nested_native_allocations
+                        .is_empty(),
+                    "{erased:?}"
+                );
+            }
+            let leaf = plan
+                .methods
+                .iter()
+                .find(|(key, _)| key.rust_name == "create_leaf")
+                .unwrap()
+                .1;
+            assert_eq!(
+                leaf.params()[0].shape().native_allocation,
+                crate::storage_strategy::StoragePlacement::default(),
+                "{leaf:?}"
+            );
+            if sync {
+                assert!(
+                    representations
+                        .storage_placement_for("GenericSequenceStorage.Leaf")
+                        .sync()
+                );
+            }
+            let report = crate::plan_contracts::ResolvedNativeContracts::new(&plan, &facts).check();
+            assert!(report.diagnostics.is_empty(), "{report:?}");
+        }
+    }
+
+    #[test]
     fn generic_override_allocations_reach_retained_implementation_storage() {
         use super::*;
         for sync in [false, true] {
@@ -24445,6 +25859,99 @@ mod tests {
     }
 
     #[test]
+    fn native_optional_source_observer_signature_borrows_immutable_logical_container() {
+        let parsed = crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/NativeOptionalReferenceProbe.java",
+        ));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "wrapperPresent" => Some(method), _ => None,
+        }).unwrap();
+        let shape = signatures.method_signature(owner, method).unwrap().params()[0].shape();
+        assert_eq!(shape.ownership, OwnershipShape::SharedBorrow);
+        assert_eq!(shape.borrow_target, crate::slot_shape::BorrowTarget::Carrier);
+        assert!(crate::shape_projection::has_synthetic_outer_optional(shape), "{shape:?}");
+        let rendered = crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            shape, &semantic.facts, &representations,
+        ));
+        assert!(rendered.starts_with("Option<&Option<std::rc::Rc<std::cell::RefCell<"),
+            "borrow the genuine container with its owned reference payload: {rendered}");
+    }
+
+    #[test]
+    fn generic_stream_supplier_signature_null_qualifiers_preserve_genuine_optional() {
+        use super::*;
+        let parse = crate::parser::parse_hierarchy_type;
+        let qualify = |actual: &str, nominal: &str, path: Vec<usize>| {
+            java_type_with_nullable_value_at_nominal_path(&parse(actual), &parse(nominal), &path)
+        };
+        for (actual, nominal, path, expected) in [
+            ("Supplier<java.util.Optional<Value>>", "Supplier<java.util.Optional<Value>>", vec![0],
+                "Supplier<Optional<java.util.Optional<Value>>>"),
+            ("List<java.util.Optional<Value>>", "List<java.util.Optional<Value>>", vec![0],
+                "List<Optional<java.util.Optional<Value>>>"),
+            ("Supplier<Optional<Value>>", "Supplier<Value>", vec![0],
+                "Supplier<Optional<Value>>"),
+            ("Supplier<Optional<java.util.Optional<Value>>>", "Supplier<java.util.Optional<Value>>", vec![0],
+                "Supplier<Optional<java.util.Optional<Value>>>"),
+            ("Supplier<user.Optional<Value>>", "Supplier<user.Optional<Value>>", vec![0],
+                "Supplier<Optional<user.Optional<Value>>>"),
+            ("Supplier<Optional<Value>>", "Supplier<Optional<Value>>", vec![0],
+                "Supplier<Optional<Optional<Value>>>"),
+            ("java.util.Optional<Value>", "java.util.Optional<Value>", vec![],
+                "Optional<java.util.Optional<Value>>"),
+            ("Optional<Value>", "Value", vec![], "Optional<Value>"),
+        ] {
+            let result = qualify(actual, nominal, path.clone());
+            assert_eq!(result, parse(expected), "actual={actual}, nominal={nominal}, path={path:?}");
+            assert_eq!(java_type_with_nullable_value_at_nominal_path(&result, &parse(nominal), &path),
+                result, "replaying the same null qualifier must remain idempotent");
+        }
+        let nominal = parse("Supplier<java.util.Optional<Value>>");
+        assert_eq!(local_java_type_with_signature_constraints_and_nominal(
+            &nominal, &nominal, &[],
+        ), nominal, "a genuine Optional result alone does not require Java-null storage");
+        assert_eq!(local_java_type_with_signature_constraints_and_nominal(
+            &nominal, &nominal, &[SignatureConstraint::NullableValueAtPath(vec![0])],
+        ), parse("Supplier<Optional<java.util.Optional<Value>>>"));
+        // The genuine Java Optional's own type argument remains addressable;
+        // an outer synthetic qualifier does not consume that logical child.
+        assert_eq!(qualify("List<Optional<java.util.Optional<Value>>>",
+            "List<java.util.Optional<Value>>", vec![0, 0]),
+            parse("List<Optional<java.util.Optional<Optional<Value>>>>"));
+    }
+
+    #[test]
+    fn generic_stream_supplier_signature_intrinsic_presence_uses_original_descriptor() {
+        use super::*;
+        let parse = crate::parser::parse_hierarchy_type;
+        let endpoint = |actual: &str, original: &str, path: Vec<usize>| (
+            SignatureDependencyNode::MethodReturn { method: MethodKey::rust_identity("Example", "value") },
+            path, parse(actual), parse(original),
+        );
+        assert!(!storage_endpoint_has_synthetic_null(&endpoint(
+            "java.util.Optional<Value>", "Supplier<java.util.Optional<Value>>", vec![0],
+        )), "Optional.empty is a present Java Optional reference");
+        assert!(storage_endpoint_has_synthetic_null(&endpoint(
+            "Optional<java.util.Optional<Value>>", "Supplier<java.util.Optional<Value>>", vec![0],
+        )), "a literal-null result adds independent reference presence");
+        assert!(storage_endpoint_has_synthetic_null(&endpoint(
+            "Optional<Value>", "Supplier<Value>", vec![0],
+        )), "ordinary source reference nullable evidence remains intact");
+        assert!(!storage_endpoint_has_synthetic_null(&endpoint(
+            "user.Optional<Value>", "Supplier<user.Optional<Value>>", vec![0],
+        )), "a source class is not a platform Optional carrier");
+    }
+
+    #[test]
     fn structural_nullable_paths_are_bounded_idempotent_and_preserve_other_arguments() {
         use super::*;
         for (source, path, expected) in [
@@ -24837,6 +26344,36 @@ mod tests {
     }
 
     #[test]
+    fn static_source_interface_arguments_are_not_implicitly_stored_native_children() {
+        let parsed = crate::parser::parse_java_source(
+            r#"import java.util.List;
+            interface Maker<T> { T get(); }
+            class Box<T> { T value; }
+            class Storage {
+                static Maker<Object> factory;
+                static Box<Object> wrapper;
+                static List<Object> values;
+            }"#,
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &facts, &FactSet::default(),
+        );
+        let storage = resolved.program.types.iter().find(|ty| ty.name == "Storage").unwrap();
+        for member in &storage.members {
+            let Member::Field(field) = member else { continue; };
+            let constraints = field_shape_constraints_with_facts(storage, field, &semantic.facts);
+            let nested = constraints.iter().any(|constraint| matches!(
+                constraint, SignatureConstraint::RequiredNestedNativeAllocation { path, placement }
+                    if path == &[0] && placement.sync()
+            ));
+            assert_eq!(nested, field.name != "factory", "{}: {constraints:?}", field.name);
+        }
+    }
+
+    #[test]
     fn source_sam_equal_actual_types_keep_independent_storage_domains() {
         let parsed = crate::parser::parse_java_source(
             r#"interface Pair<A,B> { B apply(A first, B second); }
@@ -25030,6 +26567,31 @@ mod tests {
                 field_key_for_resolved_source(&qualified, "r.Alpha.Builder", "NO_VALUES"),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn sequence_field_widening_does_not_relayout_string_producers() {
+        for (owner, source) in [
+            ("SequenceFieldAdapterProbe", include_str!("../tests/fixtures/SequenceFieldAdapterProbe.java")),
+            ("ConstructorSequenceField", "class ConstructorSequenceField { static CharSequence retained; final String value; ConstructorSequenceField(String value) { this.value = value; CharSequence sequence = this.value; retained = sequence; } }"),
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program, &resolved.facts, &FactSet::default());
+            let representations = crate::representation::plan_representations(
+                &resolved.program, &semantic.facts);
+            let plan = solve_signatures_with_facts(
+                &resolved.program, &representations, &semantic.usage, &semantic.facts);
+            assert!(plan.diagnostics.is_empty(), "{owner}: {:?}", plan.diagnostics);
+            assert!(plan.field_shape(owner, "retained").unwrap().native_allocation.sync());
+            let string = plan.field_shape(owner, "value").unwrap();
+            assert!(!string.native_allocation.sync() && !string.native_allocation.interior_mutable(), "{owner}: {string:?}");
+            for constructor in plan.constructors.values() {
+                let string = constructor.params()[0].shape();
+                assert!(!string.native_allocation.sync() && !string.native_allocation.interior_mutable(), "{owner}: {constructor:?}");
+            }
         }
     }
 
@@ -28943,6 +30505,70 @@ class PublicMapLookup {
     }
 
     #[test]
+    fn native_reference_parameter_inventory_preserves_source_and_binder_authority() {
+        for (source, eligible) in [
+            (
+                "class Probe { static void use(java.lang.CharSequence value) {} }",
+                true,
+            ),
+            (
+                "class CharSequence<T> {} class Probe { static void use(CharSequence<int[]> value) {} }",
+                false,
+            ),
+            (
+                "class Probe { static <CharSequence> void use(CharSequence value) {} }",
+                false,
+            ),
+            (
+                "class Probe { static <CharSequence> void use(java.lang.CharSequence value) {} }",
+                true,
+            ),
+            (
+                "class Matcher {} class Probe { static void use(Matcher value) {} }",
+                false,
+            ),
+            (
+                "class Probe { static void use(java.util.regex.Matcher value) {} }",
+                true,
+            ),
+        ] {
+            let mut parsed = crate::parser::parse_java_source(source);
+            let mut programs = vec![&mut parsed.program];
+            let catalog = crate::scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
+            for program in programs {
+                catalog.normalize(program);
+            }
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            facts.extend_from(resolved.facts.clone());
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program,
+                &facts,
+                &FactSet::default(),
+            );
+            let constraints =
+                collect_signature_constraints(&resolved.program, &semantic.usage, &semantic.facts);
+            let set = constraints
+                .methods
+                .iter()
+                .find(|(key, _)| key.type_name() == "Probe" && key.rust_name == "use")
+                .unwrap()
+                .1;
+            assert_eq!(
+                constraints.native_reference_slots.contains(
+                    &SignatureDependencyNode::MethodParam {
+                        method: MethodKey::rust_identity("Probe", "use"),
+                        name: set.param_names[0].clone(),
+                        index: 0,
+                    }
+                ),
+                eligible,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn guarded_iterator_next_keeps_its_non_null_result_after_saturation() {
         let parsed = crate::parser::parse_java_source(include_str!(
             "../tests/corpus/csv/GuardedIteratorContracts.java"
@@ -32495,6 +34121,109 @@ fn local_java_type_with_signature_constraints(
     result
 }
 
+/// Replay Java-null qualifiers against the original declaration. A genuine
+/// Java Optional is a value in this declaration, whereas an extra physical
+/// Optional is its independently solved null-reference carrier.
+fn local_java_type_with_signature_constraints_and_nominal(
+    java_ty: &JavaType,
+    nominal: &JavaType,
+    constraints: &[SignatureConstraint],
+) -> JavaType {
+    let mut result = java_ty.clone();
+    for constraint in constraints {
+        let path = match constraint {
+            SignatureConstraint::RequiredStorageNullability(
+                NullabilityState::MaybeNull | NullabilityState::DefinitelyNull,
+            ) => Some(Vec::new()),
+            other => nullable_storage_constraint_path(nominal, other),
+        };
+        if let Some(path) = path {
+            result = java_type_with_nullable_value_at_nominal_path(&result, nominal, &path);
+        }
+    }
+    result
+}
+
+fn physical_type_has_extra_nullable_layer(actual: &JavaType, nominal: &JavaType) -> bool {
+    fn depth(mut ty: JavaType) -> usize {
+        let mut depth = 0;
+        while let Some(inner) = optional_element_type(&ty) {
+            depth += 1;
+            ty = inner;
+        }
+        depth
+    }
+    depth(actual.clone()) > depth(nominal.clone())
+}
+
+fn java_type_with_nullable_value_at_nominal_path(
+    actual: &JavaType,
+    nominal: &JavaType,
+    path: &[usize],
+) -> JavaType {
+    if path.is_empty() {
+        if matches!(actual, JavaType::Primitive(_) | JavaType::Void) {
+            return actual.clone();
+        }
+        let mut shape = RustSlotShape::for_storage(actual.clone());
+        shape.retain_nominal_java_type(nominal);
+        return crate::shape_projection::nullable_callback_result_shape(&shape).java_ty;
+    }
+    if physical_type_has_extra_nullable_layer(actual, nominal)
+        && let Some(inner) = optional_element_type(actual)
+    {
+        return optional_java_type(java_type_with_nullable_value_at_nominal_path(
+            &inner, nominal, path,
+        ));
+    }
+    match (actual, nominal) {
+        (JavaType::Named { name, args }, JavaType::Named { args: nominal_args, .. })
+            if path[0] < args.len() && path[0] < nominal_args.len() =>
+        {
+            let mut args = args.clone();
+            args[path[0]] = java_type_with_nullable_value_at_nominal_path(
+                &args[path[0]], &nominal_args[path[0]], &path[1..],
+            );
+            JavaType::Named { name: name.clone(), args }
+        }
+        (JavaType::Array(element), JavaType::Array(nominal_element)) if path[0] == 0 => {
+            JavaType::Array(Box::new(java_type_with_nullable_value_at_nominal_path(
+                element, nominal_element, &path[1..],
+            )))
+        }
+        (JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound))), _) => {
+            let nominal = crate::types::generic_read_type_preserving_optional(nominal);
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
+                java_type_with_nullable_value_at_nominal_path(bound, &nominal, path),
+            ))))
+        }
+        _ => actual.clone(),
+    }
+}
+
+/// A storage endpoint keeps its declaration even when a null seed replaces
+/// its projected physical type. Read that declaration structurally: stripping
+/// every Optional here would also strip the genuine Java Optional payload.
+fn declared_storage_type_at_path(root: &JavaType, path: &[usize]) -> Option<JavaType> {
+    let mut ty = root.clone();
+    for index in path {
+        ty = crate::types::generic_read_type_preserving_optional(&ty);
+        ty = match ty {
+            JavaType::Named { args, .. } => args.get(*index)?.clone(),
+            JavaType::Array(element) if *index == 0 => *element,
+            _ => return None,
+        };
+    }
+    Some(ty)
+}
+
+fn storage_endpoint_has_synthetic_null(
+    endpoint: &NativeCollectionStorageEndpoint,
+) -> bool {
+    declared_storage_type_at_path(&endpoint.3, &endpoint.1)
+        .is_some_and(|nominal| physical_type_has_extra_nullable_layer(&endpoint.2, &nominal))
+}
+
 fn java_type_with_nullable_value_at_path(java_ty: &JavaType, path: &[usize]) -> JavaType {
     if path.is_empty() {
         return nullable_reference_java_type(java_ty.clone());
@@ -34239,11 +35968,14 @@ fn local_plan(
         representations,
         &mut constraints,
     );
-    let builtin_boxed_primitive = java_type_boxed_primitive_storage(java_ty).is_some()
+    let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
             .any(|fact| fact.provenance == FactProvenance::ParsedSource);
-    let mut java_ty = local_java_type_with_signature_constraints(java_ty, &constraints);
+    let mut java_ty = local_java_type_with_signature_constraints_and_nominal(
+        java_ty, declared_java_ty, &constraints,
+    );
     if constraints_require_nullable_storage(&constraints)
         && java_type_boxed_primitive_storage(&java_ty).is_some()
         && !facts
@@ -34316,6 +36048,7 @@ fn local_plan(
         representations,
     );
     crate::java_reference_array_plan::select_stored_view(&mut shape, facts, type_param_scope);
+    shape.retain_nominal_java_type(declared_java_ty);
     LocalPlan::new(
         binding,
         name.to_string(),
@@ -34323,7 +36056,10 @@ fn local_plan(
         shape,
         signature_constraints_require_mutable_binding(&constraints),
     )
-    .with_proven_non_null(signature_constraints_prove_non_null_storage(&constraints))
+    .with_proven_non_null(
+        signature_constraints_prove_non_null_storage(&constraints)
+            && !constraints_require_nullable_storage(&constraints),
+    )
 }
 
 fn normalize_declared_object_representation_local_constraints(
@@ -34381,6 +36117,12 @@ fn local_constraints_without_stale_nullable_call_result<'a>(
     let Some(Expr::Call { .. }) = initializer else {
         return std::borrow::Cow::Borrowed(constraints);
     };
+    // A non-null factory describes this initializer, not every later value
+    // of a rebound Java local. Keep independently collected nullable storage
+    // evidence (including an explicit later null assignment) in that case.
+    if constraints.contains(&SignatureConstraint::MutableBinding) {
+        return std::borrow::Cow::Borrowed(constraints);
+    }
     if !signature_constraints_prove_non_null_storage(constraints) {
         return std::borrow::Cow::Borrowed(constraints);
     }
@@ -37733,6 +39475,18 @@ fn source_method_return_should_borrow_object(
     method: &MethodDecl,
     facts: &FactSet,
 ) -> bool {
+    // A static read supplies a copied Java reference, not a loan tied to a
+    // receiver. Native callbacks likewise own a canonical cloneable handle;
+    // their result may escape independently of the object holding the field.
+    if method.modifiers.contains(&Modifier::Static)
+        || EffectiveFacts::new(facts).native_shared_reference_carrier(&method.return_type)
+        || EffectiveFacts::new(facts).native_appendable_reference_carrier(&method.return_type)
+        || EffectiveFacts::new(facts)
+            .native_functional_carrier(&method.return_type)
+            .is_some()
+    {
+        return false;
+    }
     if source_static_initialized_singleton_getter(ty, method).is_some() {
         return false;
     }
@@ -38514,7 +40268,9 @@ fn constrained_return_shape(
     // that MergedSignatureConstraints can apply to an already-built outer
     // slot.  Materialize them before selecting the return shape, just as we
     // do for parameter and local plans.
-    let return_type = local_java_type_with_signature_constraints(declared_return_type, constraints);
+    let return_type = local_java_type_with_signature_constraints_and_nominal(
+        declared_return_type, declared_return_type, constraints,
+    );
     let public_api_return = source_method_api_boundary_policy(ty, method).public_api();
     let owner_placement = representations.storage_placement_for(&ty.name);
     let shared_receiver_return =
@@ -38549,6 +40305,7 @@ fn constrained_return_shape(
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
         apply_required_view(&mut shape, ViewShape::Str);
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
+        shape.retain_nominal_java_type(declared_return_type);
         return Some(shape);
     }
     if java_type_is_string_like_signature_type(&return_type)
@@ -38577,6 +40334,7 @@ fn constrained_return_shape(
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
         apply_required_view(&mut shape, ViewShape::Native);
         apply_required_ownership(&mut shape, OwnershipShape::Owned);
+        shape.retain_nominal_java_type(declared_return_type);
         return Some(shape);
     }
     if !java_type_is_erased_object_boundary(&return_type)
@@ -38604,6 +40362,7 @@ fn constrained_return_shape(
         apply_required_view(&mut shape, ViewShape::Native);
         apply_required_ownership(&mut shape, OwnershipShape::Owned);
         project_semantic_hash_collection_view(&mut shape, type_param_scope, facts, representations);
+        shape.retain_nominal_java_type(declared_return_type);
         return Some(shape);
     }
     let mut solve_constraints = constraints.to_vec();
@@ -38626,6 +40385,17 @@ fn constrained_return_shape(
         apply_required_ownership(&mut shape, OwnershipShape::Owned);
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
         apply_required_view(&mut shape, ViewShape::Native);
+    } else if EffectiveFacts::new(facts).native_shared_reference_carrier(&return_type) {
+        // These native values already are canonical Java reference handles.
+        // Accessors may obtain an owned clone from enum/static/interior state;
+        // lending that temporary invents a lifetime and prevents escape.
+        apply_required_ownership(&mut shape, OwnershipShape::Owned);
+        // Object retains its erased dispatch contract. Its native header
+        // ownership does not make the unknown payload a concrete facade.
+        if !EffectiveFacts::new(facts).native_erased_object_carrier(&return_type) {
+            apply_required_dispatch(&mut shape, DispatchShape::Concrete);
+        }
+        apply_required_view(&mut shape, ViewShape::Native);
     } else if source_method_return_should_borrow_object(ty, method, facts) {
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
     }
@@ -38638,6 +40408,7 @@ fn constrained_return_shape(
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
     }
     materialize_shared_receiver_return_shape(ty, method, representations, &mut shape);
+    shape.retain_nominal_java_type(declared_return_type);
     Some(shape)
 }
 
@@ -39366,6 +41137,108 @@ mod native_contract_tests {
             ),
             *selected,
             "selected carrier loan must survive source emission unchanged"
+        );
+    }
+
+    #[test]
+    fn source_parameter_abi_finalization_preserves_nested_nominal_descriptor() {
+        let parsed = crate::parser::parse_java_source(
+            "class Holder<T> { T value; } class Use { static void accept(Holder<java.util.function.Function<java.util.Set<Integer>, Integer>> value) {} }",
+        );
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let owner = &parsed.program.types[1];
+        let method = owner
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Method(method) => Some(method),
+                _ => None,
+            })
+            .unwrap();
+        let param = &method.params[0];
+        let mut representations = crate::representation::plan_representations(
+            &parsed.program,
+            &FactSet::default(),
+        );
+        representations.insert_test_storage_facts(
+            "Holder",
+            crate::storage_strategy::TypeStorageFacts::default()
+                .with_locally_aliased(true)
+                .with_mutated(true),
+        );
+        // Seed the semantic incumbent with saturated nested nullability. The
+        // deterministic parameter ABI projection must preserve this descriptor
+        // independently of its decision to pass an owned source handle.
+        let mut semantic_shape = RustSlotShape::for_storage(
+            crate::parser::parse_hierarchy_type(
+                "Holder<java.util.function.Function<java.util.Set<Optional<Integer>>, Optional<Integer>>>",
+            ),
+        );
+        semantic_shape.ownership = OwnershipShape::SharedBorrow;
+        semantic_shape.retain_nominal_java_type(&param.ty);
+        semantic_shape.require_native_allocation_at(
+            &[0, 0],
+            StoragePlacement::new(true, true, false),
+        );
+        semantic_shape.nested_collection_views.push((
+            crate::parser::parse_hierarchy_type("java.util.Set<Optional<Integer>>"),
+            ViewShape::JavaSemanticHash,
+        ));
+        let signature = MethodSignaturePlan::new(
+            vec![ParamPlan::new(
+                param.name.clone(),
+                param.ty.clone(),
+                false,
+                semantic_shape.clone(),
+                false,
+            )],
+            None,
+            Vec::new(),
+            ReceiverPlan::None,
+        );
+        let key = MethodKey::source_method(owner, method);
+        let java_key = JavaCallableKey::source_method_for_type(owner, method);
+        let mut plan = SignaturePlan::default();
+        plan.methods.insert(key.clone(), signature.clone());
+        plan.methods_by_java_key.insert(java_key.clone(), signature);
+        finalize_source_method_parameter_abis(
+            &parsed.program,
+            &parsed.program,
+            &representations,
+            &mut plan,
+        );
+        let change = plan
+            .source_param_abi_finalizations()
+            .first()
+            .expect("shared source parameter must acquire its owned physical ABI");
+        assert_eq!(change.method, key);
+        assert_eq!(change.semantic_shape, semantic_shape);
+        let physical = plan.method_signature(owner, method).unwrap().params()[0].shape();
+        assert_eq!(physical.ownership, OwnershipShape::Owned);
+        assert_eq!(physical.java_ty, semantic_shape.java_ty);
+        assert_eq!(physical.nominal_java_type(), &param.ty);
+        assert_eq!(
+            physical.nested_native_allocations,
+            semantic_shape.nested_native_allocations,
+        );
+        assert_eq!(
+            physical.nested_collection_views,
+            semantic_shape.nested_collection_views,
+        );
+        assert_eq!(
+            plan.methods_by_java_key.get(&java_key).unwrap().params()[0].shape(),
+            physical,
+        );
+        assert_eq!(
+            crate::lower::emitted_source_method_param_shape(
+                method,
+                param,
+                &owner.name,
+                physical,
+                &representations,
+            ),
+            *physical,
+            "the preserved nominal descriptor must be an emission fixed point",
         );
     }
 

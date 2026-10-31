@@ -3,6 +3,9 @@ mod common;
 
 #[test]
 fn erased_array_elements_preserve_nullable_reference_carriers_through_source_calls() {
+    // Recursive compiler lowering needs the same explicit host stack used by
+    // the formatter regression. Generated Java behavior/checks are unchanged.
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
     let translation =
         new_java2rust::translate_source(include_str!("fixtures/erased_array_forwarding.java"));
     assert!(
@@ -34,4 +37,5 @@ impl<E: std::fmt::Debug> Value<i32> for Result<i32, E> { fn value(self) -> i32 {
 "#,
         }],
     );
+    }).unwrap().join().unwrap();
 }

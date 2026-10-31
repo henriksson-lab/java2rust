@@ -321,6 +321,13 @@ impl TypeEnv {
     pub fn field_type(&self, name: &str) -> Option<&JavaType> {
         self.field_type_exact(name).or_else(|| {
             let plain = name.strip_prefix("r#").unwrap_or(name);
+            // The frontend preserves these spellings in declarations and
+            // expressions. An actual capitalized value therefore has an exact
+            // entry; normalizing here can fabricate `Charset` -> `charset`
+            // and turn a distinct type qualifier into an instance field.
+            if crate::java_naming::java_name_part_looks_like_type(plain) {
+                return None;
+            }
             let alias = crate::parser::to_snake_case(plain);
             (alias != plain).then(|| self.fields.get(&alias)).flatten()
         })
@@ -1142,6 +1149,13 @@ pub fn optional_java_type(element_ty: JavaType) -> JavaType {
 
 pub fn stream_element_type(source_ty: &JavaType) -> Option<JavaType> {
     let element = match source_ty {
+        JavaType::Named { name, .. }
+            if crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some() =>
+        {
+            Some(JavaType::Primitive(
+                crate::call_plan::PrimitiveStreamKind::for_owner(name).unwrap().primitive(),
+            ))
+        }
         JavaType::Named { name, args }
             if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
                 && args.len() == 1 =>

@@ -35,6 +35,10 @@ pub struct SourceSymbols {
 }
 
 impl SourceSymbols {
+    pub(crate) fn has_source_type(&self, owner: &str) -> bool {
+        self.symbols.source_type_kind(owner).is_some()
+    }
+
     pub(crate) fn normalize_type_parameters(&self, program: &mut Program) {
         self.type_parameter_catalog.normalize(program);
     }
@@ -192,6 +196,19 @@ impl SourceSymbols {
             .map(|field| (field.declaring_type, field.java_name, field.ty))
     }
 
+    pub(crate) fn source_static_field_identity(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> Option<(String, String, JavaType)> {
+        let canonical = crate::parser::to_snake_case(name);
+        self.symbols
+            .fields_for_hierarchy(owner)
+            .into_iter()
+            .find(|field| field.is_static && field_name_matches(field, name, &canonical))
+            .map(|field| (field.declaring_type, field.java_name, field.ty))
+    }
+
     pub(crate) fn source_lexical_field_identity(
         &self,
         owner: &str,
@@ -257,6 +274,7 @@ struct ResolverExternalFacts<'a> {
     facts: &'a FactSet,
     lookup: ExternalFactLookupIndex<'a>,
     static_member_imports: HashMap<String, Option<String>>,
+    type_imports: HashMap<String, Option<String>>,
 }
 
 impl<'a> ResolverExternalFacts<'a> {
@@ -265,11 +283,21 @@ impl<'a> ResolverExternalFacts<'a> {
             facts,
             lookup: facts.external_lookup_index(),
             static_member_imports: HashMap::new(),
+            type_imports: HashMap::new(),
         }
     }
 
     fn with_imports(mut self, program: &Program) -> Self {
         for import in &program.imports {
+            if !import.is_static && !import.is_wildcard {
+                if let Some((_, simple)) = import.path.rsplit_once('.') {
+                    self.type_imports.entry(simple.to_string())
+                        .and_modify(|existing| {
+                            if existing.as_deref() != Some(import.path.as_str()) { *existing = None; }
+                        })
+                        .or_insert_with(|| Some(import.path.clone()));
+                }
+            }
             if !import.is_static || import.is_wildcard {
                 continue;
             }
@@ -2168,7 +2196,18 @@ fn resolve_type_calls(
 ) {
     let methods = symbols.methods_for_hierarchy(&ty.name);
     let constructors = symbols.constructors_for(&ty.name);
-    let fields = collect_field_env(ty, symbols);
+    let mut fields = collect_field_env(ty, symbols);
+    // Declaration type rewriting alone does not bind an expression receiver
+    // such as an explicitly imported Nested.from(...). Carry that unit's
+    // unambiguous source imports into the same lexical namespace as locals,
+    // fields and method binders; the latter retain their normal precedence.
+    for (alias, owner) in &external_facts.type_imports {
+        if let Some(owner) = owner
+            && symbols.source_type_kind(owner).is_some()
+        {
+            fields.insert_static_type_alias(alias.clone(), symbols.source_type_name(owner));
+        }
+    }
     for member in &mut ty.members {
         match member {
             Member::Field(field) => {
@@ -4961,21 +5000,25 @@ fn resolve_expr_calls(
             .or_else(|| env.field_type(&crate::parser::to_snake_case(name)))
             .is_none()
         && let Some(Some(owner)) = external_facts.static_member_imports.get(name)
-        && external_facts
-            .lookup
-            .external_field_for(owner, name)
-            .cloned()
-            .or_else(|| {
-                (!external_facts.disable_builtin_external_packs)
-                    .then(|| crate::external_packs::external_field_for(owner, name))
-                    .flatten()
-            })
-            .is_some_and(|field| {
-                matches!(
-                    field.field_kind,
-                    ExternalFieldKind::StaticFinal | ExternalFieldKind::EnumVariant
-                )
-            })
+        && (symbols
+            .fields_for_hierarchy(owner)
+            .iter()
+            .any(|field| field.is_static && field.java_name == *name)
+            || external_facts
+                .lookup
+                .external_field_for(owner, name)
+                .cloned()
+                .or_else(|| {
+                    (!external_facts.disable_builtin_external_packs)
+                        .then(|| crate::external_packs::external_field_for(owner, name))
+                        .flatten()
+                })
+                .is_some_and(|field| {
+                    matches!(
+                        field.field_kind,
+                        ExternalFieldKind::StaticFinal | ExternalFieldKind::EnumVariant
+                    )
+                }))
     {
         *expr = Expr::FieldAccess(Box::new(Expr::Var(owner.clone())), name.clone());
     }
@@ -5213,6 +5256,20 @@ fn resolve_expr_calls(
                     )
                 })
                 .collect::<Vec<_>>();
+            if let Some(call) = receiver.as_deref().and_then(|receiver| {
+                native_optional_empty_call(receiver, name, args, type_args, None, current_type, symbols, env)
+            }) { *resolved = Some(call); return; }
+            if let Some(call) = receiver.as_deref().and_then(|receiver| {
+                native_stream_generate_call(receiver, name, args, type_args, None,
+                    current_type, symbols, env, external_facts)
+            }) {
+                resolve_lambda_with_expected_type(
+                    &mut args[0], &call.arg_target_types[0], current_type, symbols,
+                    methods, env, diagnostics, facts, external_facts, enclosing_member,
+                );
+                *resolved = Some(call);
+                return;
+            }
             if let Some(call) = receiver.as_deref().and_then(|receiver| {
                 native_iterator_factory_call(
                     receiver,
@@ -5911,6 +5968,93 @@ fn resolve_lambda_with_single_param_type(
     }
 }
 
+/// Supply the result-context equation for a source poly invocation whose
+/// method binder has no argument witness (notably identity(null)). Keep
+/// argument-inferred and explicit witnesses authoritative, and recheck bounds.
+fn target_uninferred_source_method_call(
+    expr: &mut Expr,
+    expected: &JavaType,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+    external_facts: &FactSet,
+) {
+    let Expr::Call {
+        resolved: Some(call),
+        args,
+        ..
+    } = expr
+    else {
+        return;
+    };
+    let Some(method) = symbols
+        .methods_by_type
+        .get(&call.declaring_type)
+        .and_then(|methods| {
+            methods
+                .iter()
+                .find(|method| method.rust_name == call.rust_name)
+        })
+    else {
+        return;
+    };
+    if method.method_type_params.is_empty() || call.arg_coercions.len() != args.len() {
+        return;
+    }
+    let actuals = (0..args.len())
+        .map(|index| {
+            call.arg_coercions
+                .iter()
+                .find(|argument| argument.arg_index == index)
+                .map(|argument| argument.actual.clone())
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(actuals) = actuals else {
+        return;
+    };
+    let mut substitutions = method_type_substitutions(method, &actuals, symbols, env);
+    substitutions.extend(
+        method
+            .method_type_params
+            .iter()
+            .cloned()
+            .zip(call.type_args.iter().cloned()),
+    );
+    let mut contextual = HashMap::new();
+    collect_type_substitutions(
+        &method.return_type,
+        expected,
+        &mut contextual,
+        Some(symbols),
+        Some(&method.method_type_params),
+    );
+    let mut added = false;
+    for (name, ty) in contextual {
+        if !substitutions.contains_key(&name) {
+            substitutions.insert(name, ty);
+            added = true;
+        }
+    }
+    if !added
+        || !method_arguments_satisfy_contract(
+            method,
+            &actuals,
+            &substitutions,
+            env,
+            symbols,
+            external_facts,
+        )
+    {
+        return;
+    }
+    call.return_type = substitute_method_type_variables(&call.return_type, &substitutions);
+    for target in &mut call.arg_target_types {
+        *target = substitute_method_type_variables(target, &substitutions);
+    }
+    for argument in &mut call.arg_coercions {
+        argument.target = substitute_method_type_variables(&argument.target, &substitutions);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_lambda_with_expected_type(
     expr: &mut Expr,
@@ -5924,6 +6068,33 @@ fn resolve_lambda_with_expected_type(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
+    if let Expr::Ternary { then_expr, else_expr, .. } = expr {
+        // Conditional result expressions are poly expressions; target their
+        // arms without changing the condition's own invocation context.
+        resolve_lambda_with_expected_type(then_expr, expected_ty, current_type, symbols,
+            methods, env, diagnostics, facts, external_facts, enclosing_member);
+        resolve_lambda_with_expected_type(else_expr, expected_ty, current_type, symbols,
+            methods, env, diagnostics, facts, external_facts, enclosing_member);
+        return;
+    }
+    target_uninferred_source_method_call(expr, expected_ty, symbols, env, external_facts);
+    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved } = expr
+        && let Some(call) = native_optional_empty_call(
+            receiver, name, args, type_args, Some(expected_ty), current_type, symbols, env,
+        )
+    { *resolved = Some(call); return; }
+    if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved } = expr
+        && let Some(call) = native_stream_generate_call(
+            receiver, name, args, type_args, Some(expected_ty), current_type, symbols, env, external_facts,
+        )
+    {
+        resolve_lambda_with_expected_type(
+            &mut args[0], &call.arg_target_types[0], current_type, symbols, methods,
+            env, diagnostics, facts, external_facts, enclosing_member,
+        );
+        *resolved = Some(call);
+        return;
+    }
     if let Expr::Call {
         receiver: Some(receiver),
         name,
@@ -6270,7 +6441,9 @@ fn type_qualified_static_field<'a>(
     let Expr::Var(name) = receiver else {
         return None;
     };
-    if env.local_type(name).is_some() || env.field_type_exact(name).is_some() {
+    if env.local_type(name).is_some() || env.field_type_exact(name).is_some()
+        || env.type_param_bound(name).is_some()
+    {
         return None;
     }
     let source_name = symbols
@@ -6370,6 +6543,11 @@ fn infer_resolver_expr_type(
     infer_resolver_expr_type_with_facts(expr, current_type, symbols, env, &external_facts)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static INFERENCE_CALL_COUNT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 fn infer_resolver_expr_type_with_facts(
     expr: &Expr,
     current_type: &str,
@@ -6377,6 +6555,12 @@ fn infer_resolver_expr_type_with_facts(
     env: &TypeEnv,
     external_facts: &ResolverExternalFacts<'_>,
 ) -> JavaType {
+    #[cfg(test)]
+    INFERENCE_CALL_COUNT.with(|count| {
+        if let Some(current) = count.get() {
+            count.set(Some(current + 1));
+        }
+    });
     match expr {
         Expr::Call {
             resolved: Some(call),
@@ -6402,6 +6586,13 @@ fn infer_resolver_expr_type_with_facts(
                 JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name.as_str()),
                 _ => None,
             });
+            if let Some(call) = receiver.as_deref().and_then(|receiver| {
+                native_optional_empty_call(receiver, name, args, type_args, None, current_type, symbols, env)
+            }) { return call.return_type; }
+            if let Some(call) = receiver.as_deref().and_then(|receiver| {
+                native_stream_generate_call(receiver, name, args, type_args, None,
+                    current_type, symbols, env, external_facts)
+            }) { return call.return_type; }
             if type_args.len() == 1
                 && receiver_owner.is_some_and(|owner| symbols.source_type_kind(owner).is_none())
                 && let Some(contract) = receiver_type.as_ref().and_then(|receiver| {
@@ -6524,16 +6715,8 @@ fn infer_resolver_expr_type_with_facts(
             {
                 return enum_call.return_type;
             }
-            if let Some(enum_call) = receiver.as_deref().and_then(|receiver| {
-                external_enum_synthetic_call(
-                    receiver,
-                    name,
-                    arg_types.len(),
-                    current_type,
-                    symbols,
-                    env,
-                    external_facts,
-                )
+            if let Some(enum_call) = receiver_type.as_ref().and_then(|receiver| {
+                external_enum_synthetic_call_for_type(receiver, name, arg_types.len())
             }) {
                 return enum_call.return_type;
             }
@@ -6559,13 +6742,18 @@ fn infer_resolver_expr_type_with_facts(
                     return selection.call.return_type;
                 }
             }
-            if let Some((receiver_ty, receiver_actual_ty)) =
-                receiver.as_deref().and_then(|receiver| {
-                    source_receiver_type_for_method(
+            if let Some((receiver_ty, receiver_actual_ty)) = receiver
+                .as_deref()
+                .zip(receiver_type.clone())
+                .and_then(|(receiver, actual)| {
+                    // This immutable query already knows the receiver;
+                    // preserve its facts instead of traversing it again.
+                    source_receiver_type_for_method_from_known_actual(
                         receiver,
                         name,
                         arg_types.len(),
                         current_type,
+                        actual,
                         symbols,
                         env,
                     )
@@ -6729,8 +6917,19 @@ fn external_enum_synthetic_call(
     env: &TypeEnv,
     external_facts: &ResolverExternalFacts<'_>,
 ) -> Option<ResolvedCall> {
+    if !matches!((name, arg_count), ("values", 0) | ("valueOf", 1)) {
+        return None;
+    }
     let receiver_ty =
         infer_resolver_expr_type_with_facts(receiver, current_type, symbols, env, external_facts);
+    external_enum_synthetic_call_for_type(&receiver_ty, name, arg_count)
+}
+
+fn external_enum_synthetic_call_for_type(
+    receiver_ty: &JavaType,
+    name: &str,
+    arg_count: usize,
+) -> Option<ResolvedCall> {
     let (JavaType::Named {
         name: receiver_name,
         ..
@@ -6765,6 +6964,17 @@ fn source_receiver_type(
     symbols: &ProgramSymbols,
     env: &TypeEnv,
 ) -> Option<(String, JavaType)> {
+    let actual = infer_resolver_expr_type(receiver, current_type, symbols, env);
+    source_receiver_type_from_known_actual(receiver, current_type, actual, symbols, env)
+}
+
+fn source_receiver_type_from_known_actual(
+    receiver: &Expr,
+    current_type: &str,
+    receiver_actual_ty: JavaType,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+) -> Option<(String, JavaType)> {
     if matches!(receiver, Expr::Super) {
         let current_source = symbols.source_type_name(current_type);
         let super_ty = symbols.extends_type_by_type.get(current_source)?.clone();
@@ -6776,7 +6986,6 @@ fn source_receiver_type(
             .contains_key(&super_name)
             .then_some((super_name, super_ty));
     }
-    let receiver_actual_ty = infer_resolver_expr_type(receiver, current_type, symbols, env);
     if let JavaType::Named { name, args } = &receiver_actual_ty
         && args.is_empty()
         && let Some(bound) = env
@@ -6813,19 +7022,72 @@ fn source_receiver_type_for_method(
             symbols,
         );
     }
-    let receiver_actual_ty = infer_resolver_expr_type(receiver, current_type, symbols, env);
+    let actual = infer_resolver_expr_type(receiver, current_type, symbols, env);
+    source_receiver_type_for_method_from_known_actual(
+        receiver,
+        method_name,
+        arg_count,
+        current_type,
+        actual,
+        symbols,
+        env,
+    )
+}
+
+fn source_receiver_type_for_method_from_known_actual(
+    receiver: &Expr,
+    method_name: &str,
+    arg_count: usize,
+    current_type: &str,
+    receiver_actual_ty: JavaType,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+) -> Option<(String, JavaType)> {
+    if let Some(owner) = source_static_type_receiver(receiver, current_type, symbols, env) {
+        return Some((owner.clone(), JavaType::Named { name: owner, args: Vec::new() }));
+    }
+    if is_package_qualified_type_fragment(receiver, env)
+        && let Some(parts) = field_access_segments(receiver)
+        && parts.last().is_some_and(|part| starts_like_type_name(part))
+    {
+        return source_receiver_type_from_actual(
+            JavaType::Named {
+                name: parts.join("."),
+                args: vec![],
+            },
+            symbols,
+        );
+    }
     let JavaType::Named { name, args } = &receiver_actual_ty else {
-        return source_receiver_type(receiver, current_type, symbols, env);
+        return source_receiver_type_from_known_actual(
+            receiver,
+            current_type,
+            receiver_actual_ty.clone(),
+            symbols,
+            env,
+        );
     };
     if !args.is_empty() {
-        return source_receiver_type(receiver, current_type, symbols, env);
+        return source_receiver_type_from_known_actual(
+            receiver,
+            current_type,
+            receiver_actual_ty.clone(),
+            symbols,
+            env,
+        );
     }
     let Some(bound) = env
         .type_param_bound(name)
         .cloned()
         .or_else(|| symbols.type_param_bound_for(current_type, name))
     else {
-        return source_receiver_type(receiver, current_type, symbols, env);
+        return source_receiver_type_from_known_actual(
+            receiver,
+            current_type,
+            receiver_actual_ty.clone(),
+            symbols,
+            env,
+        );
     };
     let mut candidates = Vec::new();
     collect_intersection_bound_candidates(&bound, &mut candidates);
@@ -6845,7 +7107,15 @@ fn source_receiver_type_for_method(
                 .then(|| (owner, candidate.clone()))
         })
         .next()
-        .or_else(|| source_receiver_type(receiver, current_type, symbols, env))
+        .or_else(|| {
+            source_receiver_type_from_known_actual(
+                receiver,
+                current_type,
+                receiver_actual_ty.clone(),
+                symbols,
+                env,
+            )
+        })
 }
 
 fn collect_intersection_bound_candidates<'a>(bound: &'a JavaType, out: &mut Vec<&'a JavaType>) {
@@ -6873,9 +7143,8 @@ fn source_static_type_receiver(
     symbols: &ProgramSymbols,
     env: &TypeEnv,
 ) -> Option<String> {
-    let Expr::Var(name) = receiver else {
-        return None;
-    };
+    let parts = field_access_segments(receiver)?;
+    let name = parts.first()?;
     // Java value bindings shadow type names at an expression receiver.  A
     // field such as `Parser.parser` is still an instance value even when its
     // normalized spelling collides with the source type `Parser`; treating it
@@ -6883,6 +7152,19 @@ fn source_static_type_receiver(
     if env.local_type(name).is_some() || env.field_type_exact(name).is_some() {
         return None;
     }
+    // A source field in a type-qualified prefix wins as an expression value,
+    // even when a nested declaration has the same name. Do not turn it into
+    // a type qualifier merely because the complete spelling names a type.
+    for index in 1..parts.len() {
+        let prefix = parts[..index].join(".");
+        let owner = symbols.lexical_source_type_name(&prefix, current_type)
+            .unwrap_or_else(|| symbols.source_type_name(&prefix).to_string());
+        if symbols.field_for_from(&owner, &parts[index], current_type).is_some() {
+            return None;
+        }
+    }
+    let name = parts.join(".");
+    let name = env.static_type_alias(&name).unwrap_or(&name);
     let source_name = symbols
         .lexical_source_type_name(name, current_type)
         .unwrap_or_else(|| symbols.source_type_name(name).to_string());
@@ -6978,6 +7260,215 @@ fn infer_stream_map_return_type(
     })
 }
 
+/// Resolve the written qualifier before expanding imports. A source member
+/// type or value binding must never leave native intrinsic metadata behind.
+fn unshadowed_intrinsic_static_owner(
+    receiver: &Expr,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+) -> Option<String> {
+    let written = match receiver {
+        Expr::Var(owner) => owner.clone(),
+        other => crate::stdlib::qualified_static_owner_java_name(other)?,
+    };
+    let root = written.split('.').next()?;
+    if env.local_type(root).is_some() || env.field_type(root).is_some()
+        || symbols.lexical_source_type_name(&written, current_type).is_some()
+        || symbols.source_type_kind(&written).is_some()
+    { return None; }
+    let owner = env.static_type_alias(&written).unwrap_or(&written);
+    symbols.source_type_kind(owner).is_none().then(|| owner.to_string())
+}
+
+/// Instantiate the genuine Java Optional result before nullable storage
+/// overlays are applied. A null Optional reference is a separate layer.
+fn native_optional_empty_call(
+    receiver: &Expr,
+    name: &str,
+    args: &[Expr],
+    type_args: &[JavaType],
+    expected: Option<&JavaType>,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+) -> Option<ResolvedCall> {
+    if name != "empty" || !args.is_empty() || type_args.len() > 1 { return None; }
+    let owner = unshadowed_intrinsic_static_owner(receiver, current_type, symbols, env)?;
+    let crate::call_plan::CallTargetPlan::NativeJavaStatic {
+        method: crate::call_plan::NativeJavaStaticMethod::OptionalEmpty,
+    } = crate::call_plan::plan_native_java_static_owner_call(&owner, name, Some(args), env)? else { return None; };
+    let expected_element = expected.and_then(|ty| match ty {
+        JavaType::Named { name, args } if args.len() == 1
+            && matches!(name.as_str(), "Optional" | "java.util.Optional")
+            && symbols.source_type_kind(name).is_none() => args.first(),
+        _ => None,
+    });
+    let result = type_args.first().cloned().or_else(|| expected_element.cloned())
+        .unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() });
+    Some(ResolvedCall {
+        declaring_type: "java.util.Optional".into(), rust_name: "empty".into(), kind: CallKind::Static,
+        type_args: vec![result.clone()],
+        return_type: JavaType::Named { name: "java.util.Optional".into(), args: vec![result] },
+        arg_target_types: Vec::new(), arg_coercions: Vec::new(),
+    })
+}
+
+/// The logical generic factory contract is independent of solved nullable
+/// result storage. Explicit method arguments win over contextual inference.
+fn native_stream_generate_call(
+    receiver: &Expr,
+    name: &str,
+    args: &[Expr],
+    type_args: &[JavaType],
+    expected: Option<&JavaType>,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+    facts: &ResolverExternalFacts<'_>,
+) -> Option<ResolvedCall> {
+    if name != "generate" || args.len() != 1 || type_args.len() > 1 { return None; }
+    // A lexical member type owns its original Java spelling before an
+    // imported platform alias is expanded. Otherwise a nested Stream can
+    // leave a native Supplier formal on an ordinary source-owned call.
+    unshadowed_intrinsic_static_owner(receiver, current_type, symbols, env)?;
+    let crate::call_plan::CallTargetPlan::NativeCollectionStatic {
+        method: crate::call_plan::NativeCollectionStaticMethod::StreamGenerate,
+    } = crate::call_plan::plan_native_collection_static_call(
+        Some(receiver), name, None, env, facts,
+    )? else { return None; };
+    let expected_element = expected.and_then(|ty| match ty {
+        JavaType::Named { name, args } if args.len() == 1
+            && symbols.source_type_kind(name).is_none()
+            && crate::stdlib::canonical_external_receiver_type_key(name) == "Stream" => args.first(),
+        _ => None,
+    });
+    let result = type_args.first().cloned().or_else(|| expected_element.cloned())
+        .or_else(|| supplier_nominal_result_type(&args[0], current_type, symbols, env, facts))
+        .unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() });
+    let result = if matches!(&result, JavaType::Unknown(name) if name == "null") {
+        JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() }
+    } else { result };
+    Some(ResolvedCall {
+        declaring_type: "java.util.stream.Stream".into(), rust_name: "generate".into(),
+        kind: CallKind::Static, type_args: vec![result.clone()],
+        return_type: JavaType::Named {
+            name: "java.util.stream.Stream".into(), args: vec![result.clone()],
+        },
+        arg_target_types: vec![JavaType::Named {
+            name: "java.util.function.Supplier".into(),
+            args: vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(result))))],
+        }],
+        arg_coercions: Vec::new(),
+    })
+}
+
+pub(crate) fn native_supplier_nominal_result_type(
+    supplier: &Expr,
+    current_type: &str,
+    source_symbols: &SourceSymbols,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> Option<JavaType> {
+    supplier_nominal_result_type(supplier, current_type, &source_symbols.symbols,
+        env, &ResolverExternalFacts::new(facts))
+}
+
+fn supplier_nominal_result_type(
+    supplier: &Expr,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+    facts: &ResolverExternalFacts<'_>,
+) -> Option<JavaType> {
+    match supplier {
+        Expr::Lambda { params, body } if params.is_empty() => match body {
+            LambdaBody::Expr(value) => Some(infer_resolver_expr_type_with_facts(
+                value, current_type, symbols, env, facts,
+            )),
+            LambdaBody::Block(block) => supplier_block_nominal_result_type(
+                block, current_type, symbols, &mut env.clone(), facts,
+            ),
+        },
+        Expr::MethodReference { target, method, receiver } => {
+            if method == "new" {
+                let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(target) else { return None; };
+                let owner = env.static_type_alias(&name).unwrap_or(&name);
+                let ty = JavaType::Named { name: symbols.source_type_name(owner).into(), args };
+                return resolve_same_class_constructor(
+                    &[], &symbols.constructors_for_new(owner, current_type), symbols,
+                    facts, Some(&ty), env,
+                ).ok().flatten().map(|call| call.constructed_type);
+            }
+            if let Some(receiver) = receiver.as_deref()
+                && !matches!(receiver, Expr::Var(_) | Expr::This | Expr::Super)
+            {
+                let ty = infer_resolver_expr_type_with_facts(receiver, current_type, symbols, env, facts);
+                let methods = symbols.methods_for_hierarchy(&java_type_simple_name(&ty));
+                if let Ok(Some(selected)) = resolve_same_class_call(
+                    method, &[], &methods, symbols, facts, Some(&ty), env,
+                ) { return Some(selected.call.return_type); }
+            }
+            resolve_source_method_reference_with_symbols(
+                target, method, &[], current_type, symbols, env, facts,
+            ).map(|call| call.return_type).or_else(|| {
+                let ty = method_reference_target_type(target, env, symbols)
+                    .unwrap_or_else(|| crate::parser::parse_hierarchy_type(
+                        env.static_type_alias(target).unwrap_or(target),
+                    ));
+                crate::stdlib::known_external_method_return_type_for_call(Some(&ty), method, &[])
+            })
+        },
+        other => {
+            let ty = infer_resolver_expr_type_with_facts(other, current_type, symbols, env, facts);
+            let JavaType::Named { name, args } = &ty else { return None; };
+            if symbols.source_type_kind(name).is_some() {
+                let actual = symbols.source_supertype_args(&ty, "java.util.function.Supplier")
+                    .or_else(|| symbols.source_supertype_args(&ty, "Supplier"))?;
+                return actual.first().map(crate::types::generic_read_type);
+            }
+            let sam = crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(&ty)?;
+            (sam.inputs().is_empty() && sam.method() == "get")
+                .then(|| sam.return_type(args)).flatten()
+        },
+    }
+}
+
+fn supplier_block_nominal_result_type(
+    block: &Block,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &mut TypeEnv,
+    facts: &ResolverExternalFacts<'_>,
+) -> Option<JavaType> {
+    let mut result: Option<JavaType> = None;
+    for stmt in &block.statements {
+        let next = match stmt {
+            Stmt::VarDecl { name, ty, .. } => { env.insert_local(name.clone(), ty.clone()); None },
+            Stmt::Return(Some(value)) => Some(infer_resolver_expr_type_with_facts(
+                value, current_type, symbols, env, facts,
+            )),
+            Stmt::If { then_block, else_block, .. } => {
+                let a = supplier_block_nominal_result_type(then_block, current_type, symbols, &mut env.clone(), facts);
+                let b = else_block.as_ref().and_then(|block| supplier_block_nominal_result_type(
+                    block, current_type, symbols, &mut env.clone(), facts,
+                ));
+                match (a,b) { (Some(a),Some(b)) => Some(resolver_common_type(&a,&b,symbols,facts)),
+                    (a,b) => a.or(b) }
+            },
+            Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. }
+            | Stmt::While { body: block, .. } | Stmt::DoWhile { body: block, .. }
+            | Stmt::For { body: block, .. } | Stmt::EnhancedFor { body: block, .. } =>
+                supplier_block_nominal_result_type(block, current_type, symbols, &mut env.clone(), facts),
+            _ => None,
+        };
+        if let Some(next) = next {
+            result = Some(match result { Some(previous) => resolver_common_type(&previous,&next,symbols,facts), None => next });
+        }
+    }
+    result
+}
+
 fn native_iterator_factory_call(
     receiver: &Expr,
     name: &str,
@@ -6987,7 +7478,7 @@ fn native_iterator_factory_call(
     facts: &FactSet,
 ) -> Option<ResolvedCall> {
     use crate::call_plan::{CallTargetPlan, NativeCollectionStaticMethod};
-    if arg_types.len() != 2 {
+    if !matches!(arg_types.len(), 1 | 2) {
         return None;
     }
     let written = match receiver {
@@ -7008,6 +7499,29 @@ fn native_iterator_factory_call(
     else {
         return None;
     };
+    if let NativeCollectionStaticMethod::PrimitiveStreamGenerate { kind } = method {
+        if arg_types.len() != 1 {
+            return None;
+        }
+        return Some(ResolvedCall {
+            declaring_type: format!("java.util.stream.{}", kind.java_name()),
+            rust_name: "generate".into(),
+            kind: CallKind::Static,
+            type_args: Vec::new(),
+            return_type: JavaType::Named {
+                name: format!("java.util.stream.{}", kind.java_name()),
+                args: Vec::new(),
+            },
+            arg_target_types: vec![JavaType::Named {
+                name: format!("java.util.function.{}", kind.supplier_name()),
+                args: Vec::new(),
+            }],
+            arg_coercions: Vec::new(),
+        });
+    }
+    if arg_types.len() != 2 {
+        return None;
+    }
     let input =
         crate::types::optional_element_type(&arg_types[0]).unwrap_or_else(|| arg_types[0].clone());
     let (owner, input_name, output_name, second) = match method {
@@ -7370,7 +7884,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
     external_index: &ExternalFactLookupIndex<'_>,
 ) -> Option<Expr> {
     use crate::call_plan::CallTargetPlan;
-    if method == "new" || matches!(target, "this" | "self") {
+    if matches!(target, "this" | "self") {
         return None;
     }
     let owner = env.static_type_alias(target).unwrap_or(target);
@@ -7417,6 +7931,25 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         .iter()
         .map(|param| Expr::Var(param.name.clone()))
         .collect::<Vec<_>>();
+    if method == "new" {
+        // Native constructor callbacks need the same typed body for effect
+        // inference as emission. Creating the reference is infallible; array
+        // null/range/name failures belong to invocation of its SAM contract.
+        crate::call_plan::plan_native_string_constructor(
+            &target_type, arguments.len(), Some((&arguments, &types)),
+        )?;
+        return Some(Expr::Lambda {
+            params,
+            body: LambdaBody::Expr(Box::new(Expr::New {
+                ty: target_type,
+                infer_type_arguments: false,
+                qualifier: None,
+                args: arguments,
+                body: None,
+                resolved: None,
+            })),
+        });
+    }
     let lexical = receiver
         .cloned()
         .unwrap_or_else(|| crate::parser::parse_expr(target));
@@ -7460,6 +7993,13 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
                     | CallTargetPlan::NativeCollectionMethod { .. }
                     | CallTargetPlan::ExternalFacadeReceiver { .. }
             )
+            // A selected native ABI can admit Java invocation conversions
+            // (notably unboxing) before the target classifier recognizes the
+            // synthetic SAM body. Keep that typed invocation for result and
+            // effect analysis instead of dropping its contract.
+            && crate::call_plan::facade_abi_for_receiver_call(
+                &receiver, method, &args, facts, external_index, &types,
+            ).is_none()
         {
             return None;
         }
@@ -7488,7 +8028,20 @@ pub(crate) fn resolve_source_method_reference_with_input_types(
     env: &TypeEnv,
     facts: &FactSet,
 ) -> Option<ResolvedCall> {
-    let symbols = &source_symbols.symbols;
+    resolve_source_method_reference_with_symbols(
+        target, method, inputs, current_type, &source_symbols.symbols, env, facts,
+    )
+}
+
+fn resolve_source_method_reference_with_symbols(
+    target: &str,
+    method: &str,
+    inputs: &[JavaType],
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> Option<ResolvedCall> {
     let bound_type = if matches!(target, "this" | "self") {
         Some(JavaType::Named {
             name: current_type.to_string(),
@@ -7500,7 +8053,15 @@ pub(crate) fn resolve_source_method_reference_with_input_types(
     let owner = bound_type
         .as_ref()
         .map(java_type_simple_name)
-        .unwrap_or_else(|| env.static_type_alias(target).unwrap_or(target).to_string());
+        .unwrap_or_else(|| {
+            // Search lexical scope using the Java spelling, never the expanded
+            // import owner: Base -> q.Base must not become Host.q.Base.
+            symbols.lexical_source_type_name(target, current_type)
+                .unwrap_or_else(|| {
+                    let owner = env.static_type_alias(target).unwrap_or(target);
+                    symbols.source_type_name(owner).to_string()
+                })
+        });
     let methods = symbols.methods_for_hierarchy(&owner);
     let select = |static_call: bool, args: &[JavaType], receiver: Option<&JavaType>| {
         let candidates = methods
@@ -7529,6 +8090,91 @@ pub(crate) fn resolve_source_method_reference_with_input_types(
         (Some(call), None) | (None, Some(call)) => Some(call),
         _ => None,
     }
+}
+
+/// The selected Java reference has an implicit receiver input only for a
+/// type-qualified instance invocation. Declaration arity cannot identify this:
+/// expanded varargs can consume zero or several SAM inputs.
+pub(crate) fn source_method_reference_receiver_is_input(
+    target: &str,
+    receiver: Option<&Expr>,
+    call: &ResolvedCall,
+    source_symbols: &SourceSymbols,
+    env: &TypeEnv,
+) -> bool {
+    call.kind == CallKind::Instance
+        && !matches!(target, "this" | "self" | "super")
+        && receiver.is_none_or(|receiver| matches!(receiver, Expr::Var(_)))
+        && method_reference_target_type(target, env, &source_symbols.symbols).is_none()
+}
+
+/// A creation cast can reuse an enclosing callback contract only when it
+/// names exactly the same Java SAM. Equal erasures or compatible wildcard
+/// descriptors are insufficient: the cast itself owns overload selection.
+pub(crate) fn exact_functional_creation_cast_inner<'a>(
+    arg: &'a Expr,
+    expected_nominal_sam: &JavaType,
+    current_type: &str,
+    source_symbols: &SourceSymbols,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> Option<&'a Expr> {
+    let Expr::Cast { ty, expr } = arg else {
+        return None;
+    };
+    if !matches!(expr.as_ref(), Expr::Lambda { .. } | Expr::MethodReference { .. }) {
+        return None;
+    }
+    let symbols = &source_symbols.symbols;
+    let canonical = |ty: &JavaType, selected_nominal: bool| -> Option<JavaType> {
+        let JavaType::Named { name, args } = ty else {
+            // In particular, a marker-bearing intersection is not an identity
+            // cast to one of its component interfaces.
+            return None;
+        };
+        let owner = if selected_nominal
+            && (name.contains('.') || name.contains('$'))
+            && symbols.source_type_kind(name).is_some()
+        {
+            // The formal can already contain a selected canonical owner.
+            // Never turn imported q.Base into a lexical Host.q.Base here.
+            symbols.source_type_name(name).to_string()
+        } else {
+            // Resolve the cast's original Java spelling before expanding an
+            // import alias, matching ordinary method-reference selection.
+            symbols.lexical_source_type_name(name, current_type)
+                .unwrap_or_else(|| {
+                    let owner = env.static_type_alias(name).unwrap_or(name);
+                    symbols.source_type_name(owner).to_string()
+                })
+        };
+        let candidate = JavaType::Named { name: owner.clone(), args: args.clone() };
+        if symbols.source_type_kind(&owner).is_some() {
+            source_symbols.source_functional_interface_call(&candidate)?;
+            return Some(candidate);
+        }
+        crate::effective_facts::EffectiveFacts::new(facts)
+            .native_functional_carrier(&candidate)?;
+        let external_owner = crate::stdlib::canonical_external_receiver_type_key(&owner);
+        Some(JavaType::Named {
+            // Carrier recognition accepts the platform's short and qualified
+            // spellings. Use its nominal owner normalization too; do not use
+            // equal invocation shapes or arbitrary qualified-name suffixes.
+            name: crate::stdlib::native_functional_owner(&external_owner).to_string(),
+            // Deliberately structural: do not guess binder identity or erase
+            // distinctions between Number, Integer and wildcard arguments.
+            args: args.clone(),
+        })
+    };
+    let cast_descriptor = canonical(ty, false)?;
+    let expected_descriptor = canonical(expected_nominal_sam, true).or_else(|| {
+        // This query is used only at a known callback boundary. Its solved
+        // physical slot can have an outer nullable carrier; a genuine source
+        // SAM named Optional was already recognized by the direct query.
+        crate::types::optional_element_type(expected_nominal_sam)
+            .and_then(|payload| canonical(&payload, true))
+    })?;
+    (cast_descriptor == expected_descriptor).then_some(expr.as_ref())
 }
 
 pub(crate) fn resolve_source_method_reference_with_receiver(
@@ -10483,6 +11129,7 @@ pub(crate) fn fold_constant_declarations(
 
             let Some(value) =
                 crate::source_constant_values::fold_constant_expr(initializer, &owner_scope)
+                    .and_then(|value| value.for_assignment(&declaration.field.ty))
             else {
                 continue;
             };
@@ -12095,6 +12742,201 @@ fn collect_assignment_target_name(expr: &Expr, out: &mut HashSet<String>) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn generic_stream_generate_nominal_inference_preserves_explicit_and_expected_results() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("class Base {} class Child extends Base {} class Host {}");
+        let symbols = ProgramSymbols::from_program(&parsed.program);
+        let facts = FactSet::default();
+        let external = ResolverExternalFacts::new(&facts);
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut env = TypeEnv::new();
+        env.insert_local("supplier", parse("java.util.function.Supplier<Child>"));
+        let receiver = Expr::Var("Stream".into());
+        let args = vec![Expr::Var("supplier".into())];
+        let inferred = native_stream_generate_call(&receiver, "generate", &args, &[], None,
+            "Host", &symbols, &env, &external).unwrap();
+        assert_eq!(inferred.return_type, parse("java.util.stream.Stream<Child>"));
+        let expected = parse("java.util.stream.Stream<Base>");
+        let widened = native_stream_generate_call(&receiver, "generate", &args, &[], Some(&expected),
+            "Host", &symbols, &env, &external).unwrap();
+        assert_eq!(widened.return_type, expected);
+        assert_eq!(widened.arg_target_types, vec![parse("java.util.function.Supplier<? extends Base>")]);
+        let explicit = native_stream_generate_call(&receiver, "generate", &args, &[parse("Child")], Some(&expected),
+            "Host", &symbols, &env, &external).unwrap();
+        assert_eq!(explicit.return_type, inferred.return_type, "explicit arguments cannot be widened by context");
+        let optional = native_stream_generate_call(&receiver, "generate", &args,
+            &[parse("java.util.Optional<Child>")], None, "Host", &symbols, &env, &external).unwrap();
+        assert_eq!(optional.return_type, parse("java.util.stream.Stream<java.util.Optional<Child>>"));
+    }
+
+    #[test]
+    fn generic_stream_generate_zero_input_reference_selects_no_argument_overload() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("class Host { String next() { return null; } int next(int n) { return n; } }");
+        let symbols = ProgramSymbols::from_program(&parsed.program);
+        let facts = FactSet::default();
+        let external = ResolverExternalFacts::new(&facts);
+        let supplier = Expr::MethodReference { target: "this".into(), method: "next".into(), receiver: Some(Box::new(Expr::This)) };
+        let call = native_stream_generate_call(&Expr::Var("Stream".into()), "generate", &[supplier],
+            &[], None, "Host", &symbols, &TypeEnv::new(), &external).unwrap();
+        assert_eq!(call.return_type, crate::parser::parse_hierarchy_type("java.util.stream.Stream<String>"));
+        assert!(native_stream_generate_call(&Expr::Var("Stream".into()), "generate", &[],
+            &[], None, "Host", &symbols, &TypeEnv::new(), &external).is_none());
+    }
+
+    #[test]
+    fn generic_stream_generate_and_optional_empty_respect_source_owners() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("class Stream {} class Optional<T> {} class Host {}");
+        let symbols = ProgramSymbols::from_program(&parsed.program);
+        let facts = FactSet::default();
+        let external = ResolverExternalFacts::new(&facts);
+        let mut env = TypeEnv::new();
+        assert!(native_stream_generate_call(&Expr::Var("Stream".into()), "generate",
+            &[Expr::Literal(crate::java_ir::Literal::Null)], &[], None,
+            "Host", &symbols, &env, &external).is_none());
+        assert!(native_optional_empty_call(&Expr::Var("Optional".into()), "empty", &[], &[], None, "Host", &symbols, &env).is_none());
+        env.insert_local("java", crate::parser::parse_hierarchy_type("Host"));
+        assert!(native_stream_generate_call(&Expr::FieldAccess(Box::new(Expr::FieldAccess(
+            Box::new(Expr::FieldAccess(Box::new(Expr::Var("java".into())), "util".into())), "stream".into())), "Stream".into()),
+            "generate", &[Expr::Literal(crate::java_ir::Literal::Null)], &[], None,
+            "Host", &symbols, &env, &external).is_none());
+    }
+
+    #[test]
+    fn generic_stream_generate_resolved_metadata_keeps_nested_source_and_qualified_native_owners() {
+        use super::*;
+        for imports in ["", "import java.util.stream.Stream;"] {
+            let parsed = crate::parser::parse_java_source(&format!(r#"
+                {imports}
+                class NestedStreamOwnerProbe {{
+                    static class Stream {{
+                        static Object generate(Object source) {{ return source; }}
+                    }}
+                    static Object source() {{ return Stream.generate(null); }}
+                    static java.util.stream.Stream<String> nativeValues() {{
+                        return java.util.stream.Stream.<String>generate(null);
+                    }}
+                }}
+            "#));
+            let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let owner = &resolved.program.types[0];
+            let selected = |name: &str| owner.members.iter().find_map(|member| {
+                let Member::Method(method) = member else { return None; };
+                if method.name != name { return None; }
+                let Stmt::Return(Some(Expr::Call { resolved, .. })) =
+                    &method.body.as_ref()?.statements[0] else { return None; };
+                resolved.as_ref()
+            }).unwrap_or_else(|| panic!("selected {name} call"));
+            let source = selected("source");
+            assert_eq!(source.declaring_type, "NestedStreamOwnerProbe.Stream", "{imports}");
+            assert_eq!(source.arg_target_types.len(), 1);
+            assert!(matches!(&source.arg_target_types[0], JavaType::Named { name, args }
+                if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object")),
+                "source formal must not become Supplier: {source:?}");
+            let native = selected("nativeValues");
+            assert_eq!(native.declaring_type, "java.util.stream.Stream", "{imports}");
+            assert_eq!(native.arg_target_types,
+                vec![crate::parser::parse_hierarchy_type("java.util.function.Supplier<? extends String>")]);
+        }
+    }
+
+    #[test]
+    fn generic_stream_optional_empty_resolved_metadata_keeps_nested_source_and_qualified_native_owners() {
+        use super::*;
+        for imports in ["", "import java.util.Optional;"] {
+            for generic in [false, true] {
+                let parameters = if generic { "<T>" } else { "" };
+                let arguments = if generic { "<String>" } else { "" };
+                let parsed = crate::parser::parse_java_source(&format!(r#"
+                    {imports}
+                    class NestedOptionalOwnerProbe {{
+                        static class Optional{parameters} {{
+                            static Optional{arguments} empty() {{ return new Optional{arguments}(); }}
+                        }}
+                        static Optional{arguments} source() {{ return Optional.empty(); }}
+                        static java.util.Optional<String> nativeValues() {{
+                            return java.util.Optional.<String>empty();
+                        }}
+                    }}
+                "#));
+                let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+                assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+                let owner = &resolved.program.types[0];
+                let selected = |name: &str| owner.members.iter().find_map(|member| {
+                    let Member::Method(method) = member else { return None; };
+                    if method.name != name { return None; }
+                    let Stmt::Return(Some(Expr::Call { resolved, .. })) =
+                        &method.body.as_ref()?.statements[0] else { return None; };
+                    resolved.as_ref()
+                }).unwrap_or_else(|| panic!("selected {name} call"));
+                let source = selected("source");
+                assert_eq!(source.declaring_type, "NestedOptionalOwnerProbe.Optional",
+                    "generic={generic}, {imports}");
+                assert_eq!(source.return_type, crate::parser::parse_hierarchy_type(&format!(
+                    "NestedOptionalOwnerProbe.Optional{arguments}"
+                )), "source Optional result must not acquire platform identity");
+                assert!(source.arg_target_types.is_empty());
+                let native = selected("nativeValues");
+                assert_eq!(native.declaring_type, "java.util.Optional", "generic={generic}, {imports}");
+                assert_eq!(native.return_type, crate::parser::parse_hierarchy_type("java.util.Optional<String>"));
+                assert!(native.arg_target_types.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn generic_stream_optional_empty_uses_lambda_result_context_in_conditional_arm() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("import java.util.function.Supplier; import java.util.Optional; class Host { Supplier<Optional<String>> make() { return () -> true ? null : Optional.empty(); } }");
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let method = resolved.program.types[0].members.iter().find_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        }).unwrap();
+        let Stmt::Return(Some(Expr::Lambda { body: LambdaBody::Expr(value), .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("lambda return"); };
+        let Expr::Ternary { else_expr, .. } = value.as_ref() else { panic!("conditional"); };
+        let Expr::Call { resolved: Some(call), .. } = else_expr.as_ref() else { panic!("empty factory"); };
+        assert_eq!(call.return_type, crate::parser::parse_hierarchy_type("java.util.Optional<String>"));
+    }
+
+    #[test]
+    fn fluent_receiver_inference_work_is_linear_and_preserves_result_type() {
+        use super::*;
+        let parsed = crate::parser::parse_java_source("class Fluent {}");
+        let symbols = ProgramSymbols::from_program(&parsed.program);
+        let mut env = TypeEnv::new();
+        let builder = JavaType::Named {
+            name: "StringBuilder".into(),
+            args: vec![],
+        };
+        env.insert_local("builder", builder.clone());
+        // This is the receiver topology of StringSubstitutor.toString().
+        for depth in [6, 19, 40] {
+            let mut expr = Expr::Var("builder".into());
+            for _ in 0..depth {
+                expr = Expr::Call {
+                    receiver: Some(Box::new(expr)),
+                    name: "append".into(),
+                    type_args: vec![],
+                    args: vec![Expr::Literal(crate::java_ir::Literal::String("x".into()))],
+                    resolved: None,
+                };
+            }
+            let previous = INFERENCE_CALL_COUNT.with(|count| count.replace(Some(0)));
+            let result = infer_resolver_expr_type(&expr, "Fluent", &symbols, &env);
+            let calls = INFERENCE_CALL_COUNT.with(|count| count.replace(previous).unwrap());
+            assert_eq!(result, builder);
+            eprintln!("{depth} fluent calls: {calls} recursive inference calls");
+            assert!(
+                calls <= 64 * (depth + 1),
+                "{depth} fluent calls caused {calls} recursive inference calls"
+            );
+        }
+    }
+
+    #[test]
     fn lexical_field_identity_stops_at_static_enclosing_boundaries() {
         let parsed = crate::parser::parse_java_source(
             "class Lexical { String[] values; static String[] shared; static class Middle { String[] own; class Inner {} } }",
@@ -12362,6 +13204,170 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn method_reference_unbound_varargs_receiver_is_independent_of_packed_arity() {
+        let parsed = crate::parser::parse_java_source(
+            "interface Base { int read(int... values); }",
+        );
+        let symbols = super::source_symbols_from_program(&parsed.program);
+        let env = crate::types::TypeEnv::new();
+        let base = crate::parser::parse_hierarchy_type("Base");
+        let integer = crate::parser::parse_hierarchy_type("Integer");
+        for inputs in [vec![base.clone()], vec![base, integer.clone(), integer]] {
+            let call = super::resolve_source_method_reference_with_input_types(
+                "Base", "read", &inputs, "Base", &symbols, &env,
+                &crate::facts::FactSet::default(),
+            ).expect("unbound varargs reference must select its method");
+            assert!(super::source_method_reference_receiver_is_input(
+                "Base", None, &call, &symbols, &env,
+            ));
+            assert_eq!(call.arg_coercions.len(), inputs.len() - 1);
+            assert_eq!(call.arg_target_types.len(), 1);
+        }
+    }
+
+    #[test]
+    fn method_reference_import_owner_does_not_become_a_lexical_suffix() {
+        let imported = crate::parser::parse_java_source(
+            "package q; public class Base { public static int pick(int x) { return x; } }",
+        );
+        let host = crate::parser::parse_java_source(
+            "class Host { static class q { static class Base { static int pick(int x) { return x+1; } } } }",
+        );
+        let mut program = imported.program;
+        program.package = None;
+        program.types.extend(host.program.types);
+        let symbols = super::source_symbols_from_program(&program);
+        let mut env = crate::types::TypeEnv::new();
+        env.insert_static_type_alias("Base", "q.Base");
+        let input = crate::java_ir::JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        let selected = super::resolve_source_method_reference_with_input_types(
+            "Base", "pick", &[input], "Host", &symbols, &env,
+            &crate::facts::FactSet::default(),
+        ).expect("imported method must resolve");
+        assert_eq!(selected.declaring_type, symbols.source_type_name("q.Base"));
+        assert_ne!(selected.declaring_type, "Host.q.Base");
+    }
+
+    #[test]
+    fn exact_functional_creation_cast_keeps_source_and_native_sam_identity() {
+        let parsed = crate::parser::parse_java_source(
+            "package p; class Host { interface IntGet { int get(); } }",
+        );
+        let symbols = super::source_symbols_from_program(&parsed.program);
+        let env = crate::types::TypeEnv::new();
+        let facts = crate::facts::FactSet::default();
+        let parse = crate::parser::parse_hierarchy_type;
+        for (cast, target) in [
+            ("IntGet", "p.Host.IntGet"),
+            ("p.Host.IntGet", "IntGet"),
+            ("IntSupplier", "java.util.function.IntSupplier"),
+            ("java.util.function.IntSupplier", "IntSupplier"),
+            ("IntSupplier", "Optional<java.util.function.IntSupplier>"),
+            ("Consumer<? super Integer>", "java.util.function.Consumer<? super Integer>"),
+        ] {
+            let argument = crate::java_ir::Expr::Cast {
+                ty: parse(cast),
+                expr: Box::new(crate::java_ir::Expr::MethodReference {
+                    target: "Host".into(),
+                    method: "value".into(),
+                    receiver: None,
+                }),
+            };
+            let selected = super::exact_functional_creation_cast_inner(
+                &argument, &parse(target), "Host", &symbols, &env, &facts,
+            ).unwrap_or_else(|| panic!("exact creation cast {cast} -> {target}"));
+            let crate::java_ir::Expr::Cast { expr, .. } = &argument else { unreachable!() };
+            assert!(std::ptr::eq(selected, expr.as_ref()));
+        }
+        let lambda = crate::java_ir::Expr::Cast {
+            ty: parse("IntSupplier"),
+            expr: Box::new(crate::java_ir::Expr::Lambda {
+                params: Vec::new(),
+                body: crate::java_ir::LambdaBody::Expr(Box::new(
+                    crate::parser::parse_expr("1"),
+                )),
+            }),
+        };
+        assert!(super::exact_functional_creation_cast_inner(
+            &lambda, &parse("java.util.function.IntSupplier"), "Host", &symbols, &env, &facts,
+        ).is_some());
+    }
+
+    #[test]
+    fn functional_creation_cast_rejects_distinct_descriptors_and_non_creation_casts() {
+        let parsed = crate::parser::parse_java_source(
+            "class Host { interface IntGet { int get(); } interface Optional<T> { int get(); } static class IntSupplier { int get() { return 1; } } }",
+        );
+        let symbols = super::source_symbols_from_program(&parsed.program);
+        let env = crate::types::TypeEnv::new();
+        let facts = crate::facts::FactSet::default();
+        let parse = crate::parser::parse_hierarchy_type;
+        for (cast, target) in [
+            ("Supplier<Number>", "Supplier<Integer>"),
+            ("Consumer<Number>", "Consumer<? super Integer>"),
+            ("Supplier<Integer>", "Supplier<? extends Number>"),
+            ("IntGet", "java.util.function.IntSupplier"),
+            ("IntSupplier", "java.util.function.IntSupplier"),
+            ("other.IntSupplier", "java.util.function.IntSupplier"),
+            ("UnaryOperator<Integer>", "Function<Integer, Integer>"),
+            ("java.util.function.IntSupplier", "Optional<java.util.function.IntSupplier>"),
+        ] {
+            let argument = crate::java_ir::Expr::Cast {
+                ty: parse(cast),
+                expr: Box::new(crate::parser::parse_expr("Host::value")),
+            };
+            assert!(super::exact_functional_creation_cast_inner(
+                &argument, &parse(target), "Host", &symbols, &env, &facts,
+            ).is_none(), "different descriptor {cast} -> {target}");
+        }
+        let intersection = crate::java_ir::Expr::Cast {
+            ty: crate::java_ir::JavaType::Intersection(vec![
+                parse("java.util.function.IntSupplier"), parse("java.io.Serializable"),
+            ]),
+            expr: Box::new(crate::parser::parse_expr("Host::value")),
+        };
+        assert!(super::exact_functional_creation_cast_inner(
+            &intersection, &parse("java.util.function.IntSupplier"), "Host", &symbols, &env, &facts,
+        ).is_none());
+        let stored = crate::java_ir::Expr::Cast {
+            ty: parse("java.util.function.IntSupplier"),
+            expr: Box::new(crate::java_ir::Expr::Var("stored".into())),
+        };
+        assert!(super::exact_functional_creation_cast_inner(
+            &stored, &parse("java.util.function.IntSupplier"), "Host", &symbols, &env, &facts,
+        ).is_none());
+    }
+
+    #[test]
+    fn exact_functional_creation_cast_preserves_selected_import_owner() {
+        let imported = crate::parser::parse_java_source(
+            "package q; public interface Base { int get(); }",
+        );
+        let host = crate::parser::parse_java_source(
+            "class Host { static class q { interface Base { long get(); } } }",
+        );
+        let mut program = imported.program;
+        program.package = None;
+        program.types.extend(host.program.types);
+        let symbols = super::source_symbols_from_program(&program);
+        let mut env = crate::types::TypeEnv::new();
+        env.insert_static_type_alias("Base", "q.Base");
+        let parse = crate::parser::parse_hierarchy_type;
+        let cast = |ty: &str| crate::java_ir::Expr::Cast {
+            ty: parse(ty),
+            expr: Box::new(crate::parser::parse_expr("Host::value")),
+        };
+        assert!(super::exact_functional_creation_cast_inner(
+            &cast("Base"), &parse("q.Base"), "Host", &symbols, &env,
+            &crate::facts::FactSet::default(),
+        ).is_some());
+        assert!(super::exact_functional_creation_cast_inner(
+            &cast("q.Base"), &parse("q.Base"), "Host", &symbols, &env,
+            &crate::facts::FactSet::default(),
+        ).is_none(), "written q.Base resolves lexically, unlike the selected import owner");
     }
 
     #[test]
@@ -13015,6 +14021,37 @@ class Factory {
         }
     }
     use super::*;
+
+    #[test]
+    fn imported_nested_factory_result_survives_source_context_inference() {
+        let mut factory = crate::parser::parse_java_source(
+            r#"package factory;
+import java.util.Set;
+public class Languages {
+    public static class LanguageSet {
+        public static LanguageSet from(Set<String> values) { return new LanguageSet(); }
+    }
+}"#,
+        ).program;
+        let mut caller = crate::parser::parse_java_source(
+            r#"package caller;
+import java.util.HashSet;
+import java.util.Arrays;
+import factory.Languages.LanguageSet;
+class Use {
+    static int selected(LanguageSet value) { return 1; }
+    static int selected(String value) { return 2; }
+    static int run() { return selected(LanguageSet.from(new HashSet<>(Arrays.asList("x")))); }
+}"#,
+        ).program;
+        crate::java_naming::record_source_type_names(factory.package.as_deref(), &mut factory.types);
+        crate::java_naming::record_source_type_names(caller.package.as_deref(), &mut caller.types);
+        let mut context = factory;
+        crate::merge_program_context(&mut context, caller.clone());
+        let symbols = source_symbols_from_program(&context);
+        let resolved = resolve_program_with_source_symbols(&caller, DiagnosticBag::new(), &symbols);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}; aliases {:?}", resolved.diagnostics, symbols.symbols.canonical_type_names);
+    }
 
     #[test]
     fn nested_covariant_factory_matches_instantiated_source_supertypes() {

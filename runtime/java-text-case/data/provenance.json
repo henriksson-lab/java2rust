@@ -1,0 +1,26 @@
+{
+  "jdk": "19.0.2",
+  "generator_sha256": "b2d5646f94f27618d3b1ec42319287a0a1f0ea75016d18803fea6be2e3cc66c7",
+  "binary_sha256": "63d2e42019ac35a214b9728bb549c355402bed8cfa468ac8e9db092c0b91fbb5",
+  "code_points_examined_including_surrogates": 1114112,
+  "nonidentity_mapping_rows": 2927,
+  "property_ranges": 1844,
+  "conditional_entries": 17,
+  "distinct_word_profiles": 2,
+  "word_locale_tags": 165,
+  "jdk_class_sha256": {
+    "java/lang/Character.class": "7b9b67d0f985c0c0d36466089af027546c2c5192b8028d22f455ddc0d76d8834",
+    "java/lang/String.class": "f0f493fd0345e634cc86e88dd54f742165bf502b6eeb0b91bf5220ac78639fbf",
+    "java/lang/StringLatin1.class": "bb6ba0f56e87f134906ca8bb8cc6f3f34fc35016e6879f624570cbd2a743f65b",
+    "java/lang/StringUTF16.class": "f63ea64e1730cd1474ab869c882b624d1cf1a8df74719a8c6d43a5341436e58d",
+    "java/lang/ConditionalSpecialCasing.class": "9a95df86392ed408b12d6670d3c0d832c5c351b2f8fbf23e6bd35ef8aac6c0e7",
+    "java/lang/ConditionalSpecialCasing$Entry.class": "168df0b5ac4e68275a00077816fe1acd22041a682774f22313aa0a0365863b5a",
+    "java/text/BreakIterator.class": "a49984f17105cc40dfdde429cc52e64d5cf608be06e3ce67a8793d8136bb5b8a",
+    "sun/text/Normalizer.class": "724e536c63e2225df7b09caa6615860f700d6ece4d4a64fcb477386c682c49bb",
+    "sun/text/RuleBasedBreakIterator.class": "96f8b5154a57bb703e6d169d44eb55c4af8ea1148559ca048a4ba165615766cd",
+    "sun/text/DictionaryBasedBreakIterator.class": "8fdaca37a93cab00acf4b3cb1d0f27bc81d850e8f0443382177cd2e3674ef177",
+    "sun/text/BreakDictionary.class": "89c1bb47b068bbbec5dd5d0a699324613ee37edf9bfed44457f83b8cfff2bf73",
+    "sun/text/CompactByteArray.class": "d27e476bb7b19c1b2147511432d50c446e7b0ca08e518639faaf9995ac7336cc",
+    "sun/text/SupplementaryCharacterData.class": "28582f2c0ea99e644ecb272054f87538e7213fe6d9e0ef51b7498028e3bc1f08"
+  }
+}

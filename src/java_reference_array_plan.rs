@@ -27,8 +27,11 @@ pub(crate) fn erased_array_cast_source<'a>(
     {
         return None;
     }
+    let source_shape = infer_expr_shape_with_context(source, env, ctx);
     (matches!(source.as_ref(), Expr::Literal(Literal::Null))
-        || infer_expr_shape_with_context(source, env, ctx).dispatch == DispatchShape::ErasedObject)
+        || source_shape.dispatch == DispatchShape::ErasedObject
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts()?)
+            .native_erased_object_carrier(&source_shape.java_ty))
         .then_some(source)
 }
 

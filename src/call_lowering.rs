@@ -50,8 +50,7 @@ use crate::coercion::{
     sequence_index_of_projection, string_char_at_result_projection,
     string_compare_to_ignore_case_projection, string_compare_to_projection,
     string_equals_ignore_case_projection, string_format_projection,
-    string_from_byte_range_projection, string_from_bytes_projection,
-    string_from_char_range_projection, string_from_chars_projection, string_get_bytes_projection,
+    string_get_bytes_projection,
     string_get_bytes_result_projection, string_hash_code_projection, string_index_of_projection,
     string_join_collection_projection, string_join_varargs_projection,
     string_last_index_of_projection, string_literal_from_rust_char_literal_expr,
@@ -344,6 +343,15 @@ fn apply_native_java_instance_method(
     args: Vec<RustExpr>,
 ) -> RustExpr {
     match method {
+        NativeJavaInstanceMethod::StreamLimit => {
+            receiver_method_call_projection(receiver, "limit_result", args)
+        }
+        NativeJavaInstanceMethod::StreamSequential => {
+            receiver_method_call_projection(receiver, "sequential", args)
+        }
+        NativeJavaInstanceMethod::StreamClose => {
+            receiver_method_call_projection(receiver, "close", args)
+        }
         NativeJavaInstanceMethod::PrintStreamFormat => {
             let stream_name = "__java_format_stream";
             let text_name = "__java_format_text";
@@ -701,12 +709,14 @@ pub(crate) fn native_checked_numeric_result_projection(
     method: NativeJavaStaticMethod,
     args: &[RustExpr],
 ) -> Option<RustExpr> {
-    let (primitive, remainder) = match method {
-        NativeJavaStaticMethod::MathMultiplyExact { primitive } => (primitive, None),
+    let (primitive, remainder, operation) = match method {
+        NativeJavaStaticMethod::MathMultiplyExact { primitive } => (primitive, None, "checked_mul"),
+        NativeJavaStaticMethod::MathAddExact { primitive } => (primitive, None, "checked_add"),
+        NativeJavaStaticMethod::MathSubtractExact { primitive } => (primitive, None, "checked_sub"),
         NativeJavaStaticMethod::IntegralUnsignedDivision {
             primitive,
             remainder,
-        } => (primitive, Some(remainder)),
+        } => (primitive, Some(remainder), if remainder { "checked_rem" } else { "checked_div" }),
         _ => return None,
     };
     let [left, right] = args else {
@@ -717,6 +727,7 @@ pub(crate) fn native_checked_numeric_result_projection(
         right.clone(),
         primitive,
         remainder,
+        operation,
     ))
 }
 
@@ -726,11 +737,26 @@ fn apply_native_java_static_method(
 ) -> RustExpr {
     match method {
         NativeJavaStaticMethod::MathMultiplyExact { .. }
+        | NativeJavaStaticMethod::MathAddExact { .. }
+        | NativeJavaStaticMethod::MathSubtractExact { .. }
         | NativeJavaStaticMethod::IntegralUnsignedDivision { .. } => {
             let Some(result) = native_checked_numeric_result_projection(method, &args) else {
                 return compile_error_call("checked numeric operation requires two arguments");
             };
             crate::coercion::unwrap_result_or_panic_uncaught_java_exception(result)
+        }
+        NativeJavaStaticMethod::MathNextDown { primitive } => {
+            if args.len() != 1 {
+                return compile_error_call("Math.nextDown requires one argument");
+            }
+            function_call_projection(
+                RustExpr::path([if primitive == PrimitiveType::Double {
+                    "java_math_next_down_f64"
+                } else {
+                    "java_math_next_down_f32"
+                }]),
+                args,
+            )
         }
         NativeJavaStaticMethod::MathScalb { primitive } => {
             if args.len() != 2 {
@@ -1105,13 +1131,26 @@ fn apply_native_java_static_method(
             // primitive `char`; Java boxing therefore needs no runtime call.
             arg
         }
-        NativeJavaStaticMethod::BoxedPrimitiveValueOf { .. } => {
-            // The typed scalar argument boundary already performs primitive
-            // widening/unboxing. The existing wrapper model stores that value.
+        NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode } => {
+            let mut args = args.into_iter();
+            let Some(text) = args.next() else { return compile_error_call("numeric text factory requires text"); };
+            if decode { return compile_error_call("numeric decode requires the lossless text runtime"); }
+            let parsed = match args.next() {
+                Some(radix) => crate::coercion::primitive_parse_radix_result_projection(text, radix, primitive),
+                None => crate::coercion::primitive_parse_result_projection(text, primitive),
+            };
+            receiver_method_call_projection_exact(parsed, "map", vec![RustExpr::raw_leaf(format!("{}::value_of", crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap()))])
+        }
+        NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive } => {
+            // Arguments keep their primitive ABI; the factory creates the
+            // named wrapper header after widening or checked unboxing.
             if args.len() != 1 {
                 return compile_error_call("primitive valueOf requires one argument");
             }
-            args.into_iter().next().unwrap()
+            let value = args.into_iter().next().unwrap();
+            if let Some(wrapper) = crate::java_number_plan::numeric_wrapper_rust_name(primitive) {
+                function_call_projection(RustExpr::raw_leaf(format!("{wrapper}::value_of")), vec![value])
+            } else { value }
         }
         NativeJavaStaticMethod::CharacterToChars => {
             let Some(arg) = args.into_iter().next() else {
@@ -1286,21 +1325,7 @@ fn apply_native_java_static_method(
             };
             objects_is_null_projection(arg)
         }
-        NativeJavaStaticMethod::PatternCompile => {
-            let mut args = args.into_iter();
-            let Some(pattern) = args.next() else {
-                return compile_error_call("Pattern.compile requires one argument");
-            };
-            if args.next().is_some() {
-                return compile_error_call(
-                    "Pattern.compile with flags requires regex flag lowering",
-                );
-            }
-            function_call_projection(
-                owner_associated_path_projection("Pattern", "compile"),
-                vec![pattern],
-            )
-        }
+
     }
 }
 
@@ -1322,11 +1347,57 @@ fn apply_string_join(args: Vec<RustExpr>) -> RustExpr {
     string_join_collection_projection(delimiter, values)
 }
 
+pub(crate) fn primitive_stream_generate_projection(
+    kind: crate::call_plan::PrimitiveStreamKind,
+    supplier: RustExpr,
+) -> RustExpr {
+    let method = crate::stdlib::functional_interface_shape(kind.supplier_name())
+        .expect("primitive stream supplier descriptor")
+        .result_method_name();
+    let invoke = RustExpr::MethodCall {
+        receiver: Box::new(RustExpr::Var("__java_stream_supplier".into())),
+        method,
+        args: Vec::new(),
+    };
+    stream_generate_projection(supplier, invoke)
+}
+
+/// Retain the supplier now; run its checked invocation and output adaptation
+/// only when the stream cursor asks for another element.
+pub(crate) fn stream_generate_projection(supplier: RustExpr, invoke: RustExpr) -> RustExpr {
+    let retain = RustExpr::Closure {
+        is_move: true,
+        params: vec![RustClosureParam { pattern: "__java_stream_supplier".into(), ty: None }],
+        return_type: None,
+        body: RustClosureBody::Expr(Box::new(RustExpr::Closure {
+            is_move: true,
+            params: Vec::new(),
+            return_type: None,
+            body: RustClosureBody::Expr(Box::new(invoke)),
+        })),
+    };
+    let supplier = RustExpr::MethodCall {
+        receiver: Box::new(supplier),
+        method: "map".into(),
+        args: vec![retain],
+    };
+    function_call_projection(RustExpr::path(["JavaStream", "generate_result"]), vec![supplier])
+}
+
 fn apply_native_collection_static_method(
     method: NativeCollectionStaticMethod,
     args: Vec<RustExpr>,
 ) -> RustExpr {
     match method {
+        NativeCollectionStaticMethod::StreamGenerate => compile_error_call(
+            "generic Stream.generate requires its solved Supplier result contract",
+        ),
+        NativeCollectionStaticMethod::PrimitiveStreamGenerate { kind } => {
+            let Some(supplier) = args.into_iter().next() else {
+                return compile_error_call("primitive stream generate requires a supplier");
+            };
+            primitive_stream_generate_projection(kind, supplier)
+        }
         NativeCollectionStaticMethod::SpliteratorUnknownSize => function_call_projection(
             RustExpr::path(["JavaIteratorSpliterator", "unknown_size_result"]),
             args,
@@ -3511,7 +3582,7 @@ fn apply_new_target_with_optional_representations(
         );
     }
     if let Some(native_string) = target.native_string() {
-        return apply_native_string_new_target(native_string, args);
+        return apply_native_string_new_target(native_string, args, facts);
     }
     if target.rust_name() == "new"
         && args.len() == 1
@@ -3730,14 +3801,43 @@ fn boxed_primitive_constructor_owner(java_ty: &JavaType) -> bool {
     }
 }
 
-fn apply_native_string_new_target(target: NativeStringNewTarget, args: Vec<RustExpr>) -> RustExpr {
-    match target {
-        NativeStringNewTarget::FromString => string_from_string_constructor_expr(args),
-        NativeStringNewTarget::FromBytes => string_from_bytes_constructor_expr(args),
-        NativeStringNewTarget::FromByteRange => string_from_byte_range_constructor_expr(args),
-        NativeStringNewTarget::FromChars => string_from_chars_constructor_expr(args),
-        NativeStringNewTarget::FromCharRange => string_from_char_range_constructor_expr(args),
+fn apply_native_string_new_target(
+    target: NativeStringNewTarget,
+    args: Vec<RustExpr>,
+    facts: &FactSet,
+) -> RustExpr {
+    if let Some(function) = target.array_runtime_function() {
+        let values = args
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                if index == 0 || target.charset_argument_index() == Some(index) {
+                    force_shared_borrow_projection(value)
+                } else {
+                    value
+                }
+            })
+            .collect::<Vec<_>>();
+        let payload = unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+            RustExpr::path([function]),
+            values,
+        ));
+        return if facts.java_string_identity_representation {
+            function_call_projection(
+                RustExpr::path(["JavaString", "from_payload"]),
+                vec![payload],
+            )
+        } else {
+            receiver_method_call_projection_exact(
+                receiver_method_call_projection_exact(payload, "scalar_string", vec![]),
+                "expect",
+                vec![RustExpr::Literal(
+                    "\"Java UTF-16 requires the lossless String ABI\"".into(),
+                )],
+            )
+        };
     }
+    string_from_string_constructor_expr(args)
 }
 
 fn string_from_string_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
@@ -3746,38 +3846,6 @@ fn string_from_string_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
         .next()
         .expect("checked Java String constructor arity");
     receiver_method_call_projection_exact(value, "clone", Vec::new())
-}
-
-fn string_from_byte_range_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
-    let mut args = args.into_iter();
-    let bytes = args.next().expect("checked Java String constructor arity");
-    let offset = args.next().expect("checked Java String constructor arity");
-    let len = args.next().expect("checked Java String constructor arity");
-    string_from_byte_range_projection(bytes, offset, len)
-}
-
-fn string_from_bytes_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
-    let bytes = args
-        .into_iter()
-        .next()
-        .expect("checked Java String constructor arity");
-    string_from_bytes_projection(bytes)
-}
-
-fn string_from_chars_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
-    let chars = args
-        .into_iter()
-        .next()
-        .expect("checked Java String constructor arity");
-    string_from_chars_projection(chars)
-}
-
-fn string_from_char_range_constructor_expr(args: Vec<RustExpr>) -> RustExpr {
-    let mut args = args.into_iter();
-    let chars = args.next().expect("checked Java String constructor arity");
-    let offset = args.next().expect("checked Java String constructor arity");
-    let len = args.next().expect("checked Java String constructor arity");
-    string_from_char_range_projection(chars, offset, len)
 }
 
 fn apply_native_collection_new_target(
@@ -4315,6 +4383,20 @@ fn native_collection_new_target_kind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_generate_projection_retains_supplier_before_lazy_checked_draw() {
+        let supplier = function_call_projection(RustExpr::path(["capture_supplier"]), vec![]);
+        let draw = function_call_projection(RustExpr::path(["checked_draw_and_convert"]), vec![]);
+        let rendered = crate::emit::emit_expr(&stream_generate_projection(supplier, draw));
+        assert!(rendered.contains("JavaStream::generate_result"), "{rendered}");
+        assert_eq!(rendered.matches("capture_supplier()").count(), 1, "{rendered}");
+        assert_eq!(rendered.matches("checked_draw_and_convert()").count(), 1, "{rendered}");
+        let lazy = rendered.find("move ||").expect("zero-input lazy producer");
+        assert!(rendered.find("checked_draw_and_convert()").unwrap() > lazy, "{rendered}");
+        assert!(rendered.contains(".map(move |__java_stream_supplier|"),
+            "nullable supplier reaches checked factory without invocation: {rendered}");
+    }
 
     #[test]
     fn iterator_reads_erase_only_the_effective_object_domain() {

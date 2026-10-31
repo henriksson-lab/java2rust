@@ -57,6 +57,10 @@ pub struct FactSet {
     /// Allocation qualifiers supplied by a selected native return ABI. Keep
     /// them separate from Java nullability and from a Rust payload's spelling.
     pub native_return_allocations: HashMap<CallableKey, NativeReturnAllocationContract>,
+    pub native_argument_allocations: HashMap<CallableKey, NativeArgumentAllocationContract>,
+    /// A result retains arguments as distinct objects: placement flows without
+    /// transferring Java nullability, identity or generic child values.
+    pub native_retained_inputs: HashMap<CallableKey, NativeRetainedInputContract>,
     pub external_rust_result_facts: Vec<ExternalRustResultFact>,
     pub external_rust_return_type_facts: Vec<ExternalRustReturnTypeFact>,
     pub external_constructor_rust_result_facts: Vec<ExternalConstructorRustResultFact>,
@@ -107,6 +111,8 @@ impl Default for FactSet {
             external_crate_constructor_mapping_facts: Vec::new(),
             facade_abi_facts: Vec::new(),
             native_return_allocations: HashMap::new(),
+            native_argument_allocations: HashMap::new(),
+            native_retained_inputs: HashMap::new(),
             external_rust_result_facts: Vec::new(),
             external_rust_return_type_facts: Vec::new(),
             external_constructor_rust_result_facts: Vec::new(),
@@ -1827,6 +1833,21 @@ pub struct NativeReturnAllocationContract {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeArgumentAllocationContract {
+    /// The selected provider owns physical parameter layout, independently
+    /// of Java nullability and of a different provider's result contract.
+    pub rust_path: String,
+    pub arguments: Vec<(usize, Vec<usize>, crate::storage_strategy::StoragePlacement)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeRetainedInputContract {
+    pub rust_path: String,
+    /// Argument index, argument path, result path.
+    pub inputs: Vec<(usize, Vec<usize>, Vec<usize>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalRustResultFact {
     pub receiver_type: Option<String>,
     pub method_name: String,
@@ -2549,6 +2570,9 @@ impl FactSet {
         self.facade_abi_facts.extend(other.facade_abi_facts);
         self.native_return_allocations
             .extend(other.native_return_allocations);
+        self.native_argument_allocations
+            .extend(other.native_argument_allocations);
+        self.native_retained_inputs.extend(other.native_retained_inputs);
         self.external_rust_result_facts
             .extend(other.external_rust_result_facts);
         self.external_rust_return_type_facts
@@ -3091,6 +3115,21 @@ impl FactSet {
         ))
     }
 
+    pub(crate) fn native_argument_allocation_for_abi(
+        &self,
+        abi: &FacadeAbiFact,
+    ) -> Option<&NativeArgumentAllocationContract> {
+        let contract = self.native_argument_allocations.get(&abi.key)?;
+        (contract.rust_path == abi.rust_path).then_some(contract)
+    }
+
+    pub(crate) fn native_retained_input_for_abi(
+        &self, abi: &FacadeAbiFact,
+    ) -> Option<&NativeRetainedInputContract> {
+        let contract = self.native_retained_inputs.get(&abi.key)?;
+        (contract.rust_path == abi.rust_path).then_some(contract)
+    }
+
     pub(crate) fn native_return_allocation_for(
         &self,
         receiver: &str,
@@ -3113,6 +3152,7 @@ impl FactSet {
                     && self.model_fact_applies_to_owner(key.owner_type(), fact.provenance)
             }),
             arg_types,
+            self,
         )
         .or_else(|| {
             if callable_key_simple_owner_alias_is_ambiguous(
@@ -3127,6 +3167,7 @@ impl FactSet {
                         && self.model_fact_applies_to_owner(key.owner_type(), fact.provenance)
                 }),
                 arg_types,
+                self,
             )
         })
     }
@@ -4225,15 +4266,72 @@ fn callable_key_simple_owner_alias_is_ambiguous<'a>(
 fn find_facade_abi_for_call<'a>(
     facts: impl Iterator<Item = &'a FacadeAbiFact>,
     arg_types: &[JavaType],
+    model: &FactSet,
 ) -> Option<&'a FacadeAbiFact> {
     facts
-        .filter(|fact| callable_key_params_match_java_types(fact.key.params(), arg_types))
-        .max_by_key(|fact| {
+        .filter_map(|fact| {
+            facade_invocation_widening_cost(fact.key.params(), arg_types, model)
+                .map(|cost| (fact, cost))
+        })
+        .max_by_key(|(fact, (phase, cost))| {
             (
                 fact.provenance == FactProvenance::UserOverride,
+                std::cmp::Reverse(*phase),
                 callable_key_param_specificity(fact.key.params()),
+                std::cmp::Reverse(*cost),
             )
         })
+        .map(|(fact, _)| fact)
+}
+
+// Runtime ABI selection follows Java invocation conversions. Keep ordinary
+// fact-pattern matching exact: a fact describing an int value is not evidence
+// about every smaller primitive. Only the selected call may widen arguments.
+pub(crate) fn native_invocation_unboxed_primitive(
+    ty: &JavaType,
+    facts: &FactSet,
+) -> Option<crate::java_ir::PrimitiveType> {
+    let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+    let JavaType::Named { name, args } = &ty else { return None; };
+    if !args.is_empty() || !facts.model_fact_applies_to_owner(name, FactProvenance::BuiltinExternalModel) {
+        return None;
+    }
+    crate::stdlib::boxed_primitive_type(&crate::stdlib::canonical_external_receiver_type_key(name))
+}
+
+fn facade_invocation_widening_cost(
+    params: &[TypePattern], arg_types: &[JavaType], facts: &FactSet,
+) -> Option<(u8, usize)> {
+    if params.len() != arg_types.len() {
+        return None;
+    }
+    params.iter().zip(arg_types).try_fold((0, 0), |(phase, cost), (pattern, actual)| {
+        if type_pattern_matches_java_type(pattern, actual) {
+            return Some((phase, cost));
+        }
+        let TypePattern::Exact(key) = pattern else { return None; };
+        let formal = crate::parser::parse_hierarchy_type(key.as_str());
+        let unboxed = native_invocation_unboxed_primitive(actual, facts);
+        // A known reference widening remains in Java's strict invocation
+        // phase, ahead of primitive unboxing. Object is the least specific
+        // reference target; the ordinary exact-pattern path stays unchanged.
+        if unboxed.is_some() && let JavaType::Named { name, .. } = &formal
+            && facts.model_fact_applies_to_owner(name, FactProvenance::BuiltinExternalModel)
+            && facts.hierarchy_subtype_policy(
+                &crate::types::optional_element_type(actual).unwrap_or_else(|| actual.clone()), &formal,
+            ).reaches()
+        {
+            let broad = crate::stdlib::canonical_external_receiver_type_key(name) == "Object";
+            return Some((phase, cost + if broad { 100 } else { 1 }));
+        }
+        let JavaType::Primitive(to) = formal else { return None; };
+        let (from, invocation_phase) = match actual {
+            JavaType::Primitive(from) => (*from, 0),
+            _ => (unboxed?, 1),
+        };
+        crate::types::primitive_widening_steps(from, to)
+            .map(|steps| (phase.max(invocation_phase), cost + usize::from(steps)))
+    })
 }
 
 fn callable_key_params_match_java_types(params: &[TypePattern], arg_types: &[JavaType]) -> bool {
@@ -5639,6 +5737,112 @@ fn push_java_type_conflict(
 mod tests {
     use super::*;
     use crate::java_ir::PrimitiveType;
+
+    #[test]
+    fn facade_overloads_rank_legal_primitive_invocation_conversions() {
+        let model = FactSet::default();
+        let abi = |formal: &str| FacadeAbiFact {
+            key: CallableKey::method_with_params("NumericFacade", "take", Staticness::Instance,
+                vec![TypePattern::Exact(TypeKey::named(formal))]),
+            rust_path: format!("NumericFacade::take_{formal}"),
+            receiver: ReceiverAbi::BorrowedSelf,
+            args: vec![FacadeSlot::Owned], return_slot: FacadeSlot::Owned,
+            result: ResultAbi::Plain, borrow_source: None, borrowed_return_recovery: None,
+            provenance: FactProvenance::BuiltinExternalModel,
+        };
+        let candidates = vec![abi("int"), abi("long"), abi("double")];
+        for actual in [PrimitiveType::Byte, PrimitiveType::Short, PrimitiveType::Char, PrimitiveType::Int] {
+            let selected = find_facade_abi_for_call(candidates.iter(), &[JavaType::Primitive(actual)], &model).unwrap();
+            assert_eq!(selected.rust_path, "NumericFacade::take_int");
+        }
+        let selected = find_facade_abi_for_call(candidates.iter().rev(), &[JavaType::Primitive(PrimitiveType::Byte)], &model).unwrap();
+        assert_eq!(selected.rust_path, "NumericFacade::take_int");
+        let selected = find_facade_abi_for_call(candidates.iter(), &[JavaType::Primitive(PrimitiveType::Long)], &model).unwrap();
+        assert_eq!(selected.rust_path, "NumericFacade::take_long");
+        let narrow = [abi("short"), abi("char")];
+        for actual in [PrimitiveType::Int, PrimitiveType::Boolean, PrimitiveType::Double] {
+            assert!(find_facade_abi_for_call(narrow.iter(), &[JavaType::Primitive(actual)], &model).is_none());
+        }
+        assert!(!callable_key_params_match_java_types(candidates[0].key.params(), &[JavaType::Primitive(PrimitiveType::Byte)]));
+        let mut override_abi = abi("int");
+        override_abi.rust_path = "UserFacade::take".into();
+        override_abi.provenance = FactProvenance::UserOverride;
+        let with_override = [abi("int"), override_abi];
+        assert_eq!(find_facade_abi_for_call(with_override.iter(), &[JavaType::Primitive(PrimitiveType::Byte)], &model).unwrap().rust_path, "UserFacade::take");
+    }
+
+    #[test]
+    fn facade_unboxing_preserves_strict_reference_overloads_and_source_identity() {
+        let abi = |formal: &str| FacadeAbiFact {
+            key: CallableKey::method_with_params("BoxedFacade", "take", Staticness::Instance,
+                vec![TypePattern::exact(formal)]),
+            rust_path: format!("BoxedFacade::take_{formal}"),
+            receiver: ReceiverAbi::BorrowedSelf, args: vec![FacadeSlot::Owned],
+            return_slot: FacadeSlot::Owned, result: ResultAbi::Plain, borrow_source: None,
+            borrowed_return_recovery: None, provenance: FactProvenance::BuiltinExternalModel,
+        };
+        let integer = crate::parser::parse_hierarchy_type("java.lang.Integer");
+        let nullable = crate::types::optional_java_type(integer.clone());
+        let model = FactSet::default();
+        for actual in [integer.clone(), nullable.clone()] {
+            let primitives = [abi("int"), abi("long"), abi("double")];
+            assert_eq!(find_facade_abi_for_call(primitives.iter(), &[actual.clone()], &model).unwrap().rust_path, "BoxedFacade::take_int");
+            let strict = [abi("int"), abi("Object")];
+            assert_eq!(find_facade_abi_for_call(strict.iter(), &[actual.clone()], &model).unwrap().rust_path, "BoxedFacade::take_Object");
+            let mut reference = abi("Object");
+            reference.key = CallableKey::method_with_params("BoxedFacade", "take", Staticness::Instance, vec![TypePattern::Any]);
+            reference.rust_path = "BoxedFacade::take_generic_reference".into();
+            assert_eq!(find_facade_abi_for_call([abi("int"), reference].iter(), &[actual.clone()], &model).unwrap().rust_path, "BoxedFacade::take_generic_reference");
+            let strict = [abi("int"), abi("Object"), abi("Number")];
+            assert_eq!(find_facade_abi_for_call(strict.iter().rev(), &[actual.clone()], &model).unwrap().rust_path, "BoxedFacade::take_Number");
+            let exact = [abi("int"), abi("Number"), abi("java.lang.Integer")];
+            assert_eq!(find_facade_abi_for_call(exact.iter(), &[actual], &model).unwrap().rust_path, "BoxedFacade::take_java.lang.Integer");
+        }
+        let narrowed = [abi("short"), abi("char")];
+        assert!(find_facade_abi_for_call(narrowed.iter(), &[nullable], &model).is_none());
+        assert!(!callable_key_params_match_java_types(abi("int").key.params(), &[integer]));
+        let mut source = FactSet::default();
+        source.type_capability_overrides.push(TypeCapabilityOverride {
+            type_name: "Integer".into(), copy: None, clone: None, string_like: None,
+            sequence_like: None, implements: vec![], extends: None, final_type: None,
+            object_safe_trait: None, provenance: FactProvenance::ParsedSource,
+        });
+        assert!(native_invocation_unboxed_primitive(&crate::parser::parse_hierarchy_type("Integer"), &source).is_none());
+    }
+
+    #[test]
+    fn native_retained_inputs_follow_the_selected_provider() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut replacement = facts.facade_abi_for_external_method("java.util.regex.Pattern", "matcher", 1).unwrap().clone();
+        assert_eq!(facts.native_retained_input_for_abi(&replacement).unwrap().inputs, [(0, vec![], vec![])]);
+        replacement.rust_path = "OtherPattern::matcher".into();
+        replacement.provenance = FactProvenance::UserOverride;
+        facts.facade_abi_facts.push(replacement.clone());
+        let selected = facts.facade_abi_for_external_method("java.util.regex.Pattern", "matcher", 1).unwrap();
+        assert!(facts.native_retained_input_for_abi(selected).is_none());
+        facts.native_retained_inputs.insert(replacement.key.clone(), NativeRetainedInputContract {
+            rust_path: replacement.rust_path.clone(), inputs: vec![],
+        });
+        let selected = facts.facade_abi_for_external_method("java.util.regex.Pattern", "matcher", 1).unwrap();
+        assert!(facts.native_retained_input_for_abi(selected).unwrap().inputs.is_empty());
+    }
+
+    #[test]
+    fn native_argument_allocations_follow_the_selected_provider() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut replacement = facts.facade_abi_for_external_method("java.nio.ByteBuffer", "wrap", 1).unwrap().clone();
+        assert!(facts.native_argument_allocation_for_abi(&replacement).is_some());
+        replacement.rust_path = "OtherBuffer::wrap".into();
+        replacement.provenance = FactProvenance::UserOverride;
+        facts.facade_abi_facts.push(replacement.clone());
+        let selected = facts.facade_abi_for_external_method("java.nio.ByteBuffer", "wrap", 1).unwrap();
+        assert!(facts.native_argument_allocation_for_abi(selected).is_none());
+        facts.native_argument_allocations.insert(replacement.key.clone(), NativeArgumentAllocationContract {
+            rust_path: replacement.rust_path.clone(), arguments: vec![],
+        });
+        let selected = facts.facade_abi_for_external_method("java.nio.ByteBuffer", "wrap", 1).unwrap();
+        assert_eq!(facts.native_argument_allocation_for_abi(selected).unwrap().rust_path, "OtherBuffer::wrap");
+    }
 
     #[test]
     fn native_return_allocations_follow_the_selected_provider() {

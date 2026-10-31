@@ -189,6 +189,7 @@ impl DependencyFactProvider {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyModeConfig {
+    source_encoding: crate::source_input::SourceEncoding,
     source_roots: Vec<DependencySourceRoot>,
     fact_providers: Vec<DependencyFactProvider>,
     enable_builtin_external_packs: bool,
@@ -197,6 +198,7 @@ pub struct DependencyModeConfig {
 impl Default for DependencyModeConfig {
     fn default() -> Self {
         Self {
+            source_encoding: crate::source_input::SourceEncoding::default(),
             source_roots: Vec::new(),
             fact_providers: Vec::new(),
             enable_builtin_external_packs: true,
@@ -207,6 +209,7 @@ impl Default for DependencyModeConfig {
 impl DependencyModeConfig {
     pub fn for_primary_source_root(path: impl Into<PathBuf>) -> Self {
         Self {
+            source_encoding: crate::source_input::SourceEncoding::default(),
             source_roots: vec![DependencySourceRoot::new(
                 path,
                 DependencyMode::PrimarySource,
@@ -214,6 +217,14 @@ impl DependencyModeConfig {
             fact_providers: Vec::new(),
             enable_builtin_external_packs: true,
         }
+    }
+
+    pub fn source_encoding(&self) -> crate::source_input::SourceEncoding {
+        self.source_encoding
+    }
+
+    pub fn set_source_encoding(&mut self, encoding: crate::source_input::SourceEncoding) {
+        self.source_encoding = encoding;
     }
 
     pub fn without_builtin_external_packs(mut self) -> Self {

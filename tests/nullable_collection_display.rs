@@ -18,8 +18,9 @@ fn nullable_native_collections_display_values_and_null_without_consuming_storage
             tests: r#"
 trait Value { type Output; fn value(self) -> Self::Output; }
 impl Value for String { type Output = String; fn value(self) -> String { self } }
+impl Value for JavaString { type Output = String; fn value(self) -> String { self.java_text_view().scalar_string().unwrap() } }
 impl Value for i32 { type Output = i32; fn value(self) -> i32 { self } }
-impl<T, E: std::fmt::Debug> Value for Result<T, E> { type Output = T; fn value(self) -> T { self.unwrap() } }
+impl<T: Value, E: std::fmt::Debug> Value for Result<T, E> { type Output = T::Output; fn value(self) -> Self::Output { self.unwrap().value() } }
 #[test]
 fn display_contract() {
     assert_eq!(NullableCollectionDisplay::probe(false).value(), "list=null;set=null;map=null;<null>;A=null;B=null");
@@ -68,11 +69,14 @@ class SourceNullableCollectionDisplay {
             name: "fixture",
             rust: translation.rust,
             tests: r#"
+trait Text { fn text(self) -> String; }
+impl Text for JavaString { fn text(self) -> String { self.java_text_view().scalar_string().unwrap() } }
+impl<T: Text, E: std::fmt::Debug> Text for Result<T, E> { fn text(self) -> String { self.unwrap().text() } }
 #[test]
 fn source_display_contract() {
-    assert_eq!(SourceNullableCollectionDisplay::probe(false), "S=null");
-    assert_eq!(SourceNullableCollectionDisplay::probe(true), "S=source");
-    assert_eq!(SourceNullableCollectionDisplay::null_text(), "S=null");
+    assert_eq!(SourceNullableCollectionDisplay::probe(false).text(), "S=null");
+    assert_eq!(SourceNullableCollectionDisplay::probe(true).text(), "S=source");
+    assert_eq!(SourceNullableCollectionDisplay::null_text().text(), "S=null");
 }
 "#,
         }],

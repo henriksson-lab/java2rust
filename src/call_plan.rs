@@ -862,7 +862,51 @@ pub(crate) enum NativeCollectionExtendArgPlan {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimitiveStreamKind {
+    Int,
+    Long,
+    Double,
+}
+
+impl PrimitiveStreamKind {
+    pub(crate) fn for_owner(owner: &str) -> Option<Self> {
+        match crate::stdlib::canonical_external_receiver_type_key(owner).as_str() {
+            "IntStream" => Some(Self::Int),
+            "LongStream" => Some(Self::Long),
+            "DoubleStream" => Some(Self::Double),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn java_name(self) -> &'static str {
+        match self {
+            Self::Int => "IntStream",
+            Self::Long => "LongStream",
+            Self::Double => "DoubleStream",
+        }
+    }
+
+    pub(crate) fn primitive(self) -> PrimitiveType {
+        match self {
+            Self::Int => PrimitiveType::Int,
+            Self::Long => PrimitiveType::Long,
+            Self::Double => PrimitiveType::Double,
+        }
+    }
+
+    pub(crate) fn supplier_name(self) -> &'static str {
+        match self {
+            Self::Int => "IntSupplier",
+            Self::Long => "LongSupplier",
+            Self::Double => "DoubleSupplier",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeCollectionStaticMethod {
+    StreamGenerate,
+    PrimitiveStreamGenerate { kind: PrimitiveStreamKind },
     SpliteratorUnknownSize,
     StreamFromSpliterator,
     ArraysAsList,
@@ -904,7 +948,8 @@ impl NativeCollectionStaticMethod {
         types: &TypeEnv,
     ) -> bool {
         match self {
-            Self::SpliteratorUnknownSize | Self::StreamFromSpliterator => index == 0,
+            Self::StreamGenerate | Self::PrimitiveStreamGenerate { .. }
+            | Self::SpliteratorUnknownSize | Self::StreamFromSpliterator => index == 0,
             Self::EnumSetOf => index < args.len(),
             Self::EnumSetAllOf => index == 0,
             Self::ArraysAsList if index == 0 && args.len() == 1 => {
@@ -930,6 +975,9 @@ impl NativeCollectionStaticMethod {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeJavaInstanceMethod {
+    StreamLimit,
+    StreamSequential,
+    StreamClose,
     EnumName,
     StringLen,
     StringIsEmpty,
@@ -1024,10 +1072,19 @@ pub enum NativeJavaStaticMethod {
     MathMultiplyExact {
         primitive: PrimitiveType,
     },
+    MathAddExact {
+        primitive: PrimitiveType,
+    },
+    MathSubtractExact {
+        primitive: PrimitiveType,
+    },
     MathGetExponent {
         source: PrimitiveType,
     },
     MathScalb {
+        primitive: PrimitiveType,
+    },
+    MathNextDown {
         primitive: PrimitiveType,
     },
     MathCopySign {
@@ -1088,6 +1145,7 @@ pub enum NativeJavaStaticMethod {
     BoxedPrimitiveValueOf {
         primitive: PrimitiveType,
     },
+    BoxedNumericTextFactory { primitive: PrimitiveType, decode: bool },
     CharacterToChars,
     CharacterToString,
     CharacterIsWhitespace,
@@ -1113,7 +1171,6 @@ pub enum NativeJavaStaticMethod {
     ObjectsRequireNonNull,
     ObjectsNonNull,
     ObjectsIsNull,
-    PatternCompile,
 }
 
 /// The physical set carrier, not the Java spelling alone, determines whether
@@ -1328,15 +1385,20 @@ pub fn native_collection_lowered_type(
 /// of conservative Java effects attached to its spelling or declaring owner.
 pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<ResultAbi> {
     match target {
+        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { .. } } => Some(ResultAbi::ResultWrapped),
+
         CallTargetPlan::NativeCollectionStatic {
             method:
                 NativeCollectionStaticMethod::SpliteratorUnknownSize
-                | NativeCollectionStaticMethod::StreamFromSpliterator,
+                | NativeCollectionStaticMethod::StreamFromSpliterator
+                | NativeCollectionStaticMethod::StreamGenerate
+                | NativeCollectionStaticMethod::PrimitiveStreamGenerate { .. },
         } => Some(ResultAbi::ResultWrapped),
         CallTargetPlan::NativeJavaInstance {
             method:
                 NativeJavaInstanceMethod::VirtualObjectToString
-                | NativeJavaInstanceMethod::VirtualObjectEquals,
+                | NativeJavaInstanceMethod::VirtualObjectEquals
+                | NativeJavaInstanceMethod::StreamLimit,
             ..
         } => Some(ResultAbi::ResultWrapped),
         CallTargetPlan::NativeJavaInstance {
@@ -1344,7 +1406,13 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
                 NativeJavaInstanceMethod::ObjectToString
                 | NativeJavaInstanceMethod::SourceObjectToString
                 | NativeJavaInstanceMethod::EnumName
-                | NativeJavaInstanceMethod::StringToString,
+                | NativeJavaInstanceMethod::StringToString
+                | NativeJavaInstanceMethod::StreamSequential
+                | NativeJavaInstanceMethod::StreamClose,
+            ..
+        } => Some(ResultAbi::Plain),
+        CallTargetPlan::NativeJavaInstance {
+            method: NativeJavaInstanceMethod::StringGetBytes,
             ..
         } => Some(ResultAbi::Plain),
         _ => None,
@@ -1352,11 +1420,17 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
 }
 
 pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<LoweredType> {
+    if let CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. } } = target {
+        return Some(LoweredType::from_java(crate::java_number_plan::numeric_wrapper_java_type(*primitive).unwrap()));
+    }
     if let CallTargetPlan::NativeJavaStatic {
         method: NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive },
     } = target
     {
-        return Some(LoweredType::from_java(JavaType::Primitive(*primitive)));
+        return Some(LoweredType::from_java(
+            crate::java_number_plan::numeric_wrapper_java_type(*primitive)
+                .unwrap_or(JavaType::Primitive(*primitive)),
+        ));
     }
     if matches!(
         target,
@@ -1435,7 +1509,10 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
                 | NativeJavaStaticMethod::MathMin { primitive }
                 | NativeJavaStaticMethod::MathAbs { source: primitive }
                 | NativeJavaStaticMethod::MathMultiplyExact { primitive }
+                | NativeJavaStaticMethod::MathAddExact { primitive }
+                | NativeJavaStaticMethod::MathSubtractExact { primitive }
                 | NativeJavaStaticMethod::MathScalb { primitive }
+                | NativeJavaStaticMethod::MathNextDown { primitive }
                 | NativeJavaStaticMethod::IntegralUnsignedDivision { primitive, .. }
                 | NativeJavaStaticMethod::MathCopySign { primitive, .. },
         } => Some(LoweredType::from_java(JavaType::Primitive(*primitive))),
@@ -1552,12 +1629,6 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
         } => Some(LoweredType::Slot(Box::new(
             crate::shape_projection::owned_string_value_shape(),
         ))),
-        CallTargetPlan::NativeJavaStatic {
-            method: NativeJavaStaticMethod::PatternCompile,
-        } => Some(LoweredType::from_java(JavaType::Named {
-            name: "Pattern".to_string(),
-            args: Vec::new(),
-        })),
         CallTargetPlan::NativeJavaStatic {
             method: NativeJavaStaticMethod::CharacterToChars,
         } => Some(LoweredType::from_java(JavaType::Array(Box::new(
@@ -2185,7 +2256,7 @@ fn facade_abi_external_call_lowered_type(
     lowered_type_for_facade_abi(abi, return_ty)
 }
 
-fn lowered_type_for_facade_abi(abi: &FacadeAbiFact, return_ty: &JavaType) -> Option<LoweredType> {
+pub(crate) fn lowered_type_for_facade_abi(abi: &FacadeAbiFact, return_ty: &JavaType) -> Option<LoweredType> {
     if matches!(return_ty, JavaType::Void) {
         return Some(LoweredType::from_java(return_ty.clone()));
     }
@@ -2246,7 +2317,14 @@ fn lowered_type_for_facade_abi(abi: &FacadeAbiFact, return_ty: &JavaType) -> Opt
             };
             Some(LoweredType::from_java(semantic_ty))
         }
-        FacadeSlot::DynTrait(_) | FacadeSlot::CrateHandle(_) => {
+        FacadeSlot::CrateHandle(rust_type) => {
+            Some(if returns_optional {
+                LoweredType::optional_rust_owned_return(return_ty.clone(), rust_type.clone())
+            } else {
+                LoweredType::rust_owned_return(return_ty.clone(), rust_type.clone())
+            })
+        }
+        FacadeSlot::DynTrait(_) => {
             Some(LoweredType::from_java(if returns_optional {
                 crate::types::optional_java_type(return_ty.clone())
             } else {
@@ -2657,8 +2735,57 @@ pub enum NativeStringNewTarget {
     FromString,
     FromBytes,
     FromByteRange,
+    FromBytesWithCharset,
+    FromByteRangeWithCharset,
+    FromBytesWithName,
+    FromByteRangeWithName,
+    FromBytesWithHighByte,
+    FromByteRangeWithHighByte,
     FromChars,
     FromCharRange,
+    FromCodePointRange,
+}
+
+impl NativeStringNewTarget {
+    pub(crate) fn array_runtime_function(self) -> Option<&'static str> {
+        Some(match self {
+            Self::FromString => return None,
+            Self::FromBytes => "java_string_from_byte_array_result",
+            Self::FromByteRange => "java_string_from_byte_array_range_result",
+            Self::FromBytesWithCharset | Self::FromBytesWithName => {
+                "java_string_from_byte_array_with_charset_result"
+            }
+            Self::FromByteRangeWithCharset | Self::FromByteRangeWithName => {
+                "java_string_from_byte_array_range_with_charset_result"
+            }
+            Self::FromBytesWithHighByte => "java_string_from_high_byte_array_result",
+            Self::FromByteRangeWithHighByte => "java_string_from_high_byte_array_range_result",
+            Self::FromChars => "java_string_from_char_array_result",
+            Self::FromCharRange => "java_string_from_char_array_range_result",
+            Self::FromCodePointRange => "java_string_from_code_point_range_result",
+        })
+    }
+
+    pub(crate) fn charset_argument_index(self) -> Option<usize> {
+        match self {
+            Self::FromBytesWithCharset | Self::FromBytesWithName => Some(1),
+            Self::FromByteRangeWithCharset | Self::FromByteRangeWithName => Some(3),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn integer_array_argument(self, index: usize) -> bool {
+        match self {
+            Self::FromBytesWithHighByte => index == 1,
+            Self::FromByteRangeWithHighByte => matches!(index, 1..=3),
+            Self::FromByteRange
+            | Self::FromByteRangeWithCharset
+            | Self::FromByteRangeWithName
+            | Self::FromCharRange
+            | Self::FromCodePointRange => matches!(index, 1 | 2),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3049,6 +3176,7 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     if !matches!(
         target,
         CallTargetPlan::FallbackReceiver { .. } | CallTargetPlan::ExternalFacadeReceiver { .. }
+            | CallTargetPlan::StaticOwner { .. }
     ) {
         return target;
     }
@@ -3060,6 +3188,13 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     else {
         return target;
     };
+    if matches!(target, CallTargetPlan::StaticOwner { .. })
+        && (abi.receiver != ReceiverAbi::AssociatedFunction
+            || (abi.provenance == FactProvenance::BuiltinExternalModel
+                && java_type_owner_is_parsed_source(abi.key.owner_type(), types, facts)))
+    {
+        return target;
+    }
     CallTargetPlan::ExternalFacadeReceiver {
         receiver,
         rust_path: abi.rust_path.clone(),
@@ -4713,6 +4848,12 @@ fn static_utility_owner_call_target<'a>(
     let Expr::Var(receiver_name) = receiver else {
         return None;
     };
+    // This utility shortcut runs before the ordinary native-call planner.
+    // It must obey the same lexical source-owner proof as that planner;
+    // otherwise a nested source Math/Objects/etc. is replaced by an intrinsic.
+    if java_type_owner_is_parsed_source(receiver_name, types, facts) {
+        return None;
+    }
     let imported_static_owner = types.static_type_alias(receiver_name);
     let declared_static_alias = imported_static_owner.is_some_and(|owner| {
         crate::javalibs::is_static_facade_method(owner, name, arg_count)
@@ -4727,6 +4868,10 @@ fn static_utility_owner_call_target<'a>(
         return None;
     }
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
+    if let Some(CallTargetPlan::NativeJavaStatic { method: method @ NativeJavaStaticMethod::BoxedNumericTextFactory { .. } }) =
+        plan_native_java_static_owner_call(receiver_name, name, args, types)
+    { return Some(CallTargetPlan::NativeJavaStatic { method }); }
+
     if matches!(name, "newBuilder" | "new_builder") && arg_count == 0 {
         let owner_key = upper_camel_from_snake_or_preserved(&receiver_key);
         return Some(CallTargetPlan::StaticOwner {
@@ -5177,6 +5322,27 @@ pub(crate) fn plan_native_collection_static_call<'a>(
         .static_type_alias(&written_owner)
         .unwrap_or(&written_owner);
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
+    if name == "generate"
+        && native_static_owner_matches(receiver_name, "Stream")
+        && !java_type_owner_is_parsed_source(receiver_name, types, facts)
+        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, "Stream", types)
+        && !static_type_alias_shadows_native_owner(receiver_name, "Stream", types)
+    {
+        return Some(CallTargetPlan::NativeCollectionStatic {
+            method: NativeCollectionStaticMethod::StreamGenerate,
+        });
+    }
+    if name == "generate"
+        && let Some(kind) = PrimitiveStreamKind::for_owner(receiver_name)
+        && native_static_owner_matches(receiver_name, kind.java_name())
+        && !java_type_owner_is_parsed_source(receiver_name, types, facts)
+        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, kind.java_name(), types)
+        && !static_type_alias_shadows_native_owner(receiver_name, kind.java_name(), types)
+    {
+        return Some(CallTargetPlan::NativeCollectionStatic {
+            method: NativeCollectionStaticMethod::PrimitiveStreamGenerate { kind },
+        });
+    }
     for (owner, matches_method, method) in [
         (
             "Spliterators",
@@ -5659,6 +5825,20 @@ fn plan_native_java_receiver_call<'a>(
     }
     let effective_receiver_ty =
         crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
+    if let JavaType::Named { name: owner, .. } = &effective_receiver_ty
+        && (crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream"
+            || PrimitiveStreamKind::for_owner(owner).is_some())
+    {
+        let method = match (name, arg_count) {
+            ("limit", 1) => Some(NativeJavaInstanceMethod::StreamLimit),
+            ("sequential", 0) => Some(NativeJavaInstanceMethod::StreamSequential),
+            ("close", 0) => Some(NativeJavaInstanceMethod::StreamClose),
+            _ => None,
+        };
+        if let Some(method) = method {
+            return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
+        }
+    }
     if matches!(effective_receiver_ty, JavaType::String)
         && let Some(method) = native_java_string_instance_method(name, arg_count)
     {
@@ -6348,6 +6528,10 @@ fn native_static_owner_qualified_names(native_owner: &str) -> &'static [&'static
     match native_owner {
         "Spliterators" => &["java.util.Spliterators"],
         "StreamSupport" => &["java.util.stream.StreamSupport"],
+        "Stream" => &["java.util.stream.Stream"],
+        "IntStream" => &["java.util.stream.IntStream"],
+        "LongStream" => &["java.util.stream.LongStream"],
+        "DoubleStream" => &["java.util.stream.DoubleStream"],
         "Arrays" => &["java.util.Arrays"],
         "Collections" => &["java.util.Collections"],
         "Comparator" => &["java.util.Comparator"],
@@ -6396,10 +6580,28 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
     args: Option<&'a [Expr]>,
     types: &TypeEnv,
 ) -> Option<CallTargetPlan<'a>> {
+    // Refinement and support-planning paths also call this shared entry
+    // directly. Never turn a lexically bound source owner into a native alias.
+    let bound_owner = types.static_type_alias(receiver_name).unwrap_or(receiver_name);
+    if types.is_emitted_source_owner(bound_owner) {
+        return None;
+    }
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
     let receiver_key =
         crate::javalibs::native_java_static_owner_alias(&receiver_key).unwrap_or(&receiver_key);
     let receiver_simple = receiver_key.rsplit('.').next().unwrap_or(receiver_key);
+    if let Some(primitive) = crate::stdlib::boxed_primitive_type(&receiver_simple)
+        && crate::java_number_plan::numeric_wrapper_rust_name(primitive).is_some()
+        && let Some(args) = args
+        && ((matches!(name, "valueOf" | "value_of") && matches!(args.len(), 1 | 2)
+            && args.first().is_some_and(|arg| {
+                let ty = infer_expr_type(arg, types);
+                crate::types::optional_element_type(&ty).unwrap_or(ty) == JavaType::String
+                    || matches!(arg, Expr::Literal(crate::java_ir::Literal::Null))
+            })) || (name == "decode" && args.len() == 1 && !matches!(primitive, PrimitiveType::Float | PrimitiveType::Double)))
+    {
+        return Some(CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode: name == "decode" } });
+    }
     let method = match (receiver_simple, name) {
         ("Math", "max") => NativeJavaStaticMethod::MathMax {
             primitive: math_binary_overload_primitive(args, types),
@@ -6442,8 +6644,24 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
         ("Math", "multiplyExact" | "multiply_exact") => NativeJavaStaticMethod::MathMultiplyExact {
             primitive: math_binary_overload_primitive(args, types),
         },
+        ("Math", "addExact" | "add_exact") => NativeJavaStaticMethod::MathAddExact {
+            primitive: math_binary_overload_primitive(args, types),
+        },
+        ("Math", "subtractExact" | "subtract_exact") => NativeJavaStaticMethod::MathSubtractExact {
+            primitive: math_binary_overload_primitive(args, types),
+        },
         ("Math", "getExponent" | "get_exponent") => NativeJavaStaticMethod::MathGetExponent {
             source: math_unary_overload_primitive(args, types, PrimitiveType::Double),
+        },
+        ("Math", "nextDown" | "next_down") => NativeJavaStaticMethod::MathNextDown {
+            // As with scalb, integral arguments widen to the float overload.
+            primitive: if math_unary_overload_primitive(args, types, PrimitiveType::Double)
+                == PrimitiveType::Double
+            {
+                PrimitiveType::Double
+            } else {
+                PrimitiveType::Float
+            },
         },
         ("Math", "scalb") => NativeJavaStaticMethod::MathScalb {
             // Only the first parameter distinguishes the overloads. Integral
@@ -6619,7 +6837,6 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
         }
         ("Objects", "nonNull" | "non_null") => NativeJavaStaticMethod::ObjectsNonNull,
         ("Objects", "isNull" | "is_null") => NativeJavaStaticMethod::ObjectsIsNull,
-        ("Pattern" | "JavaUtilRegexPattern", "compile") => NativeJavaStaticMethod::PatternCompile,
         _ => return None,
     };
     Some(CallTargetPlan::NativeJavaStatic { method })
@@ -6916,6 +7133,29 @@ fn plan_external_crate_static_call(
     })
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NativeNumericConstructor {
+    pub primitive: PrimitiveType,
+    pub argument_primitive: PrimitiveType,
+    pub text: bool,
+}
+pub(crate) fn plan_native_numeric_constructor(
+    ty: &JavaType, resolved: Option<&ResolvedConstructor>, args: &[Expr], types: &TypeEnv, facts: &FactSet,
+) -> Option<NativeNumericConstructor> {
+    if args.len() != 1 { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let primitive = effective.native_boxed_number_primitive(ty)?;
+    let actual = infer_expr_type(&args[0], types);
+    let actual = crate::types::optional_element_type(&actual).unwrap_or(actual);
+    let text = actual == JavaType::String || resolved.and_then(|r| r.params.first()).is_some_and(|p| p.ty == JavaType::String)
+        || matches!(args[0], Expr::Literal(crate::java_ir::Literal::Null));
+    let actual_primitive = match actual { JavaType::Primitive(p) => Some(p), _ => effective.native_boxed_number_primitive(&actual) };
+    let argument_primitive = if primitive == PrimitiveType::Float && actual_primitive == Some(PrimitiveType::Double) {
+        PrimitiveType::Double
+    } else { primitive };
+    Some(NativeNumericConstructor { primitive, argument_primitive, text })
+}
+
 pub fn plan_new_target_with_facts(
     ty: &JavaType,
     resolved: Option<&ResolvedConstructor>,
@@ -7052,7 +7292,7 @@ fn builtin_facade_constructor_uses_arity_name(type_name: &str) -> bool {
         )
 }
 
-fn plan_native_string_constructor(
+pub(crate) fn plan_native_string_constructor(
     owner_ty: &JavaType,
     arg_count: usize,
     args_and_types: Option<(&[Expr], &TypeEnv)>,
@@ -7061,29 +7301,89 @@ fn plan_native_string_constructor(
     if crate::stdlib::canonical_external_receiver_type_key(owner) != "String" {
         return None;
     }
-    if let Some((args, types)) = args_and_types
-        && let [arg] = args
-    {
-        let arg_ty = infer_expr_type(arg, types);
-        if arg_ty == JavaType::String {
-            return Some(NativeStringNewTarget::FromString);
-        }
-        if matches!(arg_ty, JavaType::Array(element)
-            if matches!(element.as_ref(), JavaType::Primitive(PrimitiveType::Char)))
-        {
-            return Some(NativeStringNewTarget::FromChars);
+    let first_type = args_and_types.and_then(|(args, types)| {
+        args.first().map(|arg| {
+            let ty = infer_expr_type(arg, types);
+            crate::types::optional_element_type(&ty).unwrap_or(ty)
+        })
+    });
+    if arg_count == 1 && first_type == Some(JavaType::String) {
+        return Some(NativeStringNewTarget::FromString);
+    }
+    if let Some(JavaType::Array(element)) = first_type.as_ref() {
+        match (element.as_ref(), arg_count) {
+            (JavaType::Primitive(PrimitiveType::Char), 1) => {
+                return Some(NativeStringNewTarget::FromChars);
+            }
+            (JavaType::Primitive(PrimitiveType::Char), 3) => {
+                return Some(NativeStringNewTarget::FromCharRange);
+            }
+            (JavaType::Primitive(PrimitiveType::Int), 3) => {
+                return Some(NativeStringNewTarget::FromCodePointRange);
+            }
+            _ => {}
         }
     }
-    if let Some((args, types)) = args_and_types
-        && let [array, _, _] = args
-        && matches!(infer_expr_type(array, types), JavaType::Array(element)
-            if matches!(element.as_ref(), JavaType::Primitive(PrimitiveType::Char)))
+    if args_and_types.is_some()
+        && !matches!(first_type.as_ref(),
+        Some(JavaType::Array(element)) if matches!(element.as_ref(), JavaType::Primitive(PrimitiveType::Byte)))
     {
-        return Some(NativeStringNewTarget::FromCharRange);
+        return None;
+    }
+    if let Some((args, types)) = args_and_types {
+        let final_type = args.last().map(|arg| {
+            let ty = infer_expr_type(arg, types);
+            crate::types::optional_element_type(&ty).unwrap_or(ty)
+        });
+        match (arg_count, final_type) {
+            (2, Some(JavaType::String)) => return Some(NativeStringNewTarget::FromBytesWithName),
+            (4, Some(JavaType::String)) => {
+                return Some(NativeStringNewTarget::FromByteRangeWithName);
+            }
+            (
+                2,
+                Some(JavaType::Primitive(
+                    PrimitiveType::Byte
+                    | PrimitiveType::Short
+                    | PrimitiveType::Char
+                    | PrimitiveType::Int,
+                )),
+            ) => {
+                return Some(NativeStringNewTarget::FromBytesWithHighByte);
+            }
+            (
+                4,
+                Some(JavaType::Primitive(
+                    PrimitiveType::Byte
+                    | PrimitiveType::Short
+                    | PrimitiveType::Char
+                    | PrimitiveType::Int,
+                )),
+            ) => {
+                return Some(NativeStringNewTarget::FromByteRangeWithHighByte);
+            }
+            _ => {}
+        }
+        if matches!(arg_count, 2 | 4)
+            && args.last().is_some_and(|arg| {
+                let ty = infer_expr_type(arg, types);
+                let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
+                matches!(ty, JavaType::Named { ref name, .. } | JavaType::Unknown(ref name)
+                    if crate::stdlib::canonical_external_receiver_type_key(name) == "Charset")
+            })
+        {
+            return Some(if arg_count == 2 {
+                NativeStringNewTarget::FromBytesWithCharset
+            } else {
+                NativeStringNewTarget::FromByteRangeWithCharset
+            });
+        }
     }
     match arg_count {
-        1 | 2 => Some(NativeStringNewTarget::FromBytes),
-        3 | 4 => Some(NativeStringNewTarget::FromByteRange),
+        1 => Some(NativeStringNewTarget::FromBytes),
+        3 => Some(NativeStringNewTarget::FromByteRange),
+        // The second/fourth argument owns the encoding contract. Without a
+        // supported typed witness it must not be silently discarded.
         _ => None,
     }
 }
@@ -7985,6 +8285,25 @@ pub fn plan_call_arguments(
         .unwrap_or(ArgumentLoweringPlan::Unshaped { arg_count })
 }
 
+fn native_stream_argument_plan(
+    receiver: Option<&Expr>,
+    name: &str,
+    resolved: Option<&ResolvedCall>,
+    arg_count: usize,
+    facts: &FactSet,
+    types: &TypeEnv,
+) -> Option<ArgumentLoweringPlan> {
+    if arg_count != 1 || !matches!(
+        plan_call_target_with_facts_and_arity(receiver, name, arg_count, resolved, facts, types),
+        CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::StreamLimit, .. }
+    ) {
+        return None;
+    }
+    Some(ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(
+        JavaType::Primitive(PrimitiveType::Long),
+    )]))
+}
+
 pub fn plan_call_arguments_with_facts(
     receiver: Option<&Expr>,
     name: &str,
@@ -7994,6 +8313,9 @@ pub fn plan_call_arguments_with_facts(
     facts: &FactSet,
     types: &TypeEnv,
 ) -> ArgumentLoweringPlan {
+    if let Some(plan) = native_stream_argument_plan(receiver, name, resolved, arg_count, facts, types) {
+        return plan;
+    }
     if let Some(shapes) = native_boxed_primitive_arg_shapes(receiver, name, arg_count, types) {
         return ArgumentLoweringPlan::Shaped(shapes);
     }
@@ -8080,6 +8402,9 @@ pub fn plan_call_arguments_with_facts_and_args(
     types: &TypeEnv,
 ) -> ArgumentLoweringPlan {
     let arg_count = args.len();
+    if let Some(plan) = native_stream_argument_plan(receiver, name, resolved, arg_count, facts, types) {
+        return plan;
+    }
     if let CallTargetPlan::NativeJavaStatic { method } =
         plan_call_target_with_facts_and_arity(receiver, name, arg_count, resolved, facts, types)
         && let Some(plan) = native_integral_text_argument_plan(method, arg_count)
@@ -8087,6 +8412,28 @@ pub fn plan_call_arguments_with_facts_and_args(
         // The native formal, not the actual char/byte/boxed carrier, owns
         // widening and checked unboxing. Share the plan with effect analysis.
         return plan;
+    }
+    if matches!(name, "nextDown" | "next_down")
+        && arg_count == 1
+        && matches!(
+            plan_call_target_with_facts_and_arity(
+                receiver, name, arg_count, resolved, facts, types,
+            ),
+            CallTargetPlan::NativeJavaStatic {
+                method: NativeJavaStaticMethod::MathNextDown { .. },
+            }
+        )
+    {
+        let primitive = if expr_numeric_primitive(&args[0], types).unwrap_or(PrimitiveType::Double)
+            == PrimitiveType::Double
+        {
+            PrimitiveType::Double
+        } else {
+            PrimitiveType::Float
+        };
+        return ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(
+            JavaType::Primitive(primitive),
+        )]);
     }
     if name == "scalb"
         && arg_count == 2
@@ -8916,7 +9263,7 @@ fn unresolved_primitive_facade_abi_fallback<'a>(
     })
 }
 
-fn facade_abi_for_receiver_call<'a>(
+pub(crate) fn facade_abi_for_receiver_call<'a>(
     receiver: &Expr,
     name: &str,
     args: &[Expr],
@@ -8963,7 +9310,17 @@ fn facade_abi_argument_lowering_plan(
                 slots.push(index_slot());
             }
             _ => {
-                let shape = rust_slot_shape_from_facade_arg_slot(slot, java_ty, &effective_facts);
+                let mut shape = rust_slot_shape_from_facade_arg_slot(slot, java_ty, &effective_facts);
+                if let Some(contract) = facts.native_argument_allocation_for_abi(abi) {
+                    for (argument, path, placement) in &contract.arguments {
+                        if *argument != index { continue; }
+                        shape.require_native_allocation_at(path, *placement);
+                        if path.is_empty() {
+                            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                            shape.view = crate::slot_shape::ViewShape::Native;
+                        }
+                    }
+                }
                 slots.push(argument_slot(shape.clone()));
                 shapes.push(shape);
             }
@@ -8985,14 +9342,23 @@ fn facade_abi_effective_argument_java_type(
     // ABI ownership/view slots do not erase a Java parameter's declared
     // primitive type. Reuse argument metadata for ordinary invocation widening,
     // so a byte/short/char argument reaches an int-taking runtime as i32.
-    let declared = facts
+    // The selected overload's exact Java formal is stronger than the older
+    // arity-only argument metadata (for example group(int) versus group(String)).
+    let selected_formal = abi.key.params().get(index).and_then(|pattern| match pattern {
+        crate::facts::TypePattern::Exact(key) => Some(crate::parser::parse_hierarchy_type(key.as_str())),
+        _ => None,
+    });
+    let declared = selected_formal.as_ref().or_else(|| facts
         .external_api_argument_effect_for_receiver_with_arity(
-            Some(abi.key.owner_type()),
-            abi.key.member_name(),
-            Some(abi.key.arity()),
-            index,
-        )
-        .and_then(|effect| effect.parameter_type.as_ref());
+            Some(abi.key.owner_type()), abi.key.member_name(), Some(abi.key.arity()), index,
+        ).and_then(|effect| effect.parameter_type.as_ref()));
+    if let Some(declared) = declared
+        && EffectiveFacts::new(facts).native_sequence_reference_carrier(declared)
+    {
+        // The runtime boundary erases a concrete implementation into the
+        // selected sequence protocol, not into a monomorphized source owner.
+        return declared.clone();
+    }
     if matches!(&java_ty, JavaType::Unknown(name) if name == "null")
         && let Some(declared) = declared
         && !matches!(declared, JavaType::Primitive(_) | JavaType::Void)
@@ -9001,8 +9367,12 @@ fn facade_abi_effective_argument_java_type(
         // preserve the selected Java formal instead of producing Option<Any>.
         return declared.clone();
     }
-    if let (JavaType::Primitive(actual), Some(JavaType::Primitive(target))) = (&java_ty, declared)
-        && crate::types::primitive_widens_to(*actual, *target)
+    let primitive = match &java_ty {
+        JavaType::Primitive(actual) => Some(*actual),
+        _ => crate::facts::native_invocation_unboxed_primitive(&java_ty, facts),
+    };
+    if let (Some(actual), Some(JavaType::Primitive(target))) = (primitive, declared)
+        && crate::types::primitive_widening_steps(actual, *target).is_some()
     {
         return JavaType::Primitive(*target);
     }
@@ -9037,11 +9407,12 @@ pub(crate) fn native_cursor_returned_child(
         return None;
     }
     let effective = EffectiveFacts::new(facts);
-    if name == "previous" {
+    let child = if name == "previous" {
         effective.native_list_cursor_element_type(&ty)
     } else {
         effective.native_cursor_element_type(&ty)
-    }
+    }?;
+    Some(crate::shape_projection::native_protocol_child_java_type(&ty, 0, &effective).unwrap_or(child))
 }
 
 pub(crate) fn native_class_enum_constants_element(
@@ -10014,6 +10385,7 @@ pub fn resolved_constructor_arg_shapes(
                     index,
                 )
                 .map(|mut shape| {
+                    let declared = shape.java_ty.clone();
                     if let Some(resolved_param) = constructor.params.get(index)
                         && shape.java_ty != resolved_param.ty
                     {
@@ -10030,6 +10402,9 @@ pub fn resolved_constructor_arg_shapes(
                             &resolved_param.ty,
                         );
                     }
+                    signatures.source_generic_allocations.project_instantiated_declared_slot(
+                        &constructor.declaring_type, &declared, &mut shape,
+                    );
                     shape
                 })
                 .unwrap_or_else(|| resolved_constructor_boundary_arg_shape(constructor, index))
@@ -10071,6 +10446,45 @@ pub fn plan_constructor_arguments(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_stream_generate_selection_keeps_owner_and_value_authority() {
+        use super::*;
+        let facts = FactSet::default();
+        let mut types = TypeEnv::new();
+        for owner in ["Stream", "java.util.stream.Stream"] {
+            let receiver = owner.split('.').map(str::to_string).fold(None, |tree, part| {
+                Some(match tree { None => Expr::Var(part), Some(tree) => Expr::FieldAccess(Box::new(tree), part) })
+            }).unwrap();
+            assert!(matches!(plan_native_collection_static_call(Some(&receiver), "generate", None, &types, &facts),
+                Some(CallTargetPlan::NativeCollectionStatic { method: NativeCollectionStaticMethod::StreamGenerate })));
+        }
+        let receiver = Expr::Var("Stream".into());
+        types.insert_static_type_alias("Stream", "other.Stream");
+        assert!(plan_native_collection_static_call(Some(&receiver), "generate", None, &types, &facts).is_none());
+        types.insert_static_type_alias("Stream", "java.util.stream.Stream");
+        types.insert_local("Stream", JavaType::String);
+        assert!(plan_native_collection_static_call(Some(&receiver), "generate", None, &types, &facts).is_none());
+        assert!(intrinsic_call_result_abi(&CallTargetPlan::NativeCollectionStatic {
+            method: NativeCollectionStaticMethod::StreamGenerate,
+        }).is_some());
+    }
+
+    #[test]
+    fn selected_native_abi_uses_primitive_formals_for_nullable_boxed_inputs() {
+        use super::*;
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let nullable = crate::types::optional_java_type(crate::parser::parse_hierarchy_type("Integer"));
+        let args = vec![Expr::Var("start".into()), Expr::Var("end".into())];
+        let mut types = TypeEnv::new();
+        types.insert_local("start", nullable.clone());
+        types.insert_local("end", nullable.clone());
+        let abi = facts.facade_abi_for_external_call("CharSequence", "subSequence", 2,
+            &[nullable.clone(), nullable]).expect("unboxing invocation selects real native ABI");
+        let plan = facade_abi_argument_lowering_plan(abi, 2, Some(&args), &types, None, &facts).unwrap();
+        let ArgumentLoweringPlan::Shaped(shapes) = plan else { panic!("{plan:?}"); };
+        assert!(shapes.iter().all(|shape| shape.java_ty == JavaType::Primitive(PrimitiveType::Int)), "{shapes:?}");
+    }
+
     #[test]
     fn case_insensitive_map_factory_requires_the_platform_comparator_constant() {
         use super::*;
@@ -10707,6 +11121,20 @@ mod tests {
                 JavaType::Primitive(actual)
             );
         }
+        // Arity-only effects cannot distinguish take(int) from take(String).
+        // The selected typed ABI remains the authority for conversion.
+        facts.external_api_argument_effect_facts[0].parameter_type = Some(JavaType::String);
+        let mut typed_abi = abi.clone();
+        typed_abi.key = CallableKey::method_with_params(
+            "NumericFacade", "take", Staticness::Unknown,
+            vec![TypePattern::Exact(crate::facts::TypeKey::named("int"))],
+        );
+        assert_eq!(
+            facade_abi_effective_argument_java_type(
+                &typed_abi, 0, JavaType::Primitive(PrimitiveType::Byte), &facts,
+            ),
+            JavaType::Primitive(PrimitiveType::Int)
+        );
     }
 
     fn resolved_instance_call(owner: &str, rust_name: &str) -> ResolvedCall {

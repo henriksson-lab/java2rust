@@ -1179,7 +1179,7 @@ pub fn benchmark_java_resolver_config(
             if config.mode_for_source_path(&path) != Some(source_root.mode()) {
                 continue;
             }
-            let source = fs::read_to_string(&path)?;
+            let source = config.source_encoding().read(&path)?;
             let parsed = crate::parser::parse_java_source(&source);
             if !source_root.package_matches(parsed.program.package.as_deref()) {
                 continue;

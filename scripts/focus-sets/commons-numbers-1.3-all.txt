@@ -41,3 +41,11 @@ commons-numbers-arrays/src/main/java/org/apache/commons/numbers/arrays/SortInPla
 commons-numbers-arrays/src/main/java/org/apache/commons/numbers/arrays/Sorting.java
 commons-numbers-arrays/src/main/java/org/apache/commons/numbers/arrays/UpdatingInterval.java
 commons-numbers-arrays/src/main/java/org/apache/commons/numbers/arrays/package-info.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/AbstractField.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/BigFractionField.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/DDField.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/FP64.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/FP64Field.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/Field.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/FractionField.java
+commons-numbers-field/src/main/java/org/apache/commons/numbers/field/package-info.java

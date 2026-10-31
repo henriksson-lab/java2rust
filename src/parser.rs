@@ -1260,11 +1260,36 @@ fn parse_params_node(node: tree_sitter::Node, source: &str) -> Vec<Param> {
         .into_iter()
         .filter(|child| matches!(child.kind(), "formal_parameter" | "spread_parameter"))
         .filter_map(|param| {
-            let name = field_text(param, "name", source)?;
+            // Spread parameters keep their name under a variable declarator
+            // in tree-sitter-java, unlike ordinary formal parameters.
+            let name = field_text(param, "name", source).or_else(|| {
+                named_children(param)
+                    .into_iter()
+                    .find(|child| child.kind() == "variable_declarator")
+                    .and_then(|declarator| field_text(declarator, "name", source))
+            })?;
             let is_varargs =
                 param.kind() == "spread_parameter" || text(param, source).contains("...");
             let ty = param
                 .child_by_field_name("type")
+                .or_else(|| {
+                    if !is_varargs {
+                        return None;
+                    }
+                    named_children(param).into_iter().find(|child| {
+                        matches!(
+                            child.kind(),
+                            "type_identifier"
+                                | "scoped_type_identifier"
+                                | "generic_type"
+                                | "array_type"
+                                | "integral_type"
+                                | "floating_point_type"
+                                | "boolean_type"
+                                | "annotated_type"
+                        )
+                    })
+                })
                 .map(|node| {
                     let mut ty = parse_type_node(node, source);
                     if is_varargs {
@@ -1313,8 +1338,8 @@ fn parse_params_text_fallback(params_text: &str) -> Vec<Param> {
         return Vec::new();
     }
 
-    params_text
-        .split(',')
+    split_top_level_commas(params_text)
+        .into_iter()
         .filter_map(parse_param_text_fallback)
         .collect()
 }
@@ -3171,6 +3196,12 @@ fn parse_hierarchy_type_text(src: &str) -> JavaType {
                 .collect(),
         };
     }
+    // String is a dedicated semantic type throughout the IR. Hierarchy type
+    // arguments are reparsed for inherited member substitution, so preserve
+    // that same type for its explicit platform spelling as well.
+    if src == "java.lang.String" {
+        return JavaType::String;
+    }
     // A hierarchy edge retains its qualified owner with or without type
     // arguments. Dropping the package only for a non-generic edge confuses
     // foreign/source parents with same-leaf native interfaces.
@@ -3273,9 +3304,9 @@ fn java_type_name_suffix(src: &str) -> String {
 }
 
 fn preserve_explicit_runtime_type_name(src: &str) -> bool {
-    // SQL imports are qualified by a lexical pass. Preserve an explicit owner
-    // first, so `java.sql.ResultSet` cannot collapse into a same-named binder.
-    if src.starts_with("java.sql.") {
+    // Preserve explicit SQL and charset owners before lexical binding: a
+    // qualified platform type cannot collapse into a same-named source type.
+    if src.starts_with("java.sql.") || src.starts_with("java.nio.charset.") {
         return true;
     }
     // The same intrinsic carrier registry owns both clone semantics and
@@ -3307,6 +3338,23 @@ fn preserve_explicit_runtime_type_name(src: &str) -> bool {
     if src
         .strip_prefix("java.lang.")
         .is_some_and(|name| crate::stdlib::boxed_primitive_type(name).is_some())
+    {
+        return true;
+    }
+    // A genuine Optional declaration must retain its Java owner before
+    // storage introduces a separate nullable-reference carrier. The owner
+    // also distinguishes it from a same-named source class or parameter.
+    if matches!(src, "java.util.Optional" | "java.util.OptionalInt"
+        | "java.util.OptionalLong" | "java.util.OptionalDouble")
+    {
+        return true;
+    }
+    // Retained stream contracts must keep their native owner through lexical
+    // binding, including returns from generic/default source methods. A
+    // source Stream (or primitive-stream lookalike) cannot own an explicitly
+    // qualified platform declaration.
+    if matches!(src, "java.util.stream.Stream" | "java.util.stream.IntStream"
+        | "java.util.stream.LongStream" | "java.util.stream.DoubleStream")
     {
         return true;
     }
@@ -3905,6 +3953,119 @@ class Probe<ResultSet> {{
                 );
             }
         }
+    }
+
+    #[test]
+    fn generic_stream_optional_declarations_keep_explicit_platform_owners() {
+        use super::*;
+        let parsed = parse_java_source(r#"
+            import java.util.function.Supplier;
+            class Optional<T> {}
+            class OptionalInt {}
+            class OptionalLong {}
+            class OptionalDouble {}
+            class OptionalOwners {
+                Optional<String> local;
+                OptionalInt localInt;
+                java.util.Optional<String> platform;
+                Supplier<java.util.Optional<String>> supplier;
+                java.util.Optional<String>[] array;
+                java.util.OptionalInt ints;
+                java.util.OptionalLong longs;
+                java.util.OptionalDouble doubles;
+                static java.util.Optional<String> pass(java.util.Optional<String> value) {
+                    java.util.Optional<String> copy = value;
+                    return copy;
+                }
+            }
+        "#);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let owner = parsed.program.types.iter().find(|ty| ty.name == "OptionalOwners").unwrap();
+        for (name, expected) in [
+            ("local", "Optional<String>"), ("localInt", "OptionalInt"),
+            ("platform", "java.util.Optional<String>"),
+            ("supplier", "Supplier<java.util.Optional<String>>"),
+            ("array", "java.util.Optional<String>[]"),
+            ("ints", "java.util.OptionalInt"), ("longs", "java.util.OptionalLong"),
+            ("doubles", "java.util.OptionalDouble"),
+        ] {
+            let rust_name = expression_identifier_name(name);
+            let field = owner.members.iter().find_map(|member| match member {
+                Member::Field(field) if field.name == rust_name => Some(field), _ => None,
+            }).unwrap_or_else(|| panic!("missing parsed field {name}: {:?}", owner.members));
+            assert_eq!(field.ty, parse_hierarchy_type(expected), "field {name}");
+        }
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "pass" => Some(method), _ => None,
+        }).unwrap();
+        let expected = parse_hierarchy_type("java.util.Optional<String>");
+        assert_eq!(method.return_type, expected);
+        assert_eq!(method.params[0].ty, expected);
+        let local = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::VarDecl { name, ty, .. } if name == "copy" => Some(ty), _ => None,
+        }).unwrap();
+        assert_eq!(local, &expected);
+    }
+
+    #[test]
+    fn generic_stream_declarations_keep_explicit_platform_owners_under_source_shadows() {
+        use super::*;
+        let parsed = parse_java_source(r#"
+            class StreamOwners {
+                static class Stream<T> {}
+                static class IntStream {}
+                static class LongStream {}
+                static class DoubleStream {}
+                Stream<String> local;
+                IntStream localInt;
+                java.util.stream.Stream<String> platform;
+                java.util.function.Supplier<java.util.stream.Stream<String>> nested;
+                java.util.stream.Stream<String>[] array;
+                java.util.stream.IntStream ints;
+                java.util.stream.LongStream longs;
+                java.util.stream.DoubleStream doubles;
+                static java.util.stream.Stream<String> pass(java.util.stream.Stream<String> value) {
+                    java.util.stream.Stream<String> copy = value;
+                    return copy;
+                }
+                interface Factory<T> {
+                    default java.util.stream.Stream<T> stream() { return null; }
+                }
+            }
+        "#);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let owner = parsed.program.types.iter().find(|ty| ty.name == "StreamOwners").unwrap();
+        for (name, expected) in [
+            ("local", "Stream<String>"), ("localInt", "IntStream"),
+            ("platform", "java.util.stream.Stream<String>"),
+            ("nested", "Supplier<java.util.stream.Stream<String>>"),
+            ("array", "java.util.stream.Stream<String>[]"),
+            ("ints", "java.util.stream.IntStream"), ("longs", "java.util.stream.LongStream"),
+            ("doubles", "java.util.stream.DoubleStream"),
+        ] {
+            let field = owner.members.iter().find_map(|member| match member {
+                Member::Field(field) if field.name == expression_identifier_name(name) => Some(field),
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing parsed field {name}"));
+            assert_eq!(field.ty, parse_hierarchy_type(expected), "field {name}");
+        }
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "pass" => Some(method), _ => None,
+        }).unwrap();
+        let expected = parse_hierarchy_type("java.util.stream.Stream<String>");
+        assert_eq!(method.return_type, expected);
+        assert_eq!(method.params[0].ty, expected);
+        let local = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::VarDecl { name, ty, .. } if name == "copy" => Some(ty), _ => None,
+        }).unwrap();
+        assert_eq!(local, &expected);
+        let factory = owner.members.iter().find_map(|member| match member {
+            Member::Type(ty) if ty.name == "Factory" => Some(ty), _ => None,
+        }).unwrap();
+        let method = factory.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "stream" => Some(method), _ => None,
+        }).unwrap();
+        assert_eq!(method.return_type, parse_hierarchy_type("java.util.stream.Stream<T>"));
     }
 
     #[test]

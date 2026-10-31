@@ -8091,3 +8091,81 @@ mod tests {
         );
     }
 }
+
+/// A partial array initializer materializes nullable row references rather
+/// than the rectangular numeric view inferred from the declared Java rank.
+pub(crate) fn field_has_ragged_array_initializer(ty: &TypeDecl, field: &FieldDecl) -> bool {
+    if !matches!(field.ty, JavaType::Array(_)) {
+        return false;
+    }
+    if let Some(initializer) = &field.initializer {
+        return ragged_array_creation_value(initializer);
+    }
+    let field_names = static_field_assignment_target_aliases(field);
+    ty.static_init_blocks.iter().any(|block| {
+        block.block.statements.iter().any(|stmt| {
+            stmt_assigns_ragged_array_creation_to_field(stmt, &field_names)
+        })
+    })
+}
+
+fn static_field_assignment_target_aliases(field: &FieldDecl) -> Vec<String> {
+    let mut names = vec![field.name.clone()];
+    let snake = crate::parser::to_snake_case(&field.name);
+    if !names.contains(&snake) {
+        names.push(snake);
+    }
+    names
+}
+
+fn stmt_assigns_ragged_array_creation_to_field(stmt: &Stmt, field_names: &[String]) -> bool {
+    match stmt {
+        Stmt::Assign { target, value } => {
+            static_field_assignment_target_matches(target, field_names)
+                && ragged_array_creation_value(value)
+        }
+        Stmt::Block(block) | Stmt::LabeledBlock { body: block, .. } => block
+            .statements
+            .iter()
+            .any(|stmt| stmt_assigns_ragged_array_creation_to_field(stmt, field_names)),
+        Stmt::If {
+            then_block,
+            else_block,
+            ..
+        } => {
+            then_block
+                .statements
+                .iter()
+                .any(|stmt| stmt_assigns_ragged_array_creation_to_field(stmt, field_names))
+                || else_block.as_ref().is_some_and(|block| {
+                    block
+                        .statements
+                        .iter()
+                        .any(|stmt| stmt_assigns_ragged_array_creation_to_field(stmt, field_names))
+                })
+        }
+        _ => false,
+    }
+}
+
+fn static_field_assignment_target_matches(target: &Expr, field_names: &[String]) -> bool {
+    match target {
+        Expr::Var(name) => field_names.iter().any(|field_name| field_name == name),
+        Expr::FieldAccess(receiver, field) => {
+            field_names.iter().any(|field_name| field_name == field)
+                && matches!(receiver.as_ref(), Expr::This | Expr::Var(_))
+        }
+        _ => false,
+    }
+}
+
+fn ragged_array_creation_value(value: &Expr) -> bool {
+    matches!(
+        value,
+        Expr::ArrayCreation {
+            element_type: JavaType::Array(_),
+            dimensions,
+            initializer: None,
+        } if dimensions.len() == 1
+    )
+}

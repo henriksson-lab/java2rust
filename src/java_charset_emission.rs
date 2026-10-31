@@ -1,0 +1,142 @@
+//! Install snapshot support only for selected native calls, after lowering.
+//! Java method spellings alone cannot distinguish String.getBytes from source
+//! methods or SQL/native facades with their own byte-array ABI.
+use crate::rust_ir::visit_mut::{VisitMut, walk_expr, walk_stmt};
+use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
+
+pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, native_charset: bool) {
+    #[derive(Default)]
+    struct Uses {
+        encoding: bool,
+        decoding: bool,
+        registry: bool,
+        output_text: bool,
+    }
+    impl Uses {
+        fn path(&mut self, name: &str) {
+            self.encoding |= name == "java_string_get_bytes_result";
+            self.output_text |= name == "java_to_string_name_result";
+            self.decoding |= matches!(
+                name,
+                "java_string_from_byte_array_result"
+                    | "java_string_from_byte_array_range_result"
+                    | "java_string_from_byte_array_with_charset_result"
+                    | "java_string_from_byte_array_range_with_charset_result"
+            );
+            self.registry |= matches!(
+                name,
+                "java_charset_for_name_result" | "java_charset_is_supported_result"
+            );
+        }
+        fn raw(&mut self, text: &str) {
+            for name in [
+                "java_string_get_bytes_result",
+                "java_string_from_byte_array_result",
+                "java_string_from_byte_array_range_result",
+                "java_string_from_byte_array_with_charset_result",
+                "java_string_from_byte_array_range_with_charset_result",
+                "java_charset_for_name_result",
+                "java_charset_is_supported_result",
+                "java_to_string_name_result",
+            ] {
+                if text.contains(&format!("{name}(")) {
+                    self.path(name);
+                }
+            }
+            self.registry |= [
+                "JavaNioCharsetCharset::for_name(",
+                "JavaNioCharsetCharset::is_supported(",
+            ]
+            .iter()
+            .any(|token| text.contains(token));
+        }
+    }
+    impl VisitMut for Uses {
+        fn visit_expr(&mut self, expr: &mut RustExpr) {
+            match expr {
+                RustExpr::Path(path) if path.len() == 1 => self.path(&path[0]),
+                RustExpr::Path(path) if path.len() == 2 && path[0] == "ByteArrayOutputStream" => self.path(&path[1]),
+                RustExpr::MethodCall { method, .. } if method == "java_to_string_name_result" => self.output_text = true,
+                RustExpr::Path(path)
+                    if path.len() == 2
+                        && path[0] == "JavaNioCharsetCharset"
+                        && matches!(path[1].as_str(), "for_name" | "is_supported") =>
+                {
+                    self.registry = true
+                }
+                // Opaque producer-generated adapters may contain selected native
+                // calls. A generic function declaration is not this call token.
+                RustExpr::Raw(text) => self.raw(text),
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+        fn visit_stmt(&mut self, stmt: &mut RustStmt) {
+            if let RustStmt::Raw(text) = stmt {
+                self.raw(text);
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+    let mut uses = Uses::default();
+    for item in &mut file.items {
+        match item {
+            RustItem::Raw(text) => uses.raw(text),
+            RustItem::Function(function) => {
+                for stmt in &mut function.body {
+                    uses.visit_stmt(stmt);
+                }
+            }
+            RustItem::Impl(implementation) => {
+                for constant in &mut implementation.associated_consts {
+                    uses.visit_expr(&mut constant.value);
+                }
+                for function in &mut implementation.functions {
+                    for stmt in &mut function.body {
+                        uses.visit_stmt(stmt);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !uses.encoding && !uses.decoding && !uses.registry && !uses.output_text {
+        return;
+    }
+    let message = if lossless {
+        "JavaString::from_payload(name.into_owned())"
+    } else {
+        "name.scalar_string().expect(\"raw UTF-16 requires the lossless String ABI\")"
+    };
+    let mut support =
+        include_str!("java_string_charset.rs").replace("__JAVA_CHARSET_NAME_MESSAGE__", message);
+    if uses.decoding {
+        support.push_str(include_str!("java_string_byte_constructors.rs"));
+    }
+    if uses.output_text {
+        let result = if lossless { "JavaString::from_units(units)" }
+            else { "String::from_utf16(&units).expect(\"raw UTF-16 requires the lossless String ABI\")" };
+        support.push_str(&format!(r#"
+impl ByteArrayOutputStream {{
+    pub fn java_to_string_name_result<C: JavaStringCharsetInput>(&self, charset: C) -> Result<JavaString, JavaException> {{
+        let profile = charset.java_string_charset_profile()?;
+        let bytes = self.to_byte_array().into_iter().map(|byte| byte as u8).collect::<Vec<_>>();
+        let units = profile.decode(&bytes).expect("registered charset decoder snapshot");
+        Ok({result})
+    }}
+}}
+"#));
+    }
+    if native_charset {
+        support.push_str(include_str!("java_string_native_charset_input.rs"));
+    }
+    if uses.registry {
+        support.push_str(
+            &include_str!("java_native_charset_registry.rs")
+                .replace("__JAVA_CHARSET_NAME_MESSAGE__", message),
+        );
+    }
+    // Package assembly distinguishes producer support from additional Java
+    // declarations by its position before the primary source declaration.
+    file.items.insert(0, RustItem::Raw(support));
+}

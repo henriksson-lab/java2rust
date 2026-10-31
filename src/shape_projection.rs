@@ -16,6 +16,43 @@ pub(crate) fn inherit_native_functional_value_domain(
     let Some((index, projection)) = source.type_argument_projection() else {
         return;
     };
+    if let Some(nominal_parent) = &parent.nominal_java_ty {
+        let nominal_parent = optional_element_type(nominal_parent)
+            .unwrap_or_else(|| nominal_parent.clone());
+        if let JavaType::Named { name, args } = &nominal_parent
+            && let Some(argument) = args.get(index)
+            && let Some(sam) = crate::stdlib::functional_interface_shape(
+                &crate::stdlib::canonical_external_receiver_type_key(name),
+            )
+        {
+            let input = crate::types::generic_input_type(argument);
+            let result = crate::types::generic_read_type(argument);
+            let nominal_argument = match (
+                sam.inputs().contains(&source), sam.returns() == Some(source),
+            ) {
+                (true, false) => Some(input),
+                (false, true) => Some(result),
+                // UnaryOperator/BinaryOperator share an input/result child.
+                // Its physical descriptor alone cannot identify which value
+                // is being projected when wildcard variance makes them differ.
+                (true, true) if input == result => Some(input),
+                _ => None,
+            };
+            if let Some(nominal_argument) = nominal_argument {
+                let nominal_value = match source {
+                    crate::stdlib::FunctionalTypeSource::TypeArgument(_) => nominal_argument,
+                    crate::stdlib::FunctionalTypeSource::AppliedUnary { type_name, .. } => {
+                        JavaType::Named {
+                            name: type_name.to_string(),
+                            args: vec![nominal_argument],
+                        }
+                    }
+                    crate::stdlib::FunctionalTypeSource::Primitive(_) => unreachable!(),
+                };
+                value.retain_nominal_java_type(&nominal_value);
+            }
+        }
+    }
     value.inherit_nested_collection_views(parent);
     for (path, placement) in &parent.nested_native_allocations {
         if let Some(suffix) = path.strip_prefix(&[index]) {
@@ -56,6 +93,7 @@ pub(crate) fn native_collection_storage_value_shape(
     projected.view = shape.view;
     projected.mutability = shape.mutability;
     projected.nested_collection_views = shape.nested_collection_views;
+    projected.nominal_java_ty = shape.nominal_java_ty;
     if matches!(&shape.dispatch, DispatchShape::BoxedDynTrait { .. })
         && !matches!(projected.dispatch, DispatchShape::ReferenceDynTrait { .. })
     {
@@ -98,13 +136,67 @@ pub(crate) fn normalize_native_collection_storage_shape(
     shape
 }
 
+/// Physical read type for one native protocol child. An unbounded or
+/// contravariant wildcard reads as Object; this is not an invariant-container
+/// cast, and does not select representations for parsed source generic owners.
+pub(crate) fn inherit_erased_array_element_domain(
+    element: &mut RustSlotShape, original: &RustSlotShape, facts: &FactSet,
+) {
+    let effective = EffectiveFacts::new(facts);
+    if original.native_allocation.sync()
+        && effective.native_erased_object_carrier(&original.java_ty)
+        && effective.native_erased_object_carrier(&element.java_ty)
+    {
+        element.require_native_allocation_at(&[],
+            crate::storage_strategy::StoragePlacement::new(true, false, true));
+    }
+}
+
+pub(crate) fn native_protocol_child_java_type(
+    parent: &JavaType, index: usize, facts: &EffectiveFacts<'_>,
+) -> Option<JavaType> {
+    let parent = optional_element_type(parent).unwrap_or_else(|| parent.clone());
+    if facts.parsed_source_controls_native_carrier(&parent) { return None; }
+    let kind = crate::stdlib::java_collection_kind_for_type(&parent).is_some()
+        || facts.native_iterable_element_type(&parent).is_some()
+        || facts.native_cursor_element_type(&parent).is_some()
+        || facts.native_map_entry_type_args(&parent).is_some()
+        || facts.native_functional_carrier(&parent).is_some()
+        || matches!(&parent, JavaType::Named { name, .. }
+            if matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "Stream" | "Spliterator"));
+    if !kind { return None; }
+    let child = RustSlotShape::native_child_type_at_path(&parent, &[index])?;
+    let nullable = optional_element_type(&child);
+    let base = nullable.clone().unwrap_or(child);
+    let read = crate::types::generic_read_type(&base);
+    let read = if matches!(read, JavaType::Wildcard(None)
+        | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_)))) {
+        JavaType::Named { name: "java.lang.Object".into(), args: vec![] }
+    } else { read };
+    Some(if nullable.is_some() { optional_java_type(read) } else { read })
+}
+
+/// Follow physical native child reads without changing the structural path.
+/// A source generic owner's own child representation is left untouched.
+pub(crate) fn native_contract_path_java_type(
+    root: &JavaType, path: &[usize], facts: &EffectiveFacts<'_>,
+) -> Option<JavaType> {
+    let mut child = root.clone();
+    for index in path {
+        child = native_protocol_child_java_type(&child, *index, facts)
+            .or_else(|| RustSlotShape::native_child_type_at_path(&child, &[*index]))?;
+    }
+    Some(child)
+}
+
 pub(crate) fn native_collection_stored_child_shape(
     parent: &RustSlotShape,
     index: usize,
     facts: &FactSet,
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
-    let ty = RustSlotShape::native_child_type_at_path(&parent.java_ty, &[index])?;
+    let ty = native_protocol_child_java_type(&parent.java_ty, index, &EffectiveFacts::new(facts))
+        .or_else(|| RustSlotShape::native_child_type_at_path(&parent.java_ty, &[index]))?;
     let mut shape = native_collection_storage_value_shape(
         storage_arg_shape_with_effective_facts(ty, &EffectiveFacts::new(facts)),
         facts,
@@ -112,6 +204,75 @@ pub(crate) fn native_collection_stored_child_shape(
     );
     shape.inherit_native_collection_child(parent, index);
     Some(shape)
+}
+
+/// Map views retain the map allocation while projecting one stored child
+/// domain into the collection's element domain. Planning and emission must
+/// agree on this carrier: it is a live collection, not a snapshot array.
+pub(crate) fn retained_native_map_view_result_shape(
+    parent: &RustSlotShape,
+    method: crate::call_plan::NativeCollectionMethod,
+    facts: &FactSet,
+) -> Option<RustSlotShape> {
+    use crate::call_plan::NativeCollectionMethod;
+    let child = match method {
+        NativeCollectionMethod::MapKeys => 0,
+        NativeCollectionMethod::MapValues => 1,
+        _ => return None,
+    };
+    if !parent.native_allocation.shared()
+        || EffectiveFacts::new(facts)
+            .retained_native_map_kind(&parent.java_ty)
+            .is_none()
+    {
+        return None;
+    }
+    let map_ty = parent
+        .optional_element_type()
+        .unwrap_or_else(|| parent.java_ty.clone());
+    let (key, value) = crate::stdlib::java_map_type_args(&map_ty)?;
+    let mut view = parent.clone();
+    view.java_ty = JavaType::Named {
+        name: if child == 0 {
+            "java.util.Set"
+        } else {
+            "java.util.Collection"
+        }
+        .into(),
+        args: vec![if child == 0 {
+            key.clone()
+        } else {
+            value.clone()
+        }],
+    };
+    if let Some(nominal_parent) = &parent.nominal_java_ty {
+        let nominal_map = optional_element_type(nominal_parent)
+            .unwrap_or_else(|| nominal_parent.clone());
+        if let Some((key, value)) = crate::stdlib::java_map_type_args(&nominal_map)
+            && let JavaType::Named { name, .. } = &view.java_ty
+        {
+            let nominal_view = JavaType::Named {
+                name: name.clone(),
+                args: vec![if child == 0 { key.clone() } else { value.clone() }],
+            };
+            view.retain_nominal_java_type(&nominal_view);
+        }
+    }
+    view.ownership = OwnershipShape::Owned;
+    view.view = ViewShape::Native;
+    view.nested_native_allocations = parent
+        .nested_native_allocations
+        .iter()
+        .filter_map(|(path, placement)| {
+            let suffix = path.strip_prefix(&[child])?;
+            let mut projected = vec![0];
+            projected.extend_from_slice(suffix);
+            Some((projected, *placement))
+        })
+        .collect();
+    view.nested_collection_views.clear();
+    view.inherit_nested_collection_views(parent);
+    Some(view)
 }
 
 /// Retained element operations transfer an owned Java reference out of their
@@ -123,6 +284,27 @@ pub(crate) fn retained_native_collection_result_shape(
     facts: &FactSet,
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
+    use crate::call_plan::NativeCollectionMethod;
+    if parent.native_allocation.shared()
+        && EffectiveFacts::new(facts)
+            .retained_native_map_kind(&parent.java_ty)
+            .is_some()
+        && matches!(
+            method,
+            NativeCollectionMethod::MapGet
+                | NativeCollectionMethod::MapInsert
+                | NativeCollectionMethod::MapPutIfAbsent
+                | NativeCollectionMethod::MapRemove
+        )
+    {
+        let mut child = native_collection_stored_child_shape(parent, 1, facts, representations)?;
+        child.ownership = OwnershipShape::Owned;
+        child.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if child.optional_element_type().is_none() {
+            child.java_ty = optional_java_type(child.java_ty);
+        }
+        return Some(child);
+    }
     if !(method.is_queue_endpoint()
         || matches!(
             method,
@@ -154,17 +336,18 @@ pub(crate) fn specialize_source_contract_shape(
     bindings: &std::collections::HashMap<String, JavaType>,
     representations: &RepresentationPlan,
 ) -> RustSlotShape {
-    let java_ty = crate::resolve::substitute_method_type_variables(&shape.java_ty, bindings);
-    if java_ty == shape.java_ty {
-        return shape.clone();
+    let specialized = substitute_slot_shape_java_types(shape, bindings, bindings);
+    if specialized == *shape {
+        return specialized;
     }
-    let specialized = specialize_slot_shape_java_type(shape, &java_ty);
     let original = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
     if matches!(&original, JavaType::Named { name, args } if args.is_empty() && bindings.contains_key(name))
     {
+        let nominal = specialized.nominal_java_type().clone();
         let mut physical = storage_shape_for_java_type(representations, specialized.java_ty);
+        physical.retain_nominal_java_type(&nominal);
         physical.ownership = shape.ownership;
         physical.view = shape.view.clone();
         physical.borrow_target = if matches!(
@@ -304,7 +487,10 @@ pub(crate) fn preserve_owned_interface_upcast(
 /// generic call supplies the concrete Java parameter type, but replacing the
 /// shape wholesale would discard those nullability decisions.  This overlay
 /// keeps optional wrappers from the solved ABI and takes nominal/generic
-/// arguments from the resolver everywhere else.
+/// arguments from the resolver everywhere else. This physical overlay cannot
+/// distinguish a new genuine Optional actual type from an old storage wrapper
+/// when callers have already merged the two. Known Java bindings must instead
+/// use `substitute_slot_shape_java_types` with separate nominal provenance.
 pub(crate) fn specialize_slot_shape_java_type(
     shape: &RustSlotShape,
     specialized: &JavaType,
@@ -312,6 +498,12 @@ pub(crate) fn specialize_slot_shape_java_type(
     let mut specialized_shape = shape.clone();
     specialized_shape.java_ty =
         specialize_java_type_preserving_optionality(&shape.java_ty, specialized);
+    if let Some(nominal) = &shape.nominal_java_ty {
+        let nominal = specialize_nominal_descriptor(
+            nominal, &shape.java_ty, &specialized_shape.java_ty,
+        );
+        specialized_shape.retain_nominal_java_type(&nominal);
+    }
     if !shape.nested_collection_views.is_empty() {
         fn project(
             old: &JavaType,
@@ -357,6 +549,96 @@ pub(crate) fn specialize_slot_shape_java_type(
         specialized_shape.nested_collection_views = views;
     }
     specialized_shape
+}
+
+/// Substitute known bindings without inferring nominal provenance from a
+/// physical Optional tree. The maps are separate because a solved owner/SAM
+/// may bind T to a nullable carrier while its Java declaration binds T to the
+/// non-null type spelling. A genuine Java Optional used as an actual binding
+/// remains part of the nominal descriptor and nests below any storage wrapper.
+pub(crate) fn substitute_slot_shape_java_types(
+    shape: &RustSlotShape,
+    physical_bindings: &std::collections::HashMap<String, JavaType>,
+    nominal_bindings: &std::collections::HashMap<String, JavaType>,
+) -> RustSlotShape {
+    let mut specialized = shape.clone();
+    specialized.java_ty = crate::resolve::substitute_method_type_variables(
+        &shape.java_ty, physical_bindings,
+    );
+    let nominal = crate::resolve::substitute_method_type_variables(
+        shape.nominal_java_type(), nominal_bindings,
+    );
+    specialized.retain_nominal_java_type(&nominal);
+    specialized.nested_collection_views = shape.nested_collection_views.iter()
+        .map(|(ty, view)| (
+            crate::resolve::substitute_method_type_variables(ty, physical_bindings),
+            view.clone(),
+        ))
+        .collect();
+    specialized
+}
+
+/// Replay only the qualifier differences recorded at a declaration boundary.
+/// A genuine declared Optional has a matching node in both old trees and is
+/// therefore retained, including when its generic child is specialized.
+fn specialize_nominal_descriptor(
+    nominal: &JavaType,
+    physical: &JavaType,
+    specialized: &JavaType,
+) -> JavaType {
+    if nominal == physical {
+        return specialized.clone();
+    }
+    if let Some(payload) = optional_element_type(physical)
+        && optional_element_type(nominal).is_none()
+    {
+        let specialized_payload = optional_element_type(specialized);
+        return specialize_nominal_descriptor(
+            nominal, &payload, specialized_payload.as_ref().unwrap_or(specialized),
+        );
+    }
+    match (nominal, physical, specialized) {
+        (
+            JavaType::Named { name, args: nominal },
+            JavaType::Named { args: physical, .. },
+            JavaType::Named { name: specialized_name, args: specialized },
+        ) if nominal.len() == physical.len() && physical.len() == specialized.len() => {
+            JavaType::Named {
+                name: if nominal.is_empty() { specialized_name } else { name }.clone(),
+                args: nominal.iter().zip(physical).zip(specialized)
+                    .map(|((nominal, physical), specialized)|
+                        specialize_nominal_descriptor(nominal, physical, specialized))
+                    .collect(),
+            }
+        }
+        (JavaType::Array(nominal), JavaType::Array(physical), JavaType::Array(specialized)) =>
+            JavaType::Array(Box::new(specialize_nominal_descriptor(nominal, physical, specialized))),
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(nominal))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(physical))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(specialized))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
+            specialize_nominal_descriptor(nominal, physical, specialized),
+        )))),
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(nominal))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(physical))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(specialized))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(
+            specialize_nominal_descriptor(nominal, physical, specialized),
+        )))),
+        (
+            JavaType::Intersection(nominal),
+            JavaType::Intersection(physical),
+            JavaType::Intersection(specialized),
+        ) if nominal.len() == physical.len() && physical.len() == specialized.len() => {
+            JavaType::Intersection(nominal.iter().zip(physical).zip(specialized)
+                .map(|((nominal, physical), specialized)|
+                    specialize_nominal_descriptor(nominal, physical, specialized))
+                .collect())
+        }
+        _ => nominal.clone(),
+    }
 }
 
 /// Applies a resolver argument instantiation without undoing reified wildcard
@@ -454,7 +736,143 @@ pub(crate) fn specialize_resolved_return_shape(
     specialized: &JavaType,
 ) -> RustSlotShape {
     let specialized_shape = specialize_slot_shape_java_type(shape, specialized);
+    reproject_resolved_return_shape(representations, shape, specialized_shape)
+}
+
+/// Specialize a resolver-selected Java result, whose Optional nodes are all
+/// part of the original Java descriptor. Replay only the storage qualifiers
+/// proven by the declaration's physical/nominal pair, without peeling any
+/// Optional from the selected actual type. Physical-substitution callers must
+/// continue using `specialize_resolved_return_shape` instead.
+pub(crate) fn specialize_nominal_resolved_return_shape(
+    representations: &RepresentationPlan,
+    shape: &RustSlotShape,
+    nominal_result: &JavaType,
+) -> RustSlotShape {
+    let specialized_shape = specialize_nominal_slot_shape_java_type(shape, nominal_result);
+    reproject_resolved_return_shape(representations, shape, specialized_shape)
+}
+
+/// Project a selected nominal Java type without representation context. The
+/// physical carrier differences come only from the original declaration pair;
+/// they must not consume a genuine Optional in the new Java descriptor.
+pub(crate) fn specialize_nominal_slot_shape_java_type(
+    shape: &RustSlotShape,
+    nominal_result: &JavaType,
+) -> RustSlotShape {
+    let physical = replay_nominal_storage_qualifiers(
+        shape.nominal_java_type(), &shape.java_ty, nominal_result,
+    );
+    let mut specialized_shape = specialize_slot_shape_java_type(shape, &physical);
+    specialized_shape.java_ty = physical;
+    specialized_shape.retain_nominal_java_type(nominal_result);
+    specialized_shape
+}
+
+/// A known Java null branch adds result nullability even when the declared
+/// result is itself java.util.Optional. Its empty value and a null Optional
+/// reference require distinct physical layers.
+pub(crate) fn nullable_callback_result_shape(shape: &RustSlotShape) -> RustSlotShape {
+    let nominal = shape.nominal_java_type().clone();
+    let mut nullable = shape.clone();
+    if !has_synthetic_outer_optional(shape)
+        && !matches!(shape.java_ty, JavaType::Primitive(_) | JavaType::Void)
+    {
+        nullable.java_ty = optional_java_type(shape.java_ty.clone());
+    }
+    nullable.retain_nominal_java_type(&nominal);
+    nullable
+}
+
+/// Compare the leading carrier layers only; nullable generic children do not
+/// prove the containing reference nullable. For a genuine native Optional,
+/// its value cannot contain Java null, so additional leading layers describe
+/// the enclosing reference rather than the Optional object's empty value.
+pub(crate) fn has_synthetic_outer_optional(shape: &RustSlotShape) -> bool {
+    leading_optional_layers(&shape.java_ty) > leading_optional_layers(shape.nominal_java_type())
+}
+
+fn leading_optional_layers(ty: &JavaType) -> usize {
+    optional_element_type(ty).map_or(0, |inner| 1 + leading_optional_layers(&inner))
+}
+
+/// The selected nominal subtree is never unwrapped to match a solved storage
+/// wrapper: a genuine Optional actual can sit underneath a nullable T slot.
+fn replay_nominal_storage_qualifiers(
+    nominal: &JavaType,
+    physical: &JavaType,
+    selected: &JavaType,
+) -> JavaType {
+    if nominal == physical {
+        return selected.clone();
+    }
+    if let Some(payload) = optional_element_type(physical)
+        && leading_optional_layers(physical) > leading_optional_layers(nominal)
+    {
+        // Consume proven storage layers before aligning Java constructors.
+        // Otherwise Optional<java.util.Optional<T>> aligns the synthetic
+        // outer node with nominal java.util.Optional<T> and incorrectly
+        // replays its nullability inside the genuine Optional object.
+        return optional_java_type(replay_nominal_storage_qualifiers(
+            nominal, &payload, selected,
+        ));
+    }
+    match (nominal, physical, selected) {
+        (
+            JavaType::Named { name: nominal_name, args: nominal },
+            JavaType::Named { name: physical_name, args: physical },
+            JavaType::Named { name, args: selected },
+        ) if crate::facts::external_type_name_matches(nominal_name, physical_name)
+            && crate::facts::external_type_name_matches(nominal_name, name)
+            && nominal.len() == physical.len() && physical.len() == selected.len() => {
+            JavaType::Named {
+                name: name.clone(),
+                args: nominal.iter().zip(physical).zip(selected)
+                    .map(|((nominal, physical), selected)|
+                        replay_nominal_storage_qualifiers(nominal, physical, selected))
+                    .collect(),
+            }
+        }
+        (JavaType::Array(nominal), JavaType::Array(physical), JavaType::Array(selected)) => {
+            JavaType::Array(Box::new(replay_nominal_storage_qualifiers(
+                nominal, physical, selected,
+            )))
+        }
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(nominal))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(physical))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(selected))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
+            replay_nominal_storage_qualifiers(nominal, physical, selected),
+        )))),
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(nominal))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(physical))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(selected))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(
+            replay_nominal_storage_qualifiers(nominal, physical, selected),
+        )))),
+        (
+            JavaType::Intersection(nominal),
+            JavaType::Intersection(physical),
+            JavaType::Intersection(selected),
+        ) if nominal.len() == physical.len() && physical.len() == selected.len() => {
+            JavaType::Intersection(nominal.iter().zip(physical).zip(selected)
+                .map(|((nominal, physical), selected)|
+                    replay_nominal_storage_qualifiers(nominal, physical, selected))
+                .collect())
+        }
+        _ => selected.clone(),
+    }
+}
+
+fn reproject_resolved_return_shape(
+    representations: &RepresentationPlan,
+    shape: &RustSlotShape,
+    specialized_shape: RustSlotShape,
+) -> RustSlotShape {
     let preserve_allocation = |mut projected: RustSlotShape| {
+        projected.retain_nominal_java_type(specialized_shape.nominal_java_type());
         projected.native_allocation = projected
             .native_allocation
             .join(specialized_shape.native_allocation);
@@ -532,6 +950,25 @@ fn specialize_java_type_preserving_optionality(
                     .collect(),
             }
         }
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(solved))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(specialized))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(Box::new(
+            specialize_java_type_preserving_optionality(solved, specialized),
+        )))),
+        (
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(solved))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(specialized))),
+        ) => JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(Box::new(
+            specialize_java_type_preserving_optionality(solved, specialized),
+        )))),
+        (JavaType::Intersection(solved), JavaType::Intersection(specialized))
+            if solved.len() == specialized.len() => JavaType::Intersection(
+                solved.iter().zip(specialized)
+                    .map(|(solved, specialized)|
+                        specialize_java_type_preserving_optionality(solved, specialized))
+                    .collect(),
+            ),
         _ => specialized.clone(),
     }
 }
@@ -1411,6 +1848,49 @@ pub fn sequence_element_projection_policy_with_effective_facts(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn generic_stream_null_optional_result_retains_genuine_inner_optional() {
+        use super::*;
+        let parse = crate::parser::parse_hierarchy_type;
+        let genuine = RustSlotShape::for_storage(parse("java.util.Optional<Value>"));
+        let nullable = nullable_callback_result_shape(&genuine);
+        assert_eq!(nullable.java_ty, parse("Optional<java.util.Optional<Value>>"));
+        assert_eq!(nullable.nominal_java_type(), genuine.nominal_java_type());
+        assert_eq!(nullable_callback_result_shape(&nullable), nullable);
+        let selected = specialize_nominal_slot_shape_java_type(&nullable, &parse("java.util.Optional<Other>"));
+        assert_eq!(selected.java_ty, parse("Optional<java.util.Optional<Other>>"));
+        assert_eq!(selected.nominal_java_type(), &parse("java.util.Optional<Other>"));
+        let mut nested = RustSlotShape::for_storage(parse("java.util.Optional<Supplier<Optional<Value>>>"));
+        nested.retain_nominal_java_type(&parse("java.util.Optional<Supplier<Value>>"));
+        assert!(!has_synthetic_outer_optional(&nested), "a nullable nested result does not make the outer Optional reference null");
+    }
+
+    #[test]
+    fn native_wildcard_reads_render_the_qualified_header_and_keep_source_authority() {
+        use super::*;
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let effective = EffectiveFacts::new(&facts);
+        for source in ["Iterable<?>", "Iterable<? super String>"] {
+            let ty = crate::parser::parse_type(source);
+            let child = native_protocol_child_java_type(&ty, 0, &effective).unwrap();
+            assert_eq!(child, crate::parser::parse_type("java.lang.Object"));
+            let mut slot = RustSlotShape::for_storage(ty);
+            slot.require_native_allocation_at(&[0], crate::storage_strategy::StoragePlacement::new(true, false, true));
+            let rendered = crate::slot_render::rust_type_for_slot_with_effective_facts(&slot, &effective);
+            assert_eq!(crate::emit::emit_type(&rendered), "Iterable<JavaSyncErasedReference>");
+        }
+        let source = crate::parser::parse_type("SourceOwner<?>");
+        assert!(native_protocol_child_java_type(&source, 0, &effective).is_none());
+        let child = native_contract_path_java_type(&source, &[0], &effective).unwrap();
+        assert!(matches!(child, JavaType::Wildcard(None)));
+        assert!(!effective.native_shared_reference_carrier(&child));
+        let parsed = crate::parser::parse_java_source("class Iterable<T> { T value; }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &resolved.facts, &facts);
+        assert!(native_protocol_child_java_type(&crate::parser::parse_type("Iterable<?>"), 0,
+            &EffectiveFacts::new(&semantic.facts)).is_none());
+    }
+
+    #[test]
     fn source_method_contract_specialization_keeps_binding_and_nested_view_evidence() {
         use crate::binding_id::{BindingId, BindingKind};
         use crate::java_ir::Member;
@@ -1744,6 +2224,292 @@ mod tests {
     }
 
     #[test]
+    fn nominal_sam_descriptor_specializes_without_storage_nullability() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse(
+            "ToIntBiFunction<Child<T>, Optional<Integer>>",
+        ));
+        shape.retain_nominal_java_type(&parse("ToIntBiFunction<Child<T>, Integer>"));
+        let specialized = specialize_slot_shape_java_type(
+            &shape, &parse("ToIntBiFunction<Child<String>, Integer>"),
+        );
+        assert_eq!(specialized.java_ty,
+            parse("ToIntBiFunction<Child<String>, Optional<Integer>>"));
+        assert_eq!(specialized.nominal_java_type(),
+            &parse("ToIntBiFunction<Child<String>, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_preserves_genuine_optional_arguments() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse(
+            "ToIntBiFunction<Optional<Child<T>>, Optional<T>>",
+        ));
+        shape.retain_nominal_java_type(&parse("ToIntBiFunction<Child<T>, Optional<T>>"));
+        let specialized = specialize_slot_shape_java_type(
+            &shape, &parse("ToIntBiFunction<Child<String>, Optional<String>>"),
+        );
+        assert_eq!(specialized.java_ty,
+            parse("ToIntBiFunction<Optional<Child<String>>, Optional<String>>"));
+        assert_eq!(specialized.nominal_java_type(),
+            &parse("ToIntBiFunction<Child<String>, Optional<String>>"));
+    }
+
+    #[test]
+    fn nominal_sam_resolved_return_retains_genuine_optional_actual_below_storage() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse("Supplier<Optional<T>>"));
+        shape.retain_nominal_java_type(&parse("Supplier<T>"));
+        let actual = specialize_nominal_resolved_return_shape(
+            &RepresentationPlan::default(), &shape, &parse("Supplier<Optional<String>>"),
+        );
+        assert_eq!(actual.java_ty, parse("Supplier<Optional<Optional<String>>>"));
+        assert_eq!(actual.nominal_java_type(), &parse("Supplier<Optional<String>>"));
+        let pure = specialize_nominal_slot_shape_java_type(
+            &shape, &parse("Supplier<Optional<String>>"),
+        );
+        assert_eq!(pure.java_ty, actual.java_ty);
+        assert_eq!(pure.nominal_java_type(), actual.nominal_java_type());
+    }
+
+    #[test]
+    fn nominal_sam_resolved_return_retains_nullable_generic_wrapper_and_descriptor() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse("Optional<T>"));
+        shape.retain_nominal_java_type(&parse("T"));
+        shape.dispatch = DispatchShape::ErasedObject;
+        let placement = crate::storage_strategy::StoragePlacement::new(true, true, false);
+        shape.native_allocation = placement;
+        let actual = specialize_nominal_resolved_return_shape(
+            &RepresentationPlan::default(), &shape, &parse("Supplier<Optional<String>>"),
+        );
+        assert_eq!(actual.java_ty, parse("Optional<Supplier<Optional<String>>>"));
+        assert_eq!(actual.nominal_java_type(), &parse("Supplier<Optional<String>>"));
+        assert_eq!(actual.native_allocation, placement);
+    }
+
+    #[test]
+    fn nominal_sam_resolved_return_does_not_replay_unmapped_generic_owner_children() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse("Parent<Optional<T>>"));
+        shape.retain_nominal_java_type(&parse("Parent<T>"));
+        let actual = specialize_nominal_resolved_return_shape(
+            &RepresentationPlan::default(), &shape, &parse("Child<String>"),
+        );
+        // Equal argument counts do not establish Parent<T> -> Child<T>.
+        // In particular Child<U> can implement Parent<List<U>>.
+        assert_eq!(actual.java_ty, parse("Child<String>"));
+        assert_eq!(actual.nominal_java_type(), &parse("Child<String>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_follows_direct_invocation_result_domain() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut parent = RustSlotShape::for_storage(parse(
+            "Supplier<ToIntBiFunction<Child, Optional<Integer>>>",
+        ));
+        parent.retain_nominal_java_type(&parse("Supplier<ToIntBiFunction<Child, Integer>>"));
+        let mut result = RustSlotShape::for_storage(parse(
+            "ToIntBiFunction<Child, Optional<Integer>>",
+        ));
+        let physical = result.java_ty.clone();
+        inherit_native_functional_value_domain(
+            &mut result, &parent, crate::stdlib::FunctionalTypeSource::TypeArgument(0),
+        );
+        assert_eq!(result.java_ty, physical);
+        assert_eq!(result.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_keeps_applied_result_wrapper_above_child_domain() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut parent = RustSlotShape::for_storage(parse(
+            "Iterable<ToIntBiFunction<Child, Optional<Integer>>>",
+        ));
+        parent.retain_nominal_java_type(&parse("Iterable<ToIntBiFunction<Child, Integer>>"));
+        let child_placement =
+            crate::storage_strategy::StoragePlacement::new(true, true, false);
+        parent.require_native_allocation_at(&[0], child_placement);
+        let mut result = RustSlotShape::for_storage(parse(
+            "Iterator<ToIntBiFunction<Child, Optional<Integer>>>",
+        ));
+        let physical = result.java_ty.clone();
+        let owner_placement = result.native_allocation;
+        inherit_native_functional_value_domain(
+            &mut result, &parent, crate::stdlib::FunctionalTypeSource::AppliedUnary {
+                type_name: "Iterator", argument: 0,
+            },
+        );
+        assert_eq!(result.java_ty, physical);
+        assert_eq!(result.nominal_java_type(),
+            &parse("Iterator<ToIntBiFunction<Child, Integer>>"));
+        assert_eq!(result.native_allocation, owner_placement);
+        assert_eq!(result.nested_native_allocations, vec![(vec![0], child_placement)]);
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_uses_input_variance_and_keeps_shared_endpoint_ambiguity() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut parent = RustSlotShape::for_storage(parse(
+            "ToIntFunction<Optional<? super Supplier<Optional<Integer>>>>",
+        ));
+        parent.retain_nominal_java_type(&parse("ToIntFunction<? super Supplier<Integer>>"));
+        let mut input = RustSlotShape::for_storage(parse("Optional<Supplier<Optional<Integer>>>"));
+        inherit_native_functional_value_domain(
+            &mut input, &parent, crate::stdlib::FunctionalTypeSource::TypeArgument(0),
+        );
+        assert_eq!(input.nominal_java_type(), &parse("Supplier<Integer>"));
+        let mut shared = RustSlotShape::for_storage(parse(
+            "UnaryOperator<Optional<? super Supplier<Optional<Integer>>>>",
+        ));
+        shared.retain_nominal_java_type(&parse("UnaryOperator<? super Supplier<Integer>>"));
+        let mut value = RustSlotShape::for_storage(parse("Supplier<Optional<Integer>>"));
+        value.retain_nominal_java_type(&parse("Supplier<Integer>"));
+        let original = value.clone();
+        inherit_native_functional_value_domain(
+            &mut value, &shared, crate::stdlib::FunctionalTypeSource::TypeArgument(0),
+        );
+        assert_eq!(value, original);
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_survives_native_stored_child_projection() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut parent = RustSlotShape::for_storage(parse(
+            "List<ToIntBiFunction<Child, Optional<Integer>>>",
+        ));
+        parent.retain_nominal_java_type(&parse("List<ToIntBiFunction<Child, Integer>>"));
+        let child = native_collection_stored_child_shape(
+            &parent, 0, &FactSet::default(), &RepresentationPlan::default(),
+        ).unwrap();
+        assert_eq!(child.java_ty, parse("ToIntBiFunction<Child, Optional<Integer>>"));
+        assert_eq!(child.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_follows_map_value_view_instead_of_key() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut parent = RustSlotShape::for_storage(parse(
+            "Map<String, ToIntBiFunction<Child, Optional<Integer>>>",
+        ));
+        parent.retain_nominal_java_type(&parse(
+            "Map<String, ToIntBiFunction<Child, Integer>>",
+        ));
+        parent.native_allocation =
+            crate::storage_strategy::StoragePlacement::new(true, true, false);
+        let values = retained_native_map_view_result_shape(
+            &parent, crate::call_plan::NativeCollectionMethod::MapValues, &FactSet::default(),
+        ).unwrap();
+        assert_eq!(values.nominal_java_type(),
+            &parse("java.util.Collection<ToIntBiFunction<Child, Integer>>"));
+        let child = native_collection_stored_child_shape(
+            &values, 0, &FactSet::default(), &RepresentationPlan::default(),
+        ).unwrap();
+        assert_eq!(child.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_survives_native_storage_normalization() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut value = RustSlotShape::for_storage(parse(
+            "ToIntBiFunction<Child, Optional<Integer>>",
+        ));
+        value.retain_nominal_java_type(&parse("ToIntBiFunction<Child, Integer>"));
+        let normalized = native_collection_storage_value_shape(
+            value, &FactSet::default(), &RepresentationPlan::default(),
+        );
+        assert_eq!(normalized.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_binding_substitution_preserves_genuine_optional_actual() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse(
+            "Function<Optional<T>, Optional<Integer>>",
+        ));
+        shape.retain_nominal_java_type(&parse("Function<T, Integer>"));
+        let bindings = std::collections::HashMap::from([
+            ("T".into(), parse("Optional<String>")),
+        ]);
+        let specialized = substitute_slot_shape_java_types(&shape, &bindings, &bindings);
+        assert_eq!(specialized.java_ty,
+            parse("Function<Optional<Optional<String>>, Optional<Integer>>"));
+        assert_eq!(specialized.nominal_java_type(),
+            &parse("Function<Optional<String>, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_binding_substitution_separates_physical_actual_qualifiers() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let shape = RustSlotShape::for_storage(parse("Function<T, Integer>"));
+        let specialized = substitute_slot_shape_java_types(
+            &shape,
+            &std::collections::HashMap::from([("T".into(), parse("Optional<String>"))]),
+            &std::collections::HashMap::from([("T".into(), parse("String"))]),
+        );
+        assert_eq!(specialized.java_ty, parse("Function<Optional<String>, Integer>"));
+        assert_eq!(specialized.nominal_java_type(), &parse("Function<String, Integer>"));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_specializes_inside_both_wildcard_bounds() {
+        let parse = crate::parser::parse_hierarchy_type;
+        for bound in ["extends", "super"] {
+            let mut shape = RustSlotShape::for_storage(parse(&format!(
+                "Supplier<? {bound} Function<T, Optional<Integer>>>",
+            )));
+            shape.retain_nominal_java_type(&parse(&format!(
+                "Supplier<? {bound} Function<T, Integer>>",
+            )));
+            let specialized = specialize_slot_shape_java_type(&shape, &parse(&format!(
+                "Supplier<? {bound} Function<String, Integer>>",
+            )));
+            assert_eq!(specialized.java_ty, parse(&format!(
+                "Supplier<? {bound} Function<String, Optional<Integer>>>",
+            )));
+            assert_eq!(specialized.nominal_java_type(), &parse(&format!(
+                "Supplier<? {bound} Function<String, Integer>>",
+            )));
+        }
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_specializes_inside_intersection_bounds() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let physical = JavaType::Intersection(vec![
+            parse("Function<T, Optional<Integer>>"), parse("Marker"),
+        ]);
+        let nominal = JavaType::Intersection(vec![
+            parse("Function<T, Integer>"), parse("Marker"),
+        ]);
+        let mut shape = RustSlotShape::for_storage(physical);
+        shape.retain_nominal_java_type(&nominal);
+        let specialized = specialize_slot_shape_java_type(&shape, &JavaType::Intersection(vec![
+            parse("Function<String, Integer>"), parse("Marker"),
+        ]));
+        assert_eq!(specialized.java_ty, JavaType::Intersection(vec![
+            parse("Function<String, Optional<Integer>>"), parse("Marker"),
+        ]));
+        assert_eq!(specialized.nominal_java_type(), &JavaType::Intersection(vec![
+            parse("Function<String, Integer>"), parse("Marker"),
+        ]));
+    }
+
+    #[test]
+    fn nominal_sam_descriptor_survives_direct_source_contract_reprojection() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let mut shape = RustSlotShape::for_storage(parse("Optional<T>"));
+        shape.retain_nominal_java_type(&parse("T"));
+        let specialized = specialize_source_contract_shape(
+            &shape,
+            &std::collections::HashMap::from([("T".into(), parse("Function<String, Integer>"))]),
+            &RepresentationPlan::default(),
+        );
+        assert_eq!(specialized.java_ty, parse("Optional<Function<String, Integer>>"));
+        assert_eq!(specialized.nominal_java_type(), &parse("Function<String, Integer>"));
+    }
+
+    #[test]
     fn slot_specialization_retains_nested_collection_carriers_and_nullability() {
         let parse = crate::parser::parse_hierarchy_type;
         let mut shape = RustSlotShape::for_storage(parse("List<Optional<Set<Item>>>"));
@@ -1868,4 +2634,13 @@ mod tests {
             )
         );
     }
+}
+
+/// A checked native sequence view reads the original Object's capability
+/// domain. This does not impose the sequence's payload layout on Object.
+pub(crate) fn preserve_erased_sequence_cast_domain(actual: &RustSlotShape, target: &mut RustSlotShape, facts: &FactSet) {
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if effective.native_erased_object_carrier(&actual.java_ty)
+        && effective.native_sequence_reference_carrier(&target.java_ty)
+    { target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, actual.native_allocation.sync()); }
 }

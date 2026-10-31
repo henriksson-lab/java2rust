@@ -26,6 +26,9 @@ pub(crate) fn rust_source_static_owner_type(
     effective_facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(namespace) = representations.source_interface_static_owner(owner) {
+        return RustType::Named(namespace.to_string());
+    }
     let declaration_name = representations
         .type_representation(owner)
         .map(|entry| entry.java_name())
@@ -131,7 +134,7 @@ pub enum SlotValueRustTypePolicy {
         java_ty: JavaType,
         sync: bool,
     },
-    ErasedObject,
+    ErasedObject { sync: bool },
     DynTrait {
         trait_name: String,
         java_ty: JavaType,
@@ -299,6 +302,9 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, &effective_facts) {
+        return rendered;
+    }
     if let Some(rendered) = reference_array_slot_rust_type(shape) {
         return rendered;
     }
@@ -314,7 +320,7 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     {
         return rendered;
     }
-    if let Some(rendered) = carrier_borrow_slot_rust_type(shape, |owned| {
+    if let Some(rendered) = carrier_borrow_slot_rust_type(shape, &effective_facts, |owned| {
         rust_type_for_slot_with_effective_facts_and_representations(
             owned,
             facts,
@@ -386,6 +392,14 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
     representations: &RepresentationPlan,
 ) -> RustType {
     if let Some(element_ty) = shape.optional_element_type() {
+        if let Some(primitive) = effective_facts.native_boxed_number_primitive(&element_ty) {
+            let mut payload = RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into());
+            if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+                payload = RustType::Ref { mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(payload) };
+            }
+            return RustType::Option(Box::new(payload));
+        }
+
         if let JavaType::Named { name, args } = &element_ty
             && args.is_empty()
             && let Some(primitive) = boxed_primitive_storage_java_type(name, &effective_facts)
@@ -563,7 +577,17 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
             )
         }
         (_, DispatchShape::Concrete) => {
-            if (external_final_facade_should_keep_named_type(&shape.java_ty, &effective_facts)
+            if effective_facts.native_functional_carrier(&shape.java_ty).is_some() {
+                // Fixed SAMs need the same canonical platform carrier as
+                // their constructors. The final-facade nominal fallback
+                // otherwise freezes qualified names into nonexistent types,
+                // including the payload of a typed Java null.
+                rust_type_for_java_type_with_effective_facts_and_representations(
+                    &shape.java_ty,
+                    effective_facts,
+                    representations,
+                )
+            } else if (external_final_facade_should_keep_named_type(&shape.java_ty, &effective_facts)
                 || external_model_concrete_dispatch_should_keep_named_type(
                     &shape.java_ty,
                     &effective_facts,
@@ -670,6 +694,9 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, facts) {
+        return rendered;
+    }
     if let Some(rendered) = reference_array_slot_rust_type(shape) {
         return rendered;
     }
@@ -678,7 +705,7 @@ pub fn rust_type_for_slot_with_effective_facts(
     }) {
         return rendered;
     }
-    if let Some(rendered) = carrier_borrow_slot_rust_type(shape, |owned| {
+    if let Some(rendered) = carrier_borrow_slot_rust_type(shape, facts, |owned| {
         rust_type_for_slot_with_effective_facts(owned, facts)
     }) {
         return rendered;
@@ -700,6 +727,14 @@ pub fn rust_type_for_slot_with_effective_facts(
     let scoped_facts = (*facts).with_nested_collection_views(&shape.nested_collection_views);
     let facts = &scoped_facts;
     if let Some(element_ty) = shape.optional_element_type() {
+        if let Some(primitive) = facts.native_boxed_number_primitive(&element_ty) {
+            let mut payload = RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into());
+            if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+                payload = RustType::Ref { mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(payload) };
+            }
+            return RustType::Option(Box::new(payload));
+        }
+
         if let JavaType::Named { name, args } = &element_ty
             && args.is_empty()
             && let Some(primitive) = boxed_primitive_storage_java_type(name, facts)
@@ -761,6 +796,18 @@ fn native_functional_rust_type(
     facts: &EffectiveFacts<'_>,
     render_argument: impl FnMut(&JavaType) -> RustType,
 ) -> Option<RustType> {
+    if optional_element_type(java_ty).is_none() && let Some(primitive) = facts.native_boxed_number_primitive(java_ty) {
+        return Some(RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into()));
+    }
+    if optional_element_type(java_ty).is_none() && facts.native_number_reference_carrier(java_ty) {
+        return Some(RustType::Named("JavaLocalNumber".into()));
+    }
+    if optional_element_type(java_ty).is_none() && facts.native_sequence_reference_carrier(java_ty) {
+        return Some(RustType::Named("JavaLocalCharSequence".into()));
+    }
+    if optional_element_type(java_ty).is_none() && facts.native_matcher_reference_carrier(java_ty) {
+        return Some(RustType::Named("JavaLocalMatcher".into()));
+    }
     facts.native_functional_carrier(java_ty)?;
     let (name, args) = match java_ty {
         JavaType::Named { name, args } => (name, args.as_slice()),
@@ -784,6 +831,18 @@ pub(crate) fn functional_slot_carrier_name(
     let ty = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
+    if facts.native_appendable_reference_carrier(&ty) {
+        return Some(if shape.native_allocation.sync() { "__JavaSyncAppendable" } else { "Appendable" }.into());
+    }
+    if facts.native_number_reference_carrier(&ty) {
+        return Some(if shape.native_allocation.sync() { "JavaSyncNumber" } else { "JavaLocalNumber" }.into());
+    }
+    if facts.native_sequence_reference_carrier(&ty) {
+        return Some(if shape.native_allocation.sync() { "JavaSyncCharSequence" } else { "JavaLocalCharSequence" }.into());
+    }
+    if facts.native_matcher_reference_carrier(&ty) {
+        return Some(if shape.native_allocation.sync() { "JavaSyncMatcher" } else { "JavaLocalMatcher" }.into());
+    }
     facts.native_functional_carrier(&ty)?;
     let name = match &ty {
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name,
@@ -850,6 +909,29 @@ pub(crate) fn semantic_hash_collection_base(ty: &JavaType) -> Option<&'static st
 /// Overlay solved physical child slots on the canonical rendered payload. Keep
 /// its nullability, dispatch and equality carriers instead of rebuilding child
 /// types from Java spellings without representation context.
+fn synchronized_erased_object_slot_rust_type(
+    shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+) -> Option<RustType> {
+    if !shape.native_allocation.sync() || !facts.native_erased_object_carrier(&shape.java_ty) {
+        return None;
+    }
+    let value = RustType::Named("JavaSyncErasedReference".into());
+    let value = match shape.ownership {
+        OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow => RustType::Ref {
+            mutable: shape.ownership == OwnershipShape::MutableBorrow,
+            lifetime: None,
+            inner: Box::new(value),
+        },
+        _ => value,
+    };
+    Some(if shape.optional_element_type().is_some() {
+        RustType::Option(Box::new(value))
+    } else {
+        value
+    })
+}
+
 fn project_nested_native_allocations(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
@@ -867,7 +949,8 @@ fn project_nested_native_allocations(
                 .unwrap_or_else(|| shape.java_ty.clone());
             return RustType::Option(Box::new(wrap_child(&element, facts, *inner)));
         }
-        synchronized_functional_slot_rust_type(shape, facts, |_| rendered.clone())
+        synchronized_erased_object_slot_rust_type(shape, facts)
+            .or_else(|| synchronized_functional_slot_rust_type(shape, facts, |_| rendered.clone()))
             .or_else(|| native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()))
             .unwrap_or(rendered)
     }
@@ -942,7 +1025,8 @@ fn project_nested_native_allocations(
             return child;
         };
         let mut slot = RustSlotShape::for_storage(
-            crate::types::generic_read_type_preserving_optional(java_child),
+            crate::shape_projection::native_protocol_child_java_type(&java_ty, index, facts)
+                .unwrap_or_else(|| crate::types::generic_read_type_preserving_optional(java_child)),
         );
         slot.inherit_native_collection_child(shape, index);
         let child = project_nested_native_allocations(&slot, facts, child);
@@ -1053,7 +1137,11 @@ fn reference_array_slot_rust_type(shape: &RustSlotShape) -> Option<RustType> {
     if shape.view != ViewShape::ReferenceArray {
         return None;
     }
-    let mut value = RustType::Named("JavaReferenceArrayView".into());
+    let mut value = RustType::Named(if shape.native_allocation.sync() {
+        "JavaSyncReferenceArrayView"
+    } else {
+        "JavaReferenceArrayView"
+    }.into());
     if matches!(
         shape.ownership,
         OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -1115,6 +1203,7 @@ fn list_interface_slot_rust_type(
 
 fn carrier_borrow_slot_rust_type(
     shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
     render_owned: impl FnOnce(&RustSlotShape) -> RustType,
 ) -> Option<RustType> {
     if shape.borrow_target != crate::slot_shape::BorrowTarget::Carrier
@@ -1125,7 +1214,13 @@ fn carrier_borrow_slot_rust_type(
     {
         return None;
     }
-    let optional = shape.optional_element_type();
+    let optional = if crate::conversion_plan::genuine_native_optional_reference(shape, facts)
+        && !crate::shape_projection::has_synthetic_outer_optional(shape)
+    {
+        None
+    } else {
+        shape.optional_element_type()
+    };
     let mut owned = shape.clone();
     owned.borrow_target = crate::slot_shape::BorrowTarget::Payload;
     owned.ownership = OwnershipShape::Owned;
@@ -1229,6 +1324,16 @@ pub fn slot_rust_type_policy_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> SlotRustTypePolicy {
+    if optional_element_type(&shape.java_ty).is_none()
+        && let Some(primitive) = facts.native_boxed_number_primitive(&shape.java_ty)
+    {
+        let ty = RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
     let viewed = borrowed_external_dyn_trait_facade_view_type(shape, facts).unwrap_or_else(|| {
         render_slot_value_rust_type_policy_with_effective_facts(
             &slot_value_rust_type_policy_with_effective_facts(shape, facts),
@@ -1348,7 +1453,9 @@ fn slot_dispatch_rust_type_policy(shape: &RustSlotShape) -> SlotValueRustTypePol
             trait_name: trait_name.clone(),
             java_ty: shape.java_ty.clone(),
         },
-        DispatchShape::ErasedObject => SlotValueRustTypePolicy::ErasedObject,
+        DispatchShape::ErasedObject => SlotValueRustTypePolicy::ErasedObject {
+            sync: shape.native_allocation.sync(),
+        },
         DispatchShape::DynTrait { trait_name } => SlotValueRustTypePolicy::DynTrait {
             trait_name: trait_name.clone(),
             java_ty: shape.java_ty.clone(),
@@ -1388,7 +1495,10 @@ pub(crate) fn render_slot_value_rust_type_policy_with_effective_facts(
             parameterized_dyn_trait_path_with_effective_facts(trait_name, java_ty, facts),
             *sync,
         ),
-        SlotValueRustTypePolicy::ErasedObject => erased_object_rust_type(),
+        SlotValueRustTypePolicy::ErasedObject { sync: true } => {
+            RustType::Named("JavaSyncErasedReference".into())
+        }
+        SlotValueRustTypePolicy::ErasedObject { sync: false } => erased_object_rust_type(),
         SlotValueRustTypePolicy::DynTrait {
             trait_name,
             java_ty,
@@ -1591,6 +1701,12 @@ pub(crate) fn storage_placement_construction_expr(
     placement: StoragePlacement,
     rendered: RustExpr,
 ) -> RustExpr {
+    // A value placement has no storage constructor. In particular, treating
+    // its unchanged payload as a peeled handle would recursively relocate the
+    // same fallible constructor forever.
+    if !placement.shared() {
+        return rendered;
+    }
     let rendered = recover_storage_placement_construction_expr(placement, rendered);
     let rendered = relocate_result_projection_inside_storage(placement, rendered);
     if storage_placement_construction_expr_is_wrapped(placement, &rendered) {
@@ -2121,8 +2237,11 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
         return rust_generic_type(
             rust_name_for_java_named_type(name),
             args.iter()
-                .map(|argument| {
-                    rust_type_for_java_generic_arg_with_representations(
+                .enumerate()
+                .map(|(index, argument)| {
+                    rust_type_for_source_generic_argument(
+                        name,
+                        index,
                         argument,
                         &effective_facts,
                         representations,
@@ -2153,6 +2272,17 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
             )
         });
         return rust_generic_type("JavaClass", vec![token_ty]);
+    }
+    if let JavaType::Named { name, .. } = ty
+        && let Some(kind) = crate::call_plan::PrimitiveStreamKind::for_owner(name)
+    {
+        return rust_generic_type(
+            "JavaStream",
+            vec![rust_type_for_java_type_with_effective_facts(
+                &JavaType::Primitive(kind.primitive()),
+                &effective_facts,
+            )],
+        );
     }
     if let JavaType::Named { name, args } = ty
         && matches!(
@@ -2594,6 +2724,11 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     }) {
         return NativeJavaRustTypePolicy::Direct { ty: carrier };
     }
+    if optional_element_type(ty).is_none() && let Some(primitive) = facts.native_boxed_number_primitive(ty) {
+        return NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into()),
+        };
+    }
     if let JavaType::Named { name, args } = ty
         && args.is_empty()
         && let Some(primitive) = boxed_primitive_storage_java_type(name, facts)
@@ -2877,6 +3012,19 @@ pub fn native_java_rust_type_policy_with_effective_facts(
                 ty: rust_generic_type("JavaClass", vec![token_ty]),
             }
         }
+        JavaType::Named { name, .. }
+            if crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some() =>
+        {
+            let kind = crate::call_plan::PrimitiveStreamKind::for_owner(name).unwrap();
+            NativeJavaRustTypePolicy::Direct {
+                ty: rust_generic_type(
+                    "JavaStream",
+                    vec![rust_type_for_java_type_with_effective_facts(
+                        &JavaType::Primitive(kind.primitive()), facts,
+                    )],
+                ),
+            }
+        }
         JavaType::Named { name, args }
             if matches!(
                 crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
@@ -3034,6 +3182,30 @@ pub(crate) fn native_named_java_rust_type_policy(name: &str) -> NativeNamedJavaR
         "Object" | "java.lang.Object" => NativeJavaRustTypePolicy::Direct {
             ty: erased_object_rust_type(),
         },
+        "java.io.Reader" => NativeJavaRustTypePolicy::Direct {
+            // Constructor/API contracts may retain the qualified JDK owner
+            // even when no Reader declaration appears in the source. It names
+            // the same executable carrier used by StringReader conversions.
+            ty: RustType::Named("Reader".to_string()),
+        },
+        "java.nio.CharBuffer" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("CharBuffer".into()),
+        },
+        "java.lang.CharSequence" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("CharSequence".into()),
+        },
+        "java.util.regex.Pattern" | "JavaUtilRegexPattern" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("Pattern".into()),
+        },
+        "java.util.regex.Matcher" | "JavaUtilRegexMatcher" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("Matcher".into()),
+        },
+        "java.lang.Appendable" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("Appendable".into()),
+        },
+        "java.io.PrintStream" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("PrintStream".to_string()),
+        },
         name if java_exception_like_type_name(name) => NativeJavaRustTypePolicy::Direct {
             ty: RustType::Named("JavaException".to_string()),
         },
@@ -3173,6 +3345,10 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
             facts,
         )));
     }
+    if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() {
+        return rust_type_for_java_type_with_effective_facts(ty, facts);
+    }
     if let JavaType::Named { name, args } = ty
         && args.is_empty()
         && let Some(primitive) = boxed_primitive_storage_java_type(name, facts)
@@ -3248,6 +3424,10 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
 
 fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if facts.native_boxed_number_primitive(ty).is_some() {
+        return rust_type_for_java_type_with_effective_facts(ty, facts);
+    }
+
     if let JavaType::Named { name, args } = ty
         && args.is_empty()
         && let Some(primitive) = boxed_primitive_storage_java_type(name, facts)
@@ -3306,6 +3486,9 @@ fn boxed_primitive_storage_java_type(
     name: &str,
     facts: &EffectiveFacts<'_>,
 ) -> Option<PrimitiveType> {
+    if facts.native_boxed_number_primitive(&JavaType::Named { name: name.into(), args: Vec::new() }).is_some() {
+        return None;
+    }
     let simple = name.rsplit('.').next().unwrap_or(name);
     let primitive = crate::stdlib::boxed_primitive_type(simple)?;
     if name.starts_with("java.lang.") {
@@ -3376,6 +3559,10 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
                 representations,
             ),
         ));
+    }
+    if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() {
+        return rust_type_for_java_type_with_effective_facts_and_representations(ty, facts.clone(), representations);
     }
     if let Some(ty) =
         rust_type_for_external_generic_facade_with_representations(ty, facts, representations)
@@ -3480,6 +3667,10 @@ fn rust_type_for_optional_element_arg_with_representations(
     representations: &RepresentationPlan,
 ) -> RustType {
     let ty = crate::types::generic_read_type_ref(ty);
+    if facts.native_boxed_number_primitive(ty).is_some() {
+        return rust_type_for_java_type_with_effective_facts(ty, facts);
+    }
+
     if let Some(instantiated) = raw_generic_instantiation_for_rendering(ty, representations) {
         return rust_type_for_optional_element_arg_with_representations(
             &instantiated,
@@ -3811,13 +4002,27 @@ pub(crate) fn parameterized_dyn_trait_path(
     format!("{trait_path}<{args}>")
 }
 
-fn rust_type_for_source_generic_argument(
+pub(crate) fn rust_type_for_source_generic_argument(
     owner: &str,
     index: usize,
     java_ty: &JavaType,
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(contract) = representations.producer_erasure_contract_for_name(owner) {
+        if index == contract.result_parameter && matches!(java_ty, JavaType::Wildcard(None)) {
+            return RustType::Named("JavaErasedValue".to_string());
+        }
+        if contract.effect_parameters.contains(&index)
+            && matches!(
+                java_ty,
+                JavaType::Wildcard(None)
+                    | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(_)))
+            )
+        {
+            return RustType::Named("JavaException".to_string());
+        }
+    }
     let rendered =
         rust_type_for_java_generic_arg_with_representations(java_ty, facts, representations);
     let Some(required) = representations
@@ -3838,7 +4043,9 @@ fn rust_type_for_source_generic_argument(
             return RustType::Option(Box::new(wrap(&element, facts, *inner)));
         }
         let rendered = project_nested_native_allocations(shape, facts, rendered);
-        native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()).unwrap_or(rendered)
+        synchronized_erased_object_slot_rust_type(shape, facts)
+            .or_else(|| native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()))
+            .unwrap_or(rendered)
     }
     wrap(&shape, facts, rendered)
 }
@@ -4146,6 +4353,31 @@ pub(crate) fn builtin_or_conservative_erased_external_representation(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_optional_carrier_borrow_preserves_genuine_container_and_null_reference() {
+        let parsed = crate::parser::parse_java_source("class Packet {}");
+        let mut facts = FactSet::default();
+        facts.storage_strategies.insert("Packet".into(),
+            crate::storage_strategy::TypeStorageFacts::default()
+                .with_locally_aliased(true).with_mutated(true));
+        let representations = crate::representation::plan_representations(&parsed.program, &facts);
+        let nominal = crate::parser::parse_hierarchy_type("java.util.Optional<Packet>");
+        for nullable in [false, true] {
+            let mut shape = RustSlotShape::for_storage(if nullable {
+                crate::types::optional_java_type(nominal.clone())
+            } else { nominal.clone() });
+            shape.retain_nominal_java_type(&nominal);
+            shape.ownership = OwnershipShape::SharedBorrow;
+            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            let owned = facts.storage_placement_for("Packet").wrap("Packet".into());
+            let expected = format!("&Option<{owned}>");
+            let expected = if nullable { format!("Option<{expected}>") } else { expected };
+            assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                &shape, &facts, &representations,
+            )), expected, "{shape:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -4243,17 +4475,17 @@ mod tests {
             (
                 "Pair",
                 "Optional<Pair<String, Integer>>",
-                "Pair<String, i32>",
+                "Pair<String, JavaBoxedInteger>",
             ),
             (
                 "Pair",
                 "java.util.Optional<Pair<String, Integer>>",
-                "Pair<String, i32>",
+                "Pair<String, JavaBoxedInteger>",
             ),
             (
                 "Pair",
                 "Optional<Optional<Pair<String, Integer>>>",
-                "Pair<String, i32>",
+                "Pair<String, JavaBoxedInteger>",
             ),
             ("Optional", "java.util.Optional<String>", "Optional<String>"),
         ] {
@@ -4509,7 +4741,7 @@ mod tests {
             ("List<List<String>>", "Vec<Vec<String>>"),
             (
                 "List<Map<String, Integer>>",
-                "Vec<std::collections::HashMap<String, i32>>",
+                "Vec<std::collections::HashMap<String, JavaBoxedInteger>>",
             ),
         ] {
             assert_eq!(
@@ -4824,6 +5056,7 @@ class ConcreteReader extends Reader<Item> {}
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             borrow_target: Default::default(),
             java_ty: JavaType::Named {
                 name: "Reader".to_string(),
@@ -4888,6 +5121,7 @@ class ConcreteReader extends Reader<Item> {}
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             borrow_target: Default::default(),
             java_ty: JavaType::Named {
                 name: "Hmm".to_string(),
@@ -5091,6 +5325,30 @@ class ConcreteReader extends Reader<Item> {}
     }
 
     #[test]
+    fn value_placement_keeps_fallible_payload_and_effect_marker_unchanged() {
+        let payload = RustExpr::Try(Box::new(RustExpr::Call {
+            function: Box::new(RustExpr::path(["Factory", "new"])),
+            args: Vec::new(),
+        }));
+        for mutable in [false, true] {
+            for sync in [false, true] {
+                for expr in [
+                    payload.clone(),
+                    RustExpr::shaped(RustExprShape::ResultPropagated, payload.clone()),
+                ] {
+                    assert_eq!(
+                        storage_placement_construction_expr(
+                            StoragePlacement::new(false, mutable, sync),
+                            expr.clone()
+                        ),
+                        expr
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn storage_placement_construction_builds_nested_calls_structurally() {
         let expr = storage_placement_construction_expr(
             StoragePlacement::new(true, true, false),
@@ -5253,15 +5511,15 @@ class ConcreteReader extends Reader<Item> {}
     }
 
     #[test]
-    fn boxed_primitive_collection_elements_render_as_primitive_slots() {
+    fn numeric_wrapper_collection_elements_retain_nominal_headers() {
         let stdlib_facts = crate::stdlib::rust_stdlib_signature_facts();
         for (java_name, expected) in [
-            ("Byte", "Vec<i8>"),
-            ("Short", "Vec<i16>"),
-            ("Integer", "Vec<i32>"),
-            ("Long", "Vec<i64>"),
-            ("Float", "Vec<f32>"),
-            ("Double", "Vec<f64>"),
+            ("Byte", "Vec<JavaBoxedByte>"),
+            ("Short", "Vec<JavaBoxedShort>"),
+            ("Integer", "Vec<JavaBoxedInteger>"),
+            ("Long", "Vec<JavaBoxedLong>"),
+            ("Float", "Vec<JavaBoxedFloat>"),
+            ("Double", "Vec<JavaBoxedDouble>"),
             ("Boolean", "Vec<bool>"),
             ("Character", "Vec<JavaCodeUnit>"),
         ] {
@@ -5319,11 +5577,12 @@ class ConcreteReader extends Reader<Item> {}
     }
 
     #[test]
-    fn nullable_unqualified_boxed_primitive_slot_renders_as_optional_scalar() {
+    fn nullable_unqualified_numeric_wrapper_slot_retains_header_despite_erased_hint() {
         let shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             borrow_target: Default::default(),
             java_ty: crate::types::optional_java_type(JavaType::Named {
                 name: "Integer".to_string(),
@@ -5341,7 +5600,7 @@ class ConcreteReader extends Reader<Item> {}
                 &FactSet::default(),
                 &RepresentationPlan::default(),
             ),
-            RustType::Option(Box::new(RustType::I32))
+            RustType::Option(Box::new(RustType::Named("JavaBoxedInteger".into())))
         );
     }
 
@@ -5351,6 +5610,7 @@ class ConcreteReader extends Reader<Item> {}
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             borrow_target: Default::default(),
             java_ty: crate::types::optional_java_type(JavaType::Named {
                 name: "BlockData".to_string(),
@@ -5426,7 +5686,7 @@ class ConcreteReader extends Reader<Item> {}
                     &plan,
                 ),
             };
-            assert_eq!(crate::emit::emit_type(&rendered), "i8");
+            assert_eq!(crate::emit::emit_type(&rendered), "JavaBoxedByte");
         }
     }
 
@@ -5533,5 +5793,18 @@ mod qualified_native_sam_tests {
             matches!(rendered, crate::rust_ir::RustType::Generic { ref base, ref args } if base == "Consumer" && args.len() == 1),
             "{rendered:?}"
         );
+        for owner in ["IntSupplier", "LongSupplier", "DoubleSupplier"] {
+            let ty = crate::java_ir::JavaType::Named {
+                name: format!("java.util.function.{owner}"),
+                args: Vec::new(),
+            };
+            let shape = crate::slot_shape::RustSlotShape::for_storage(
+                crate::types::optional_java_type(ty),
+            );
+            let rendered = super::rust_type_for_slot_with_facts_and_representations(
+                &shape, &facts, &crate::representation::RepresentationPlan::default(),
+            );
+            assert_eq!(crate::emit::emit_type(&rendered), format!("Option<{owner}>"));
+        }
     }
 }

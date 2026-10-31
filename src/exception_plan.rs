@@ -53,6 +53,7 @@ pub struct CallableFallibility {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallibilityReason {
+    NativeNumericTextThrow,
     /// Compiler-provided enum lookup rejects unknown names and null inputs.
     EnumLookupThrow,
     /// Integer `/` or `%` can throw ArithmeticException on a zero divisor.
@@ -70,7 +71,7 @@ pub enum FallibilityReason {
     ArrayBoundsThrow,
     /// A store through an erased reference-array view checks its actual component.
     ArrayStoreThrow,
-    /// Native array-copy factories have checked size/range/null failures.
+    /// Native array/text-copy factories have checked size/range/null failures.
     NativeArrayCopyThrow,
     /// Shared native collections can reject mutation or checked list indices.
     RetainedNativeCollectionThrow,
@@ -795,6 +796,13 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             }
         }
     }
+    for key in call_graph.callback_adapter_throws() {
+        let entry = callables.entry(key.clone()).or_default();
+        if !entry.returns_result {
+            entry.returns_result = true;
+            entry.reasons.push(FallibilityReason::NullCheckThrow);
+        }
+    }
     // Declared throw facts are recorded under the Java name as well as the Rust
     // name. Seeding both here means the fallibility plan is the single store;
     // `MethodExceptionPlan` no longer needs its own parallel lookup.
@@ -824,6 +832,22 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
                 .reasons
                 .push(FallibilityReason::CheckedNativeArithmeticThrow);
         }
+    }
+    for key in shaped_immediate_effect_callables_with_return(
+        program, facts, signatures, representations, |_| true, None,
+        block_has_unhandled_nullable_numeric_return,
+    ) {
+        let entry = callables.entry(key).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NullReceiverThrow);
+    }
+    for key in shaped_immediate_effect_callables(
+        program, facts, signatures, representations,
+        |expr| matches!(expr, Expr::New { .. } | Expr::Call { .. }), None,
+        block_has_unhandled_native_numeric_factory,
+    ) {
+        let entry = callables.entry(key).or_default(); entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NativeNumericTextThrow);
     }
     let nullable_array_lengths = shaped_immediate_effect_callables(
         program,
@@ -926,7 +950,8 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         facts,
         signatures,
         representations,
-        |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "copyOf" | "copy_of" | "copyOfRange" | "copy_of_range")),
+        |expr| matches!(expr, Expr::New { .. })
+            || matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "copyOf" | "copy_of" | "copyOfRange" | "copy_of_range")),
         None,
         block_has_unhandled_native_array_copy_effect,
     ) {
@@ -1950,6 +1975,10 @@ fn call_is_checked_native_arithmetic(
                 | "floor_mod"
                 | "multiplyExact"
                 | "multiply_exact"
+                | "addExact"
+                | "add_exact"
+                | "subtractExact"
+                | "subtract_exact"
         ) && arg_count == 2)
         && receiver.is_none_or(expr_is_math_static_owner)
         || matches!(
@@ -2048,6 +2077,26 @@ fn shaped_immediate_effect_callables(
         crate::expr_shape::ExprShapeContext<'_>,
         &[crate::signature::LocalPlan],
         &crate::signature::SignaturePlan,
+    ) -> bool,
+) -> Vec<CallableKey> {
+    shaped_immediate_effect_callables_with_return(program, facts, signatures, representations,
+        candidate, block_candidate, |body, env, ctx, locals, signatures, _| check(body, env, ctx, locals, signatures))
+}
+
+fn shaped_immediate_effect_callables_with_return(
+    program: &Program,
+    facts: &FactSet,
+    signatures: Option<&crate::signature::SignaturePlan>,
+    representations: Option<&crate::representation::RepresentationPlan>,
+    candidate: impl Fn(&Expr) -> bool,
+    block_candidate: Option<fn(&Block) -> bool>,
+    check: impl Fn(
+        &Block,
+        &crate::expr_shape::ShapeEnv,
+        crate::expr_shape::ExprShapeContext<'_>,
+        &[crate::signature::LocalPlan],
+        &crate::signature::SignaturePlan,
+        Option<crate::java_ir::PrimitiveType>,
     ) -> bool,
 ) -> Vec<CallableKey> {
     let mut types = Vec::new();
@@ -2226,7 +2275,11 @@ fn shaped_immediate_effect_callables(
                 );
                 env.seed_lexical_outer_instance_fields(&outer_env);
             }
-            if check(body, &env, ctx, locals, signature_plan) {
+            let primitive_return = match member {
+                Member::Method(method) => match method.return_type { JavaType::Primitive(primitive) => Some(primitive), _ => None },
+                _ => None,
+            };
+            if check(body, &env, ctx, locals, signature_plan, primitive_return) {
                 keys.push(key);
             }
         }
@@ -2329,6 +2382,10 @@ fn block_has_unhandled_virtual_object_dispatch(
                             crate::slot_shape::DispatchShape::DynTrait { .. }
                                 | crate::slot_shape::DispatchShape::BoxedDynTrait { .. }
                         )
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_appendable_reference_carrier(&shape.java_ty)
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_sequence_reference_carrier(&shape.java_ty)
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_number_reference_carrier(&shape.java_ty)
+                            || crate::shape_projection::shape_is_erased_object_boundary(&shape)
                     });
             let Expr::Call {
                 receiver: Some(receiver),
@@ -2616,12 +2673,38 @@ fn block_has_unhandled_native_array_copy_effect(
     for thrown in [
         "NegativeArraySizeException",
         "ArrayIndexOutOfBoundsException",
+        "StringIndexOutOfBoundsException",
         "IllegalArgumentException",
         "NullPointerException",
+        "UnsupportedEncodingException",
     ] {
         let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
             let mut found = false;
             crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
+                if let Expr::New { ty, args, body: None, .. } = expr {
+                    use crate::call_plan::NativeStringNewTarget;
+                    let plan = crate::call_plan::plan_native_string_constructor(
+                        ty, args.len(), Some((args, env.type_env())),
+                    );
+                    found |= match plan {
+                        Some(NativeStringNewTarget::FromChars) => thrown == "NullPointerException",
+                        Some(NativeStringNewTarget::FromCharRange) => matches!(thrown,
+                            "NullPointerException" | "StringIndexOutOfBoundsException"),
+                        Some(NativeStringNewTarget::FromCodePointRange) => matches!(thrown,
+                            "NullPointerException" | "StringIndexOutOfBoundsException" | "IllegalArgumentException"),
+                        Some(NativeStringNewTarget::FromBytes | NativeStringNewTarget::FromBytesWithCharset
+                            | NativeStringNewTarget::FromBytesWithHighByte) => thrown == "NullPointerException",
+                        Some(NativeStringNewTarget::FromByteRange | NativeStringNewTarget::FromByteRangeWithCharset
+                            | NativeStringNewTarget::FromByteRangeWithHighByte) => matches!(thrown,
+                            "NullPointerException" | "StringIndexOutOfBoundsException"),
+                        Some(NativeStringNewTarget::FromBytesWithName) => matches!(thrown,
+                            "NullPointerException" | "UnsupportedEncodingException"),
+                        Some(NativeStringNewTarget::FromByteRangeWithName) => matches!(thrown,
+                            "NullPointerException" | "StringIndexOutOfBoundsException" | "UnsupportedEncodingException"),
+                        _ => false,
+                    };
+                    return;
+                }
                 let Expr::Call {
                     receiver,
                     name,
@@ -2649,7 +2732,7 @@ fn block_has_unhandled_native_array_copy_effect(
                         "NegativeArraySizeException" | "NullPointerException"
                     ),
                     NativeCollectionStaticMethod::ArraysCopyOfRange if args.len() == 3 => {
-                        thrown != "NegativeArraySizeException"
+                        matches!(thrown, "ArrayIndexOutOfBoundsException" | "IllegalArgumentException" | "NullPointerException")
                     }
                     _ => false,
                 };
@@ -2712,6 +2795,10 @@ fn block_has_unhandled_retained_native_effect(
                             crate::expr_shape::infer_expr_shape_with_context(operand, env, ctx);
                         crate::conversion_plan::native_collection_display_kind(&shape, facts)
                             .is_some()
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_appendable_reference_carrier(&shape.java_ty)
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_sequence_reference_carrier(&shape.java_ty)
+                            || crate::effective_facts::EffectiveFacts::new(facts).native_number_reference_carrier(&shape.java_ty)
+                            || crate::shape_projection::shape_is_erased_object_boundary(&shape)
                             || env
                                 .type_env()
                                 .is_unbounded_object_type_parameter(&shape.java_ty)
@@ -2814,6 +2901,71 @@ fn block_has_unhandled_retained_native_effect(
     false
 }
 
+fn block_has_unhandled_native_numeric_factory(
+    body: &Block, env: &crate::expr_shape::ShapeEnv, ctx: crate::expr_shape::ExprShapeContext<'_>,
+    locals: &[crate::signature::LocalPlan], signatures: &crate::signature::SignaturePlan,
+) -> bool {
+    let Some(facts) = ctx.facts() else { return false; };
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    };
+    for thrown in ["NumberFormatException", "NullPointerException"] {
+        let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+            let mut found = false;
+            crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                let (primitive, text, decode, argument) = match node {
+                    Expr::New { ty, args, resolved, body: None, .. } => {
+                        let Some(plan) = crate::call_plan::plan_native_numeric_constructor(ty, resolved.as_ref(), args, env.type_env(), facts) else { return; };
+                        (plan.primitive, plan.text, false, &args[0])
+                    }
+                    Expr::Call { receiver, name, args, resolved, .. } => {
+                        let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeJavaStatic {
+                            method: crate::call_plan::NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode },
+                        }) = crate::call_plan::plan_call_expr(receiver.as_deref(), name, args, resolved.as_ref(), facts, env.type_env()) else { return; };
+                        let Some(argument) = args.first() else { return; };
+                        (primitive, true, decode, argument)
+                    }
+                    _ => return,
+                };
+                let nullable = matches!(argument, Expr::Literal(crate::java_ir::Literal::Null))
+                    || crate::expr_shape::infer_expr_shape_with_context(argument, env, ctx).optional_element_type().is_some();
+                found |= if thrown == "NumberFormatException" { text }
+                    else { nullable && (!text || decode || matches!(primitive, crate::java_ir::PrimitiveType::Float | crate::java_ir::PrimitiveType::Double)) };
+            });
+            found
+        };
+        if block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+            expression: &expression, handles: &|catches| catches_intrinsic_exception(catches, thrown), learn: Some(&learn),
+        }) { return true; }
+    }
+    false
+}
+
+fn block_has_unhandled_nullable_numeric_return(
+    body: &Block, env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>, locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan, primitive_return: Option<crate::java_ir::PrimitiveType>,
+) -> bool {
+    if primitive_return.is_none() { return false; }
+    let Some(facts) = ctx.facts() else { return false; };
+    let mut returns = HashSet::new();
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        if let Stmt::Return(Some(expr)) = stmt { returns.insert(expr as *const Expr); }
+    });
+    let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        if !returns.contains(&(expr as *const Expr)) { return false; }
+        let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
+        shape.optional_element_type().is_some()
+            && crate::effective_facts::EffectiveFacts::new(facts).native_boxed_number_primitive(&shape.java_ty).is_some()
+    };
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    };
+    block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+        expression: &expression, handles: &catches_null_pointer_exception, learn: Some(&learn),
+    })
+}
+
 fn block_has_unhandled_shaped_call_null_check(
     body: &Block,
     env: &crate::expr_shape::ShapeEnv,
@@ -2876,7 +3028,19 @@ fn block_has_unhandled_shaped_call_null_check(
                                 external_index,
                                 env.type_env(),
                             );
-                        if target.receiver_expr().is_some() {
+                        let genuine_optional = matches!(&target,
+                            crate::call_plan::CallTargetPlan::NativeJavaInstance {
+                                method: crate::call_plan::NativeJavaInstanceMethod::OptionalIsPresent
+                                    | crate::call_plan::NativeJavaInstanceMethod::OptionalGet
+                                    | crate::call_plan::NativeJavaInstanceMethod::OptionalOrElse, ..
+                            });
+                        if target.receiver_expr().is_some()
+                            && (!genuine_optional || receiver.as_deref().is_some_and(|receiver| {
+                                crate::shape_projection::has_synthetic_outer_optional(
+                                    &crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx),
+                                )
+                            }))
+                        {
                             found = true;
                             return;
                         }
@@ -3179,6 +3343,7 @@ fn nullable_receiver_throw_callables(
                                 &method.params,
                                 signature.params().iter().map(|param| param.shape()),
                                 signature.locals(),
+                                facts,
                             )
                         })
                         .unwrap_or_else(|| nullable_reference_param_names(&method.params));
@@ -3223,6 +3388,7 @@ fn nullable_receiver_throw_callables(
                                 &constructor.params,
                                 signature.params().iter().map(|param| param.shape()),
                                 signature.locals(),
+                                facts,
                             )
                         })
                         .unwrap_or_else(|| nullable_reference_param_names(&constructor.params));
@@ -3685,10 +3851,13 @@ fn nullable_reference_binding_names_with_shapes<'a>(
     params: &[crate::java_ir::Param],
     shapes: impl IntoIterator<Item = &'a crate::slot_shape::RustSlotShape>,
     locals: &[crate::signature::LocalPlan],
+    facts: &FactSet,
 ) -> HashSet<String> {
     let mut names = HashSet::new();
     for (param, shape) in params.iter().zip(shapes) {
-        if java_type_can_be_null(&param.ty) && shape.optional_element_type().is_some() {
+        let mut shape = shape.clone();
+        shape.retain_nominal_java_type(&param.ty);
+        if java_type_can_be_null(&param.ty) && solved_binding_reference_may_be_null(&shape, facts) {
             names.insert(param.name.clone());
             names.insert(param.source_name.clone());
         }
@@ -3700,11 +3869,24 @@ fn nullable_reference_binding_names_with_shapes<'a>(
         locals
             .iter()
             .filter(|local| {
-                local.shape().optional_element_type().is_some() && !local.proven_non_null()
+                solved_binding_reference_may_be_null(local.shape(), facts) && !local.proven_non_null()
             })
             .map(|local| local.name().to_string()),
     );
     names
+}
+
+fn solved_binding_reference_may_be_null(
+    shape: &crate::slot_shape::RustSlotShape,
+    facts: &FactSet,
+) -> bool {
+    if shape.optional_element_type().is_none() { return false; }
+    let nominal = shape.nominal_java_type();
+    let native_optional = matches!(nominal, JavaType::Named { name, .. }
+        if matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),
+            "Optional" | "OptionalInt" | "OptionalLong" | "OptionalDouble"))
+        && !crate::effective_facts::EffectiveFacts::new(facts).has_parsed_source_definition(nominal);
+    !native_optional || crate::shape_projection::has_synthetic_outer_optional(shape)
 }
 
 fn java_type_can_be_null(ty: &JavaType) -> bool {
@@ -4851,6 +5033,62 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     }
 
     #[test]
+    fn generic_stream_supplier_optional_receiver_effect_uses_reference_presence() {
+        let parsed = parse_java_source(r#"
+            import java.util.Optional;
+            class OptionalEffects {
+                static boolean present(Optional<String> value) { return value.isPresent(); }
+                static boolean nullable(Optional<String> value) { return value.isPresent(); }
+                static String fallback() { return "fallback"; }
+                static String nullableFallback(Optional<String> value) { return value.orElse(fallback()); }
+                static boolean safe() { return present(Optional.empty()); }
+                static boolean caught() {
+                    try { return nullable(null); } catch (NullPointerException expected) { return false; }
+                }
+                static String caughtFallback() {
+                    try { return nullableFallback(null); } catch (NullPointerException expected) { return "caught"; }
+                }
+            }
+        "#);
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts.clone());
+        let semantic = analyze_program(&resolved.program, &facts, &FactSet::default());
+        let representations = crate::representation::plan_representations(
+            &resolved.program, &semantic.facts,
+        );
+        let signatures = crate::signature::solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let graph = crate::usage::build_call_graph_with_facts(&resolved.program, &semantic.facts);
+        let plan = plan_program_fallibility_with_signatures(
+            &resolved.program, &graph, &semantic.facts, Some(&signatures),
+        );
+        let owner = &resolved.program.types[0];
+        for member in &owner.members {
+            let Member::Method(method) = member else { continue; };
+            let key = CallableKey::source_method_for_type(owner, method);
+            let throws_npe = plan.callable(&key).is_some_and(|plan|
+                plan.reasons().contains(&FallibilityReason::NullReceiverThrow));
+            assert_eq!(throws_npe, matches!(method.name.as_str(), "nullable" | "nullableFallback"),
+                "Optional reference null is distinct from empty contents for {}: {:?}",
+                method.name, plan.callable(&key));
+            if method.name == "safe" {
+                assert!(!plan.returns_result(&key), "a null-free Optional caller is infallible");
+            }
+            if matches!(method.name.as_str(), "caught" | "caughtFallback") {
+                // Source-call Result contracts conservatively propagate
+                // unchecked callee effects; HandledExceptionBoundary only
+                // discharges declared checked exceptions. The catch removes
+                // the caller's intrinsic NPE reason, asserted above, while
+                // lowering still executes the Java catch through Result.
+                assert!(plan.callable(&key).unwrap().reasons()
+                    .contains(&FallibilityReason::PropagatedFromCallee));
+            }
+        }
+    }
+
+    #[test]
     fn checked_identity_null_effect_uses_solved_shape_and_java_catches() {
         for (body, nullable, expected) in [
             ("return Objects.requireNonNull(value);", false, false),
@@ -5156,6 +5394,205 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
                 );
             }
         }
+    }
+
+    #[test]
+    fn source_reference_unboxing_effect_belongs_to_adapter_not_target() {
+        let parsed = parse_java_source(r#"
+            import java.util.function.ToIntFunction;
+            import java.util.function.Function;
+            class AdapterEffects {
+                static class Box { int value; Box(int value) { this.value = value; } }
+                static int read(int value) { return value; }
+                static int invoke(ToIntFunction<Integer> callback, Integer value) {
+                    return callback.applyAsInt(value);
+                }
+                static int use() { return invoke(AdapterEffects::read, null); }
+                static Box create(Function<Integer, Box> callback, Integer value) {
+                    return callback.apply(value);
+                }
+                static Box useConstructor() { return create(Box::new, null); }
+            }
+        "#);
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let callbacks = crate::source_callbacks::SourceCallbackPlan::build(
+            &resolved.program, &resolved.facts,
+        );
+        let graph = crate::usage::build_call_graph_with_source_callbacks(
+            &resolved.program, &resolved.facts, &callbacks,
+        );
+        let plan = plan_program_fallibility_with_signatures(
+            &resolved.program, &graph, &resolved.facts, None,
+        );
+        let owner = &resolved.program.types[0];
+        for method in owner.members.iter().filter_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        }) {
+            let key = CallableKey::source_method_for_type(owner, method);
+            assert_eq!(plan.returns_result(&key), method.name != "read", "{}", method.name);
+            if matches!(method.name.as_str(), "invoke" | "create") {
+                let adapter = CallableKey::CallbackParameter { owner: Box::new(key), index: 0 };
+                assert!(graph.callback_adapter_throws().contains(&adapter), "{adapter:?}");
+                assert!(plan.returns_result(&adapter), "{adapter:?}");
+            }
+        }
+    }
+
+    fn source_reference_adapter_test_plan(
+        source: &str,
+    ) -> (Program, CallGraph, ProgramFallibilityPlan) {
+        let parsed = parse_java_source(source);
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let callbacks = crate::source_callbacks::SourceCallbackPlan::build(
+            &resolved.program, &resolved.facts,
+        );
+        let graph = crate::usage::build_call_graph_with_source_callbacks(
+            &resolved.program, &resolved.facts, &callbacks,
+        );
+        let plan = plan_program_fallibility_with_signatures(
+            &resolved.program, &graph, &resolved.facts, None,
+        );
+        (resolved.program, graph, plan)
+    }
+
+    fn source_reference_adapter_method_key(owner: &TypeDecl, name: &str) -> CallableKey {
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap();
+        CallableKey::source_method_for_type(owner, method)
+    }
+
+    #[test]
+    fn source_reference_cast_keeps_selection_descriptor_and_adapter_effects() {
+        let (program, graph, plan) = source_reference_adapter_test_plan(r#"
+            import java.util.function.ToIntFunction;
+            class CastAdapters {
+                static int readPrimitive(int value) { return value; }
+                static int invoke(ToIntFunction<Integer> callback, Integer value) {
+                    return callback.applyAsInt(value);
+                }
+                static int use() {
+                    return invoke((ToIntFunction<Integer>) CastAdapters::readPrimitive, null);
+                }
+                static int overloaded(Number value) { throw new IllegalStateException(); }
+                static int overloaded(Integer value) { return 17; }
+                static int wider(ToIntFunction<? super Integer> callback, Integer value) {
+                    return callback.applyAsInt(value);
+                }
+                static int useWider() {
+                    return wider((ToIntFunction<Number>) CastAdapters::overloaded, null);
+                }
+            }
+        "#);
+        let owner = &program.types[0];
+        let invoke = source_reference_adapter_method_key(owner, "invoke");
+        let adapter = CallableKey::CallbackParameter { owner: Box::new(invoke.clone()), index: 0 };
+        assert!(graph.callback_adapter_throws().contains(&adapter));
+        assert!(plan.returns_result(&invoke));
+        assert!(!plan.returns_result(&source_reference_adapter_method_key(owner, "readPrimitive")));
+        let wider = source_reference_adapter_method_key(owner, "wider");
+        let wider_adapter = CallableKey::CallbackParameter { owner: Box::new(wider), index: 0 };
+        for method in owner.members.iter().filter_map(|member| match member {
+            Member::Method(method) if method.name == "overloaded" => Some(method), _ => None,
+        }) {
+            let selected_number = matches!(&method.params[0].ty, JavaType::Named { name, .. }
+                if name.rsplit('.').next() == Some("Number"));
+            let target = CallableKey::source_method_for_type(owner, method);
+            assert_eq!(graph.edges().iter().any(|edge|
+                edge.caller() == &wider_adapter && edge.callee() == &target), selected_number,
+                "cast must select its Number descriptor: {target:?}");
+        }
+        assert!(plan.returns_result(&source_reference_adapter_method_key(owner, "useWider")));
+    }
+
+    #[test]
+    fn source_reference_result_unboxing_is_an_invocation_effect_for_native_and_source_sams() {
+        for spelling in ["Integer", "java.lang.Integer"] {
+            let source = r#"
+                import java.util.function.IntSupplier;
+                interface PrimitiveResult { int get(); }
+                class ResultAdapters {
+                    static Integer boxed() { return null; }
+                    static int invokeNative(IntSupplier callback) { return callback.getAsInt(); }
+                    static int invokeSource(PrimitiveResult callback) { return callback.get(); }
+                    static int unused(IntSupplier callback) { return 3; }
+                    static int nativeUse() { return invokeNative(ResultAdapters::boxed); }
+                    static int sourceUse() { return invokeSource(ResultAdapters::boxed); }
+                    static int creationOnly() { return unused(ResultAdapters::boxed); }
+                    static int opaque(IntSupplier existing) {
+                        return invokeNative((IntSupplier) existing);
+                    }
+                }
+            "#.replace("static Integer boxed()", &format!("static {spelling} boxed()"));
+            let (program, graph, plan) = source_reference_adapter_test_plan(&source);
+            let owner = program.types.iter().find(|ty| ty.name == "ResultAdapters").unwrap();
+            for name in ["invokeNative", "unused"] {
+                let key = source_reference_adapter_method_key(owner, name);
+                let adapter = CallableKey::CallbackParameter { owner: Box::new(key), index: 0 };
+                assert!(graph.callback_adapter_throws().contains(&adapter), "{adapter:?}");
+                assert!(plan.returns_result(&adapter), "{adapter:?}");
+            }
+            let source_sam = program.types.iter().find(|ty| ty.name == "PrimitiveResult").unwrap();
+            let source_adapter = source_reference_adapter_method_key(source_sam, "get");
+            assert!(graph.callback_adapter_throws().contains(&source_adapter));
+            assert!(plan.returns_result(&source_adapter));
+            for name in ["invokeNative", "invokeSource", "nativeUse", "sourceUse", "opaque"] {
+                assert!(plan.returns_result(&source_reference_adapter_method_key(owner, name)), "{name}");
+            }
+            for name in ["boxed", "unused", "creationOnly"] {
+                assert!(!plan.returns_result(&source_reference_adapter_method_key(owner, name)), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn source_reference_varargs_unboxing_uses_selected_argument_evidence() {
+        let (program, graph, plan) = source_reference_adapter_test_plan(r#"
+            import java.util.function.Function;
+            import java.util.function.ToIntFunction;
+            class VarargAdapters {
+                static class Box { Box(int... ignored) {} }
+                interface Base { int read(int... values); }
+                interface Zero { int apply(Base receiver); }
+                interface Two { int apply(Base receiver, Integer first, Integer second); }
+                static int read(int... ignored) { return 7; }
+                static int invoke(ToIntFunction<Integer> callback, Integer value) {
+                    return callback.applyAsInt(value);
+                }
+                static Box create(Function<Integer, Box> callback, Integer value) {
+                    return callback.apply(value);
+                }
+                static int use() { return invoke(VarargAdapters::read, null); }
+                static Box useConstructor() { return create(Box::new, null); }
+                static int invokeZero(Zero callback, Base receiver) { return callback.apply(receiver); }
+                static int invokeTwo(Two callback, Base receiver, Integer first, Integer second) {
+                    return callback.apply(receiver, first, second);
+                }
+                static int useZero(Base receiver) { return invokeZero(Base::read, receiver); }
+                static int useTwo(Base receiver) { return invokeTwo(Base::read, receiver, null, null); }
+            }
+        "#);
+        let owner = &program.types[0];
+        for name in ["invoke", "create"] {
+            let key = source_reference_adapter_method_key(owner, name);
+            let adapter = CallableKey::CallbackParameter { owner: Box::new(key.clone()), index: 0 };
+            assert!(graph.callback_adapter_throws().contains(&adapter), "{adapter:?}");
+            assert!(plan.returns_result(&key), "{key:?}");
+        }
+        for name in ["use", "useConstructor", "useZero", "useTwo"] {
+            assert!(plan.returns_result(&source_reference_adapter_method_key(owner, name)), "{name}");
+        }
+        for name in ["Zero", "Two"] {
+            let sam = owner.members.iter().find_map(|member| match member {
+                Member::Type(ty) if ty.name.ends_with(name) => Some(ty), _ => None,
+            }).unwrap();
+            let adapter = source_reference_adapter_method_key(sam, "apply");
+            assert!(graph.callback_adapter_throws().contains(&adapter), "{adapter:?}");
+            assert!(plan.returns_result(&adapter), "{adapter:?}");
+        }
+        assert!(!plan.returns_result(&source_reference_adapter_method_key(owner, "read")));
     }
 
     #[test]
@@ -5689,6 +6126,9 @@ class Reads {
             r#"
 class Casts {
     static String checked(Object value) { return (String) value; }
+    static StringBuilder concreteBuilder(Object value) { return (StringBuilder) value; }
+    static StringBuffer concreteBuffer(Object value) { return (StringBuffer) value; }
+    static java.nio.CharBuffer concreteCharacters(Object value) { return (java.nio.CharBuffer) value; }
     static String identity(String value) { return (String) value; }
     static String nullValue() { return (String) null; }
     static long numeric(int value) { return (long) value; }
@@ -5731,7 +6171,8 @@ class Casts {
             };
             let expected = matches!(
                 method.name.as_str(),
-                "checked" | "unhandled" | "loopChecked" | "switchChecked"
+                "checked" | "concreteBuilder" | "concreteBuffer" | "concreteCharacters"
+                    | "unhandled" | "loopChecked" | "switchChecked"
             );
             assert_eq!(
                 keys.contains(&CallableKey::source_method_for_type(ty, method)),

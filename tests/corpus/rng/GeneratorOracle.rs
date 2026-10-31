@@ -3,7 +3,7 @@ mod oracle_support;
 use oracle_support::{exercise, shared};
 use translated::{
     MersenneTwister64, NumberFactory, RandomProviderDefaultState, RestorableUniformRandomProvider,
-    SplitMix64, XorShift1024Star,
+    JavaBoxedLong, SplitMix64, XorShift1024Star,
 };
 
 fn state_copies() {
@@ -37,7 +37,7 @@ fn state_copies() {
 fn main() {
     state_copies();
     for (i, seed) in [0i64, 1, -1, i64::MIN, i64::MAX].into_iter().enumerate() {
-        exercise(&format!("split.{i}"), &mut shared(SplitMix64::new(seed)));
+        exercise(&format!("split.{i}"), &mut shared(SplitMix64::new(JavaBoxedLong::value_of(seed))));
         let array_seed = shared(vec![seed, 17, -31, i64::MIN]);
         let mut mt = shared(MersenneTwister64::new(array_seed.clone()).unwrap());
         let mut xs = shared(XorShift1024Star::new(array_seed.clone()).unwrap());

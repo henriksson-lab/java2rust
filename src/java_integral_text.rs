@@ -88,3 +88,32 @@ fn java_integral_input_error(text: &JavaUtf16, radix: i32, narrow_range: bool) -
         JavaString::from_payload(JavaUtf16::from_units(units)),
     )
 }
+
+/// The sign precedes a radix prefix. Retain UTF-16 units and use the same
+/// checked digit/overflow parser as parseInt/parseLong, including MIN_VALUE.
+pub fn java_integral_decode_text<T: JavaTextView>(value: Option<T>, width: u32) -> Result<i64, JavaException> {
+    let value = value.ok_or_else(|| JavaException::new("NullPointerException", "Java null decode input"))?;
+    let text = value.java_text_view();
+    let units = text.units();
+    if units.is_empty() { return Err(JavaException::new("NumberFormatException", "Zero length string")); }
+    let (negative, mut index) = match units[0] { 45 => (true, 1), 43 => (false, 1), _ => (false, 0) };
+    let radix = if units.get(index) == Some(&48) && matches!(units.get(index + 1), Some(120 | 88)) {
+        index += 2; 16
+    } else if units.get(index) == Some(&35) { index += 1; 16 }
+    else if units.get(index) == Some(&48) && units.len() > index + 1 { index += 1; 8 }
+    else { 10 };
+    if matches!(units.get(index), Some(43 | 45)) {
+        return Err(JavaException::new("NumberFormatException", "Sign character in wrong position"));
+    }
+    let mut digits = Vec::with_capacity(units.len());
+    if negative { digits.push(45); }
+    digits.extend_from_slice(&units[index..]);
+    let parsed = java_integral_parse_text(Some(JavaString::from_payload(JavaUtf16::from_units(digits))), radix,
+        if width == 64 { 64 } else { 32 })?;
+    if (width == 8 && !(-128..=127).contains(&parsed)) || (width == 16 && !(-32768..=32767).contains(&parsed)) {
+        let mut message = format!("Value {parsed} out of range from input ").encode_utf16().collect::<Vec<_>>();
+        message.extend_from_slice(units);
+        return Err(JavaException::new("NumberFormatException", JavaString::from_payload(JavaUtf16::from_units(message))));
+    }
+    Ok(parsed)
+}

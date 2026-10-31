@@ -4,6 +4,131 @@
 #[derive(Clone)]
 pub struct JavaReferenceArrayView {
     operations: std::rc::Rc<JavaReferenceArrayOperations>,
+    synchronized_original: Option<JavaSyncErasedReference>,
+}
+
+/// A transferable view retains only the original synchronized allocation and
+/// its compiler-owned factories. Local operation closures are reconstructed
+/// on the calling thread; they never become part of this stored carrier.
+#[derive(Clone)]
+pub struct JavaSyncReferenceArrayView {
+    original: JavaSyncErasedReference,
+    class: &'static str,
+    length: i32,
+}
+
+impl std::fmt::Debug for JavaSyncReferenceArrayView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JavaSyncReferenceArrayView")
+            .field("class", &self.class)
+            .field("identity", &(self.java_reference_identity() as usize))
+            .finish()
+    }
+}
+
+impl JavaSyncReferenceArrayView {
+    pub fn from_local_view(view: &JavaReferenceArrayView) -> Result<Self, JavaException> {
+        let original = view.synchronized_original().ok_or_else(|| JavaException::new(
+            "ClassCastException", "array lacks synchronized owner evidence".to_string(),
+        ))?;
+        Self::from_original(original)
+    }
+
+    pub fn from_original(original: JavaSyncErasedReference) -> Result<Self, JavaException> {
+        let view = java_reference_array_non_null(java_reference_array_cast_result(Some(&original))?)?;
+        Ok(Self { original, class: view.runtime_class(), length: view.length() })
+    }
+
+    pub fn local_view_result(&self) -> Result<JavaReferenceArrayView, JavaException> {
+        java_reference_array_non_null(java_reference_array_cast_result(Some(&self.original))?)
+    }
+
+    pub fn original_reference(&self) -> JavaSyncErasedReference {
+        self.original.clone()
+    }
+
+    pub fn synchronized_original(&self) -> Option<JavaSyncErasedReference> {
+        Some(self.original_reference())
+    }
+
+    pub fn runtime_class(&self) -> &'static str { self.class }
+    pub fn length(&self) -> i32 { self.length }
+    pub fn get_result(&self, index: i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException> {
+        self.local_view_result()?.get_result(index)
+    }
+    pub fn set_result(&self, index: i32, value: Option<Box<dyn std::any::Any>>) -> Result<(), JavaException> {
+        self.local_view_result()?.set_result(index, value)
+    }
+    pub fn get_sync_result(&self, index: i32) -> Result<Option<JavaSyncErasedReference>, JavaException> {
+        self.local_view_result()?.get_sync_result(index)
+    }
+    pub fn set_sync_result(&self, index: i32, value: Option<JavaSyncErasedReference>) -> Result<(), JavaException> {
+        self.local_view_result()?.set_sync_result(index, value)
+    }
+}
+
+impl JavaReferenceIdentity for JavaSyncReferenceArrayView {
+    fn java_reference_identity(&self) -> *const () { self.original.java_reference_identity() }
+}
+
+pub fn java_sync_reference_array_cast_result(
+    value: Option<&dyn std::any::Any>,
+) -> Result<Option<JavaSyncReferenceArrayView>, JavaException> {
+    java_reference_array_cast_result(value)?.as_ref()
+        .map(JavaSyncReferenceArrayView::from_local_view).transpose()
+}
+
+
+/// The two operation carriers share Java operations, while retaining distinct
+/// physical owner domains. Implementations copy references, never array data.
+pub trait JavaReferenceArrayAccess: JavaReferenceIdentity + Clone + 'static {
+    fn length(&self) -> i32;
+    fn get_result(&self, index: i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException>;
+    fn set_result(&self, index: i32, value: Option<Box<dyn std::any::Any>>) -> Result<(), JavaException>;
+    fn synchronized_original(&self) -> Option<JavaSyncErasedReference>;
+    fn erase_original(self) -> Box<dyn std::any::Any>;
+}
+
+impl JavaReferenceArrayAccess for JavaReferenceArrayView {
+    fn length(&self) -> i32 { JavaReferenceArrayView::length(self) }
+    fn get_result(&self, index: i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException> {
+        JavaReferenceArrayView::get_result(self, index)
+    }
+    fn set_result(&self, index: i32, value: Option<Box<dyn std::any::Any>>) -> Result<(), JavaException> {
+        JavaReferenceArrayView::set_result(self, index, value)
+    }
+    fn synchronized_original(&self) -> Option<JavaSyncErasedReference> {
+        JavaReferenceArrayView::synchronized_original(self)
+    }
+    fn erase_original(self) -> Box<dyn std::any::Any> {
+        if let Some(original) = self.synchronized_original() {
+            return Box::new(original.local_view());
+        }
+        Box::new(JavaErasedValue::from_native_reference(self.clone())
+            .with_reference_array_projection(JavaReferenceArrayProjection::Present(self)))
+    }
+}
+
+impl JavaReferenceArrayAccess for JavaSyncReferenceArrayView {
+    fn length(&self) -> i32 { JavaSyncReferenceArrayView::length(self) }
+    fn get_result(&self, index: i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException> {
+        JavaSyncReferenceArrayView::get_result(self, index)
+    }
+    fn set_result(&self, index: i32, value: Option<Box<dyn std::any::Any>>) -> Result<(), JavaException> {
+        JavaSyncReferenceArrayView::set_result(self, index, value)
+    }
+    fn synchronized_original(&self) -> Option<JavaSyncErasedReference> {
+        JavaSyncReferenceArrayView::synchronized_original(self)
+    }
+    fn erase_original(self) -> Box<dyn std::any::Any> { Box::new(self.original.local_view()) }
+}
+
+pub fn java_reference_array_local_view_result(view: &JavaSyncReferenceArrayView) -> Result<JavaReferenceArrayView, JavaException> {
+    view.local_view_result()
+}
+
+pub fn java_reference_array_sync_view_result(view: &JavaReferenceArrayView) -> Result<JavaSyncReferenceArrayView, JavaException> {
+    JavaSyncReferenceArrayView::from_local_view(view)
 }
 
 struct JavaReferenceArrayOperations {
@@ -80,6 +205,24 @@ fn java_reference_array_check_store(
 }
 
 impl JavaReferenceArrayView {
+    pub fn with_synchronized_original(mut self, original: JavaSyncErasedReference) -> Self {
+        self.synchronized_original = Some(original);
+        self
+    }
+
+    pub fn synchronized_original(&self) -> Option<JavaSyncErasedReference> {
+        self.synchronized_original.clone()
+    }
+    pub fn get_sync_result(&self, index: i32) -> Result<Option<JavaSyncErasedReference>, JavaException> {
+        self.get_result(index)?.map(|value| {
+            JavaErasedValue::from_boxed_object(value).synchronized_reference()
+                .ok_or_else(|| JavaException::new("ClassCastException", "array lacks synchronized element evidence".to_string()))
+        }).transpose()
+    }
+
+    pub fn set_sync_result(&self, index: i32, value: Option<JavaSyncErasedReference>) -> Result<(), JavaException> {
+        self.set_result(index, value.map(|value| Box::new(value) as Box<dyn std::any::Any>))
+    }
     pub fn runtime_class(&self) -> &'static str {
         self.operations.class
     }
@@ -118,6 +261,7 @@ impl JavaReferenceArrayView {
         let read = owner.clone();
         let write = owner.clone();
         Ok(Some(Self {
+            synchronized_original: None,
             operations: std::rc::Rc::new(JavaReferenceArrayOperations {
                 identity,
                 class,
@@ -162,6 +306,7 @@ impl JavaReferenceArrayView {
         let read = owner.clone();
         let write = owner.clone();
         Ok(Some(Self {
+            synchronized_original: None,
             operations: std::rc::Rc::new(JavaReferenceArrayOperations {
                 identity,
                 class,
@@ -193,6 +338,7 @@ pub enum JavaReferenceArrayProjection {
     Unknown,
     Absent,
     Present(JavaReferenceArrayView),
+    Synchronized(JavaSyncErasedProjection<JavaReferenceArrayView>),
 }
 
 impl JavaReferenceArrayProjection {
@@ -201,6 +347,7 @@ impl JavaReferenceArrayProjection {
             Self::Unknown => None,
             Self::Absent => Some(false),
             Self::Present(_) => Some(true),
+            Self::Synchronized(projection) => projection.type_test(),
         }
     }
     pub fn try_cast(&self) -> Option<Result<JavaReferenceArrayView, JavaException>> {
@@ -211,6 +358,7 @@ impl JavaReferenceArrayProjection {
                 "Object[]".to_string(),
             ))),
             Self::Present(view) => Some(Ok(view.clone())),
+            Self::Synchronized(projection) => projection.try_cast("Object[]"),
         }
     }
 }
@@ -225,6 +373,12 @@ pub fn java_reference_array_cast_result(
     };
     if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {
         return java_reference_array_cast_result(Some(value.as_ref()));
+    }
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {
+        return java_reference_array_cast_result(Some(&value.local_view()));
+    }
+    if let Some(value) = value.downcast_ref::<JavaSyncReferenceArrayView>() {
+        return value.local_view_result().map(Some);
     }
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {
         if let Some(result) = value.reference_array_projection().try_cast() {
@@ -250,9 +404,9 @@ pub fn java_reference_array_cast_result(
     ))
 }
 
-pub fn java_reference_array_non_null(
-    value: Option<JavaReferenceArrayView>,
-) -> Result<JavaReferenceArrayView, JavaException> {
+pub fn java_reference_array_non_null<V>(
+    value: Option<V>,
+) -> Result<V, JavaException> {
     value.ok_or_else(|| JavaException::new("NullPointerException", "Java null array".to_string()))
 }
 
@@ -263,6 +417,9 @@ pub fn java_reference_array_copy_value(
 }
 
 fn java_reference_array_payload(value: &dyn std::any::Any) -> &dyn std::any::Any {
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {
+        return java_reference_array_payload(value.as_any());
+    }
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {
         java_reference_array_payload(value.as_any())
     } else if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {
@@ -319,6 +476,60 @@ pub fn java_erase_primitive_array_reference<T: JavaReferenceIdentity + std::any:
         JavaErasedValue::from_native_reference(value)
             .with_reference_array_projection(JavaReferenceArrayProjection::Absent),
     )
+}
+
+pub fn java_erase_sync_primitive_array_reference<
+    T: JavaReferenceIdentity + std::any::Any + Send + Sync,
+>(value: T) -> JavaSyncErasedReference {
+    JavaSyncErasedReference::from_native_reference(value)
+        .with_reference_array_projection(JavaSyncErasedProjection::Absent)
+}
+
+/// Transfer only the original synchronized allocation and compiler factory.
+/// Constructing the local operation view does not read or lock the array.
+pub fn java_erase_sync_final_reference_array<T: Clone + std::any::Any + Send + Sync>(
+    owner: std::sync::Arc<std::sync::Mutex<Vec<Option<T>>>>,
+) -> JavaSyncErasedReference {
+    let retained = owner.clone();
+    JavaSyncErasedReference::from_native_reference(owner).with_reference_array_projection(
+        JavaSyncErasedProjection::from_factory(move || {
+            JavaReferenceArrayView::from_shared_array(
+                retained.clone(), Clone::clone,
+                |value| value.map(|value| Box::new(JavaSyncErasedReference::new(value)) as Box<dyn std::any::Any>),
+                java_reference_array_decode_typed::<T>,
+            )?.map(|view| view.with_synchronized_original(java_erase_sync_final_reference_array(retained.clone())))
+                .ok_or_else(|| JavaException::new("ClassCastException", "missing array class".to_string()))
+        }),
+    )
+}
+
+pub fn java_erase_sync_object_array(
+    owner: std::sync::Arc<std::sync::Mutex<Vec<Option<JavaSyncErasedReference>>>>,
+) -> JavaSyncErasedReference {
+    let retained = owner.clone();
+    JavaSyncErasedReference::from_native_reference(owner).with_reference_array_projection(
+        JavaSyncErasedProjection::from_factory(move || {
+            JavaReferenceArrayView::from_shared_array(
+                retained.clone(), Clone::clone,
+                java_reference_array_encode_typed::<JavaSyncErasedReference>,
+                |value| value.map(|value| {
+                    let erased = JavaErasedValue::from_boxed_object(value);
+                    erased.synchronized_reference().ok_or_else(|| JavaException::new(
+                        "ArrayStoreException", "local erased value lacks synchronized owner".to_string(),
+                    ))
+                }).transpose(),
+            )?.map(|view| view.with_synchronized_original(java_erase_sync_object_array(retained.clone())))
+                .ok_or_else(|| JavaException::new("ClassCastException", "missing array class".to_string()))
+        }),
+    )
+}
+
+pub fn java_erase_sync_reference_array_view<V: JavaReferenceArrayAccess>(
+    view: V,
+) -> Result<JavaSyncErasedReference, JavaException> {
+    view.synchronized_original().ok_or_else(|| JavaException::new(
+        "ClassCastException", "reference array has no synchronized original owner".to_string(),
+    ))
 }
 
 /// Typed codec for final reference components. Covariant/source hierarchy
@@ -379,6 +590,27 @@ pub fn java_erase_shared_object_array(
     )
 }
 
+pub fn java_array_runtime_type_test_result(
+    value: Option<&dyn std::any::Any>, target: &str,
+) -> Result<bool, JavaException> {
+    let Some(value) = value else { return Ok(false); };
+    let Some(actual) = java_erased_reference_identity(value)
+        .and_then(|identity| java_array_runtime_class(identity as usize))
+    else { return Ok(false); };
+    java_runtime_class_is_assignable(target, actual)
+}
+
+pub fn java_erased_array_cast_clone_result<T: Clone + std::any::Any>(
+    value: Option<&dyn std::any::Any>, target: &str,
+) -> Result<Option<T>, JavaException> {
+    let Some(value) = value else { return Ok(None); };
+    if !java_array_runtime_type_test_result(Some(value), target)? {
+        return Err(JavaException::new("ClassCastException", target.to_string()));
+    }
+    java_reference_array_payload(value).downcast_ref::<T>().cloned().map(Some)
+        .ok_or_else(|| JavaException::new("ClassCastException", "invalid retained array carrier".to_string()))
+}
+
 pub fn java_reference_array_type_test_result(
     value: Option<&dyn std::any::Any>,
 ) -> Result<bool, JavaException> {
@@ -387,6 +619,9 @@ pub fn java_reference_array_type_test_result(
     };
     if let Some(value) = value.downcast_ref::<Box<dyn std::any::Any>>() {
         return java_reference_array_type_test_result(Some(value.as_ref()));
+    }
+    if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {
+        return java_reference_array_type_test_result(Some(&value.local_view()));
     }
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {
         if let Some(result) = value.reference_array_projection().type_test() {
@@ -405,7 +640,6 @@ pub fn java_reference_array_type_test_result(
 
 /// Erasing an operation carrier retains its original array identity/class and
 /// the same checked operations; the view's implementation allocation is private.
-pub fn java_erase_reference_array_view(view: JavaReferenceArrayView) -> Box<dyn std::any::Any> {
-    Box::new(JavaErasedValue::from_native_reference(view.clone())
-        .with_reference_array_projection(JavaReferenceArrayProjection::Present(view)))
+pub fn java_erase_reference_array_view<V: JavaReferenceArrayAccess>(view: V) -> Box<dyn std::any::Any> {
+    view.erase_original()
 }

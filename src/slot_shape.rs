@@ -4,6 +4,10 @@ use crate::types::{is_final_by_default, optional_element_type, sequence_element_
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustSlotShape {
     pub java_ty: JavaType,
+    /// Original Java descriptor when signature solving qualifies the physical
+    /// type with nullable carriers. Overload selection must not consume those
+    /// Rust storage qualifiers as if they were declared Java Optional types.
+    pub nominal_java_ty: Option<JavaType>,
     /// Physical allocation identity for native containers, independent of
     /// whether this slot owns a handle or borrows one. Nominal source-object
     /// placement remains owned by the existing type-wide storage plan.
@@ -137,6 +141,22 @@ impl RustSlotShape {
         Some(crate::types::generic_read_type_preserving_optional(&ty))
     }
 
+    /// Project an original Java descriptor, preserving its named constructors.
+    /// Unlike a physical storage tree, a nominal Optional is a genuine Java
+    /// container with its own type argument, never a transparent null shell.
+    pub(crate) fn nominal_child_type_at_path(ty: &JavaType, path: &[usize]) -> Option<JavaType> {
+        let mut ty = crate::types::generic_read_type_ref(ty);
+        for index in path {
+            ty = match ty {
+                JavaType::Array(element) if *index == 0 => element,
+                JavaType::Named { args, .. } => args.get(*index)?,
+                _ => return None,
+            };
+            ty = crate::types::generic_read_type_ref(ty);
+        }
+        Some(ty.clone())
+    }
+
     pub(crate) fn require_native_allocation_at(
         &mut self,
         path: &[usize],
@@ -159,6 +179,15 @@ impl RustSlotShape {
 
     pub(crate) fn inherit_native_collection_child(&mut self, parent: &Self, index: usize) {
         self.inherit_nested_collection_views(parent);
+        if let Some(nominal_parent) = &parent.nominal_java_ty
+            && let Some(nominal_child) = Self::nominal_child_type_at_path(nominal_parent, &[index])
+        {
+            // Storage domains carry the declaration descriptor as well as
+            // their physical nullable child. A callback stored in a container
+            // must select overloads from that child, not from the container's
+            // solved Optional wrappers.
+            self.retain_nominal_java_type(&nominal_child);
+        }
         for (path, placement) in &parent.nested_native_allocations {
             if path.first() == Some(&index) {
                 self.require_native_allocation_at(&path[1..], *placement);
@@ -205,6 +234,14 @@ impl RustSlotShape {
         }
     }
 
+    pub(crate) fn retain_nominal_java_type(&mut self, declared: &JavaType) {
+        self.nominal_java_ty = (declared != &self.java_ty).then(|| declared.clone());
+    }
+
+    pub(crate) fn nominal_java_type(&self) -> &JavaType {
+        self.nominal_java_ty.as_ref().unwrap_or(&self.java_ty)
+    }
+
     pub fn java_ty(&self) -> JavaType {
         self.java_ty.clone()
     }
@@ -218,6 +255,7 @@ impl RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             ownership: conservative_ownership(&java_ty),
             borrow_target: BorrowTarget::Payload,
             view: ViewShape::Native,
@@ -232,6 +270,7 @@ impl RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
             nested_collection_views: Default::default(),
+            nominal_java_ty: None,
             ownership: conservative_ownership(&java_ty),
             borrow_target: BorrowTarget::Payload,
             view: ViewShape::Native,
@@ -469,6 +508,42 @@ pub(crate) fn java_type_has_generic_or_sequence_detail(java_ty: &JavaType) -> bo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_stream_nominal_collection_child_keeps_qualified_optional_constructor() {
+        let parse = crate::parser::parse_hierarchy_type;
+        for original in ["java.util.Optional<Value>", "q.Optional<Value>"] {
+            let nominal = parse(original);
+            let physical = crate::types::optional_java_type(nominal.clone());
+            let mut parent = RustSlotShape::for_storage(JavaType::Named {
+                name: "List".into(), args: vec![physical.clone()],
+            });
+            parent.retain_nominal_java_type(&JavaType::Named {
+                name: "List".into(), args: vec![nominal.clone()],
+            });
+            let mut child = RustSlotShape::for_storage(physical.clone());
+            child.inherit_native_collection_child(&parent, 0);
+            assert_eq!(child.java_ty, physical, "physical storage projection is unchanged");
+            assert_eq!(child.nominal_java_type(), &nominal, "the selected Java constructor remains exact");
+        }
+    }
+
+    #[test]
+    fn generic_stream_nominal_nested_optional_path_uses_its_own_argument() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let nested = parse("List<java.util.Optional<Supplier<q.Value>>>");
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&nested, &[0]),
+            Some(parse("java.util.Optional<Supplier<q.Value>>")));
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&nested, &[0,0]),
+            Some(parse("Supplier<q.Value>")));
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&nested, &[0,0,0]),
+            Some(parse("q.Value")));
+        let wildcard = parse("List<? extends java.util.Optional<? super q.Value>>");
+        assert_eq!(RustSlotShape::nominal_child_type_at_path(&wildcard, &[0]),
+            Some(parse("java.util.Optional<? super q.Value>")));
+        assert_eq!(RustSlotShape::native_child_type_at_path(&nested, &[0]),
+            Some(parse("Optional<Supplier<q.Value>>")), "existing physical Optional normalization stays separate");
+    }
+
     use super::*;
 
     fn named(name: &str, args: Vec<JavaType>) -> JavaType {

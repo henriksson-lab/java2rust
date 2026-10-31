@@ -1,0 +1,317 @@
+Apache Commons corpus roadmap — 2026-10-31
+
+Direction
+
+Aim for all Apache Commons, starting with small, feasible production modules
+and complete dependency closures. Keep a component-wide ledger even when a
+first corpus is only one module/package; accepting that slice never accepts
+the rest of its component. Begin with released components and extend the
+inventory to sandbox/dormant projects as their sources are assessed.
+Official component catalogue: https://commons.apache.org/components.html
+
+The active translation goal covers all eight gathered targets below: CLI,
+RNG client API, Gamma, Combinatorics, Codec, Lang, Text and IO. Start with the
+smaller feasible closures; choose shared fixes from baseline/rewrite evidence.
+Gamma (S1) and Combinatorics (S5) have accepted frozen checkpoints (2/8);
+the other six remain open. Later worktree changes require preservation.
+See docs/apache-commons-sweep-execution.txt for current audits and gate evidence.
+Current S41 evidence (2026-10-31): the last recorded fully preserved checkpoint
+is 2a0f5a70984eeea71ca68734fb2315118c78fe0f7991c1bfba22e5a15ae8d594;
+see .tmp/commons-sweep/s41/retained-number-final-preservation-audit.json.
+Current code is newer and does not inherit that claim. Latest frozen producer
+285c4244ac63f4ce5831e1468ff116df41dab1d2613ff4531904336730fb2575
+has 1,999 archived inputs. All26 untouched CLI production/metadata units match
+698b238276c0e22e97e4aec703a0b00201d29666; independent javac and generation pass,
+with zero parse/unsupported/stub counts. Compilation still has82 errors,2
+invalid units and3 reachable noop calls, so CLI is not accepted. The previous
+refined source-interface batch had83 errors; one nullable borrowed String
+return error is removed, with no added compiler errors. See the S41
+nullable-borrowed-return-full-cli-audit.json. Fresh285c preservation passes11/12 steps; CSV still has10 compile errors
+and2 invalid units. Gamma333 and Combinatorics1837 observations match exactly.
+
+The source-interface correction distinguishes invocation type arguments from
+actual source-class payload storage. It preserves sourceClass<T> stored arrays
+while keeping java.lang.Class<T> markers separate. All98 static controls and
+four related integration binaries pass. Nullable Object conversions preserve
+the original header and reject unsupported local-to-synchronized promotion.
+The new return/getter batch keeps nullable borrowed carrier shapes consistent
+and uses the emitted owned getter ABI for immutable shared owners. Its11-case
+independent Java/Rust and production-pipeline probe covers UTF16 identity,
+null fallback, argument-before-NPE timing, reentrant mutation and array aliases.
+Full library verification has1,884 passes and the exact13 prior failures, with
+no new failures. Four existing Object-string protocol compile errors also
+reproduce on the prior frozen producer; they remain open.
+
+The latest producer archive contains an integration-harness placement error
+corrected only in the current test runner. The archived production/runtime/pipeline inputs matched the current tree
+at the terminal285c audit; the test-only follow-up is explicitly recorded in
+nullable-borrowed-return-test-harness-followup.json. The new canonical
+source-interface view batch now changes lower.rs and adds its own regression;
+it has no new frozen-producer/full-library/preservation claim yet. Current285c
+preservation is terminal11/12: all Numbers and RNG1.0 steps pass, CSV compilation
+fails. RNG1.0 preservation does not accept RNG1.6 client8.
+
+The same285c freshly measures all first-five corpora. RNG's8 original/staged
+units match618490cf3f072ddc327de90109fac04f404831cb; compilation has426 errors.
+Codec's80 units and128 resources match965109705c5236b05011e1c45f47d991abfa521e;
+compilation has618 errors,18 invalid units,2 unsupported members and9 reachable
+noop calls. Original javac passes both. See first-five-285c-refresh-audit.json.
+
+The latest frozen optimized producer48555d8816ea025224d63c4dd8ce2f300bb3c4b06f33427c1d995fa6a6960dda
+has2,006 archived inputs. Full RNG1.6 client8 now has42 compile errors,
+from69 on9f60,186 on5a804 and426 on the refreshed285c baseline. All8 units
+match the exact pin; original javac and generation pass. Invalid units are now
+zero, but compilation/behavior acceptance remains open. Full library has1,884
+passes and the exact13 prior failures on unchanged2006inputs. See S41
+owned-interface-self-full-rng-audit.json and final-library-comparison.json.
+Fresh Numbers/RNG1.0/fullCSV preservation is running on48555; the prior9f60
+batch had11/12 passing steps after cache recovery, CSV10errors remaining.
+
+Canonical borrowed this now works through both shaped and explicit argument
+paths. Primitive supplier streams have real retained lazy factories and limits,
+checked callback errors, alias/close/consumption state and canonical fixed SAM
+carriers. The19-branch original JVM/standalone/production proof passes, along
+with a five-branch source IntStream shadow/qualified-JDK coexistence probe.
+Two units and five related integration binaries (nine tests) pass.
+
+RNG still needs generic jump-stream factory inference and nullable element
+flow, owned canonical this at retaining constructors/staged arguments, and
+split/spliterator contracts. A12-branch object-stream JVM probe passes but
+translation has10 errors, including a lost Option between callback return and
+stream/list storage. A retaining-interface-this probe has18 errors; its diagnostic canonical
+header rewrite preserves all six JVM branches and an independent default-method
+caller. The initial general owned argument/return correction passes six checks in
+standalone and production assembly. Expanded staged-call checks exposed two
+more emission boundaries: nested trait paths and typed temporary ownership.
+Those general fixes pass the expanded standalone/production run and four
+related integration binaries (nine tests). Generic interface
+probes separately expose missing type arguments and unbound wildcard captures;
+no generic-interface support claim is made from the non-generic proof.
+Properties still needs its documented owner/map/defaults/native ABI redesign;
+Lang/Text/IO full scopes remain active.
+
+Prior exception/header/assembler and generic result audits, superseded broad
+source-wrapper variant, exact producer archives and current process handles
+are recorded in the S41 checkpoint and execution ledger. No new corpus
+acceptance or inherited preservation claim follows from these focused repairs.
+Custom exception payload/identity, generic class metadata, Reader/decoder/close
+ownership, real filesystem writer behavior, live array-list views and generic
+callback/collection child contracts remain open. Concrete rewrite audits and
+current process handles are in the S41 checkpoint and execution ledger.
+
+Historical S40 producer preserved Gamma/Combinatorics, Field/Core/
+Fraction/BigFraction, RNG1.0 native/source64 and complete CSV behavior. All10
+preservation steps,8 clean complete generated-crate summaries, Gamma47/333,
+Combinatorics57/1837 and independent original-Java/output/hash audit pass.
+S40 is frozen at SHA256 332fbad5db2a07a9e2d42b8f9c970cb169e97bcfd277eb693f3f19c3a4533547.
+Full CLI26: generation0/parse0, compile132, invalid2/noop2, unchanged from S39.
+Full RNG-client8: generation0/parse0, compile426, invalid1/noop0, unchanged.
+Full Codec80+128 resources: generation0/parse0, compile664, invalid22/noop9/
+unsupported-members2 (S39:669 errors); five removed diagnostics, no new ones.
+No new acceptance is claimed. All eight source/dependency checkouts remain at
+exact pins and tracked clean, including Text's Lang3.14.0 dependency; declared
+source encodings remain authoritative. S40 focused33 pass and library1852/
+exact prior13 failures. Guarded String array constructors now capture the refined
+canonical root correctly. Native argument allocation contracts propagate retained
+ByteBuffer.wrap backing through fields/formals/aliases/fresh arrays; full/ranged
+wrapping preserves header identity, array identity, limits and error order. Static
+native calls evaluate value receivers before arguments, and physical source field
+reads use declaration naming, including inherited PAD fields. StringUtils now has
+zero compile errors in the complete Codec crate; Codec as a whole remains open.
+Native builtin charset identity/lookup and byte encoding/decoding share all173
+verified profiles/790 aliases; custom Charset/coder/NIO/IO lifecycle remains open.
+JVM reflection/constructor metadata, source interface ownership/upcast/default
+dispatch and lazy streams remain required. The unfinished S41 Pattern/Matcher
+batch now includes a checked live UTF16 matching kernel, canonical native
+headers, Local/Sync source sequence protocols and joint source storage/signature
+planning. Its source generic erasure/rendering and String slicing work is tracked
+in docs/apache-commons-regex-rewrite-audit.txt. Automatic source argument/carrier
+conversion, checked consumers, hard inheritance/generic paths and complete regex
+flags/grammar/String helper behavior remain open. This establishes no additional
+corpus acceptance; those intermediate changes did not establish full preservation.
+Fresh diagnostics, frozen archives and audits are retained under s40/;
+partial framework milestones never imply complete corpus/component acceptance.
+
+Historical checkpoints (counts across removed early gates are not comparable):
+S16 preserved Gamma/Combinatorics, Field/Core/Fraction/
+BigFraction, RNG1.0 native/source64 and full CSV behavior. S12 fixed structured
+producer field copies and declared String field storage. Its fresh CLI26 had zero
+syntax failures and19 reported compile errors (S11:23 including four syntax
+errors); invalid3/noop2 remain. Fresh RNG client8 still has426 diagnostics,
+unchanged from B0, with coordinated interface/default/lazy-stream gaps. Audits
+record concrete rewrites and architectural limits. No new acceptance is claimed.
+Latest frozen S13 adds audited cached destination/child alias and class
+metadata contracts. Fresh CLI26 reports15 errors/syntax0; numbers and RNG
+preservation pass, but CSV fails22 scalar import conversion errors. S14
+restores declared static field shape authority; all preservation gates and the
+final oracle/hash audit pass. S15 is a preserved historical producer.
+S15 candidate fixes typed array conditional staging at inherited calls and
+nullable enhanced-for reference transfers. Its independent Java/Rust probe and
+28 related focused checks pass; full library remains1848 pass/same13 failures.
+Full CSV12/runtime32, Gamma47/333, Combinatorics57/1837 and all other
+preservation steps plus the final oracle/hash audit pass.
+Fresh S15 CLI has14 reported errors/syntax0/invalid2/noop2 (S14:15/0/3/2);
+only inherited conditional allocation refusal removed. Six acceptances remain open.
+Frozen S16 candidate extends field-initializer callback signature/storage scopes and
+repairs output, Reader type identity, static String/getter emission and lossless
+readLine behavior. Two new original Java/Rust contracts pass, including instance
+constructor/escaping/native array aliases. Library1848/same13; focused34 pass
+and4 failures independently reproduced on S15. Fresh CLI26 reports9 errors
+(Class4/Appendable3/map2), invalid2/noop2. All10 preservation steps, Gamma47/333,
+Combinatorics57/1837 and final oracle/hash audit pass. S16 was then the latest fully
+audited preserved producer. S17 audits the open Appendable capability and source
+bridges; the full entry probe remains an implementation gate. Native capability/runtime
+checks and the translated PrintStream error/identity plus sink/Reader oracles
+pass in the initial S17 sub-batch. Frozen candidate S17 adds source dispatch,
+inherited/generic/synchronized bridges and staged checked calls; three independent
+source Java/Rust probes pass. Broader checks expose a real CSV13-error regression
+in text/view ownership, character overload choice and live CharBuffer conversion.
+Library1848/15 includes two new failures; focused38/5 includes one new CSV buffer
+oracle failure. S17 is not preserved; S16 remains last preserved. Full CLI26 has
+343 now-visible diagnostics after Appendable signature gates are removed; those
+counts are not comparable to S16's early9. S18 has a concrete audited text/view
+rewrite batch to restore CSV before further preservation and corpus acceptance.
+Text S7
+entry diagnostics are reduced to eight reflective-array
+requirements. These are framework milestones, not additional corpus acceptance.
+Field is complete; Statistics/Jahmm remain paused. Changes and gathered scratch
+sources remain unstaged and uncommitted.
+
+Initial five-target group: 171 distinct Java production sources
+
+1. Commons CLI 1.9.0: complete src/main/java, 26 files.
+   Pin 698b238276c0e22e97e4aec703a0b00201d29666.
+   JDK-only production dependency closure. Argument parsing, option/group state,
+   builders, generics, converters, help formatting and parse exceptions.
+   Audit option/group aliasing, custom conversion callbacks and selected class
+   conversions through producer/storage/formal/result before attempting fixes.
+
+2. Commons RNG 1.6 client API: complete module, 8 files including metadata.
+   Pin 618490cf3f072ddc327de90109fac04f404831cb.
+   JDK-only. Existing RNG1.0 generator/sampling acceptance is useful preservation,
+   not proof for this newer API. Audit inherited defaults, bounded draws,
+   jump/split ownership and lazy primitive-stream callback lifetimes/state.
+   The full RNG1.6 component has additional Core77, Simple26 and Sampling65
+   production files; client API acceptance must not be called full RNG support.
+   Integration and other module scopes require a separate inventory.
+
+3. Commons Numbers 1.3 Gamma: complete module, 30 own files, 47-file closure
+   including Core11 and Fraction6 at unchanged Numbers pin
+   ae8abefb51c2c4d1a05882d61cefc8015e493a8f.
+   Audit nested wrappers/policy, continued-fraction consumers, nullable sign
+   arrays/output state and convergence exceptions. Base numerical acceptance
+   on actual production workloads and existing numerical policies. Do not make
+   artificial ill-conditioned stress inputs into JVM libm rounding requirements.
+
+4. Commons Numbers 1.3 Combinatorics: complete module, 10 own files, 57-file
+   closure including Gamma30, Core11 and Fraction6 at the same pin.
+   Gamma precedes this target because its production POM declares that dependency.
+   Factorials/binomials/Stirling, logarithms, cache constructors, iteration and
+   comparator contracts. Verify overflow, invalid inputs, lazy combination state
+   and reference/copy behavior as well as scalar results. Gamma + Combinatorics
+   would finish the remaining Numbers production modules alongside existing
+   nine-module acceptance; preserve that version's full census and prior policies.
+
+5. Commons Codec 1.17.1: complete src/main/java, 80 files and all128 production
+   resource files at pin 965109705c5236b05011e1c45f47d991abfa521e.
+   No external non-JDK production dependency in the pinned root POM. This is
+   larger and less certain than the first four. Include binary/network codecs,
+   phonetics including Beider-Morse, digest/HMAC/JCE call paths and resource
+   loading. Baseline/audit charset and unsigned byte operations, streaming
+   buffers, nested contexts, retained state and rule resources before choosing
+   coherent fixes. Resource-backed algorithms and JDK crypto are explicit scope;
+   do not silently omit them to obtain a quick pass.
+
+The five targets add154 distinct new Java files plus17 shared Core/Fraction
+files already accepted separately, for171 unique production inputs. Scope
+includes private methods, constructors, nested types, overloads and metadata.
+Keep per-corpus compilation/oracles even when fixes are developed in one sweep.
+The combined file count does not require putting unrelated libraries in one
+Rust crate. Library files are never replaced by hand-written Rust algorithms.
+
+Gathered evidence
+
+scripts/corpus-sweep-candidates.json records exact repositories/tags/commits,
+checkout locations, complete source roots, own/closure counts and statuses.
+New checkouts are under .tmp/corpus-sweep-candidates; existing Numbers/RNG
+checkouts retain their clean pins. Every first-sweep closure independently
+passes javac against original Java sources. Evidence is under
+.tmp/corpus-sweep-candidates/evidence/<id>: javac-command.json records exit0,
+javac.log, sources-sha256.json and class outputs. Codec also has a resource
+SHA256 manifest. Translator entry baselines and rewrite audits are recorded in the execution
+document; only explicitly accepted checkpoints establish Rust acceptance.
+A fast Field campaign does not establish these new corpora's rewrite difficulty:
+Field added8 files over17 previously accepted dependency files.
+
+Next gathered foundations, after entry feasibility gates
+
+Commons Lang3.17.0:249 Java files,
+  29ccc7665f3bc5d84155a3092ab2209a053324e6.
+Commons Text1.12.0:107 Java files,
+  2c2d0818b0540c59f055f5174db51d0574af46da.
+Commons IO2.16.1:253 Java files,
+  290d72eda9152d1e11b79d48453908ff3f6b9897.
+All three are gathered, source-hashed and independently javac-verified; their
+translator entry boundaries are measured, with no Rust acceptance claimed yet.
+Lang's provided Text dependency is documented in its POM as for Javadoc links;
+actual source closure must still be verified. Text declares Lang3.14.0, so do
+not silently substitute gathered Lang3.17.0 as its pinned production dependency.
+Text and Lang sources declare ISO-8859-1 encoding; preparation must preserve
+original bytes and handle decoding explicitly rather than corrupting sources.
+These are much larger than Field/CLI and include reflection, concurrency,
+serialization and/or broader IO. Useful package-level milestones may be chosen
+with their complete measured transitive closures, while retaining full-component
+completion as the parent objective.
+
+Component-wide ledger and preliminary ordering
+
+Already covered at selected pins: CSV; nine Numbers modules; selected RNG1.0
+core/API/sampling production scopes. Other component coverage is not inferred.
+
+After the first sweep, prioritize reusable foundations: Lang, IO, Text and
+Collections. Audit their actual dependencies and hard generic/alias/reflection
+paths before ordering fix batches. Use simpler independent packages as early
+milestones when their complete closure is materially smaller.
+
+Then expand numerical/data components: all remaining RNG modules, Geometry,
+Math, Imaging and Compress. Geometry can reuse Numbers; Statistics remains a
+separate explicitly paused campaign until the user resumes it.
+
+Then stateful/platform services: Exec, Pool, Net, Logging, DbUtils, DBCP,
+BeanUtils, Configuration, Digester, Validator, FileUpload and Email. Small
+classes backed by JDBC/servlet/mail/concurrency APIs are not presumed easy.
+
+Keep the remaining released components on the ledger: BCEL, BSF, Crypto,
+Daemon, JCI, JCS, Jelly, Jexl, JXPath, RDF, Secure XML, SCXML, VFS and Weaver.
+Their native, bytecode, classloader, reflection, XML or integration contracts
+require explicit audits. This ordering defers difficulty; it does not claim
+these components have been translated or remove them from the overall ambition.
+
+Sweep execution strategy
+
+Gather immutable pins and establish all selected entry baselines with one
+frozen current producer. Audit representative failures per corpus, designing
+minimal semantic Rust rewrites through producers/storage/signatures/consumers.
+Classify local fixes, cross-function contracts and architectural redesigns.
+Explain substantial redesign evidence upfront. Choose batches by shared root
+cause and expected useful progress; source count and diagnostic count alone
+are insufficient rankings.
+
+Apply general fixes with focused executable regressions; batch optimized builds
+and full-corpus measurements after coherent changes. Progress easier selected
+corpora while preserving evidence for harder architectural work. Keep the full
+selected sweep scope intact; do not relabel partial coverage as completion.
+Accept each complete corpus only after fresh complete translation/compilation,
+required zero failure metrics, independent meaningful Java/Rust oracles,
+provenance and justified preservation gates. The sweep is complete only when
+every selected corpus's requirements pass.
+
+The previously gathered minimal-json, exp4j, java-semver and java-string-similarity
+are retained in the registry as non-Commons reserve candidates. They are no
+longer the proposed main sweep after the user's Apache Commons direction.
+
+RNG1.6 now also has an independent134-row original-JVM behavior entry with
+all8 pinned units, reproducible on two runs. Its real abstract generator
+implementations exercise sampling, state, jump/split and lazy streams from
+the untouched client API. No Rust parity or full behavior coverage is claimed;
+Spliterator/parallel details and final acceptance runners remain to be built.

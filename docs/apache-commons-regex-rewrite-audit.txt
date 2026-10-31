@@ -1,0 +1,1052 @@
+Apache Commons regex rewrite audit — 2026-10-29
+
+S40 remains the latest fully preserved translator. The all-eight goal remains
+2/8 accepted. S41 is an unfinished coordinated regex batch; neither this audit
+nor a passing kernel regression accepts Codec or claims complete regex support.
+Pinned Java and resources remain untouched. Generated output experiments are
+retained only as diagnostics.
+
+Entry evidence
+
+The complete untouched S40 Codec80+128 resource run has664 compile errors.
+Its largest family includes134 JavaUtf16String/AsRef<str> errors. Actual callers
+include Md5Crypt salt compilation/capture, Sha2Crypt salt/round extraction,
+UnixCrypt validation, phonetic replacement, Lang resource rules and escaping
+Rule.RPattern implementations receiving CharSequence. String adaptations alone
+cannot preserve these contracts.
+
+S41 RegexOwnershipAudit original Java returns0; untouched frozen S40 output has
+41 errors. These expose ordinary and escaping find_0/group_0 naming, missing
+reset/start/end/group(), unsupported StringBuilder.subSequence, CharSequence/
+StringBuilder/source handles passed to an AsRef<str> parameter, source sequence
+conversion to Box<dyn Any> instead of CharSequence, and enum getter ownership
+mismatches (Option<&Pattern> versus emitted Option<Pattern>). Its workloads cover
+static and enum Pattern identity, two escaping callbacks sharing one Matcher,
+live builder/source sequence mutation, an escaping anonymous rule and UTF16 spans.
+The earlier S40 raw-text/capture probe is retained too.
+
+A diagnostic using the complete, untouched S40 support-inventory output plus
+thin native callers confirms two runtime bugs independently of caller compilation:
+find on pattern a/input aba returns true,true,true instead of true,true,false;
+replacing ^a in aaa returns xxx instead of xaa. The earlier support-prefix-only
+experiment failed because erased helpers referenced the excluded source type;
+that failure remains recorded, and the corrected experiment keeps the complete
+producer output unchanged. Neither experiment supplies a replacement algorithm.
+
+The original JVM initialized Lang for every NameType and the complete original
+Rule registry using the pinned resources. Reflecting the resulting Pattern objects
+after Rule's own fast-path selection found310 distinct pattern texts/538 Pattern
+objects, all flags0. This inventory is evidence about reachable resource patterns,
+not permission to restrict accepted patterns or omit other required API behavior.
+A separate original JVM probe records207 exact match/span/capture observations.
+Dot consumes a supplementary character at UTF16 offsets0..2, but find(1) can match
+its low surrogate at1..2; an empty pattern visits offsets0,1,2. An isolated high
+surrogate pattern does not match the high half of a pair during an ordinary search,
+but does match an isolated high unit. These details rule out fixed scalar-character
+indices and require search/progression rules distinct from codepoint consumption.
+
+Required rewrite paths and feasibility
+
+1. Kernel and replacements: retain the original input, a search cursor, and a
+   separate last-emitted offset. Anchors refer to the original input, not each
+   remaining suffix. Move spans to UTF16 offsets and decode codepoints only when
+   consuming an atom. Search advances through codepoint boundaries from its given
+   origin; zero-width find progression advances one UTF16 unit. Preserve raw units
+   when extracting captures and untouched/replacement text. Parser atoms/classes,
+   group backtracking and replacement expansion must share this model. Validate
+   Java replacement errors and supported syntax; existing literal fallback for a
+   valid but unhandled regex is not a semantic implementation.
+
+2. Runtime references: Pattern holds an immutable canonical allocation, and Matcher
+   holds canonical shared mutable cursor/region/capture state. Clone references,
+   never Matcher state snapshots. Retain the input CharSequence; do not eagerly
+   calculate results at matcher creation. matches/find/reset must update captures
+   consistently. group/start/end require Java state/index/name validation and
+   fallible runtime ABIs. Absent captures remain nullable owned string references.
+   No-match and returned-string identities require original JVM observations too.
+
+3. Facts, calls and callbacks: external_packs currently declares matcher(String)
+   Borrowed and Matcher operations read-only/no-throw. Correct matcher to retained
+   CharSequence; describe mutating versus reading operations and exact exceptions.
+   Add exact selected native ABIs for overloads, including flags and group()/group
+   arguments, so normal calls and escaping method references use the same runtime
+   names and Result contracts. Follow facts -> usage/storage -> signatures ->
+   call_plan/resolve -> lowering -> runtime -> returned-string consumer. Do not
+   add guessed find_0 or group_0 shim methods to mask the selected-ABI defect.
+
+4. Sequence protocol: the existing native CharSequence carrier already retains
+   live StringBuilder/StringBuffer/CharBuffer variants, and JavaTextView provides
+   a lossless snapshot boundary for immutable text. It lacks a source-provider
+   alternative. Extend it with fallible source length/charAt/subSequence/toString
+   operations, canonical handle identity and original Any recovery. Reuse the
+   source Appendable design and source_protocol_method_call for typed slots,
+   inherited methods, generic bounds and checked invocation. Update native bound
+   detection, storage_strategy/effective_facts, signature protocol constraints,
+   item generic bounds and source-to-native slot lowering together. Retain local
+   or synchronized canonical domains rather than copying a payload. Do not hold
+   a matcher/source lock across calls into source operations. Native builder and
+   buffer subSequence producers must return their Java snapshot semantics.
+   Source providers may observe charAt calls; eagerly snapshotting every provider
+   through toString is not equivalent to live matching.
+
+5. Static/enum storage: item_assembly treats literal Pattern.compile as an
+   associated Rust const using compile_static; representation_lowering rebuilds
+   PatternCompileParam enum payloads and exempts Pattern from ordinary named
+   reference accessors. Move these references to once-initialized canonical object
+   storage. Make actual emitted getter contracts authoritative for caller slots;
+   borrowing an Option from an owned temporary loses both lifetime and identity.
+   Audit native generic/callback/erased identity and display paths after removing
+   Pattern Copy/reconstructed payload assumptions.
+
+The current framework can express canonical runtime handles, fallible native ABIs,
+source callbacks and once-initialized storage, as its buffer and Appendable paths
+demonstrate. It cannot express the required behavior through the current scalar,
+Copy Pattern/cached Matcher/String-only contract. This is a coordinated runtime
+representation and cross-function contract redesign. Source CharSequence generic,
+inherited, synchronized and callback cases must be proven executable during that
+extension; they are not assumed solved by a native-only adapter.
+
+Implementation and verification sequence
+
+Begin with the original-input cursor foundation and executable original-Java-derived
+anchor/empty-match/capture tests. This fixes a real shared kernel error and prepares
+the cursor consumed by the stateful rewrite. It does not complete UTF16 migration
+or the native Pattern/Matcher/CharSequence contracts. Follow with the lossless
+kernel, shared runtime state and selected ABI, then live source sequence and
+static/enum integration as one unfinished batch before broad measurement.
+Use focused executable regressions during that work; do not repeatedly rerun full
+Codec for each small fix. Retain flags/syntax, source sequence callbacks, null/error
+order, raw units, aliases and no-match identity as explicit requirements. Original
+resource inventory and207 observations supplement the whole-path ownership probe;
+they never replace complete original JVM/translated caller parity or full assembly.
+After coherent integration, freeze a new producer and repeat full corpus and
+justified preservation gates. Full RNG/CLI/custom Charset/coder/NIO/IO and later
+Lang/Text/IO scopes remain unchanged.
+
+Evidence is under .tmp/commons-sweep/s41/: rewrite-audit.json, entry/results.json,
+production-regex-inventory.json, utf16-oracle.json, native-entry/native-results.json,
+cursor-original-java.json and checkpoint.json. S40 artifacts remain immutable.
+
+S41 kernel implementation update
+
+The emitted kernel now lives in src/java_regex_runtime.rs, included by stdlib.
+Its parser symbols preserve supplementary codepoints and isolated surrogate units;
+matching/capture spans use UTF16 offsets. Dot, default line-end anchors, explicit
+origins inside pairs, empty-match progression, raw/escaped surrogate literals and
+bounded repetitions are exercised against original JVM observations. Scalar APIs
+still have compatibility entry points; the public Pattern/Matcher/CharSequence
+ABI remains unfinished and must move to the retained reader/state model above.
+This is not a claim of complete Java regex grammar or flag support.
+
+scripts/verify-java-regex-kernel.py independently compiles all80 untouched Codec
+sources and the original-Java oracle helpers, loads all128 original resources,
+compiles the real emitted kernel under Rust2021 with thin callers, and compares
+outputs exactly. It checks261 UTF16 observations,15500 observations from310
+resource-backed Pattern texts/538 objects, and15966 observations from319 combined
+resource/static Pattern texts/547 objects, including captures from actual salt
+patterns. The combined profile includes the resource subset; these counts are
+not added together as independent cases. The bounded-repeat extension was driven
+by observed UnixCrypt/Sha2Crypt static salt-pattern mismatches, not invented stress.
+Original207 observations remain recorded; the additional54 cover escaped units.
+
+An expanded actual production assembly check initially found two new let-chain
+syntax errors: generated crates use Rust2021 while the first isolated kernel gate
+used2024. Both conditionals and the kernel/cursor verifier were corrected to2021.
+The final original-JVM profiles pass, the emitted cursor regression passes, and
+CharBuffer plus both array-constructor focused checks pass3/0. No pipeline edition
+was changed. Failed/intermediate logs remain under s41/. There is no S41 optimized
+freeze, full-corpus rerun, preservation claim or new acceptance.
+
+The next gate is fallible live reading. Original RegexLiveSequenceAudit returns0;
+frozen S40 Rust has10 errors, including canonical Rc<RefCell<Sequence>> inputs.
+Creation calls length without reading characters/toString; matching invokes actual
+source charAt; captures are indices and group() observes later changes through
+source subSequence; appended input is outside the original region until reset;
+mutation during charAt affects subsequent matching. Therefore the kernel must
+accept a fallible unit-reader and a captured region limit, retaining original
+source handles without a toString snapshot. Native slice readers remain infallible.
+Do not hold matcher/source locks across callbacks. Then integrate shared Matcher
+state, selected ABI/error/closure effects, live source/native CharSequence and
+static/enum Pattern storage. Complete inherited/generic/synchronized provider
+checks through the existing Appendable framework during that extension.
+Current authoritative details: s41/kernel-summary.json and checkpoint.json.
+
+S41 reader/execution implementation update
+
+JavaRegexInput now carries a fallible unit_at and the matching region limit.
+Native slices use Infallible. Matching reads through the provider when an atom
+or assertion needs a unit; it never converts source input to a text snapshot.
+The AST compiles to owned instructions, and an iterative depth-first machine
+stores explicit fallback cursors/captures/repetition state. Alternatives stop
+at the first accepted continuation. This replaces the previous eager result
+collector, which could not preserve errors/side effects of unchosen branches.
+Quantified input does not create a native stack frame per character.
+
+The repeatable original JVM/native gate now includes169 reader/backtracking
+observations, all byte-identical. It proves that (a|..) does not read/throw on
+an unused later character; actually selected reads propagate their error; live
+charAt mutation affects matching; a captured region excludes appended input
+until a renewed view; captures restore correctly through alternatives and
+mandatory/optional zero-width repeats; a131072-character line matches without
+recursive Rust stack growth. Public Matcher.reset is not supplied by a thin
+caller: that comparison selects explicit low-level reader region limits, and
+public Matcher state remains a separate unfinished integration requirement.
+
+A fresh failing capture case led to a structural audit, not a pattern patch:
+(^)*a keeps its outer capture null, while mandatory zero-width repeats capture
+empty and nested groups retain their captures. The JVM study and installed
+GroupCurly bytecode are saved under s41/zero-width-study/. The compiler identifies
+deterministic group bodies from the AST and restores only the quantified outer
+capture after an optional zero-progress iteration. The expanded original/native
+capture cases pass, including noncapturing wrappers, nested captures, alternatives
+and variable inner repetitions. Intermediate differing outputs remain recorded.
+
+All261 UTF16,15500 resource-only and15966 combined production-pattern observations
+remain byte-identical. The latest evidence is kernel-reader-captures/results.json
+and reader-focused-results.json: emitted cursor1/0 plus CharBuffer/array checks3/0,
+with hashes unchanged throughout. The profiles overlap as previously described.
+Source/java/resources remain unmodified. No S41 optimized freeze, full-corpus
+measurement, preservation claim or new acceptance has been made.
+
+Next integrate canonical Pattern/Matcher references and exact native ABI/effect
+contracts over the compiled reader machine. Original text and capture/no-match
+identities need preservation, not fresh string reconstruction. Connect live
+source/native CharSequence operations and once-initialized static/enum Pattern
+storage. Audit local and synchronized source providers and retained-input/result
+allocation links through the existing Appendable/storage framework; a native
+Matcher retaining local input cannot simply be declared Send+Sync. Do not copy
+source payloads, take a blanket toString snapshot or hold locks across callbacks.
+S40 remains latest fully preserved and the all-eight goal remains2/8 accepted.
+
+S41 canonical native Matcher and translated-call progress
+
+The emitted native Matcher now owns a canonical Arc<Mutex<header>>. Aliases and
+escaping callbacks share that header. It retains native CharSequence handles and
+a captured region limit; captures store spans and obtain text from the current
+input. first and last are independent: failed matching preserves the retry
+position, and early zero-width exhaustion clears captures while retaining the
+previous start/end. Matcher locks are released before sequence operations.
+
+The original JVM/native object profile matches41 observations exactly, including
+capture/no-match String identity, null/error priority, invalid find(index) state,
+replacement group parsing, live input mutation and zero-width state. Evidence:
+s41/native-matcher-second/results.json. Six original tags remain explicitly
+deferred: Pattern identity/text, compile flag/null validation and the String
+helper no-match identity. This native profile does not accept those requirements.
+
+Selected Matcher ABIs now expose fallible operations and nullable group results.
+Escaping source callbacks retain the canonical object. Matcher registration as a
+native shared reference follows this actual representation; parsed source owners
+with the same simple name keep precedence. Conservative Throwable effects retain
+source protocol failures until the complete bridge can establish narrower facts.
+Typed selected formals govern conversion ahead of older arity-only metadata.
+A byte-index regression exposed strict ABI selection after Java widening: facade
+selection now ranks legal primitive invocation conversions, retaining exact
+matching elsewhere and rejecting narrowing. The independent original Java
+MatcherStateProbe returns0, and its untouched translated output passes both the
+direct executable regression and production crate assembly (2/0). Evidence:
+s41/matcher-state-fourth.log. These cover aliases, escaping matcher::find, live
+StringBuilder input, capture identity, exceptions and byte-to-int overloads.
+
+Replacement diagnostic strings containing unmatched braces exposed a general
+packaging defect: raw AWK brace counts dropped subsequent private runtime state.
+Shared-support stripping now counts structural braces outside Rust strings, raw
+strings, character literals and comments, preserving original source text. The
+executable stripper regression compiles retained private/source items under
+Rust2021, including multiline literals and nested comments. Existing registry
+and alias tests and the related CharBuffer/array checks passed after this fix;
+intermediate failing logs are retained. See strip-final.log,
+strip-alias-tests.log, shared-runtime-registry-tests.log and
+matcher-related-second.log under s41/.
+
+Pattern remains the old leaked-text/Copy representation, so its canonical factory,
+once-initialized static/enum storage and original String ownership are still
+required. Source-defined CharSequence, local/synchronized provider storage and
+retained input/result allocation-domain propagation remain open. Full flags and
+regex grammar, plus String helper identity, remain separate acceptance gates.
+No S41 optimized freeze, full-corpus measurement, new acceptance or complete
+preservation claim is made. S40 stays latest fully preserved; all eight required
+scopes remain, with2/8 accepted. C. elegans belongs to another agent and is excluded.
+
+S41 Matcher focused checkpoint completed: scripts/verify-java-regex-matcher.py
+repeats all41 native observations against original JVM output, with an explicit
+required tag set and six deferred full-object tags. Latest proof is
+s41/native-matcher-repeatable/results.json. Final source/production assembly2/0,
+buffer/CharBuffer/static-owner/array preservation8/0, emitted cursor1/0 and native
+shared-owner precedence1/0 all pass. Broader facade tests87 pass and2 fail; both
+failure diagnostic histograms equal S40 (matcher-facade-baseline-comparison.json).
+Structural stripper tests2/0 pass. Evidence and current source hashes are in
+matcher-focused-results.json. All current test processes terminal. The remaining
+canonical Pattern/source-provider/flags/storage gates are unchanged; this is no
+S41 freeze/full preservation or new corpus acceptance. All-eight goal stays2/8.
+
+S41 canonical Pattern factory and storage integration
+
+Pattern now owns an immutable Arc containing the original JavaString, effective
+flags and compiled program/group metadata. Matcher retains this Pattern handle
+and clones the shared compiled program; it no longer parses on every matcher
+creation. Separate compile calls allocate distinct Pattern identities; aliases,
+fields, getters and Matcher.pattern() retain the same identity. Pattern.pattern()
+and toString() return the original String handle, including isolated UTF16 units.
+The old Copy/leaked-str representation is removed. Factories have selected
+nullable-text Result ABIs for both overloads, so flags are retained and argument
+evaluation precedes native null/flag checks. Unknown flags are checked before
+null; UNICODE_CHARACTER_CLASS implies UNICODE_CASE. LITERAL builds literal
+codepoint instructions without parsing regex operators. This does not implement
+the remaining JDK flag or grammar surface.
+
+Static Patterns now use ordinary once-initialized storage, including literal
+initializers. Rust associated consts would reconstruct references on each read.
+Enums with constructors/instance fields already use the real per-constant payload
+initialization path selected by constructor_plan::enum_requires_instance_initialization;
+no match-arm factory is used by that path. The entry audit independently compiled
+and ran PatternStorageProbe on the JVM (0) and found18 generated Rust errors.
+After native factory/representation changes only two temporary-loan errors
+remained: an enum accessor returned self.value().as_ref(). Source return planning
+now gives canonical native references an owning cloneable handle ABI, preserving
+nullable storage. This applies across source producers/signatures/consumers rather
+than patching enum call expressions. Registry tests retain source-owner precedence.
+
+The executable probe then reached return2: ordinary Pattern.toString() was lowered
+through erased native Display, rebuilding a String. Pattern now uses the existing
+lossless inherent-to_string dispatch, preserving identity and raw units through
+erased calls as well. No generated bodies or pinned corpus sources were edited.
+The expanded original/transformed probe passes2/0 (direct and production assembly):
+aliases, ordinary/static/enum fields, owning getters, escaped Supplier callbacks
+observing later owner-field mutation, erased text identity, flags/null argument
+order, CASE_INSENSITIVE/LITERAL, effective flags and isolated surrogate patterns.
+Evidence: pattern-storage-entry/, pattern-storage-first/second/third.log.
+Intermediate failures remain retained. The repeatable native comparison now
+covers46 exact JVM observations; only the combined String.replaceAll no-match
+identity tag remains explicitly deferred by that native object profile.
+
+Final related integration checks pass12/0: Appendable source/inherited/generic/
+synchronized providers3, CharBuffer1, declared native returns3, native text1,
+Matcher source/production2 and retained/inherited getters2. The existing static
+Pattern tests were updated from const-emission expectations to actual once-only
+storage and identity checks; both pass2/0, including actual execution where the
+previous first test only checked compilation. The existing flagged VCF/named-group
+regex test now reads the ordinary static getter and passes1/0. Emitted cursor1/0,
+selected-native owner registry1/0 and primitive ABI selection/formal tests2/0 pass.
+See pattern-final-related.log, pattern-static-existing.log,
+pattern-vcf-existing.log, pattern-regex-units.log and pattern-unit-*.log.
+
+The next source-protocol entry has been refreshed with the current producer.
+RegexLiveSequenceAudit (now retained as a reusable fixture) still javacs/runs0;
+generated Rust has5 errors, versus10 in S40: three missing conversions from
+Rc<RefCell<Sequence>> to CharSequence and two missing native builder subSequence
+methods. Evidence: source-sequence-current/results.json and cargo.stderr.
+The bridge must retain the actual source reference and call fallible length,
+charAt, subSequence and toString without matcher locks or a blanket snapshot.
+The existing Appendable machinery supplies canonical local/sync provider patterns,
+source override/inheritance dispatch and storage/generic handling. Additional
+whole-path planning is still required for CharSequence input -> retained Matcher
+result allocation-domain propagation and returned subSequence domains; a local
+Rc provider must not make a supposedly Send+Sync matcher unsound. Generic/sync
+interfaces need real source callbacks, not copied payloads or default values.
+
+Full regex flags/inline flags, Unicode grammar/backreferences/assertions and
+exact syntax errors remain required. The limited parser/Option-program boundary
+is still unfinished and cannot establish acceptance for unsupported patterns.
+String helper no-match identity remains open. S40 remains latest fully preserved;
+there is no S41 optimized freeze, full-corpus measurement or new corpus acceptance.
+All eight exact scopes remain required and the goal remains2/8 accepted. No staging,
+commits or publishing; C. elegans is handled by another agent.
+
+Latest Pattern checkpoint proof: s41/pattern-focused-results.json and
+native-pattern-final/results.json (46 exact observations, required tag set
+complete, current inputs and producer hashes unchanged). All21 focused Rust
+tests across the recorded gates pass; gate groups overlap behavior and are not
+independent corpus coverage counts. Source sequence entry remains5 generated
+errors with original JVM0. All current task processes terminal; next work and
+remaining requirements are recorded in checkpoint.json. No full S41 freeze or
+new acceptance;2/8 remains active.
+
+S41 native sequence prerequisites and source-provider entry gate
+
+StringBuilder/StringBuffer now expose real checked subSequence methods and typed
+selected integer ABIs. Their substring/subSequence implementations share a UTF16
+snapshot helper: the returned object is a String, full ranges are independent of
+the mutable builder, empty slices are interned, and bounds errors match the measured
+OpenJDK19.0.2 Range wording. Native CharSequence delegates builder/buffer slicing
+directly while retaining existing CharBuffer live-view behavior. A source regression
+caught a separate contract gap: CharSequence != String used Rust PartialEq. Generic
+reference identity now accepts a native shared reference paired with another proven
+identity carrier, including String, while excluding primitive/value operands.
+The new original/transformed source and production assembly tests pass2/0; nine
+related native appendable/CharBuffer/erased identity/text/Matcher/Pattern/String
+checks pass9/0. Native Pattern/Matcher repeats46 exact JVM observations. Evidence:
+s41/builder-sequence-second.log, builder-sequence-related.log,
+native-sequence-final/results.json. The initial authored bounds-message probe used
+older wording and original Java returned6; that fixture mistake was diagnosed by
+explicit JVM message observations before correction. Its failed artifacts remain.
+
+Fresh live-source entry: original Java0, generation0, remaining Rust errors5->3,
+all From<Rc<RefCell<Sequence>>> into CharSequence. No source bridge acceptance is
+claimed. A second original JVM audit also returns0 and covers static retained
+Matcher/input fields, an escaped synchronized BooleanSupplier, inherited methods
+and a generic source provider. Its current generated Rust exposes7 errors: native
+interface marker/Any upcasts, generic token and payload clones requiring T:Clone,
+and inherited shared native-field calls using set_char_at(...)? instead of the
+selected Result helper. The static source OWNER is already Arc<Mutex<Sequence<
+JavaString>>>; the simpler live-source fixture proves the separate local Rc case.
+Adding generic Clone bounds, boxing as Any or copying the payload would not
+establish source reference identity. See sequence-domains-entry/results.json.
+
+Actual emitted-runtime capability checks prove the current native CharSequence,
+Matcher and synchronized Appendable are Send+Sync, and local Appendable correctly
+fails both Send and Sync checks because it retains Rc dispatch. This is a domain
+planning diagnostic, not implementation or acceptance of the source sequence bridge.
+Evidence: sequence-domain-capabilities/results.json. Merely adding Rc source storage
+to the current fixed CharSequence would invalidate static Matcher/SAM captures.
+
+A further independent JVM protocol oracle records13 observations: construction
+calls length only; find calls charAt; group calls subSequence then toString. A null
+source toString can produce a null group or a null no-match replaceAll/replaceFirst;
+a null subSequence causes the measured NPE. Length/read exceptions propagate only
+from selected operations, and charAt can reenter Matcher.pattern. These require
+checked nullable operations and no retained matcher/source lock across callbacks.
+Evidence: sequence-protocol-entry/java.stdout and results.json.
+
+Coherent next architecture (concrete producer->storage->signature->consumer plan):
+Use JavaSequenceCarrier<D> with Local/Sync provider domains and corresponding
+JavaMatcherCarrier<D>; keep immutable Pattern domain-independent. Local dispatch
+retains Rc<dyn JavaSequenceAccess<Local>>, synchronized dispatch retains
+Arc<dyn JavaSequenceAccess<Sync>+Send+Sync>. Source providers operate on original
+canonical handles and invoke real inherited/generic declarations through the
+existing source_protocol_method_call machinery. Their checked length/charAt,
+nullable subSequence/toString, original-reference erasure and identity operations
+must preserve original callback order and null/errors. The native variants retain
+real String/builder/buffer/CharBuffer references. Cloning must never copy source
+payloads. A proven Sync->Local erasure may retain the Arc; no Rc->Arc upgrade.
+
+A selected-provider retained-input/result allocation contract must connect
+Pattern.matcher argument0's provider domain to the returned Matcher root. Add a
+placement-only retention projection using signature dependency nodes; do not merge
+input/Matcher nullability or identity as if they were the same object. Propagate
+through local/field/source parameter/return/generic child and captured-SAM edges;
+static or threaded Matcher storage must force a Sync input and actual source
+producer. Selected source argument adaptation must materialize the required typed
+carrier before the factory call. An associated argument domain can preserve direct
+native caller inference; an unconstrained D-generic Into factory alone is ambiguous
+when native inputs may enter either domain. Slot rendering must select Local/Sync
+CharSequence and Matcher aliases, including nested storage and generic signatures.
+
+The current infallible JavaTextView/JavaAppendValue snapshot protocols cannot carry
+source callbacks faithfully. Keep native-only snapshot views distinct, and move
+source-capable sequence consumers (including append and object-string conversion)
+to checked operations/selected ABIs. Nullable group and no-match replacement results
+must reach public signatures and consumers. The generic constructor/Display payload
+clones and lost inherited native Result ABI require whole-path fixes as part of
+this redesign, not synthetic Clone bounds or generated-body edits. Full details
+and uncertainties are in rewrite-audit.json:source_sequence_whole_path_audit.
+
+S41 remains unfinished: source protocol/domain integration, complete regex flags/
+grammar/syntax and String helper identity remain required before a frozen full
+corpus/preservation measurement. S40 stays latest fully preserved; all-eight goal
+remains2/8 accepted. No pinned sources, scopes or accepted gates were weakened.
+No staging, commits or publishing; C. elegans remains outside this agent's work.
+
+Latest source-sequence prerequisite checkpoint: sequence-prerequisite-results.json.
+Native source/production tests2/0, related9/0, native Pattern/Matcher46 exact JVM
+observations; source live probe now3 conversion errors, static/inherited/generic
+probe7 errors. Emitted domain positive/negative checks behave as expected; original
+protocol oracle has13 observations. These are focused/entry gates, not source bridge
+or corpus acceptance. All current task processes terminal and current source hashes
+recorded. Follow the whole-path audit for the coordinated redesign; all eight scopes
+and2/8 accepted remain unchanged.
+
+S41 checked sequence runtime and fresh Unicode execution audit (current checkpoint)
+
+Implemented JavaSequenceAccess checked length/unit/slice/text operations with
+nullable slice/text results, original-reference erasure and canonical identity.
+Local uses Rc dispatch; Sync uses Arc dispatch with Send+Sync. Providers clone
+handles, never source payloads. Safe Sync->Local sequence erasure retains the Arc
+and invokes no source callback; it does not establish any Matcher conversion.
+The generic Matcher keeps its canonical shared header and invokes checked source
+operations outside internal locks. Native-only aliases and convenience methods
+remain separate from source-capable nullable replacement helpers. Checked carriers
+intentionally have no infallible JavaTextView/JavaAppendValue implementation.
+
+Production assembly initially lost specialized alias constructors after the generic
+carrier was selected late by dependency closure. Fixed alias promotion in both
+selection fixed points, preservation of actual protected alias arguments, and
+source-shadow ownership detection. Matching alias definitions alone contribute
+specialized methods; Local/Sync targets cannot leak each other's constructors.
+Executable Rust2021 assembly regressions pass10/0.
+
+Evidence checked-sequence-results.json: original JVM protocol13 observations exact
+in each Local/Sync domain, Sync on a real worker thread. Negative gates reject
+Local threading, infallible checked views and Local->Sync upgrades. Fifteen focused
+integration tests pass, including exact JVM Local/Sync outputs through an external
+consumer of the actual production assembled library. Native Pattern/Matcher46
+observations remain exact; String helper no-match identity is still deferred.
+Registry13/0, structural stripping2/0 and kernel cursor1/0 pass. These gates exercise
+real runtime providers; actual Java source adapter emission is not implemented.
+Fresh entry still has3 local conversion errors and7 static/inherited/generic
+errors; original Java succeeds unchanged. No source or corpus acceptance claimed.
+
+The next reader audit found an actual semantic failure: capture a one-unit high
+surrogate in Matcher, grow its source to a surrogate pair, then find dot. JVM reads
+LC0LC1 and rejects crossing the captured region; current runtime returns a match
+ending at1. It also omits a selected live-length exception between surrogate reads.
+The separate230-case original-JVM audit has105 differences:97 read-trace differences
+in supported syntax and8 differences in the explicitly retained unsupported \D
+cases (7 span/boolean,1 trace). These are diagnostics, not reduced acceptance gates.
+See checked-unicode-entry/results.json and read-audit.json/diff. Local installed
+JDK bytecode confirms distinct Start/StartS, CharProperty/BmpCharProperty and
+Slice/SliceS paths; bytecode evidence is preserved alongside the original probes.
+
+This requires a coordinated cross-function rewrite within the existing iterative
+engine: separate checked live length from region end, compile atom read modes and
+literal-run modes, preserve region bounds after code-point decoding, and compile
+search-origin/minimum-length metadata. BMP search advances without callbacks;
+supplementary search re-reads only before another origin remains. Dot code-point
+reads alone do not force supplementary search. Find guards and matches entry differ.
+Audit quantified-group/slice minimum rules and greedy mutable-reader behavior before
+using a mathematical minimum or declaring callback parity. Full concrete producer,
+storage, signature and consumer plan: rewrite-audit.json:unicode_reader_execution_audit.
+After that batch, finish source adapters, allocation-domain retention planning and
+checked consumers per the existing whole-path audit; never copy mutable Matcher
+headers to change domains. Full flags/grammar/syntax and String integration remain.
+
+No new full-corpus measurement or producer freeze was appropriate for this unfinished
+architectural batch. S40 remains latest fully preserved, all eight targets remain
+required and2/8 accepted. All task processes represented here are terminal. No
+staging, commits or publishing performed. C. elegans belongs to another agent and
+is excluded from this work.
+
+S41 Unicode reader and execution batch (latest verified checkpoint)
+
+The previous reader-entry gap is now implemented in the general kernel/runtime.
+JavaRegexInput separates captured region end from checked live source length.
+Matcher delegates that query to the retained provider. Code-point decoding reads
+length only after a high surrogate and preserves selected errors; plain consuming
+nodes reject spans crossing the captured region. Compiled BMP/code-point atom and
+literal-run modes preserve unit reads for BMP literals and ASCII predicates.
+Search metadata selects BMP increments versus supplementary re-reads, anchored
+entry and studied minimum guards; matches bypasses find's search guard.
+
+The expanded original-JVM audit exposed further execution paths, included in the
+same coherent batch. Long literal prefixes use backwards search with actual shift
+tables and checked supplementary countChars/codePointBefore reads. Case-folded
+programs retain forward reads. Greedy character predicates re-read the final raw
+unit when source growth creates a pair across the region, and perform live reverse
+reads only when backtracking is selected. Quantified nondeterministic groups stop
+on zero progress and use eligible top-closure failed-position caches within a
+search; quantified outer groups suppress nested caches. The parser now retains
+explicit quantifier presence, since {1} changes literal slicing and group study.
+Minimum study propagates Loop stopping through groups and shared Branch connectors.
+ASCII complement predicates \D/\S/\W outside classes now use code-point reads.
+This resolves the entry \D cases; complete flag/class/regex grammar is still pending.
+
+Repeatable proof: unicode-reader-results.json. The permanent independent JVM oracle
+has1722 exact read-contract observations, covering BMP/surrogate/supplementary
+literals and classes, literal slices/backwards prefixes and failed suffixes,
+quantifiers/nested groups, selected exceptions and source growth. Existing261 UTF16,
+169 reader/backtracking and15966 production-pattern observations remain exact;
+15500 resource observations are also verified and are a subset of the production
+profile, not an additional independent total. The pinned80 Codec sources and128
+resources remain unchanged. Run scripts/verify-java-regex-kernel.py with a fresh
+--out directory to reproduce these kernel gates.
+
+Actual emitted-runtime providers match41 original-JVM observations in EACH Local
+and Sync domain, Sync on a real worker thread. Negative Send/Sync, infallible-view
+and Local->Sync gates still pass. Native Pattern/Matcher46 observations remain
+exact, with String helper no-match identity still explicitly deferred. Three
+additional original-JVM prefix/flag observations in each domain verify forward CI,
+backwards LITERAL and forward CI+LITERAL reads. The external production-library
+consumer also matches all41 observations in both domains. All15 related integration
+tests pass across10 test binaries; cursor unit1/0. Current input hashes match.
+Evidence: unicode-kernel-third/results.json, unicode-checked-protocol/results.json,
+unicode-native-matcher/results.json, unicode-prefix-flags/results.json,
+unicode-sequence-preservation.log and unicode-cursor-unit.log. Failed/intermediate
+entry measurements remain preserved; generated-body edits were not delivered.
+
+Next implement source CharSequence/Matcher adapter emission and the placement-only
+retained-input/result graph, with all mutable Matcher aliases retaining one header
+and domain. Use source_protocol_method_call for real inherited/generic overrides
+on canonical Rc/Arc owners; propagate selected nullable/error contracts through
+consumers. Existing helpers are in lower.rs; slot_render.rs selects native provider
+domains, while usage.rs/signature.rs own storage projections. Existing collection
+retention edges also carry nullability and cannot substitute for this distinct
+placement-only relation. The latest source-emission entry predates this kernel
+batch (3 local conversion errors and7 static/inherited/generic errors); no source
+adapter fix or acceptance is claimed here. Preserve the earlier whole-path audit,
+including payload-clone and inherited Result-ABI failures. Then finish flags,
+grammar/syntax and String integration before freezing a full corpus/preservation
+measurement. Current verified work is a coherent runtime prerequisite batch.
+
+All eight full scopes remain required;2/8 accepted. S40 stays latest fully preserved.
+All task processes for this checkpoint are terminal. No staging, commits, scope
+exclusions or publishing. C. elegans belongs to another agent and is excluded.
+
+S41 checked source producer and retention-domain foundation (latest checkpoint)
+
+Real source classes now emit JavaSequenceAccess implementations on their original
+canonical Rc/RefCell or Arc/Mutex owners. Operation selection follows declared or
+inherited Java methods through source_protocol_method_call and the selected source
+signature/exception ABI. Slice/text results remain nullable; original-reference
+recovery clones the canonical handle. Native snapshots and source payload copies
+are not used as source protocol adapters. Producer verification covers plain local
+and synchronized owners; it does not establish full inherited/generic behavior.
+
+New selected NativeRetainedInputContract metadata couples argument/result provider
+placement while keeping object identity, nullability, child values and receiver
+mutability distinct. Lexical facts classify native and source endpoints, preserving
+source owner/override precedence. Native CharSequence/Matcher allocation domains
+flow through storage and calls, including static fields. Validation recognizes
+intrinsic native reference headers and checks source sequence obligations against
+actual planned canonical source storage. Missing source sharing/synchronization
+is rejected with native_contract_source_provider_domain. These obligations still
+need a source placement bridge; native qualifiers must not wrap source payloads in
+container allocations or copy Rc owners into fresh Arc objects.
+
+The production gate exposed qualified Pattern resolution failures. Fixed qualified
+Pattern/Matcher slot names, qualified associated-call selection preserving checked
+ABI, and canonical native erased stringification. The qualified type receiver is
+not evaluated as a value; parsed source owners and actual value roots retain their
+authority. Production-generated bodies were not edited as deliverables.
+
+Proof: source-producer-results.json. Actual emitted source producer methods match26
+independent original-JVM observations (13 each Local/Sync, Sync on a real worker).
+The external consumer uses the real production assembled library. It checks live
+source counters/mutation, nullable text/replacement by explicit null predicates,
+null slicing and exact exceptions/order, plus canonical identity/token assertions.
+Five contract units pass, including explicit negative source-domain validation.
+Final related production run6/0 across4 binaries includes source providers,
+Appendable source3/0, checked runtime and static owner behavior. Native text,
+source-prelude and String comparison5/0 also pass in the preceding related run;
+those fixtures contain no source sequence providers and preceded the final
+source-provider-only inventory extension. Earlier Pattern2/0 and Matcher2/0 are
+retained batch measurements. Fresh emitted-runtime profiles remain41 exact JVM
+observations in each Local/Sync domain,46 native Pattern/Matcher observations and
+all domain/view negative gates. Evidence files and hashes are listed in the JSON.
+
+Full source entry was repeated with the final producer: original Java and generation
+both succeed unchanged, while Rust retains3 local source conversion errors and7
+static/inherited/generic errors. This is still an unfinished source consumer gate.
+See sequence-source-consumer-provider-entry/results.json. Intermediate native/source
+placement validation failures were diagnosed and preserved; the final checker admits
+actual canonical providers and still rejects unmet source domain obligations.
+
+Next implement the source placement bridge and selected argument/carrier lowering,
+including inline/source/native producers and domain propagation through fields,
+generic children and escaping callbacks. Render source-capable Local/Sync sequence
+and Matcher slots; all mutable Matcher aliases retain one header and compatible
+input domain. No state-copy conversion between Matcher domains. Migrate consumers
+to checked nullable sequence operations, including public API signatures, append/
+object text, casts/original-reference recovery, replacement results and generic
+bounds. Native-only compatibility must not narrow public CharSequence APIs: the
+pinned Codec StringUtils.equals(CharSequence,CharSequence):70 and its regionMatches
+helper:54 require real source implementations even if internal examples use String.
+Then resolve the inherited/generic payload cloning and lost selected Result ABI,
+verify default text/covariant/escaping slices, and finish regex flags/grammar/syntax
+and String identity before a full frozen-producer corpus/preservation measurement.
+
+All eight scopes remain required;2/8 accepted. S40 remains latest fully preserved.
+All recorded task processes are terminal. No staging, commits, pinned-source edits,
+scope exclusions or publishing. C. elegans remains another agent's work.
+
+
+S41 joint source storage/signature bridge checkpoint (2026-10-30)
+Evidence: .tmp/commons-sweep/s41/source-placement-results.json.
+Producer SHA256: 9e7348e59e10b5d14727e3d18fd4e9d1758dc9d1a663a7b09230beb4e8d62fc9.
+Production batch and single-source entry points now solve retained native provider
+requirements jointly with canonical source storage before rendering. Both facts
+and representations receive the same monotone storage extension and signatures
+are solved again. Containment, source inheritance, concrete generic fields and
+captured callback state use the existing storage reachability plan. Generic
+instance edges apply only to synchronized provider roots. Synchronized generic
+source fields now retain their nested native array/container allocation domains.
+No source payload or Matcher state is copied to change allocation domains.
+
+Focused units6/0: Local/Sync ownership matrices, inherited/captured state, concrete
+generic fields and native children, unchanged unrelated owners, contract validation
+and idempotence; previous strict immutable-solver negative domain tests retained.
+Production11/0 across7 integration binaries: actual source sequence26 JVM
+observations, checked runtime, source Appendable3, native text, static owner,
+Pattern2 and Matcher2. Fresh unchanged original Java and translation succeed for
+both full source consumers; Rust remains3 local /7 inherited-generic errors.
+Full corpus acceptance was not remeasured;2/8 accepted, S40 fully preserved.
+
+New entry-gate audit: valid javac GenericSequenceStorage.java in
+source-placement-generic-audit stores T in Sequence<T>, creates Sequence<int[]>,
+and retains it through keep(CharSequence) into a static Matcher. Translation
+currently fails native_contract_invalid_path at keep input path[0]. The array
+child domain belongs to Sequence's stored T and must survive token/constructor/
+create/publish. The opaque CharSequence provider retains that same canonical
+source header but has no exposed generic child path. This is a cross-function
+erasure contract gap, not permission to remove validation or wrap arbitrary
+source values as native arrays. Native collection transfers already check target
+child paths; isolate the general call/allocation transfer arm carrying this path
+before a fix. Then verify generic native-child saturation and provider Send/Sync
+bounds without arbitrary Clone/Send requirements. Source/native carrier argument
+adaptation, checked consumers, inherited payload copying/checked ABI, escaping
+slices and complete regex flags/grammar/String helpers remain required.
+
+All eight pinned full scopes remain unchanged. C. elegans belongs to another
+agent. No staging, commits, publishing or pinned-source changes in this batch.
+
+
+S41 generic source erasure/storage/rendering checkpoint (2026-10-30)
+Proof: .tmp/commons-sweep/s41/source-erasure-results.json.
+Frozen producer: translator-source-erasure-borrowed, SHA256
+65fc8e8ad1d6a20a86623a0867a45c4279783729b690deb1ad546d0d848e7755.
+
+The direct generic Sequence<int[]> generation boundary is resolved. Allocation
+paths are projected at opaque reference transfer boundaries, using lexical native
+slot identity across calls, returns, local/field aliases and constructors. Stored
+T in synchronized source owners now constrains native actual arguments, while
+source actual objects keep their separate canonical headers. Parsed-source type
+rendering consumes that solved argument plan: factory input/output, use slots
+and erased registries agree on Sequence<Arc<Mutex<Vec<i32>>>>. Intrinsic native
+reference alias retention preserves existing domains without inventing mutable
+array/container requirements on unrelated generic CharSequence instantiations.
+The strict native contract checker remains unchanged.
+
+The audited String.subSequence path now has checked native effects and a borrowed
+method ABI through JavaStringSubSequence. It delegates to existing canonical
+JavaString substring semantics and returns the native sequence facade. Identity,
+raw UTF16 including an isolated surrogate, empty slices and bounds catches pass
+original Java versus emitted Rust in direct and actual production assembly.
+An additional complete source with no declared CharSequence also generates,
+compiles as Rust2021 and matches original Java through inline sequence calls;
+only a thin invoking caller is appended. Native runtime demand follows invoked
+String sequence methods, including the core String IR variant.
+
+Contract units17/0 passed before the final localized borrowed String method ABI
+correction (storage/projection/rendering sources unchanged). A broader related
+production run preserved20 checks; its2 new String tests exposed the ABI failure.
+After correction the final affected run9/0 includes both String tests, source
+producer26 JVM observations, builder slicing2 and method-generic independence4.
+The13 unrelated broader passing checks were not repeated after that correction.
+See exact producer/log ledgers; no full corpus or full library claim is made.
+
+Fresh original javac/java and generation pass all4 complete source fixtures.
+Rust remains3 local /7 inherited-generic /5 generic storage-conversion errors.
+The last fixture began at a generation failure and then8 Rust diagnostics;
+canonical argument rendering and String slicing now remove those3 audited
+producer/operation failures. Remaining5 are actual source-to-native conversion
+failures. GenericSequenceStorageOracle supplies12 independent original Java
+observations, not yet Rust parity. No source exclusions/generated-body fixes.
+
+NEW ARCHITECTURAL ENTRY GATE: GenericSequenceSliceAudit.java (original Java6
+observations, generation0) exposes4 Rust errors. Its Sequence<T>.subSequence
+returns this; an unrelated static Sequence<String> gives the canonical source
+owner an Arc/Mutex layout; an escaping local Supplier<CharSequence> retains a
+Sequence<Object>. The source producer fixes Slice=JavaSyncCharSequence merely
+from Arc placement, forcing T:Send when wrapping the returned same header. The
+callback also returns Supplier<Arc<Mutex<Sequence<T>>>> instead of its declared
+Supplier<CharSequence>, and erased Object token reads/capture require cloning
+Box<dyn Any> via unjustified T:Clone/Option<&T>::cloned().
+
+This is a representation/protocol framework gap plus cross-function storage and
+callback-result contracts. Next separate physical canonical owner storage from
+Local/Sync sequence views/adapters. A Local view must retain even an Arc owner
+with non-Send T and return Local covariant slices of that same object; a Sync
+view needs real payload/slice capability and conditional signature obligations.
+Arc storage alone is insufficient certification for generic source providers.
+Use selected actual translated methods, checked nullable results, original
+reference identity and header clones only. Inspect/extend existing JavaErasedValue
+for canonical erased Object reference storage through producers, generic slots,
+fields, captures, reads and identity comparisons. Do not patch in Clone/Send
+bounds, copy source payloads, or copy Matcher state between input domains.
+Resolve the runtime trait/adapter and generic-bound design across these full
+paths, including covariant other-type slices and inherited generic owners,
+before the next emission campaign. Then complete typed carrier source/native/
+inline argument and callback result conversion, checked consumers (including
+append/casts/original-reference and nullable replacements), known inheritance/
+Result ABI gaps, and all regex flags/grammar/String helpers. Public CharSequence
+APIs, including actual pinned Codec declarations, must accept source providers.
+
+All8 full pinned scopes remain required;2/8 accepted. S40 remains latest fully
+preserved. All recorded task processes terminal. No staging/commits/publishing,
+pinned-source changes or C. elegans work.
+
+
+S41 DOMAIN-SPECIFIC SOURCE VIEWS / GENERIC REFERENCE RECOVERY CHECKPOINT
+Frozen producer: translator-sequence-views, SHA256
+2a153a34e01715ba611745848b285063785be5d3ae8e8fc2deec59b51f03c386.
+Proof: .tmp/commons-sweep/s41/sequence-views-results.json.
+
+JavaSequenceProvider<Local/Sync> now separates a sequence view from canonical
+source owner storage. Local views retain even Arc owners with non-Send generic
+payloads. Sync views have conditional real Send/Sync requirements; neither view
+copies source payload. Covariant full slices preserve the same source header,
+nullable results and checked errors. Actual emitted source callbacks and methods
+produce30 exact JVM observations in production assembly, including escaping
+nullable/fallible suppliers, UTF16, identity, mutation and a real worker thread.
+The actual emitted owner with Rc payload is rejected by the Sync view factory.
+This fixture implements full-view/error slicing; it does not establish arbitrary
+partial-range or different-concrete-source slice capability.
+
+Source Arc/Rc capture cloning now uses the physical header's Clone contract,
+removing unjustified generic payload Clone bounds. Shared generic field reads
+resolve specialized declaration/storage shape, clone boxed Object references
+using the existing canonical Rc header and retain their actual owned recovery
+shape through slot conversion. This fixes repeated reads, identity, null/rebind,
+source and array aliasing in direct and production regressions. Ordinary new
+Object already uses Box<Rc<JavaPlainObject>>: the earlier proposed global Object
+ABI redesign is unnecessary for this demonstrated failure.
+
+Final checks:19 integration tests across12 binaries,69 focused units and12 Python
+assembly checks pass. Checked runtime41 exact JVM observations in each Local/Sync
+domain and native Matcher46 remain exact with all negative gates retained.
+Full library:1863 pass/13 fail, exactly the S40 baseline failure names (11 more
+passing units than S40); focused units overlap this total. Full library is not
+green. Native no-match String identity remains explicitly deferred.
+
+Fresh original Java and generation pass all4 unchanged complete source audits.
+Rust errors remain3 local/7 inherited-generic/5 generic storage; the covariant
+generic slice audit falls4->1. Its remaining failure is escaping callback result
+conversion from a canonical source owner to the declared CharSequence carrier.
+No generated-body substitutions or source exclusions were used.
+
+Next migrate source-capable slots/arguments/returns/fields and checked consumers
+coherently, including callback result conversion, native factories/results,
+append/text/casts/original references and nullable Matcher replacements. Use
+from_provider for Local and from_synchronized_provider for Sync according to
+the required view domain, never merely the canonical owner's Arc placement.
+Carry generic payload and slice capability through signatures/storage; audit
+other concrete covariant results and inherited providers before claiming their
+support. Public CharSequence APIs must accept arbitrary source implementations.
+Preserve one canonical Matcher state across aliases. Existing inherited/generic
+Clone/Result ABI gaps and full regex flags/grammar/String helpers remain before
+frozen full-corpus gates. All8 scopes remain required;2/8 accepted. S40 remains
+latest full corpus preservation. C. elegans belongs to another agent.
+
+
+S41 CHECKED SEQUENCE CONSUMER ABI / IMMUTABLE STRING TRANSFER CHECKPOINT
+Frozen producer translator-checked-consumer, SHA256
+8f74bcaf210bdd8f7eb468492d1b546f022857c860a86a1932f4ac718bcf4258.
+Proof: .tmp/commons-sweep/s41/checked-consumer-results.json.
+Next whole-path audit: .tmp/commons-sweep/s41/checked-consumer-next-audit.json.
+
+Selected platform CharSequence length/charAt/subSequence/toString now use the
+checked JavaSequenceAccess protocol, retain arbitrary source exceptions in the
+callable effect graph and preserve nullable slice/text results. Specialized
+index/text lowering previously bypassed the selected ABI and called native-only
+methods; it now honors the selected protocol ABI and original evaluation order.
+Native CharBuffer operations retain their separate selected behavior.
+
+The new full Java consumer fixture initially failed generation even under the
+previous frozen producer. Retaining a String through a sequence/callback alias
+propagated the interface environment's allocation layout backwards to the
+immutable original String. A temporary diagnostic backtrace identified local
+alias propagation; instrumentation was removed before freezing. Method and
+constructor alias transfers now share reference-domain projection, including
+immutable String child positions. The checker still rejects explicit malformed
+String/other nonnative allocation requirements; no checker weakening.
+
+Final verification:28 integration tests across17 binaries pass. The new fixture
+runs original Java versus direct Rust and actual production assembly, covering
+UTF16, identity, builder mutation, escaping slices, constructor alias storage,
+bound toString method references, null receivers and bounds errors.78 distinct
+focused units pass (81 executions include3 repeats across filters; not81 distinct
+tests). Full library1863 pass/13 fail, exactly the recorded S40 failure names.
+Checked runtime41 exact JVM observations per Local/Sync domain, native Matcher46,
+source producer26 and covariant source view30 remain verified, including domain
+negative gates. Native no-match String identity remains deferred. Focused tests
+overlap the full library count; the full library remains failing at baseline.
+
+All4 unchanged complete source audits pass original javac/java and generation;
+Rust errors remain3 local/7 inherited-generic/5 generic storage/1 covariant callback.
+These checked consumers are a prerequisite, not automatic source conversion.
+Java CharSequence slots still render to native-only CharSequence. The next batch
+must carry required Local/Sync views through arguments/returns/fields/callbacks,
+wrap actual source headers, and preserve native factory result ABI before view
+conversion. String/builder slice helpers return native CharSequence: changing
+only the Java type renderer would wrongly label these results as source-capable
+carriers. Existing facade Owned/CrateHandle lowering does not distinguish those
+physical variants. Audit/extend selected return-carrier contracts and existing
+LoweredType/facade-return conversion policies; do not force every result Sync or
+use infallible text conversion to bypass errors. Preserve public source APIs,
+nullable operations, original-reference identity and canonical Matcher aliases.
+Conditional generic Sync payload/slice capabilities and other concrete covariant
+results remain required. Then finish inherited/generic ABI gaps and full regex
+flags/grammar/String helpers before frozen complete-corpus acceptance gates.
+
+No full corpus rerun, pinned-source edits, exclusions, generated-body fixes,
+staging/commits/publishing or C. elegans work. All recorded verification processes
+terminal. All8 required scopes unchanged;2/8 accepted;S40 latest full preservation.
+
+
+S41 AUTOMATIC SOURCE-CAPABLE CARRIER MIGRATION (TRANSITIONAL)
+Frozen producer translator-carrier-migration-final, SHA256
+8ef6772525135b6c1c75a0deb527196be784234b0e9305adc3b7fc9c2cf32f2f.
+Proof .tmp/commons-sweep/s41/carrier-migration-results.json; next whole-path audit
+.tmp/commons-sweep/s41/carrier-migration-next-audit.json.
+
+Platform CharSequence/Matcher slots now render Local/Sync source-capable carriers,
+including generic positions. Concrete source owners convert at assignment,
+return, callback and explicit/shaped argument boundaries via the required view
+factory, retaining canonical headers. Typed native facade return metadata now
+survives exact overload selection; native String/builder slices convert into the
+expected carrier instead of being mislabeled by their Java return type. Native
+return conversion retains checked-result evidence and nullable/borrowed envelope
+handling. Selected Matcher calls use the generic runtime and retained input
+argument domains follow result storage demand without copying Matcher state.
+Native-variant casts/type tests and checked nullable Matcher replacements are
+integrated. Native String append follows its actual overload.
+
+Three unchanged complete source programs now compile and execute correctly:
+live source Matcher direct+production zero contracts; covariant generic callback6
+exact JVM observations; generic storage/array aliasing and published Matcher12
+exact observations. The thin Java storage oracle is translated as an invoking
+caller; no Rust algorithms or generated-body substitutions are supplied. The
+new source_sequence_carrier_contracts integration has4 passing tests.
+
+Final selected batch:27 integration tests pass,6 fail across19 binaries. These
+six are NEW explicit migration regressions, not baseline failures:
+appendable_source_contracts3, appendable_native_contracts1,
+native_text_argument_contracts1, char_buffer_view_contracts1. Runtime Appendable
+sequence/range arguments still use native-only CharSequence. Native text also
+initializes a Sync slot using Into<JavaLocalCharSequence>, exposing lost domain
+qualification in ordinary native widening. These failures must be restored.
+78 distinct focused units pass (80 executions overlap filters). Checked runtime
+41 exact JVM observations per Local/Sync domain, native Matcher46, prior source
+producer26 and source view30 remain verified with domain negative gates. Native
+no-match String identity is still explicitly deferred. The previous full library
+1863 pass/13 baseline failures belongs to producer8f74bcaf, BEFORE this migration;
+no fresh full-library or full-corpus preservation claim is made for this snapshot.
+
+Fresh original Java and generation pass all4 complete unchanged source audits.
+Rust errors are now0 local/4 inherited-generic/0 generic storage/0 covariant
+callback, previously3/7/5/1. The remaining inherited gate includes constructor
+and Display payload cloning that unjustifiably require T:Clone, and two inherited
+native setCharAt calls applying ? to the infallible runtime method. Correct the
+original binding/use plan and canonical display/setter contracts, never add
+blanket generic bounds or clone payloads to synthesize owner references.
+
+NEW APPEND ARCHITECTURAL ENTRY GATE: sequence-append-entry/results.json records48
+independent original JVM observations, diagnostic only. Builders read length
+ twice for full source append and once for range, followed by real unit reads.
+Writer/PrintStream use text/subsequence operations instead. Error and null paths
+differ. Reentrant charAt appending to the destination exposes distinct logical
+count versus raw buffer writes: observed pabc followed by U+0000 rather than
+p!abc. The existing single-Vec builder state cannot express this behavior.
+Design raw backing/capacity/count, constructors/mutators/reads/string snapshots,
+backing replacement/UTF16 and reentrant StringBuffer monitoring coherently;
+release payload locks across callbacks while retaining canonical aliases. Move
+append source/native invocation to compatible checked domains and preserve each
+actual sink's null/error/callback order. Do not snapshot source text or add
+infallible JavaTextView/Display/JavaAppendValue to hide exceptions. Native
+widening and mixed-domain public consumers need expected-view conversion;
+Sync->Local may retain the same reference, arbitrary Local->Sync is not valid.
+The synchronized source slice-return seed is verified on native-slice and
+covariant-self cases, not all erased-interface/generic covariance.
+
+Restore the6 regressions, clear the inherited/generic gate and finish remaining
+source/domain obligations. Then complete regex flags/grammar/String helpers and
+run frozen full corpus/accepted Numbers,Field,RNG,CSV preservation gates. All8
+required scopes unchanged;2/8 accepted;S40 latest complete corpus preservation.
+All recorded task processes terminal. No staging/commits/publishing, pinned-source
+changes, source exclusions, generated-body edits or C. elegans work.
+
+APPEND STORAGE CHECKPOINT (2026-10-30, in progress)
+Frozen producer eb0ed166107af171b9049289928b21024c4892aac628ead09a22ff1fa84b0d9e
+(.tmp/commons-sweep/s41/translator-append-storage-final). Latest proof:
+append-storage-results.json; whole-path/new-entry audit:
+append-storage-next-audit.json. Checked nullable Local sequence append ABI is
+shared by actual source overrides and native sinks. Builders retain canonical
+header identity, distinct backing/capacity/coder/count, and captured backing
+across callbacks; StringBuffer reuses the reentrant native monitor. Writers and
+PrintStream preserve checked text/subsequence paths. Expected native view-domain
+widening and support macro helper/hidden-type closure were corrected.
+All6 prior append/domain regressions passed on intermediate producers. Frozen
+repeat is running: append-storage-preservation/results.json/cargo.log. Two
+independent implementing-caller tests pass on frozen runtime:48 exact JVM sink
+observations and240 exact UTF16/capacity/inflation/reentry/read-error observations
+(append-runtime-third.log). An initial240-row check exposed10 capacity differences
+caused by read access committing/growing backing; only mutable access now commits.
+Python alias/assembly compiler tests11/0 (append-storage-aliases-first.log).
+The full translated SequenceAppendOracle is an explicit failing entry, not
+covered by this runtime claim. First11 errors include two primitive append_1
+errors now addressed; fresh final count pending. Remaining families are direct
+source-provider retention at native arguments; checked nullable inherited
+Appendable Object.toString/erasure without Rust Display; and scalar/UTF16 String
+ABI at Class.getSimpleName and ByteArrayOutputStream.toString(String). Preserve
+the unchanged Java oracle; do not add infallible Display or clone source payloads.
+Backing trim/shrink/UTF16 bounds prechecks and general monitor/domain coverage
+remain bounded by audited cases. The prior4 inherited/generic errors remain.
+All8 scopes unchanged,2/8 accepted,S40 latest complete corpus preservation.
+No new full-library claim; no staging/commits/pin changes or C. elegans work.
+
+Append checkpoint verification update: native capability unit1/0 plus focused
+units8/0. Frozen checked sequence protocol retains41 exact observations in each
+Local/Sync domain with negative capability/upgrade gates; native Matcher retains
+46 exact observations with no-match identity still deferred. See append-storage-
+checked/results.json and append-storage-native/results.json. The20-binary
+preservation run remains active (session74136); do not overwrite its producer.
+
+APPEND CONTRACT CHECKPOINT (2026-10-30; supersedes previous in-progress pointers)
+Latest proof .tmp/commons-sweep/s41/append-contract-results.json, next whole-path
+audit append-contract-next-audit.json. Frozen final/preservation producer SHA
+875b02587cc29d1e3ceada13760ed0d0a4c08ab72349c51be612e2c33f0acc85.
+Complete unchanged SequenceAppendOracle now passes original independent Java
+and production translation with48 exact stdout observations (intermediate
+frozen672c1818, append-contract-second.log). That producer also passes both
+runtime tests240+48 and restores the4 String identity consumer/Matcher tests.
+Latest frozen875 passes9 targeted integration tests across3 binaries:
+appendable_source3, appendable_text/source builder arguments2, source carriers4
+(append-contract-fourth.log). Canonical source/native Local/Sync text dispatch,
+erased Object conversion and concatenation remain checked and nullable. No
+Display/JavaAppendValue was added to source-capable carriers. Direct native
+arguments retain actual source owners; String-to-sequence widening copies
+reference headers. Result-dependent retained input domains now survive late
+facade ABI replacement, preserving published synchronized Matcher state.
+Appendable does not declare toString (appendable-declaration.javap.txt); native
+invocation facts must not synthesize inherited source stubs. Alias checks use
+actual implemented canonical-header proofs. Immutable lossless String retention
+is valid without a mutable payload allocation. Class name and named output
+stream decoding use JavaString-compatible ABI and the shared charset decoder.
+Historical frozen eb0 preservation completed30 pass/6 fail: the original6 were
+restored, but5 widening regressions plus the full-source callback entry failed.
+Those observed families were addressed by this batch. A fresh complete21-binary
+repeat (38 tests) is running, session74078; proof and current producer/input
+hashes are in append-contract-preservation/results.json and inputs.json.
+Full current-production unit measurement:1863 pass/14 fail, including all13
+known failures plus one assertion assuming optional receivers for guaranteed
+nonnull native append results. The revised assertion preserves a separate
+explicit nullable Object call/guard and passes (append-erased-display-final.log).
+See append-contract-library-comparison.json; do not invent a fresh whole-suite
+1864/13 count from the focused revision.
+New required callback entry: append-nullable-callback-entry/results.json, original
+javac/java0, Rust cannot compile a valid null comparison on later.get(). A bound
+Appendable.toString reference currently stores Supplier<JavaString> and inserts
+expect on its legitimate nullable return. Correct the whole result qualifier
+path to Supplier<Option<JavaString>>, its closure and invocation/consumers;
+never unwrap the return as a receiver null check. Existing native SAM result-
+path/capture identity unit failure is relevant. This gate remains open.
+The inherited generic constructor/Display/checked setter4-error gate and other
+source/domain/regex/platform obligations remain required. Do not turn more
+synthetic builder backing stress into blockers without production motivation.
+Fresh full Lang249 baseline is running on frozen875, session9468. Pinned original
+ISO-8859-1 bytes and independent complete javac pass are recorded in
+lang-full-append-contract/input-provenance.json. Global semantic analysis is
+confirmed live; wait/poll the handle, never restart on an observation timeout.
+External java-math crate/manifests/lockfile are tracked-clean and hashed in
+append-contract-runtime-dependencies.json; recording was after launch, not an
+upfront provenance claim. The preservation input map also includes these files.
+All8 scopes/pins unchanged;2/8 accepted;S40 latest complete corpus preservation.
+No staging/commits/pin changes/C. elegans work.
+
+APPEND CHECKPOINT FOLLOW-UP (same date)
+The complete frozen875 repeat has completed19/21 binaries. It exposed a boxed
+Character retention regression in native_text_argument_contracts: analysis
+selected Sequence while emission selected append(char). General operation
+refinement is now shared by both paths; targeted repeat1/0 on frozen producer
+c9ce79ef5a5e08513eddf5dbc8ced75cd63fd785940d5bc877d2d252731a3b8c
+(translator-append-boxed-domain; append-boxed-domain-results.json). Remaining
+875 repeat and Lang use their original immutable producers. Do not claim875
+fully preserved or conflate this later targeted correction with the old run.
+An optimized producer is building, session77571, append-optimized-build.log;
+release opt1, codegen-units256, no LTO/debug, jobs2. Its417 actual host/script/
+Cargo/java-math/charset inputs were captured during build before freezing in
+append-optimized-inputs.json and .tar.gz; verify every hash at freeze. Lang
+completed semantic884921ms and representation350535ms on debug875 and entered
+global signature constraint collection, with its handle still live. Prefer
+the optimized producer for subsequent full-scope work; preserve this baseline.
+Live sessions:74078 frozen integration preservation;9468 full Lang baseline;
+77571 optimized build. All other recorded task handles terminal/reaped.

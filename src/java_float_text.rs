@@ -40,3 +40,12 @@ pub fn java_float_parse_text_f64(value: impl JavaTextView) -> Result<f64, JavaEx
 pub fn java_float_parse_text_f32(value: impl JavaTextView) -> Result<f32, JavaException> {
     java_float_text_parse(value, |text| java_float_parse_f32(text))
 }
+
+pub fn java_float_parse_nullable_text_f64<T: JavaTextView>(value: Option<T>) -> Result<f64, JavaException> {
+    let value = value.ok_or_else(|| JavaException::new("NullPointerException", "Java null floating input"))?;
+    java_float_parse_text_f64(value)
+}
+pub fn java_float_parse_nullable_text_f32<T: JavaTextView>(value: Option<T>) -> Result<f32, JavaException> {
+    let value = value.ok_or_else(|| JavaException::new("NullPointerException", "Java null floating input"))?;
+    java_float_parse_text_f32(value)
+}

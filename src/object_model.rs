@@ -69,7 +69,7 @@ pub struct ObjectStrategyPlan {
 
 pub type DispatchRequirement = DispatchRequirementKind;
 pub type UsageDispatchRequirements = BTreeMap<String, Vec<DispatchRequirement>>;
-type UsageRequirementAliases = BTreeMap<String, String>;
+type UsageRequirementAliases = BTreeMap<String, Vec<String>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RejectedObjectStrategy {
@@ -856,8 +856,10 @@ fn merged_dispatch_requirements(
 ) -> Vec<DispatchRequirement> {
     let mut requirements = facts.dispatch_requirements_for(type_name);
     merge_usage_dispatch_requirements(&mut requirements, usage_requirements.get(type_name));
-    if let Some(alias) = usage_aliases.get(type_name) {
-        merge_usage_dispatch_requirements(&mut requirements, usage_requirements.get(alias));
+    if let Some(aliases) = usage_aliases.get(type_name) {
+        for alias in aliases {
+            merge_usage_dispatch_requirements(&mut requirements, usage_requirements.get(alias));
+        }
     }
     requirements
 }
@@ -886,13 +888,32 @@ fn usage_requirement_aliases(program: &Program) -> UsageRequirementAliases {
             .entry(simple_type_name(name).to_string())
             .or_default() += 1;
     }
-    names
+    let mut aliases: UsageRequirementAliases = names
         .into_iter()
         .filter_map(|name| {
             let simple = simple_type_name(&name).to_string();
-            (simple != name && simple_counts.get(&simple) == Some(&1)).then(|| (name, simple))
+            (simple != name && simple_counts.get(&simple) == Some(&1)).then(|| (name, vec![simple]))
         })
-        .collect()
+        .collect();
+    fn collect_declared_aliases(ty: &TypeDecl, aliases: &mut UsageRequirementAliases) {
+        if let Some(names) = &ty.source_names {
+            let entry = aliases.entry(ty.name.clone()).or_default();
+            for alias in [&names.canonical, &names.binary] {
+                if alias != &ty.name && !entry.contains(alias) {
+                    entry.push(alias.clone());
+                }
+            }
+        }
+        for member in &ty.members {
+            if let Member::Type(nested) = member {
+                collect_declared_aliases(nested, aliases);
+            }
+        }
+    }
+    for ty in &program.types {
+        collect_declared_aliases(ty, &mut aliases);
+    }
+    aliases
 }
 
 fn collect_usage_requirement_type_names(ty: &TypeDecl, out: &mut Vec<String>) {

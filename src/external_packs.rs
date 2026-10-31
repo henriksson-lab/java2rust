@@ -32115,6 +32115,8 @@ fn java_platform_api_effects_for_method_arity(
         "Logger",
         "java.lang.Class",
         "Class",
+        "java.lang.Number",
+        "Number",
     ]
     .into_iter()
     .filter_map(|receiver| {
@@ -32130,6 +32132,28 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
 ) -> Option<ExternalApiEffectFact> {
     let matches_arg_count =
         |expected: usize| arg_count.is_none_or(|arg_count| arg_count == expected);
+    if matches!(receiver_type, "Number" | "java.lang.Number") && matches_arg_count(0) {
+        let conversion = crate::java_number_plan::NUMBER_CONVERSIONS.into_iter().find(|operation| {
+            method_name == operation.java_name || method_name == operation.rust_name
+        });
+        let return_type = conversion.map(|operation| JavaType::Primitive(operation.primitive))
+            .or_else(|| matches!(method_name, "getClass" | "get_class").then(|| JavaType::Named {
+                name: "Class".into(), args: Vec::new(),
+            }));
+        if let Some(return_type) = return_type {
+            return Some(ExternalApiEffectFact {
+                method_name: method_name.into(), receiver_type: Some(receiver_type.into()),
+                arg_count: Some(0), parameter_patterns: None, role: ExternalApiRole::Getter,
+                receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+                return_type: Some(return_type), return_nullability: NullabilityState::DefinitelyNonNull,
+                // Source overrides may throw unchecked Java exceptions. The
+                // native Number view must preserve that checked runtime ABI.
+                thrown: conversion.map(|_| vec![JavaType::Named {
+                    name: "JavaException".into(), args: Vec::new(),
+                }]).unwrap_or_default(), provenance: FactProvenance::BuiltinExternalModel,
+            });
+        }
+    }
     if let Some(effect) = java_platform_io_api_effect(receiver_type, method_name, matches_arg_count)
     {
         return Some(effect);
@@ -32140,6 +32164,23 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
         return Some(effect);
     }
     let simple_receiver = receiver_type.rsplit('.').next().unwrap_or(receiver_type);
+    if matches!(receiver_type, "Charset" | "java.nio.charset.Charset")
+        && matches!(method_name, "forName" | "for_name") && matches_arg_count(1)
+    {
+        return Some(ExternalApiEffectFact {
+            method_name: method_name.to_string(),
+            receiver_type: Some(receiver_type.to_string()),
+            arg_count: Some(1),
+            parameter_patterns: None,
+            role: ExternalApiRole::Getter,
+            receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+            return_type: Some(JavaType::Named { name: "java.nio.charset.Charset".into(), args: Vec::new() }),
+            return_nullability: NullabilityState::DefinitelyNonNull,
+            thrown: ["IllegalArgumentException", "IllegalCharsetNameException", "UnsupportedCharsetException"]
+                .into_iter().map(|name| JavaType::Named { name: name.into(), args: Vec::new() }).collect(),
+            provenance: FactProvenance::BuiltinExternalModel,
+        });
+    }
     if matches!(
         simple_receiver,
         "SplittableRandom" | "JavaUtilSplittableRandom"
@@ -32999,6 +33040,18 @@ fn java_platform_io_api_effect(
 ) -> Option<ExternalApiEffectFact> {
     let simple_receiver = receiver_type.rsplit('.').next().unwrap_or(receiver_type);
     let (expected_args, role, return_type) = match (simple_receiver, method_name) {
+        ("FileInputStream" | "RandomAccessFile", "getChannel" | "get_channel")
+            if matches!(receiver_type, "FileInputStream" | "java.io.FileInputStream" | "RandomAccessFile" | "java.io.RandomAccessFile")
+                && matches_arg_count(0) => (
+            0, ExternalApiRole::Getter,
+            JavaType::Named { name: "java.nio.channels.FileChannel".into(), args: Vec::new() },
+        ),
+        ("CharBuffer" | "CharSequence", "charAt" | "char_at") if matches_arg_count(1) => (
+            1, ExternalApiRole::Getter, JavaType::Primitive(PrimitiveType::Char),
+        ),
+        (receiver @ ("CharBuffer" | "CharSequence"), "subSequence" | "sub_sequence") if matches_arg_count(2) => (
+            2, ExternalApiRole::Getter, JavaType::Named { name: receiver.to_string(), args: Vec::new() },
+        ),
         ("CharBuffer", "allocate") if matches_arg_count(1) => (
             1,
             ExternalApiRole::Getter,
@@ -33289,8 +33342,8 @@ fn java_platform_io_api_effect(
         ("PrintStream", "println" | "flush" | "close") if matches_arg_count(0) => {
             (0, ExternalApiRole::SideEffect, JavaType::Void)
         }
-        ("Appendable", "append") if matches_arg_count(1) => (
-            1,
+        ("Appendable", "append") if matches_arg_count(1) || matches_arg_count(3) => (
+            if matches_arg_count(1) { 1 } else { 3 },
             ExternalApiRole::FluentMutator,
             JavaType::Named {
                 name: "Appendable".to_string(),
@@ -33304,9 +33357,15 @@ fn java_platform_io_api_effect(
         }
         _ => return None,
     };
-    let thrown = if (matches!(simple_receiver, "Files" | "JavaNioFileFiles")
+    let thrown = if matches!(simple_receiver, "CharBuffer" | "CharSequence")
+        && matches!(method_name, "charAt" | "char_at" | "subSequence" | "sub_sequence")
+    {
+        vec![JavaType::Named { name: "IndexOutOfBoundsException".into(), args: Vec::new() }]
+    } else if (matches!(simple_receiver, "Files" | "JavaNioFileFiles")
         && matches!(method_name, "exists"))
         || matches!(simple_receiver, "Inflater" | "PrintStream")
+        || (matches!(simple_receiver, "FileInputStream" | "RandomAccessFile")
+            && matches!(method_name, "getChannel" | "get_channel"))
         || (matches!(simple_receiver, "ByteArrayOutputStream")
             && matches!(method_name, "toByteArray" | "to_byte_array"))
         || (matches!(simple_receiver, "StringWriter")
@@ -33325,9 +33384,10 @@ fn java_platform_io_api_effect(
         } else {
             ReceiverMutabilityFact::ReadOnly
         };
-    let return_nullability = if matches!(simple_receiver, "Reader" | "BufferedReader")
+    let return_nullability = if (matches!(simple_receiver, "Reader" | "BufferedReader")
         && matches!(method_name, "readLine" | "read_line")
-        && expected_args == 0
+        && expected_args == 0)
+        || (simple_receiver == "Appendable" && method_name == "append")
     {
         NullabilityState::MaybeNull
     } else {
@@ -34107,6 +34167,8 @@ fn java_platform_conversion_adapters() -> Vec<ExternalConversionAdapterFact> {
             "java.lang.StringBuilder",
             "StringBuffer",
             "java.lang.StringBuffer",
+            "CharBuffer",
+            "java.nio.CharBuffer",
         ]
         .into_iter()
         .map(|from_type| ExternalConversionAdapterFact {

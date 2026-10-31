@@ -24,6 +24,9 @@ pub(crate) struct GenericAllocationSlot {
     pub owner: String,
     pub ty: JavaType,
     pub shadows: Vec<String>,
+    /// Lexically visible owner and callable binders, for concrete call-boundary
+    /// projection. A symbolic actual argument must retain its own contract.
+    pub scope: Vec<String>,
     pub declaration: bool,
 }
 
@@ -246,6 +249,27 @@ pub(crate) fn symbolic_occurrence_paths(
 }
 
 impl SourceGenericAllocationPlan {
+    /// Read the already solved owner-binder contract at a concrete call/field
+    /// boundary. The abstract T is the complete carrier; only eligible native
+    /// instantiations acquire its physical qualifiers, never a new shell on T.
+    pub(crate) fn project_instantiated_declared_slot(
+        &self, owner: &str, declared: &JavaType, instantiated: &mut RustSlotShape,
+    ) {
+        let Some(arguments) = self.owner_key(owner).and_then(|owner| self.arguments.get(&owner)) else { return; };
+        let params = arguments.iter().map(|shape| match &shape.java_ty {
+            JavaType::Named { name, .. } => name.clone(),
+            _ => unreachable!("source binder has a named identity"),
+        }).collect::<Vec<_>>();
+        for (index, prefix) in binder_paths(declared, &params, &[]) {
+            for (suffix, placement) in allocation_paths(&arguments[index]) {
+                let mut path = prefix.clone(); path.extend(suffix);
+                if native_argument_allocation_target(&instantiated.java_ty, &path) {
+                    instantiated.require_native_allocation_at(&path, placement);
+                }
+            }
+        }
+    }
+
     /// Pure artifact construction from the signature solver's binder slots.
     /// No ancestor fixed point or new qualifier inference belongs here.
     pub(crate) fn from_solved_binders(
@@ -486,6 +510,8 @@ pub(crate) fn native_argument_allocation_target(ty: &JavaType, path: &[usize]) -
         let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
         matches!(ty, JavaType::Array(_))
             || crate::stdlib::java_collection_kind_for_type(&ty).is_some()
+            || matches!(&ty, JavaType::Named { name, args } if args.is_empty()
+                && matches!(name.as_str(), "Object" | "java.lang.Object"))
     })
 }
 
@@ -569,6 +595,7 @@ mod tests {
                         owner: owner.name.clone(),
                         ty: field.ty.clone(),
                         shadows: vec![],
+                        scope: owner.type_params.clone(),
                         declaration: true,
                     });
                 }

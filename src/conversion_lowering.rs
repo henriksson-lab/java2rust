@@ -44,24 +44,46 @@ pub(crate) fn apply_fallible_optional_receiver_slot_projection(
 
 pub(crate) fn apply_cast_conversion(expr: RustExpr, plan: &CastConversionPlan) -> RustExpr {
     if let JavaCastSemanticsPolicy::PrimitiveNumericCast { from, to, .. } = plan.semantics() {
-        let (from, to) = (*from, *to);
-        if from == to {
-            return expr;
-        }
-        if to == PrimitiveType::Char {
-            return java_char_from_u32_mask_projection(expr);
-        }
-        if from == PrimitiveType::Char {
-            return java_char_to_numeric_projection(expr, to);
-        }
-        return RustExpr::Cast {
-            expr: Box::new(expr),
-            ty: crate::coercion::rust_primitive_type_name_policy(to)
-                .rust_name()
-                .to_string(),
-        };
+        return apply_primitive_numeric_cast(expr, *from, *to);
     }
     crate::coercion::apply_shape_coercion_plan(expr, plan.coercion())
+}
+
+pub(crate) fn apply_primitive_numeric_cast(
+    mut expr: RustExpr,
+    from: PrimitiveType,
+    to: PrimitiveType,
+) -> RustExpr {
+    // Java floating narrowing first saturates to int, then discards high
+    // bits for byte/short/char. Rust's direct narrow cast instead saturates
+    // at that smaller width. Keep the operand in one expression so calls
+    // and field reads are still evaluated exactly once.
+    if matches!(from, PrimitiveType::Float | PrimitiveType::Double)
+        && matches!(
+            to,
+            PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char
+        )
+    {
+        expr = RustExpr::Cast {
+            expr: Box::new(expr),
+            ty: "i32".into(),
+        };
+    }
+    if from == to {
+        return expr;
+    }
+    if to == PrimitiveType::Char {
+        return java_char_from_u32_mask_projection(expr);
+    }
+    if from == PrimitiveType::Char {
+        return java_char_to_numeric_projection(expr, to);
+    }
+    RustExpr::Cast {
+        expr: Box::new(expr),
+        ty: crate::coercion::rust_primitive_type_name_policy(to)
+            .rust_name()
+            .to_string(),
+    }
 }
 
 pub(crate) fn apply_instanceof(expr: RustExpr, plan: &InstanceOfPlan) -> RustExpr {

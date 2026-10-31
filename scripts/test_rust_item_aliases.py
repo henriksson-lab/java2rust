@@ -11,6 +11,202 @@ from rust_item_utils import attached_outer_item_start, expand_inherent_impl_alia
 
 
 class AliasImplTests(unittest.TestCase):
+    def test_manifest_only_conversion_target_restores_its_declaration(self):
+        with tempfile.TemporaryDirectory(prefix='new-java2rust-conversion-manifest-', dir=os.environ.get('TMPDIR')) as directory:
+            root = Path(directory)
+            generated = root / 'generated'; generated.mkdir()
+            module = generated / 'First.rs'
+            module.write_text('''
+pub struct Carrier { pub value: i32 }
+impl Carrier {
+    pub fn value(&self) -> i32 { self.value }
+}
+impl From<First> for Carrier {
+    fn from(value: First) -> Self { Carrier { value: value.0 } }
+}
+pub struct First(pub i32);
+''')
+            shared = root / 'shared.rs'; shared.write_text('')
+            types = root / 'types.tsv'; types.write_text('Carrier\n')
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('merge-shared-support-facades.py')),
+                '--generated-dir', str(generated), '--shared-support', str(shared),
+                '--shared-types', str(types), '--conflicts', str(root / 'conflicts.tsv'),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            source = root / 'probe.rs'
+            source.write_text(shared.read_text() + '\nuse first::First;\nmod first { use super::*;\n' + module.read_text()
+                              + '\n}\nfn main() { let value: Carrier = first::First(17).into(); assert_eq!(value.value(), 17); }\n')
+            result = subprocess.run(['rustc', '--edition=2021', str(source), '-o', str(root / 'probe')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + source.read_text())
+            subprocess.run([str(root / 'probe')], check=True)
+
+    def test_coherence_macro_keeps_private_helpers_and_their_storage_types(self):
+        seed = 'pub trait Access { fn read(&self) -> i32; }\npub struct Anchor;\n'
+        kernel = seed + '''
+struct Hidden { value: i32 }
+fn hidden() -> Hidden { Hidden { value: 17 } }
+fn helper() -> i32 { hidden().value }
+macro_rules! access_impl {
+    ($ty:ty) => {
+        impl Access for $ty { fn read(&self) -> i32 { helper() } }
+    };
+}
+access_impl!(Anchor);
+'''
+        with tempfile.TemporaryDirectory(prefix='new-java2rust-macro-helper-', dir=os.environ.get('TMPDIR')) as directory:
+            root = Path(directory)
+            generated = root / 'generated'; generated.mkdir()
+            (generated / 'First.rs').write_text(kernel + '\npub struct First;\n')
+            shared = root / 'shared.rs'; shared.write_text(seed)
+            types = root / 'types.tsv'; types.write_text('Access\nAnchor\n')
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('merge-shared-support-facades.py')),
+                '--generated-dir', str(generated), '--shared-support', str(shared),
+                '--shared-types', str(types), '--conflicts', str(root / 'conflicts.tsv'),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            source = root / 'probe.rs'; source.write_text(shared.read_text() + '\nfn main() { assert_eq!(Anchor.read(), 17); }\n')
+            result = subprocess.run(['rustc', '--edition=2021', str(source), '-o', str(root / 'probe')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + source.read_text())
+            subprocess.run([str(root / 'probe')], check=True)
+
+    def test_alias_factory_follows_a_target_discovered_by_dependency_closure(self):
+        seed = '''
+pub trait Access { type Slice; }
+pub struct Anchor;
+'''
+        kernel = seed + '''
+pub struct Carrier<S>(pub S);
+pub struct LocalSource(pub i32);
+pub type Local = Carrier<LocalSource>;
+impl Local {
+    pub fn from_source(value: i32) -> Self { Carrier(LocalSource(value)) }
+}
+impl Access for Anchor {
+    type Slice = Carrier<LocalSource>;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='new-java2rust-late-alias-', dir=os.environ.get('TMPDIR')) as directory:
+            root = Path(directory)
+            generated = root / 'generated'
+            generated.mkdir()
+            (generated / 'First.rs').write_text(kernel + '\npub struct First;\n')
+            shared = root / 'shared.rs'
+            shared.write_text(seed)
+            types = root / 'types.tsv'
+            types.write_text('Access\nAnchor\n')
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('merge-shared-support-facades.py')),
+                '--generated-dir', str(generated), '--shared-support', str(shared),
+                '--shared-types', str(types), '--conflicts', str(root / 'conflicts.tsv'),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            text = shared.read_text()
+            probe = root / 'probe.rs'
+            probe.write_text(text + '\nfn main() { assert_eq!(Local::from_source(4).0.0, 4); }\n')
+            result = subprocess.run(['rustc', '--edition=2021', str(probe), '-o', str(root / 'probe')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + text)
+            subprocess.run([str(root / 'probe')], check=True)
+
+    def test_manifest_only_alias_restores_its_nominal_owner_and_factory(self):
+        kernel = '''
+pub struct Holder<T>(pub T);
+pub struct LocalSource(pub i32);
+pub type Local = Holder<LocalSource>;
+impl Local {
+    pub fn from_source(value: i32) -> Self { Holder(LocalSource(value)) }
+}
+impl From<i32> for Local {
+    fn from(value: i32) -> Self { Self::from_source(value) }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='new-java2rust-manifest-alias-', dir=os.environ.get('TMPDIR')) as directory:
+            root = Path(directory)
+            generated = root / 'generated'
+            generated.mkdir()
+            (generated / 'First.rs').write_text(kernel + '\npub struct First;\n')
+            shared = root / 'shared.rs'
+            shared.write_text('')
+            types = root / 'types.tsv'
+            types.write_text('Local\n')
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('merge-shared-support-facades.py')),
+                '--generated-dir', str(generated), '--shared-support', str(shared),
+                '--shared-types', str(types), '--conflicts', str(root / 'conflicts.tsv'),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            text = shared.read_text()
+            probe = root / 'probe.rs'
+            probe.write_text(text + '\nfn main() { assert_eq!(Local::from(4).0.0, 4); }\n')
+            result = subprocess.run(['rustc', '--edition=2021', str(probe), '-o', str(root / 'probe')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + text)
+            subprocess.run([str(root / 'probe')], check=True)
+
+    def test_protected_aliases_reconcile_specialized_seed_and_raw_methods(self):
+        seed = '''
+pub struct Store<S> { pub value: i32, marker: std::marker::PhantomData<S> }
+pub struct LocalProvider;
+pub struct SyncProvider;
+pub type Local = Store<LocalProvider>;
+pub type Sync = Store<SyncProvider>;
+impl Local { pub fn existing() -> i32 { 7 } }
+'''.replace('impl Local { pub fn existing() -> i32 { 7 } }', '''impl Local {
+    pub fn existing() -> i32 { 7 }
+}''')
+        surface = '''
+impl Local {
+    pub const SLOT: i32 = 1;
+    pub fn from_source<T: Into<i32>>(value: T) -> Self { Store { value: value.into(), marker: std::marker::PhantomData } }
+}
+impl Sync {
+    pub const SLOT: i32 = 2;
+    pub fn from_sync(value: i32) -> Self { Store { value, marker: std::marker::PhantomData } }
+}
+impl From<Sync> for Local {
+    fn from(value: Sync) -> Self { Self::from_source(value.value) }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="new-java2rust-protected-alias-", dir=os.environ.get("TMPDIR")) as directory:
+            root = Path(directory)
+            generated = root / 'generated'
+            generated.mkdir()
+            for name in ['First', 'Second']:
+                (generated / (name + '.rs')).write_text(seed + surface + '\npub struct ' + name + ';\n')
+            (generated / 'Third.rs').write_text(seed.replace('Local = Store<LocalProvider>', 'Local = Store<SyncProvider>') + '''
+impl Local {
+    pub const WRONG: i32 = 9;
+    pub fn wrong_domain() -> Self { Store { value: 9, marker: std::marker::PhantomData } }
+}
+pub struct Third;
+''')
+            shared = root / 'shared.rs'
+            shared.write_text(seed)
+            types = root / 'types.tsv'
+            types.write_text('Store\nLocalProvider\nSyncProvider\nLocal\nSync\n')
+            result = subprocess.run([
+                sys.executable, str(Path(__file__).with_name('merge-shared-support-facades.py')),
+                '--generated-dir', str(generated), '--shared-support', str(shared),
+                '--shared-types', str(types), '--conflicts', str(root / 'conflicts.tsv'),
+            ], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            text = shared.read_text()
+            self.assertNotIn('wrong_domain', text)
+            self.assertNotIn('WRONG:', text)
+            probe = root / 'probe.rs'
+            probe.write_text(text + '''
+fn main() {
+    assert_eq!(Local::existing(), 7);
+    assert_eq!(Local::SLOT, 1);
+    assert_eq!(Sync::SLOT, 2);
+    assert_eq!(Local::from_source(3i8).value, 3);
+    assert_eq!(Local::from(Sync::from_sync(4)).value, 4);
+}
+''')
+            result = subprocess.run(['rustc', '--edition=2021', str(probe), '-o', str(root / 'probe')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + text)
+            subprocess.run([str(root / 'probe')], check=True)
+
     def test_dyn_target_bounds_preserve_nominal_owner(self):
         for target in ["dyn View + '_", "dyn api::View + Send + Sync + 'static", "&'a mut dyn api::View<T> + Send + 'a"]:
             self.assertEqual(impl_target_name(target), "View")

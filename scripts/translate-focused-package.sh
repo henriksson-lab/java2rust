@@ -20,6 +20,7 @@ Options:
   --external-pack-manifest <path>     Add external pack facts to translation and preflight.
   --builtin-external-pack <name>      Add a built-in external pack to resolver preflight and translation.
   --no-builtin-external-packs         Disable built-in external packs in resolver preflight.
+  --source-encoding <name>            Java input encoding: UTF-8 (default) or ISO-8859-1.
   --skip-resolver-bench               Do not run resolver-bench before translation.
   --jobs <n>                          Parallelism for batch emission or legacy per-file workers. Default: 10.
   --no-batch-translate                Use legacy per-file worker translation.
@@ -70,6 +71,8 @@ verbose_cargo=0
 offline_cargo=0
 batch_translate="${BATCH_TRANSLATE:-1}"
 resume_assembly=0
+source_encoding="UTF-8"
+source_encoding_requested=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -121,6 +124,17 @@ while [[ $# -gt 0 ]]; do
     --no-builtin-external-packs)
       enable_builtin_packs=0
       shift
+      ;;
+    --source-encoding)
+      [[ $# -ge 2 && "$source_encoding_requested" -eq 0 ]] || { echo 'expected one --source-encoding value' >&2; exit 2; }
+      source_encoding_key="${2^^}"
+      case "${source_encoding_key//[-_]/}" in
+        UTF8) source_encoding="UTF-8" ;;
+        ISO88591|LATIN1) source_encoding="ISO-8859-1" ;;
+        *) echo "unsupported Java source encoding: $2" >&2; exit 2 ;;
+      esac
+      source_encoding_requested=1
+      shift 2
       ;;
     --skip-resolver-bench)
       run_resolver_bench=0
@@ -480,6 +494,24 @@ slowest_phases_path="$out_dir/slowest-phases.tsv"
 slowest_workers_path="$out_dir/slowest-workers.tsv"
 script_start_ms="$(now_ms)"
 
+source_encoding_path="$out_dir/java-source-encoding.txt"
+if [[ "$resume_assembly" -eq 1 && -f "$source_encoding_path" ]]; then
+  saved_source_encoding="$(cat "$source_encoding_path")"
+  if [[ "$source_encoding_requested" -eq 1 && "$source_encoding" != "$saved_source_encoding" ]]; then
+    echo 'resume source encoding differs from the recorded translation' >&2
+    exit 1
+  fi
+  source_encoding="$saved_source_encoding"
+elif [[ "$resume_assembly" -eq 0 ]]; then
+  mkdir -p "$out_dir"
+  printf '%s\n' "$source_encoding" > "$source_encoding_path"
+fi
+source_encoding_args=()
+if [[ "$source_encoding_requested" -eq 1 || "$source_encoding" != "UTF-8" ]]; then
+  source_encoding_args=("--source-encoding" "$source_encoding")
+fi
+
+
 mkdir -p "$generated_dir" "$translate_log_dir"
 if [[ "$resume_assembly" -eq 0 ]]; then
   rm -f "$status_path" "$batch_manifest_path" "$analysis_profile_path" "$compile_log" "$invalid_patterns_path" "$parse_failures_path" "$top_compile_errors" "$resolver_log" "$idiom_sweep_tsv" "$idiom_sweep_md" "$phase_events_path" "$worker_events_path" "$slowest_phases_path" "$slowest_workers_path"
@@ -568,7 +600,8 @@ names can be shared across sibling modules.
 README
 fi
 
-resolver_args=("resolver-bench")
+
+resolver_args=("resolver-bench" "${source_encoding_args[@]}")
 if [[ "$enable_builtin_packs" -eq 0 ]]; then
   resolver_args+=("--no-builtin-external-packs")
 fi
@@ -815,7 +848,7 @@ export -f translate_one
 export -f now_ms
 export -f elapsed_ms_since
 
-translate_args=()
+translate_args=("${source_encoding_args[@]}")
 if [[ "$enable_builtin_packs" -eq 0 ]]; then
   translate_args+=("--no-builtin-external-packs")
 fi
@@ -853,7 +886,7 @@ find "$status_fragments_dir" -type f -name '*.tsv' -delete
 active_jobs=0
 translation_start_ms="$(now_ms)"
 if [[ "$batch_translate" -eq 1 ]]; then
-  batch_args=("translate-batch" "--primary" "$primary" "--out-dir" "$out_dir" "--generated-dir" "$generated_dir" "--jobs" "$jobs" "--phase-events" "$phase_events_path" "--worker-events" "$worker_events_path" "--context-dir-emitted")
+  batch_args=("translate-batch" "${source_encoding_args[@]}" "--primary" "$primary" "--out-dir" "$out_dir" "--generated-dir" "$generated_dir" "--jobs" "$jobs" "--phase-events" "$phase_events_path" "--worker-events" "$worker_events_path" "--context-dir-emitted")
   if [[ -n "$focus_list" ]]; then
     for java_file in "${java_files[@]}"; do
       batch_args+=("--primary-file" "$java_file")
@@ -948,6 +981,7 @@ if [[ "${#emit_java_files[@]}" -gt 0 ]]; then
   printf "translation_subset_only\tok\t0\t%s emitted from %s analyzed files\n" \
     "$emitted_file_count" "$analyzed_file_count" >> "$phase_events_path"
   printf "primary\t%s\n" "$primary"
+  printf "java_source_encoding\t%s\n" "$source_encoding"
   printf "out_dir\t%s\n" "$out_dir"
   printf "files_analyzed\t%s\n" "$analyzed_file_count"
   printf "files_emitted\t%s\n" "$emitted_file_count"
@@ -971,10 +1005,28 @@ module_types_path="$out_dir/generated-module-types.tsv"
 type_counts_path="$out_dir/generated-type-counts.tsv"
 unique_types_path="$out_dir/generated-unique-types.tsv"
 source_types_path="$out_dir/generated-source-types.tsv"
+if grep -R -q '^// java2rust-runtime-bundle: java-charset$' "$generated_dir"; then
+  focused_prepare_runtime_assets "$translation_producer_binary" "$translation_producer_sha256" \
+    java-charset "$out_dir/producer-runtime-java-charset" --copy-to "$crate_dir/java-runtime" \
+    > "$out_dir/producer-runtime-java-charset-path.txt" || exit 1
+  if ! grep -q '^java-charset-runtime[[:space:]]*=' "$crate_dir/Cargo.toml"; then
+    printf 'java-charset-runtime = { path = "java-runtime/runtime/java-charset" }\n' >> "$crate_dir/Cargo.toml"
+  fi
+fi
+
 shared_support_path="$out_dir/generated-shared-support.rs"
 shared_support_types_path="$out_dir/generated-shared-support-types.tsv"
 shared_support_conflicts_path="$out_dir/generated-shared-support-conflicts.tsv"
 rm -f "$module_types_path" "$type_counts_path" "$unique_types_path" "$source_types_path" "$shared_support_path" "$shared_support_types_path" "$shared_support_conflicts_path"
+
+if [[ -f "$out_dir/producer-runtime-java-charset-path.txt" ]]; then
+  printf '%s\n' JavaCharsetNameInput JavaStringCharsetInput java_charset_null_argument \
+    >> "$shared_support_types_path"
+  if grep -R -q '^pub fn java_charset_for_name_result' "$generated_dir"; then
+    printf '%s\n' java_charset_lookup_result java_charset_for_name_result \
+      java_charset_is_supported_result >> "$shared_support_types_path"
+  fi
+fi
 
 for i in "${!assembly_java_files[@]}"; do
   stem="$(basename "${assembly_java_files[$i]%.java}")"
@@ -1011,10 +1063,26 @@ sort -u -o "$source_types_path" "$source_types_path"
 strip_shared_support_items() {
   local rust_path="$1"
   local shared_types_path="${2:-/dev/null}"
+  local rust_item_utils_dir="${3:?strip_shared_support_items requires the Rust item utility directory}"
+  local brace_counts_path="$rust_path.strip-braces.tsv"
+  python3 - "$rust_path" "$brace_counts_path" "$rust_item_utils_dir" <<'PYBRACES'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from rust_item_utils import rust_structural_brace_lines
+with Path(sys.argv[2]).open('w') as output:
+    for opened, closed in rust_structural_brace_lines(Path(sys.argv[1]).read_text().splitlines(keepends=True)):
+        output.write(f'{opened}\t{closed}\n')
+PYBRACES
   local source_type
   source_type="$(basename "${rust_path%.rs}")"
   source_type="${source_type#*_}"
-  awk -v shared_types_path="$shared_types_path" -v source_type="$source_type" '
+  awk -v shared_types_path="$shared_types_path" -v brace_counts_path="$brace_counts_path" -v source_type="$source_type" '
+    FILENAME == brace_counts_path {
+      opened[FNR] = $1
+      closed[FNR] = $2
+      next
+    }
     FILENAME == shared_types_path {
       shared[$1] = 1
       next
@@ -1022,31 +1090,31 @@ strip_shared_support_items() {
     BEGIN { in_prelude = 1; pending = ""; skip_depth = 0; skip_waiting_body = 0; copy_depth = 0 }
     copy_depth > 0 {
       print
-      copy_depth += gsub(/\{/, "{")
-      copy_depth -= gsub(/\}/, "}")
+      copy_depth += opened[FNR]
+      copy_depth -= closed[FNR]
       next
     }
     skip_depth > 0 || skip_waiting_body {
-      if ($0 ~ /\{/) {
+      if (opened[FNR] > 0) {
         skip_waiting_body = 0
       }
-      skip_depth += gsub(/\{/, "{")
-      skip_depth -= gsub(/\}/, "}")
+      skip_depth += opened[FNR]
+      skip_depth -= closed[FNR]
       next
     }
     in_prelude {
       if ($0 ~ /^impl[[:space:]]*<[^>]+>[[:space:]]+JavaClass[[:space:]]*</) {
         skip_depth = 0
-        skip_depth += gsub(/\{/, "{")
-        skip_depth -= gsub(/\}/, "}")
-        skip_waiting_body = ($0 !~ /\{/)
+        skip_depth += opened[FNR]
+        skip_depth -= closed[FNR]
+        skip_waiting_body = (opened[FNR] == 0)
         next
       }
       if ($0 ~ /^impl[[:space:]]*<[^{}]+>[[:space:]]+JavaIterator[[:space:]]*</) {
         skip_depth = 0
-        skip_depth += gsub(/\{/, "{")
-        skip_depth -= gsub(/\}/, "}")
-        skip_waiting_body = ($0 !~ /\{/)
+        skip_depth += opened[FNR]
+        skip_depth -= closed[FNR]
+        skip_waiting_body = (opened[FNR] == 0)
         next
       }
       if ($0 ~ /^impl([[:space:]]*<[^{}]+>)?[[:space:]]+(dyn[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*(<[^{}]+>)?[[:space:]]*(\{|where([[:space:]]|$))/) {
@@ -1055,15 +1123,15 @@ strip_shared_support_items() {
         sub(/(<[^{}]+>)?[[:space:]]*(\{|where([[:space:]]|$)).*$/, "", impl_name)
         if (impl_name == "JavaException" || impl_name == "JavaClass" || impl_name == "FileSystem" || impl_name == "Path" || impl_name == "URI" || impl_name == "File" || impl_name == "URL" || impl_name == "URLConnection" || impl_name == "JarURLConnection" || impl_name == "JarFile" || impl_name == "JarEntry" || impl_name == "Manifest" || impl_name == "Attributes" || impl_name == "AttributesName" || impl_name == "Enumeration" || impl_name == "JavaIterator" || impl_name == "IOUtils" || (shared[impl_name] && impl_name != source_type)) {
           skip_depth = 0
-          skip_depth += gsub(/\{/, "{")
-          skip_depth -= gsub(/\}/, "}")
-          skip_waiting_body = ($0 !~ /\{/)
+          skip_depth += opened[FNR]
+          skip_depth -= closed[FNR]
+          skip_waiting_body = (opened[FNR] == 0)
           next
         }
         print
         copy_depth = 0
-        copy_depth += gsub(/\{/, "{")
-        copy_depth -= gsub(/\}/, "}")
+        copy_depth += opened[FNR]
+        copy_depth -= closed[FNR]
         next
       }
       if ($0 ~ /^impl([[:space:]]*<[^{}]+>)?[[:space:]]+.*[[:space:]]+for[[:space:]]+&?([[:space:]]*)?([A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*(<.*>)?[[:space:]]*\{/) {
@@ -1089,15 +1157,15 @@ strip_shared_support_items() {
         source_owned_wrapper = impl_target_raw ~ ("(^|::)(Rc|Arc)[[:space:]]*<[[:space:]]*" source_type "[[:space:]]*>$")
         if (impl_target == "JavaException" || impl_target == "JavaClass" || impl_target == "FileSystem" || impl_target == "Path" || impl_target == "URI" || impl_target == "File" || impl_target == "URL" || impl_target == "URLConnection" || impl_target == "JarURLConnection" || impl_target == "JarFile" || impl_target == "JarEntry" || impl_target == "Manifest" || impl_target == "Attributes" || impl_target == "AttributesName" || impl_target == "Enumeration" || impl_target == "JavaIterator" || impl_target == "IOUtils" || (target_is_shared && !keep_module_from_impl_to_shared) || (shared[impl_trait] && impl_trait != source_type && !source_owned_shared_adapter && !source_owned_wrapper)) {
           skip_depth = 0
-          skip_depth += gsub(/\{/, "{")
-          skip_depth -= gsub(/\}/, "}")
-          skip_waiting_body = ($0 !~ /\{/)
+          skip_depth += opened[FNR]
+          skip_depth -= closed[FNR]
+          skip_waiting_body = (opened[FNR] == 0)
           next
         }
         print
         copy_depth = 0
-        copy_depth += gsub(/\{/, "{")
-        copy_depth -= gsub(/\}/, "}")
+        copy_depth += opened[FNR]
+        copy_depth -= closed[FNR]
         next
       }
       if ($0 ~ /^#\[derive/) {
@@ -1113,8 +1181,8 @@ strip_shared_support_items() {
         if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "URL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
           pending = ""
           skip_depth = 0
-          skip_depth += gsub(/\{/, "{")
-          skip_depth -= gsub(/\}/, "}")
+          skip_depth += opened[FNR]
+          skip_depth -= closed[FNR]
           if (skip_depth > 0) {
             next
           }
@@ -1125,8 +1193,8 @@ strip_shared_support_items() {
         pending = ""
         print
         copy_depth = 0
-        copy_depth += gsub(/\{/, "{")
-        copy_depth -= gsub(/\}/, "}")
+        copy_depth += opened[FNR]
+        copy_depth -= closed[FNR]
         if (shared_types_path == "/dev/null" || name == source_type) {
           in_prelude = 0
           copy_depth = 0
@@ -1136,8 +1204,9 @@ strip_shared_support_items() {
       next
     }
     { print }
-  ' "$shared_types_path" "$rust_path" > "$rust_path.stripped"
+  ' "$shared_types_path" "$brace_counts_path" "$rust_path" > "$rust_path.stripped"
   mv "$rust_path.stripped" "$rust_path"
+  rm -f "$brace_counts_path"
 }
 
 strip_source_type_facade_stubs() {
@@ -2748,24 +2817,8 @@ impl AttributesName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Enumeration<T = ZipEntry>(std::marker::PhantomData<T>);
-
-impl<T> Default for Enumeration<T> {
-    fn default() -> Self {
-        Enumeration(std::marker::PhantomData)
-    }
-}
-
-impl<T: Default> Enumeration<T> {
-    pub fn has_more_elements(&self) -> Result<bool, JavaException> {
-        Ok(false)
-    }
-
-    pub fn next_element(&self) -> Result<T, JavaException> {
-        Ok(T::default())
-    }
-}
+// Enumeration is supplied by the frozen translator's platform runtime.
+// A second default/template here would overwrite its real checked cursor.
 
 #[derive(Debug, Default)]
 pub struct AtomicInteger {
@@ -3093,6 +3146,14 @@ RUST
   focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
     checked-iterator "$out_dir/producer-runtime-checked-iterator.rs" \
     >> "$shared_support_path" || exit 1
+  # Some source-only units need the package IO facade group without the
+  # translator's full platform group. Its JarFile signature still requires the
+  # real Enumeration cursor; obtain it from this exact frozen producer.
+  if ! grep -R -q '^pub struct Enumeration' "$generated_dir"; then
+    focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+      checked-enumeration "$out_dir/producer-runtime-checked-enumeration.rs" \
+      >> "$shared_support_path" || exit 1
+  fi
   printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nFile\nURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
 fi
 
@@ -3166,7 +3227,7 @@ assembly_stage_finish() {
 
 strip_and_restore_generated_module() {
   local rust_path="$1"
-  strip_shared_support_items "$rust_path" "$shared_support_types_path" &&
+  strip_shared_support_items "$rust_path" "$shared_support_types_path" "$repo_root/scripts" &&
     strip_source_type_facade_stubs "$rust_path" "$source_types_path" "$repo_root/scripts" &&
     restore_missing_prelude_support_items "$rust_path" "$raw_generated_backup_dir/$(basename "$rust_path")" "$source_types_path" "$shared_support_types_path" "$repo_root/scripts"
 }
@@ -3212,27 +3273,52 @@ awk '
   }
 ' "$shared_support_path" >> "$shared_support_types_path"
 
-# A blanket string helper has no nominal implementation target, so the
-# facade merger cannot associate it with a selected struct.  It is nevertheless
-# crate-global Rust coherence, and must be emitted once.
-if grep -q '^pub trait JavaStringComparisonHelper' "$shared_support_path" &&
-   ! grep -q '^impl<T: AsRef<str> + ?Sized> JavaStringComparisonHelper for T {' "$shared_support_path"; then
-  cat >> "$shared_support_path" <<'RUST'
-impl<T: AsRef<str> + ?Sized> JavaStringComparisonHelper for T {
-    fn java_string_compare_to<R: AsRef<str>>(&self, other: R) -> i32 {
-        java_string_compare_to(self.as_ref(), other)
-    }
+# Blanket comparison impls have one crate-wide identity. Keep the actual
+# selected producer's ABI instead of reconstructing a scalar-only fallback.
+python3 - "$repo_root/scripts" "$generated_dir" "$raw_generated_backup_dir" "$shared_support_path" <<'PY_COMPARE_IMPL'
+import importlib.util
+import sys
+from pathlib import Path
 
-    fn java_string_compare_to_ignore_case<R: AsRef<str>>(&self, other: R) -> i32 {
-        java_string_compare_to_ignore_case(self.as_ref(), other)
-    }
+scripts, generated, raw, support = map(Path, sys.argv[1:])
+sys.path.insert(0, str(scripts))
+spec = importlib.util.spec_from_file_location("comparison_impl_items", scripts / "merge-shared-support-facades.py")
+items = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(items)
 
-    fn java_string_equals_ignore_case<R: AsRef<str>>(&self, other: R) -> bool {
-        java_string_equals_ignore_case(self.as_ref(), other)
-    }
-}
-RUST
-fi
+def extract(text):
+    lines = text.splitlines(keepends=True)
+    kept, found = [], []
+    index = 0
+    while index < len(lines):
+        if lines[index].startswith("impl"):
+            header = items.impl_header_text(lines, index)
+            match = items.TRAIT_IMPL_RE.match(header)
+            if match and items.trait_impl_name(match.group(1)) == "JavaStringComparisonHelper":
+                end = items.item_end(lines, index)
+                found.append("".join(lines[index:end]).strip())
+                index = end
+                continue
+        kept.append(lines[index])
+        index += 1
+    return "".join(kept), found
+
+text = support.read_text()
+if "pub trait JavaStringComparisonHelper" in text:
+    # The merger may reformat this impl. Only raw producer outputs define the
+    # selected ABI; restore their one exact implementation after merging.
+    stripped, _ = extract(text)
+    candidates = []
+    for path in sorted(raw.glob("*.rs")):
+        candidates.extend(extract(path.read_text())[1])
+    unique = set(candidates)
+    if len(unique) != 1:
+        raise SystemExit(f"expected one producer comparison helper implementation, found {len(unique)}")
+    support.write_text(stripped.rstrip() + "\n" + unique.pop() + "\n")
+    for path in generated.glob("*.rs"):
+        stripped, _ = extract(path.read_text())
+        path.write_text(stripped)
+PY_COMPARE_IMPL
 
 # Natural-order queue construction calls the marker trait.  The facade merger
 # combines inherent impl blocks, so restore the required bound on that merged
@@ -3248,35 +3334,6 @@ text = text.replace(
     "impl<T: JavaPriorityQueueNaturalOrder + 'static> JavaPriorityQueue<T> {",
 )
 path.write_text(text)
-PY
-
-# The scalar comparison fallback above has one crate-wide identity. Other
-# trait implementations follow their producer-selected declaration/alias owner
-# through the normal merger instead of being stripped and reconstructed here.
-python3 - "$generated_dir" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-patterns = (
-    re.compile(r"^impl<T: AsRef<str> \+ \?Sized> JavaStringComparisonHelper for T \{"),
-)
-for path in Path(sys.argv[1]).glob("*.rs"):
-    lines = path.read_text().splitlines(keepends=True)
-    kept = []
-    index = 0
-    while index < len(lines):
-        if any(pattern.match(lines[index]) for pattern in patterns):
-            depth = 0
-            while index < len(lines):
-                depth += lines[index].count("{") - lines[index].count("}")
-                index += 1
-                if depth == 0:
-                    break
-            continue
-        kept.append(lines[index])
-        index += 1
-    path.write_text("".join(kept))
 PY
 
 if grep -R -q 'ndarray::' "$generated_dir" "$shared_support_path"; then
@@ -3529,6 +3586,7 @@ printf "total\tok\t%s\t%s\n" "$total_elapsed_ms" "$out_dir" >> "$phase_events_pa
 
 {
   printf "primary\t%s\n" "$primary"
+  printf "java_source_encoding\t%s\n" "$source_encoding"
   printf "out_dir\t%s\n" "$out_dir"
   printf "generated_crate\t%s\n" "$crate_dir"
   printf "translator_binary\t%s\n" "$binary"

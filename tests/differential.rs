@@ -18,8 +18,16 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const EXPECTED_DIFFERENTIAL_FIXTURES: usize = 441;
+const EXPECTED_DIFFERENTIAL_FIXTURES: usize = 442;
 const EXPECTED_KNOWN_GAP_FIXTURES: usize = 0;
+
+#[test]
+fn string_case_comparisons_match_exact_java_utf16_results() {
+    let translator = translator_binary().expect("translator binary built");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/differential/StringCaseComparisonUtf16.java");
+    compare_fixture(&translator, &fixture, "StringCaseComparisonUtf16").unwrap();
+}
 
 #[test]
 fn string_compare_to_uses_java_utf16_order_and_difference() {
@@ -1721,15 +1729,16 @@ fn run_translated(
 }
 
 /// `run()` is lowered as fallible whenever the analysis says it can throw, so
-/// the harness has to accept both shapes.
+/// the harness has to accept both shapes. Print through the real Java text
+/// transport so lossless String carriers do not require Rust Display.
 fn harness_main(rust: &str, class: &str) -> String {
     let fallible = rust.contains(&format!("pub fn run() -> Result<"));
     if fallible {
         format!(
-            "\nfn main() {{\n    match {class}::run() {{\n        Ok(value) => println!(\"{{value}}\"),\n        Err(err) => println!(\"EXCEPTION:{{}}\", err.class_name()),\n    }}\n}}\n"
+            "\nfn main() {{\n    match {class}::run() {{\n        Ok(value) => java_system_print_text(false, JavaTextView::java_text_view(&value).into_owned(), true),\n        Err(err) => println!(\"EXCEPTION:{{}}\", err.class_name()),\n    }}\n}}\n"
         )
     } else {
-        format!("\nfn main() {{\n    println!(\"{{}}\", {class}::run());\n}}\n")
+        format!("\nfn main() {{\n    let value = {class}::run();\n    java_system_print_text(false, JavaTextView::java_text_view(&value).into_owned(), true);\n}}\n")
     }
 }
 

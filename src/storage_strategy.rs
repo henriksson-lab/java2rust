@@ -64,6 +64,27 @@ mod interface_identity_storage_tests {
     }
 
     #[test]
+    fn base_field_alias_write_requires_mutable_subclass_payloads() {
+        let source = "class Base { int value; } class Left extends Base {} class Right extends Base {} class Use { static int run(Left first, Right second) { Base a = first; Base b = second; a.value = 7; b.value = 9; return first.value + second.value; } }";
+        for name in ["Base", "Left", "Right"] {
+            assert_eq!(
+                strategy_of(source, name),
+                StorageStrategy::SharedLocal,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn superclass_construction_alone_keeps_shared_subclass_immutable() {
+        let source = "class Base { int value; Base() { this.value = 7; } } class Child extends Base {} class Use { static boolean same(Child first, Child second) { return first == second; } }";
+        assert_eq!(
+            strategy_of(source, "Child"),
+            StorageStrategy::SharedImmutable
+        );
+    }
+
+    #[test]
     fn aliased_base_storage_preserves_unaliased_subclass_allocations() {
         let source = include_str!("../tests/fixtures/source_carrier_map_values.java");
         for name in ["StoredNode", "StoredLeaf"] {
@@ -767,10 +788,38 @@ pub fn plan_storage_strategies_from_facts(
     plan_storage_strategies_with_facts(program, usage, Some(facts))
 }
 
+/// Retained native providers impose source ownership/domain obligations. Run
+/// them through the same containment/capture closure as ordinary source roots.
+pub(crate) fn plan_storage_with_provider_requirements(
+    program: &Program,
+    usage: &UsageFacts,
+    facts: &FactSet,
+    requirements: &BTreeMap<String, StoragePlacement>,
+    instances: &[(String, JavaType)],
+) -> StoragePlan {
+    plan_storage_strategies_with_provider_requirements(
+        program,
+        usage,
+        Some(facts),
+        requirements,
+        instances,
+    )
+}
+
 fn plan_storage_strategies_with_facts(
     program: &Program,
     usage: &UsageFacts,
     facts: Option<&FactSet>,
+) -> StoragePlan {
+    plan_storage_strategies_with_provider_requirements(program, usage, facts, &BTreeMap::new(), &[])
+}
+
+fn plan_storage_strategies_with_provider_requirements(
+    program: &Program,
+    usage: &UsageFacts,
+    facts: Option<&FactSet>,
+    requirements: &BTreeMap<String, StoragePlacement>,
+    instances: &[(String, JavaType)],
 ) -> StoragePlan {
     let mut types = BTreeMap::new();
     let mut declared = BTreeSet::new();
@@ -779,6 +828,11 @@ fn plan_storage_strategies_with_facts(
     }
     for name in &declared {
         types.insert(name.clone(), TypeStorageFacts::default());
+    }
+    for (name, requirement) in requirements {
+        if let Some(source) = types.get_mut(name) {
+            source.borrowed_object_dispatch |= requirement.shared();
+        }
     }
 
     // Resolved source binders have capture-avoiding identities assigned by
@@ -791,8 +845,8 @@ fn plan_storage_strategies_with_facts(
     for ty in &program.types {
         collect_interface_type_names(ty, &mut interfaces);
     }
-    // A modeled SAM facade holds an implementing object just as a source
-    // interface object does. Local conversions can create aliases even when
+    // Modeled SAM and live Iterator facades retain implementing objects just
+    // as source interface objects do. Conversions can create aliases even when
     // no factory/parameter escape supplies independent sharing evidence.
     fn collect_native_interfaces(
         ty: &TypeDecl,
@@ -807,11 +861,19 @@ fn plan_storage_strategies_with_facts(
             };
             if source_type_decl_for_owner_context(program, &ty.name, name).is_none()
                 && facts.map_or_else(
-                    || crate::stdlib::functional_interface_shape(name).is_some(),
+                    || {
+                        crate::stdlib::functional_interface_shape(name).is_some()
+                            || crate::stdlib::canonical_external_receiver_type_key(name)
+                                == "Iterator"
+                            || crate::java_append_plan::native_appendable_bound_name(name)
+                    },
                     |facts| {
-                        crate::effective_facts::EffectiveFacts::new(facts)
-                            .native_functional_carrier(&parsed)
-                            .is_some()
+                        let effective = crate::effective_facts::EffectiveFacts::new(facts);
+                        effective.native_functional_carrier(&parsed).is_some()
+                            || effective.native_appendable_reference_carrier(&parsed)
+                            || (crate::stdlib::canonical_external_receiver_type_key(name)
+                                == "Iterator"
+                                && effective.native_cursor_element_type(&parsed).is_some())
                     },
                 )
             {
@@ -974,7 +1036,25 @@ fn plan_storage_strategies_with_facts(
             }
         }
     }
-    let callback_reachable = storage_reachability(callback_fields, callback_roots);
+    let provider_roots: BTreeSet<_> = requirements
+        .iter()
+        .filter(|(_, placement)| placement.sync())
+        .map(|(name, _)| name.clone())
+        .collect();
+    let provider_reachable = if provider_roots.is_empty() {
+        BTreeSet::new()
+    } else {
+        let mut provider_fields = callback_fields.clone();
+        add_provider_instance_storage_edges(
+            program,
+            instances,
+            &callback_declared,
+            &mut provider_fields,
+        );
+        storage_reachability(provider_fields, provider_roots)
+    };
+    let mut callback_reachable = storage_reachability(callback_fields, callback_roots);
+    callback_reachable.extend(provider_reachable.iter().cloned());
     let native_callback_sync = native_callbacks
         .iter()
         .filter(|name| callback_reachable.contains(*name))
@@ -985,7 +1065,7 @@ fn plan_storage_strategies_with_facts(
             facts.threaded = true;
         }
         facts.static_reachable = static_reachable.contains(name);
-        if all_static_reachable.contains(name)
+        if (all_static_reachable.contains(name) || provider_reachable.contains(name))
             && source_type_has_interface_field(program, name, &interfaces)
         {
             // An interface field may hide interior mutable anonymous state.
@@ -1000,6 +1080,85 @@ fn plan_storage_strategies_with_facts(
         types,
         native_callback_sync,
         native_capture_targets,
+    }
+}
+
+// A source type has one canonical storage layout across its instantiations.
+// Substitute concrete generic fields/parents before the ordinary reachability
+// walk. We add finite nominal edges, never recursively materialize Node<List<T>>
+// instantiations, which could grow without bound for recursive generic fields.
+fn add_provider_instance_storage_edges(
+    program: &Program,
+    instances: &[(String, JavaType)],
+    declared: &BTreeSet<String>,
+    fields: &mut BTreeMap<String, Vec<String>>,
+) {
+    fn visit(
+        ty: &JavaType,
+        context: &str,
+        program: &Program,
+        declared: &BTreeSet<String>,
+        fields: &mut BTreeMap<String, Vec<String>>,
+        seen: &mut std::collections::HashSet<(String, JavaType)>,
+    ) {
+        if !seen.insert((context.to_owned(), ty.clone())) { return; }
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        match &ty {
+            JavaType::Named { name, args } => {
+                if let Some(owner) = source_type_decl_for_owner_context(program, context, name) {
+                    let bindings = owner
+                        .type_params
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    for member in &owner.members {
+                        if let Member::Field(field) = member
+                            && !field.modifiers.contains(&Modifier::Static)
+                        {
+                            let actual = crate::resolve::substitute_method_type_variables(
+                                &field.ty, &bindings,
+                            );
+                            fields.entry(owner.name.clone()).or_default().extend(
+                                declared_storage_type_names(&actual, &owner.name, declared),
+                            );
+                        }
+                    }
+                    for parent in owner.extends.iter().chain(owner.implements.iter()) {
+                        let parent = crate::resolve::substitute_method_type_variables(
+                            &crate::parser::parse_hierarchy_type(parent),
+                            &bindings,
+                        );
+                        fields
+                            .entry(owner.name.clone())
+                            .or_default()
+                            .extend(declared_storage_type_names(&parent, &owner.name, declared));
+                    }
+                }
+                for arg in args {
+                    visit(arg, context, program, declared, fields, seen);
+                }
+            }
+            JavaType::Array(child) => visit(child, context, program, declared, fields, seen),
+            JavaType::Intersection(parts) => {
+                for part in parts {
+                    visit(part, context, program, declared, fields, seen);
+                }
+            }
+            JavaType::Wildcard(Some(
+                crate::java_ir::WildcardBound::Extends(child)
+                | crate::java_ir::WildcardBound::Super(child),
+            )) => visit(child, context, program, declared, fields, seen),
+            _ => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (context, ty) in instances {
+        visit(ty, context, program, declared, fields, &mut seen);
+    }
+    for edges in fields.values_mut() {
+        edges.sort();
+        edges.dedup();
     }
 }
 
@@ -1112,7 +1271,7 @@ fn mark_source_interface_implementors_as_aliasable(
     }
 }
 
-/// Discover native SAM value contracts, preserving source name precedence and
+/// Discover native SAM/Iterator value contracts, preserving source name precedence and
 /// walking generic arguments (e.g. Supplier<Iterable<T>>) without enumerating
 /// another list of functional-interface names.
 fn collect_native_interface_value_type(
@@ -1128,14 +1287,18 @@ fn collect_native_interface_value_type(
             // by traversing the whole source program again.
             if facts.map_or_else(
                 || {
-                    crate::stdlib::functional_interface_shape(name).is_some()
+                    (crate::stdlib::functional_interface_shape(name).is_some()
+                        || crate::stdlib::canonical_external_receiver_type_key(name) == "Iterator"
+                        || crate::java_append_plan::native_appendable_bound_name(name))
                         && !source_type_decl(program, name)
                             .is_some_and(|source| !name.contains('.') || source.name == *name)
                 },
                 |facts| {
-                    crate::effective_facts::EffectiveFacts::new(facts)
-                        .native_functional_carrier(ty)
-                        .is_some()
+                    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+                    effective.native_functional_carrier(ty).is_some()
+                        || effective.native_appendable_reference_carrier(ty)
+                        || (crate::stdlib::canonical_external_receiver_type_key(name) == "Iterator"
+                            && effective.native_cursor_element_type(ty).is_some())
                 },
             ) {
                 into.insert(name.clone());
@@ -1486,6 +1649,12 @@ fn propagate_inherited_receiver_mutation(
             inherits_borrowed_object_dispatch |= types
                 .get(&super_ty.name)
                 .is_some_and(|facts| facts.borrowed_object_dispatch);
+            // A write through a base-typed alias can target any subclass
+            // payload. Flattened inherited fields belong to that same
+            // allocation, including writes outside an instance method.
+            // Constructor-only writes were excluded when collecting these
+            // mutation facts, so initialization alone does not require a cell.
+            inherits_mutation |= types.get(&super_ty.name).is_some_and(|facts| facts.mutated);
             inherits_unproven_mutation |= types
                 .get(&super_ty.name)
                 .is_some_and(|facts| !facts.mutation_provably_absent);
@@ -1841,10 +2010,20 @@ fn collect_static_reachability_edges(
             name: parent.clone(),
             args: Vec::new(),
         };
+        let parents = declared_storage_type_names(&parent_ty, &ty.name, declared);
+        for parent in &parents {
+            // A reference stored as a base class can retain any admitted
+            // source subtype. Its carrier must remain Send-safe when that
+            // base is reachable from process-wide Java storage.
+            fields_of
+                .entry(parent.clone())
+                .or_default()
+                .push(ty.name.clone());
+        }
         fields_of
             .entry(ty.name.clone())
             .or_default()
-            .extend(declared_storage_type_names(&parent_ty, &ty.name, declared));
+            .extend(parents);
     }
     for member in &ty.members {
         match member {
@@ -3004,7 +3183,38 @@ fn collect_anonymous_body_facts_from_expr(
                 );
             }
         }
-        Expr::Binary { left, right, .. } => {
+        Expr::Binary { op, left, right } => {
+            if matches!(
+                op,
+                crate::java_ir::BinaryOp::Eq | crate::java_ir::BinaryOp::Ne
+            ) && !matches!(left.as_ref(), Expr::Literal(crate::java_ir::Literal::Null))
+                && !matches!(right.as_ref(), Expr::Literal(crate::java_ir::Literal::Null))
+            {
+                // Even two fresh factory results with equal fields have
+                // distinct Java identities. Their comparison requires the
+                // canonical reference carrier without a separate alias use.
+                // Null tests observe presence only; enums already have their
+                // canonical constant identity in the enum representation.
+                for operand in [left.as_ref(), right.as_ref()] {
+                    let name = handle_type_name(operand, owner, declared, locals).or_else(|| {
+                        declared_type_name(
+                            &assignment_result_java_type(operand, owner, locals),
+                            &owner.name,
+                            declared,
+                        )
+                    });
+                    if let Some(name) = name
+                        && source_type_decl(program, &name)
+                            .is_some_and(|ty| ty.kind != crate::java_ir::TypeKind::Enum)
+                    {
+                        for family in source_hierarchy_family_names(program, &name, declared) {
+                            if let Some(storage) = into.get_mut(&family) {
+                                storage.locally_aliased = true;
+                            }
+                        }
+                    }
+                }
+            }
             collect_anonymous_body_facts_from_expr(left, owner, program, declared, locals, into);
             collect_anonymous_body_facts_from_expr(right, owner, program, declared, locals, into);
         }

@@ -23,6 +23,13 @@ pub(crate) struct NativeRequirement {
     pub placement: StoragePlacement,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceProtocolProviderPlacement {
+    pub slot: NativeSlotKey,
+    pub type_name: String,
+    pub physical: StoragePlacement,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NativeContractInventory {
     pub generic_edges: Arc<Vec<GenericAllocationEdge>>,
@@ -30,6 +37,12 @@ pub(crate) struct NativeContractInventory {
     pub requirements: Vec<NativeRequirement>,
     pub ambiguous_inherited_fields: Vec<NativeSlotKey>,
     pub symbolic_occurrences: Vec<NativeSlotKey>,
+    /// Source protocol providers retain their canonical source allocation;
+    /// these are domain obligations, never native array/container shells.
+    pub source_protocol_providers: Vec<SourceProtocolProviderPlacement>,
+    /// Actual provider-to-view retention edges; these couple only domains.
+    pub retained_source_providers: Vec<(NativeSlotKey, NativeSlotKey)>,
+    pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +281,36 @@ impl<'a> ResolvedNativeContracts<'a> {
                     report.coverage.symbolic += 1;
                     report.checked_nodes.insert(required.slot.node.clone());
                 }
+            } else if let Some(_provider) = inventory.source_protocol_providers.iter()
+                .find(|provider| provider.slot == required.slot)
+            {
+                let required_domain = StoragePlacement::new(required.placement.shared(), false, required.placement.sync());
+                let all_producers_satisfy = inventory.source_protocol_providers.iter()
+                    .filter(|provider| provider.slot == required.slot)
+                    .all(|provider| {
+                        let physical = provider.physical;
+                        satisfies(StoragePlacement::new(physical.shared(), false, physical.sync()), required_domain)
+                    });
+                // A source provider has a canonical source header, not a
+                // native shell. A retained view's independently solved shape
+                // can supply its domain premise across a callback result.
+                let retained_evidence = inventory.retained_source_providers.iter()
+                    .filter(|(source, _)| *source == required.slot)
+                    .any(|(_, target)| match self.signatures.native_contract_shape(&target.node) {
+                        SlotResolution::Resolved(view) => satisfies(placement_at(view, &target.path), required_domain),
+                        _ => false,
+                    });
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence {
+                    diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
+                        "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
+                } else if !all_producers_satisfy {
+                    diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
+                        "native_contract_source_provider_domain",
+                        "source provider's canonical allocation does not satisfy the retained protocol domain; source placement must be solved before emission");
+                } else {
+                    report.coverage.checked += 1;
+                    report.checked_nodes.insert(required.slot.node.clone());
+                }
             } else if RustSlotShape::native_child_type_at_path(&shape.java_ty, &required.slot.path)
                 .is_none()
             {
@@ -280,12 +323,24 @@ impl<'a> ResolvedNativeContracts<'a> {
                     "native_contract_invalid_path",
                     "structural native allocation path does not exist",
                 );
-            } else if !RustSlotShape::native_child_type_at_path(&shape.java_ty, &required.slot.path)
-                .is_some_and(|child| {
+            } else if !crate::shape_projection::native_contract_path_java_type(
+                &shape.java_ty, &required.slot.path,
+                &crate::effective_facts::EffectiveFacts::new(self.facts),
+            ).is_some_and(|child| {
                     let child = crate::types::optional_element_type(&child).unwrap_or(child);
                     let effective = crate::effective_facts::EffectiveFacts::new(self.facts);
                     crate::slot_render::native_allocation_has_outer_carrier(&child, &effective)
+                        // The lossless String carrier is an immutable Arc
+                        // reference. Provider retention may copy this header,
+                        // but cannot impose a mutable payload allocation.
+                        || (child == crate::java_ir::JavaType::String && self.facts.java_string_identity_representation
+                            && !required.placement.interior_mutable())
                         || effective.native_functional_carrier(&child).is_some()
+                        || effective.native_appendable_reference_carrier(&child)
+                        // Native reference facades retain their canonical
+                        // header internally. A domain qualifier here never
+                        // adds an outer container allocation around them.
+                        || effective.native_shared_reference_carrier(&child)
                         // Native cursors already own canonical local cursor
                         // state; their reference copy has no outer Rc shell.
                         // This is not evidence for a synchronized cursor.
@@ -299,7 +354,7 @@ impl<'a> ResolvedNativeContracts<'a> {
                     None,
                     "selected_requirement",
                     "native_contract_non_native_position",
-                    "allocation evidence addresses a concrete nonnative leaf, not a supported native outer allocation or intrinsic reference environment",
+                    &format!("allocation evidence addresses a concrete nonnative leaf, not a supported native outer allocation or intrinsic reference environment; root={:?}, path={:?}, placement={:?}", shape.java_ty, required.slot.path, required.placement),
                 );
             } else if !satisfies(placement_at(shape, &required.slot.path), required.placement) {
                 diagnostic(

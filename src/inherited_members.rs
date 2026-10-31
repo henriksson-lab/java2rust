@@ -782,6 +782,15 @@ fn record_external_inherited_instance_method_from_fact(
     if !type_name_matches(receiver_type, super_name) {
         return;
     }
+    if fact.method_name == "toString" && fact.arg_count == Some(0)
+        && crate::effective_facts::EffectiveFacts::new(facts)
+            .native_appendable_reference_carrier(&crate::parser::parse_hierarchy_type(receiver_type))
+    {
+        // Appendable does not declare toString. Its checked invocation fact
+        // dispatches Object's virtual method through a capability; it must
+        // not synthesize an inherited implementation on source classes.
+        return;
+    }
     let Some(arg_count) = fact.arg_count else {
         return;
     };
@@ -1439,10 +1448,33 @@ fn synthesize_source_wildcards_in_type(
                     })
                 })
                 .flatten();
+            let producer = source_decl.and_then(|decl| {
+                support_programs.iter().find_map(|program| {
+                    crate::source_callback_erasure::producer_contract(program, decl)
+                })
+            });
             let args = args
                 .iter()
                 .enumerate()
                 .map(|(index, arg)| match arg {
+                    // A fixed-input producer hides each value's result and
+                    // throws binders existentially. Reifying them as one
+                    // method-wide family breaks heterogeneous containers.
+                    JavaType::Wildcard(None)
+                        if producer.as_ref().is_some_and(|contract| {
+                            index == contract.result_parameter
+                                || contract.effect_parameters.contains(&index)
+                        }) =>
+                    {
+                        arg.clone()
+                    }
+                    JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(_)))
+                        if producer.as_ref().is_some_and(|contract| {
+                            contract.effect_parameters.contains(&index)
+                        }) =>
+                    {
+                        arg.clone()
+                    }
                     JavaType::Wildcard(None) if source_decl.is_some() => {
                         let synthetic = fresh_wildcard_type_param(used_names, next_index);
                         let bound = source_decl

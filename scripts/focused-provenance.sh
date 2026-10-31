@@ -99,3 +99,10 @@ focused_emit_runtime_support() {
   fi
   cat "$support_path"
 }
+
+# Binary/source asset bundles use the same actual-producer authority as text
+# snippets. A verified cache supports resume without the original executable;
+# missing, altered, or extra files and mismatched producers are rejected.
+focused_prepare_runtime_assets() {
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/focused-runtime-assets.py" "$@"
+}

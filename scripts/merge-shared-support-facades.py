@@ -288,7 +288,7 @@ def prelude_support_types(path: Path) -> set[str]:
 
 
 @cache
-def prelude_aliases(path: Path) -> list[tuple[str, str]]:
+def prelude_alias_declarations(path: Path) -> list[tuple[str, str]]:
     source_type = source_type_for(path)
     lines = path.read_text().splitlines(keepends=True)
     aliases = []
@@ -301,10 +301,16 @@ def prelude_aliases(path: Path) -> list[tuple[str, str]]:
             alias_match = ALIAS_RE.match(line)
             if alias_match:
                 aliases.append(
-                    (alias_match.group(1), impl_target_name(alias_match.group(2)))
+                    (alias_match.group(1), line.strip())
                 )
         depth += brace_delta(line)
     return aliases
+
+
+@cache
+def prelude_aliases(path: Path) -> list[tuple[str, str]]:
+    return [(name, impl_target_name(ALIAS_RE.match(declaration).group(2)))
+            for name, declaration in prelude_alias_declarations(path)]
 
 
 @cache
@@ -967,6 +973,18 @@ def top_level_function_dependency_closure(
             selected.add(name)
             pending_texts.extend(item["text"] for item in functions_by_name[name])
     return selected
+
+
+def coherent_macro_texts(shared_names, definitions, invocations):
+    """Include a moved coherence family's body before closing helper/type edges."""
+    texts = []
+    for name, variants in definitions.items():
+        if invocations.get(name) and any(
+            referenced_nominal_names([item["text"]], shared_names) for item in variants
+        ):
+            texts.extend(item["text"] for item in variants)
+            texts.extend(item["text"] for item in invocations[name])
+    return texts
 
 
 def top_level_item_dependency_closure(
@@ -2155,6 +2173,10 @@ def main() -> int:
         for line in existing_shared_text.splitlines()
         if (match := ALIAS_RE.match(line))
     }
+    existing_shared_alias_declarations = {
+        match.group(1): line.strip() for line in existing_shared_text.splitlines()
+        if (match := ALIAS_RE.match(line))
+    }
     existing_shared_functions = {
         item["name"]: item for item in parse_top_level_functions_from_text(existing_shared_text)
     }
@@ -2249,6 +2271,14 @@ def main() -> int:
     keep_last_prelude_names = set()
     protected_source_owned_nested_names = set()
     structural_source_owned_nested_names = set()
+    def alias_shadows_defined_shared_owner(path: Path, alias: str) -> bool:
+        # A manifest entry can reserve an alias before its definition has been
+        # copied. It is not evidence of a distinct existing nominal owner.
+        # Actual seed declarations, or a different actual seed alias, are.
+        if alias in existing_shared_declared_type_names:
+            return True
+        declaration = existing_shared_alias_declarations.get(alias)
+        return declaration is not None and dict(prelude_alias_declarations(path)).get(alias) != declaration
     for path in merge_input_paths:
         removal_only_names.update(prelude_types_redeclared_after_primary(path))
         # Duplicate declarations within one prelude are a local restoration
@@ -2279,7 +2309,9 @@ def main() -> int:
             target
             for alias, target in prelude_aliases(path)
             if alias in existing_shared_types
+            and alias_shadows_defined_shared_owner(path, alias)
             and target in path_support_types
+            and target not in existing_shared_types
             and target not in primary_output_types
         )
     removal_only_names.update(keep_last_prelude_names)
@@ -2373,7 +2405,9 @@ def main() -> int:
             target
             for alias, target in prelude_aliases(path)
             if alias in existing_shared_types
+            and alias_shadows_defined_shared_owner(path, alias)
             and target in prelude_support_types(path)
+            and target not in existing_shared_types
             and target not in primary_output_types
         }
         for path in merge_input_paths
@@ -2405,6 +2439,19 @@ def main() -> int:
     # left in a child module and its impls are stripped as duplicate prelude.
     # Repeating over selected item bodies also captures transitive field and
     # trait dependencies without any corpus-specific allowlist.
+    def promote_selected_aliases() -> bool:
+        aliases_to_share = {
+            alias for alias, variants in alias_candidates_by_name.items()
+            if alias not in primary_output_types and alias not in source_shadowing_aliases
+            and any(target in selected and target not in protected_source_owned_nested_names
+                    and target not in primary_output_types for _path, target in variants)
+        }
+        new_aliases = aliases_to_share - selected
+        selected.update(new_aliases)
+        promoted_aliases.update(aliases_to_share - protected_shared_aliases)
+        removal_only_names.update(aliases_to_share)
+        return bool(new_aliases)
+
     changed = True
     while changed:
         selected_item_texts = [existing_shared_text]
@@ -2426,6 +2473,17 @@ def main() -> int:
                 item["text"]
                 for item in select_catalog_items(merge_item_catalogs[path], selected)
             )
+        selected_item_texts.extend(coherent_macro_texts(
+            selected | existing_shared_types, macro_definitions_by_name, macro_invocations_by_name
+        ))
+        macro_functions, macro_values = top_level_item_dependency_closure(
+            selected_item_texts, top_level_functions_by_name, top_level_values_by_name
+        )
+        new_helpers = bool(macro_functions - initially_selected_functions or macro_values - initially_selected_values)
+        initially_selected_functions.update(macro_functions)
+        initially_selected_values.update(macro_values)
+        selected_item_texts.extend(item["text"] for name in macro_functions for item in top_level_functions_by_name[name])
+        selected_item_texts.extend(item["text"] for name in macro_values for item in top_level_values_by_name[name])
         dependencies = {
             name
             for name in referenced_nominal_names(
@@ -2434,15 +2492,23 @@ def main() -> int:
             if name not in primary_output_types and promotable_shared_name(name)
         }
         new_dependencies = dependencies - selected
-        changed = bool(new_dependencies)
+        changed = bool(new_dependencies) or new_helpers
         selected.update(new_dependencies)
+        # A target can be discovered after the initial alias pass. Its aliases
+        # and specialized impls belong to the same dependency closure; copying
+        # just their declarations silently discards callable constructors.
+        changed |= promote_selected_aliases()
 
     from_impls = []
     for path in merge_input_paths:
         from_impls.extend(prelude_from_impls(path))
     for _, to_name in from_impls:
         if to_name in existing_shared_types and to_name not in primary_output_types:
-            removal_only_names.add(to_name)
+            # The manifest can reserve a shared identity before any seed
+            # declaration exists. A conversion into that identity must not
+            # suppress restoration of its declaration and inherent methods.
+            if to_name in existing_shared_declared_type_names or to_name in existing_shared_alias_names:
+                removal_only_names.add(to_name)
             selected.add(to_name)
     trait_impls_for_dependency = []
     for path in merge_input_paths:
@@ -2471,6 +2537,7 @@ def main() -> int:
             if trait_name not in selected:
                 selected.add(trait_name)
                 changed = True
+        changed |= promote_selected_aliases()
 
     # Structural source ownership is authoritative even when an earlier
     # assembly stage seeded a facade declaration but did not record the name
@@ -2494,6 +2561,10 @@ def main() -> int:
     existing_shared_from_impl_keys = from_impl_keys_from_text(existing_shared_text)
     existing_shared_alias_names = {
         match.group(1) for line in existing_shared_text.splitlines()
+        if (match := ALIAS_RE.match(line))
+    }
+    existing_shared_alias_declarations = {
+        match.group(1): line.strip() for line in existing_shared_text.splitlines()
         if (match := ALIAS_RE.match(line))
     }
     existing_shared_functions = {
@@ -2734,9 +2805,33 @@ def main() -> int:
             name in removal_only_names
             and name not in replaced_shared_decl_names
             and name not in existing_shared_declared_type_names
+            and name not in existing_shared_alias_names
+            and name not in protected_shared_aliases
         ):
             continue
         decls = declarations.get(name, [])
+        protected_alias_paths = None
+        if not decls and name in protected_shared_aliases and name not in existing_shared_declared_type_names:
+            # An existing alias owns a real specialized inherent surface too.
+            # Its impls can have been removed for reconciliation above; no
+            # struct/enum declaration exists to drive their re-emission.
+            # Only raw aliases with the same fixed arguments may contribute:
+            # sharing a nominal generic base does not make Local and Sync
+            # implementations interchangeable.
+            declaration = existing_shared_alias_declarations.get(name)
+            if declaration is None:
+                candidates = {text.strip() for _path, _target, text in aliases.get(name, [])}
+                if len(candidates) == 1:
+                    declaration = candidates.pop()
+            if declaration is not None:
+                protected_alias_paths = {shared_support_path}
+                decls = [(shared_support_path, declaration)]
+                for path, _target, candidate in aliases.get(name, []):
+                    if candidate.strip() == declaration:
+                        protected_alias_paths.add(path)
+                        decls.append((path, declaration))
+                if name not in existing_shared_alias_names:
+                    shared_aliases.add(name)
         unique_decls = []
         seen_decls = set()
         for _, text in decls:
@@ -2751,7 +2846,8 @@ def main() -> int:
         }
         selected_decl_is_trait = bool(TRAIT_DECL_RE.search(selected_decl))
         declaration_is_already_shared = (
-            name in existing_shared_declared_type_names
+            (name in existing_shared_declared_type_names
+             or (protected_alias_paths is not None and name in existing_shared_alias_names))
             and name not in generated_trait_decls
             and name not in replaced_shared_decl_names
         )
@@ -2785,10 +2881,14 @@ def main() -> int:
                 emitted_header = resolved_inherent_impl_header(type_name, impl_header, name, alias_declarations)
                 unique_variants = []
                 seen_consts = set()
-                for _, text in variants:
+                for path, text in variants:
+                    if protected_alias_paths is not None and path not in protected_alias_paths:
+                        continue
                     if text not in seen_consts:
                         unique_variants.append(text)
                         seen_consts.add(text)
+                if not unique_variants:
+                    continue
                 if len(unique_variants) > 1:
                     conflict_lines.append(
                         f"{name}\tconst\t{const_name}: kept first of {len(unique_variants)} variants\n"
@@ -2816,6 +2916,8 @@ def main() -> int:
                 # not belong to the source interface selected above.
                 continue
             for path, text in variants:
+                if protected_alias_paths is not None and path not in protected_alias_paths:
+                    continue
                 emitted_header = resolved_inherent_impl_header(type_name, impl_header, name, alias_declarations)
                 method_variants_by_header_and_name[(
                     emitted_header,
@@ -3007,6 +3109,7 @@ def main() -> int:
     selected_functions, selected_values = top_level_item_dependency_closure(
         [existing_shared_text]
         + shared_chunks
+        + coherent_macro_texts(selected | existing_shared_types, macro_definitions_by_name, macro_invocations_by_name)
         + [text_without_top_level_functions(path) for path in rust_paths],
         top_level_functions_by_name,
         top_level_values_by_name,
