@@ -1232,6 +1232,102 @@ fn result_scope_call_expr(result_type: RustType, body: Vec<RustStmt>) -> RustExp
     }
 }
 
+/// An initializer runs before its own protected scope, and inside every
+/// previously acquired resource's protected scope. `close_result` owns all
+/// effects of the selected Java invocation, including receiver adaptation.
+pub(crate) struct TryResourceAcquisition {
+    pub(crate) initializers: Vec<RustStmt>,
+    pub(crate) close_result: RustExpr,
+}
+
+pub(crate) fn try_resource_invocation_result_expr(invocation: RustExpr) -> RustExpr {
+    result_scope_call_expr(
+        exception_result_type(RustType::Unit),
+        vec![RustStmt::Expr(invocation), return_stmt(None, true)],
+    )
+}
+
+// `body_forwards_result` is true for any terminating Java body, including
+// throw-only bodies whose Err is polymorphic in the callable success type.
+// It is also true for pre-existing value-return scopes. A partial return plus
+// fallthrough needs the separate pending-completion protocol; this bool does
+// not establish that broader contract.
+fn try_resource_acquisitions_result_expr(
+    ok_type: RustType,
+    acquisitions: Vec<TryResourceAcquisition>,
+    mut body: Vec<RustStmt>,
+    body_forwards_result: bool,
+) -> RustExpr {
+    if !body_forwards_result {
+        body.push(return_stmt(None, true));
+    }
+    let mut protected = result_scope_call_expr(exception_result_type(ok_type.clone()), body);
+    for acquisition in acquisitions.into_iter().rev() {
+        let mut scope = acquisition.initializers;
+        scope.push(RustStmt::Let {
+            mutable: false,
+            name: "__java_twr_result".to_string(),
+            ty: None,
+            value: Some(protected),
+        });
+        scope.push(RustStmt::Let {
+            mutable: false,
+            name: "__java_twr_cleanup_result".to_string(),
+            ty: None,
+            value: Some(acquisition.close_result),
+        });
+        scope.push(RustStmt::Return(Some(primary_result_then_cleanup_result_expr(
+            "__java_twr_result", "__java_twr_cleanup_result", body_forwards_result,
+        ))));
+        protected = result_scope_call_expr(exception_result_type(ok_type.clone()), scope);
+    }
+    protected
+}
+
+pub(crate) fn try_with_resource_acquisitions_scope_stmt(
+    ok_type: RustType,
+    acquisitions: Vec<TryResourceAcquisition>,
+    body: Vec<RustStmt>,
+    body_forwards_result: bool,
+    outer_returns_result: bool,
+) -> RustStmt {
+    let protected = try_resource_acquisitions_result_expr(
+        ok_type.clone(), acquisitions, body, body_forwards_result,
+    );
+    // Reuse established completion/return policy after acquisition cleanup has
+    // already combined each failure with its actual protected primary result.
+    let body = if body_forwards_result {
+        vec![RustStmt::Return(Some(protected))]
+    } else {
+        vec![RustStmt::Expr(RustExpr::Try(Box::new(protected)))]
+    };
+    try_with_resources_scope_stmt(
+        ok_type, Vec::new(), body, Vec::new(), body_forwards_result, outer_returns_result,
+    )
+}
+
+pub(crate) fn try_with_resource_acquisitions_finally_scope_stmt(
+    ok_type: RustType,
+    acquisitions: Vec<TryResourceAcquisition>,
+    body: Vec<RustStmt>,
+    finally_body: Vec<RustStmt>,
+    body_forwards_result: bool,
+    outer_returns_result: bool,
+) -> RustStmt {
+    let protected = try_resource_acquisitions_result_expr(
+        ok_type.clone(), acquisitions, body, body_forwards_result,
+    );
+    let body = if body_forwards_result {
+        vec![RustStmt::Return(Some(protected))]
+    } else {
+        vec![RustStmt::Expr(RustExpr::Try(Box::new(protected)))]
+    };
+    try_with_resources_finally_scope_stmt(
+        ok_type, Vec::new(), body, Vec::new(), finally_body,
+        body_forwards_result, outer_returns_result,
+    )
+}
+
 pub(crate) fn try_with_resources_scope_stmt(
     ok_type: RustType,
     resource_initializers: Vec<RustStmt>,
@@ -2123,6 +2219,31 @@ mod tests {
     }
 
     #[test]
+    fn try_resource_acquisitions_nest_initializers_and_direct_primary_combinations() {
+        let acquisitions = ["a", "b"].into_iter().map(|name| TryResourceAcquisition {
+            initializers: vec![RustStmt::Let {
+                mutable: false, name: name.to_string(), ty: None,
+                value: Some(RustExpr::Try(Box::new(RustExpr::Call {
+                    function: Box::new(RustExpr::path([format!("acquire_{name}")])), args: Vec::new(),
+                }))),
+            }],
+            close_result: RustExpr::Call {
+                function: Box::new(RustExpr::path([format!("close_{name}")])), args: Vec::new(),
+            },
+        }).collect();
+        let stmt = try_with_resource_acquisitions_scope_stmt(
+            RustType::Named("i32".to_string()), acquisitions,
+            vec![return_stmt(Some(RustExpr::Literal("9".to_string())), true)], true, true,
+        );
+        let rendered = crate::emit::emit_statements(&[stmt], 0);
+        assert!(rendered.find("acquire_a()?").unwrap() < rendered.find("acquire_b()?").unwrap(), "{rendered}");
+        assert!(rendered.find("close_b()").unwrap() < rendered.find("close_a()").unwrap(), "{rendered}");
+        assert_eq!(rendered.matches("ex.add_suppressed(cleanup_ex)").count(), 3, "two per-resource primary combinations plus empty compatibility completion wrapper: {rendered}");
+        assert!(!rendered.contains("primary.add_suppressed(ex)"), "no detached cleanup accumulator may nest A under B when body is primary: {rendered}");
+        assert!(rendered.contains("return Ok(9)"), "pending body value must survive only successful cleanup: {rendered}");
+    }
+
+    #[test]
     fn try_with_resources_scope_rendering_stays_inside_exception_lowering() {
         let twr_unit_stmt = try_with_resources_scope_stmt(
             RustType::Unit,
@@ -2654,5 +2775,25 @@ mod tests {
                 }],
             }
         );
+    }
+}
+
+#[cfg(test)]
+mod twr_throw_completion_contracts {
+    use super::*;
+    #[test]
+    fn try_resource_terminating_unit_scope_returns_combined_result() {
+        let stmt=try_with_resource_acquisitions_scope_stmt(
+            RustType::Unit, Vec::new(),
+            vec![RustStmt::Return(Some(RustExpr::Call {
+                function:Box::new(RustExpr::path(["Err"])),
+                args:vec![RustExpr::path(["body_error"])],
+            }))], true, true,
+        );
+        let rendered=crate::emit::emit_statements(&[stmt],0);
+        assert!(rendered.contains("return match (__java_twr_result, __java_twr_cleanup_result)"), "{rendered}");
+        assert!(rendered.contains("(Err(mut ex), Err(cleanup_ex))"), "{rendered}");
+        assert!(rendered.contains("ex.add_suppressed(cleanup_ex)"), "{rendered}");
+        assert!(!rendered.contains("(Ok(()), Ok(())) => Ok(())"), "{rendered}");
     }
 }

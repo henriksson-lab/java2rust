@@ -174,7 +174,7 @@ use crate::exception_lowering::{
     throw_stmt_with_result_policy,
     try_catch_constructor_return_fallthrough_stmt, try_catch_finally_scope_stmt, try_catch_stmt,
     try_catch_value_fallthrough_stmt, try_finally_scope_stmt,
-    try_with_resources_finally_scope_stmt, try_with_resources_scope_stmt,
+    try_with_resources_scope_stmt,
 };
 use crate::exception_plan::{
     MethodExceptionPlan, ProgramExceptionPlan, ThrowExprPlan, TryBlockCompletion, TryStmtPlan,
@@ -28881,40 +28881,21 @@ fn lower_try_stmt(
                 ..ctx
             };
             let mut resource_env = env.clone();
-            let mut resource_initializers = Vec::new();
-            for resource in resources {
-                lower_stmt(
-                    resource,
-                    &mut resource_env,
-                    true,
-                    try_ctx,
-                    &ExprRefinements::default(),
-                    &mut resource_initializers,
-                );
-                learn_stmt_shapes(
-                    resource,
-                    &mut resource_env,
-                    ctx.current_local_shapes,
-                    try_ctx.signatures,
-                );
-            }
-            let body_terminates_with_value =
-                block_contains_effective_value_return(planned_body, ctx);
+            let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
+            let body_forwards_result = matches!(completion, TryBlockCompletion::Terminates)
+                || block_contains_effective_value_return(planned_body, ctx);
             let body = lower_block(planned_body, &mut resource_env, true, try_ctx);
-            let resource_cleanup_stmts =
-                try_resource_cleanup_stmts(resources, &resource_env, try_ctx, true);
-            let try_ok_type = if body_terminates_with_value {
+            let try_ok_type = if body_forwards_result {
                 ok_type.clone()
             } else {
                 RustType::Unit
             };
             (
-                vec![try_with_resources_scope_stmt(
+                vec![crate::exception_lowering::try_with_resource_acquisitions_scope_stmt(
                     try_ok_type,
-                    resource_initializers,
+                    acquisitions,
                     body,
-                    resource_cleanup_stmts,
-                    body_terminates_with_value,
+                    body_forwards_result,
                     true,
                 )],
                 planned_catches,
@@ -28925,49 +28906,30 @@ fn lower_try_stmt(
             resources,
             body: planned_body,
             finally_block,
-            completion: _,
+            completion,
         } => {
             let try_ctx = LowerCtx {
                 result_propagation_mode: ResultPropagationMode::Propagate,
                 ..ctx
             };
             let mut resource_env = env.clone();
-            let mut resource_initializers = Vec::new();
-            for resource in resources {
-                lower_stmt(
-                    resource,
-                    &mut resource_env,
-                    true,
-                    try_ctx,
-                    &ExprRefinements::default(),
-                    &mut resource_initializers,
-                );
-                learn_stmt_shapes(
-                    resource,
-                    &mut resource_env,
-                    ctx.current_local_shapes,
-                    try_ctx.signatures,
-                );
-            }
-            let body_terminates_with_value =
-                block_contains_effective_value_return(planned_body, ctx);
+            let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
+            let body_forwards_result = matches!(completion, TryBlockCompletion::Terminates)
+                || block_contains_effective_value_return(planned_body, ctx);
             let body = lower_block(planned_body, &mut resource_env, true, try_ctx);
-            let resource_cleanup_stmts =
-                try_resource_cleanup_stmts(resources, &resource_env, try_ctx, true);
             let finally_body =
                 lower_block(finally_block, &mut env.clone(), wrap_returns_in_ok, ctx);
-            let try_ok_type = if body_terminates_with_value {
+            let try_ok_type = if body_forwards_result {
                 ok_type
             } else {
                 RustType::Unit
             };
-            return try_with_resources_finally_scope_stmt(
+            return crate::exception_lowering::try_with_resource_acquisitions_finally_scope_stmt(
                 try_ok_type,
-                resource_initializers,
+                acquisitions,
                 body,
-                resource_cleanup_stmts,
                 finally_body,
-                body_terminates_with_value,
+                body_forwards_result,
                 wrap_returns_in_ok,
             );
         }
@@ -28983,41 +28945,23 @@ fn lower_try_stmt(
                 ..ctx
             };
             let mut resource_env = env.clone();
-            let mut resource_initializers = Vec::new();
-            for resource in resources {
-                lower_stmt(
-                    resource,
-                    &mut resource_env,
-                    true,
-                    try_ctx,
-                    &ExprRefinements::default(),
-                    &mut resource_initializers,
-                );
-                learn_stmt_shapes(
-                    resource,
-                    &mut resource_env,
-                    ctx.current_local_shapes,
-                    try_ctx.signatures,
-                );
-            }
-            let body_terminates_with_value = block_contains_value_return(planned_body);
+            let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, try_ctx);
+            let body_forwards_result = matches!(completion, TryBlockCompletion::Terminates)
+                || block_contains_effective_value_return(planned_body, ctx);
             let catches_have_value_return = planned_catches
                 .iter()
                 .any(|catch| block_contains_effective_value_return(&catch.body, ctx));
             let body = lower_block(planned_body, &mut resource_env, true, try_ctx);
-            let resource_cleanup_stmts =
-                try_resource_cleanup_stmts(resources, &resource_env, try_ctx, true);
-            let try_ok_type = if body_terminates_with_value {
+            let try_ok_type = if body_forwards_result {
                 ok_type.clone()
             } else {
                 RustType::Unit
             };
-            let twr_body = vec![try_with_resources_scope_stmt(
+            let twr_body = vec![crate::exception_lowering::try_with_resource_acquisitions_scope_stmt(
                 try_ok_type.clone(),
-                resource_initializers,
+                acquisitions,
                 body,
-                resource_cleanup_stmts,
-                body_terminates_with_value,
+                body_forwards_result,
                 true,
             )];
             let catch_arms = planned_catches
@@ -29049,7 +28993,7 @@ fn lower_try_stmt(
                 .collect();
             let finally_body =
                 lower_block(finally_block, &mut env.clone(), wrap_returns_in_ok, ctx);
-            if !body_terminates_with_value
+            if !body_forwards_result
                 && matches!(completion, TryBlockCompletion::FallsThroughUnit)
                 && catches_have_value_return
             {
@@ -29574,6 +29518,109 @@ fn rust_stmts_definitely_terminate_local(stmts: &[RustStmt]) -> bool {
         stmts.last(),
         Some(RustStmt::Return(_) | RustStmt::Break(_) | RustStmt::Continue(_))
     )
+}
+
+fn lower_try_resource_acquisitions(
+    resources: &[Stmt],
+    env: &mut ShapeEnv,
+    ctx: LowerCtx,
+) -> Vec<crate::exception_lowering::TryResourceAcquisition> {
+    let mut acquisitions = Vec::new();
+    for resource in resources {
+        let mut initializers = Vec::new();
+        let initializer_ctx = LowerCtx { current_stmt: Some(resource), ..ctx };
+        lower_stmt(resource, env, true, initializer_ctx, &ExprRefinements::default(), &mut initializers);
+        learn_stmt_shapes(resource, env, ctx.current_local_shapes, ctx.signatures);
+        let Stmt::VarDecl { name, .. } = resource else {
+            unreachable!("resource acquisition requires the existing declaration admission");
+        };
+        let receiver = Expr::Var(name.clone());
+        let actual = infer_expr_shape_with_context(&receiver, env, ctx.expr_shape_context());
+        let required_ty = actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone());
+        let mutable_value_receiver = concrete_java_type_name(&required_ty).is_some_and(|owner| {
+            !source_shared_storage_placement(owner, ctx).shared()
+                && source_receiver_method_requires_mutable_signature(&required_ty, "close", ctx)
+        });
+        if mutable_value_receiver {
+            // Java's final resource binding still permits mutation of an owned
+            // inline value receiver. Canonical shared headers never need this.
+            for stmt in &mut initializers {
+                if let RustStmt::Let { name: binding, mutable, .. } = stmt {
+                    if binding == env.binding_access_name(name).unwrap_or(name) { *mutable = true; }
+                }
+            }
+        }
+        let close_result = if let Some(element_ty) = actual.optional_element_type() {
+            let binding = "__java_twr_resource";
+            let mut required = optional_element_slot_shape_with_facts(&actual, element_ty, ctx.facts);
+            required.ownership = if mutable_value_receiver {
+                OwnershipShape::MutableBorrow
+            } else {
+                OwnershipShape::SharedBorrow
+            };
+            required.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            let mut close_env = env.clone();
+            close_env.insert_local_shape(binding, required.clone());
+            let mut close_prelude = Vec::new();
+            let close_binding = if source_receiver_is_implemented_shared_local_handle(&required.java_ty, ctx) {
+                // The Some pattern is &Rc/&Arc of the canonical source header,
+                // not &Source payload. Recover one owning header before using
+                // the ordinary source companion; no payload guard crosses close.
+                let mut owned = required.clone();
+                owned.ownership = OwnershipShape::Owned;
+                let owner = "__java_twr_resource_owner";
+                let value = lower_expr_for_slot(
+                    &Expr::Var(binding.to_string()), &close_env,
+                    Slot::Assignment(owned.clone()), ctx,
+                );
+                close_prelude.push(RustStmt::Let {
+                    mutable: false, name: owner.to_string(), ty: None, value: Some(value),
+                });
+                close_env.insert_local_shape(owner, owned);
+                owner
+            } else { binding };
+            let close = Expr::Call {
+                type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(close_binding.to_string()))),
+                name: "close".to_string(), args: Vec::new(), resolved: None,
+            };
+            let lowered = lower_expr_with_refinements(&close, &close_env, ctx, &ExprRefinements::default());
+            let captured = crate::exception_lowering::try_resource_invocation_result_expr(lowered);
+            let captured = if close_prelude.is_empty() { captured } else {
+                RustExpr::Block { stmts: close_prelude, tail: Some(Box::new(captured)) }
+            };
+            RustExpr::Match {
+                expr: Box::new(receiver_method_call_projection_exact(
+                    lower_expr(&receiver, env, ctx),
+                    if mutable_value_receiver { "as_mut" } else { "as_ref" }, Vec::new(),
+                )),
+                arms: vec![
+                    RustMatchArm { pattern: format!("Some({binding})"), body: captured },
+                    RustMatchArm {
+                        pattern: "None".to_string(),
+                        body: RustExpr::Call {
+                            function: Box::new(RustExpr::path(["Ok"])),
+                            args: vec![RustExpr::Tuple(Vec::new())],
+                        },
+                    },
+                ],
+            }
+        } else {
+            let close = Expr::Call {
+                type_args: Vec::new(), receiver: Some(Box::new(receiver)),
+                name: "close".to_string(), args: Vec::new(), resolved: None,
+            };
+            crate::exception_lowering::try_resource_invocation_result_expr(
+                lower_expr_with_refinements(&close, env, ctx, &ExprRefinements::default()),
+            )
+        };
+        // Capture all null guarding and invocation effects as one Result<()>.
+        // Neither match arm transfers control out of the acquisition scope.
+        let close_result = crate::exception_lowering::try_resource_invocation_result_expr(
+            RustExpr::Try(Box::new(close_result)),
+        );
+        acquisitions.push(crate::exception_lowering::TryResourceAcquisition { initializers, close_result });
+    }
+    acquisitions
 }
 
 fn try_resource_cleanup_stmts(
@@ -108483,12 +108530,13 @@ fn current_planned_local_shape_for_expr(
     let Expr::Var(name) = expr else {
         return None;
     };
-    if let Some(binding) = env.binding_id(name)
-        && let Some(plan) = ctx
-            .signatures
+    if let Some(binding) = env.binding_id(name) {
+        // A known lexical binding is authoritative even when this callable's
+        // plan has no entry for it. In particular a synthetic SAM parameter
+        // must not borrow a later same-named resource/local's storage shape.
+        return ctx.signatures
             .local_plan_by_binding(ctx.current_local_shapes, binding)
-    {
-        return Some(plan.shape().clone());
+            .map(|plan| plan.shape().clone());
     }
     // Stream/lambda bodies are lowered through a nested ShapeEnv that can
     // know the emitted access name without retaining the parser binding id.
@@ -123722,6 +123770,64 @@ class Child extends Base {}
         );
     }
 
+    #[test]
+    fn source_callback_binding_identity_never_selects_a_sibling_local_plan() {
+        let base=lower_test_ctx_with_facts(FactSet::default());
+        let ty=JavaType::Named{name:"Resource".into(),args:vec![]};
+        let required=RustSlotShape::for_storage(ty.clone());
+        let mut optional=required.clone();optional.java_ty=crate::types::nullable_java_type(ty.clone());
+        let actual=crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Local,"value",1);
+        let sibling=crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Local,"value",3);
+        let mut env=ShapeEnv::new();
+        env.insert_param_shape_with_java_type_and_binding("value",required.clone(),ty.clone(),Some(actual.clone()));
+        let locals=vec![LocalPlan::new(sibling,"value".into(),ty.clone(),optional.clone(),false)];
+        let ctx=LowerCtx{current_local_shapes:&locals,..base};
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&env,ctx),None,"known binding miss must not select later nullable resource by name");
+        let mut exact=locals.clone();exact.insert(0,LocalPlan::new(actual,"value".into(),ty,required.clone(),false));
+        let ctx=LowerCtx{current_local_shapes:&exact,..base};
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&env,ctx),Some(required));
+        let idless=ShapeEnv::new();
+        let ctx=LowerCtx{current_local_shapes:&locals,..base};
+        assert_eq!(current_planned_local_shape_for_expr(&Expr::Var("value".into()),&idless,ctx),Some(optional),"compatibility name fallback remains for environments with no binding identity");
+    }
+    #[test]
+    fn source_callback_binding_identity_shared_resource_hook_uses_actual_input_carrier() {
+        let translation=std::thread::Builder::new().stack_size(8*1024*1024)
+            .spawn(||crate::translate_source(include_str!("../tests/fixtures/SharedResourceCleanupProbe.java")).rust)
+            .unwrap().join().unwrap();
+        let owner=translation.split("impl SharedResourceCleanupProbe {").nth(1).expect("source owner");
+        let method=owner.split("pub fn main").nth(1).expect("source main").split("pub fn ").next().unwrap();
+        assert!(method.contains("move |value: std::sync::Arc<"),"actual Hook entry ABI: {method}");
+        assert!(!method.contains("value.as_ref().is_some_and"),"other TWR value binding must not retag Hook argument nullable: {method}");
+        assert!(method.contains("ptr_eq"),"canonical reference identity kept: {method}");
+    }
+    #[test]
+    fn source_callback_binding_identity_keeps_required_and_nullable_inputs() {
+        let translation=std::thread::Builder::new().stack_size(8*1024*1024).spawn(||crate::translate_source(r#"
+            class CallbackInputIdentity {
+                static Resource published;
+                static class Resource { int number; Resource(){published=this;number=1;} }
+                interface Required {boolean run(Resource value);}
+                interface Nullable {boolean run(Resource value);}
+                static boolean required(){Resource expected=new Resource();Required hook=value->value==expected;Resource value=null;return hook.run(expected);}
+                static boolean nullable(){Resource expected=new Resource();Nullable hook=value->value==expected;boolean missing=hook.run(null);return hook.run(expected)&&!missing;}
+            }
+        "#).rust).unwrap().join().unwrap();
+        let owner=translation.split("impl CallbackInputIdentity {").nth(1).expect("source owner");
+        let method=|name:&str|owner.split(&format!("pub fn {name}")).nth(1).expect("source method").split("pub fn ").next().unwrap();
+        let required=method("required");assert!(required.contains("value: std::sync::Arc<"),"{required}");
+        assert!(required.contains("ptr_eq"),"{required}");assert!(!required.contains("value.as_ref().is_some_and"),"{required}");
+        let nullable=method("nullable");assert!(nullable.contains("value: Option<std::sync::Arc<"),"{nullable}");
+        let optional_identity = nullable.contains("is_some_and")
+            || (nullable.contains("(Some(left), Some(right))")
+                && nullable.contains("(None, None) => true")
+                && nullable.contains("_ => false"));
+        assert!(optional_identity && nullable.contains("ptr_eq"),
+            "nullable identity handles present, equal-null, and mixed-null carriers: {nullable}");
+        assert!(nullable.contains("None::<std::sync::Arc<") && nullable.contains("&& !missing"),
+            "the real null argument is invoked and its identity result is checked: {nullable}");
+    }
+
     fn lower_test_ctx_with_facts(facts: FactSet) -> LowerCtx<'static> {
         let program = Box::leak(Box::new(Program::default()));
         let facts = Box::leak(Box::new(facts));
@@ -128922,6 +129028,46 @@ class Source {
 
         assert!(boxed_dyn_receiver_is_borrowed_box(&borrowed));
         assert!(!boxed_dyn_receiver_is_borrowed_box(&owned));
+    }
+
+    #[test]
+    fn twr_resource_initializer_uses_exact_binding_liveness_for_retained_header() {
+        let parsed = parse_java_source(r#"
+class ResourceInitializerLiveness {
+    void run() { try (Resource first = make(); Wrapper second = new Wrapper(first)) {} }
+}
+"#);
+        let method = parsed.program.types[0].members.iter().find_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        }).unwrap();
+        let body = method.body.as_ref().unwrap();
+        let guarded = &body.statements[0];
+        let Stmt::Try { resources, .. } = guarded else { panic!("expected resource try") };
+        let liveness = crate::liveness::LivenessAnalysis::for_body(body);
+        let env = ShapeEnv::default();
+        let base = LowerCtx { liveness: &liveness, current_stmt: Some(guarded), ..lower_test_ctx() };
+        assert_eq!(MoveUseContext::new(base).copy_before_consume("first", &env), Some(false),
+            "wholeTry context has no first resource binding and cannot be used for initializer ownership");
+        let exact = LowerCtx { current_stmt: Some(&resources[1]), ..base };
+        assert_eq!(MoveUseContext::new(exact).copy_before_consume("first", &env), Some(true),
+            "source header remains live for its implicit close after wrapper construction");
+    }
+
+    #[test]
+    fn twr_resource_initializer_retains_owned_constructor_argument_header() {
+        let translated = std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+            .spawn(|| crate::translate_source(include_str!("../tests/fixtures/SourceWrapperAliasProbe.java")))
+            .unwrap().join().unwrap();
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        let owner = translated.rust.split("impl SourceWrapperAliasProbe {").nth(1).expect("source owner");
+        let main = owner.split("pub fn main").nth(1).expect("source main");
+        let start = main.find("SourceWrapperAliasProbe_Wrapper::new(").expect("selected wrapper constructor");
+        let call = main[start..].split(';').next().unwrap();
+        assert!(call.contains("clone") && (call.contains("&first") || call.contains("first.clone()")),
+            "second initializer copies the canonical header required by first cleanup: {call}");
+        assert!(!call.contains("::new(first)"), "initializer must not consume cleanup's header: {call}");
+        let close = main.find("SourceWrapperAliasProbe_Resource::close_with_outer(").expect("canonical source close");
+        assert!(start < close, "resource closes after the retained wrapper is acquired");
     }
 
     #[test]
@@ -138788,5 +138934,71 @@ mod shared_number_primitive_field_contracts {
         let body = owner.split("pub fn compute").nth(1).expect("source Math consumer");
         assert!(body.contains("Math::abs("), "parsed source Math owns its result: {body}");
         assert!(!body.contains("wrapping_abs()"), "source Math is not the native intrinsic: {body}");
+    }
+}
+
+
+
+#[cfg(test)]
+mod twr_throw_completion_contracts {
+    #[test]
+    fn try_resource_throw_only_forwards_polymorphic_callable_result() {
+        let rust = std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            crate::translate_source(r#"
+class TwrThrowCompletion {
+    static final class Resource implements AutoCloseable { public void close() {} }
+    static void thrown() { try(Resource resource=new Resource()) { throw new IllegalArgumentException(); } }
+    static int caught() { try(Resource resource=new Resource()) { throw new IllegalArgumentException(); }
+        catch(IllegalArgumentException failure) { return 3; } }
+    static int finalized() { try(Resource resource=new Resource()) { throw new IllegalArgumentException(); }
+        finally { int ignored=4; } }
+}
+"#).rust
+        }).unwrap().join().unwrap();
+        let owner=rust.split("impl TwrThrowCompletion {").nth(1).expect("source owner implementation");
+        for name in ["thrown", "caught", "finalized"] {
+            let method=owner.split(&format!("pub fn {name}")).nth(1).expect("source method")
+                .split("pub fn ").next().unwrap();
+            assert!(method.contains("return match (__java_twr_result, __java_twr_cleanup_result)"), "{method}");
+            assert!(!method.contains("(Ok(()), Ok(())) => Ok(())"), "terminating scope must forward its callable Result payload: {method}");
+            if name != "thrown" {
+                assert!(method.contains("let __java_twr_result = (|| -> Result<i32, JavaException>"), "throw-only Err must remain polymorphic, not Result<Unit>: {method}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod twr_nullable_shared_close_contracts {
+    #[test]
+    fn nullable_source_resource_copies_header_before_reentrant_companion_close() {
+        let rust=std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            crate::translate_source(r#"
+class TwrNullableSharedClose {
+    interface Hook { void run(); }
+    static Resource published;
+    static final class Resource implements AutoCloseable {
+        int count;
+        Hook hook;
+        Resource(Hook hook) { this.hook=hook; published=this; }
+        public void close() { count++; if(hook != null) hook.run(); }
+    }
+    static Resource choose(boolean present) {
+        return present ? new Resource(() -> { published.count++; }) : null;
+    }
+    static void closeNullable(boolean present) {
+        try(Resource value=choose(present)) { }
+    }
+}
+"#).rust
+        }).unwrap().join().unwrap();
+        let owner=rust.split("impl TwrNullableSharedClose {").nth(1).expect("source owner implementation");
+        let method=owner.split("pub fn close_nullable").nth(1).expect("source method")
+            .split("pub fn ").next().unwrap();
+        assert!(method.contains("Some(__java_twr_resource)"), "{method}");
+        assert!(method.contains("let __java_twr_resource_owner = std::clone::Clone::clone(__java_twr_resource)"), "copy header from proven carrier borrow: {method}");
+        assert!(method.contains("close_with_outer"), "full source companion route: {method}");
+        assert!(!method.contains("__java_twr_resource.lock()"), "no guard across user close: {method}");
+        assert!(!method.contains("__java_twr_resource.borrow_mut()"), "{method}");
     }
 }

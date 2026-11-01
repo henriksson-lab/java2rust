@@ -4454,12 +4454,8 @@ pub fn plan_try_stmt<'a>(
         if !try_resources_are_declarations(resources) {
             return TryStmtPlan::Unsupported;
         }
-        if catches
-            .iter()
-            .any(|catch| !block_terminates_with_exception_boundary(&catch.body))
-        {
-            return TryStmtPlan::Unsupported;
-        }
+        // Catch continuations are lowered by the same existing catch scope as
+        // ordinary try. Resource cleanup completes before catch selection.
         return TryStmtPlan::WithResources {
             resources,
             body,
@@ -7019,6 +7015,26 @@ class SpecificProblem extends BaseProblem {}
             ),
             vec!["BaseProblem".to_string(), "SpecificProblem".to_string()]
         );
+    }
+
+    #[test]
+    fn try_resource_catch_fallthrough_is_admitted_after_resource_cleanup() {
+        let parsed = crate::parser::parse_java_source(r#"
+class ResourceCatch {
+    static void run(AutoCloseable resource) {
+        boolean caught = false;
+        try (AutoCloseable acquired = resource) { throw new IllegalStateException(); }
+        catch (IllegalStateException error) { caught = true; }
+        if (!caught) throw new AssertionError();
+    }
+}
+"#);
+        let method = parsed.program.types[0].members.iter().find_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        }).unwrap();
+        let Stmt::Try { resources, body, catches, finally_block } = &method.body.as_ref().unwrap().statements[1] else { panic!("expected resource try") };
+        assert!(matches!(plan_try_stmt(resources, body, catches, finally_block.as_ref()), TryStmtPlan::WithResources { .. }));
+        assert_eq!(plan_block_exception_completion(&catches[0].body), TryBlockCompletion::FallsThroughUnit);
     }
 
     #[test]

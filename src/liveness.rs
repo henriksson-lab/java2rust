@@ -752,6 +752,12 @@ impl LivenessAnalysis {
                     remove_catch_binding(stmt, catch, &mut reads);
                     guarded_floor.extend(reads);
                 }
+                if self.pass == Pass::Reads {
+                    guarded_floor.extend(resources.iter().filter_map(|resource| match resource {
+                        Stmt::VarDecl { name, .. } => Some(Binding::new(name, stmt_id(resource))),
+                        _ => None,
+                    }));
+                }
                 live = self.block_live_in(body, &live, loop_live);
                 self.add_live_floor_to_block(body, &guarded_floor);
                 // A terminating guarded body (for example, `return`) clears
@@ -1207,6 +1213,20 @@ mod tests {
             !live.contains(&Binding::new("value", OUTER_DECL)),
             "a read of a switch pattern-label binding must not keep the outer same-name binding live: {live:?}"
         );
+    }
+
+    #[test]
+    fn try_resource_cleanup_keeps_exact_binding_live_across_return() {
+        let body = Block { statements: vec![Stmt::Try {
+            resources: vec![decl("resource", var("input"))],
+            body: Block { statements: vec![Stmt::Return(Some(var("resource")))] },
+            catches: Vec::new(), finally_block: None,
+        }] };
+        let Stmt::Try { resources, body: guarded, .. } = &body.statements[0] else { unreachable!() };
+        let analysis = LivenessAnalysis::for_body(&body);
+        assert_eq!(analysis.binding_is_live_after(&guarded.statements[0], "resource"), Some(true));
+        assert_eq!(analysis.declaration_site_at(&guarded.statements[0], "resource"), Some(super::stmt_id(&resources[0])));
+        assert_eq!(analysis.binding_is_live_after(&body.statements[0], "resource"), Some(false), "resource scope must not leak into caller continuation");
     }
 
     #[test]

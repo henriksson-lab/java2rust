@@ -3773,3 +3773,50 @@ no measured performance gain claimed. No scratch outputs enter this commit.
 Evidence: s41/canonical-construction-preservation/results.json;
 rng-canonical-caller-recheck/results.json; current-all-eight-source-pin-audit.json;
 csv-shared-resource-entry/original-java-audit.json; checkpoint.json.
+
+2026-11-01 ordinary resource cleanup and binding checkpoint
+
+General five-file translator batch: nested per-resource acquisition/cleanup
+Result scopes, failed-later-acquisition cleanup, nullable resource skip, complete
+source companion dispatch with canonical header retention, direct suppression
+onto actual primary, terminating throw-only callable Result forwarding, and
+implicit close callgraph/usage/liveness. Source callback local-plan lookup now
+respects exact BindingId even on lookup miss; it cannot select a later sibling
+resource's nullable plan by name. Initializers lower under their exact original
+Stmt, exposing existing liveness-driven header copying when a wrapper retains
+an earlier resource. No payload clones or pinned source edits.
+
+Four unchanged Java fixtures validate ordinary cleanup8, nullable completion6,
+throw/catch/finally4 branches and source-wrapper alias identity/mutation/order.
+All standalone/production runtime checks pass: eight new tests plus six earlier
+constructor/Result-discharge preservation tests. Thirty-four unique focused
+contracts pass across recorded epochs. R4 runtime12/12, R5 full cargo check--tests
+and binding3/3 pass (test-only comparison assertion accepts both valid nullable
+identity renderings), R6 exact-initializer units and alias/cleanup runtime8/8
+pass. The original R3 failures remain as first-loss evidence. Final compile
+check is recorded separately in the consolidated results. Guards2056/2058 were
+unchanged during their corresponding verification runs.
+
+The removed callback entry-storage wrapper was an unproven hypothesis: actual
+output showed missing exact-binding lookup falling through to a different local
+by name. The delivered fix preserves original source/SAM/body carriers and
+repairs binding authority. Valid two-nullable identity match syntax is retained.
+
+Production audit covers all eight exact pinned source scopes plus Text's declared
+Lang dependency. Codec has nine resource sites; other first-five targets none.
+IO/Lang/Text paths include IOUtils nullable suppliers/captured first resources,
+PathUtils failed second acquisition/catch fallback, Text UrlStringLookup wrapper
+retention and Tailer old-reader aliases. No escaping resource-loop jumps or
+partial-return fallthrough found. The larger Completion framework and its13/4/7
+JVM-only oracles are archived unapplied, with no runtime acceptance claim. Native
+wrapper diagnosis separately exposes missing InputStreamReader.close support.
+
+Current all-eight acceptance remains2/8 module scopes. No new frozen full-corpus
+claim follows from focused results. Last complete source077ee measurement plus
+caller ABI rechecks covers11/12 preservation gates; CSV18/twoinvalid remains the
+last measured failure. Evidence: shared-resource-cleanup-consolidated-results.json,
+shared-resource-cleanup-r4-results.json, -r5-results.json, -r6-results.json;
+csv-resource-initializer-alias-entry/; twr-production-scope-audit/;
+first-five-production-twr-audit/. A proposed future isolated preservation capsule
+keeps frozen runtime/scripts/callers outside the active worktree; syntax/path
+checks only so far, first actual launch still requires validation.

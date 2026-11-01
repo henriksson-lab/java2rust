@@ -25,17 +25,30 @@ Codec's 128 resources and Text's declared Lang3.14.0 dependency were rechecked
 against original Git blob bytes; source-root censuses and encodings remain
 unchanged. The audit covers 1,210 scoped source/resource/POM blobs.
 
-Next audited batches address canonical shared resource cleanup and native
-Consumer identity across wildcard/Object views. Cleanup needs nested resource
-acquisition, null skips, source companion dispatch, flat suppressed-exception
-ordering and implicit close effects/liveness. An unchanged eight-case Java
-oracle passes twice. Consumer needs a required original callback root in its
-emitted Java carrier; the legacy optional-root facade cannot prove cast-back.
-These changes and instantiated Spliterator ancestry remain scratch drafts,
-with no runtime or corpus acceptance claim. Evidence is under
+The subsequent ordinary resource-cleanup batch passes 34 focused contracts
+and 14 runtime checks across four new Java fixtures and the earlier constructor
+and Result-discharge probes. Resource acquisition is nested so a later failure
+closes earlier resources; null resources are skipped, source companions retain
+canonical handles across callbacks, and close errors attach directly to the
+actual primary exception. Implicit close calls participate in usage/liveness.
+Each initializer now queries liveness at its own declaration, preserving the
+first handle when a second resource wraps it. Callback shape lookup respects
+binding identity even when its exact plan is missing. Full-corpus measurement
+of this batch remains pending; the frozen results above retain their scope.
+
+All-eight pinned-source resource audits identify ordinary cleanup, nullable
+suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
+Complex escaping-loop and partial-return completion remains an unaccepted,
+unapplied draft; those patterns were not found in the audited resource sites.
+Native InputStreamReader.close still needs separate runtime support. Consumer
+identity across wildcard/Object views needs a required original callback root;
+its 13 runtime-model tests pass, while compiler integration and the unchanged
+18-case oracle remain unaccepted. Instantiated Spliterator ancestry/traversal
+also remains separate work. Evidence is under
 .tmp/commons-sweep/s41/canonical-construction-preservation/,
 .tmp/commons-sweep/s41/rng-canonical-caller-recheck/ and
-.tmp/commons-sweep/s41/current-all-eight-source-pin-audit.json.
+.tmp/commons-sweep/s41/current-all-eight-source-pin-audit.json;
+shared-resource-cleanup-consolidated-results.json records the focused batch.
 
 The dated progress entries below retain their original producer labels.
 

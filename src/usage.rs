@@ -2959,15 +2959,37 @@ fn collect_call_graph_edges_from_stmt(
             catches,
             finally_block,
         } => {
+            let outer_types = context.type_env.clone();
+            let outer_handled = context.handled_catch_types.clone();
+            if catch_clauses_do_not_rethrow_checked_exceptions(catches, facts) {
+                for catch in catches {
+                    for ty in &catch.types {
+                        if !context.handled_catch_types.contains(ty) {
+                            context.handled_catch_types.push(ty.clone());
+                        }
+                    }
+                }
+            }
             for resource in resources {
                 collect_call_graph_edges_from_stmt(resource, graph, context, facts);
+                context.type_env.learn_stmt(resource);
             }
-            if catch_clauses_do_not_rethrow_checked_exceptions(catches, facts) {
-                let mut try_context = context.with_handled_exception_boundary(catches);
-                collect_call_graph_edges_from_block(body, graph, &mut try_context, facts);
-            } else {
-                collect_call_graph_edges_from_block(body, graph, context, facts);
+            collect_call_graph_edges_from_block(body, graph, context, facts);
+            // Synthetic close has no callbacks or identity-bearing expression
+            // nodes. The persistent graph stores owned callable identities,
+            // never this temporary Expr address. Resource declaration binding
+            // identity remains the authoritative site in usage/liveness.
+            for resource in resources.iter().rev() {
+                if let Stmt::VarDecl { name, .. } = resource {
+                    let close = Expr::Call {
+                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
+                        name: "close".to_string(), args: Vec::new(), resolved: None,
+                    };
+                    collect_call_graph_edges_from_expr(&close, graph, context, facts);
+                }
             }
+            context.type_env = outer_types;
+            context.handled_catch_types = outer_handled;
             for catch in catches {
                 collect_call_graph_edges_from_block(&catch.body, graph, context, facts);
             }
@@ -5606,6 +5628,7 @@ fn analyze_stmt(
             finally_block,
         } => {
             let saved_resource_bindings = save_direct_var_decl_bindings(facts, resources);
+            let mut resource_env = type_env.clone();
             for resource in resources {
                 analyze_stmt(
                     resource,
@@ -5617,9 +5640,10 @@ fn analyze_stmt(
                     field_names,
                     field_types,
                     semantic_facts,
-                    type_env,
+                    &resource_env,
                     source_return_nullability,
                 );
+                resource_env.learn_stmt(resource);
             }
             analyze_scoped_statements(
                 &body.statements,
@@ -5631,9 +5655,22 @@ fn analyze_stmt(
                 field_names,
                 field_types,
                 semantic_facts,
-                type_env,
+                &resource_env,
                 source_return_nullability,
             );
+            for resource in resources.iter().rev() {
+                if let Stmt::VarDecl { name, .. } = resource {
+                    let close = Expr::Call {
+                        type_args: Vec::new(), receiver: Some(Box::new(Expr::Var(name.clone()))),
+                        name: "close".to_string(), args: Vec::new(), resolved: None,
+                    };
+                    analyze_expr(
+                        &close, facts, current_type, current_super_type, internal_methods,
+                        field_names, field_types, semantic_facts, &resource_env,
+                        source_return_nullability,
+                    );
+                }
+            }
             restore_scoped_binding_uses(facts, saved_resource_bindings);
             for catch in catches {
                 let mut catch_env = type_env.clone();
@@ -14557,6 +14594,28 @@ class InlineValues {
             }),
             "{graph:#?}"
         );
+    }
+
+    #[test]
+    fn try_resource_implicit_close_has_selected_source_effect_edge() {
+        let parsed = crate::parser::parse_java_source(r#"
+class Resource implements AutoCloseable {
+    public void close() { throw new IllegalStateException("close"); }
+}
+class Cleanup {
+    static void close() {}
+    static void release(Resource input) { try (Resource value = input) {} }
+}
+"#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let graph = build_call_graph_with_facts(&resolved.program, &resolved.facts);
+        let release = CallableKey::method_identity("Cleanup", "release");
+        let resource_close = CallableKey::method_identity("Resource", "close");
+        assert!(graph.edges().iter().any(|edge| edge.caller() == &release && edge.callee() == &resource_close), "{graph:#?}");
+        assert!(!graph.edges().iter().any(|edge| edge.caller() == &release && edge.callee() == &CallableKey::method_identity("Cleanup", "close")), "{graph:#?}");
+        let usage = analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        let release_usage = usage.current_rust_method_usage("Cleanup", "release").unwrap();
+        assert!(release_usage.call_sites().iter().any(|call| call.name == "close" && call.receiver_type.as_ref().is_some_and(|ty| crate::types::without_nullable(ty) == &JavaType::Named { name: "Resource".into(), args: Vec::new() })), "{release_usage:#?}");
     }
 
     #[test]
