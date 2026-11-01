@@ -445,7 +445,15 @@ pub fn lower_program_with_facts(
 ) -> LoweredProgram {
     let mut original_unit = program.clone();
     crate::resolve::normalize_native_optional_units(&mut [&mut original_unit]);
-    lower_program_with_facts_already_canonical(&original_unit, diagnostics, facts)
+    let scoped_facts = original_unit_protocol_facts(&original_unit, facts);
+    lower_program_with_facts_already_canonical(&original_unit, diagnostics, &scoped_facts)
+}
+
+fn original_unit_protocol_facts(program: &Program, facts: &FactSet) -> FactSet {
+    let mut scoped = facts.clone();
+    scoped.source_spliterator_ancestry =
+        crate::java_spliterator_plan::collect_original_units(&[program]);
+    scoped
 }
 
 /// The caller normalized each original compilation unit before merging.
@@ -139068,5 +139076,25 @@ mod retained_native_sam_input_emission_tests {
                 || signature.contains("FnMut(Box<dyn RetainedInputBoundary_Provider>)"),"source inline descriptor stays grounded Provider: {signature}");
             assert!(!signature.contains("dyn std::any::Any"),"retained Object ABI must not replace inline descriptor: {signature}");
         }).expect("spawn actual emission").join().expect("actual emission assertions");
+    }
+}
+
+#[cfg(test)]
+mod original_spliterator_context_tests {
+    use super::*;
+
+    #[test]
+    fn source_spliterator_raw_lowering_replaces_stale_context_witnesses() {
+        let native = crate::parser::parse_java_source("import java.util.Spliterator; interface Source extends Spliterator<String> {}").program;
+        let plain = crate::parser::parse_java_source("interface Source {}").program;
+        let mut old = FactSet::default();
+        old.source_spliterator_ancestry = crate::java_spliterator_plan::collect_original_units(&[&native]);
+        assert_eq!(old.source_spliterator_ancestry.origins.len(), 1);
+        let fresh = original_unit_protocol_facts(&plain, &old);
+        assert!(fresh.source_spliterator_ancestry.origins.is_empty());
+        assert_eq!(old.source_spliterator_ancestry.origins.len(), 1, "the caller's previous context is immutable");
+        let restored = original_unit_protocol_facts(&native, &fresh);
+        assert_eq!(restored.source_spliterator_ancestry.origins.len(), 1,
+            "a fresh producer replaces old tombstones instead of merging unrelated contexts");
     }
 }

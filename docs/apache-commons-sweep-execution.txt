@@ -4134,3 +4134,34 @@ missing evidence remains explicitly unsupported, never fabricated CCE.
 Evidence: rng-spliterator-current-physical-diagnostic/audit.json. This resolves
 the feasibility question for the physical callback bridge while preserving
 the remaining compiler ownership/ancestry/signature/projection requirements.
+
+2026-11-01: original-unit Spliterator ancestry and consumed planning foundation
+
+Added scoped bound ancestry, per-owner conservative failures and context-stable
+facts before import merging; single/context/batch and raw-lowering ingress
+replace stale context evidence. Real signature inventories consume the facts
+as pending source protocol plans, with proposed source storage kept separate
+from actual storage and unselected declaration-keyed operation candidates.
+No native source adapter, nullable split ABI or new storage is activated.
+
+Compiled-class scope/access matrices distinguish header from body lookup,
+nearest enclosing frames, private/package hiding and interface member access.
+Parser loss of String's original qualified spelling is explicit UnresolvedAtom;
+it cannot become typed-slot evidence. Known source Provider items retain exact
+identity. Conflicts/plain/rejected owner updates cannot resurrect old proofs.
+All original pinned corpus inputs and acceptance requirements are unchanged.
+
+R16 passes35 ancestry checks plus7 planning/lifetime checks (41 new checks and
+one existing control),5 preservation contracts (4 actual generated execution
+paths plus1 emission-only check), and cargo check --tests. Every per-step and
+final2095-input hash guard passes. Initial session24532 and controller81789 are
+terminal/reaped0; failed R14/R15 logs remain with diagnosed corrections and no
+waivers. Independent report and complete logs:
+.tmp/commons-sweep/s41/native-spliterator-foundation-r16/.
+Normal producer frozen from actual Cargo bin artifact:
+/tmp/java2rust-s41-native-spliterator-foundation-r16/translator-native-spliterator-foundation-r16
+SHA256 b128d493f0e073bff4a6ccf1b3cad142c4288c99f6810a045ee3749712361430.
+No new full-corpus measurement: the latest RNG3-error and frozen f569 full12
+results remain historical evidence. All-eight goal remains active at2/8 module
+scopes. Next: prove inherited canonical-owner replay/companions, then implement
+all4 native operation facets and stream traversal/parallel contracts.

@@ -13607,6 +13607,7 @@ fn native_contract_inventory(
 ) -> crate::plan_contracts::NativeContractInventory {
     use crate::plan_contracts::{NativeContractInventory, NativeRequirement, NativeSlotKey};
     let mut inventory = NativeContractInventory {
+        source_spliterator_plans: crate::java_spliterator_plan::plan(program,facts,usage),
         generic_edges: constraints.generic_allocation_edges.clone(),
         initializer_edges: constraints.initializer_storage_edges.clone(),
         ..NativeContractInventory::default()

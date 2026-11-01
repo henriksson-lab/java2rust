@@ -164,3 +164,85 @@ open; the latest full twelve-step preservation evidence remains frozen f569.
 Independent reviews: source-spliterator-native-facet-independent-review/ and
 the refreshed rng lookahead/runtime review under .tmp/commons-sweep/s41/.
 No source Spliterator production adapter has been activated by this audit.
+
+Compiler ancestry and planning foundation (R16)
+
+The compiler now captures a separate original-unit ancestry catalog after the
+existing duplicate-name, binder and Optional normalization, before context
+imports merge. Single-source, context and batch entry points publish that
+catalog. The public raw lowering wrapper also replaces inherited catalog data;
+canonical workers consume the already-bound context. This is positive owner
+and item evidence, not complete negative membership or an executable adapter.
+
+The bound tree retains canonical source/native/opaque external owners, scoped
+class/method binders, nested generic arguments and simultaneous substitution.
+Primitive facets include the boxed object parent. Original canonical owners
+survive the resolver's later nested declaration renaming. All declarations,
+including those with no proof, participate in merging. Conflicting contexts
+create structured tombstones before any positive origins merge; old witnesses
+cannot resurrect after a plain/rejected declaration or same-context conflict.
+Independent owners survive a failed hierarchy. Cycles decline explicitly.
+
+Header lookup and body lookup use different frames. javac plus javap confirms
+that a class/interface's own declared and inherited member types are outside
+its superclass/interface header frame, while enclosing declared and inherited
+members remain visible. Body lookup includes the current frame and gives it
+precedence over enclosing frames. The binder therefore resolves enclosing
+hierarchies before binding nested headers, then derives each declaration's
+inherited frame from its actual source parents. It does not walk ancestors
+with empty raw member inventories. Nine class/interface scope controls cover
+these distinctions. Five further compiled-class controls cover private and
+package-inaccessible members, hiding of farther public members, private lexical
+enclosing access and implicit-public interface members. An inaccessible hider
+suppresses the farther inherited entry instead of exposing it accidentally.
+The earlier alleged raw-ancestor false positive was disproved by javap; its
+scratch audit is marked accordingly and was not used as acceptance evidence.
+
+Explicit single-type imports can supply canonical native owner evidence.
+Unproved wildcard/package-prefix bindings remain pending, including an unseen
+same-package type named java. Unknown external ancestry in a visible enclosing
+frame is not silently treated as java.lang.Object. Opaque unqualified item
+spellings cannot be exported as certified typed native slots.
+
+A separate first-loss audit found that the parser collapses String and qualified
+java.lang.String into the same JavaType::String node. That node cannot prove
+which original nominal type or binder was selected. The bound tree retains an
+UnresolvedAtom and rejects typed-slot export even if an unrelated String import
+is present. Restoring original spelling or authoritative selected-type evidence
+is still required for those item types. This is an explicit pending obligation,
+not a reduced final scope. Source-known item interfaces retain exact identities;
+a separate nested Provider-item regression verifies typed native-parent export.
+
+Real signature inventory construction now consumes the catalog into source
+Spliterator protocol plans. They record current and proposed canonical storage,
+nullable-action and typed-nullable-split obligations, and declaration-keyed
+operation candidates including getComparator. Candidates are explicitly
+unselected: name/arity alone is not typed override or dispatch proof. Readiness
+remains PendingInheritedCopy, PendingProtocolAdapter or MissingInitialStorage.
+No proposed storage or method ABI is applied by this foundation. The separate
+flattened-state-base certificate draft has not been activated; native source
+operation emission and object/primitive/parallel stream integration remain.
+
+Focused verification and preservation results are recorded under
+.tmp/commons-sweep/s41/native-spliterator-foundation-r16/. The earlier R13/R14/R15
+logs are retained. R14's two compile errors were fixed; R15 exposed the actual
+parser spelling loss and earlier rejection boundary, now covered explicitly.
+No failed case was removed, no pinned source changed and no corpus gate waived.
+
+R16 verification completed:35 ancestry checks (34 new plus one existing control),
+seven new planning/lifetime checks, five preservation contracts (four generated
+execution paths and one emission-only check), and cargo check --tests all pass.
+All2,095 protected input hashes match before/after every step and at the final
+independent audit; this includes2,072 source/control inputs and23 incidental
+cache/target files, not a new corpus census. Controller81789 and initial unit
+session24532 are terminal/reaped0. R14/R15 failures remain archived; none are
+waived or omitted from the corrected R16 controls. Independent report:
+native-spliterator-foundation-r16/independent-audit.json.
+
+A normal, nonoptimized producer is frozen from the actual Cargo JSON bin
+artifact at /tmp/java2rust-s41-native-spliterator-foundation-r16/
+translator-native-spliterator-foundation-r16, SHA256
+b128d493f0e073bff4a6ccf1b3cad142c4288c99f6810a045ee3749712361430,
+99,221,576 bytes. producer.json and inputs.json record its profile and source
+snapshot. This is not an optimized or corpus-accepted producer. No new full
+RNG or twelve-step preservation measurement was run for this planning batch.

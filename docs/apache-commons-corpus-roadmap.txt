@@ -91,6 +91,19 @@ docs/apache-commons-spliterator-rewrite-audit.txt. No source adapter is activate
 and RNG's existing three-error measurement is unchanged; this is entry evidence,
 not acceptance or a new full preservation result.
 
+The compiler now preserves original-unit native ancestry through context
+merging and consumes it in signature inventory as pending Spliterator plans.
+Canonical source owners, scoped binders, nested qualification, header/body
+lookup, inherited access/hiding and conflicting-context invalidation have
+focused regression coverage. Unproved wildcard/qualified bindings and lost
+String spelling remain explicit unknowns; source-known Provider items retain
+typed evidence. No proposed storage, split ABI or operation adapter is applied.
+R16 passes42 unit checks (41 new), five preservation contracts (four generated
+execution paths and one emission-only check), and cargo check --tests. All2095
+protected inputs remain unchanged throughout verification. The latest exact8
+RNG measurement is still the historical three-error result; no new scope is
+accepted. See the Spliterator rewrite audit for evidence and remaining gates.
+
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
 Complex escaping-loop and partial-return completion remains an unaccepted,

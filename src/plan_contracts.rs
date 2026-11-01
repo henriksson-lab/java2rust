@@ -40,6 +40,9 @@ pub(crate) struct NativeContractInventory {
     /// Source protocol providers retain their canonical source allocation;
     /// these are domain obligations, never native array/container shells.
     pub source_protocol_providers: Vec<SourceProtocolProviderPlacement>,
+    /// Consumed original-unit native witnesses with explicit pending ownership
+    /// and operation contracts. They do not authorize an executable adapter.
+    pub source_spliterator_plans: Vec<crate::java_spliterator_plan::SourceSpliteratorProtocolPlan>,
     /// Actual provider-to-view retention edges; these couple only domains.
     pub retained_source_providers: Vec<(NativeSlotKey, NativeSlotKey)>,
     pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,

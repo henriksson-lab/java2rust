@@ -76,6 +76,8 @@ mod inner_class_capture;
 mod item_assembly;
 mod java_append_plan;
 mod java_sequence_plan;
+mod instantiated_native_ancestry;
+mod java_spliterator_plan;
 mod java_number_plan;
 mod java_float_parse;
 mod java_reference_array_plan;
@@ -593,6 +595,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         .iter()
         .map(|source| parser::parse_java_source(source))
         .collect::<Vec<_>>();
+    let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(1 + parsed_context.len());
         programs.push(&mut parsed.program);
@@ -608,6 +611,8 @@ pub fn translate_source_with_context_sources_and_summary_sources(
             binder_catalog.normalize(program);
         }
         resolve::normalize_native_optional_units(&mut programs);
+        let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
+        original_spliterator_ancestry = java_spliterator_plan::collect_original_units(&units);
     }
     let mut source_program = parsed.program.clone();
     for context_parsed in &parsed_context {
@@ -653,8 +658,11 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         (!context_sources.is_empty() || !summary_sources.is_empty()).then_some(source_program);
     let support_program_context = source_program_context.clone();
     let summary_program_context = (!summary_sources.is_empty()).then_some(summary_program);
-    let effective_external_facts =
+    let mut effective_external_facts =
         effective_external_facts_with_stdlib(external_facts, Some(summary_facts));
+    // This producer owns the entire current source context. An external
+    // FactSet from an older translation cannot certify a reused source name.
+    effective_external_facts.source_spliterator_ancestry = original_spliterator_ancestry;
     let mut translation = translate_parsed_source_with_context(
         parsed,
         source_program_context.clone(),
@@ -769,6 +777,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         .iter()
         .map(|source| parser::parse_java_source(source))
         .collect::<Vec<_>>();
+    let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(parsed_primary.len() + parsed_context.len());
         for (_, parsed) in &mut parsed_primary {
@@ -786,6 +795,8 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
             binder_catalog.normalize(program);
         }
         resolve::normalize_native_optional_units(&mut programs);
+        let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
+        original_spliterator_ancestry = java_spliterator_plan::collect_original_units(&units);
     }
     for (_, parsed) in &parsed_primary {
         merge_program_context(&mut source_program, parsed.program.clone());
@@ -854,8 +865,11 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         &format!("{} summary files", summary_sources.len()),
     );
 
-    let effective_external_facts =
+    let mut effective_external_facts =
         effective_external_facts_with_stdlib(external_facts, Some(summary_facts));
+    // This producer owns the entire current source context. An external
+    // FactSet from an older translation cannot certify a reused source name.
+    effective_external_facts.source_spliterator_ancestry = original_spliterator_ancestry;
     emit_batch_phase_progress(
         event_sink,
         "batch_global_analysis",
@@ -1603,6 +1617,12 @@ fn translate_parsed_source_with_context(
     external_facts: &FactSet,
 ) -> Translation {
     if source_program_context.is_none() { resolve::normalize_native_optional_units(&mut [&mut parsed.program]); }
+    let standalone_facts = source_program_context.is_none().then(|| {
+        let mut scoped = external_facts.clone();
+        scoped.source_spliterator_ancestry = java_spliterator_plan::collect_original_units(&[&parsed.program]);
+        scoped
+    });
+    let external_facts = standalone_facts.as_ref().unwrap_or(external_facts);
     let source_program = source_program_context.as_ref().unwrap_or(&parsed.program);
     let source_symbols = resolve::source_symbols_from_canonical_program(source_program);
     if let Some(summary) = &mut summary_program_context {
