@@ -117,6 +117,25 @@ their observations are not replaced by this small construction experiment.
 
 Coherent implementation order and acceptance boundaries
 
+A refreshed scratch physical-action diagnostic now compiles against complete,
+unmodified runtime/source output emitted by the frozen e0 producer. Its original
+support Java compiles; emission and rustc succeed; both Rust executions return0
+with identical eight-line output. The diagnostic uses the compiler's actual
+Provider-to-Object erasure and positive interface factories without attaching
+manual witnesses. It exercises required Consumer<BoxAny> (the actual RNG ABI),
+nullable Consumer<Option<BoxAny>>, and all three primitive Consumer kinds.
+Positive recovery retains original class/identity/mutable aliases. Missing
+evidence explicitly reports unsupported recovery, never ClassCastException.
+The appended Rust model covers split/error state, bulk/advance, sizing, reentry
+and retained action mechanics. Thus the physical bridge is feasible with the
+current positive-witness runtime. This does not prove compiler emission of the
+Spliterator adapter or source-body/Java parity: the provider and traversal are
+diagnostic models appended in a separate module, not rewritten generated code.
+The compiler still needs an explicit item-origin/erasure projection proof.
+Comparator, supplier, boxed primitive and parallel integration are not tested
+by this model. Full evidence and unchanged producer/source hashes are in
+.tmp/commons-sweep/s41/rng-spliterator-current-physical-diagnostic/audit.json.
+
 First bind and publish original-unit native ancestry evidence, then consume it
 in retained-source placement and native override signature solving before
 lowering. Existing producer entry points still hold separate units after

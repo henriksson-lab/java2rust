@@ -4123,3 +4123,14 @@ runs and repeatable-run/audit.json. Independent native-facet review is under
 source-spliterator-native-facet-independent-review/. Compiler production code
 and pins are unchanged, so the existing RNG three-error and full-preservation
 measurements remain historical evidence. No new Commons scope is accepted.
+
+The parallel current-e0 physical-action model also completes: javac/emission/
+rustc0 and two Rust executions0 with identical eight-line output. Complete
+523,200-byte generated support is included unchanged; compiler-created positive
+witnesses support both actual required Consumer<BoxAny> and nullable object
+actions, plus all primitive kinds. The appended Rust diagnostic provider/model
+is not source-generated Spliterator or Java parity acceptance. Recovery on
+missing evidence remains explicitly unsupported, never fabricated CCE.
+Evidence: rng-spliterator-current-physical-diagnostic/audit.json. This resolves
+the feasibility question for the physical callback bridge while preserving
+the remaining compiler ownership/ancestry/signature/projection requirements.
