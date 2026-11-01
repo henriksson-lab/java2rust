@@ -53,14 +53,8 @@ pub fn java_erased_object_downcast_ref<T: std::any::Any, B: JavaErasedObjectBorr
             value = header.as_any();
         } else if let Some(header) = value.downcast_ref::<JavaSyncErasedReference>() {
             value = header.as_any();
-        } else if let Some(boxed) = value.downcast_ref::<Box<dyn std::any::Any>>() {
-            value = boxed.as_ref();
-        } else if let Some(shared) = value.downcast_ref::<std::rc::Rc<Box<dyn std::any::Any>>>() {
-            value = shared.as_ref().as_ref();
-        } else if let Some(shared) = value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>() {
-            value = shared.as_ref().as_ref();
         } else {
-            return None;
+            value = java_erased_reference_transport_inner(value)?;
         }
     }
 }

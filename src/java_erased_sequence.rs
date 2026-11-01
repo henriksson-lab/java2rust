@@ -47,6 +47,7 @@ pub fn java_local_sequence_reference_header(view: JavaLocalCharSequence) -> Java
         value: JavaErasedStorage::local(view), reference_identity: Some(identity),
         reference_array: JavaReferenceArrayProjection::Absent,
         iterable: JavaErasedIterableProjection::Unknown,
+        source_interfaces: JavaSourceInterfaceProjections::default(),
         sequence: JavaErasedSequenceProjection::from_local_factory(move || Ok(Box::new(factory_view.clone()))),
     }
 }
@@ -67,6 +68,7 @@ pub fn java_sync_sequence_reference_header(view: JavaSyncCharSequence) -> JavaSy
         storage: JavaSyncErasedStorage::new(view), reference_identity: Some(identity),
         reference_array: JavaSyncErasedProjection::Absent,
         iterable: JavaSyncErasedProjection::Unknown,
+        source_interfaces: JavaSyncSourceInterfaceProjections::default(),
         sequence: JavaSyncErasedProjection::from_factory(move || Ok(Box::new(factory_view.clone()) as Box<dyn std::any::Any>)),
     }
 }

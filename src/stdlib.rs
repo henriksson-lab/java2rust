@@ -17562,6 +17562,8 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
     let reference_array_support = concat!(
         include_str!("java_erased_storage.rs"),
         "\n",
+        include_str!("java_source_interface_projection.rs"),
+        "\n",
         include_str!("java_sync_erased_reference.rs"),
         "\n",
         include_str!("java_reference_array.rs"),
@@ -17894,6 +17896,7 @@ pub struct JavaErasedValue {{
     reference_array: JavaReferenceArrayProjection,
     iterable: JavaErasedIterableProjection,
     sequence: JavaErasedSequenceProjection,
+    source_interfaces: JavaSourceInterfaceProjections,
 }}
 
 // Borrow the complete erased header, including its lazy array/iterable
@@ -17918,11 +17921,12 @@ impl JavaErasedValue {{
             value: JavaErasedStorage::local(view.clone()),
             reference_identity: Some(view.java_reference_identity() as usize),
             reference_array: JavaReferenceArrayProjection::Present(view.clone()),
-            iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown,
+            iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default(),
         }})
     }}
 
     pub fn new<T: std::any::Any>(value: T) -> Self {{
+        if let Some(header) = java_erased_reference_header_from_transport(&value as &dyn std::any::Any) {{ return header; }}
         // Erasure is a view of the same reference, including when a generic
         // forwarding boundary receives an already erased runtime carrier.
         if let Some(erased) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {{
@@ -17944,7 +17948,7 @@ impl JavaErasedValue {{
         }}
         let reference_identity = java_erased_reference_identity(&value as &dyn std::any::Any)
             .map(|identity| identity as usize);
-        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default() }}
     }}
 
     pub fn from_boxed_object(mut value: Box<dyn std::any::Any>) -> Self {{
@@ -17959,32 +17963,35 @@ impl JavaErasedValue {{
             return *value.downcast::<Self>().expect("Java erased carrier type");
         }}
         if let Some(erased) = value.downcast_ref::<JavaSyncErasedReference>() {{ return erased.local_view(); }}
+        if let Some(header) = java_erased_reference_header_from_transport(value.as_ref()) {{ return header; }}
         if let Some(header) = java_erased_known_reference_header(value.as_ref()) {{ return header; }}
         if let Some(header) = Self::array_view_reference_header(value.as_ref()) {{ return header; }}
         let reference_identity = java_erased_reference_identity(value.as_ref())
             .map(|identity| identity as usize);
-        Self {{ value: JavaErasedStorage::from_boxed_local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+        Self {{ value: JavaErasedStorage::from_boxed_local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default() }}
     }}
 
     pub fn from_native_reference<T: JavaReferenceIdentity + std::any::Any>(value: T) -> Self {{
+        if let Some(header) = java_erased_reference_header_from_transport(&value as &dyn std::any::Any) {{ return header; }}
         if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {{ return existing.clone(); }}
         if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<JavaSyncErasedReference>() {{ return existing.local_view(); }}
         if let Some(header) = java_erased_known_reference_header(&value) {{ return header; }}
         if let Some(header) = Self::array_view_reference_header(&value) {{ return header; }}
         let reference_identity = Some(value.java_reference_identity() as usize);
-        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default() }}
     }}
 
     /// A local operation view of an already synchronized typed payload.
     /// Domain-specific array/iterable projections are supplied separately by
     /// their producers; this constructor never invokes source operations.
     pub fn from_synchronized_storage(value: JavaSyncErasedStorage) -> Self {{
+        if let Some(header) = java_erased_reference_header_from_transport(value.as_any()) {{ return header; }}
         if let Some(existing) = value.as_any().downcast_ref::<JavaSyncErasedReference>() {{ return existing.local_view(); }}
         if let Some(header) = java_erased_known_reference_header(value.as_any()) {{ return header; }}
         if let Some(header) = Self::array_view_reference_header(value.as_any()) {{ return header; }}
         let reference_identity = java_erased_reference_identity(value.as_any())
             .map(|identity| identity as usize);
-        Self {{ value: value.into_local(), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown }}
+        Self {{ value: value.into_local(), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default() }}
     }}
 
     pub fn with_reference_array_projection(mut self, projection: JavaReferenceArrayProjection) -> Self {{
@@ -18027,7 +18034,7 @@ impl JavaErasedValue {{
 
 impl Clone for JavaErasedValue {{
     fn clone(&self) -> Self {{
-        Self {{ value: std::clone::Clone::clone(&self.value), reference_identity: self.reference_identity, reference_array: self.reference_array.clone(), iterable: self.iterable.clone(), sequence: self.sequence.clone() }}
+        Self {{ value: std::clone::Clone::clone(&self.value), reference_identity: self.reference_identity, reference_array: self.reference_array.clone(), iterable: self.iterable.clone(), sequence: self.sequence.clone(), source_interfaces: self.source_interfaces.clone() }}
     }}
 }}
 

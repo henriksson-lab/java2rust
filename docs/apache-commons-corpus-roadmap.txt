@@ -34,6 +34,23 @@ first handle when a second resource wraps it. Callback shape lookup respects
 binding identity even when its exact plan is missing. The fresh preservation
 measurement above includes this committed batch.
 
+The subsequent source-interface foundation passes eight focused units, eight
+runtime tests and cargo check --tests with 2,061 inputs unchanged. Positive
+owned-view witnesses retain original erased headers, identity and existing
+capabilities; pure membership-witness queries preserve Unknown on absence.
+Synchronized factories retain transferable captures without requiring local
+result views to be Send. Materializing expression types now demand canonical
+implementor storage, closing the proven interface-array-only payload-copy gap;
+bound instanceof differs from an unbound metadata query. Six new storage and
+emission contracts verify those boundaries. Sixteen runtime contracts execute
+through both standalone and production output without generated-body edits.
+Compiler-created witness publication, checked casts and rooted Consumer are
+still pending. An independent zero-implementor library oracle passes all12 Java
+checks twice, while exposing required-reference public signatures that cannot
+represent legal null input. Those null requirements remain unchanged and
+unaccepted. The foundation does not accept RNG1.6 or another corpus; the last
+full twelve-step measurement remains the frozen f569bb1 result above.
+
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
 Complex escaping-loop and partial-return completion remains an unaccepted,

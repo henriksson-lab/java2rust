@@ -59,9 +59,11 @@ pub struct JavaSyncErasedReference {
     reference_array: JavaSyncErasedProjection<JavaReferenceArrayView>,
     iterable: JavaSyncErasedProjection<JavaErasedIterableView>,
     sequence: JavaSyncErasedProjection<Box<dyn std::any::Any>>,
+    source_interfaces: JavaSyncSourceInterfaceProjections,
 }
 impl JavaSyncErasedReference {
     pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
+        if let Some(header) = java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any) { return header; }
         if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {
             return existing.clone();
         }
@@ -71,6 +73,7 @@ impl JavaSyncErasedReference {
         Self::from_storage(JavaSyncErasedStorage::new(value))
     }
     pub fn from_storage(storage: JavaSyncErasedStorage) -> Self {
+        if let Some(header) = java_sync_erased_reference_header_from_transport(storage.as_any()) { return header; }
         if let Some(existing) = storage.as_any().downcast_ref::<Self>() {
             return existing.clone();
         }
@@ -86,11 +89,15 @@ impl JavaSyncErasedReference {
             reference_array: JavaSyncErasedProjection::Unknown,
             iterable: JavaSyncErasedProjection::Unknown,
             sequence: JavaSyncErasedProjection::Unknown,
+            source_interfaces: JavaSyncSourceInterfaceProjections::default(),
         }
     }
     pub fn from_native_reference<T: JavaReferenceIdentity + std::any::Any + Send + Sync>(
         value: T,
     ) -> Self {
+        if let Some(header) = java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any) {
+            return header;
+        }
         let reference_identity = Some(value.java_reference_identity() as usize);
         let mut reference = Self::from_storage(JavaSyncErasedStorage::new(value));
         reference.reference_identity = reference_identity;
@@ -127,6 +134,7 @@ impl JavaSyncErasedReference {
             ),
             iterable: JavaErasedIterableProjection::Synchronized(self.iterable.clone()),
             sequence: JavaErasedSequenceProjection::Synchronized(self.sequence.clone()),
+            source_interfaces: JavaSourceInterfaceProjections::from_synchronized(self.source_interfaces.clone()),
         }
     }
 }
@@ -153,6 +161,7 @@ impl JavaErasedValue {
         Some(JavaSyncErasedReference {
             storage: self.value.synchronized()?,
             reference_identity: self.reference_identity,
+            source_interfaces: self.source_interfaces.synchronized()?,
             reference_array: match &self.reference_array {
                 JavaReferenceArrayProjection::Unknown => JavaSyncErasedProjection::Unknown,
                 JavaReferenceArrayProjection::Absent => JavaSyncErasedProjection::Absent,

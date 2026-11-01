@@ -3853,3 +3853,71 @@ inputs under /tmp/java2rust-f569bb1-optimized/; independent audits under
 .tmp/commons-sweep/s41/shared-resource-cleanup-optimized-independent-*.json.
 Source-interface capability and rooted Consumer integration remain unapplied
 architecture drafts; scratch mechanical proofs do not establish translation.
+
+2026-11-01 source-interface witness runtime and materialization storage
+
+The next RNG audit proves a representation requirement: public source interfaces
+can have caller-supplied implementations absent from the eight translated API
+units. A concrete-class inventory cannot recover every interface erased through
+Object. Positive owned interface-view witnesses therefore belong on the original
+erased reference header. Missing witnesses mean Unknown, never false membership
+or an invented ClassCastException. Checked cast completeness remains separate.
+
+The runtime foundation adds immutable COW registries keyed by exact owned Rust
+view type. Factories retain canonical owners; queries return owned views without
+payload Clone requirements or retained borrow/lock guards. Presence queries do
+not invoke factories. Original payload/class/string/identity and existing array,
+iterable and sequence capabilities survive header copies and supported Rust
+Box/Rc/Arc transports. Sync factories are Send+Sync while their ephemeral result
+may be local. Local-only witnesses prevent synchronized conversion; local
+storage is never upgraded by attaching a transferable factory. Older aliases
+are not retroactively enriched, so future origin proofs must remain conservative.
+
+The storage entry audit distinguishes a rescued direct cast from a real hole:
+Object a=(Provider)new Counter() already gets a canonical header through Object
+storage analysis, but Object a=new Provider[]{new Counter()} left Counter inline
+and clone_box/clone_any copied mutable state. Materializing expression types now
+feed resolved source-owner demand into the existing storage fixedpoint: casts,
+new/array creation, typed lambda parameters and bound instanceof. Unbound
+instanceof and class literals remain metadata queries. Distinct nested source
+owners are preserved. A full emission contract verifies actual canonical
+Counter headers, selected interface adapters and header-only clone methods.
+
+R7 preserves first-loss evidence: five storage tests pass; the final emission
+assertion expected direct Box conversion instead of the valid selected Into
+adapter. Standalone runs all16 runtime checks successfully. Production assembly
+fails5 errors because private factory aliases remain outside promoted registries
+and a multiline alias loses its RHS. The general runtime producer now spells the
+same four internal factory types inline, preserving exact Fn/Send/Sync bounds;
+no generated source repair or assembler acceptance bypass is used. R7 old
+erased-result, synchronized-object, sequence-cast contracts and all-tests check
+pass with all2061 protected inputs unchanged.
+
+R8 repeats the coherent focused batch after those two corrections and passes:
+eight focused units (six new plus two existing), eight runtime outer tests
+(two new paths running the same16 contracts plus six earlier contracts), and
+full cargo check --tests. Controller14389 is terminal/reaped0. All2061 protected
+inputs remain unchanged before/after every step. Verification evidence is
+source-interface-capability-r8-results.json under .tmp/commons-sweep/s41/.
+The actual Cargo-selected normal producer SHA256 is
+5b24c47c58da02cebb5f03d89477fbbfecb8139fbeaba1764ee37285f03aff29;
+production translation provenance matches that executable. The unchanged
+SourceWrapperAliasProbe Java fixture backs both actual assembly paths. Six materialization/emission
+units and the shared16 runtime contracts test nonClone state, identity/class,
+mutation, owned positive queries, lazy presence/Unknown absence, COW aliases,
+reentry/drop, domain transport and ordinary downcasts through synchronized boxes.
+
+Positive compiler catalog publication, typed-erasure production hooks, checked
+cast/instanceof completeness and rooted Consumer integration remain unapplied.
+A separate open-interface oracle translates only Parent/Child/Bridge and supplies
+its real mutable Counter from an independent caller. All12 Java checks pass
+twice. The original public nullable-entry checks remain required: current Rust
+required-reference signatures cannot represent them. This is an implementation
+limitation, not a Java API precondition or waiver. No external-provider, original
+18-case Consumer, RNG1.6 or additional all-eight acceptance follows from this
+runtime foundation. Last fresh complete preservation remains f569bb1's11/12,
+CSV17 compile errors/twoinvalid files. Numerical policy and all pins unchanged.
+Evidence: source-interface-{cast,array,pattern-binding}-entry/;
+source-interface-capability-runtime-draft/{handoff.json,
+r7-production-alias-diagnosis.json,independent-transport-review.json};
+open-source-interface-positive-oracle/handoff.json; R7/R8 inputs/results/logs.

@@ -1478,6 +1478,51 @@ fn source_interfaces_used_as_value_types(
     for ty in &program.types {
         visit(ty, interfaces, &mut used);
     }
+    // A view may materialize solely inside an expression, without an
+    // interface-typed local/field/parameter/return declaration. In particular,
+    // Object a = new Provider[]{new Counter()} must not put Counter payload
+    // copies behind the array's dynamic views. This is a resolved canonical
+    // program; do not reinterpret original-unit imports here.
+    let symbols = crate::resolve::source_symbols_from_canonical_program(program);
+    fn materialized_type(
+        ty: &JavaType, interfaces: &BTreeSet<String>,
+        symbols: &crate::resolve::SourceSymbols, used: &mut BTreeSet<String>,
+    ) {
+        match ty {
+            JavaType::Named { name, args } => {
+                let owner = symbols.source_type_name(name);
+                if symbols.has_source_type(owner) && interfaces.contains(owner) {
+                    used.insert(owner.to_string());
+                }
+                for arg in args { materialized_type(arg, interfaces, symbols, used); }
+            }
+            JavaType::Nullable(element) | JavaType::Array(element)
+            | JavaType::Wildcard(Some(WildcardBound::Extends(element) | WildcardBound::Super(element))) => {
+                materialized_type(element, interfaces, symbols, used);
+            }
+            JavaType::Intersection(bounds) => {
+                for bound in bounds { materialized_type(bound, interfaces, symbols, used); }
+            }
+            _ => {}
+        }
+    }
+    crate::semantic_analysis::walk_program_exprs(program, &mut |expr| match expr {
+        Expr::Cast { ty, .. } | Expr::New { ty, .. }
+        | Expr::InstanceOf { ty, binding: Some(_), .. } => {
+            materialized_type(ty, interfaces, &symbols, &mut used);
+        }
+        Expr::ArrayCreation { element_type, .. } => {
+            materialized_type(element_type, interfaces, &symbols, &mut used);
+        }
+        Expr::Lambda { params, .. } => {
+            for param in params {
+                if let Some(ty) = &param.ty { materialized_type(ty, interfaces, &symbols, &mut used); }
+            }
+        }
+        // An unbound instanceof and class literals only query metadata.
+        // A bound instanceof above materializes a typed reference value.
+        _ => {}
+    });
     used
 }
 
@@ -5928,4 +5973,95 @@ mod constructor_publication_storage_tests {
         let captured = planned("class Node { Runnable action; Node() { Node same = this; action = () -> { same.toString(); }; } }", "Node");
         assert!(captured.constructor_self_escapes()); assert!(captured.constructor_mutates_canonical_self());
     }
+}
+
+#[cfg(test)]
+mod source_interface_materialization_storage_tests {
+    use super::*;
+    fn planned(source: &str) -> (Program, StoragePlan) {
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let usage=crate::usage::analyze_usage_with_facts(&resolved.program,&resolved.facts);
+        let plan=plan_storage_strategies_from_facts(&resolved.program,&usage,&resolved.facts);
+        (resolved.program,plan)
+    }
+    #[test]
+    fn source_interface_materialization_array_only_demands_canonical_mutable_owner() {
+        let (_,plan)=planned("interface Provider { int next(); } class Counter implements Provider { int n; public int next(){ return ++n; } } class Use { static Object make(){ return new Provider[]{new Counter()}; } }");
+        let counter=plan.facts("Counter").unwrap();
+        assert!(counter.locally_aliased(),"array materialization supplies independent alias demand: {counter:?}");
+        assert_eq!(counter.placement(),StoragePlacement::new(true,true,false));
+    }
+    #[test]
+    fn source_interface_materialization_cast_only_is_collected_independently_of_object_rescue() {
+        let (program,plan)=planned("interface Provider { int next(); } class Counter implements Provider { int n; public int next(){ return ++n; } } class Use { static Object make(){ return (Provider)new Counter(); } }");
+        let used=source_interfaces_used_as_value_types(&program,&BTreeSet::from(["Provider".into()]));
+        assert!(used.contains("Provider"));
+        assert!(plan.facts("Counter").unwrap().locally_aliased());
+        assert!(plan.facts("Counter").unwrap().placement().shared());
+    }
+    #[test]
+    fn source_interface_materialization_unused_queries_do_not_demand_storage() {
+        let (_,plan)=planned("interface Provider { int next(); } class Counter implements Provider { int n; public int next(){ return ++n; } } class Use { static boolean query(Object value){ return value instanceof Provider; } static Class<?> type(){ return Provider.class; } }");
+        let counter=plan.facts("Counter").unwrap();
+        assert!(!counter.locally_aliased(),"queries do not construct interface views: {counter:?}");
+        assert!(!counter.placement().shared());
+    }
+    #[test]
+    fn source_interface_materialization_respects_distinct_source_owner_identity() {
+        let (_,plan)=planned("class Left { interface Provider { int next(); } static class Counter implements Provider { int n; public int next(){return ++n;} } static Object make(){return new Provider[]{new Counter()};} } class Right { interface Provider { int next(); } static class Counter implements Provider { int n; public int next(){return ++n;} } }");
+        assert!(plan.facts("Left.Counter").unwrap().placement().shared());
+        assert!(!plan.facts("Right.Counter").unwrap().placement().shared());
+    }
+    #[test]
+    fn source_interface_materialization_array_only_emits_canonical_header_copies() {
+        // Full lowering uses a deep recursive source/runtime tree. Keep the
+        // probe's stack explicit, like the other actual-emission contracts.
+        std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(|| {
+            let translated = crate::translate_source(r#"
+                class ArrayOnly {
+                    interface Provider { int next(); }
+                    static class Counter implements Provider {
+                        int value;
+                        public int next() { return ++value; }
+                    }
+                    static Object make() { return new Provider[]{new Counter()}; }
+                }
+            "#);
+            assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+            let rust = translated.rust;
+            // Anchor exact source owner before selecting method names shared
+            // by emitted runtime support and unrelated source implementations.
+            let counter = rust.split_once("impl ArrayOnly_Counter {")
+                .expect("source Counter implementation").1
+                .split_once("\n}\n").expect("Counter implementation end").0;
+            assert!(counter.contains("pub fn next_with_outer(__java_self: std::rc::Rc<std::cell::RefCell<ArrayOnly_Counter>>"), "{counter}");
+            let provider = rust.split_once("impl ArrayOnly_Provider for std::rc::Rc<std::cell::RefCell<ArrayOnly_Counter>> {")
+                .expect("Provider implemented by canonical Counter header").1
+                .split_once("\n}\n").expect("Provider implementation end").0;
+            assert!(provider.contains("fn clone_any(&self) -> std::boxed::Box<dyn std::any::Any> { std::boxed::Box::new(std::clone::Clone::clone(self)) }"), "{provider}");
+            assert!(provider.contains("fn clone_box(&self) -> std::boxed::Box<dyn ArrayOnly_Provider> { std::boxed::Box::new(std::clone::Clone::clone(self)) }"), "{provider}");
+            assert!(!rust.contains("impl ArrayOnly_Provider for ArrayOnly_Counter {"), "inline payload must not implement the retained Provider ABI");
+            let make = rust.split_once("impl ArrayOnly {")
+                .expect("source ArrayOnly implementation").1
+                .split_once("pub fn make").expect("source factory method").1;
+            assert!(make.contains("std::convert::Into::<Box<dyn ArrayOnly_Provider>>::into(std::rc::Rc::new(std::cell::RefCell::new(ArrayOnly_Counter::new())))"), "array elements must convert canonical headers through the selected source interface adapter: {make}");
+        }).expect("spawn emission contract").join().expect("emission contract passed");
+    }
+
+    #[test]
+    fn source_interface_materialization_pattern_binding_demands_canonical_owner() {
+        let (program,plan)=planned("interface Provider { int next(); } class Counter implements Provider { int n; public int next(){return ++n;} } class Use { static int read(Object value){ if(value instanceof Provider provider){return provider.next();} return -1; } }");
+        let mut found_binding=false;
+        crate::semantic_analysis::walk_program_exprs(&program,&mut |expr| {
+            found_binding |= matches!(expr,Expr::InstanceOf{binding:Some(_),..});
+        });
+        assert!(found_binding,"resolved source retains actual pattern binding");
+        let used=source_interfaces_used_as_value_types(&program,&BTreeSet::from(["Provider".into()]));
+        assert!(used.contains("Provider"),"pattern produces typed Provider reference");
+        let counter=plan.facts("Counter").unwrap();
+        assert!(counter.locally_aliased(),"bound view requires canonical reference ABI: {counter:?}");
+        assert_eq!(counter.placement(),StoragePlacement::new(true,true,false));
+    }
+
 }
