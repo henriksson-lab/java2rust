@@ -1,0 +1,585 @@
+//! Positively admitted, context-global erased source-interface projections.
+//! This is an owned header factory, never a loan of a helper-local trait box.
+use std::collections::BTreeSet;
+use crate::facts::FactSet;
+use crate::java_ir::{Block, Expr, JavaType, Member, Modifier, Program, Stmt, TypeDecl, TypeKind};
+use crate::representation::RepresentationPlan;
+use crate::slot_shape::{DispatchShape, OwnershipShape, RustSlotShape};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceInterfaceProjectionArm {
+    pub carrier: String,
+    pub owned_value: String,
+}
+
+/// This proof is established from erasure ORIGINS, not a closed list of
+/// concrete parsed implementors. Typed public interface input counts when its
+/// erasure always attaches the exact original canonical interface capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceInterfaceNegativeCoverage {
+    Unknown { reason: String },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceInterfaceParentProjection {
+    pub target: RustSlotShape,
+    pub adapter_function: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceInterfaceProjectionPlan {
+    pub target: JavaType,
+    pub owned_shape: RustSlotShape,
+    pub parents: Vec<SourceInterfaceParentProjection>,
+    pub parents_complete: bool,
+    pub canonical_copy_contract: Option<String>,
+    pub negative_coverage: SourceInterfaceNegativeCoverage,
+    pub target_aliases: Vec<JavaType>,
+    pub target_dispatch: DispatchShape,
+    pub owned_rust_type: String,
+    pub factory: String,
+    pub predicate: String,
+    pub marker: String,
+    pub arms: Vec<SourceInterfaceProjectionArm>,
+}
+
+fn declarations<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+    for ty in types {
+        out.push(ty);
+        for member in &ty.members {
+            if let Member::Type(nested) = member {
+                declarations(std::slice::from_ref(nested), out);
+            }
+        }
+    }
+}
+
+fn contains_creation(expr: &Expr) -> bool {
+    let block = Block { statements: vec![Stmt::Expr(expr.clone())] };
+    let mut found = false;
+    crate::semantic_analysis::walk_block_exprs(&block, &mut |expr| {
+        found |= matches!(expr, Expr::Lambda { .. } | Expr::MethodReference { .. });
+    });
+    found
+}
+
+fn mentions(ty: &JavaType, target_owners: &BTreeSet<String>, symbols: &crate::resolve::SourceSymbols) -> bool {
+    match ty {
+        JavaType::Nullable(inner) | JavaType::Array(inner) => mentions(inner, target_owners, symbols),
+        JavaType::Named { name, args } => target_owners.contains(symbols.source_type_name(name))
+            || args.iter().any(|arg| mentions(arg, target_owners, symbols)),
+        JavaType::Intersection(bounds) => bounds.iter().any(|bound| mentions(bound, target_owners, symbols)),
+        JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound)
+            | crate::java_ir::WildcardBound::Super(bound))) => mentions(bound, target_owners, symbols),
+        JavaType::Primitive(_) | JavaType::String | JavaType::Void
+        | JavaType::Unknown(_) | JavaType::Wildcard(None) => false,
+    }
+}
+
+/// Interface membership is erased with respect to generic arguments. A
+/// lambda targeted at any parsed source subinterface is also a legal value of
+/// its parents, even though its Rust closure type has no named registry arm.
+/// Reuse the same instantiated source ancestry inventory as named implementors;
+/// do not infer this relation from leaf names or external fallback guesses.
+fn target_owner_names(
+    program: &Program, target: &str, declarations: &[&TypeDecl],
+    symbols: &crate::resolve::SourceSymbols,
+) -> BTreeSet<String> {
+    let mut owners = BTreeSet::from([target.to_string()]);
+    for declaration in declarations {
+        if crate::representation_lowering::implemented_interfaces_for_type(program, declaration)
+            .iter().any(|parent| symbols.source_type_name(parent) == target)
+        {
+            owners.insert(declaration.name.clone());
+        }
+    }
+    owners
+}
+
+/// `program` must contain the complete canonical source context, not just the
+/// primary unit. Call only after storage and interface representations settle.
+pub(crate) fn plan(
+    program: &Program, facts: &FactSet, representations: &RepresentationPlan,
+) -> Vec<SourceInterfaceProjectionPlan> {
+    let mut all = Vec::new();
+    declarations(&program.types, &mut all);
+    let symbols = crate::resolve::source_symbols_from_canonical_program(program);
+    let mut plans = Vec::new();
+    for interface in all.iter().copied().filter(|ty| ty.kind == TypeKind::Interface && ty.type_params.is_empty()) {
+        if facts.object_safe_trait_fact_for_name(&interface.name) != Some(true) { continue; }
+        // Unregistered origins disable NEGATIVE conclusions; they do not
+        // invalidate a positive capability already carried by an input.
+
+        let target = JavaType::Named { name: interface.name.clone(), args: vec![] };
+        let mut owned = crate::shape_projection::storage_shape_for_java_type(representations, target.clone());
+        owned.ownership = OwnershipShape::Owned;
+        owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if !matches!(owned.dispatch, DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. }) { continue; }
+        let owned_rust_type = crate::emit::emit_type(
+            &crate::slot_render::rust_type_for_slot_with_facts_and_representations(&owned, facts, representations));
+        let mut arms = Vec::new();
+        for source in all.iter().copied().filter(|ty| ty.kind != TypeKind::Interface) {
+            let interfaces = crate::representation_lowering::implemented_interfaces_for_type(program, source);
+            if !interfaces.iter().any(|name| symbols.source_type_name(name) == interface.name) { continue; }
+            let placement = crate::storage_strategy::effective_storage_placement(
+                facts.storage_placement_for(&source.name), representations.storage_placement_for(&source.name));
+            if !source.type_params.is_empty() || source.kind != TypeKind::Class
+                || !placement.shared() || !placement.is_implemented()
+            { continue; }
+            let source_ty = JavaType::Named { name: source.name.clone(), args: vec![] };
+            let source_shape = crate::shape_projection::storage_shape_for_java_type(representations, source_ty);
+            if source_shape.dispatch != DispatchShape::Concrete { continue; }
+            let carrier = placement.wrap(crate::java_naming::rust_name_for_java_named_type(&source.name));
+            let copied = "std::clone::Clone::clone(value)";
+            let owned_value = match &owned.dispatch {
+                DispatchShape::BoxedDynTrait { .. } => format!("Box::new({copied}) as {owned_rust_type}"),
+                DispatchShape::ReferenceDynTrait { .. } => format!("std::convert::Into::<{owned_rust_type}>::into({copied})"),
+                _ => unreachable!(),
+            };
+            arms.push(SourceInterfaceProjectionArm { carrier, owned_value });
+        }
+        let negative_coverage=SourceInterfaceNegativeCoverage::Unknown{reason:"positive-only catalog".into()};
+        arms.sort_by(|a,b| a.carrier.cmp(&b.carrier));
+        arms.dedup();
+        let key = interface.name.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let mut names = vec![interface.name.clone()];
+        if let Some(original) = &interface.source_names {
+            names.extend([original.canonical.clone(), original.binary.clone()]);
+            if let Some(simple) = original.canonical.rsplit('.').next()
+                && symbols.source_type_name(simple) == interface.name
+            { names.push(simple.to_string()); }
+        }
+        names.sort(); names.dedup();
+        let target_aliases = names.into_iter().map(|name| JavaType::Named { name, args: vec![] }).collect();
+        plans.push(SourceInterfaceProjectionPlan {
+            target, target_aliases, owned_shape: owned.clone(), parents: Vec::new(),
+            negative_coverage, parents_complete: false, canonical_copy_contract: None, target_dispatch: owned.dispatch, owned_rust_type,
+            factory: format!("__java_source_interface_project_{key}"),
+            predicate: format!("__java_source_interface_test_{key}"),
+            marker: format!("source_interface_{key}"), arms,
+        });
+    }
+    for index in 0..plans.len() {
+        let owner=match &plans[index].target { JavaType::Named{name,..}=>name.clone(),_=>continue };
+        let declaration=all.iter().find(|ty|ty.name==owner).expect("catalog declaration");
+        let mut parents=Vec::new(); let mut complete=true;
+        for parent_owner in crate::representation_lowering::implemented_interfaces_for_type(program,declaration) {
+            let Some(parent_decl)=all.iter().find(|ty|ty.kind==TypeKind::Interface && symbols.source_type_name(&parent_owner)==ty.name) else { continue; };
+            if !parent_decl.type_params.is_empty() { complete=false; continue; }
+            let Some(parent)=plans.iter().find(|candidate|matches!(&candidate.target,JavaType::Named{name,..} if name==&parent_decl.name)) else { complete=false;continue; };
+            if let Some(adapter_function)=crate::conversion_plan::source_interface_capability_parent_adapter(
+                &plans[index].owned_shape,&parent.owned_shape,facts,
+            ) { parents.push(SourceInterfaceParentProjection {target:parent.owned_shape.clone(),adapter_function}); }
+            else { complete=false; }
+        }
+        plans[index].parents=parents;plans[index].parents_complete=complete;
+    }
+    plans.sort_by(|a,b| a.factory.cmp(&b.factory));
+    plans
+}
+
+/// Rebuild after the complete canonical source/storage/representation context
+/// settles. Ordinary clones retain this published proof; extend_from clears it.
+pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &RepresentationPlan) {
+    facts.invalidate_source_interface_projection_catalog();
+    let mut plans=plan(program,facts,representations);
+    let mut all=Vec::new();declarations(&program.types,&mut all);
+    let symbols=crate::resolve::source_symbols_from_canonical_program(program);
+    let fact_stamp=current_fact_stamp(facts);
+    let representation_dependencies=all.iter().map(|ty|JavaType::Named{name:ty.name.clone(),args:vec![]}).collect::<Vec<_>>();
+    let representation_stamp=current_representation_stamp(&representation_dependencies,representations);
+    let context_digest=digest(&format!("{program:?}|{fact_stamp}|{representation_stamp}"));
+    let mut evidence=Vec::new();
+    for candidate in &mut plans {
+        let JavaType::Named{name,..}=&candidate.target else {continue};
+        let mut known=Vec::new();let mut blockers=Vec::new();
+        for source in all.iter().copied().filter(|ty|ty.kind!=TypeKind::Interface) {
+            if !crate::representation_lowering::implemented_interfaces_for_type(program,source)
+                .iter().any(|parent|symbols.source_type_name(parent)==name.as_str()) {continue}
+            if source.modifiers.contains(&Modifier::Abstract) {continue}
+            match crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations) {
+                Some(copy)=>known.push(copy),
+                None=>blockers.push(format!("{} has no canonical nongeneric concrete source-header implementation",source.name)),
+            }
+        }
+        if has_known_uncanonical_creation(program,name,&all,&symbols) {
+            blockers.push("known source-interface functional/anonymous creation has no canonical object-root certificate".into());
+        }
+        let external_abi=ExternalSourceInterfaceAbiContract {
+            declared_interface:candidate.target.clone(),
+            original_runtime_name:all.iter().find(|ty|ty.name==*name)
+                .and_then(|ty|ty.source_names.as_ref()).map(|names|names.canonical.clone())
+                .unwrap_or_else(||name.clone()),
+            version:1,
+        };
+        if blockers.is_empty() {
+            candidate.canonical_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}")));
+        }
+        evidence.push(SourceInterfaceCopyEvidence{target:candidate.target.clone(),known_implementors:known,external_abi,blockers});
+        candidate.negative_coverage=SourceInterfaceNegativeCoverage::Unknown{reason:"positive capability catalog does not certify erased Object origins".into()};
+    }
+    facts.source_interface_projection_plans=plans;
+    facts.source_interface_projection_context=Some(PublishedSourceInterfaceContext{context_digest,fact_stamp,representation_stamp,representation_dependencies,copy_evidence:evidence});
+}
+
+pub(crate) fn selected_capability_plan<'a>(target:&RustSlotShape,facts:&'a FactSet)
+    ->Option<&'a SourceInterfaceProjectionPlan> {
+    // Unrelated conversions never scan/format semantic facts.
+    if facts.source_interface_projection_plans.is_empty() {return None}
+    let ty=crate::types::without_nullable(target.nominal_java_type());
+    let JavaType::Named{args,..}=ty else{return None};
+    if !args.is_empty(){return None}
+    let candidate=facts.source_interface_projection_plans.iter().find(|plan|
+        plan.target_aliases.contains(ty)&&plan.target_dispatch==target.dispatch)?;
+    let publication=facts.source_interface_projection_context.as_ref()?;
+    if !catalog_is_leased(facts)&&publication.fact_stamp!=current_fact_stamp(facts) {return None}
+    Some(candidate)
+}
+
+/// Positive query emits for admitted nongeneric interface declarations even
+/// without a known concrete implementor. No factory call runs in instanceof.
+pub(crate) fn support(plan: &SourceInterfaceProjectionPlan) -> String {
+    let mut factory_arms=String::new(); let mut predicate_arms=String::new();
+    for arm in &plan.arms {
+        factory_arms.push_str(&format!("    if let Some(value) = __java_object.java_erased_object_downcast_ref::<{}>() {{ return Some({}); }}\n", arm.carrier, arm.owned_value));
+        predicate_arms.push_str(&format!("    if let Some(_) = __java_object.java_erased_object_downcast_ref::<{}>() {{ return Some(true); }}\n", arm.carrier));
+    }
+    let positive_factory=format!("{}_positive",plan.factory);
+    let positive_predicate=format!("{}_positive",plan.predicate);
+    let mut text=format!("pub fn {positive_factory}<B: JavaErasedObjectBorrow + ?Sized>(__java_object: &B) -> Option<{owned}> {{\n    if let Some(value) = java_source_interface_projection::<{owned}, B>(__java_object) {{ return Some(value); }}\n{factory_arms}    None\n}}\n\npub fn {positive_predicate}<B: JavaErasedObjectBorrow + ?Sized>(__java_object: &B) -> Option<bool> {{\n    if let Some(answer) = java_source_interface_projection_type_test::<{owned}, B>(__java_object) {{ return Some(answer); }}\n{predicate_arms}    None\n}}\n",owned=plan.owned_rust_type);
+    text
+}
+
+/// Select checked casts/negative instanceof only after full origin coverage.
+/// Caller must emit an unsupported-source-interface-projection diagnostic for
+/// an admitted positive plan whose coverage remains Unknown, not fall back to
+/// Rust Any downcast of a trait wrapper or claim ClassCastException.
+pub(crate) fn selected<'a>(_target:&RustSlotShape,_facts:&'a FactSet)
+    -> Option<&'a SourceInterfaceProjectionPlan> {
+    // Deliberately unimplemented until a separate checked-cast/negative-origin
+    // proof protocol is integrated. Positive producer catalog is not that proof.
+    None
+}
+
+/// Borrowed arguments must stage this owned result in their caller's frame.
+pub(crate) fn owned_capability_projection_target(target: &RustSlotShape, facts: &FactSet) -> Option<RustSlotShape> {
+    let mut owned = target.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    if let DispatchShape::DynTrait { trait_name } = &owned.dispatch {
+        owned.dispatch = DispatchShape::BoxedDynTrait { trait_name: trait_name.clone() };
+    }
+    selected_capability_plan(&owned, facts)?;
+    Some(owned)
+}
+
+
+/// Existing borrowed-consumer staging requires a COMPLETE selected cast.
+pub(crate) fn owned_projection_target(target:&RustSlotShape,facts:&FactSet)->Option<RustSlotShape> {
+    let owned=owned_capability_projection_target(target,facts)?;
+    selected(&owned,facts)?;
+    Some(owned)
+}
+
+/// Required Java-reference contract of generated Rust source-interface ABIs.
+/// Unknown concrete callers are admitted through this explicit contract, NOT
+/// claimed to belong to the parsed named-class inventory. Java null ingress
+/// remains an independent current implementation limitation, never a waiver.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct ExternalSourceInterfaceAbiContract {
+    pub declared_interface:JavaType,
+    pub original_runtime_name:String,
+    pub version:u32,
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct SourceInterfaceCopyEvidence {
+    pub target:JavaType,
+    pub known_implementors:Vec<crate::representation_lowering::CanonicalSourceHeaderImpl>,
+    pub external_abi:ExternalSourceInterfaceAbiContract,
+    pub blockers:Vec<String>,
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct PublishedSourceInterfaceContext {
+    pub context_digest:String,
+    pub fact_stamp:String,
+    pub representation_stamp:String,
+    pub representation_dependencies:Vec<JavaType>,
+    pub copy_evidence:Vec<SourceInterfaceCopyEvidence>,
+}
+fn digest(value:&str)->String {
+    use std::hash::{Hash,Hasher};
+    let mut state=std::collections::hash_map::DefaultHasher::new();value.hash(&mut state);
+    format!("source-interface-context-v1:{:016x}",state.finish())
+}
+/// Deterministic, relevant semantic-state stamp; excludes derived catalogs and
+/// mutable lookup caches. This is an invalidation token, not a security hash.
+fn current_fact_stamp(facts:&FactSet)->String {
+    #[cfg(test)] CATALOG_FACT_STAMP_SCANS.with(|n|n.set(n.get()+1));
+    let mut rows=Vec::new();
+    for (name,_) in facts.storage_strategies.iter() {
+        rows.push(format!("storage:{name}:{:?}",facts.storage_placement_for(name)));
+    }
+    rows.extend(facts.object_safety_facts.iter().map(|fact|format!("safe:{fact:?}")));
+    rows.extend(facts.type_capability_overrides.iter().map(|fact|format!("cap:{fact:?}")));
+    rows.extend(facts.source_interface_upcast_facts.iter().map(|fact|format!("upcast:{fact:?}")));
+    for (owner,variants) in &facts.source_hierarchy_carrier_variants {
+        rows.push(format!("hierarchy:{owner}:{variants:?}"));
+    }
+    rows.sort();digest(&rows.join("\n"))
+}
+
+/// Detect known generated source-interface closures whose ordinary blanket
+/// clone_box implementation clones the Rust closure rather than an owning Java
+/// reference header. Do not conflate a native Supplier<Provider> with Provider.
+fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],symbols:&crate::resolve::SourceSymbols)->bool {
+    let owners=target_owner_names(program,target,all,symbols);
+    let outer_target=|ty:&JavaType|match crate::types::without_nullable(ty) {
+        JavaType::Named{name,..}|JavaType::Unknown(name)=>owners.contains(symbols.source_type_name(name)),
+        JavaType::Array(inner)=>mentions(inner,&owners,symbols),
+        JavaType::Intersection(bounds)=>bounds.iter().any(|ty|mentions(ty,&owners,symbols)),
+        _=>false,
+    };
+    fn direct_creation(value:&Expr)->bool {
+        match value {
+            Expr::Lambda{..}|Expr::MethodReference{..}=>true,
+            Expr::Cast{expr,..}=>direct_creation(expr),
+            Expr::Ternary{then_expr,else_expr,..}=>direct_creation(then_expr)||direct_creation(else_expr),
+            _=>false,
+        }
+    }
+    let mut blocked=false;
+    crate::semantic_analysis::walk_program_exprs(program,&mut |expr|match expr {
+        Expr::New{ty,body:Some(_),..} if outer_target(ty)=>blocked=true,
+        Expr::Cast{ty,expr} if outer_target(ty)&&contains_creation(expr)=>blocked=true,
+        Expr::Call{args,resolved:Some(call),..}=>{
+            blocked|=args.iter().zip(&call.arg_target_types).any(|(arg,ty)|outer_target(ty)&&direct_creation(arg));
+            blocked|=call.arg_coercions.iter().any(|proof|outer_target(&proof.target)
+                && args.get(proof.arg_index).is_some_and(direct_creation));
+        },
+        Expr::New{args,resolved:Some(call),..}=>{
+            blocked|=args.iter().zip(&call.params).any(|(arg,param)|outer_target(&param.ty)&&direct_creation(arg));
+            blocked|=call.arg_coercions.iter().any(|proof|outer_target(&proof.target)
+                && args.get(proof.arg_index).is_some_and(direct_creation));
+        },
+        _=>{},
+    });
+    let mut source_names=BTreeSet::new();
+    for owner in all {
+        for member in &owner.members {
+            if let Member::Field(field)=member && outer_target(&field.ty) {source_names.insert(field.name.clone());}
+        }
+    }
+    let mut inspect_body=|body:&Block,returned:Option<&JavaType>,params:&[crate::java_ir::Param]| {
+        let mut names=source_names.clone();
+        names.extend(params.iter().filter(|p|outer_target(&p.ty)).map(|p|p.name.clone()));
+        crate::semantic_analysis::walk_block_stmts(body,&mut |stmt| {
+            if let Stmt::VarDecl{ty,name,..}=stmt && outer_target(ty) {names.insert(name.clone());}
+        });
+        crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|match stmt {
+            Stmt::VarDecl{ty,initializer:Some(value),..} if outer_target(ty)&&contains_creation(value)=>blocked=true,
+            Stmt::Return(Some(value)) if returned.is_some_and(&outer_target)&&direct_creation(value)=>blocked=true,
+            Stmt::Assign{target,value} if direct_creation(value)=> {
+                let name=match target {Expr::Var(name)|Expr::FieldAccess(_,name)=>Some(name),_=>None};
+                if name.is_some_and(|name|names.contains(name)) {blocked=true;}
+            },
+            Stmt::LocalType(_)=>blocked=true, // no named local-class header certificate yet
+            _=>{},
+        });
+    };
+    for owner in all {
+        for block in &owner.static_init_blocks {inspect_body(&block.block,None,&[]);}
+        for member in &owner.members {
+            match member {
+                Member::Method(method)=>{if let Some(body)=&method.body {inspect_body(body,Some(&method.return_type),&method.params)}},
+                Member::Constructor(constructor)=>{if let Some(body)=&constructor.body {inspect_body(body,None,&constructor.params)}},
+                _=>{},
+            }
+        }
+    }
+    drop(inspect_body);
+    for owner in all {
+        for member in &owner.members {
+            if let Member::Field(field)=member && outer_target(&field.ty) {
+                blocked|=field.initializer.as_ref().is_some_and(contains_creation);
+            }
+        }
+    }
+    blocked
+}
+
+thread_local! {
+    static ACTIVE_CATALOG_LEASES:std::cell::RefCell<std::collections::HashMap<usize,usize>>=
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    #[cfg(test)] static CATALOG_FACT_STAMP_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
+/// Its immutable borrow makes mutation/move of this exact FactSet impossible
+/// while trusted lookups run. Address registration is thread-local; clones
+/// cannot inherit it. !Send guarantees Drop unregisters on the same thread.
+pub(crate) struct SourceInterfaceCatalogLease<'a> {
+    facts:&'a FactSet,
+    _representations:&'a RepresentationPlan,
+    _not_send:std::marker::PhantomData<std::rc::Rc<()>>,
+}
+impl Drop for SourceInterfaceCatalogLease<'_> {
+    fn drop(&mut self) {
+        ACTIVE_CATALOG_LEASES.with(|leases| {
+            let mut leases=leases.borrow_mut();let key=self.facts as *const FactSet as usize;
+            if let Some(count)=leases.get_mut(&key) {
+                *count-=1;if *count==0 {leases.remove(&key);}
+            }
+        });
+    }
+}
+fn catalog_is_leased(facts:&FactSet)->bool {
+    ACTIVE_CATALOG_LEASES.with(|leases|leases.borrow().contains_key(&(facts as *const FactSet as usize)))
+}
+fn current_representation_stamp(types:&[JavaType],representations:&RepresentationPlan)->String {
+    let mut rows=types.iter().map(|ty|format!("{ty:?}:{:?}:{:?}",
+        representations.dispatch_for(ty),match ty {JavaType::Named{name,..}=>Some(representations.storage_placement_for(name)),_=>None})).collect::<Vec<_>>();
+    rows.sort();digest(&rows.join("\n"))
+}
+/// Validate once per complete immutable emission scope. The source Program is
+/// the final canonical publication context by the private lib->lower contract;
+/// final representation dependencies are checked here, never per expression.
+pub(crate) fn acquire_catalog_lease<'a>(facts:&'a FactSet,representations:&'a RepresentationPlan)
+    ->Option<SourceInterfaceCatalogLease<'a>> {
+    if facts.source_interface_projection_plans.is_empty(){return None}
+    let context=facts.source_interface_projection_context.as_ref()?;
+    if context.representation_stamp!=current_representation_stamp(&context.representation_dependencies,representations)
+        || (!catalog_is_leased(facts) && context.fact_stamp!=current_fact_stamp(facts))
+    {return None}
+    ACTIVE_CATALOG_LEASES.with(|leases| {
+        *leases.borrow_mut().entry(facts as *const FactSet as usize).or_default()+=1;
+    });
+    Some(SourceInterfaceCatalogLease{facts,_representations:representations,_not_send:std::marker::PhantomData})
+}
+#[cfg(test)]
+mod source_interface_positive_catalog_contracts {
+    use super::*;
+    fn finalized(source:&str)->(Program,FactSet,RepresentationPlan) {
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let program=resolved.program;
+        let semantic=crate::semantic_analysis::analyze_program(&program,&resolved.facts,&FactSet::default());
+        let mut facts=semantic.facts;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program,&semantic.usage,&resolved.facts,
+        );
+        let mut representations=crate::representation::plan_representations(&program,&facts);
+        representations.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures=crate::signature::solve_signatures_and_provider_storage(
+            &program,&mut representations,&semantic.usage,&mut facts,&program,None,
+        ).into_parts().0;
+        representations.source_generic_allocations=signatures.source_generic_allocations.clone();
+        representations.install_hierarchy_products(&program,&signatures);
+        publish(&program,&mut facts,&representations);
+        (program,facts,representations)
+    }
+    fn entry<'a>(facts:&'a FactSet,name:&str)->&'a SourceInterfaceProjectionPlan {
+        facts.source_interface_projection_plans.iter().find(|p|matches!(&p.target,
+            JavaType::Named{name:n,..} if n==name)).expect("declared nongeneric source interface")
+    }
+    const OPEN:&str=r#"
+interface Parent { int read(); }
+interface Child extends Parent { int childOnly(); }
+class Bridge { static Object erase(Child value) { return value; } }
+"#;
+    const SHARED:&str=r#"
+interface Provider { int read(); }
+class Counter implements Provider { int n; public int read() { return ++n; } }
+class Bridge { static Object erase(Provider value) { return value; }
+    static Object make() { Counter value=new Counter(); return erase(value); } }
+"#;
+    #[test]
+    fn positive_catalog_open_interface_has_canonical_abi_and_real_parent_without_concrete_class() {
+        let (_,facts,_)=finalized(OPEN);
+        let child=entry(&facts,"Child");
+        assert!(child.arms.is_empty());
+        assert!(child.canonical_copy_contract.is_some());
+        assert!(child.parents_complete);
+        assert_eq!(child.parents.len(),1);
+        assert!(matches!(&child.parents[0].target.java_ty,JavaType::Named{name,..} if name=="Parent"));
+        assert!(!child.parents[0].adapter_function.is_empty());
+        assert!(matches!(child.negative_coverage,SourceInterfaceNegativeCoverage::Unknown{..}));
+        assert!(selected(&child.owned_shape,&facts).is_none(),"no checked-cast or negative-origin claim");
+        let evidence=&facts.source_interface_projection_context.as_ref().unwrap().copy_evidence;
+        assert!(evidence.iter().all(|p|p.known_implementors.is_empty()));
+        assert!(evidence.iter().any(|p|p.external_abi.original_runtime_name.ends_with("Child")));
+    }
+    #[test]
+    fn positive_catalog_does_not_confuse_raw_generic_declaration_with_nongeneric() {
+        let (_,facts,_)=finalized("interface Generic<T> { T read(); } interface Plain { int read(); }");
+        assert!(!facts.source_interface_projection_plans.iter().any(|p|matches!(&p.target,
+            JavaType::Named{name,..} if name=="Generic")));
+        assert!(entry(&facts,"Plain").canonical_copy_contract.is_some());
+    }
+    #[test]
+    fn positive_catalog_requires_actual_canonical_known_implementation() {
+        let (_,plain,_)=finalized("interface Provider { int read(); } class Counter implements Provider { public int read(){return 1;} }");
+        assert!(entry(&plain,"Provider").canonical_copy_contract.is_none(),"inline payload Clone is not reference copy proof");
+        let (_,shared,_)=finalized(SHARED);
+        assert!(entry(&shared,"Provider").canonical_copy_contract.is_some());
+        let evidence=&shared.source_interface_projection_context.as_ref().unwrap().copy_evidence;
+        let provider=evidence.iter().find(|p|matches!(&p.target,JavaType::Named{name,..} if name=="Provider")).unwrap();
+        assert_eq!(provider.known_implementors.len(),1);
+        assert!(provider.known_implementors[0].physical_header.contains("Rc<") || provider.known_implementors[0].physical_header.contains("Arc<"));
+    }
+    #[test]
+    fn positive_catalog_source_functional_creation_stays_pending_but_native_supplier_does_not() {
+        let (_,functional,_)=finalized("interface Provider { int read(); } class Use { static Provider make(){return () -> 1;} }");
+        assert!(entry(&functional,"Provider").canonical_copy_contract.is_none());
+        let (_,native,_)=finalized(r#"
+interface Provider { int read(); }
+class Use { static java.util.function.Supplier<Provider> supplier=()->null; }
+"#);
+        assert!(entry(&native,"Provider").canonical_copy_contract.is_some());
+    }
+    #[test]
+    fn positive_catalog_rng_native_stream_method_reference_does_not_block_provider_abi() {
+        let (_,facts,_)=finalized(r#"
+interface UniformRandomProvider { long nextLong(); }
+interface JumpableUniformRandomProvider extends UniformRandomProvider {
+    UniformRandomProvider jump();
+    default java.util.stream.Stream<UniformRandomProvider> jumps() {
+        return java.util.stream.Stream.<UniformRandomProvider>generate(this::jump);
+    }
+}
+"#);
+        for name in ["UniformRandomProvider","JumpableUniformRandomProvider"] {
+            assert!(entry(&facts,name).canonical_copy_contract.is_some(),"native Supplier methodref is not a source provider allocation");
+        }
+        assert!(entry(&facts,"JumpableUniformRandomProvider").parents_complete);
+    }
+    #[test]
+    fn positive_catalog_clone_preserves_but_union_and_storage_solver_invalidate() {
+        let (program,mut facts,mut reps)=finalized(OPEN);
+        let copied=facts.clone();
+        assert_eq!(copied.source_interface_projection_context,facts.source_interface_projection_context);
+        facts.extend_from(FactSet::default());
+        assert!(facts.source_interface_projection_context.is_none());
+        assert!(facts.source_interface_projection_plans.is_empty());
+        let mut raw=FactSet::default();raw.extend_from(copied.clone());
+        assert!(raw.source_interface_projection_context.is_none());
+        let mut copied=copied;let usage=crate::usage::analyze_usage(&program);
+        let _=crate::signature::solve_signatures_and_provider_storage(&program,&mut reps,&usage,&mut copied,&program,None);
+        assert!(copied.source_interface_projection_context.is_none());
+    }
+    #[test]
+    fn positive_catalog_lease_is_nested_clone_safe_and_preserves_direct_mutation_detection() {
+        let (_,mut facts,reps)=finalized(SHARED);
+        let target=entry(&facts,"Provider").owned_shape.clone();
+        CATALOG_FACT_STAMP_SCANS.with(|n|n.set(0));
+        let first=acquire_catalog_lease(&facts,&reps).expect("valid immutable context");
+        assert_eq!(CATALOG_FACT_STAMP_SCANS.with(|n|n.get()),1);
+        let second=acquire_catalog_lease(&facts,&reps).unwrap();
+        for _ in 0..100 {assert!(selected_capability_plan(&target,&facts).is_some());}
+        assert_eq!(CATALOG_FACT_STAMP_SCANS.with(|n|n.get()),1,"no per-conversion fact scan");
+        assert!(catalog_is_leased(&facts));drop(second);assert!(catalog_is_leased(&facts));
+        let mut cloned=facts.clone();assert!(!catalog_is_leased(&cloned));
+        cloned.storage_strategies=crate::storage_strategy::StoragePlan::default();
+        assert!(selected_capability_plan(&target,&cloned).is_none());
+        assert!(selected_capability_plan(&target,&facts).is_some());
+        assert!(acquire_catalog_lease(&facts,&RepresentationPlan::default()).is_none(),"different representation context cannot borrow proof");
+        drop(first);assert!(!catalog_is_leased(&facts));
+        facts.storage_strategies=crate::storage_strategy::StoragePlan::default();
+        assert!(selected_capability_plan(&target,&facts).is_none());
+    }
+}

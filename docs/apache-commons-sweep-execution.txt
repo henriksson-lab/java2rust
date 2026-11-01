@@ -3921,3 +3921,92 @@ Evidence: source-interface-{cast,array,pattern-binding}-entry/;
 source-interface-capability-runtime-draft/{handoff.json,
 r7-production-alias-diagnosis.json,independent-transport-review.json};
 open-source-interface-positive-oracle/handoff.json; R7/R8 inputs/results/logs.
+
+2026-11-01 positive source-interface compiler integration
+
+Final canonical source/storage/signature contexts now publish positive interface
+capability plans on both translation entry paths. Admission requires an actual
+nongeneric source declaration, exact aliases/owned dispatch, canonical owning
+header copies for known generated implementations, and real owned adapters for
+all source parents. A documented external clone_box/clone_any reference ABI
+admits caller implementations absent from the parsed class inventory. Generic,
+hierarchy, anonymous/functional or domain cases without that certificate retain
+ordinary erasure; adding positive metadata does not invent negative membership.
+Raw fact unions, provider-storage solves and raw original-unit lowering invalidate
+the derived catalog. Clones retain proof; mutation or mismatched representations
+cannot silently reuse it. Negative coverage remains Unknown only.
+
+Typed erasure evaluates the source once, snapshots its owning interface view,
+clones the original erased header once and attaches owned original/parent view
+factories. Factories capture canonical source references, never the new erased
+header or a borrowed guard. Nullable shells and terminal Result-discharge
+witnesses retain their ordinary conversion semantics. Hidden physical Object
+use requests erased runtime support through the final catalog. Checked casts,
+total instanceof, escaping borrowed-interface returns and rooted Consumer
+integration are still unaccepted, separate contracts.
+
+The hot selector checks candidate aliases/dispatch before validating context.
+One immutable lowering-scope lease validates semantic/representation stamps,
+holds both borrowed contexts, and uses thread-local nested address counters.
+Its !Send/Drop protocol keeps trust on the same thread. Cloned fact sets have
+different addresses. Direct unleased queries still detect changed semantic
+facts. Tests prove100 selected lookups add no whole-fact scans; no measured
+end-to-end speedup is claimed. This avoids adding a per-expression global
+format/hash scan to existing large-caller emission bottlenecks.
+
+Unchanged SourceInterfaceCompilerProducerProbe Java passes twice. Its standalone
+and production outputs execute original identity, mutable parent aliases,
+Object forwarding, explicit Some/None erasure and once-only success/throw cases;
+thin Rust callers query only compiler-created capabilities. No manual witness
+attachment or generated Java-body correction is used. A separate zero-concrete
+library emission control requires original and parent attachments. The original
+external-interface Java12 and Consumer18 oracles remain unchanged/unaccepted.
+
+R9 build0,10 existing/emitter/storage units and all10 executable outer contracts
+pass, including new compiler3, witness runtime2, Result discharge2, source SAM1
+and owning self-view2. Five publication units pass; two fail because the unit
+setup omitted production's initial storage-plan installation and hierarchy
+projection. R10 changes only that cfg(test) helper, retains every assertion,
+and passes all7 publication units plus full cargo check --tests. Production
+prefix is byte-identical SHA256
+268ca696d6fc34f9df3c3f0a0530db33c8f7f056f960bcae371b29ffc935b894.
+Combined final verification:17 unique focused units,10 executable outer tests,
+all-tests compilation0. Both2066-input guards and all per-step checks unchanged;
+R9 controller13657 terminal/reaped1 preserves the fixture first loss, R10
+controller47782 terminal/reaped0. Independent audit validates result reuse.
+
+Frozen actual R9 normal Cargo producer opt0/debug0 SHA256
+8b4c891aa2fb19a7b74aa971903ee4ca6cbbf97fe39415a6e4f984fd7b37206c
+is outside mutable build targets at /tmp/java2rust-s41-positive-interface-r9/.
+An exact pinned RNG8 context plus separate two-method diagnostic Java probe
+passes javac and fresh emission. Actual Uniform erasure attaches its view;
+Splittable erasure attaches both Splittable and Uniform using the real parent
+Into adapter. All pinned8 and staged9 bytes plus producer hashes remain exact.
+This9-unit diagnostic proves actual admission/emission, not compilation or RNG
+acceptance. The fresh original8 production measurement completed with all input,
+pin and producer guards unchanged. Translation8/8 succeeds; parse, unsupported
+statement/member/expression, stubbed-constant and invalid-pattern counts are0.
+Full generated-crate checking retains exactly5 E0308 errors: three source
+Spliterator/native-stream mismatches and two native Consumer physical-input
+mismatches. No new compile-error family appears. Total123831ms includes97524ms
+translation,23022ms assembly and1756ms Cargo check, using one emission worker
+and opt0 producer; this is not a comparable performance benchmark. Reachable
+primitive StreamSupport placeholders remain a separate semantic requirement.
+
+Public null ingress is a distinct cross-function API gap: public required Rust
+reference slots cannot represent all legal Java nulls from external callers.
+A scratch exported-root policy map, six proposed solver contracts and12 original
+JVM hard controls cover null forwarding, guarded outputs, constructor/field
+storage, overrides/callbacks, generics/genuine Optional/arrays and exception
+timing. They remain unactivated; no Java null requirement is waived. Native
+Consumer declared-input bridges and generic erased storage remain outstanding.
+All-eight acceptance stays2/8 module scopes; the latest full preservation is
+still frozen f569bb1's11/12, CSV17errors/twoinvalid. Exact pins and numerical
+policy unchanged.
+Evidence under .tmp/commons-sweep/s41/: source-interface-compiler-r9-results.json,
+-r10-results.json, -r9-r10-independent-audit.json;
+source-interface-compiler-producer-entry/; source-interface-positive-catalog-
+fixture-repair/proof.json; rng-source-interface-capability-entry/;
+open-public-nullable-ingress-plan/; rng-positive-compiler-production-control/
+classified-results.json. Compiler capability and final full-corpus acceptance
+must remain distinguished in subsequent checkpoints.

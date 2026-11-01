@@ -454,6 +454,11 @@ pub(crate) fn lower_program_with_facts_already_canonical(
     diagnostics: DiagnosticBag,
     facts: &FactSet,
 ) -> LoweredProgram {
+    // Raw wrapper normalizes a fresh original unit; inherited whole-context
+    // publication cannot silently be trusted for that different source scope.
+    let mut raw_facts = facts.clone();
+    raw_facts.invalidate_source_interface_projection_catalog();
+    let facts = &raw_facts;
     let usage = crate::usage::analyze_usage(program);
     let representations = crate::representation::plan_representations(program, facts);
     let signatures =
@@ -615,6 +620,19 @@ pub(crate) fn lower_program_with_semantic_plans_support_context_and_callable_con
     context_sources_are_emitted: bool,
     callable_context: &LoweringCallableContext,
 ) -> LoweredProgram {
+    // Private pipeline contract: facts, support source and representations
+    // belong to the same final canonical context published by lib.rs.
+    let _source_interface_catalog_lease =
+        crate::source_interface_projection::acquire_catalog_lease(facts, representations);
+    let mut untrusted_catalog_facts=None;
+    if facts.source_interface_projection_context.is_some()
+        && !facts.source_interface_projection_plans.is_empty()
+        && _source_interface_catalog_lease.is_none()
+    {
+        let mut copied=facts.clone();copied.invalidate_source_interface_projection_catalog();
+        untrusted_catalog_facts=Some(copied);
+    }
+    let facts=untrusted_catalog_facts.as_ref().unwrap_or(facts);
     crate::effective_facts::with_type_fact_lookup_session(facts, || {
         crate::representation_lowering::with_type_decl_lookup_session(|| {
             lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
@@ -876,7 +894,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     }
     // Logical String support also emits arrays/collection display adapters,
     // whose erased-value and text-join leaves belong to this runtime owner.
-    let emits_erased_object_runtime = facts.java_string_identity_representation
+    let emits_erased_object_runtime = !facts.source_interface_projection_plans.is_empty()
+        || facts.java_string_identity_representation
         || facade_support.requires_erased_class_runtime
         || program_uses_java_erased_object_runtime_support(program)
         || program_has_source_object_to_string_fallback_items(program)

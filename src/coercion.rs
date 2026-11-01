@@ -360,6 +360,9 @@ pub enum Coercion {
     CloneDynTraitToErasedObject {
         trait_name: String,
     },
+    EraseSourceInterfaceWithCapabilities {
+        plan: crate::source_interface_erasure::SourceInterfaceErasurePlan,
+    },
     DowncastClosedEnum {
         enum_name: String,
         variant_name: String,
@@ -530,6 +533,7 @@ impl ShapeCoercionPlan {
         if matches!(
             self.dispatch(),
             DispatchCoercionPolicy::CloneDynTraitToErasedObject { .. }
+                | DispatchCoercionPolicy::EraseSourceInterfaceWithCapabilities { .. }
                 | DispatchCoercionPolicy::CloneHierarchyToErasedObject
         ) {
             // The virtual operation already returns an owned erased handle.
@@ -794,6 +798,7 @@ impl DispatchCoercionPolicy {
         matches!(
             self,
             Self::CloneBoxDynTrait { .. }
+                | Self::EraseSourceInterfaceWithCapabilities { .. }
                 | Self::UpcastBoxedDynTrait {
                     clone_source: true,
                     ..
@@ -902,6 +907,9 @@ impl DispatchCoercionPolicy {
             DispatchCoercionPolicy::LocalizeSynchronizedObject => vec![Coercion::LocalizeSynchronizedObject],
             DispatchCoercionPolicy::CloneHierarchyToErasedObject => {
                 vec![Coercion::CloneHierarchyToErasedObject]
+            }
+            DispatchCoercionPolicy::EraseSourceInterfaceWithCapabilities { plan } => {
+                vec![Coercion::EraseSourceInterfaceWithCapabilities { plan:plan.clone() }]
             }
             DispatchCoercionPolicy::CloneDynTraitToErasedObject { trait_name } => {
                 vec![Coercion::CloneDynTraitToErasedObject {
@@ -17499,6 +17507,9 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
             parenthesize_raw_method_receiver(expr),
             "__java_clone_to_any",
         ),
+        Coercion::EraseSourceInterfaceWithCapabilities { plan } => {
+            crate::source_interface_erasure::emit(expr, plan)
+        }
         Coercion::CloneDynTraitToErasedObject { .. } => {
             zero_arg_method_projection(parenthesize_raw_method_receiver(expr), "clone_any")
         }

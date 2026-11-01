@@ -2392,6 +2392,7 @@ pub(crate) fn solve_signatures_and_provider_storage(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
+    facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     loop {
         let solved = solve_signatures_with_facts_and_support_context_profiled_with_progress(

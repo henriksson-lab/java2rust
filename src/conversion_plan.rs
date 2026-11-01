@@ -480,6 +480,9 @@ pub enum DispatchCoercionPolicy {
     CloneDynTraitToErasedObject {
         trait_name: String,
     },
+    EraseSourceInterfaceWithCapabilities {
+        plan: crate::source_interface_erasure::SourceInterfaceErasurePlan,
+    },
     DowncastClosedEnum {
         enum_name: String,
         variant_name: String,
@@ -1595,7 +1598,8 @@ pub fn java_cast_semantics_policy_with_facts(
             | DispatchCoercionPolicy::UpcastBoxedDynTrait { .. }
             | DispatchCoercionPolicy::EraseObject
             | DispatchCoercionPolicy::CloneHierarchyToErasedObject
-            | DispatchCoercionPolicy::CloneDynTraitToErasedObject { .. } => {
+            | DispatchCoercionPolicy::CloneDynTraitToErasedObject { .. }
+            | DispatchCoercionPolicy::EraseSourceInterfaceWithCapabilities { .. } => {
                 JavaCastSemanticsPolicy::ReferenceUpcast
             }
             _ => JavaCastSemanticsPolicy::Identity,
@@ -2825,6 +2829,12 @@ pub fn dispatch_coercion_policy_with_facts(
     if shared_native_collection_abi_matches(actual, target, &EffectiveFacts::new(facts)) {
         return DispatchCoercionPolicy::NoDispatchChange;
     }
+    match crate::source_interface_erasure::plan(actual, target, facts) {
+        crate::source_interface_erasure::TypedInterfaceErasure::Admitted(plan) => {
+            return DispatchCoercionPolicy::EraseSourceInterfaceWithCapabilities { plan };
+        }
+        crate::source_interface_erasure::TypedInterfaceErasure::NotApplicable => {}
+    }
     if target.dispatch == DispatchShape::ErasedObject
         && target.ownership == OwnershipShape::Owned
         && actual.dispatch != DispatchShape::ErasedObject
@@ -3349,6 +3359,20 @@ pub fn dispatch_coercion_policy_with_facts(
         }
         _ => unsupported_dispatch_coercion_policy(actual, target),
     }
+}
+
+/// Capability parent captures reuse only an existing selected owned adapter.
+/// No suffix test, erased subtype guess, or concrete implementation inventory.
+pub(crate) fn source_interface_capability_parent_adapter(
+    source: &RustSlotShape, parent: &RustSlotShape, facts: &FactSet,
+) -> Option<Vec<String>> {
+    if source.ownership != OwnershipShape::Owned || parent.ownership != OwnershipShape::Owned {
+        return None;
+    }
+    let DispatchCoercionPolicy::UpcastBoxedDynTrait { target_trait, clone_source:false, .. } =
+        source_boxed_interface_upcast_policy(source, parent, facts)?
+    else { return None; };
+    Some(vec![format!("std::convert::Into::<std::boxed::Box<dyn {target_trait}>>::into")])
 }
 
 fn source_boxed_interface_upcast_policy(

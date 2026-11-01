@@ -143,6 +143,8 @@ mod source_constant_values;
 mod source_emission;
 mod source_generic_allocations;
 mod source_interface_refs;
+mod source_interface_projection;
+mod source_interface_erasure;
 mod statement_render;
 pub mod stdlib;
 pub mod storage_strategy;
@@ -1210,6 +1212,7 @@ fn build_batch_translation_context(
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
+    source_interface_projection::publish(&support_program, &mut semantic.facts, &representations);
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
         event_sink,
@@ -1669,6 +1672,7 @@ fn translate_parsed_source_with_context(
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
+    source_interface_projection::publish(support_program, &mut semantic.facts, &representations);
     let mut lowered = lower::lower_program_with_semantic_plans_and_support_context(
         &resolved.program,
         resolved.diagnostics,

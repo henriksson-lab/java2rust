@@ -44,11 +44,24 @@ implementor storage, closing the proven interface-array-only payload-copy gap;
 bound instanceof differs from an unbound metadata query. Six new storage and
 emission contracts verify those boundaries. Sixteen runtime contracts execute
 through both standalone and production output without generated-body edits.
-Compiler-created witness publication, checked casts and rooted Consumer are
-still pending. An independent zero-implementor library oracle passes all12 Java
-checks twice, while exposing required-reference public signatures that cannot
-represent legal null input. Those null requirements remain unchanged and
-unaccepted. The foundation does not accept RNG1.6 or another corpus; the last
+The subsequent compiler batch now publishes certified positive nongeneric
+interface plans after final storage/signature solving and attaches original and
+parent witnesses during typed erasure. Pending copy/parent/domain proofs retain
+ordinary erasure. Immutable emission leases avoid repeated whole-fact scans;
+stale or foreign contexts lose their catalog.17 focused units,10 executable
+tests and cargo check --tests pass across R9/R10, with2066 protected inputs
+unchanged. A cfg(test)-only setup repair preserves the original production bytes
+and all assertions. Actual pinned RNG8 plus a separate Java diagnostic probe
+emits Uniform/Splittable/parent witnesses with source and producer hashes intact.
+The separate fresh original8 production measurement retains exactly five
+compile errors: three source Spliterator/native-stream and two native Consumer
+physical-input mismatches. Translation/parse/unsupported/stubbed-constant/
+invalid-pattern gates are zero; source and producer guards pass. Reachable
+primitive StreamSupport placeholders still require implementation. Checked
+casts, rooted Consumer and public null ingress remain unaccepted. An independent zero-
+implementor library oracle passes all12 Java checks twice, while exposing
+required-reference public signatures that cannot represent legal null input.
+Those null requirements remain unchanged. No new corpus is accepted; the last
 full twelve-step measurement remains the frozen f569bb1 result above.
 
 All-eight pinned-source resource audits identify ordinary cleanup, nullable

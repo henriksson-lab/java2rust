@@ -6274,11 +6274,12 @@ fn trait_item_for_type(
         .unwrap_or_default();
     materialize_trait_object_support_defaults(&mut methods, &trait_name);
     format!(
-        "pub trait {trait_name}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}",
+        "{reference_abi_doc}pub trait {trait_name}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}",
         methods.join("\n"),
         dyn_trait_anonymous_impl(&trait_name),
         boxed_dyn_trait_clone_impl(&trait_name),
         send_bound = if sync_trait { ": Send" } else { "" },
+        reference_abi_doc=source_interface_canonical_reference_abi_documentation(),
     )
 }
 
@@ -6749,10 +6750,11 @@ pub(crate) fn source_interface_trait_item_with_surface(
     }).unwrap_or_default();
     materialize_trait_object_support_defaults(&mut methods, &trait_path);
     format!(
-        "pub trait {trait_path}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}{upcasts}{generic_retarget}{producer_erasure}{producer_recovery}{reference_forwarding}",
+        "{reference_abi_doc}pub trait {trait_path}{send_bound} {{\n{}\n}}\n\n{}\n\n{}{forwarding}{boxed_forwarding}{closure_adapter}{upcasts}{generic_retarget}{producer_erasure}{producer_recovery}{reference_forwarding}",
         methods.join("\n"),
         dyn_trait_anonymous_impl_with_generics(&trait_path, &ty.type_params),
         boxed_dyn_trait_clone_impl_with_generics(&trait_path, &ty.type_params),
+        reference_abi_doc=source_interface_canonical_reference_abi_documentation(),
         send_bound = if requires_sync {
             ": Send + Sync"
         } else if sync_trait {
@@ -14008,4 +14010,45 @@ mod shared_handle_forwarding_tests {
                 .is_none()
         );
     }
+}
+
+/// Audited subset of the concrete source-interface emitter at
+/// trait_impl_for_interface: the trait object must hold this owning header,
+/// never the borrowed raw class payload implementation.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct CanonicalSourceHeaderImpl {
+    pub java_owner:String,
+    pub physical_header:String,
+    pub placement:crate::storage_strategy::StoragePlacement,
+    pub implementation:CanonicalSourceHeaderImplKind,
+}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) enum CanonicalSourceHeaderImplKind {
+    SharedCellAdapter,
+    /// The immutable handle forwarding implementation and companion-only
+    /// adapter both copy the owning Rc/Arc header, not the class payload.
+    SharedImmutableOwningHandle,
+}
+pub(crate) fn source_interface_canonical_header_impl_policy(
+    ty:&TypeDecl,facts:&FactSet,representations:&RepresentationPlan,
+)->Option<CanonicalSourceHeaderImpl> {
+    if ty.kind!=TypeKind::Class || !ty.type_params.is_empty()
+        || ty.extends.is_some() || ty.modifiers.contains(&Modifier::Abstract)
+    {return None}
+    let java_ty=JavaType::Named{name:ty.name.clone(),args:vec![]};
+    if representations.dispatch_for(&java_ty)!=DispatchShape::Concrete {return None}
+    let fact_placement=facts.storage_placement_for(&ty.name);
+    let placement=crate::storage_strategy::effective_storage_placement(
+        fact_placement,representations.storage_placement_for(&ty.name));
+    if !placement.shared() || !placement.is_implemented() || fact_placement!=placement {return None}
+    Some(CanonicalSourceHeaderImpl {
+        java_owner:ty.name.clone(),
+        physical_header:placement.wrap(crate::item_assembly::rust_use_name_for_source_type(ty)),
+        placement,implementation:if placement.interior_mutable() {
+            CanonicalSourceHeaderImplKind::SharedCellAdapter
+        } else {CanonicalSourceHeaderImplKind::SharedImmutableOwningHandle},
+    })
+}
+fn source_interface_canonical_reference_abi_documentation()->&'static str {
+    "/// Java source-interface reference ABI.\n/// clone_box must copy an owning canonical Java reference header, preserving\n/// identity and shared mutable state. clone_any must expose the same original\n/// Java object header. Neither operation may clone a source payload or perform\n/// a Java user call. External Rust implementations must honor this contract.\n/// This reference-copy contract does not weaken Java null semantics.\n"
 }

@@ -40,6 +40,9 @@ pub struct FactSet {
     pub sealed_permits_facts: Vec<SealedPermitsFact>,
     pub object_safety_facts: Vec<ObjectSafetyFact>,
     pub source_interface_upcast_facts: Vec<SourceInterfaceUpcastFact>,
+    /// Positive-only, final-context source interface erasure catalog.
+    pub source_interface_projection_plans: Vec<crate::source_interface_projection::SourceInterfaceProjectionPlan>,
+    pub source_interface_projection_context: Option<crate::source_interface_projection::PublishedSourceInterfaceContext>,
     pub generic_parameter_variance_facts: Vec<GenericParameterVarianceFact>,
     pub type_capability_overrides: Vec<TypeCapabilityOverride>,
     pub owned_recovery_capability_facts: Vec<OwnedRecoveryCapabilityFact>,
@@ -96,6 +99,8 @@ impl Default for FactSet {
             sealed_permits_facts: Vec::new(),
             object_safety_facts: Vec::new(),
             source_interface_upcast_facts: Vec::new(),
+            source_interface_projection_plans: Vec::new(),
+            source_interface_projection_context: None,
             generic_parameter_variance_facts: Vec::new(),
             type_capability_overrides: Vec::new(),
             owned_recovery_capability_facts: Vec::new(),
@@ -2523,7 +2528,14 @@ impl FactSet {
             .is_some_and(|facts| facts.constructor_self_escapes())
     }
 
+    pub(crate) fn invalidate_source_interface_projection_catalog(&mut self) {
+        self.source_interface_projection_plans.clear();
+        self.source_interface_projection_context=None;
+    }
+
     pub fn extend_from(&mut self, other: FactSet) {
+        // Either fact universe can be partial; no union of published proofs.
+        self.invalidate_source_interface_projection_catalog();
         self.disable_builtin_external_packs |= other.disable_builtin_external_packs;
         self.java_string_identity_representation |= other.java_string_identity_representation;
         self.storage_strategies
