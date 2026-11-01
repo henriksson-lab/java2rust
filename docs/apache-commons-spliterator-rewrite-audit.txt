@@ -1,0 +1,147 @@
+Apache Commons source Spliterator rewrite audit — 2026-11-01
+
+Entry baseline and scope
+
+The current compiler commit is e96ef1a59642b61e5d1db4e4fae6d768e3660f58.
+The exact-eight-source RNG1.6 measurement uses the immutable ordinary producer
+/tmp/java2rust-s41-retained-native-sam-r11/translator-retained-native-sam-r11,
+SHA256 e0d66c051ee77599da52806cf088d0c98e2a5cde426cfb4abef1d1d6fcbe1c57.
+This is the existing completed measurement, not a new corpus run. It has three
+E0308 errors at generated SplittableUniformRandomProvider lines341/346/351:
+inline ProviderSplitsSpliterator cannot satisfy
+Option<JavaIteratorSpliterator<Box<dyn SplittableUniformRandomProvider>>>.
+Both earlier retained Consumer input mismatches are fixed. The three remaining
+errors do not describe the whole implementation gap. RNG remains unaccepted;
+the all-eight objective remains active at two accepted Numbers module scopes.
+
+First losses and concrete required rewrites
+
+1. Native owner and item evidence. resolve.rs source_single_arg_supertype_arg
+already finds the Java Spliterator element for these source constructors.
+lower_iterator_stream_factory builds the native Spliterator target, but its
+ordinary argument conversion has no source-to-native operation adapter. The
+current native renderer represents only JavaIteratorSpliterator, an iterator
+cursor with a separate fresh identity. Adding Some around the source struct
+does not provide any of its required operations or preserve Java identity.
+
+The witness must bind exact native owners in each original compilation unit,
+before imports merge. Original source declarations, lexical/inherited member
+types and scoped generic binders retain authority. Explicit source/external/
+native owner distinctions and simultaneous substitution are required. Primitive
+facets also inherit the boxed object facet. A name-only ancestry inventory or
+late import-union lookup cannot certify this. The existing scratch nine-test
+ancestry module is a design draft, not an integrated or verified implementation.
+
+2. Original owner storage. All four generated RNG provider Spliterators are
+currently value structs with copied position/end fields. Their tryAdvance and
+forEachRemaining take &mut payload. A source operation backend must retain a
+canonical owning source header, and invoke source companions with short field
+accesses; it cannot retain a RefCell/Mutex guard across the generator or action.
+Aliases, returned views and split children must retain their own original Java
+objects. The existing source-interface canonical-header certificate excludes
+source-superclass families, including these providers; Shared placement alone
+does not prove that constructor and clone contracts preserve their header.
+Audit the actual inherited-field constructor path before certifying it.
+
+3. Signatures and results. Generated try_split currently returns
+Result<Option<Box<dyn Any>>, JavaException> for every primitive and object
+provider. A native view must adapt the actual nullable split result using the
+new child's canonical header, not erase it to an unrelated Any or duplicate
+the parent cursor. Preserve covariant source return declarations and adapt at
+the native boundary. Select inherited and overridden source methods explicitly.
+Null source/action references and null yielded elements are distinct contracts;
+source bodies must retain responsibility for observable null-check timing.
+
+4. Physical callback ABI. Actual RNG object-provider methods take
+Consumer<Box<dyn Any>>. Their Java parameter is Consumer<? super Provider>;
+its retained READ carrier is Object, while the stream element remains Provider.
+The old model's Consumer<T> action is therefore insufficient. The backend must
+create an owned callback with the real physical input and recover the typed
+stream item through an explicit projection. R11 already attaches positive
+owned Provider and parent witnesses during the source's typed erasure. Such a
+positive projection can reuse the original header. Missing evidence remains
+Unknown; it cannot become a fabricated ClassCastException. General checked
+casts, different-input Consumer roots and declaration erasure remain separate
+unaccepted obligations. Do not change the global nullability policy to make
+this boundary compile. Primitive actions use their distinct Int/Long/Double
+Consumer ABI; boxed inherited object overloads need explicit bridges too.
+
+5. Operation and stream representation. A checked native facet needs at least
+tryAdvance, forEachRemaining, trySplit, estimateSize, characteristics and
+getComparator, plus selected source overrides of default operations. Each view
+must delegate original identity/class/header behavior to its source. Retain the
+existing iterator-backed native implementation as a distinct backend.
+
+The stream must retain separate bulk and advance strategies. Actual RNG bulk
+traversal commits position=end before invoking the first generator/action;
+tryAdvance commits only one position. Converting both to Iterator changes
+visible state after exceptions and reentry. Map/filter must preserve bulk
+delegation; limit/short-circuit operations require incremental traversal.
+SIZED count may avoid generator and mapper execution, while filter removes
+that exact-size shortcut. A source may retain its action: borrowed terminal
+closures and &mut output buffers cannot cross this boundary. Shared owned
+sinks and stage callbacks must permit Java reentry without an exclusive Rust
+callback borrow. Collectors require retained canonical output storage.
+
+Fresh construction-time JVM experiment
+
+The independent SpliteratorConstructionOracle ran twice under OpenJDK19.0.2:
+256 observation rows and600 Java assertions per run, identical output. A
+separate Python pass checked every row. It exercises all four facets, direct
+and supplier factories, sized/unsized and sorted/unsorted sources, failing
+metadata methods, custom comparators, count and forEach. No corpus source or
+generated body was changed. This is JVM diagnostic evidence, not translator
+acceptance or a universal specification of JDK internal query counts.
+
+All four direct factories query characteristics before returning. With SORTED
+they also invoke the actual getComparator; an exception escapes construction.
+The old five-operation prototype omits this observable source call. Supplier
+overloads defer supplier invocation until the terminal; no comparator query
+was observed there. SIZED count queries size at terminal and avoids bulk;
+forEach uses bulk without an early size query. Empty sources are sufficient
+to expose the constructor exception boundary; this experiment does not test
+parallelism or the full traversal algorithms.
+
+Scratch evidence: .tmp/commons-sweep/s41/spliterator-construction-timing/,
+including original Java, classes, both outputs and audit.json.
+The unchanged Java is also retained in
+tests/corpus/commons-sweep/SpliteratorConstructionOracle.java. Reproduce with
+python3 scripts/run-spliterator-construction-java-oracle.py --out-dir DIR.
+The runner verifies the complete scenario census, both successful runs, source
+immutability and identical observations; its audit records JVM/javac versions
+and hashes. The tracked runner also passes with the same output hash.
+Java SHA256 0ff12b4ca021a32b84fc5f2daf3538907bce60e9a16bc6242a478abd0395de9e;
+both output SHA256 e404c79891a0d08508c7711bd104acb1c144f8bcb036563db38b29890d1a43e8.
+Earlier unchanged pinned-source traversal and terminal oracles remain required;
+their observations are not replaced by this small construction experiment.
+
+Coherent implementation order and acceptance boundaries
+
+First bind and publish original-unit native ancestry evidence, then consume it
+in retained-source placement and native override signature solving before
+lowering. Existing producer entry points still hold separate units after
+duplicate-name/binder normalization and before context merge in lib.rs. Cover
+the single-source, context and batch routes; later consumers query the bound
+witness and decline absent proof instead of rebinding merged imports.
+
+Then certify canonical inherited-source ownership and emit the checked native
+operation backend, including real physical-action bridges and nullable split
+results. Add focused owner-shadow/binder/domain tests and executable identity,
+state, exception, retained-action and reentry probes before a corpus rebuild.
+
+Then preserve operation strategy and metadata through actual object and
+primitive stream stages and terminals. Primitive StreamSupport currently has
+reachable placeholders despite zero unsupported-pattern metrics; those must
+be implemented. Parallel execution requires transferable source/callback
+domains, task splitting, ordering, cancellation and exception behavior. An
+isParallel flag with sequential execution cannot satisfy this objective.
+
+After this related batch, rerun exact-eight translation and the complete
+original RNG API/traversal oracles, including primitive and parallel cases.
+Compilation alone does not accept RNG. Existing retained-stream failures,
+Consumer18, public null ingress, CSV and the remaining Commons scopes stay
+open; the latest full twelve-step preservation evidence remains frozen f569.
+
+Independent reviews: source-spliterator-native-facet-independent-review/ and
+the refreshed rng lookahead/runtime review under .tmp/commons-sweep/s41/.
+No source Spliterator production adapter has been activated by this audit.

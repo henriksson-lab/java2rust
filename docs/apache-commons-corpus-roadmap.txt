@@ -79,6 +79,18 @@ The unchanged original18 Consumer oracle still has raw/Objectcastback/checked
 recovery errors. Stream nullable-child propagation, forEachOrdered admission,
 primitive/parallel traversal and generic/public-null contracts remain required.
 
+The following source-Spliterator entry audit identifies a cross-function native
+facet extension: original-unit ancestry evidence, canonical inherited-source
+owners, typed nullable split results, physical Object-action recovery and
+distinct bulk/incremental stream traversal must agree. A fresh independent JVM
+construction oracle passes twice with256 rows/600 assertions per run and is
+retained with a repeatable runner. It exposes an additional required operation:
+SORTED direct stream factories call getComparator before returning, including
+its exceptions. Supplier acquisition remains deferred. See
+docs/apache-commons-spliterator-rewrite-audit.txt. No source adapter is activated
+and RNG's existing three-error measurement is unchanged; this is entry evidence,
+not acceptance or a new full preservation result.
+
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
 Complex escaping-loop and partial-return completion remains an unaccepted,

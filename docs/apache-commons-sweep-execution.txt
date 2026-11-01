@@ -4092,3 +4092,34 @@ retained-streams-r11-control-audit/audit.json; retained-stream-consumer-entry/;
 retained-native-sam-r11-rng-production-control/classified-results.json;
 original-consumer18-r11/audit.json. Frozen producer/profile/source guard under
 /tmp/java2rust-s41-retained-native-sam-r11/.
+
+2026-11-01: source Spliterator entry audit and repeatable JVM constructor oracle
+
+Reaudited current e96ef1a source and the existing frozen-e0 exact-eight RNG
+output before changing this family. Three remaining compilation errors are
+source/native constructor mismatches; the hidden whole-path requirements also
+include canonical inherited-source storage, native nullable trySplit results,
+physical Object-action projections and bulk versus incremental traversal.
+Three parallel reviews cover ancestry/placement, runtime/callback mechanics
+and independent ownership/signature evidence. No adapter was activated.
+
+New standalone original Java diagnostic covers all four Spliterator facets,
+direct/supplier constructors, sized/sorted flags, metadata failures, custom
+comparators and count/forEach. javac succeeds; each of two JVM runs passes
+600 assertions and emits256 rows, with identical SHA256
+e404c79891a0d08508c7711bd104acb1c144f8bcb036563db38b29890d1a43e8.
+The tracked repeatable runner passes again and verifies the complete scenario
+census, source immutability and both outputs, recording Java/javac provenance.
+The additional observed source operation is getComparator during SORTED direct
+construction, including exceptions before the factory returns. Supplier
+acquisition is deferred. Internal metadata query counts are diagnostic JVM
+observations, not a universal new acceptance policy.
+
+Retained artifacts: tests/corpus/commons-sweep/SpliteratorConstructionOracle.java,
+scripts/run-spliterator-construction-java-oracle.py and
+docs/apache-commons-spliterator-rewrite-audit.txt. Scratch records under
+.tmp/commons-sweep/s41/spliterator-construction-timing/ include both original
+runs and repeatable-run/audit.json. Independent native-facet review is under
+source-spliterator-native-facet-independent-review/. Compiler production code
+and pins are unchanged, so the existing RNG three-error and full-preservation
+measurements remain historical evidence. No new Commons scope is accepted.
