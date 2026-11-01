@@ -10,10 +10,10 @@ use translated::{
 
 fn generator(kind: usize, seed: Rc<RefCell<Vec<i32>>>) -> Box<dyn RestorableUniformRandomProvider> {
     match kind {
-        0 => Box::new(shared(ISAACRandom::new(seed).unwrap())),
-        1 => Box::new(shared(KISSRandom::new(seed).unwrap())),
-        2 => Box::new(shared(MersenneTwister::new(seed).unwrap())),
-        3 => Box::new(shared(MultiplyWithCarry256::new(seed).unwrap())),
+        0 => Box::new(ISAACRandom::new(seed).unwrap()),
+        1 => Box::new(KISSRandom::new(seed).unwrap()),
+        2 => Box::new(MersenneTwister::new(seed).unwrap()),
+        3 => Box::new(MultiplyWithCarry256::new(seed).unwrap()),
         4 => Box::new(shared(Well512a::new(seed).unwrap())),
         5 => Box::new(shared(Well1024a::new(seed).unwrap())),
         6 => Box::new(shared(Well19937a::new(seed).unwrap())),

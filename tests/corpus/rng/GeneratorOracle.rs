@@ -37,14 +37,14 @@ fn state_copies() {
 fn main() {
     state_copies();
     for (i, seed) in [0i64, 1, -1, i64::MIN, i64::MAX].into_iter().enumerate() {
-        exercise(&format!("split.{i}"), &mut shared(SplitMix64::new(JavaBoxedLong::value_of(seed))));
+        exercise(&format!("split.{i}"), &mut SplitMix64::new(JavaBoxedLong::value_of(seed)));
         let array_seed = shared(vec![seed, 17, -31, i64::MIN]);
-        let mut mt = shared(MersenneTwister64::new(array_seed.clone()).unwrap());
-        let mut xs = shared(XorShift1024Star::new(array_seed.clone()).unwrap());
+        let mut mt = MersenneTwister64::new(array_seed.clone()).unwrap();
+        let mut xs = XorShift1024Star::new(array_seed.clone()).unwrap();
         let mut mt_control =
-            shared(MersenneTwister64::new(shared(array_seed.borrow().clone())).unwrap());
+            MersenneTwister64::new(shared(array_seed.borrow().clone())).unwrap();
         let mut xs_control =
-            shared(XorShift1024Star::new(shared(array_seed.borrow().clone())).unwrap());
+            XorShift1024Star::new(shared(array_seed.borrow().clone())).unwrap();
         array_seed.borrow_mut()[0] ^= 0x55aa55aa55aa55aa;
         for _ in 0..16 {
             assert_eq!(
@@ -63,7 +63,7 @@ fn main() {
     }
     exercise(
         "mt.emptySeed",
-        &mut shared(MersenneTwister64::new(shared(Vec::new())).unwrap()),
+        &mut MersenneTwister64::new(shared(Vec::new())).unwrap(),
     );
     println!("oracle=ok");
 }

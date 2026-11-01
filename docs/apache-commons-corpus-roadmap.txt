@@ -1,4 +1,43 @@
-Apache Commons corpus roadmap — 2026-10-31
+Apache Commons corpus roadmap — 2026-11-01
+
+Current checked state
+
+Compiler/runtime base 077ee511039c89792bd1fc0ea1cf0e3837a43053 has a frozen
+2,052-input optimized producer, SHA256
+3c92aa87a2e4e9e6a95206dc906cb5cc478e24aa4edb402f67e8c7fadfc03523.
+Its original twelve-step preservation run completed with nine passes: CSV
+failed, and both RNG1.0 behavior callers failed to compile because they added
+a second shared allocation around constructors now returning canonical handles.
+The two thin Rust callers now use those handles directly. Fresh behavior-only
+rechecks pass all 12,601 native and 2,865 source64 observations with strict
+floating-point bit comparison. Original Java sources, seeds, assertions and
+expected observation counts are unchanged. The original nine-pass report is
+retained separately from the caller rechecks; together they cover eleven of
+the twelve gates. CSV remains a failure with 18 compile errors and two invalid
+units, versus 34 errors before the Result-discharge/construction batch.
+
+Gamma's complete 47-source closure and 333 observations, Combinatorics' 57
+sources and 1,837 observations, Field's 25 sources and 121 observations, Core,
+Fraction and BigFraction pass on this producer. These preservation results
+do not accept RNG1.6 client API or any additional target: the all-eight goal
+remains active at two accepted module scopes. All eight pinned checkouts,
+Codec's 128 resources and Text's declared Lang3.14.0 dependency were rechecked
+against original Git blob bytes; source-root censuses and encodings remain
+unchanged. The audit covers 1,210 scoped source/resource/POM blobs.
+
+Next audited batches address canonical shared resource cleanup and native
+Consumer identity across wildcard/Object views. Cleanup needs nested resource
+acquisition, null skips, source companion dispatch, flat suppressed-exception
+ordering and implicit close effects/liveness. An unchanged eight-case Java
+oracle passes twice. Consumer needs a required original callback root in its
+emitted Java carrier; the legacy optional-root facade cannot prove cast-back.
+These changes and instantiated Spliterator ancestry remain scratch drafts,
+with no runtime or corpus acceptance claim. Evidence is under
+.tmp/commons-sweep/s41/canonical-construction-preservation/,
+.tmp/commons-sweep/s41/rng-canonical-caller-recheck/ and
+.tmp/commons-sweep/s41/current-all-eight-source-pin-audit.json.
+
+The dated progress entries below retain their original producer labels.
 
 Direction
 

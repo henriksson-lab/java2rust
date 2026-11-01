@@ -3736,3 +3736,40 @@ Storage follow-up:6130 terminal101/reaped,98unitsgreen; advanced11 source/native
 Compiling checkpoint requested by user. Final focused storage/callback batch:104/104contracts+7/7runtime PASS,1718guardunchanged; debuga4e8ce6f92ddf1227e545139018ff737b560f83b9e902a95b25248459d3fcf2d. Fresh2032-input optimizedsnapshot build0, producer ebbd72744d6c40bd9e367f4f56cd2a7fc5f1bb1d366e5690e9fbfc0954572733; full8fileRNG compileerrors25→7, generation/parse/unsupported/stubs/invalid0. Frozenbinary/buildroot/rootinputsunchanged duringmeasurement. Wholelibrary1982pass/17fail, includingexactprior13plus4new; no rebaseline or fullacceptance claim. Newfailures: expr_shape nullternarymetadata, lower nonnullrefinementnullableassignment, slot_render2genericcarrierborrow/nullability cases. Allcontrollersreaped. Userauthorizesstage+commitcompilingcheckpoint; temporaryoutputs remainexcluded.
 
 Explicit nullable-storage foundation Stage0 verified: added dormant JavaType::Nullable with strict constructor/query and transparent owner helper plus recursive visitor/substitution/erasure/render support. Legacy optional_java_type/optional_element_type remain active and unchanged; no active encoding or native Optional identity migration yet. All library and integration harnesses cargo check--tests PASS (including two stale Coercion::ExternalInto test initializers updated with target_carrier=None; assertions unchanged). Focused15tests and HeaderFlow7-check standalone+production2tests PASS;2034inputguardunchanged. HeaderFlow nullable-array firstloss was id-less declaration lookup missing preserved nominal type under storage null shell; fixed scopedlookup retains ambiguity/sourceowner guards and original oldassertions. Nullternary expectedmetadata nowretainsoriginaldeclaration; allocation/dispatch assertionsunchanged. Old2genericcarrierborrow controls remainopenpendingatomicactivation; no rebaseline/fullacceptance. FrozenStage0debug/sourcearchive and audit under .tmp/commons-sweep/s41/nullable-stage0-verified-audit.json. Userrequestedcompilingcheckpoint commit follows; scopeall8active2/8.
+
+2026-11-01 canonical construction and preservation checkpoint
+
+Compiler/runtime base077ee51: final focused35 contracts pass, cargo check--tests
+passes, unchanged original16 ResultDischarge cases and four constructor runtime
+tests pass across standalone/production assembly. Frozen optimized producer
+3c92aa87a2e4e9e6a95206dc906cb5cc478e24aa4edb402f67e8c7fadfc03523 has2052
+archived inputs. Original full12 controller77401 terminal/reaped1: nine pass,
+CSV18errors/twoinvalid fails; RNG1.0 native/source64 translation passes but
+Rust behavior callers fail from an extra shared wrapper on canonical constructor
+handles. Source inputs and producer unchanged throughout original measurement.
+
+Only the two thin Rust RNG callers now omit redundant wrappers for the seven
+affected concrete generators. Other payload constructors retain their wrappers.
+Controller29337 terminal/reaped0: fresh behavior rechecks pass12601 native and
+2865 source64 observations, strict float bits. Actual Java callers/seeds/asserts
+and generated bodies unchanged; provenance records new Rust caller hashes.
+Original full12 report remains9/12; combined with these ABI rechecks11/12 gates
+are covered, CSV is still unaccepted. Current Gamma333, Combinatorics1837,
+Field121 and Core byte-parity independently checked; Fraction1560 and
+BigFraction1318 original behavior gates pass. RNG1.0 does not accept RNG1.6.
+
+Fresh all-eight pin/census audit checks1210 scoped source/resource/POM blobs
+against Git, including Codec128 resources and Text's actual Lang3.14.0 POM
+dependency. No pin/byte/census drift. All-eight scope remains2/8 module scopes.
+
+New CSV cleanup audit finds raw shared-resource.close(), null cleanup, partial
+initialization, suppression-tree and implicit-close effect/liveness gaps. Eight
+original Java cases pass twice; two-path harness and four-file general nested
+cleanup rewrite are scratch only. Native Consumer's original-root carrier and
+source-interface projection, instantiated Spliterator ancestry/traversal and
+parallel transport remain separate unaccepted architecture work. A proposed
+borrowed immutable analysis Program removes five full-AST clones; syntax only,
+no measured performance gain claimed. No scratch outputs enter this commit.
+Evidence: s41/canonical-construction-preservation/results.json;
+rng-canonical-caller-recheck/results.json; current-all-eight-source-pin-audit.json;
+csv-shared-resource-entry/original-java-audit.json; checkpoint.json.
