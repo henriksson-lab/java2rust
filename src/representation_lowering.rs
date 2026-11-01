@@ -14049,6 +14049,24 @@ pub(crate) fn source_interface_canonical_header_impl_policy(
         } else {CanonicalSourceHeaderImplKind::SharedImmutableOwningHandle},
     })
 }
+/// Complete body context is explicit: a declaration-only summary cannot prove
+/// that an omitted constructor is the Java implicit noarg constructor.
+pub(crate) fn source_interface_canonical_header_impl_policy_with_context(
+    ty:&TypeDecl, program:&Program, summaries:&Program,
+    facts:&FactSet, representations:&RepresentationPlan,
+)->Option<CanonicalSourceHeaderImpl> {
+    if let Some(root) = source_interface_canonical_header_impl_policy(ty, facts, representations) {
+        return Some(root);
+    }
+    let (header, construction) = crate::flattened_state_base::canonical_header_with_flattened_state_base(
+        ty, program, facts, representations,
+    )?;
+    if !crate::flattened_state_base::replay_owners_have_body_context(&construction, program, summaries) {
+        return None;
+    }
+    Some(header)
+}
+
 fn source_interface_canonical_reference_abi_documentation()->&'static str {
     "/// Java source-interface reference ABI.\n/// clone_box must copy an owning canonical Java reference header, preserving\n/// identity and shared mutable state. clone_any must expose the same original\n/// Java object header. Neither operation may clone a source payload or perform\n/// a Java user call. External Rust implementations must honor this contract.\n/// This reference-copy contract does not weaken Java null semantics.\n"
 }

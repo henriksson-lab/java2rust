@@ -4165,3 +4165,40 @@ No new full-corpus measurement: the latest RNG3-error and frozen f569 full12
 results remain historical evidence. All-eight goal remains active at2/8 module
 scopes. Next: prove inherited canonical-owner replay/companions, then implement
 all4 native operation facets and stream traversal/parallel contracts.
+
+2026-11-01: inherited canonical source-header capability integration R18
+
+General typed source-interface erasure now admits simple certified source
+inheritance: exact constructor selection, unpublished primitive-state replay,
+settled shared leaf storage and explicit body-source provenance. Original
+canonical/binary summary identity is checked, including renamed nested owners;
+unknown identity cannot certify an omitted constructor. The root constructor
+frame policy is unchanged. Native Spliterator storage/operation packets are
+still held until their full ABI/backend joins are ready.
+
+Immutable new Java fixture InheritedCanonicalHeaderProbe passes javac/JVM twice.
+Frozen b128 output compiles and original Java body passes, then capability
+recovery fails; frozen ec021 output passes the complete caller twice. Actual
+standalone and production contracts verify original class/identity, inherited
+state/methods, child/parent alias mutation, re-erasure, retained owning views and
+callback reentry without generated-body edits/manual capability attachment.
+All4 original pinned RNG support children pass a separate structural-prefix
+harness twice; its private-visibility shim and frozen R16 resolver library are
+explicitly diagnostic, not a native operation/runtime acceptance claim.
+
+R18:13new+7existing unit checks,9preservation contracts (8generated executions
+and1emission-only), cargo check --tests0. All2099per-step/final input guards pass;
+initial79079/controller8753 are terminal/reaped0. R17's failed missing-identity
+test setup is corrected and retained with its Pending requirement/log.
+Frozen normal producer /tmp/java2rust-s41-inherited-canonical-header-r18/
+translator-inherited-canonical-header-r18 SHA256
+ec021f044b0515ad97deafce3f458e740b0515ad9e9509cf3ef35022f6dcf454.
+FreshALL8 RNG production session88065 is terminal/reaped1: same3E0308 source
+Spliterator/native-stream conversions, no Consumer/new family, exact8pin/source/
+UTF8/producer/script guards, zero parse/invalid/unsupported/stubbedconstant scans.
+Primitive placeholders, full traversal/parallel/oracles and all remaining gates
+stay open. No new corpus is accepted; all-eight remains2/8. Full12 preservation
+is still the older frozen f569 result, not a new claim for this producer.
+Evidence: inherited-canonical-header-entry/, inherited-canonical-header-r18/,
+flattened-state-base-pinned-structural-audit/ and
+inherited-canonical-header-r18-rng-production-control/classified-results.json.

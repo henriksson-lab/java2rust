@@ -104,6 +104,19 @@ protected inputs remain unchanged throughout verification. The latest exact8
 RNG measurement is still the historical three-error result; no new scope is
 accepted. See the Spliterator rewrite audit for evidence and remaining gates.
 
+The following R18 batch gives the constructor proof a real consumer: typed
+source-interface erasure now publishes owning child/parent capabilities for
+certified simple inherited classes. It requires exact selected constructor
+identity, unpublished assignment-only replay and explicit body-bearing context;
+summary aliases and unknown summary identity cannot supply that proof. The
+baseline generated Java body already preserved state, identity and reentry but
+had no capabilities. The unchanged new Java probe and both current generated
+execution routes now pass. Twenty unit checks and nine preservation contracts
+(eight generated execution paths, one emission-only) plus cargo check --tests
+pass with2099 protected inputs unchanged. A fresh exact-eight RNG run on frozen
+ec021f0 retains the same three native Spliterator conversion errors, zero new
+families and exact original pin bytes. No corpus acceptance count changes.
+
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
 Complex escaping-loop and partial-return completion remains an unaccepted,

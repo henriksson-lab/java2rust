@@ -179,6 +179,18 @@ pub(crate) fn plan(
 /// Rebuild after the complete canonical source/storage/representation context
 /// settles. Ordinary clones retain this published proof; extend_from clears it.
 pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &RepresentationPlan) {
+    publish_in_context(program, None, facts, representations);
+}
+
+pub(crate) fn publish_with_body_context(
+    program: &Program, summaries: &Program, facts: &mut FactSet, representations: &RepresentationPlan,
+) {
+    publish_in_context(program, Some(summaries), facts, representations);
+}
+
+fn publish_in_context(
+    program: &Program, summaries: Option<&Program>, facts: &mut FactSet, representations: &RepresentationPlan,
+) {
     facts.invalidate_source_interface_projection_catalog();
     let mut plans=plan(program,facts,representations);
     let mut all=Vec::new();declarations(&program.types,&mut all);
@@ -186,7 +198,7 @@ pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &
     let fact_stamp=current_fact_stamp(facts);
     let representation_dependencies=all.iter().map(|ty|JavaType::Named{name:ty.name.clone(),args:vec![]}).collect::<Vec<_>>();
     let representation_stamp=current_representation_stamp(&representation_dependencies,representations);
-    let context_digest=digest(&format!("{program:?}|{fact_stamp}|{representation_stamp}"));
+    let context_digest=digest(&format!("{program:?}|{summaries:?}|{fact_stamp}|{representation_stamp}"));
     let mut evidence=Vec::new();
     for candidate in &mut plans {
         let JavaType::Named{name,..}=&candidate.target else {continue};
@@ -195,7 +207,10 @@ pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &
             if !crate::representation_lowering::implemented_interfaces_for_type(program,source)
                 .iter().any(|parent|symbols.source_type_name(parent)==name.as_str()) {continue}
             if source.modifiers.contains(&Modifier::Abstract) {continue}
-            match crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations) {
+            let copy = summaries.and_then(|summary| crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+                source, program, summary, facts, representations,
+            )).or_else(|| crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations));
+            match copy {
                 Some(copy)=>known.push(copy),
                 None=>blockers.push(format!("{} has no canonical nongeneric concrete source-header implementation",source.name)),
             }

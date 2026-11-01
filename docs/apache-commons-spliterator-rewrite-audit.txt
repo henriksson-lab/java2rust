@@ -246,3 +246,83 @@ b128d493f0e073bff4a6ccf1b3cad142c4288c99f6810a045ee3749712361430,
 99,221,576 bytes. producer.json and inputs.json record its profile and source
 snapshot. This is not an optimized or corpus-accepted producer. No new full
 RNG or twelve-step preservation measurement was run for this planning batch.
+
+Inherited source-header capability integration (R18)
+
+Typed source-interface erasure now has a certified inherited-class path. The
+new flattened_state_base helper proves a bounded constructor replay: one exact
+source parent/constructor per step, no generic or outer-instance state, unique
+field names, primitive ancestor state, parameter-only assignments and no
+constructor publication/callbacks or receiver-dependent initializers. Nonempty
+explicit super calls require actual selected constructor owner/name/parameters;
+short-name suffix lookup is not selection evidence. The existing root/no-extends
+policy and early canonical-constructor-frame admission remain unchanged.
+
+Publication additionally joins settled concrete shared storage and an explicit
+body context. Original canonical/binary identities decide whether a leaf or
+ancestor is a declaration-only summary, including renamed nested aliases.
+Missing summary identity remains pending; an unrelated canonical q.Base does
+not block body-bearing p.Base. Legacy no-context publication cannot supply the
+new inheritance proof. Static initialization remains the existing compiler's
+responsibility: this is per-instance replay/header-copy evidence, not a claim
+that class initialization has no calls or exceptions.
+
+The new immutable InheritedCanonicalHeaderProbe Java fixture exercises inherited
+constructor state and methods, class/reference identity, parent/child aliases,
+post-construction callback reentry and nullable callback storage. Javac and both
+original JVM runs pass. On frozen b128, complete unmodified generated Rust also
+compiles and its original Java body passes, but owned capability recovery fails
+with 'missing inherited source-interface capability'. On frozen ec021, complete
+CLI output compiles and passes twice; standalone and production regression
+contracts also pass. The thin Rust callers use actual compiler factories,
+compare original class/identity, mutate through recovered child views, observe
+through parent aliases, re-erase and retain views after the first header drops.
+They never attach capabilities or replace Java/generated method bodies.
+Absent unrelated capability remains Unknown.
+
+All four untouched RNG support children also pass the exact production
+structural-prefix diagnostic twice. That harness uses frozen R16 AST/facts/
+resolver code and one disclosed private-visibility trait shim matching the
+three-condition enclosing-instance predicate. It preserves the constructor
+algorithm bytes. This is structural evidence only: it does not establish
+settled native provider storage, source operation ABI or native stream parity.
+The exact R16 library was copied outside the mutable Cargo target and hashed.
+No pinned source was copied into a deliverable or changed.
+
+R18 passes13 new constructor/context units and7 existing publication units,
+plus9 preservation contracts (8 generated executions and1 emission-only), and
+cargo check --tests. All2,099 protected input hashes match at every step and at
+independent final audit. Initial session79079 and controller8753 are terminal/
+reaped0. R17's one failure was a test setup retaining parser-generated identity;
+the corrected test explicitly removes identity, retaining the Pending assertion.
+Production proof code was unchanged by that repair; the failed log is preserved.
+
+Normal producer: /tmp/java2rust-s41-inherited-canonical-header-r18/
+translator-inherited-canonical-header-r18, SHA256
+ec021f044b0515ad97deafce3f458e740b0515ad9e9509cf3ef35022f6dcf454,
+99,477,592 bytes, actual Cargo JSON nonoptimized bin artifact. Profile/input
+provenance is in producer.json/inputs.json beside it. The package runner records
+this as an unknown-prebuilt profile; the separate Cargo artifact supplies the
+verified profile without rewriting runner evidence.
+
+A fresh exact-eight production run on that producer completes with the same
+three E0308 errors at SplittableUniformRandomProvider341/346/351, inline source
+ProviderSplitsSpliterator versus Option<JavaIteratorSpliterator<_>>. All eight
+files including package-info.java match pin618490cf3f072ddc327de90109fac04f404831cb
+and UTF8 census; producer/script/source guards pass. Translation/parse/invalid/
+unsupported statement/member/expression/stubbed-constant metrics remain zero.
+Reachable primitive StreamSupport placeholders still exist; zero scan metrics
+are not acceptance. Total126,533ms, no Consumer error or new error family.
+Session88065 is terminal/reaped1. The all-eight goal remains active at2/8 scopes.
+
+Evidence under .tmp/commons-sweep/s41/: inherited-canonical-header-entry/audit.json,
+flattened-state-base-pinned-structural-audit/audit.json,
+inherited-canonical-header-r18/{remaining-results,independent-audit}.json and
+inherited-canonical-header-r18-rng-production-control/classified-results.json.
+
+The provider-storage-demand and emitted-callable-certificate scratch packets
+remain unapplied. Next join body provenance with actual canonical native
+provider demand and emitted companion ABI, seed nullable actions/typed split
+results, and implement object plus primitive operation backends. Preserve
+bulk/advance/SIZED behavior, retained owned sinks, comparator/supplier timing,
+boxed overloads and genuine parallel execution; none is accepted by this batch.

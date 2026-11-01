@@ -78,6 +78,7 @@ mod java_append_plan;
 mod java_sequence_plan;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
+mod flattened_state_base;
 mod java_number_plan;
 mod java_float_parse;
 mod java_reference_array_plan;
@@ -1226,7 +1227,7 @@ fn build_batch_translation_context(
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
-    source_interface_projection::publish(&support_program, &mut semantic.facts, &representations);
+    source_interface_projection::publish_with_body_context(&support_program, &summary_program, &mut semantic.facts, &representations);
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
         event_sink,
@@ -1692,7 +1693,7 @@ fn translate_parsed_source_with_context(
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
-    source_interface_projection::publish(support_program, &mut semantic.facts, &representations);
+    source_interface_projection::publish_with_body_context(support_program, summary_program, &mut semantic.facts, &representations);
     let mut lowered = lower::lower_program_with_semantic_plans_and_support_context(
         &resolved.program,
         resolved.diagnostics,
