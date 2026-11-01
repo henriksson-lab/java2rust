@@ -4010,3 +4010,85 @@ fixture-repair/proof.json; rng-source-interface-capability-entry/;
 open-public-nullable-ingress-plan/; rng-positive-compiler-production-control/
 classified-results.json. Compiler capability and final full-corpus acceptance
 must remain distinguished in subsequent checkpoints.
+
+2026-11-01 retained native SAM physical input alignment
+
+Fresh RNG1.6 audit isolates two Consumer errors: a retained Consumer<? super
+SplittableUniformRandomProvider> physically stores Object input, while invocation
+lowering converted its argument to a Provider box. The renderer was already
+consistent with native generic READ projection; lower's nominal SAM helper used
+the legal Java/ground input descriptor instead. These are distinct contracts.
+The existing callback Rc/Arc root suffices when physical input/domain agree;
+universal cross-input rooted views are not required for this independent fix.
+
+A positive-native retained input helper now reuses native_protocol_child_java_type
+and real representation/storage normalization, rebasing solved nested child
+allocations/views before selecting owned carrier inputs. Primitive inputs remain
+copy values; a Sync callback root does not synchronize its input automatically.
+Lowering classifies inline source Fn callbacks before argument conversion: those
+keep nominal descriptors, retained native invocations use physical header inputs.
+The manual retained JavaStream accept_result leaf uses the same physical helper.
+Renderer, runtime facade, producers, general call_plan, raw defaults, nullability
+policy, Object castback and checked-source-interface recovery are unchanged.
+
+Unchanged RetainedSamAlignmentProbe passes original Java twice. Frozen8b4c old
+production output has9 E0308 errors, all Option<BoxAny> vs Option<BoxProvider>,
+including retained calls inside inline adapters. New standalone and production
+outputs execute every original case: lazy creation, exact source identity/state,
+shared callback-root and source-owner reentry, stored/returned argument calls,
+Some/None, eager argument-before-null-callback order and retained aliases after
+clearing the original local. No manual factories or generated-body corrections.
+
+R11 build0,8 focused contracts and11 executable checks pass: newretained2,
+compiler-interface3, MapView1, Sink1, UnboundReceiver2, sourceSAM1 and selected
+collection-materialization1. Full cargo check --tests passes. One selected
+retained_streams control fails8 errors; this result is kept, not waived. Exact
+historical8b4c and R11 positional CLI outputs BOTH match the API-produced entire
+translation byte-for-byte SHA256
+19fd55ef243377d9264fc9a3e066f53c9af8180f63d6172410b5717cab5c3f78.
+The complete historical crate, unchanged thin driver/Cargo manifest/lock and
+original fixture are identical to R11; historical Cargo checking reproduces all
+8 errors at identical source locations. These are preexisting boxed arithmetic,
+missing synthesized Consumer runtime and count-cast precedence problems.
+
+R12 adds only cfg(test) parity coverage for24 boxed-number/array/map combinations.
+All10 focused contracts pass, including full-rendered-parent input equality,
+ReferenceDyn, nested Local/Sync domains, String identity modes, genuine Optional
+and nullable Optional, primitives, distinct BiConsumer children, source shadows
+and actual inline/retained emission. Full cargo check --tests passes again.
+R11 runtime evidence is reusable: only the cfg appendix changed, production
+prefix SHA25686a7d32442feb7a8c2b8679ff5d4af207b6922dba3030f5ea98d816440b29802
+is identical, and both2068-input guards remain exact. Controllers81919 and9541
+are terminal/reaped1 and0 respectively; the known failure stays in R11 results.
+
+Frozen actual normal producer e0d66c051ee77599da52806cf088d0c98e2a5cde426cfb4abef1d1d6fcbe1c57
+(opt0/debug0, copied outside mutable targets) freshly translates/checks ALL8
+untouched RNG1.6 API units. Exactly3 E0308 remain: source ProviderSplitsSpliterator
+cannot satisfy native JavaIteratorSpliterator stream constructors. Both prior
+Consumer errors are gone. Translation/parse/unsupported/stubbed-constant/invalid
+failure metrics are0; all source/pin/producer/script guards pass. This is still
+unaccepted: full traversal, primitive StreamSupport, parallel behavior and API
+oracles remain required.
+
+The full unchanged original ConsumerPhysicalInputProbe18 also passes Java twice
+but fresh R11 output still has8 errors/oneinvalid across checked Provider recovery,
+raw Consumer ABI/defaults, full-carrier Object castback and nested Object erasure.
+Its cases are retained. Different-input Consumer roots, source implementation
+projections, generic List/Holder storage and public null ingress remain separate
+required architecture. Existing runtime class ancestry certificates can help
+checked membership, but missing views/unknown external descriptors are not CCE.
+
+A distinct complete retained-stream Java probe is held as diagnostic evidence:
+Java passes twice; old8b4c checking shows4 errors across stream nullable-child
+storage, forEachOrdered admission and the manual input seam. Callback null tests
+are also incorrectly folded under lost null-flow metadata. Fixing the input seam
+alone does not accept that stream probe; no branch or source was removed.
+All-eight goal remains active at2/8 module scopes, with CSV/full12 limitations
+unchanged. No pin or numerical-policy changes.
+Evidence under .tmp/commons-sweep/s41/: retained-native-sam-r11-results.json,
+retained-native-sam-r12-results.json and
+retained-native-sam-r11-r12-independent-audit.json; retained-sam-alignment-entry/;
+retained-streams-r11-control-audit/audit.json; retained-stream-consumer-entry/;
+retained-native-sam-r11-rng-production-control/classified-results.json;
+original-consumer18-r11/audit.json. Frozen producer/profile/source guard under
+/tmp/java2rust-s41-retained-native-sam-r11/.

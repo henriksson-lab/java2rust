@@ -33556,8 +33556,9 @@ fn lower_platform_iterable_for_each_expr(
         // the finite-stream structured renderer cannot represent.
         element.ownership = OwnershipShape::Owned;
         element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-        let mut input = functional_interface_input_shapes_for_slot(&consumer, ctx)?
-            .into_iter().next()?;
+        let mut input = crate::shape_projection::retained_native_functional_input_shapes(
+            &consumer, ctx.facts, ctx.representations,
+        )?.into_iter().next()?;
         input.ownership = OwnershipShape::Owned;
         let item = apply_expr_to_slot_via_plan(
             RustExpr::Var(item_name.clone()), element.clone(),
@@ -60837,7 +60838,21 @@ fn lower_functional_interface_local_call(
             .unwrap_or_else(|| shape.java_ty.clone())
     };
     functional_interface_input_shapes_for_method(&java_ty, name, args.len(), ctx)?;
-    let input_shapes = functional_interface_input_shapes_for_slot(&shape, ctx)?;
+    // An inline source callback keeps its declared/grounded Fn descriptor.
+    // A retained native facade must accept exactly the I rendered in its
+    // physical header, e.g. Consumer<? super Provider> stores Object input.
+    // Decide before argument conversion; all producer helpers stay nominal.
+    let inline_callback_name = match receiver {
+        Expr::Var(name) if functional_interface_local_is_lowered_as_callback(name, env, ctx) => Some(name),
+        _ => None,
+    };
+    let input_shapes = if inline_callback_name.is_some() {
+        functional_interface_input_shapes_for_slot(&shape, ctx)?
+    } else {
+        crate::shape_projection::retained_native_functional_input_shapes(
+            &shape, ctx.facts, ctx.representations,
+        )?
+    };
     if let JavaType::Named { name, .. } = &java_ty
         && crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
     {
@@ -60858,9 +60873,7 @@ fn lower_functional_interface_local_call(
                 .unwrap_or_else(|| lower_expr(arg, env, ctx))
         })
         .collect();
-    if let Expr::Var(callback_name) = receiver
-        && functional_interface_local_is_lowered_as_callback(callback_name, env, ctx)
-    {
+    if let Some(callback_name) = inline_callback_name {
         let mut call = function_call_projection(RustExpr::Var(callback_name.clone()), lowered_args);
         if source_functional_invocation_returns_result(Some(receiver), name, args, env, ctx)
             == Some(true)
@@ -139019,5 +139032,41 @@ class TwrNullableSharedClose {
         assert!(method.contains("close_with_outer"), "full source companion route: {method}");
         assert!(!method.contains("__java_twr_resource.lock()"), "no guard across user close: {method}");
         assert!(!method.contains("__java_twr_resource.borrow_mut()"), "{method}");
+    }
+}
+
+#[cfg(test)]
+mod retained_native_sam_input_emission_tests {
+    #[test]
+    fn retained_native_sam_input_alignment_keeps_inline_nominal_descriptor() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            let translated=crate::translate_source(r#"
+                import java.util.function.Consumer;
+                class RetainedInputBoundary {
+                    interface Provider { int next(); }
+                    static class Counter implements Provider {
+                        int n;
+                        public int next(){return ++n;}
+                    }
+                    Consumer<? super Provider> field;
+                    RetainedInputBoundary(Consumer<? super Provider> field){this.field=field;}
+                    void retained(Provider value){field.accept(value);}
+                    private static void inline(Consumer<? super Provider> action,Provider value){action.accept(value);}
+                    static void nullCalls(RetainedInputBoundary owner){owner.retained(null);inline(null,null);}
+                }
+            "#);
+            let rust=translated.rust;
+            let owner=rust.split_once("impl RetainedInputBoundary {").expect("source owner").1;
+            let retained=owner.split_once("pub fn retained").expect("retained source method").1
+                .split_once("pub fn ").expect("next source method").0;
+            assert!(retained.contains("accept_result"),"actual native facade invocation: {retained}");
+            assert!(retained.contains("clone_any()"),"nullable Provider must erase into physical Object input: {retained}");
+            assert!(retained.contains(".map("),"None argument must remain None: {retained}");
+            let inline=owner.split_once("pub fn inline").expect("inline source method").1;
+            let signature=inline.split_once('{').expect("inline body").0;
+            assert!(signature.contains("FnMut(Option<Box<dyn RetainedInputBoundary_Provider>>)")
+                || signature.contains("FnMut(Box<dyn RetainedInputBoundary_Provider>)"),"source inline descriptor stays grounded Provider: {signature}");
+            assert!(!signature.contains("dyn std::any::Any"),"retained Object ABI must not replace inline descriptor: {signature}");
+        }).expect("spawn actual emission").join().expect("actual emission assertions");
     }
 }

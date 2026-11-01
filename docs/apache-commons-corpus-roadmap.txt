@@ -64,6 +64,21 @@ required-reference public signatures that cannot represent legal null input.
 Those null requirements remain unchanged. No new corpus is accepted; the last
 full twelve-step measurement remains the frozen f569bb1 result above.
 
+The latest retained-native-SAM batch aligns invocation inputs with the existing
+renderer's native generic READ ABI while preserving inline callback descriptors,
+producers and nullability policy. Ten focused contracts and eleven executable
+checks pass; cargo check --tests passes. One retained-stream control remains
+failing, with entire old/current output, driver and all eight error locations
+independently proven identical before this batch. It is retained as an open
+failure. All2,068 protected inputs are unchanged within each verification run.
+Fresh ALL8 RNG1.6 checking now has three errors instead of five: both Consumer
+mismatches are removed, leaving source-Spliterator/native-stream bridges. All
+pin/source/compiler guards pass and zero translation/parse/unsupported/stubbed-
+constant/invalid failure metrics remain. This is progress, not RNG acceptance.
+The unchanged original18 Consumer oracle still has raw/Objectcastback/checked
+recovery errors. Stream nullable-child propagation, forEachOrdered admission,
+primitive/parallel traversal and generic/public-null contracts remain required.
+
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
 Complex escaping-loop and partial-return completion remains an unaccepted,
