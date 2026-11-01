@@ -3820,3 +3820,36 @@ csv-resource-initializer-alias-entry/; twr-production-scope-audit/;
 first-five-production-twr-audit/. A proposed future isolated preservation capsule
 keeps frozen runtime/scripts/callers outside the active worktree; syntax/path
 checks only so far, first actual launch still requires validation.
+
+2026-11-01 frozen f569bb1 preservation measurement
+
+The ordinary resource cleanup/binding batch is committed as
+f569bb16f04cb31f7aab7330594d571d7a1a2d66; final cargo check --tests passes.
+A frozen 2,058-input optimized build completed successfully. Exact Cargo
+producer SHA256 is 9d793fb385bcee9c883160975f972785c9885e9a55f22d07a3500a47426c9445
+(84,970,560 bytes). Independent input/producer audits pass. Archive SHA256:
+7ac1dd2e60375eba47d22c9a1e85c9cd34171fbb9a4557e66d36bc1924445351.
+
+The first actual isolated preservation capsule completed all twelve unchanged
+gates with eleven passes. Gamma333, Combinatorics1837, Field121, Core,
+Fraction1560, BigFraction1318 and RNG1.0 native12601/source64 2865 behavior
+checks pass, together with their required translation checks. CSV alone fails:
+17 compile errors, two invalid generated files, zero parse/translation failures
+and zero unsupported statement/member/expression counts. Previous18-error
+measurement is historical; ordinary resource.close failure is removed.
+Remaining diagnostics: ten identity-preserving native allocation refusals,
+two synchronized-erased downcast failures, two carrier mismatches, two
+Option-versus-Result propagation failures and one unmodelled buffered writer.
+No new corpus is accepted; all-eight acceptance remains two module scopes.
+
+Capsule /tmp/java2rust-s41-preservation-f569bb1 contains exact frozen inputs,
+runtime/scripts/callers, the copied producer and independent read-only Git pin
+clones. All 3,034 isolation hashes, protected caller/runtime guards and producer
+guards pass throughout; no active-worktree input reads occur in these gates.
+Build69091, preparation83021 and preservation89880 are terminal/reaped;
+89880 exits1 for the real CSV generated-Rust failure, not infrastructure.
+Evidence: capsule results/results.json and per-gate logs; optimized build and
+inputs under /tmp/java2rust-f569bb1-optimized/; independent audits under
+.tmp/commons-sweep/s41/shared-resource-cleanup-optimized-independent-*.json.
+Source-interface capability and rooted Consumer integration remain unapplied
+architecture drafts; scratch mechanical proofs do not establish translation.

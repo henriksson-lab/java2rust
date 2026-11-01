@@ -2,19 +2,17 @@ Apache Commons corpus roadmap — 2026-11-01
 
 Current checked state
 
-Compiler/runtime base 077ee511039c89792bd1fc0ea1cf0e3837a43053 has a frozen
-2,052-input optimized producer, SHA256
-3c92aa87a2e4e9e6a95206dc906cb5cc478e24aa4edb402f67e8c7fadfc03523.
-Its original twelve-step preservation run completed with nine passes: CSV
-failed, and both RNG1.0 behavior callers failed to compile because they added
-a second shared allocation around constructors now returning canonical handles.
-The two thin Rust callers now use those handles directly. Fresh behavior-only
-rechecks pass all 12,601 native and 2,865 source64 observations with strict
-floating-point bit comparison. Original Java sources, seeds, assertions and
-expected observation counts are unchanged. The original nine-pass report is
-retained separately from the caller rechecks; together they cover eleven of
-the twelve gates. CSV remains a failure with 18 compile errors and two invalid
-units, versus 34 errors before the Result-discharge/construction batch.
+Compiler/runtime base f569bb16f04cb31f7aab7330594d571d7a1a2d66 has a frozen
+2,058-input optimized producer, SHA256
+9d793fb385bcee9c883160975f972785c9885e9a55f22d07a3500a47426c9445.
+A fresh isolated twelve-step preservation run completed with eleven passes;
+CSV alone failed, with 17 compile errors and two invalid generated files.
+The previous canonical-construction producer had 18 errors; before the
+Result-discharge/construction batch it had 34. RNG1.0 callers use the canonical
+constructor handles directly, and both complete translation/behavior gates
+pass in this single fresh run: 12,601 native and 2,865 source64 observations,
+with strict floating-point bit comparison. Original Java sources, seeds,
+assertions and expected observation counts are unchanged.
 
 Gamma's complete 47-source closure and 333 observations, Combinatorics' 57
 sources and 1,837 observations, Field's 25 sources and 121 observations, Core,
@@ -33,8 +31,8 @@ canonical handles across callbacks, and close errors attach directly to the
 actual primary exception. Implicit close calls participate in usage/liveness.
 Each initializer now queries liveness at its own declaration, preserving the
 first handle when a second resource wraps it. Callback shape lookup respects
-binding identity even when its exact plan is missing. Full-corpus measurement
-of this batch remains pending; the frozen results above retain their scope.
+binding identity even when its exact plan is missing. The fresh preservation
+measurement above includes this committed batch.
 
 All-eight pinned-source resource audits identify ordinary cleanup, nullable
 suppliers, wrapper aliases, later-acquisition failures and lambda/catch scopes.
@@ -49,6 +47,14 @@ also remains separate work. Evidence is under
 .tmp/commons-sweep/s41/rng-canonical-caller-recheck/ and
 .tmp/commons-sweep/s41/current-all-eight-source-pin-audit.json;
 shared-resource-cleanup-consolidated-results.json records the focused batch.
+The current preservation report is
+/tmp/java2rust-s41-preservation-f569bb1/results/results.json. Its private capsule
+contains frozen compiler inputs, runtime, scripts, callers and independent local
+pin clones, with 3,034 protected file hashes. All per-step input guards and the
+final producer/input guards pass. The capsule reads no active-worktree inputs.
+CSV still requires native allocation identity adapters, synchronized erased
+casts, Option/Result and iterable carrier corrections, and buffered-writer
+support. A zero compile-error count alone would not establish CSV acceptance.
 
 The dated progress entries below retain their original producer labels.
 
