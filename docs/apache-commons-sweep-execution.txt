@@ -4230,3 +4230,19 @@ audit; initial shared payoff is String actual-slot staging/liveness and consumed
 Result propagation. See cli-source-spliterator-r19-rewrite-audit.json.
 The unchanged164-check native-protocol Rust probe remains blocked by a proven
 preexisting cast/postfix parser error, separately scoped for the next batch.
+
+R22,2026-11-02: bounded CST update-expression repair passes6 AST units,
+2 update-order JVM/generated-Rust contracts,3 source-protocol contracts and
+check --tests0. Sessions80572/43905 are terminal/reaped0. Original unchanged
+164-check four-facet oracle now passes originalJava2x and generatedRust2x with
+exact five-row parity; full generated library and unchanged thin caller rustc0.
+All2114 protected hashes/source/generated/producer bytes remain unchanged.
+No stream,parallel,Sync or complete RNG acceptance follows from these checks.
+Frozen optimized producer /tmp/java2rust-s41-update-expression-r22-opt/
+translator-update-expression-r22-opt SHA256
+0e580c89b888e9dca187f397875a67d207f5f2868a96e58944b6a46c6c99e8e4,
+87,939,248bytes, Cargo opt1/debug0/assertions+overflow enabled. Evidence:
+update-expression-r22/ and source-spliterator-direct-protocol-entry/r22-entry/.
+Fresh unchanged full12 preservation has been requested; results remain pending.
+CLI String/refinement/liveness and consumed-Result first-loss probes are ready;
+their generated rewrites are diagnostic only, not translator deliverables.

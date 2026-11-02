@@ -2266,27 +2266,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
                 _ => unsupported_expr_node(node, "malformed assignment_expression"),
             }
         }
-        "update_expression" => {
-            let expr = first_named_child(node)
-                .map(|node| parse_expr_node(node, source))
-                .unwrap_or_else(|| {
-                    unsupported_expr_node(node, "update_expression without operand")
-                });
-            let raw = text(node, source);
-            let op = if raw.trim_start().starts_with("++") {
-                UnaryOp::PreInc
-            } else if raw.trim_start().starts_with("--") {
-                UnaryOp::PreDec
-            } else if raw.contains("--") {
-                UnaryOp::PostDec
-            } else {
-                UnaryOp::PostInc
-            };
-            Expr::Unary {
-                op,
-                expr: Box::new(expr),
-            }
-        }
+        "update_expression" => parse_update_expr_node(node, source),
         "unary_expression" => {
             let operand = first_named_child(node);
             let raw = text(node, source).trim_start();
@@ -2666,6 +2646,50 @@ fn parse_array_creation_expr(node: tree_sitter::Node, source: &str) -> Expr {
         element_type,
         dimensions,
         initializer,
+    }
+}
+
+/// Use only the update node's own operator token. An operand may contain
+/// another update or a comment containing "--" with independent semantics.
+fn parse_update_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
+    let Some(operand)=first_named_non_comment_child(node) else {
+        return unsupported_expr_node(node,"update_expression without operand");
+    };
+    let mut cursor=node.walk();
+    let operator=node.children(&mut cursor).find(|child|matches!(child.kind(),"++"|"--"));
+    let Some(operator)=operator else {
+        return unsupported_expr_node(node,"update_expression without operator");
+    };
+    let prefix=operator.start_byte()<operand.start_byte();
+    let op=match (operator.kind(),prefix) {
+        ("++",true)=>UnaryOp::PreInc,
+        ("--",true)=>UnaryOp::PreDec,
+        ("++",false)=>UnaryOp::PostInc,
+        ("--",false)=>UnaryOp::PostDec,
+        _=>unreachable!("selected update operator token"),
+    };
+    if prefix {
+        Expr::Unary{op,expr:Box::new(parse_expr_node(operand,source))}
+    } else {
+        parse_postfix_update_operand(operand,source,op)
+    }
+}
+
+fn parse_postfix_update_operand(operand:tree_sitter::Node,source:&str,op:UnaryOp)->Expr {
+    // The CST can attach postfix outside a direct cast: `(int) value++`.
+    // Java updates the original value, then casts the old value. Descend only
+    // direct cast CST nodes; parentheses around a cast are an lvalue barrier,
+    // and must not make invalid `((int) value)++` a valid update of value.
+    if operand.kind()=="cast_expression" {
+        let Some(value)=operand.child_by_field_name("value") else {
+            return unsupported_expr_node(operand,"cast update operand without value");
+        };
+        Expr::Cast {
+            ty:parse_cast_type_node(operand,source),
+            expr:Box::new(parse_postfix_update_operand(value,source,op)),
+        }
+    } else {
+        Expr::Unary{op,expr:Box::new(parse_expr_node(operand,source))}
     }
 }
 
@@ -4279,5 +4303,61 @@ mod nullable_stage0_source_name_tests {
         assert_ne!(storage, parse_hierarchy_type("Optional<String>"));
         assert_ne!(storage, parse_hierarchy_type("java.util.Optional<String>"));
         assert!(matches!(crate::types::optional_java_type(JavaType::String), JavaType::Nullable(_)));
+    }
+}
+
+#[cfg(test)]
+mod update_expression_tests {
+    use super::*;
+    fn update(op:UnaryOp,expr:Expr)->Expr {Expr::Unary{op,expr:Box::new(expr)}}
+    fn cast(ty:PrimitiveType,expr:Expr)->Expr {Expr::Cast{ty:JavaType::Primitive(ty),expr:Box::new(expr)}}
+    #[test]
+    fn update_expression_postfix_cast_updates_original_place_before_conversion() {
+        for (name,primitive) in [("int",PrimitiveType::Int),("double",PrimitiveType::Double),("byte",PrimitiveType::Byte)] {
+            assert_eq!(parse_expr(&format!("({name}) value++")),cast(primitive,update(UnaryOp::PostInc,Expr::Var("value".into()))));
+            assert_eq!(parse_expr(&format!("({name}) value--")),cast(primitive,update(UnaryOp::PostDec,Expr::Var("value".into()))));
+        }
+    }
+    #[test]
+    fn update_expression_direct_cast_chain_and_prefix_keep_order() {
+        assert_eq!(parse_expr("(int) (long) value++"),cast(PrimitiveType::Int,cast(PrimitiveType::Long,update(UnaryOp::PostInc,Expr::Var("value".into())))));
+        assert_eq!(parse_expr("(int) ++value"),cast(PrimitiveType::Int,update(UnaryOp::PreInc,Expr::Var("value".into()))));
+        assert_eq!(parse_expr("(double) --value"),cast(PrimitiveType::Double,update(UnaryOp::PreDec,Expr::Var("value".into()))));
+    }
+    #[test]
+    fn update_expression_parenthesized_cast_is_not_repaired_into_valid_lvalue() {
+        assert_eq!(parse_expr("((int) value)++"),update(UnaryOp::PostInc,cast(PrimitiveType::Int,Expr::Var("value".into()))));
+        assert_eq!(parse_expr("(int) ((long) value)++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,cast(PrimitiveType::Long,Expr::Var("value".into())))));
+        assert_eq!(parse_expr("(int) (value++)"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into()))));
+    }
+    #[test]
+    fn update_expression_nested_index_operator_does_not_choose_outer_operator() {
+        for (source,outer,inner) in [
+            ("values[--index]++",UnaryOp::PostInc,UnaryOp::PreDec),
+            ("values[index--]++",UnaryOp::PostInc,UnaryOp::PostDec),
+            ("values[++index]--",UnaryOp::PostDec,UnaryOp::PreInc),
+            ("values[index++]--",UnaryOp::PostDec,UnaryOp::PostInc),
+            ("--values[index++]",UnaryOp::PreDec,UnaryOp::PostInc),
+        ] {
+            assert_eq!(parse_expr(source),update(outer,Expr::ArrayAccess(Box::new(Expr::Var("values".into())),Box::new(update(inner,Expr::Var("index".into()))))),"{source}");
+        }
+    }
+    #[test]
+    fn update_expression_side_effecting_field_and_array_operands_occur_once() {
+        let field=parse_expr("receiver().value");
+        assert_eq!(parse_expr("(int) receiver().value++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,field)));
+        let array=parse_expr("array()[index--]");
+        assert_eq!(parse_expr("(double) array()[index--]++"),cast(PrimitiveType::Double,update(UnaryOp::PostInc,array)));
+        let Expr::Cast{expr,..}=parse_expr("(int) array()[next() - 1]++") else{panic!("cast");};
+        let Expr::Unary{op:UnaryOp::PostInc,expr}=*expr else{panic!("original-place update");};
+        let Expr::ArrayAccess(receiver,index)=*expr else{panic!("array place");};
+        assert!(matches!(*receiver,Expr::Call{ref name,ref args,..} if name=="array" && args.is_empty()));
+        assert!(matches!(*index,Expr::Binary{op:BinaryOp::Sub,ref left,ref right} if matches!(left.as_ref(),Expr::Call{name,args,..} if name=="next" && args.is_empty()) && matches!(right.as_ref(),Expr::Literal(Literal::Int(1)))));
+    }
+    #[test]
+    fn update_expression_comments_are_not_operand_or_operator_tokens() {
+        assert_eq!(parse_expr("value /* -- */ ++"),update(UnaryOp::PostInc,Expr::Var("value".into())));
+        assert_eq!(parse_expr("++ /* -- */ value"),update(UnaryOp::PreInc,Expr::Var("value".into())));
+        assert_eq!(parse_expr("(int) value /* -- */ ++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into()))));
     }
 }

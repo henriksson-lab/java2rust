@@ -448,3 +448,30 @@ source-int-spliterator-r19f-entry/audit.json,
 native-only-spliterator-r19f-entry/audit.json,
 source-spliterator-direct-protocol-entry/r19-entry/results.json and
 cast-postfix-entry/{comparison,next-batch-plan}.json.
+
+R22 update-expression repair (2026-11-02): the parser now reads the update
+node's own CST operator token. Nested decrements/comments cannot choose the
+outer operator. Postfix updates attached to a direct cast CST chain update the
+original place first and cast the old value; parenthesized cast barriers remain
+intact. No lowering algorithm, pinned source or original164-check fixture was
+changed. Six AST contracts,2 JVM/generated update-order contracts,3 source
+provider contracts and check --tests pass, with2,114 protected hashes unchanged.
+The new executable fixture checks wrapping, byte/int/double conversion, field
+receiver and array/index single evaluation, and exact subsequent-argument order.
+
+The original unchanged four-facet164-check oracle now passes: original javac and
+two Java runs0, fresh complete generated library rustc0, unchanged thin caller
+rustc0 and two Rust runs0. All five output rows match byte-for-byte, including
+all4 cursor families, alias mutation, split identity, reentry, callback failures
+and metadata. Generated bodies were never edited and no assertion was removed.
+This establishes that direct-protocol surface only; native Java dispatch,
+streams, Sync/parallel and full RNG acceptance remain open.
+
+Frozen R22 producer /tmp/java2rust-s41-update-expression-r22-opt/
+translator-update-expression-r22-opt SHA256
+0e580c89b888e9dca187f397875a67d207f5f2868a96e58944b6a46c6c99e8e4,
+87,939,248bytes, actual Cargo opt1/debug0/assertions+overflow enabled.
+Evidence: update-expression-r22/{remaining-results,producer}.json and
+source-spliterator-direct-protocol-entry/r22-entry/classified-results.json.
+Broader full12 numeric/RNG/CSV preservation is being launched on this producer;
+its results are pending and the historical CSV failure is not waived.
