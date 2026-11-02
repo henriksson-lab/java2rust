@@ -723,6 +723,14 @@ impl<'a> EffectiveFacts<'a> {
                 && self.allows_platform_hierarchy_fallback(name))
     }
 
+    /// Boolean is a boxed primitive, but never a java.lang.Number wrapper.
+    pub(crate) fn native_boxed_boolean(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        matches!(&ty, JavaType::Named { name, args } if args.is_empty()
+            && self.allows_platform_hierarchy_fallback(name)
+            && crate::stdlib::canonical_external_receiver_type_key(name) == "Boolean")
+    }
+
     pub(crate) fn native_boxed_number_primitive(&self, ty: &JavaType) -> Option<crate::java_ir::PrimitiveType> {
         let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
         let JavaType::Named { name, args } = &ty else { return None; };
@@ -1680,5 +1688,28 @@ fn java_type_name(java_ty: &JavaType) -> Option<&str> {
         JavaType::String => Some("String"),
         JavaType::Named { name, .. } | JavaType::Unknown(name) => Some(name),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod boxed_boolean_unboxing_authority_tests {
+    use super::*;
+    #[test]
+    fn boxed_boolean_unboxing_uses_native_owner_not_number_or_source_spelling() {
+        let facts = FactSet::default();
+        let effective = EffectiveFacts::new(&facts);
+        for name in ["Boolean", "java.lang.Boolean"] {
+            let ty = JavaType::Named { name: name.into(), args: vec![] };
+            assert!(effective.native_boxed_boolean(&ty));
+            assert!(effective.native_boxed_boolean(&crate::types::nullable_java_type(ty.clone())));
+            assert!(effective.native_boxed_number_primitive(&ty).is_none());
+        }
+        for name in ["q.Boolean", "Integer", "Number", "java.util.Optional"] {
+            assert!(!effective.native_boxed_boolean(&JavaType::Named { name: name.into(), args: vec![] }));
+        }
+        let parsed = crate::parser::parse_java_source("class Boolean { boolean get() { return true; } }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!EffectiveFacts::new(&resolved.facts).native_boxed_boolean(
+            &JavaType::Named { name: "Boolean".into(), args: vec![] }));
     }
 }

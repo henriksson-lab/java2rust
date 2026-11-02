@@ -264,3 +264,32 @@ The failed short-context integration hunk and corrected full-callee application
 are recorded explicitly in apache-commons-sweep-execution.txt. Abrupt-guard
 pattern continuation, arbitrary unmodeled lowercase external Rust value globals,
 and the parser's raw camelCase/camel_case collapse remain outside this proof.
+
+Subsequent boxed Boolean batch, 2026-11-02
+The two guarded logical failures now lower through primitive condition slots,
+with catch-aware nullable unboxing effects through signatures and callers. The
+original required() null return is executed and caught correctly in both Rust
+assemblies. All five original programs also preserve static/mutable/immutable
+fields, lazy getters, thrown results and unrelated source Boolean classes.
+The latter previously polluted native scalar storage through a source suffix
+alias; eight producer/render/consumer authority boundaries are repaired together.
+All36 main checks and cargo check --tests pass under2113 stable input hashes.
+The assignment context map has a real-frame comparison unit and all-five full
+source byte equivalence proof against the passing Vec producer. No Boolean
+identity, new Boolean outer-allocation ABI or eager bitwise/equality coverage is
+inferred. See apache-commons-sweep-execution.txt for exact evidence and limits.
+
+The next container entry gate requires additional design, not just emission
+shims. Current Properties uses a lossy String map; its proposed reuse map lacks
+Java hash calls and invokes unchecked equality while holding a data loan. New
+original JVM key oracles establish observable hash/query-equals order, monitor
+state, throwing callbacks and safe reentry. Mixed raw-list copies need an
+explicit canonical header-copy witness and coherent implicit Object child slots;
+remove(Object) also needs checked query equality outside collection guards.
+The apparent parser-list Sync demand is under audit: qualified native exception
+names may be shortened before binding to an unrelated CLI exception, then
+pollute static reachability. Arc<Mutex<T>> alone does not certify T's Send/Sync,
+and no late payload/domain upgrade or iterator/CME substitution is allowed.
+Architecture evidence: properties-next-batch-plan/, properties-checked-key-entry/,
+cli-mixed-required-list-architecture/{audit.json,sync-origin-followup.json}.
+These remain plans/diagnostics; no container backend or complete CLI acceptance.

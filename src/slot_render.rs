@@ -1397,6 +1397,9 @@ fn shared_handle_slot_rust_type(
         // wrapping here too would give `Rc<Option<T>>`.
         return rendered;
     }
+    // Explicit native allocation was handled separately. This fallback
+    // placement belongs only to source objects, never the native Boolean scalar.
+    if facts.native_boxed_boolean(&shape.java_ty) { return rendered; }
     let JavaType::Named { name, .. } = &shape.java_ty else {
         return rendered;
     };
@@ -1425,6 +1428,9 @@ fn shared_handle_slot_rust_type_with_representations(
     {
         return rendered;
     }
+    // Explicit native allocation was handled separately. This fallback
+    // placement belongs only to source objects, never the native Boolean scalar.
+    if facts.native_boxed_boolean(&shape.java_ty) { return rendered; }
     let JavaType::Named { name, .. } = &shape.java_ty else {
         return rendered;
     };
@@ -1797,6 +1803,9 @@ pub(crate) fn shared_handle_construction_expr(
     {
         return rendered;
     }
+    // Explicit native allocation was handled separately. This fallback
+    // placement belongs only to source objects, never the native Boolean scalar.
+    if facts.native_boxed_boolean(&shape.java_ty) { return rendered; }
     let JavaType::Named { name, .. } = &shape.java_ty else {
         return rendered;
     };
@@ -1824,6 +1833,9 @@ pub(crate) fn shared_handle_construction_expr_with_representations(
     {
         return rendered;
     }
+    // Explicit native allocation was handled separately. This fallback
+    // placement belongs only to source objects, never the native Boolean scalar.
+    if facts.native_boxed_boolean(&shape.java_ty) { return rendered; }
     let JavaType::Named { name, .. } = &shape.java_ty else {
         return rendered;
     };
@@ -3485,6 +3497,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     let rendered = rust_type_for_java_generic_arg_unwrapped(ty, facts);
+    if facts.native_boxed_boolean(ty) { return rendered; }
     let JavaType::Named { name, .. } = ty else {
         return rendered;
     };
@@ -3909,6 +3922,9 @@ fn rust_type_for_representation_storage_placement(
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> Option<RustType> {
+    // A native scalar has no source-class payload placement. In particular,
+    // a lexical source class Shadow.Boolean must not lend its header to JDK Boolean.
+    if facts.native_boxed_boolean(ty) { return None; }
     let JavaType::Named { name, .. } = ty else {
         return None;
     };
@@ -6058,5 +6074,50 @@ mod qualified_native_sam_tests {
             );
             assert_eq!(crate::emit::emit_type(&rendered), format!("Option<{owner}>"));
         }
+    }
+}
+
+#[cfg(test)]
+mod boxed_boolean_storage_authority_tests {
+    use super::*;
+    #[test]
+    fn boxed_boolean_unboxing_native_scalar_does_not_inherit_source_suffix_storage() {
+        let parsed = crate::parser::parse_java_source("class Host { static class Boolean {} }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = resolved.facts;
+        let placement = crate::storage_strategy::TypeStorageFacts::default().with_locally_aliased(true);
+        facts.storage_strategies.insert("Host.Boolean".into(), placement.clone());
+        let representations = crate::representation::plan_representations(&resolved.program, &facts);
+        // This is the actual ambiguous source-storage fallback which must not
+        // be used as authority for an already selected native Boolean.
+        assert!(facts.storage_placement_for("Boolean").shared());
+        let effective = EffectiveFacts::new(&facts);
+        for name in ["Boolean", "java.lang.Boolean"] {
+            let nominal = JavaType::Named { name: name.into(), args: vec![] };
+            for nullable in [false, true] {
+                let ty = if nullable { crate::types::nullable_java_type(nominal.clone()) } else { nominal.clone() };
+                let shape = RustSlotShape::for_storage(ty.clone());
+                let expected = if nullable { "Option<bool>" } else { "bool" };
+                assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts(&shape, &facts)), expected);
+                assert_eq!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&shape, &facts, &representations)), expected);
+                assert_eq!(crate::emit::emit_type(&rust_type_for_java_generic_arg_with_effective_facts(&ty, &effective)), expected);
+            }
+            let shape = RustSlotShape::for_storage(nominal.clone());
+            let literal = crate::rust_ir::RustExpr::Literal("true".into());
+            assert_eq!(shared_handle_construction_expr(&shape, &effective, literal.clone()), literal);
+            assert_eq!(shared_handle_construction_expr_with_representations(&shape, &effective, &representations, literal.clone()), literal);
+            // Boolean has no admitted explicit native outer-allocation ABI:
+            // native_allocation_has_outer_carrier supports arrays/collections.
+            // This guard changes neither that admission nor selected metadata.
+            let mut explicit = shape;
+            explicit.native_allocation = placement.placement();
+            assert_eq!(explicit.native_allocation, placement.placement());
+        }
+        let mut admitted_native = RustSlotShape::for_storage(JavaType::Array(Box::new(JavaType::Primitive(crate::java_ir::PrimitiveType::Int))));
+        admitted_native.native_allocation = placement.placement();
+        assert!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&admitted_native, &facts, &representations)).contains("Rc<"), "an admitted native array allocation keeps its explicit owning header");
+        let source = RustSlotShape::for_storage(JavaType::Named { name: "Host.Boolean".into(), args: vec![] });
+        assert!(!effective.native_boxed_boolean(&source.java_ty));
+        assert!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&source, &facts, &representations)).contains("Rc<"), "actual source owner keeps canonical source storage");
     }
 }

@@ -4527,3 +4527,56 @@ source-owner-main-integration/validation-retry/final-audit.json.
 Additional scope and remaining backend/carrier requirements stay explicit;
 all-eight goal remains active2/8. Boolean work is still isolated pending its
 complete producer/storage/signature/consumer and final site-catalog validation.
+
+2026-11-02: boxed Boolean primitive-slot and source-storage authority batch
+Both operands of a two-operand &&/|| now use the primitive condition slot while
+remaining inside the lazy Rust operation. Nullable native Boolean unboxing is
+catalogued at actual primitive return/condition/local/assignment/cast/unary
+contexts and fed through the existing catch-aware effect and callable fixed
+point. Null unboxing becomes a catchable Java NPE with matching Result signatures
+and caller propagation. Boolean remains separate from java.lang.Number wrappers;
+actual source Boolean classes and unknown owners retain their own authority.
+
+An unchanged mixed-source oracle exposed a different existing first loss:
+StoragePlan's unique source suffix fallback borrowed Host.Boolean's placement
+for native Boolean, rendering Rc<bool>/Arc<bool>. Six render/construction/generic
+boundaries and two lowerer payload classifiers now reject that SOURCE placement
+when the positively selected type is the native Boolean scalar. Real source
+Host.Boolean keeps its canonical header. Explicit admitted native array domain
+metadata is unchanged; no unsupported native Boolean outer allocation or new
+Boolean identity model was invented. The apparent static/mutable-field carrier
+failures all resolve on the same unchanged Java programs after this whole-path
+authority repair; they were not evidence those Java features required new boxes.
+
+Assignment-site lookup uses a callable-local map keyed by original live AST
+value identity, not a per-node scan over every assignment. A learned-frame unit
+compares all real old/new context classifications across the five original
+programs, and complete Vec/Map producer emissions are byte-identical for all
+five. The ten executable runtime paths therefore remain valid after that index
+change. Source pointers never escape their original AST lifetime or become a
+global cache. The old frozen Vec and new Map producers, exact Cargo artifact
+metadata and all prior failed diagnostics remain preserved.
+
+Main integration6058 terminal/reaped0 passes36 distinct checks:20 executable
+runtime outer tests,15 units and one regex emission control, plus cargo check
+--tests0. These include all five unchanged Boolean Java programs in standalone
+and production assemblies (10 paths), original source owner/namespace oracles,
+regex, source-call/rebinding, buffer/character contracts, nullable join and
+producer-discharge preservation. The retained main-argument case uses a thin
+Rust caller allocating the same nonnull empty argument array as the JVM launcher;
+no Java algorithm or generated body was changed. All2113 noncache executable
+inputs remain byte-identical before/after every command and at final guard.
+Evidence: boxed-boolean-main-integration/{final-audit.json,validation-results.json};
+boxed-boolean-isolated-packet/handoff.json and
+boxed-boolean-r23-entry/independent-review/final-controller-results.json.
+Full Boolean identity/newBoolean/getClass, non-short-circuit &,|,^ and mixed
+primitive/boxed equality are not claimed by this batch. All-eight active2/8.
+
+Frozen optimized R27 producer:
+/tmp/java2rust-s41-boolean-source-r27-opt/translator-boolean-source-r27-opt
+SHA25b24d00a9c820648136498ee8e95fa16a576b9323bd9b4e958cd20b83d98cd3,
+88,032,424bytes. Actual Cargo artifact opt1/debug0/assertions+overflow enabled,
+204.277s;2113 input guards stable; build5103 terminal/reaped0. Focused main
+verification used a separately identified normal binary1080842a, not this opt
+artifact. One fresh first-five production baseline and unchanged full12
+preservation will use the same R27 opt binary; no results implied before running.

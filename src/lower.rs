@@ -43524,6 +43524,16 @@ fn lower_binary_expr(
     {
         return expr;
     }
+    // Logical operands always cross Java's primitive-boolean boundary, even
+    // when producing the reference itself is infallible. Keep RHS lowering
+    // inside Rust's lazy logical expression so nullable unboxing is not eager.
+    if matches!(op, BinaryOp::And | BinaryOp::Or) {
+        return binary_expr(
+            op,
+            lower_expr_for_slot_with_refinements(left, env, condition_slot(), ctx, refinements),
+            lower_expr_for_slot_with_refinements(right, env, condition_slot(), ctx, refinements),
+        );
+    }
     let left_ty = numeric_operand_java_type(left, env, ctx);
     let right_ty = numeric_operand_java_type(right, env, ctx);
     let numeric_promotion = plan_numeric_binary_promotion(op, &left_ty, &right_ty);
@@ -90842,6 +90852,11 @@ fn lower_external_crate_constructor_expr_for_slot(
 
 /// Whether a Java type is stored behind a shared handle (0002/0002b).
 fn slot_java_type_is_shared_handle(java_ty: &JavaType, facts: &FactSet) -> bool {
+    // Source suffix aliases cannot supply a header to a selected native
+    // scalar. Keep this producer/consumer query aligned with slot rendering.
+    if crate::effective_facts::EffectiveFacts::new(facts).native_boxed_boolean(java_ty) {
+        return false;
+    }
     let JavaType::Named { name, .. } = java_ty else {
         return false;
     };
@@ -90855,6 +90870,11 @@ fn slot_java_type_is_shared_handle_with_representations(
     facts: &FactSet,
     representations: &RepresentationPlan,
 ) -> bool {
+    // Source suffix aliases cannot supply a header to a selected native
+    // scalar. Keep this producer/consumer query aligned with slot rendering.
+    if crate::effective_facts::EffectiveFacts::new(facts).native_boxed_boolean(java_ty) {
+        return false;
+    }
     if slot_java_type_is_shared_handle(java_ty, facts) {
         return true;
     }
@@ -139940,5 +139960,28 @@ class NativeOnlyCursor extends NativeOnlyState implements Spliterator.OfInt {
             assert!(result.rust.contains("pub trait JavaReferenceIdentity"),"source provider requires original identity core");
             assert!(result.rust.contains("pub struct Comparator<"),"implicit comparator physical slot requires its native facade");
         }).unwrap().join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod boxed_boolean_unboxing_source_storage_tests {
+    use super::*;
+    #[test]
+    fn boxed_boolean_unboxing_optional_payload_query_agrees_with_native_scalar_renderer() {
+        let parsed = crate::parser::parse_java_source("class Host { static class Boolean {} }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = resolved.facts;
+        facts.storage_strategies.insert("Host.Boolean".into(),
+            crate::storage_strategy::TypeStorageFacts::default().with_locally_aliased(true));
+        let representations = crate::representation::plan_representations(&resolved.program, &facts);
+        assert!(facts.storage_placement_for("Boolean").shared());
+        for name in ["Boolean", "java.lang.Boolean"] {
+            let ty = JavaType::Named { name: name.into(), args: vec![] };
+            assert!(!slot_java_type_is_shared_handle(&ty, &facts));
+            assert!(!slot_java_type_is_shared_handle_with_representations(&ty, &facts, &representations));
+        }
+        let source = JavaType::Named { name: "Host.Boolean".into(), args: vec![] };
+        assert!(slot_java_type_is_shared_handle(&source, &facts));
+        assert!(slot_java_type_is_shared_handle_with_representations(&source, &facts, &representations));
     }
 }

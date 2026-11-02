@@ -841,6 +841,14 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         entry.returns_result = true;
         entry.reasons.push(FallibilityReason::NullReceiverThrow);
     }
+    for key in shaped_immediate_effect_callables_with_return(
+        program, facts, signatures, representations, |_| true, None,
+        block_has_unhandled_nullable_boolean_unboxing,
+    ) {
+        let entry = callables.entry(key).or_default();
+        entry.returns_result = true;
+        entry.reasons.push(FallibilityReason::NullReceiverThrow);
+    }
     for key in shaped_immediate_effect_callables(
         program, facts, signatures, representations,
         |expr| matches!(expr, Expr::New { .. } | Expr::Call { .. }), None,
@@ -2961,6 +2969,72 @@ fn block_has_unhandled_nullable_numeric_return(
         let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
         shape.optional_element_type().is_some()
             && crate::effective_facts::EffectiveFacts::new(facts).native_boxed_number_primitive(&shape.java_ty).is_some()
+    };
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    };
+    block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+        expression: &expression, handles: &catches_null_pointer_exception, learn: Some(&learn),
+    })
+}
+
+/// Boolean-unboxing is an operation at an expected primitive slot, not an
+/// ordinary read of a nullable reference. Keep these sites in the original
+/// callable and let the shared effect walker account for Java catch scopes.
+fn block_has_unhandled_nullable_boolean_unboxing(
+    body: &Block, env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>, locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan, primitive_return: Option<crate::java_ir::PrimitiveType>,
+) -> bool {
+    use crate::java_ir::{BinaryOp, PrimitiveType, UnaryOp};
+    let Some(facts) = ctx.facts() else { return false; };
+    let mut expected = HashSet::new();
+    let mut assignments = HashMap::new();
+    fn boolean_site(expr: &Expr, sites: &mut HashSet<*const Expr>) {
+        sites.insert(expr as *const Expr);
+        if let Expr::Ternary { then_expr, else_expr, .. } = expr {
+            boolean_site(then_expr, sites);
+            boolean_site(else_expr, sites);
+        }
+    }
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+        Stmt::Return(Some(expr)) if primitive_return == Some(PrimitiveType::Boolean) => boolean_site(expr, &mut expected),
+        Stmt::If { condition, .. } | Stmt::While { condition, .. }
+        | Stmt::DoWhile { condition, .. } => boolean_site(condition, &mut expected),
+        Stmt::For { condition: Some(condition), .. } => boolean_site(condition, &mut expected),
+        Stmt::VarDecl { ty: JavaType::Primitive(PrimitiveType::Boolean), initializer: Some(expr), .. } => boolean_site(expr, &mut expected),
+        Stmt::Assign { target, value } => { assignments.insert(value as *const Expr, target.clone()); },
+        _ => {}
+    });
+    let nullable_boolean = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
+        shape.optional_element_type().is_some()
+            && crate::effective_facts::EffectiveFacts::new(facts).native_boxed_boolean(&shape.java_ty)
+    };
+    let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        let mut found = false;
+        crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+            if found { return; }
+            let expects_boolean = expected.contains(&(node as *const Expr))
+                || assignments.get(&(node as *const Expr)).is_some_and(|target|
+                    crate::expr_shape::infer_expr_shape_with_context(target, env, ctx).java_ty
+                        == JavaType::Primitive(PrimitiveType::Boolean));
+            if expects_boolean && nullable_boolean(node, env) { found = true; return; }
+            match node {
+                Expr::Binary { op: BinaryOp::And | BinaryOp::Or, left, right } => {
+                    found = nullable_boolean(left, env) || nullable_boolean(right, env);
+                }
+                Expr::Unary { op: UnaryOp::Not, expr } | Expr::Cast { ty: JavaType::Primitive(PrimitiveType::Boolean), expr } => {
+                    found = nullable_boolean(expr, env);
+                }
+                Expr::Ternary { condition, .. } => found = nullable_boolean(condition, env),
+                Expr::Binary { op: BinaryOp::Assign, left, right }
+                    if crate::expr_shape::infer_expr_shape_with_context(left, env, ctx).java_ty
+                        == JavaType::Primitive(PrimitiveType::Boolean) => found = nullable_boolean(right, env),
+                _ => {}
+            }
+        });
+        found
     };
     let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
@@ -7066,5 +7140,70 @@ class ResourceCatch {
         assert!(!try_resources_are_declarations(&[Stmt::Expr(
             Expr::Literal(Literal::Null)
         )]));
+    }
+}
+
+#[cfg(test)]
+mod boxed_boolean_assignment_catalog_tests {
+    use super::*;
+    #[test]
+    fn boxed_boolean_unboxing_assignment_map_matches_legacy_sites_in_real_contexts() {
+        let bool_hits = std::cell::Cell::new(0usize);
+        let reference_hits = std::cell::Cell::new(0usize);
+        let ordinary_nodes = std::cell::Cell::new(0usize);
+        for source in [
+            include_str!("../tests/fixtures/BoxedBooleanGuardProbe.java"),
+            include_str!("../tests/fixtures/BoxedBooleanEffectsProbe.java"),
+            include_str!("../tests/fixtures/BoxedBooleanInstanceEffectsProbe.java"),
+            include_str!("../tests/fixtures/BoxedBooleanValueEffectsProbe.java"),
+            include_str!("../tests/fixtures/BoxedBooleanQualifiedEffectsProbe.java"),
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let mut semantic = crate::semantic_analysis::analyze_program(&resolved.program, &resolved.facts, &FactSet::default());
+            semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(&resolved.program, &semantic.usage, &resolved.facts);
+            let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+            let signatures = crate::signature::solve_signatures_with_facts_and_support_context(&resolved.program, &representations, &semantic.usage, &semantic.facts, &resolved.program);
+            let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&representations), Some(&semantic.facts));
+            for ty in &resolved.program.types {
+                for member in &ty.members {
+                    let Member::Method(method) = member else { continue; };
+                    let Some(body) = &method.body else { continue; };
+                    let signature = signatures.required_method_signature(ty, method);
+                    let env = crate::expr_shape::shape_env_for_method(ty, method, signature, &signatures);
+                    let mut legacy = Vec::new();
+                    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+                        if let Stmt::Assign { target, value } = stmt {
+                            legacy.push((value as *const Expr, target.clone()));
+                        }
+                    });
+                    let indexed: HashMap<_, _> = legacy.iter().cloned().collect();
+                    assert_eq!(indexed.len(), legacy.len(), "source value sites are unique within their live original AST");
+                    let expression = |expr: &Expr, frame: &crate::expr_shape::ShapeEnv| {
+                        crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+                            let pointer = node as *const Expr;
+                            let is_boolean = |target: &Expr| crate::expr_shape::infer_expr_shape_with_context(target, frame, ctx).java_ty
+                                == JavaType::Primitive(crate::java_ir::PrimitiveType::Boolean);
+                            let old = legacy.iter().any(|(site, target)| *site == pointer && is_boolean(target));
+                            let new = indexed.get(&pointer).is_some_and(is_boolean);
+                            assert_eq!(old, new, "{}.{} under its learned lexical frame", ty.name, method.name);
+                            if new { bool_hits.set(bool_hits.get() + 1); }
+                            else if indexed.contains_key(&pointer) { reference_hits.set(reference_hits.get() + 1); }
+                            else { ordinary_nodes.set(ordinary_nodes.get() + 1); }
+                        });
+                        false
+                    };
+                    let learn = |stmt: &Stmt, frame: &mut crate::expr_shape::ShapeEnv| {
+                        crate::expr_shape::learn_stmt_shapes_with_context(stmt, frame, signature.locals(), &signatures, Some(ctx));
+                    };
+                    assert!(!block_has_unhandled_expression_effect(body, &env, &ExpressionEffect {
+                        expression: &expression, handles: &|_| false, learn: Some(&learn),
+                    }));
+                }
+            }
+        }
+        assert!(bool_hits.get() >= 10, "exercise actual primitive local writes in caught and ordinary contexts");
+        assert!(reference_hits.get() >= 3, "boxed/reference writes must not become primitive unboxing sites");
+        assert!(ordinary_nodes.get() > 100, "non-assignment expressions remain unmatched");
     }
 }
