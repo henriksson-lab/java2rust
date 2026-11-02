@@ -237,3 +237,15 @@ boundary; the regression oracle checks exact characters directly. Optional
 reference shells, representation-changing loans and simultaneous Java aliases
 are outside the newly established exact-referent proof. No additional corpus
 acceptance or full12 rerun is claimed.
+
+Subsequent bounded character-projection fix, 2026-11-02
+The open char-to-int completion witness above is repaired at the general
+compiler-owned numeric projection, preserving completed propagation through
+as_u16/cast without treating arbitrary methods as infallible. The original
+buffer oracle again exercises int assignments directly, plus return/argument
+conversion, a fresh throwing consumer and suppressed later-argument effects.
+Sixteen focused checks and cargo check --tests pass; all2102 executable hashes
+stable. An actual original static-final String.charAt initializer also compiles
+on the previous frozen producer, so its hypothetical panic-recovery-marker
+issue was not activated as a new requirement. Full evidence and limitations are
+in apache-commons-sweep-execution.txt and char-numeric-completion-batch/.

@@ -4436,3 +4436,33 @@ all pass. Main guard released. Evidence:
 csv-r24-preservation-control/{results.json,classified-results.json,csv.log}.
 All-eight goal remains active2/8; Boolean effect/consumer and source namespace/
 constructor/index packets remain isolated, with their wider carrier gaps explicit.
+
+2026-11-02: character-to-number completion witness
+The previously observed CharBuffer.charAt-to-int duplicate Try now has a general
+producer fix. java_char_to_numeric_projection preserves a marked or structural
+completed Try through its compiler-owned infallible as_u16/cast conversion.
+Arbitrary method calls remain opaque; a fresh fallible consumer of that numeric
+argument still receives its own propagation. Pure code-unit conversions acquire
+no propagation witness. No numeric algorithm or rounding policy changes.
+
+The actual buffer oracle now retains int locals for both read characters and
+also checks a surrogate-valued int assignment, a widened return, a fresh throwing
+call consuming a widened argument, and an index failure that must suppress a
+later side-effecting argument. All prior copy/alias/null/UTF16 checks remain.
+Original javac and two JVM runs pass. Sixteen distinct focused checks pass:
+two new projection units (six numeric widths, pure and fresh-call negatives),
+eight prior discharge units, idempotence and erased-producer units, two updated
+buffer runtime paths and two original source-producer ordering runtime paths.
+cargo check --tests0; all2102 noncache executable input hashes unchanged;
+controller17609 terminal/reaped0. Evidence:
+char-numeric-completion-batch/{inputs.json,results.json,original-java.json,*.log}.
+No full corpus rerun for this isolated projection; broad measurement follows
+the coherent source-owner/namespace and Boolean batches when verified.
+
+Independent static-initializer followup uses frozen R24 a5f4fd and an untouched
+original Java static final int initialized from String.charAt. javac0/JVM0twice,
+emission0 and direct Rust metadata compile0: one inner panic recovery, no outer
+Try/unwrap. Therefore the proposed panic-recovery marker concern is not a
+reproduced Java failure in that route and does not expand this repair. Evidence:
+static-char-completion-entry/{results.json,REVIEW.txt,generated.rs,rustc.log}.
+All-eight goal active2/8; no additional acceptance.

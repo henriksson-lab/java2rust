@@ -6304,7 +6304,9 @@ pub(crate) fn java_char_from_u32_mask_projection(expr: RustExpr) -> RustExpr {
 }
 
 pub(crate) fn java_char_to_numeric_projection(expr: RustExpr, target: PrimitiveType) -> RustExpr {
-    RustExpr::Cast {
+    let propagated = expr_is_result_propagated(&expr)
+        || matches!(expr.unshaped(), RustExpr::Try(..));
+    let converted = RustExpr::Cast {
         expr: Box::new(zero_arg_method_projection(
             parenthesize_raw_java_char_numeric_cast_operand(expr),
             "as_u16",
@@ -6312,6 +6314,14 @@ pub(crate) fn java_char_to_numeric_projection(expr: RustExpr, target: PrimitiveT
         ty: rust_primitive_type_name_policy(target)
             .rust_name()
             .to_string(),
+    };
+    // This compiler-owned conversion consumes a code unit value and cannot
+    // produce a fresh Result. Preserve its producer's completed discharge
+    // without making arbitrary methods transparent to effect handling.
+    if propagated {
+        RustExpr::shaped(RustExprShape::ResultPropagated, converted)
+    } else {
+        converted
     }
 }
 
@@ -22274,6 +22284,41 @@ mod tests {
             Some(RustExprShape::ResultPropagated)
         );
         assert!(expr_is_result_propagated(&boxed));
+    }
+
+    #[test]
+    fn char_numeric_projection_retains_completed_producer_discharge() {
+        for primitive in [PrimitiveType::Byte, PrimitiveType::Short, PrimitiveType::Int,
+            PrimitiveType::Long, PrimitiveType::Float, PrimitiveType::Double] {
+            let producer = propagate_result_projection(function_call_projection(
+                RustExpr::path(["read_char"]), vec![]));
+            let converted = java_char_to_numeric_projection(producer, primitive);
+            assert!(expr_is_result_propagated(&converted));
+            let rendered = emit::emit_expr(&propagate_result_projection(converted));
+            assert_eq!(rendered.matches('?').count(), 1, "{rendered}");
+            assert!(rendered.contains(".as_u16() as "), "{rendered}");
+        }
+        let structural_try = RustExpr::Try(Box::new(function_call_projection(
+            RustExpr::path(["read_char"]), vec![])));
+        let converted = java_char_to_numeric_projection(structural_try, PrimitiveType::Int);
+        assert_eq!(emit::emit_expr(&propagate_result_projection(converted)).matches('?').count(), 1);
+    }
+
+    #[test]
+    fn char_numeric_projection_does_not_discharge_a_fresh_result_call() {
+        let pure = java_char_to_numeric_projection(RustExpr::Var("unit".into()), PrimitiveType::Int);
+        assert!(!expr_is_result_propagated(&pure));
+        assert!(!emit::emit_expr(&pure).contains('?'));
+        let converted = java_char_to_numeric_projection(propagate_result_projection(
+            function_call_projection(RustExpr::path(["read_char"]), vec![])), PrimitiveType::Int);
+        let fresh = function_call_projection(RustExpr::path(["checked_consumer"]), vec![converted]);
+        assert!(!expr_is_result_propagated(&fresh));
+        let rendered = emit::emit_expr(&propagate_result_projection(fresh));
+        assert_eq!(rendered.matches('?').count(), 2, "{rendered}");
+        let method = zero_arg_method_projection(propagate_result_projection(
+            function_call_projection(RustExpr::path(["read_receiver"]), vec![])), "as_u16");
+        assert!(!expr_is_result_propagated(&method), "method spelling alone is not proof");
+        assert_eq!(emit::emit_expr(&propagate_result_projection(method)).matches('?').count(), 2);
     }
 
     #[test]

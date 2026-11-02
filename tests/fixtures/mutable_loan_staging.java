@@ -17,12 +17,19 @@ class MutableLoanStagingProbe {
     static int sequential(Reader input, CharBuffer buffer) throws IOException {
         int first = input.read(buffer);
         buffer.flip();
-        if (buffer.charAt(0) != 'a') return -1;
+        int firstUnit = buffer.charAt(0);
+        if (firstUnit != 'a') return -1;
         int second = input.read(buffer);
         buffer.flip();
-        if (buffer.charAt(0) != 'd') return -2;
+        int secondUnit = buffer.charAt(0);
+        if (secondUnit != 'd') return -2;
         return first + second;
     }
+    static int asInt(CharBuffer buffer) { return buffer.charAt(0); }
+    static int pure(char unit) { return unit; }
+    static int throwAfter(int unit) { throw new IllegalStateException(); }
+    static int add(int left, int right) { return left + right; }
+    static int later(StringBuilder output) { output.append("later"); return 1; }
     static int run() throws IOException {
         CharBuffer buffer = CharBuffer.allocate(3);
         CharBuffer alias = buffer;
@@ -46,6 +53,14 @@ class MutableLoanStagingProbe {
         if (copy(new StringReader(text), copied, units) != 5) return 10;
         if (!copied.toString().equals(text) || copied.length() != 5) return 11;
         if (unitsAlias.remaining() != 2 || unitsAlias.charAt(0) != (char)0xdc00) return 12;
+        int widened = unitsAlias.charAt(0);
+        if (widened != 0xdc00 || asInt(unitsAlias) != 0xdc00) return 13;
+        try { throwAfter(unitsAlias.charAt(0)); return 14; }
+        catch (IllegalStateException expected) {}
+        int length = output.length();
+        try { add(unitsAlias.charAt(3), later(output)); return 15; }
+        catch (IndexOutOfBoundsException expected) {}
+        if (output.length() != length || pure('a') != 97) return 16;
         return 0;
     }
     public static void main(String[] args) throws IOException { System.out.println(run()); }
