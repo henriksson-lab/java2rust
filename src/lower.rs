@@ -6545,7 +6545,16 @@ fn static_storage_array_initial_value_expr(
     let scope = owner_constant_scope(owner, ctx);
     let render_element = |expr: &Expr| -> Option<RustExpr> {
         let value = crate::source_constant_values::fold_constant_expr(expr, &scope)?;
-        let rendered = static_storage_array_constant_element_expr(element_ty.as_ref(), value)?;
+        let rendered = if element_ty.as_ref() == &JavaType::String
+            && ctx.facts.java_string_identity_representation
+            && let crate::source_constant_values::ConstantValue::String(units) = &value
+        {
+            // Folding must preserve literal identity and original UTF-16,
+            // even though associated const storage itself remains Rust str.
+            lower_literal_expr(&Literal::StringUtf16(units.clone()), ctx)
+        } else {
+            static_storage_array_constant_element_expr(element_ty.as_ref(), value)?
+        };
         if java_array_element_needs_nullable_storage(element_ty.as_ref()) {
             Some(function_call_projection(
                 RustExpr::Var("Some".to_string()),
@@ -21555,7 +21564,8 @@ fn equality_operand_shape(
     shape_ctx: ExprShapeContext,
 ) -> RustSlotShape {
     let inferred = infer_expr_shape_with_context(expr, env, shape_ctx);
-    let mut shape = existing_collection_array_plan(expr, env, ctx).map(|plan| plan.result)
+    let mut shape = lower_source_string_constant_value(expr, env, ctx).map(|(_, actual)| actual)
+        .or_else(|| existing_collection_array_plan(expr, env, ctx).map(|plan| plan.result))
         .or_else(|| static_storage_value_shape(expr, env, ctx))
         .or_else(|| source_java_enum_static_variant_shape(expr, env, ctx))
         .or_else(|| source_java_enum_array_access_shape(expr, env, ctx))
@@ -40238,13 +40248,39 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
 /// Keep that storage-to-value boundary common to lexical and qualified reads.
 fn source_constant_read_projection(value: RustExpr, ty: &JavaType, ctx: LowerCtx) -> RustExpr {
     if *ty == JavaType::String && ctx.facts.java_string_identity_representation {
-        function_call_projection(
-            RustExpr::path(["JavaString", "intern_literal"]),
-            vec![value],
+        RustExpr::shaped_as(
+            RustExprShape::SlotAdapted,
+            Some(RustSlotShape::for_storage(JavaType::String)),
+            function_call_projection(
+                RustExpr::path(["JavaString", "intern_literal"]),
+                vec![value],
+            ),
         )
     } else {
         value
     }
+}
+
+/// The associated constant has const-compatible storage, but its Java read
+/// produces a required native reference. Reuse the exact lexical/qualified
+/// declaration selection used by emission; nullable field storage is not the
+/// actual result of this producer.
+fn lower_source_string_constant_value(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<(RustExpr, RustSlotShape)> {
+    if !ctx.facts.java_string_identity_representation { return None; }
+    let value = match expr {
+        Expr::Var(name) if env.local_type(name).is_none()
+            && env.local_shape(name).is_none() && env.is_static_field(name) =>
+            lower_lexical_static_constant(name, env, ctx)?,
+        Expr::FieldAccess(receiver, field) =>
+            lower_source_associated_const_field_access(receiver, field, env, ctx)?,
+        _ => return None,
+    };
+    let actual = value.recorded_slot_shape()?.clone();
+    (actual.java_ty == JavaType::String).then_some((value, actual))
 }
 
 /// Resolve a bare Java field name through the current source hierarchy.
@@ -63212,6 +63248,9 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some((_, actual)) = lower_source_string_constant_value(expr, env, ctx) {
+        return actual;
+    }
     if let Some((_, shape)) = native_string_comparison_plan(expr, env, ctx) { return shape; }
     if let Some((_, shape)) = native_text_index_plan(expr, env, ctx) { return shape; }
     if native_text_to_string_receiver_shape(expr, env, ctx).is_some() { return value_shape(JavaType::String); }
@@ -87463,6 +87502,9 @@ fn lower_expr_for_slot_with_refinements_impl(
             .is_some_and(|shape| shape.optional_element_type().is_some())
     {
         return lower_expr_with_refinements(expr, env, ctx, refinements);
+    }
+    if let Some((value, actual)) = lower_source_string_constant_value(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some(expr) = lower_literal_for_slot(expr, &slot, ctx) {
         return expr;

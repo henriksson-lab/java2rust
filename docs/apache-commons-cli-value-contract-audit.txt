@@ -293,3 +293,43 @@ and no late payload/domain upgrade or iterator/CME substitution is allowed.
 Architecture evidence: properties-next-batch-plan/, properties-checked-key-entry/,
 cli-mixed-required-list-architecture/{audit.json,sync-origin-followup.json}.
 These remain plans/diagnostics; no container backend or complete CLI acceptance.
+
+Properties runtime feasibility experiment, 2026-11-02
+The scratch properties-runtime-prototype now executes against ACTUAL frozen-R27
+emitted JavaString, Local/Sync erased headers, JavaMonitor, JavaIterator and
+Enumeration support. It matches all27 original checked-key JVM observation rows
+byte-for-byte twice:23 normal workload rows, three separately labeled structural
+diagnostics and the summary. A model of every explicit old whole-path check also
+passes. This is a diagnostic Rust model, not translated Java-body parity or a
+compiler/backend deliverable; the main Properties alias remains unchanged.
+
+The tested kernel hashes once, validates null values before hash, calls checked
+QUERY.equals(stored) outside data loans and keeps stable owning node references.
+Replacing an equal key changes only its value header. Retired nodes survive a
+reentrant unlink without outer retry/reinsert, reproducing the preserved version-
+bound diagnostic. Immutable callable sidecars retain the original typed key
+header; their weak owner links avoid manufacturing an owner/reference cycle.
+No opaque Any-to-operation guess or user-payload Clone is involved. Real non-Clone
+mutable values survive previous-return/storage aliases. Actual Sync erased
+Arc/Mutex value headers retain identity and mutation across a worker thread;
+the Local carrier fails an independent Send+Sync compile gate as expected.
+
+The local provider model separates original native backing from public virtual
+getProperty/put. Native setProperty owns its reentrant monitor before dispatch;
+an unsynchronized source put prefix runs before the native base monitor. Defaults
+getProperty dispatch stays virtual/live; private name enumeration follows native
+backing directly. Actual Enumeration aliases share cursor progress while keeping
+snapshot membership independent of later writes. Isolated UTF16 units survive.
+
+Remaining entry gates are substantial: compiler-produced positive checked
+Object-operation capabilities and unknown external ingress; hidden nongeneric
+key/value/default storage metadata; complete Local/Sync defaults/subclass views
+and monitor identity; production unmodifiable Set integration. The prototype's
+String-set model and generic Mutex data kernel settle behavior only, not final
+carrier layout/cost. Concurrent structural rules, default-key identity/order,
+load/store/XML, Map views, protected defaults and System global objects remain
+unfinished. Three structural observations are not universal requirements.
+Repeatable guarded scratch runner/results: properties-runtime-prototype/
+{run.py,final-results.json}; actual support producer25b24d00/source provenance is
+recorded there. This evidence supports a coherent representation batch after the
+raw Object/domain prerequisites; it does not narrow the all-eight goal.

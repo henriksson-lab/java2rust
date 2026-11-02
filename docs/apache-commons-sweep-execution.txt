@@ -4676,3 +4676,44 @@ frozen R27 producer, independently of main changes: Lang3.17 closure249,
 IO2.16.1 closure253, then Text1.12 closure353 including its declared exact
 Lang3.14 dependency. Declared ISO-8859-1 encodings are honored without changing
 pinned bytes. Results remain pending in later-three-r27/results.json.
+
+2026-11-02: static String producers and required constant-value witnesses
+Codec R27's56 tagged String-literal errors partition into55 static array cells
+and one separate stream-join fallback. Folded static String array cells now use
+the existing native literal producer, preserving original UTF16 and interning;
+the solved nullable array cells, allocation and class registration stay intact.
+Associated-constant reads already materialized native String but lost that
+required-value witness to nullable declaration metadata. Exact selected constant
+reads now publish the same actual shape to slots, receivers and equality, with
+ordinary Some adaptation for nullable destinations. Mutable String fields and
+local/parameter shadows keep their existing contracts.
+
+Unchanged new Java16-case oracle passes on JVM twice and on standalone/production
+Rust paths. It observes folded/literal identity, BMP/nonBMP/unpaired UTF16,
+mutable array aliases/null/default cells, nullable lexical/qualified/enclosing
+constant returns, receiver/argument use and shadow/null effects. Main validation
+65748 terminal/reaped0 passes10 distinct outer checks (new2, existing constant2,
+staticarray1, BigInteger4, native Stringarray1) plus cargo check --tests0. All2118
+source/runtime/scripts/tests/Cargo inputs and three application hashes remain
+unchanged; guard released. Evidence: codec-string-producer-main-integration/
+final-audit.json and codec-string-producer-lookahead/handoff.json. The earlier
+isolated equality-shape failure is preserved. No full Codec remeasurement or
+predicted error-count reduction; stream-join materialization remains separate.
+
+Later frozen baselines now completed Lang249 and IO253 with original javac0,
+exact unchanged pins, declared encodings and production closures. Both fail
+before ordinary Rust body generation: Lang repeats one global138-diagnostic
+allocation-contract payload in all249 modules; IO repeats one23-diagnostic
+payload in all253. These are not independent per-module Rust errors, and zero
+unsupported/no-op counters do not establish backends when bodies are absent.
+Lang takes847.226s translation/77.870s assembly; IO447.433s/70.497s. Root parsed
+exact payloads and representative source/contract boundaries in
+later-entry-allocation-audit/{ENTRY-AUDIT.txt,baseline-boundary-results.json}.
+IO's18 invalid structural paths include scalar start/offset arguments reached
+through generic functional forwarding. Remaining non-native positions mix
+intrinsic mapped references, source elements and real reflection/platform gaps;
+their actual constraint provenance must be audited before fixes. A small original
+three-argument forwarding oracle passes JVM twice and R27 emission, so that
+pattern alone is not established as the cause. Rust rewrite audit remains
+required as soon as this boundary permits real bodies. Text353 is still running
+on controller10007; snapshot remains separate from main. All-eight active2/8.
