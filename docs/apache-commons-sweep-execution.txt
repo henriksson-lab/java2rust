@@ -4761,3 +4761,28 @@ with no substitution by separately targeted Lang3.17. Final independent audit:
 later-three-r27/final-audit.json; full decoded boundary payloads for all three
 are in later-entry-allocation-audit/baseline-boundary-results.json. Unsupported
 counters cannot certify code that was never emitted. No new acceptance;2/8.
+
+R28 first preservation result: Gamma is a required FAIL53 E0425 errors, no
+invalid/unsupported markers. All source/caller/pin/producer guards remain stable.
+New qualified platform descriptors expose a value-conversion bug: dispatch's
+fact-free nominal ABI comparison treats BigInteger/java.math.BigInteger (and
+BigDecimal) as different even when both select the SAME mapped Rust carrier.
+It chooses BorrowConcreteFacade, evaluates/discards the staged argument and
+borrows a nonexistent unit-type marker. Preserve descriptors and prove the same
+selected mapping/crate/source authority and full physical value type before
+ordinary borrow conversion; do not reinstate leaf matching or shorten types.
+The isolated repair adds original binary-operand math parity/negative controls.
+The byte-array regression fixture did not cover this mapped binary-argument
+boundary. Evidence: r28-gamma-mapped-borrow-regression/entry-audit.json. Candidate
+R28 is not preserved/accepted; R27 frozen evidence remains intact. Full12 and
+first-five measurements continue without changing any source/body or waiver.
+
+The first R28 full CLI26 measurement remains78 errors/two invalid files/three
+no-op calls, with actual generated parser/exception list headers now Local. Its
+controller20354 stopped before RNG generation because the registry's separate
+RNG checkout path was absent under the snapshot. That preparation failure is
+preserved separately; all five registry checkout paths were then checked against
+exact original pins and all four remaining scopes/resources preflighted.
+Continuation68273 runs only the remaining RNG/Gamma/Combinatorics/Codec closures
+on the SAME artifact and source; the completed CLI output is not overwritten or
+rerun. Final audit must join both controllers. Full12 is agent-owned72487.

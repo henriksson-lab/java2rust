@@ -9,6 +9,11 @@ cargo check --tests. Frozen optimized R28 SHAe5721b9898dd989409cb337ae70987a72aa
 has actual Cargo opt1/debug0/testfalse provenance and2122 exact committed Git
 blob/mode proofs. New pure first-five measurements and full12 preservation are
 running from that source snapshot; their completion/acceptance is not inferred.
+The first R28 preservation result is a real Gamma regression:53 E0425 errors,
+where mapped BigInteger/BigDecimal arguments become Rust type markers instead
+of values. That candidate is not preserved/accepted. The isolated repair targets
+fact-aware identical mapped ABI proof while retaining qualified Java descriptors;
+the previously preserved R27 artifact remains available. Remaining gates continue.
 The first new CLI measurement remains78 errors/two invalid files/three no-op
 call sites, though generated parser-list headers now confirm Local storage.
 
