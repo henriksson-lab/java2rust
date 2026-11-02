@@ -3304,7 +3304,7 @@ fn parse_type_text(src: &str) -> JavaType {
 
 fn java_type_name_suffix(src: &str) -> String {
     let src = src.trim();
-    if preserve_explicit_runtime_type_name(src) {
+    if preserve_explicit_runtime_type_name(src) || explicit_source_package_qualified_type_name(src) {
         return src.to_string();
     }
     let mut suffix = Vec::new();
@@ -3328,9 +3328,10 @@ fn java_type_name_suffix(src: &str) -> String {
 }
 
 fn preserve_explicit_runtime_type_name(src: &str) -> bool {
-    // Preserve explicit SQL and charset owners before lexical binding: a
-    // qualified platform type cannot collapse into a same-named source type.
-    if src.starts_with("java.sql.") || src.starts_with("java.nio.charset.") {
+    // An explicitly qualified platform descriptor is authority before any
+    // runtime backend is selected. Unknown native types must not collapse
+    // into an unrelated parsed source owner with the same leaf name.
+    if src.starts_with("java.") || src.starts_with("javax.") {
         return true;
     }
     // The same intrinsic carrier registry owns both clone semantics and
@@ -4063,7 +4064,7 @@ class Probe<ResultSet> {{
         for (name, expected) in [
             ("local", "Stream<String>"), ("localInt", "IntStream"),
             ("platform", "java.util.stream.Stream<String>"),
-            ("nested", "Supplier<java.util.stream.Stream<String>>"),
+            ("nested", "java.util.function.Supplier<java.util.stream.Stream<String>>"),
             ("array", "java.util.stream.Stream<String>[]"),
             ("ints", "java.util.stream.IntStream"), ("longs", "java.util.stream.LongStream"),
             ("doubles", "java.util.stream.DoubleStream"),
@@ -4359,5 +4360,31 @@ mod update_expression_tests {
         assert_eq!(parse_expr("value /* -- */ ++"),update(UnaryOp::PostInc,Expr::Var("value".into())));
         assert_eq!(parse_expr("++ /* -- */ value"),update(UnaryOp::PreInc,Expr::Var("value".into())));
         assert_eq!(parse_expr("(int) value /* -- */ ++"),cast(PrimitiveType::Int,update(UnaryOp::PostInc,Expr::Var("value".into()))));
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_authority_tests {
+    use super::*;
+    #[test]
+    fn qualified_descriptor_keeps_unknown_platform_owners_in_every_type_path() {
+        for name in ["java.text.ParseException", "javax.vendor.FutureType", "java.future.Unknown"] {
+            assert_eq!(parse_type(name), JavaType::Named { name:name.into(), args:vec![] });
+            let source=format!("class ParseException {{}} interface Callback<T,E> {{}} class Host {{ Callback<java.util.Date,{name}> value; {name}[] array; }}");
+            let parsed=parse_java_source(&source);assert!(!parsed.diagnostics.has_errors());
+            let host=parsed.program.types.iter().find(|t|t.name=="Host").unwrap();
+            let Member::Field(field)=&host.members[0] else {panic!()};
+            let JavaType::Named{args,..}=&field.ty else {panic!()};
+            assert_eq!(args[1],parse_type(name));
+            let Member::Field(array)=&host.members[1] else {panic!()};
+            assert_eq!(array.ty,JavaType::Array(Box::new(parse_type(name))));
+        }
+    }
+    #[test]
+    fn qualified_descriptor_source_and_nested_spelling_stays_distinct_from_platform() {
+        for name in ["app.ParseException","app.Outer.Inner","javax.application.Provider"] {
+            assert_eq!(parse_type(name),JavaType::Named{name:name.into(),args:vec![]});
+        }
+        assert_eq!(parse_type("Outer.Inner"),JavaType::Named{name:"Outer.Inner".into(),args:vec![]});
     }
 }

@@ -333,3 +333,24 @@ Repeatable guarded scratch runner/results: properties-runtime-prototype/
 {run.py,final-results.json}; actual support producer25b24d00/source provenance is
 recorded there. This evidence supports a coherent representation batch after the
 raw Object/domain prerequisites; it does not narrow the all-eight goal.
+
+Qualified owner/domain repair, 2026-11-02
+The earlier native/source exception ambiguity is now repaired through parser,
+source resolver and storage identity together. Explicit platform descriptors
+survive even without a native backend. Proved inherited member identity respects
+header lexical scope, lowercase owners and nonstatic generic enclosing context.
+Storage uses one immutable per-invocation inventory; native callback targets are
+positively admitted and canonicalized separately from source graph nodes.
+The rejected first packet's mixed-spelling callback regression is preserved;
+the corrected four mixed and four uniform cases match original JVM/native-domain
+expectations, with source-shadow negatives retained.
+
+Final public CLI probes remove five false exception/group static roots while
+retaining independent Option/TypeHandler roots. Nine inspected public list
+field/formal/return aliases are Local. This does not repair raw List's missing
+implicit nullable Object child, canonical erased-header copy/remove contracts,
+or establish private production provider fixed-point equivalence. Source
+java.text.ParseException, Date/reflection backend and generic E retention remain
+separate obligations. Main220 focused checks and cargo check --tests pass under
+2122 stable inputs. See execution record and qualified-descriptor-v2-review/
+promotion-v2/handoff.json; full CLI production remeasurement remains pending.

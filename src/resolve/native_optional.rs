@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(
             field(owner, "values"),
             &crate::parser::parse_hierarchy_type(
-                "List<? extends java.util.Optional<String>>"
+                "java.util.List<? extends java.util.Optional<String>>"
             )
         );
         let Stmt::Expr(Expr::Call {

@@ -31,6 +31,51 @@ use crate::java_ir::{
 };
 use crate::usage::{BindingUse, CallArgumentBoundary, MethodUsageFacts, UsageFacts};
 
+/// Allowed source declarations plus their original Java owner identities.
+/// Keep aliases attached when a subset is cloned/extended: a qualified native
+/// descriptor must never be admitted by a leaf-name match, while a qualified
+/// source declaration can still use its canonical or binary spelling.
+#[derive(Clone)]
+struct SourceStorageNames {
+    names: std::sync::Arc<BTreeSet<String>>,
+    aliases: std::sync::Arc<BTreeMap<String, Option<String>>>,
+    all_names: std::sync::Arc<BTreeSet<String>>,
+}
+
+impl SourceStorageNames {
+    fn new(program: &Program) -> Self {
+        let mut all_names = BTreeSet::new();
+        for ty in &program.types { collect_all_source_type_names(ty, &mut all_names); }
+        Self { names: std::sync::Arc::new(BTreeSet::new()), aliases: std::sync::Arc::new(crate::resolve::source_type_identity_aliases(program).aliases), all_names: std::sync::Arc::new(all_names) }
+    }
+
+    fn with_names(&self, names: BTreeSet<String>) -> Self {
+        let mut result = self.clone(); result.names = std::sync::Arc::new(names); result
+    }
+
+    fn full_inventory(&self) -> Self {
+        Self { names: self.all_names.clone(), aliases: self.aliases.clone(), all_names: self.all_names.clone() }
+    }
+
+    fn qualified_source(&self, name: &str) -> Option<String> {
+        crate::resolve::resolve_qualified_source_alias(name, &|key| self.aliases.get(key).and_then(Option::as_deref))
+            .filter(|target| self.names.contains(*target)).map(str::to_owned)
+    }
+}
+
+impl std::ops::Deref for SourceStorageNames {
+    type Target = BTreeSet<String>;
+    fn deref(&self) -> &Self::Target { &self.names }
+}
+impl std::ops::DerefMut for SourceStorageNames {
+    fn deref_mut(&mut self) -> &mut Self::Target { std::sync::Arc::make_mut(&mut self.names) }
+}
+impl<'a> IntoIterator for &'a SourceStorageNames {
+    type Item = &'a String;
+    type IntoIter = std::collections::btree_set::Iter<'a, String>;
+    fn into_iter(self) -> Self::IntoIter { self.names.iter() }
+}
+
 /// How values of a source type are held.
 ///
 /// Ordered by how much sharing must be supported. The plan takes the join over
@@ -671,6 +716,16 @@ pub(crate) fn effective_storage_placement(
     }
 }
 
+// Only callers with a positively admitted native callback owner use this key.
+// Keep graph nodes distinct from same-spelled parsed source declarations.
+fn native_callback_owner_key(name: &str) -> String {
+    let canonical = crate::stdlib::canonical_external_receiver_type_key(name);
+    crate::stdlib::native_functional_owner(&canonical).to_owned()
+}
+fn native_callback_graph_key(name: &str) -> String {
+    format!("@native-callback:{}", native_callback_owner_key(name))
+}
+
 /// One decision per source type.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StoragePlan {
@@ -685,7 +740,7 @@ pub struct StoragePlan {
 impl StoragePlan {
     pub(crate) fn native_callback_requires_sync(&self, name: &str) -> bool {
         self.native_callback_sync
-            .contains(&crate::stdlib::canonical_external_receiver_type_key(name))
+            .contains(&native_callback_owner_key(name))
     }
     pub(crate) fn native_capture_requires_sync(
         &self,
@@ -833,7 +888,7 @@ fn plan_storage_strategies_with_provider_requirements(
     instances: &[(String, JavaType)],
 ) -> StoragePlan {
     let mut types = BTreeMap::new();
-    let mut declared = BTreeSet::new();
+    let mut declared = SourceStorageNames::new(program);
     for ty in &program.types {
         collect_declared_types(ty, &mut declared);
     }
@@ -851,7 +906,7 @@ fn plan_storage_strategies_with_provider_requirements(
     // generic declaration must never remove a nominal class from this plan.
     let threaded = threaded_type_names(program, &declared);
     let static_reachable = static_reachable_type_names(program, &declared);
-    let all_static_reachable = statically_reachable_source_type_names(program);
+    let all_static_reachable = static_reachable_type_names(program, &declared.full_inventory());
     let mut interfaces = BTreeSet::new();
     for ty in &program.types {
         collect_interface_type_names(ty, &mut interfaces);
@@ -862,6 +917,7 @@ fn plan_storage_strategies_with_provider_requirements(
     fn collect_native_interfaces(
         ty: &TypeDecl,
         program: &Program,
+    declared: &SourceStorageNames,
         facts: Option<&FactSet>,
         into: &mut BTreeSet<String>,
     ) {
@@ -870,7 +926,7 @@ fn plan_storage_strategies_with_provider_requirements(
             let JavaType::Named { name, .. } = &parsed else {
                 continue;
             };
-            if source_type_decl_for_owner_context(program, &ty.name, name).is_none()
+            if source_type_decl_for_owner_context(program, &ty.name, name, declared).is_none()
                 && facts.map_or_else(
                     || {
                         crate::stdlib::functional_interface_shape(name).is_some()
@@ -893,19 +949,19 @@ fn plan_storage_strategies_with_provider_requirements(
         }
         for member in &ty.members {
             match member {
-                Member::Type(nested) => collect_native_interfaces(nested, program, facts, into),
+                Member::Type(nested) => collect_native_interfaces(nested, program, declared, facts, into),
                 Member::Field(field) => {
-                    collect_native_interface_value_type(&field.ty, program, facts, into)
+                    collect_native_interface_value_type(&field.ty, program, declared, facts, into)
                 }
                 Member::Method(method) => {
-                    collect_native_interface_value_type(&method.return_type, program, facts, into);
+                    collect_native_interface_value_type(&method.return_type, program, declared, facts, into);
                     for param in &method.params {
-                        collect_native_interface_value_type(&param.ty, program, facts, into);
+                        collect_native_interface_value_type(&param.ty, program, declared, facts, into);
                     }
                 }
                 Member::Constructor(constructor) => {
                     for param in &constructor.params {
-                        collect_native_interface_value_type(&param.ty, program, facts, into);
+                        collect_native_interface_value_type(&param.ty, program, declared, facts, into);
                     }
                 }
                 Member::Unsupported { .. } => {}
@@ -913,16 +969,17 @@ fn plan_storage_strategies_with_provider_requirements(
         }
     }
     for ty in &program.types {
-        collect_native_interfaces(ty, program, facts, &mut interfaces);
+        collect_native_interfaces(ty, program, &declared, facts, &mut interfaces);
     }
     // Usage already indexes local/parameter bindings throughout nested bodies.
     // Native interfaces can be used without appearing on a direct source
     // inheritance edge (e.g. a source subclass of AbstractList as Iterable).
     for callable in usage.method_usages().chain(usage.constructor_usages()) {
         for binding in callable.all_binding_facts() {
-            collect_native_interface_value_type(binding.java_ty(), program, facts, &mut interfaces);
+            collect_native_interface_value_type(binding.java_ty(), program, &declared, facts, &mut interfaces);
         }
     }
+    let interface_names = declared.with_names(interfaces.clone());
     let mut interface_value_types = source_interfaces_used_as_value_types(program, &interfaces);
     let empty_erasure_facts = FactSet::default();
     let collection_context = StorageFactContext {
@@ -953,7 +1010,7 @@ fn plan_storage_strategies_with_provider_requirements(
                 | crate::facts::CaptureOrigin::Type { type_name } => type_name,
             };
             for capture in &owner.captures {
-                if let Some(name) = declared_type_name(&capture.ty, owner_name, &interfaces) {
+                if let Some(name) = declared_type_name(&capture.ty, owner_name, &interface_names) {
                     // Interfaces are excluded from concrete storage facts.
                     // Preserve a captured receiver's identity in its concrete
                     // implementors using the existing interface-value path.
@@ -969,8 +1026,8 @@ fn plan_storage_strategies_with_provider_requirements(
             }
         }
     }
-    mark_source_interface_implementors_as_aliasable(program, &interface_value_types, &mut types);
-    mark_external_input_stream_subclasses_as_aliasable(program, &mut types);
+    mark_source_interface_implementors_as_aliasable(program, &declared, &interface_value_types, &mut types);
+    mark_external_input_stream_subclasses_as_aliasable(program, &declared, &mut types);
     propagate_inherited_receiver_mutation(
         program,
         usage,
@@ -987,7 +1044,7 @@ fn plan_storage_strategies_with_provider_requirements(
     // Opaque native callbacks retain their captures even though no source
     // declaration exposes those fields. Include these hidden storage edges
     // in the same process-wide reachability calculation as ordinary fields.
-    let mut callback_declared = BTreeSet::new();
+    let mut callback_declared = declared.full_inventory();
     for ty in &program.types {
         collect_all_source_type_names(ty, &mut callback_declared);
     }
@@ -1004,6 +1061,7 @@ fn plan_storage_strategies_with_provider_requirements(
         })
         .cloned()
         .collect::<BTreeSet<_>>();
+    let native_callback_names = declared.with_names(native_callbacks.clone());
     callback_declared.extend(native_callbacks.iter().cloned());
     let mut callback_fields = BTreeMap::new();
     let mut callback_roots = BTreeSet::new();
@@ -1020,7 +1078,7 @@ fn plan_storage_strategies_with_provider_requirements(
     // retains captures. Include this hidden edge before the same transitive
     // field walk, so nested payloads use the canonical synchronized tier too.
     for ty in &program.types {
-        collect_interface_implementor_storage_edges(ty, program, &interfaces, &mut callback_fields);
+        collect_interface_implementor_storage_edges(ty, program, &declared, &interfaces, &mut callback_fields);
     }
     if let Some(facts) = facts {
         for owner in &facts.captures.owners {
@@ -1032,7 +1090,11 @@ fn plan_storage_strategies_with_provider_requirements(
                 | crate::facts::CaptureOrigin::Constructor { type_name }
                 | crate::facts::CaptureOrigin::Type { type_name } => type_name,
             };
-            let Some(target) = declared_type_name(target, origin, &native_callbacks) else {
+            // Callback targets are native protocol owners, not source-owner
+            // aliases. Prove the ORIGINAL descriptor before canonicalizing.
+            if crate::effective_facts::EffectiveFacts::new(collection_context.erasure_facts)
+                .native_functional_carrier(target).is_none() { continue; }
+            let Some(target) = declared_type_name(target, origin, &native_callback_names) else {
                 continue;
             };
             for capture in &owner.captures {
@@ -1040,7 +1102,7 @@ fn plan_storage_strategies_with_provider_requirements(
                     native_capture_targets
                         .entry((owner.origin.clone(), binding.clone()))
                         .or_default()
-                        .insert(crate::stdlib::canonical_external_receiver_type_key(&target));
+                        .insert(native_callback_owner_key(&target));
                 }
                 callback_fields.entry(target.clone()).or_default().extend(
                     declared_storage_type_names(&capture.ty, origin, &callback_declared),
@@ -1048,6 +1110,16 @@ fn plan_storage_strategies_with_provider_requirements(
             }
         }
     }
+    // Inventory membership was selected with EffectiveFacts above. Normalize
+    // only those native nodes, never a source owner by its simple spelling.
+    let native_nodes = native_callbacks.iter().map(|name| (name.clone(), native_callback_graph_key(name))).collect::<BTreeMap<_, _>>();
+    let graph_node = |name: &str| native_nodes.get(name).cloned().unwrap_or_else(|| name.to_owned());
+    let mut normalized_fields = BTreeMap::<String, Vec<String>>::new();
+    for (owner, values) in callback_fields {
+        normalized_fields.entry(graph_node(&owner)).or_default().extend(values.into_iter().map(|name| graph_node(&name)));
+    }
+    let callback_fields = normalized_fields;
+    let callback_roots = callback_roots.into_iter().map(|name| graph_node(&name)).collect();
     let provider_roots: BTreeSet<_> = requirements
         .iter()
         .filter(|(_, placement)| placement.sync())
@@ -1069,8 +1141,8 @@ fn plan_storage_strategies_with_provider_requirements(
     callback_reachable.extend(provider_reachable.iter().cloned());
     let native_callback_sync = native_callbacks
         .iter()
-        .filter(|name| callback_reachable.contains(*name))
-        .map(|name| crate::stdlib::canonical_external_receiver_type_key(name))
+        .filter(|name| callback_reachable.contains(&native_callback_graph_key(name)))
+        .map(|name| native_callback_owner_key(name))
         .collect();
     for (name, facts) in types.iter_mut() {
         if callback_reachable.contains(name) && !all_static_reachable.contains(name) {
@@ -1078,7 +1150,7 @@ fn plan_storage_strategies_with_provider_requirements(
         }
         facts.static_reachable = static_reachable.contains(name);
         if (all_static_reachable.contains(name) || provider_reachable.contains(name))
-            && source_type_has_interface_field(program, name, &interfaces)
+            && source_type_has_interface_field(program, &declared, name, &interfaces)
         {
             // An interface field may hide interior mutable anonymous state.
             // A static Arc<T> would require that opaque field to be Sync;
@@ -1102,14 +1174,14 @@ fn plan_storage_strategies_with_provider_requirements(
 fn add_provider_instance_storage_edges(
     program: &Program,
     instances: &[(String, JavaType)],
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     fields: &mut BTreeMap<String, Vec<String>>,
 ) {
     fn visit(
         ty: &JavaType,
         context: &str,
         program: &Program,
-        declared: &BTreeSet<String>,
+        declared: &SourceStorageNames,
         fields: &mut BTreeMap<String, Vec<String>>,
         seen: &mut std::collections::HashSet<(String, JavaType)>,
     ) {
@@ -1117,7 +1189,7 @@ fn add_provider_instance_storage_edges(
         let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
         match &ty {
             JavaType::Named { name, args } => {
-                if let Some(owner) = source_type_decl_for_owner_context(program, context, name) {
+                if let Some(owner) = source_type_decl_for_owner_context(program, context, name, declared) {
                     let bindings = owner
                         .type_params
                         .iter()
@@ -1180,9 +1252,10 @@ fn add_provider_instance_storage_edges(
 /// base-class reference.
 fn mark_external_input_stream_subclasses_as_aliasable(
     program: &Program,
+    declared: &SourceStorageNames,
     types: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
-    fn extends_input_stream(ty: &TypeDecl, program: &Program, seen: &mut BTreeSet<String>) -> bool {
+    fn extends_input_stream(ty: &TypeDecl, program: &Program, declared: &SourceStorageNames, seen: &mut BTreeSet<String>) -> bool {
         let Some(super_name) = ty.extends.as_deref() else {
             return false;
         };
@@ -1193,25 +1266,25 @@ fn mark_external_input_stream_subclasses_as_aliasable(
         if !seen.insert(canonical.clone()) {
             return false;
         }
-        source_type_decl_for_owner_context(program, &ty.name, super_name)
-            .is_some_and(|super_ty| extends_input_stream(super_ty, program, seen))
+        source_type_decl_for_owner_context(program, &ty.name, super_name, declared)
+            .is_some_and(|super_ty| extends_input_stream(super_ty, program, declared, seen))
     }
 
-    fn visit(ty: &TypeDecl, program: &Program, types: &mut BTreeMap<String, TypeStorageFacts>) {
-        if extends_input_stream(ty, program, &mut BTreeSet::new())
+    fn visit(ty: &TypeDecl, program: &Program, declared: &SourceStorageNames, types: &mut BTreeMap<String, TypeStorageFacts>) {
+        if extends_input_stream(ty, program, declared, &mut BTreeSet::new())
             && let Some(storage) = types.get_mut(&ty.name)
         {
             storage.locally_aliased = true;
         }
         for member in &ty.members {
             if let Member::Type(nested) = member {
-                visit(nested, program, types);
+                visit(nested, program, declared, types);
             }
         }
     }
 
     for ty in &program.types {
-        visit(ty, program, types);
+        visit(ty, program, declared, types);
     }
 }
 
@@ -1228,6 +1301,7 @@ fn mark_external_input_stream_subclasses_as_aliasable(
 fn source_type_reaches_interface_value(
     ty: &TypeDecl,
     program: &Program,
+    declared: &SourceStorageNames,
     interfaces: &BTreeSet<String>,
     seen: &mut BTreeSet<String>,
 ) -> bool {
@@ -1243,12 +1317,12 @@ fn source_type_reaches_interface_value(
                 JavaType::Named { name, .. } | JavaType::Unknown(name) => name.as_str(),
                 _ => implemented,
             };
-            if let Some(super_ty) = source_type_decl_for_owner_context(program, &ty.name, name) {
+            if let Some(super_ty) = source_type_decl_for_owner_context(program, &ty.name, name, declared) {
                 return interfaces.contains(&super_ty.name)
-                    || source_type_reaches_interface_value(super_ty, program, interfaces, seen);
+                    || source_type_reaches_interface_value(super_ty, program, declared, interfaces, seen);
             }
             interfaces.iter().any(|interface| {
-                source_type_decl_for_owner_context(program, &ty.name, interface).is_none()
+                source_type_decl_for_owner_context(program, &ty.name, interface, declared).is_none()
                     && crate::stdlib::is_known_java_platform_subtype(name, interface)
             })
         })
@@ -1256,30 +1330,32 @@ fn source_type_reaches_interface_value(
 
 fn mark_source_interface_implementors_as_aliasable(
     program: &Program,
+    declared: &SourceStorageNames,
     interfaces: &BTreeSet<String>,
     types: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     fn visit(
         ty: &TypeDecl,
         program: &Program,
+        declared: &SourceStorageNames,
         interfaces: &BTreeSet<String>,
         types: &mut BTreeMap<String, TypeStorageFacts>,
     ) {
         if ty.kind == TypeKind::Class
-            && source_type_reaches_interface_value(ty, program, interfaces, &mut BTreeSet::new())
+            && source_type_reaches_interface_value(ty, program, declared, interfaces, &mut BTreeSet::new())
             && let Some(facts) = types.get_mut(&ty.name)
         {
             facts.locally_aliased = true;
         }
         for member in &ty.members {
             if let Member::Type(nested) = member {
-                visit(nested, program, interfaces, types);
+                visit(nested, program, declared, interfaces, types);
             }
         }
     }
 
     for ty in &program.types {
-        visit(ty, program, interfaces, types);
+        visit(ty, program, declared, interfaces, types);
     }
 }
 
@@ -1289,6 +1365,7 @@ fn mark_source_interface_implementors_as_aliasable(
 fn collect_native_interface_value_type(
     ty: &JavaType,
     program: &Program,
+    declared: &SourceStorageNames,
     facts: Option<&FactSet>,
     into: &mut BTreeSet<String>,
 ) {
@@ -1302,7 +1379,7 @@ fn collect_native_interface_value_type(
                     (crate::stdlib::functional_interface_shape(name).is_some()
                         || crate::stdlib::canonical_external_receiver_type_key(name) == "Iterator"
                         || crate::java_append_plan::native_appendable_bound_name(name))
-                        && !source_type_decl(program, name)
+                        && !source_type_decl(program, name, declared)
                             .is_some_and(|source| !name.contains('.') || source.name == *name)
                 },
                 |facts| {
@@ -1316,7 +1393,7 @@ fn collect_native_interface_value_type(
                 into.insert(name.clone());
             }
             for arg in args {
-                collect_native_interface_value_type(arg, program, facts, into);
+                collect_native_interface_value_type(arg, program, declared, facts, into);
             }
         }
         JavaType::Nullable(element)
@@ -1324,7 +1401,7 @@ fn collect_native_interface_value_type(
         | JavaType::Wildcard(Some(
             WildcardBound::Extends(element) | WildcardBound::Super(element),
         )) => {
-            collect_native_interface_value_type(element, program, facts, into);
+            collect_native_interface_value_type(element, program, declared, facts, into);
         }
         _ => {}
     }
@@ -1681,13 +1758,13 @@ fn block_calls_inner_constructing_self_method(
 fn propagate_inherited_receiver_mutation(
     program: &Program,
     usage: &UsageFacts,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     erasure_facts: &FactSet,
     types: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     for subtype in declared {
         let mut owner = subtype.clone();
-        let mut current = source_type_decl(program, subtype).and_then(|ty| ty.extends.clone());
+        let mut current = source_type_decl(program, subtype, declared).and_then(|ty| ty.extends.clone());
         let mut inherits_mutation = false;
         let mut inherits_unproven_mutation = false;
         let mut inherits_aliasing = false;
@@ -1696,7 +1773,7 @@ fn propagate_inherited_receiver_mutation(
             let Some(super_name) = current else {
                 break;
             };
-            let Some(super_ty) = source_type_decl_for_owner_context(program, &owner, &super_name)
+            let Some(super_ty) = source_type_decl_for_owner_context(program, &owner, &super_name, declared)
             else {
                 break;
             };
@@ -1745,7 +1822,7 @@ fn propagate_inherited_receiver_mutation(
             facts.mutated |= inherits_mutation;
             facts.mutation_provably_absent &= !inherits_unproven_mutation;
         }
-        let inherited_object_dispatch = source_type_decl(program, subtype).is_some_and(|decl| {
+        let inherited_object_dispatch = source_type_decl(program, subtype, declared).is_some_and(|decl| {
             crate::inherited_members::inherited_instance_method_refs_for_type(decl, program)
                 .into_iter()
                 .any(|inherited| {
@@ -1870,7 +1947,7 @@ fn collect_declared_types(ty: &TypeDecl, into: &mut BTreeSet<String>) {
 fn collect_inner_outer_capture_storage_requirements(
     program: &Program,
     facts: &FactSet,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     let outer_types: BTreeSet<String> = declared
@@ -1899,6 +1976,7 @@ fn collect_inner_outer_capture_storage_requirements(
 fn collect_interface_implementor_storage_edges(
     ty: &TypeDecl,
     program: &Program,
+    declared: &SourceStorageNames,
     callbacks: &BTreeSet<String>,
     fields: &mut BTreeMap<String, Vec<String>>,
 ) {
@@ -1907,6 +1985,7 @@ fn collect_interface_implementor_storage_edges(
             if source_type_reaches_interface_value(
                 ty,
                 program,
+                declared,
                 &BTreeSet::from([callback.clone()]),
                 &mut BTreeSet::new(),
             ) {
@@ -1919,7 +1998,7 @@ fn collect_interface_implementor_storage_edges(
     }
     for member in &ty.members {
         if let Member::Type(nested) = member {
-            collect_interface_implementor_storage_edges(nested, program, callbacks, fields);
+            collect_interface_implementor_storage_edges(nested, program, declared, callbacks, fields);
         }
     }
 }
@@ -1931,7 +2010,7 @@ fn collect_interface_implementor_storage_edges(
 /// so anything it holds must be `Send + Sync` — and so must anything *that*
 /// holds, which is why this is a closure rather than a direct check. Those types
 /// get `Arc`; everything else keeps the cheaper `Rc`.
-fn static_reachable_type_names(program: &Program, declared: &BTreeSet<String>) -> BTreeSet<String> {
+fn static_reachable_type_names(program: &Program, declared: &SourceStorageNames) -> BTreeSet<String> {
     let mut fields_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut reachable = BTreeSet::new();
     let mut interfaces = BTreeSet::new();
@@ -1945,7 +2024,7 @@ fn static_reachable_type_names(program: &Program, declared: &BTreeSet<String>) -
     reachable_declared.extend(interfaces.iter().cloned());
     for ty in &program.types {
         collect_static_reachability_edges(ty, &reachable_declared, &mut fields_of, &mut reachable);
-        collect_interface_implementor_storage_edges(ty, program, &interfaces, &mut fields_of);
+        collect_interface_implementor_storage_edges(ty, program, &declared, &interfaces, &mut fields_of);
     }
     storage_reachability(fields_of, reachable)
         .into_iter()
@@ -1972,7 +2051,7 @@ fn storage_reachability(
 }
 
 pub(crate) fn statically_reachable_source_type_names(program: &Program) -> BTreeSet<String> {
-    let mut declared = BTreeSet::new();
+    let mut declared = SourceStorageNames::new(program);
     for ty in &program.types {
         collect_all_source_type_names(ty, &mut declared);
     }
@@ -2001,6 +2080,7 @@ fn collect_interface_type_names(ty: &TypeDecl, into: &mut BTreeSet<String>) {
 
 fn source_type_has_interface_field(
     program: &Program,
+    declared: &SourceStorageNames,
     name: &str,
     interfaces: &BTreeSet<String>,
 ) -> bool {
@@ -2022,8 +2102,8 @@ fn source_type_has_interface_field(
     fn has_interface_field(
         ty: &TypeDecl,
         program: &Program,
-        interfaces: &BTreeSet<String>,
-        declared: &BTreeSet<String>,
+        interfaces: &SourceStorageNames,
+        declared: &SourceStorageNames,
         seen: &mut BTreeSet<String>,
     ) -> bool {
         if !seen.insert(ty.name.clone()) {
@@ -2048,18 +2128,15 @@ fn source_type_has_interface_field(
                 })
         })
     }
-    let mut declared = BTreeSet::new();
-    for ty in &program.types {
-        collect_all_source_type_names(ty, &mut declared);
-    }
+    let declared = declared.full_inventory();
     find_type(&program.types, name).is_some_and(|ty| {
-        has_interface_field(ty, program, interfaces, &declared, &mut BTreeSet::new())
+        has_interface_field(ty, program, &declared.with_names(interfaces.clone()), &declared, &mut BTreeSet::new())
     })
 }
 
 fn collect_static_reachability_edges(
     ty: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     fields_of: &mut BTreeMap<String, Vec<String>>,
     reachable: &mut BTreeSet<String>,
 ) {
@@ -2144,7 +2221,7 @@ fn collect_static_reachability_edges(
 fn collect_allocated_source_type_names(
     expr: &Expr,
     owner_name: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut Vec<String>,
 ) {
     crate::semantic_analysis::walk_expr(expr, &mut |expr| {
@@ -2166,7 +2243,7 @@ fn collect_allocated_source_type_names(
 /// design (after [0030](../claude_audits/done/0030-java-statics-are-thread-local.md)),
 /// so this only has to be right enough to keep the tier from being reported as
 /// empty when it is not.
-fn threaded_type_names(program: &Program, declared: &BTreeSet<String>) -> BTreeSet<String> {
+fn threaded_type_names(program: &Program, declared: &SourceStorageNames) -> BTreeSet<String> {
     let mut threaded = BTreeSet::new();
     for ty in &program.types {
         collect_threaded(ty, declared, &mut threaded);
@@ -2174,7 +2251,7 @@ fn threaded_type_names(program: &Program, declared: &BTreeSet<String>) -> BTreeS
     threaded
 }
 
-fn collect_threaded(ty: &TypeDecl, declared: &BTreeSet<String>, into: &mut BTreeSet<String>) {
+fn collect_threaded(ty: &TypeDecl, declared: &SourceStorageNames, into: &mut BTreeSet<String>) {
     let implements_thread = ty
         .implements
         .iter()
@@ -2219,7 +2296,7 @@ impl std::ops::Deref for StorageFactContext<'_> {
 /// source arguments and fresh constructor arguments need no new cell here.
 fn mark_mutable_source_argument_aliases(
     usage: &UsageFacts,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     types: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     let mut mark = |owner: &str, method: &MethodUsageFacts| {
@@ -2264,13 +2341,14 @@ fn source_interface_field_crosses_call_boundary(
     owner: &TypeDecl,
     usage: &MethodUsageFacts,
     program: &Program,
+    declared: &SourceStorageNames,
 ) -> bool {
     let source_interface = |ty: &JavaType| {
         let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
         let (JavaType::Named { name, .. } | JavaType::Unknown(name)) = &ty else {
             return false;
         };
-        source_type_decl_for_owner_context(program, &owner.name, name)
+        source_type_decl_for_owner_context(program, &owner.name, name, declared)
             .is_some_and(|ty| ty.kind == TypeKind::Interface)
     };
     usage.call_sites().iter().any(|call| {
@@ -2543,7 +2621,7 @@ fn collect_type_facts(
     ty: &TypeDecl,
     program: &StorageFactContext<'_>,
     usage: &UsageFacts,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     threaded: &BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
@@ -2629,7 +2707,7 @@ fn collect_type_facts(
                     // the owning receiver can use immutable Rc<T> storage.
                     // Keep the existing conservative proof rule; do not wait
                     // for late signature constraints to invalidate the layout.
-                    if source_interface_field_crosses_call_boundary(ty, method_usage, program)
+                    if source_interface_field_crosses_call_boundary(ty, method_usage, program, declared)
                         && let Some(facts) = into.get_mut(&ty.name)
                     {
                         facts.mutation_provably_absent = false;
@@ -2697,7 +2775,7 @@ fn collect_type_facts(
 fn collect_unknown_boundary_escapes(
     method_usage: &MethodUsageFacts,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     if method_usage.self_passes_unknown_boundary()
@@ -2744,7 +2822,7 @@ fn collect_erased_cast_identity_aliases(
     method_usage: &MethodUsageFacts,
     owner: &TypeDecl,
     program: &Program,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     for binding in method_usage.all_binding_facts() {
@@ -2778,26 +2856,26 @@ fn java_type_is_erased_object(ty: &JavaType) -> bool {
 fn source_hierarchy_family_names(
     program: &Program,
     target_name: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
 ) -> Vec<String> {
     let mut out = Vec::new();
     for name in declared {
-        if name == target_name || source_subtype_reaches(program, name, target_name) {
+        if name == target_name || source_subtype_reaches(program, name, target_name, declared) {
             out.push(name.clone());
         }
     }
     out
 }
 
-fn source_subtype_reaches(program: &Program, subtype: &str, target: &str) -> bool {
+fn source_subtype_reaches(program: &Program, subtype: &str, target: &str, declared: &SourceStorageNames) -> bool {
     let mut current_owner = subtype.to_string();
-    let mut current = source_type_decl(program, subtype).and_then(|ty| ty.extends.clone());
+    let mut current = source_type_decl(program, subtype, declared).and_then(|ty| ty.extends.clone());
     for _ in 0..64 {
         let Some(super_name) = current else {
             return false;
         };
         let Some(super_ty) =
-            source_type_decl_for_owner_context(program, &current_owner, &super_name)
+            source_type_decl_for_owner_context(program, &current_owner, &super_name, declared)
         else {
             return false;
         };
@@ -2810,7 +2888,9 @@ fn source_subtype_reaches(program: &Program, subtype: &str, target: &str) -> boo
     false
 }
 
-fn source_type_decl<'a>(program: &'a Program, name: &str) -> Option<&'a TypeDecl> {
+fn source_type_decl<'a>(program: &'a Program, name: &str, identities: &SourceStorageNames) -> Option<&'a TypeDecl> {
+    let identities = identities.full_inventory();
+    let selected = declared_type_name_from_name(name, &identities)?;
     let types = program
         .types
         .iter()
@@ -2820,7 +2900,7 @@ fn source_type_decl<'a>(program: &'a Program, name: &str) -> Option<&'a TypeDecl
         &types
             .iter()
             .copied()
-            .filter(|ty| ty.name == name)
+            .filter(|ty| ty.name == selected)
             .collect::<Vec<_>>(),
     )
     .or_else(|| {
@@ -2838,6 +2918,7 @@ fn source_type_decl_for_owner_context<'a>(
     program: &'a Program,
     owner_name: &str,
     type_name: &str,
+    identities: &SourceStorageNames,
 ) -> Option<&'a TypeDecl> {
     // Hierarchy edges retain their source generic arguments (`Base<T>`),
     // while declarations are keyed by their nominal name (`Base`). Storage
@@ -2848,6 +2929,8 @@ fn source_type_decl_for_owner_context<'a>(
         JavaType::Named { name, .. } | JavaType::Unknown(name) => name.as_str(),
         _ => type_name,
     };
+    let identities = identities.full_inventory();
+    let selected = declared_type_name(&JavaType::Named { name: type_name.into(), args: vec![] }, owner_name, &identities)?;
     let types = program
         .types
         .iter()
@@ -2857,7 +2940,7 @@ fn source_type_decl_for_owner_context<'a>(
         &types
             .iter()
             .copied()
-            .filter(|ty| ty.name == type_name)
+            .filter(|ty| ty.name == selected)
             .collect::<Vec<_>>(),
     )
     .or_else(|| {
@@ -2904,7 +2987,7 @@ fn collect_block_facts(
     block: &Block,
     owner: &TypeDecl,
     program: &StorageFactContext<'_>,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     in_constructor: bool,
     locals: &mut BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -2922,7 +3005,7 @@ fn record_erased_reference_storage(
     value: &Expr,
     owner: &TypeDecl,
     program: &StorageFactContext<'_>,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     locals: &BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
@@ -2980,7 +3063,7 @@ fn collect_stmt_facts(
     stmt: &Stmt,
     owner: &TypeDecl,
     program: &StorageFactContext<'_>,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     in_constructor: bool,
     locals: &mut BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -3068,7 +3151,7 @@ fn collect_stmt_facts(
                     // handle.
                     Expr::FieldAccess(receiver, field_name) => {
                         let receiver_ty = handle_type_name(receiver, owner, declared, locals)
-                            .and_then(|name| source_type_decl(program, &name));
+                            .and_then(|name| source_type_decl(program, &name, declared));
                         if let Some(receiver_ty) = receiver_ty {
                             for name in field_storage_type_names(receiver_ty, field_name, declared)
                             {
@@ -3320,7 +3403,7 @@ fn collect_stmt_facts(
 fn record_receiver_mutation(
     receiver: &Expr,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     locals: &BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
@@ -3384,7 +3467,7 @@ fn collect_anonymous_body_facts_from_expr(
     expr: &Expr,
     owner: &TypeDecl,
     program: &StorageFactContext<'_>,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     locals: &BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
@@ -3554,7 +3637,7 @@ fn collect_anonymous_body_facts_from_expr(
                         )
                     });
                     if let Some(name) = name
-                        && source_type_decl(program, &name)
+                        && source_type_decl(program, &name, declared)
                             .is_some_and(|ty| ty.kind != crate::java_ir::TypeKind::Enum)
                     {
                         for family in source_hierarchy_family_names(program, &name, declared) {
@@ -3609,7 +3692,7 @@ fn collect_anonymous_body_facts_from_expr(
         } => {
             if let Some(call) = resolved {
                 if call.kind == CallKind::Instance
-                    && source_type_decl(program, &call.declaring_type).is_some()
+                    && source_type_decl(program, &call.declaring_type, declared).is_some()
                     && let Some(Expr::Var(local)) = receiver.as_deref()
                     && locals.contains_key(local)
                     && args.iter().any(|arg| argument_rebinds_local(arg, local))
@@ -3755,7 +3838,7 @@ fn collect_anonymous_body_facts_from_expr(
 fn mark_anonymous_field_member_mutations(
     members: &[Member],
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     let fields = members
@@ -3835,7 +3918,7 @@ fn mark_anonymous_field_member_mutations(
 fn mark_anonymous_capture_aliases(
     members: &[Member],
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     outer_locals: &BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
@@ -3856,7 +3939,7 @@ fn mark_anonymous_capture_aliases(
 fn mark_captured_local(
     name: &str,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     outer_locals: &BTreeMap<String, JavaType>,
     bound: &BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -3873,7 +3956,7 @@ fn mark_captured_local(
 fn mark_captures_in_block(
     block: &Block,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     outer_locals: &BTreeMap<String, JavaType>,
     bound: &mut BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -3886,7 +3969,7 @@ fn mark_captures_in_block(
 fn mark_captures_in_stmt(
     stmt: &Stmt,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     outer_locals: &BTreeMap<String, JavaType>,
     bound: &mut BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -4073,7 +4156,7 @@ fn mark_captures_in_stmt(
 fn mark_captures_in_expr(
     expr: &Expr,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     outer_locals: &BTreeMap<String, JavaType>,
     bound: &BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
@@ -4226,7 +4309,7 @@ fn assignment_result_java_type(
 fn handle_type_name(
     expr: &Expr,
     owner: &TypeDecl,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     locals: &BTreeMap<String, JavaType>,
 ) -> Option<String> {
     match expr {
@@ -4256,7 +4339,7 @@ fn local_types_from_params(params: &[crate::java_ir::Param]) -> BTreeMap<String,
         .collect()
 }
 
-fn field_type_name(owner: &TypeDecl, field: &str, declared: &BTreeSet<String>) -> Option<String> {
+fn field_type_name(owner: &TypeDecl, field: &str, declared: &SourceStorageNames) -> Option<String> {
     owner.members.iter().find_map(|member| match member {
         Member::Field(decl) if decl.name == field => {
             declared_type_name(&decl.ty, &owner.name, declared)
@@ -4268,7 +4351,7 @@ fn field_type_name(owner: &TypeDecl, field: &str, declared: &BTreeSet<String>) -
 fn field_storage_type_names(
     owner: &TypeDecl,
     field: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
 ) -> Vec<String> {
     owner
         .members
@@ -4292,7 +4375,7 @@ fn field_storage_type_names(
 fn declared_storage_type_names(
     ty: &JavaType,
     owner_name: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
 ) -> Vec<String> {
     let mut out = Vec::new();
     collect_declared_storage_type_names(ty, owner_name, declared, &mut out);
@@ -4304,7 +4387,7 @@ fn declared_storage_type_names(
 fn collect_declared_storage_type_names(
     ty: &JavaType,
     owner_name: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
     into: &mut Vec<String>,
 ) {
     match ty {
@@ -4331,13 +4414,16 @@ fn collect_declared_storage_type_names(
 fn declared_type_name(
     ty: &JavaType,
     owner_name: &str,
-    declared: &BTreeSet<String>,
+    declared: &SourceStorageNames,
 ) -> Option<String> {
     let JavaType::Named { name, .. } = ty else {
         return None;
     };
     if declared.contains(name) {
         return Some(name.clone());
+    }
+    if name.contains(['.', '$']) {
+        return declared.qualified_source(name);
     }
     let simple = simple_name(name);
     let owner_package = package_name(owner_name);
@@ -4357,9 +4443,12 @@ fn declared_type_name(
     (simple_matches.len() == 1).then(|| (*simple_matches[0]).clone())
 }
 
-fn declared_type_name_from_name(name: &str, declared: &BTreeSet<String>) -> Option<String> {
+fn declared_type_name_from_name(name: &str, declared: &SourceStorageNames) -> Option<String> {
     if declared.contains(name) {
         return Some(name.to_string());
+    }
+    if name.contains(['.', '$']) {
+        return declared.qualified_source(name);
     }
     let simple = simple_name(name);
     let simple_matches = declared
@@ -4630,9 +4719,9 @@ mod tests {
             ],
         };
 
-        assert!(source_subtype_reaches(&program, "b.Child", "b.Base"));
+        assert!(source_subtype_reaches(&program, "b.Child", "b.Base", &SourceStorageNames::new(&program)));
         assert!(
-            !source_subtype_reaches(&program, "b.Child", "a.Base"),
+            !source_subtype_reaches(&program, "b.Child", "a.Base", &SourceStorageNames::new(&program)),
             "bare super edge must not reach the first same-simple package peer"
         );
     }
@@ -6213,5 +6302,82 @@ mod rebound_source_receiver_storage_tests {
             }
         }
         assert!(checked);
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_authority_tests {
+    use super::*;
+    fn plan(source:&str)->StoragePlan {
+        let p=crate::parser::parse_java_source(source);let r=crate::resolve::resolve_program(&p.program,p.diagnostics);assert!(!r.diagnostics.has_errors());
+        let sem=crate::semantic_analysis::analyze_program(&r.program,&r.facts,&FactSet::default());
+        plan_storage_strategies_from_facts(&r.program,&sem.usage,&r.facts)
+    }
+    #[test]
+    fn qualified_descriptor_native_exception_does_not_root_same_leaf_source_family() {
+        let p=plan("class ParseException extends Exception {} class MissingOptionException extends ParseException {} class TypeHandler { static TypeHandler DEFAULT=new TypeHandler(); } class Option { static Option[] EMPTY={}; } interface Converter<T,E extends Throwable>{T apply(String s) throws E;} class Host {static Converter<java.util.Date,java.text.ParseException> DATE;}");
+        for name in ["ParseException","MissingOptionException"] {assert!(!p.facts(name).unwrap().static_reachable(),"{name}: {p:?}");}
+        for name in ["TypeHandler","Option"] {assert!(p.facts(name).unwrap().static_reachable(),"{name}: {p:?}");}
+    }
+    #[test]
+    fn qualified_descriptor_real_source_fields_and_generic_retention_remain_authoritative() {
+        // Generic retention policy is unchanged: source E still participates.
+        let p=plan("package app; class ParseException extends Exception {} class Child extends ParseException {} interface Callback<T,E extends Throwable>{T apply(String s) throws E;} class Host {static Callback<Object,app.ParseException> source;}");
+        assert!(p.facts("ParseException").unwrap().static_reachable());assert!(p.facts("Child").unwrap().static_reachable());
+        let p=plan("package javax.application; class Provider {} class Holder {static javax.application.Provider provider;}");
+        assert!(p.facts("Provider").unwrap().static_reachable());
+    }
+    #[test]
+    fn qualified_descriptor_source_canonical_binary_and_nested_aliases_are_indexed() {
+        let p=crate::parser::parse_java_source("package app; class Outer {static class Value{}} class Value{} class Host{}").program;
+        let mut names=SourceStorageNames::new(&p);for t in &p.types {collect_all_source_type_names(t,&mut names);}
+        let nested=match &p.types[0].members[0] {Member::Type(t)=>t,_=>panic!()};
+        for alias in ["app.Outer.Value","app.Outer$Value","Outer.Value"] {assert_eq!(declared_type_name_from_name(alias,&names),Some(nested.name.clone()),"{alias}");}
+        assert_eq!(declared_type_name_from_name("java.future.Value",&names),None);
+        assert_eq!(declared_type_name_from_name("other.Value",&names),None);
+    }
+    #[test]
+    fn qualified_descriptor_storage_subsets_reuse_invocation_identity_inventory() {
+        let p=crate::parser::parse_java_source("package app; interface View {} class Child implements View {} class Host {}").program;
+        let names=SourceStorageNames::new(&p);
+        let classes=names.with_names(BTreeSet::from(["Host".into()]));
+        let callbacks=classes.with_names(BTreeSet::from(["java.util.function.Supplier".into()]));
+        assert!(std::sync::Arc::ptr_eq(&names.aliases,&callbacks.aliases));
+        assert!(std::sync::Arc::ptr_eq(&names.all_names,&callbacks.all_names));
+        assert_eq!(source_type_decl(&p,"app.View",&callbacks).map(|t|t.name.as_str()),Some("View"));
+        assert_eq!(source_type_decl(&p,"java.future.View",&callbacks).map(|t|t.name.as_str()),None);
+        assert_eq!(source_type_decl_for_owner_context(&p,"Child","View",&classes).map(|t|t.name.as_str()),Some("View"));
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_inherited_storage_tests {
+    use super::*;
+    #[test]
+    fn qualified_descriptor_inherited_static_and_nonstatic_fields_retain_actual_owners() {
+        let p=crate::parser::parse_java_source("package p; class Base{public static class Context{} public class Inner{}} class Sub extends Base{} class Use{static p.Sub.Context retained;static p.Sub.Inner inner;}");
+        let r=crate::resolve::resolve_program(&p.program,p.diagnostics);let sem=crate::semantic_analysis::analyze_program(&r.program,&r.facts,&FactSet::default());let plan=plan_storage_strategies_from_facts(&r.program,&sem.usage,&r.facts);
+        for name in ["Base.Context","Base.Inner"] {assert!(plan.facts(name).unwrap().static_reachable(),"{name}: {plan:?}");}
+        assert!(!plan.facts("Sub").unwrap().static_reachable(),"a type qualifier is not an outer instance");
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_native_callback_review_tests {
+    use super::*;
+    fn plan(source:&str)->StoragePlan{let p=crate::parser::parse_java_source(source);let r=crate::resolve::resolve_program(&p.program,p.diagnostics);assert!(!r.diagnostics.has_errors());let s=crate::semantic_analysis::analyze_program(&r.program,&r.facts,&FactSet::default());plan_storage_strategies_from_facts(&r.program,&s.usage,&r.facts)}
+    #[test]
+    fn qualified_descriptor_native_callback_spelling_keeps_static_factory_capture_domain() {
+        for (short,qualified) in [("IntSupplier","java.util.function.IntSupplier"),("Supplier<Integer>","java.util.function.Supplier<Integer>")] {
+            for (field,result) in [(short,short),(qualified,qualified),(short,qualified),(qualified,short)] {
+                let source=format!("import java.util.function.*;class Cell{{int value;}}class Host{{static {field} ROOT=factory();static {result} factory(){{Cell cell=new Cell();return ()->++cell.value;}}}}");let p=plan(&source);assert!(p.facts("Cell").unwrap().threaded(),"{field}/{result}: {p:?}");assert!(p.placement("Cell").sync());
+            }
+        }
+    }
+    #[test]
+    fn qualified_descriptor_native_callback_graph_does_not_admit_source_same_leaf_owner() {
+        let p=plan("interface Supplier<T>{T get();}class NativeCell{int value;}class SourceCell{int value;}class Host{static java.util.function.Supplier<Integer> ROOT=nativeFactory();static java.util.function.Supplier<Integer> nativeFactory(){NativeCell c=new NativeCell();return ()->++c.value;}static Supplier<Integer> sourceFactory(){SourceCell c=new SourceCell();return ()->++c.value;}}");
+        assert!(p.facts("NativeCell").unwrap().threaded());assert!(!p.facts("SourceCell").unwrap().threaded(),"{p:?}");
+        assert!(!p.native_capture_targets.keys().any(|(origin,_)|matches!(origin,crate::facts::CaptureOrigin::Method{method_name,..}if method_name=="sourceFactory")));
     }
 }

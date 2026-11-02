@@ -30,6 +30,110 @@ pub struct ResolvedProgram {
     pub facts: FactSet,
 }
 
+/// Original source owners and inherited member-type spellings share one
+/// declaration identity. This inventory never admits a qualified external
+/// name by its leaf, and it says nothing about an inner constructor's outer
+/// instance or generic argument bindings.
+pub(crate) struct SourceTypeIdentityAliases {
+    pub aliases: std::collections::BTreeMap<String, Option<String>>,
+    pub inherited: HashMap<String, String>,
+}
+
+pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdentityAliases {
+    use std::collections::BTreeMap;
+    #[derive(Clone)]
+    struct Decl {
+        name: String,
+        aliases: Vec<String>,
+        package: String,
+        lexical_name: String,
+        parents: Vec<JavaType>,
+        members: BTreeMap<String, String>,
+        private: bool,
+        package_only: bool,
+        descriptor_rewrite_safe: bool,
+    }
+    fn add(map: &mut BTreeMap<String, Option<String>>, alias: String, target: Option<String>) {
+        map.entry(alias).and_modify(|old| { if *old != target { *old = None; } }).or_insert(target);
+    }
+    fn collect(ty: &TypeDecl, outer: &[String], package: &str, implicit_public: bool, descriptor_rewrite_safe: bool, decls: &mut Vec<Decl>, aliases: &mut BTreeMap<String, Option<String>>) {
+        let mut own = vec![ty.name.clone()];
+        if let Some(names) = &ty.source_names { own.extend([names.canonical.clone(), names.binary.clone()]); }
+        for prefix in outer { own.push(format!("{prefix}.{}", ty.name.rsplit('.').next().unwrap_or(&ty.name))); }
+        own.sort(); own.dedup();
+        for alias in &own { add(aliases, alias.clone(), Some(ty.name.clone())); }
+        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) => Some((t.name.rsplit('.').next().unwrap_or(&t.name).to_string(),t.name.clone())), _=>None }).collect();
+        decls.push(Decl {lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
+        for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),decls,aliases);}}
+    }
+    let mut decls=Vec::new();let mut aliases=BTreeMap::new();
+    for ty in &program.types {
+        let package=ty.source_names.as_ref().and_then(|n|n.canonical.strip_suffix(&format!(".{}",ty.name.rsplit('.').next().unwrap_or(&ty.name)))).or(program.package.as_deref()).unwrap_or("");
+        collect(ty,&[],package,false,true,&mut decls,&mut aliases);
+    }
+    fn member_owner(name: &str, aliases: &BTreeMap<String, Option<String>>, members: &HashMap<String, BTreeMap<String, Option<String>>>) -> Option<Option<String>> {
+        if let Some(owner) = aliases.get(name) { return Some(owner.clone()); }
+        let (prefix, member) = name.rsplit_once('.')?;
+        let Some(owner) = member_owner(prefix, aliases, members)? else { return Some(None); };
+        members.get(&owner)?.get(member).cloned()
+    }
+    let declarations=decls.iter().map(|d|(d.name.clone(),d)).collect::<HashMap<_,_>>();
+    let mut members=decls.iter().map(|d|(d.name.clone(),d.members.iter().map(|(n,t)|(n.clone(),Some(t.clone()))).collect::<BTreeMap<_,_>>())).collect::<HashMap<_,_>>();
+    // Finite declaration graph; no expansion of recursive source spellings.
+    // Qualified chains are resolved on demand below instead.
+    loop {
+        let mut changed=false;
+        for decl in &decls {
+            let mut visible=decl.members.iter().map(|(n,t)|(n.clone(),Some(t.clone()))).collect::<BTreeMap<_,_>>();
+            for parent in &decl.parents {
+                let JavaType::Named{name,..}=parent else {continue};
+                let lexical_owner = |first: &str| {
+                    // Own member types are not in scope in the class header.
+                    let mut scope = decl.lexical_name.rsplit_once('.').map(|(outer, _)| outer).unwrap_or("");
+                    loop {
+                        let local = if scope.is_empty() { first.to_owned() } else { format!("{scope}.{first}") };
+                        if let Some(found) = member_owner(&local, &aliases, &members) { return Some(found); }
+                        if scope == decl.package { break; }
+                        let Some((outer, _)) = scope.rsplit_once('.') else { break; };
+                        scope = outer;
+                    }
+                    None
+                };
+                // Bind a lexical source qualifier by identity, not capitalization.
+                // An explicit external package never gains a source leaf alias.
+                let (first, tail) = name.split_once('.').map_or((name.as_str(),None), |(first,tail)|(first,Some(tail)));
+                let parent_name = match lexical_owner(first) {
+                    Some(Some(owner)) => match tail { Some(tail) => member_owner(&format!("{owner}.{tail}"), &aliases, &members).flatten(), None => Some(owner) },
+                    Some(None) => None,
+                    None => member_owner(name, &aliases, &members).flatten(),
+                };
+                let Some(inherited)=parent_name.as_ref().and_then(|p|members.get(p)) else {continue};
+                for (name,target) in inherited {
+                    if decl.members.contains_key(name) {continue;}
+                    if let Some(target)=target {
+                        let Some(member)=declarations.get(target) else {continue};
+                        if member.private || (member.package_only && member.package!=decl.package) {continue;}
+                    }
+                    add(&mut visible,name.clone(),target.clone());
+                }
+            }
+            if members.get(&decl.name)!=Some(&visible) {members.insert(decl.name.clone(),visible);changed=true;}
+        }
+        if !changed {break;}
+    }
+    let direct=aliases.clone();
+    for decl in &decls {for (name,target) in &members[&decl.name] {for owner in &decl.aliases {add(&mut aliases,format!("{owner}.{name}"),target.clone());}}}
+    let inherited=aliases.iter().filter(|(alias,_)|!direct.contains_key(*alias)).filter_map(|(alias,target)|target.as_ref().filter(|target|declarations.get(*target).is_some_and(|decl|decl.descriptor_rewrite_safe)).map(|target|(alias.clone(),target.clone()))).collect();
+    SourceTypeIdentityAliases{aliases,inherited}
+}
+
+pub(crate) fn resolve_qualified_source_alias<'a>(name: &str, lookup: &impl Fn(&str)->Option<&'a str>) -> Option<&'a str> {
+    if let Some(target)=lookup(name) {return Some(target);}
+    let (prefix,member)=name.rsplit_once('.')?;
+    let owner=resolve_qualified_source_alias(prefix,lookup)?;
+    lookup(&format!("{owner}.{member}"))
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceSymbols {
     native_optional_units_canonical: bool,
@@ -567,6 +671,15 @@ pub fn resolve_program_with_source_symbols_and_facts(
     crate::class_initialization::materialize(&mut program);
     qualify_explicitly_imported_nested_type_names(&mut program);
     qualify_nested_type_names(&mut program);
+    let mut inherited_member_types = source_symbols.symbols.inherited_member_type_aliases.clone();
+    inherited_member_types.extend(source_type_identity_aliases(&program).inherited);
+    fn rewrite_inherited_aliases(ty: &mut TypeDecl, aliases: &HashMap<String, String>) {
+        rewrite_type_decl_references(ty, aliases, &HashMap::new());
+        for member in &mut ty.members {
+            if let Member::Type(nested) = member { rewrite_inherited_aliases(nested, aliases); }
+        }
+    }
+    for ty in &mut program.types { rewrite_inherited_aliases(ty, &inherited_member_types); }
     qualify_imported_jdk_map_entry_implements(&mut program);
     materialize_inherited_interface_contracts(&mut program);
     let symbols = &source_symbols.symbols;
@@ -848,7 +961,7 @@ fn materialize_platform_number_defaults(program: &mut Program, symbols: &Program
             return;
         };
         let parent = crate::parser::parse_hierarchy_type(parent);
-        let parent = symbols.member_type_in_owner(&parent, &ty.name, &[]);
+        let parent = symbols.member_type_in_header(&parent, &ty.name);
         let JavaType::Named { name, args } = parent else {
             return;
         };
@@ -936,9 +1049,9 @@ fn materialize_platform_number_defaults(program: &mut Program, symbols: &Program
 /// each generated child module from synthesizing an unrelated external
 /// `Mode` facade.
 fn qualify_inherited_nested_type_names(program: &mut Program, symbols: &ProgramSymbols) {
-    fn qualify_type(ty: &mut TypeDecl, symbols: &ProgramSymbols) {
+    fn aliases_for_owner(owner: &str, symbols: &ProgramSymbols) -> HashMap<String, String> {
         let mut candidates = HashMap::<String, Vec<String>>::new();
-        for field in symbols.fields_for_hierarchy(&ty.name) {
+        for field in symbols.fields_for_hierarchy(owner) {
             if !field.is_static {
                 continue;
             }
@@ -958,17 +1071,26 @@ fn qualify_inherited_nested_type_names(program: &mut Program, symbols: &ProgramS
                 .or_default()
                 .push(canonical.to_string());
         }
-        let aliases = candidates
+        candidates
             .into_iter()
             .filter_map(|(simple, mut names)| {
                 names.sort();
                 names.dedup();
                 (names.len() == 1).then(|| (simple, names.remove(0)))
             })
-            .collect::<HashMap<_, _>>();
-        if !aliases.is_empty() {
-            rewrite_type_decl_references(ty, &aliases, &HashMap::new());
+            .collect::<HashMap<_, _>>()
+    }
+    fn qualify_type(ty: &mut TypeDecl, symbols: &ProgramSymbols) {
+        let aliases = aliases_for_owner(&ty.name, symbols);
+        let original_header = (ty.extends.clone(), ty.implements.clone(), ty.type_param_bounds.clone());
+        if !aliases.is_empty() { rewrite_type_decl_references(ty, &aliases, &HashMap::new()); }
+        (ty.extends, ty.implements, ty.type_param_bounds) = original_header;
+        let mut header = HashMap::new();
+        for enclosing in symbols.lexical_type_scope(&ty.name).into_iter().skip(1).rev() {
+            header.extend(aliases_for_owner(&enclosing, symbols));
         }
+        let header = aliases_outside_type_parameter_scope(&header, &ty.type_params);
+        rewrite_type_decl_header_references(ty, &header, &HashMap::new());
         for member in &mut ty.members {
             if let Member::Type(nested) = member {
                 qualify_type(nested, symbols);
@@ -1546,7 +1668,11 @@ fn qualify_nested_type_names_for_type(
     let mut visible_nested = enclosing_nested.clone();
     visible_nested.extend(direct_nested.clone());
 
+    let original_header = (ty.extends.clone(), ty.implements.clone(), ty.type_param_bounds.clone());
     rewrite_type_decl_references(ty, &visible_nested, captured_type_params);
+    (ty.extends, ty.implements, ty.type_param_bounds) = original_header;
+    let header_aliases = aliases_outside_type_parameter_scope(enclosing_nested, &ty.type_params);
+    rewrite_type_decl_header_references(ty, &header_aliases, captured_type_params);
 
     for member in &mut ty.members {
         if let Member::Type(nested) = member {
@@ -1594,13 +1720,7 @@ fn aliases_outside_type_parameter_scope<'a>(
     )
 }
 
-fn rewrite_type_decl_references(
-    ty: &mut TypeDecl,
-    direct_nested: &HashMap<String, String>,
-    captured_type_params: &HashMap<String, CapturedInnerTypeParams>,
-) {
-    let class_aliases = aliases_outside_type_parameter_scope(direct_nested, &ty.type_params);
-    let direct_nested = class_aliases.as_ref();
+fn rewrite_type_decl_header_references(ty: &mut TypeDecl, direct_nested: &HashMap<String, String>, captured_type_params: &HashMap<String, CapturedInnerTypeParams>) {
     for edge in ty.extends.iter_mut().chain(ty.implements.iter_mut()) {
         // Hierarchy edges are parameterized types too. Qualifying only an
         // exact string key misses both the owner and arguments in I<Nested>,
@@ -1617,6 +1737,16 @@ fn rewrite_type_decl_references(
             qualify_nested_java_type(bound, direct_nested, captured_type_params);
         }
     }
+}
+
+fn rewrite_type_decl_references(
+    ty: &mut TypeDecl,
+    direct_nested: &HashMap<String, String>,
+    captured_type_params: &HashMap<String, CapturedInnerTypeParams>,
+) {
+    let class_aliases = aliases_outside_type_parameter_scope(direct_nested, &ty.type_params);
+    let direct_nested = class_aliases.as_ref();
+    rewrite_type_decl_header_references(ty, direct_nested, captured_type_params);
     for member in &mut ty.members {
         match member {
             Member::Field(field) => {
@@ -1968,6 +2098,12 @@ fn qualify_nested_expr_types(
     }
 }
 
+fn qualify_nested_owner_path(name: &str, aliases: &HashMap<String, String>) -> Option<String> {
+    if let Some(target) = aliases.get(name) { return Some(target.clone()); }
+    let (prefix, member) = name.rsplit_once('.')?;
+    qualify_nested_owner_path(prefix, aliases).map(|owner| format!("{owner}.{member}"))
+}
+
 fn qualify_nested_java_type(
     ty: &mut JavaType,
     direct_nested: &HashMap<String, String>,
@@ -1980,8 +2116,8 @@ fn qualify_nested_java_type(
             }
         }
         JavaType::Named { name, args } => {
-            if let Some(qualified) = direct_nested.get(name) {
-                *name = qualified.clone();
+            if let Some(qualified) = qualify_nested_owner_path(name, direct_nested) {
+                *name = qualified;
             }
             for arg in args.iter_mut() {
                 qualify_nested_java_type(arg, direct_nested, captured_type_params);
@@ -1996,8 +2132,8 @@ fn qualify_nested_java_type(
             }
         }
         JavaType::Unknown(name) => {
-            if let Some(qualified) = direct_nested.get(name) {
-                *name = qualified.clone();
+            if let Some(qualified) = qualify_nested_owner_path(name, direct_nested) {
+                *name = qualified;
             }
             if let Some(captured) = captured_type_params.get(name)
                 && captured.explicit_arity == 0
@@ -2682,6 +2818,7 @@ struct ProgramSymbols {
     outer_by_type: HashMap<String, String>,
     static_by_type: HashMap<String, bool>,
     canonical_type_names: HashMap<String, String>,
+    inherited_member_type_aliases: HashMap<String, String>,
     kind_by_type: HashMap<String, TypeKind>,
     type_params_by_type: HashMap<String, Vec<String>>,
     type_param_bounds_by_type: HashMap<String, Vec<Option<JavaType>>>,
@@ -2695,9 +2832,20 @@ impl ProgramSymbols {
         for ty in &program.types {
             symbols.collect_type(ty, None);
         }
+        let identities = source_type_identity_aliases(program);
+        symbols.inherited_member_type_aliases = identities.inherited;
+        for (alias, target) in identities.aliases {
+            if let Some(target) = target { symbols.canonical_type_names.insert(alias, target); }
+            else { symbols.canonical_type_names.remove(&alias); }
+        }
         symbols.canonicalize_source_hierarchy();
         symbols.rebuild_hierarchy_indexes();
         symbols
+    }
+
+    fn member_type_in_header(&self, ty: &JavaType, owner: &str) -> JavaType {
+        let enclosing = self.outer_by_type.get(owner).map(String::as_str).unwrap_or("");
+        self.member_type_in_owner(ty, enclosing, self.type_params_for(owner).unwrap_or(&[]))
     }
 
     fn canonicalize_source_hierarchy(&mut self) {
@@ -2709,7 +2857,7 @@ impl ProgramSymbols {
         self.extends_type_by_type = self
             .extends_type_by_type
             .iter()
-            .map(|(owner, parent)| (owner.clone(), self.member_type_in_owner(parent, owner, &[])))
+            .map(|(owner, parent)| (owner.clone(), self.member_type_in_header(parent, owner)))
             .collect();
         self.implements_type_by_type = self
             .implements_type_by_type
@@ -2719,7 +2867,7 @@ impl ProgramSymbols {
                     owner.clone(),
                     parents
                         .iter()
-                        .map(|parent| self.member_type_in_owner(parent, owner, &[]))
+                        .map(|parent| self.member_type_in_header(parent, owner))
                         .collect(),
                 )
             })
@@ -3594,9 +3742,7 @@ impl ProgramSymbols {
     }
 
     fn source_type_name<'a>(&'a self, type_name: &'a str) -> &'a str {
-        self.canonical_type_names
-            .get(type_name)
-            .map(String::as_str)
+        resolve_qualified_source_alias(type_name, &|name| self.canonical_type_names.get(name).map(String::as_str))
             .unwrap_or(type_name)
     }
 
@@ -15013,5 +15159,127 @@ mod nullable_phase1_optional_factory_tests {
             else if method.name == "raw" { assert_eq!(args, &[crate::parser::parse_hierarchy_type("java.lang.Object")]); }
             else { assert_eq!(&call.return_type, &method.return_type, "{}", method.name); }
         }
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_authority_tests {
+    use super::*;
+    #[test]
+    fn qualified_descriptor_native_owner_survives_lexical_source_collision() {
+        let parsed=crate::parser::parse_java_source("class ParseException extends Exception {} interface Converter<T,E extends Throwable>{ T apply(String s) throws E; } class Host { static Converter<java.util.Date,java.text.ParseException> DATE; }");
+        let r=resolve_program(&parsed.program,parsed.diagnostics);assert!(!r.diagnostics.has_errors());
+        let host=r.program.types.iter().find(|t|t.name=="Host").unwrap();
+        let Member::Field(f)=&host.members[0] else {panic!()};let JavaType::Named{args,..}=&f.ty else {panic!()};
+        assert_eq!(args[1],JavaType::Named{name:"java.text.ParseException".into(),args:vec![]});
+        assert!(!source_symbols_from_program(&r.program).has_source_type("java.text.ParseException"));
+    }
+    #[test]
+    fn qualified_descriptor_source_index_keeps_imported_nested_and_binary_aliases() {
+        let source=crate::parser::parse_java_source("package model; class Outer { static class Value {} }").program;
+        let use_unit=crate::parser::parse_java_source("package app; import model.Outer.Value; class Use { Value value; }");
+        let mut context=source.clone();context.types.extend(use_unit.program.types.clone());
+        let symbols=source_symbols_from_program(&context);
+        let canonical=symbols.source_type_name("model.Outer.Value");
+        assert_ne!(canonical,"model.Outer.Value");
+        assert_eq!(symbols.source_type_name("model.Outer$Value"),canonical);
+        let r=resolve_program_with_source_symbols(&use_unit.program,use_unit.diagnostics,&symbols);assert!(!r.diagnostics.has_errors());
+        let Member::Field(f)=&r.program.types[0].members[0] else {panic!()};
+        let JavaType::Named{name,..}=&f.ty else {panic!()};
+        assert_eq!(symbols.source_type_name(name),canonical);
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_inherited_member_tests {
+    use super::*;
+    fn resolved(source:&str)->ResolvedProgram {let p=crate::parser::parse_java_source(source);resolve_program(&p.program,p.diagnostics)}
+    #[test]
+    fn qualified_descriptor_inherited_static_constructor_and_field_use_actual_declaration() {
+        let r=resolved("package p; class Base {public static class Context {}} class Sub extends Base {} class Use {static p.Sub.Context retained; Object make(){return new p.Sub.Context();}}");
+        assert!(!r.diagnostics.has_errors());let owner=r.program.types.iter().find(|t|t.name=="Use").unwrap();
+        let Member::Field(f)=&owner.members[0] else {panic!()};assert_eq!(f.ty,JavaType::Named{name:"Base.Context".into(),args:vec![]});
+        let Member::Method(m)=&owner.members[1] else {panic!()};let Stmt::Return(Some(Expr::New{resolved:Some(call),..}))=&m.body.as_ref().unwrap().statements[0] else {panic!("{:?}",m.body)};assert_eq!(call.declaring_type,"Base.Context");
+    }
+    #[test]
+    fn qualified_descriptor_imported_inherited_member_uses_context_source_identity() {
+        let context=crate::parser::parse_java_source("package p; class Base{public static class Context{}} class Sub extends Base{}").program;
+        let unit=crate::parser::parse_java_source("package client; import p.Sub; class Use{static Sub.Context retained; Object make(){return new Sub.Context();}}");
+        let r=resolve_program_with_source_program(&unit.program,unit.diagnostics,&context);assert!(!r.diagnostics.has_errors());
+        let Member::Field(f)=&r.program.types[0].members[0] else {panic!()};assert_eq!(f.ty,JavaType::Named{name:"Base.Context".into(),args:vec![]});
+        let Member::Method(m)=&r.program.types[0].members[1] else {panic!()};let Stmt::Return(Some(Expr::New{resolved:Some(call),..}))=&m.body.as_ref().unwrap().statements[0] else {panic!("{:?}",m.body)};assert_eq!(call.declaring_type,"Base.Context");
+    }
+    #[test]
+    fn qualified_descriptor_nonstatic_inherited_member_is_nominal_only_no_outer_args_invented() {
+        let r=resolved("package p; class Base<T>{public class Inner<U>{}} class Sub extends Base<String>{} class Use {p.Sub.Inner<Integer> value;}");
+        assert!(!r.diagnostics.has_errors());let use_=r.program.types.iter().find(|t|t.name=="Use").unwrap();let Member::Field(f)=&use_.members[0] else {panic!()};
+        assert_eq!(f.ty,JavaType::Named{name:"p.Sub.Inner".into(),args:vec![JavaType::Named{name:"Integer".into(),args:vec![]}]});
+        let aliases=source_type_identity_aliases(&r.program);
+        assert_eq!(aliases.aliases.get("p.Sub.Inner"),Some(&Some("Base.Inner".into())));
+        assert!(!aliases.inherited.contains_key("p.Sub.Inner"));
+        // Keep the Sub qualifier's Base<String> evidence; nominal ownership only. Resolving/representing captured Base<String>
+        // for an Inner constructor remains separate; no T argument is fabricated here.
+    }
+    #[test]
+    fn qualified_descriptor_inherited_member_direct_shadow_and_ambiguity_are_explicit() {
+        let r=resolved("package p; interface Left{class Context{}} interface Right{class Context{}} class Ambiguous implements Left,Right{} class Base{public static class Context{}} class Shadow extends Base{public static class Context{}}");
+        let ids=source_type_identity_aliases(&r.program);assert_eq!(ids.aliases.get("p.Ambiguous.Context"),Some(&None));
+        assert_eq!(ids.aliases.get("p.Shadow.Context"),Some(&Some("Shadow.Context".into())));
+        assert!(!ids.inherited.contains_key("p.Shadow.Context"));
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_lexical_parent_tests {
+    use super::*;
+    #[test]
+    fn qualified_descriptor_member_alias_uses_lexical_parent_before_same_package_peer() {
+        let p=crate::parser::parse_java_source("package p; class Base{public static class Context{}} class Host{public static class Base{public static class Context{}} public static class Sub extends Base{}} class Use{static p.Host.Sub.Context retained; Object make(){return new p.Host.Sub.Context();}}");
+        let r=resolve_program(&p.program,p.diagnostics);assert!(!r.diagnostics.has_errors());let u=r.program.types.iter().find(|t|t.name=="Use").unwrap();let Member::Field(f)=&u.members[0] else{panic!()};assert_eq!(f.ty,JavaType::Named{name:"Host.Base.Context".into(),args:vec![]});
+        let Member::Method(m)=&u.members[1] else{panic!()};let Stmt::Return(Some(Expr::New{resolved:Some(call),..}))=&m.body.as_ref().unwrap().statements[0] else{panic!("{:?}",m.body)};assert_eq!(call.declaring_type,"Host.Base.Context");
+        let sem=crate::semantic_analysis::analyze_program(&r.program,&r.facts,&FactSet::default());let storage=crate::storage_strategy::plan_storage_strategies_from_facts(&r.program,&sem.usage,&r.facts);assert!(storage.facts("Host.Base.Context").unwrap().static_reachable());assert!(!storage.facts("Base.Context").unwrap().static_reachable());
+    }
+}
+
+#[cfg(test)]
+mod qualified_descriptor_v2_review_tests {
+    use super::*;
+    fn find<'a>(types:&'a[TypeDecl],suffix:&str)->&'a TypeDecl {
+        for t in types {if t.name.ends_with(suffix){return t;}for m in &t.members{if let Member::Type(n)=m{if let Some(found)=maybe(std::slice::from_ref(n),suffix){return found;}}}}
+        panic!("missing {suffix}")
+    }
+    fn maybe<'a>(types:&'a[TypeDecl],suffix:&str)->Option<&'a TypeDecl>{for t in types{if t.name.ends_with(suffix){return Some(t);}for m in &t.members{if let Member::Type(n)=m{if let Some(t)=maybe(std::slice::from_ref(n),suffix){return Some(t);}}}}None}
+    fn check(source:&str,child:&str,parent:&str,context:&str) {
+        let p=crate::parser::parse_java_source(source);let r=resolve_program(&p.program,p.diagnostics);assert!(!r.diagnostics.has_errors(),"{:?}",r.diagnostics);
+        let child=find(&r.program.types,child);assert_eq!(child.extends.as_deref(),Some(parent));
+        let root=&r.program.types[0];
+        let f=root.members.iter().find_map(|m|match m{Member::Field(f) if matches!(f.name.as_str(),"field"|"retained")=>Some(f),_=>None}).unwrap();assert_eq!(f.ty,JavaType::Named{name:context.into(),args:vec![]});
+        let method=root.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="make"=>Some(m),_=>None}).unwrap();assert_eq!(method.return_type,f.ty);
+        let Stmt::Return(Some(Expr::New{resolved:Some(call),..}))=&method.body.as_ref().unwrap().statements[0]else{panic!("{:?}",method.body)};assert_eq!(call.declaring_type,context);
+        let sem=crate::semantic_analysis::analyze_program(&r.program,&r.facts,&FactSet::default());let storage=crate::storage_strategy::plan_storage_strategies_from_facts(&r.program,&sem.usage,&r.facts);assert!(storage.facts(context).is_some());
+    }
+    #[test]
+    fn qualified_descriptor_parent_resolves_through_inherited_member_inventory() {
+        check(include_str!("../tests/fixtures/InheritedParentQualifierProbe.java"),".Sub","InheritedParentQualifierProbe.Base.Parent","InheritedParentQualifierProbe.Base.Parent.Context");
+    }
+    #[test]
+    fn qualified_descriptor_class_header_excludes_own_member_frame() {
+        check(include_str!("../tests/fixtures/HeaderOwnMemberProbe.java"),".Child","HeaderOwnMemberProbe.Parent","HeaderOwnMemberProbe.Parent.Context");
+    }
+    #[test]
+    fn qualified_descriptor_lowercase_source_qualifier_uses_identity_not_case() {
+        check(include_str!("../tests/fixtures/LowercaseParentProbe.java"),".sub","LowercaseParentProbe.base.parent","LowercaseParentProbe.base.parent.Context");
+    }
+    #[test]
+    fn qualified_descriptor_body_keeps_own_member_scope_distinct_from_header() {
+        let p=crate::parser::parse_java_source("class Root{static class Parent{static class Context{}} static class Child extends Parent{static class Parent{static class Context{}} Object own(){return new Parent.Context();}}}");let r=resolve_program(&p.program,p.diagnostics);assert!(!r.diagnostics.has_errors());let child=find(&r.program.types,".Child");assert_eq!(child.extends.as_deref(),Some("Root.Parent"));let m=child.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="own"=>Some(m),_=>None}).unwrap();let Stmt::Return(Some(Expr::New{resolved:Some(c),..}))=&m.body.as_ref().unwrap().statements[0]else{panic!("{:?}",m.body)};assert_eq!(c.declaring_type,"Root.Child.Parent.Context");
+    }
+    #[test]
+    fn qualified_descriptor_generic_enclosing_dependence_accumulates_without_materialization() {
+        let p=crate::parser::parse_java_source(include_str!("../tests/fixtures/NestedGenericEnclosingProbe.java"));let aliases=source_type_identity_aliases(&p.program);
+        assert!(aliases.aliases.get("NestedGenericEnclosingProbe.MiddleSub.Leaf").is_some_and(Option::is_some));
+        assert!(!aliases.inherited.contains_key("NestedGenericEnclosingProbe.MiddleSub.Leaf"));
+        // Alias ownership is proven. This is deliberately NOT a claim that
+        // explicit outer.super() or generic inner construction is implemented.
     }
 }

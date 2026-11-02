@@ -4717,3 +4717,47 @@ three-argument forwarding oracle passes JVM twice and R27 emission, so that
 pattern alone is not established as the cause. Rust rewrite audit remains
 required as soon as this boundary permits real bodies. Text353 is still running
 on controller10007; snapshot remains separate from main. All-eight active2/8.
+
+2026-11-02: qualified descriptors, source identities and callback domains
+Explicit java/javax descriptors now retain their owner before source binding,
+including unsupported platform types: Converter.DATE's java.text.ParseException
+cannot become the unrelated CLI source ParseException. Source storage resolves
+qualified declarations through exact original/canonical/binary identities and
+proved inherited member aliases. Header scope excludes the class's own member
+types; lowercase qualifiers use actual lexical identity, not capitalization.
+Nonstatic generic enclosing dependencies accumulate without inventing constructor
+bindings. Native callbacks use separately admitted canonical graph nodes, so
+mixed short/qualified spellings retain captures' Sync demand while source names
+stay distinct. One invocation-owned immutable alias inventory is reused by
+storage helpers and subsets, avoiding per-query whole-program reconstruction.
+
+The first isolated candidate lost mixed-spelling native callback reachability;
+that rejected packet and JVM comparisons remain preserved. Final v2 passes202
+parser/resolve/storage controls and exact-artifact public CLI probes under2810
+helper/library/dependency/source/pin guards. DATE retains its platform exception,
+five false static roots disappear, and Option/TypeHandler's independent roots
+remain. All nine inspected public container/alias slots solve Local. This public
+solve is not a claim about the private production provider fixed point; raw List
+implicit Object/nullability and native Date/reflection/exception backends remain.
+
+Main controller8328 terminal/reaped0 passes220 distinct checks:19parser,
+80resolve,103storage, two Codec String paths, four BigInteger paths, ten boxed
+Boolean paths and two outer-constant controls; cargo check --tests0. All2122
+noncache executable inputs and eight application hashes stay exact. Original
+inherited-parent/header/lowercase/generic-enclosing Java fixtures are preserved.
+Evidence: qualified-descriptor-v2-main-integration/final-audit.json and
+qualified-descriptor-v2-review/promotion-v2/handoff.json. Main guard released.
+No full CLI remeasurement or accepted-corpus preservation is inferred from the
+focused controls. A separate R28 optimized producer is building from the exact
+reviewed2122-input snapshot; broad gates will use that frozen artifact.
+
+Later-three R27 baseline controller10007 terminal/reaped1 completes all three
+closures in3026.831s, all source/pin/POM/import/staged-byte guards unchanged.
+Text107 plus its declared Lang3.14 dependency246 (353 total, ISO-8859-1) has194
+shared native-allocation diagnostics repeated in every module, parse0 and no
+ordinary generated Rust bodies. Translation1405.259s, assembly121.891s. All three
+original javac gates pass; resources0. Text's exact dependency pin is c8774fa,
+with no substitution by separately targeted Lang3.17. Final independent audit:
+later-three-r27/final-audit.json; full decoded boundary payloads for all three
+are in later-entry-allocation-audit/baseline-boundary-results.json. Unsupported
+counters cannot certify code that was never emitted. No new acceptance;2/8.
