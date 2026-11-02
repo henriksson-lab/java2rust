@@ -4243,6 +4243,16 @@ translator-update-expression-r22-opt SHA256
 0e580c89b888e9dca187f397875a67d207f5f2868a96e58944b6a46c6c99e8e4,
 87,939,248bytes, Cargo opt1/debug0/assertions+overflow enabled. Evidence:
 update-expression-r22/ and source-spliterator-direct-protocol-entry/r22-entry/.
-Fresh unchanged full12 preservation has been requested; results remain pending.
+Fresh unchanged full12 preservation finishes11/12, soleCSVfailure17errors/two
+invalidfiles. Both summaries byte-identical to previous f569 CSV results.
+Gamma333/Combi1837/Field121/Fraction1560/BigFraction1318 and RNG1.0native12601/
+source642865 observations are exact; Core's full11-source/client also passes.
+All2114/protectedsource/pin899/caller689/producer guards pass, no skippeddeps.
+All10 translation-producer records name frozen0e580c89. Source equivalence is
+fceffe102bf16b20f65404bb21c93e551d0672a3, separately recorded from historical
+base HEAD355d916 observed at launch with the uncommitted parser snapshot.
+Session28801 terminal/reaped1,1277.73s. Evidence:
+update-expression-r22-preservation-control/final-audit.json and
+update-expression-r22-preservation/results.json. CSV is not waived or accepted.
 CLI String/refinement/liveness and consumed-Result first-loss probes are ready;
 their generated rewrites are diagnostic only, not translator deliverables.

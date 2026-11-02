@@ -473,5 +473,14 @@ translator-update-expression-r22-opt SHA256
 87,939,248bytes, actual Cargo opt1/debug0/assertions+overflow enabled.
 Evidence: update-expression-r22/{remaining-results,producer}.json and
 source-spliterator-direct-protocol-entry/r22-entry/classified-results.json.
-Broader full12 numeric/RNG/CSV preservation is being launched on this producer;
-its results are pending and the historical CSV failure is not waived.
+Fresh full12 preservation finishes11/12 in1277.73s. Gamma333, Combinatorics1837,
+Field121, Fraction1560, BigFraction1318 and both RNG1.0 native12601/source642865
+observations match original Java exactly, including established floating bits;
+Core's complete11-source/client gate also passes. CSV remains a required failure:
+17 compile errors and2 invalid files, with error and invalid-pattern summaries
+byte-identical to the previous f569 baseline. No dependency gate was skipped.
+All2,114 inputs,689 unchanged original scripts/callers,899 pinned source files
+and10 generated producer records are verified. This preserves prior behavior;
+it does not accept CSV or any additional Commons scope. Full evidence is in
+update-expression-r22-preservation-control/final-audit.json and
+update-expression-r22-preservation/results.json; session28801 is terminal/reaped1.
