@@ -70,3 +70,46 @@ cli-context-clone-sampling/{audit.json,immutable-index-plan.json,self-flat.txt,i
 cli-contract-isolated/external-index-step1/handoff.json
 All profiling sessions are terminal/reaped; sampling required no privilege or
 system changes. Performance measurements do not accept any additional corpus.
+
+2026-11-02: R27 full-scope bottleneck and exact assembly replay
+The index/source-owner/naming batch subsequently passed29 main checks and was
+committedef041d1; Boolean batch36 checks committed00d55e7. R27 opt25b24d00
+measures CLI26 generation193.272s,assembly97.549s,check6.865s and Codec80
+generation927.972s,assembly312.696s,check14.650s. These changed-semantics/config
+runs are not an index-only benchmark. They establish that full emission and
+assembly dominate this sweep, rather than generated-crate error checking.
+
+The exact CLI assembly prefix was replayed on a fresh copy, without Java
+translation or Cargo checking. All35 final stage surfaces (26 Rust modules,
+shared support/lib/Cargo and type indices) are byte-identical to the original
+R27 run. Unprofiled replay94.861s; the same stage under cProfile231.125s. Both
+preserve158 actual input/producer/helper guards. Instrumented and uninstrumented
+wall times cannot be compared as a speedup. The240 Python profiles total206.284
+Python seconds/624,958,135 calls. Prelude restoration78 invocations accounts for
+97.509 profiled seconds, source restoration52 for42.897, central merge for29.962.
+Its pure brace_delta classifier runs4,438,983 times,62.670 self/90.348 inclusive
+seconds. That is concrete evidence for exact-line reuse before broader caches.
+
+A bounded per-invocation lru_cache(65536) now memoizes only that pure exact-line
+classifier; lexer code and all decisions remain unchanged. No source-context,
+type-name or mutable AST/fact result is cached. One controlled unprofiled pair
+uses fresh identical copies, the same environment and prefix scripts differing
+only in the import/decorator: old100.558s, memo77.466s. Both reproduce all35
+original stage outputs byte-for-byte;160 input/variant guards and bash syntax
+checks pass. The observed23.092s/23.0% difference is one assembly-task pair,
+not a generalized throughput guarantee; concurrent system variation remains.
+No new source/codegen behavior or corpus acceptance follows from this change.
+
+Evidence: r27-cli-assembly-profile/{final-audit.json,profile-summary.json} and
+r27-cli-assembly-memo-pair/results.json. All profile/replay handles are reaped.
+Further finite candidates are pure header-layout reuse and exact raw catalogue
+reuse; each needs its own measured scope/content/context invalidation proof.
+
+Memo verification also ran all89 existing idiom/script controls:85 pass and
+four fail. The same four checks were rerun against the exact old00d55e7 script
+and byte-identical helpers, linked to the same hash-guarded library/dependencies;
+all four assertion/failure payloads are byte-identical. Their legacy iterator,
+shared-alias and Rust/Python counter expectations were not weakened or reported
+as passing. Main and replay bash syntax checks pass. No new test merely mirrors
+the cache implementation. Final audit: r27-cli-assembly-memo-pair/final-audit.json;
+all pair/control handles and guards are released.

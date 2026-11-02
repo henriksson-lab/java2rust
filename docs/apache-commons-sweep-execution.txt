@@ -4580,3 +4580,70 @@ SHA25b24d00a9c820648136498ee8e95fa16a576b9323bd9b4e958cd20b83d98cd3,
 verification used a separately identified normal binary1080842a, not this opt
 artifact. One fresh first-five production baseline and unchanged full12
 preservation will use the same R27 opt binary; no results implied before running.
+
+2026-11-02: completed R27 same-producer first-five baseline and preservation
+Boolean batch committed00d55e7c28f02b60f610c935258d7e45736a05d9. Every2113
+noncache executable input SHA and Git blob/mode matches that commit; frozen
+R27 opt25b24d00 source-equivalent sidecar preserves original build metadata.
+First-five controller48309 terminal/reaped1 completed all five pure production
+closures without exclusions or extra clients. Original javac0 for all five;
+exact pins/POMs/import census/UTF8/staged source and resources pass every guard.
+One frozen producer, offline dependencies, private outputs/targets, jobs1.
+
+Actual compiler diagnostics (Cargo's final failure footer is not an error):
+CLI26:78 errors,2 invalid files,3 no-op callsites; generation26/26,parse0.
+RNG1.6 client8:3 E0308,0 invalid files/no-op callsites; generation8/8,parse0.
+Gamma47:0 errors/invalid/no-op callsites; complete production crate compiles.
+Combinatorics57:0 errors/invalid/no-op callsites; complete crate compiles.
+Codec80:489 errors,18 invalid files,9 no-op callsites,2 unsupported members;
+generation80/80,parse0. All128 Codec resources/233815 bytes match pin and staging.
+Total controller wall2550.252s. Pipeline translation/assembly/check remain
+separate: CLI193.272/97.549/6.865s, Codec927.972/312.696/14.650s. This is a
+changed-semantics correctness baseline, not a controlled speedup experiment.
+Evidence: first-five-r27-prepared/final-audit.json and per-corpus pre/postflight,
+provenance, phase metrics and unmodified compile logs.
+
+Unchanged full12 preservation56481 terminal/reaped1:11/12 pass. Gamma333,
+Combinatorics1837,Field121,Corefull11+client,Fraction1560,BigFraction1318,
+RNGnative12601 and RNGsource64 2865 observations pass exactly, including float
+bits. CSV alone remains required failure17 errors/two invalid files; error and
+invalid summaries are byte-identical to R22/f569, without R23's moved-buffer
+regression. All2113 source inputs,899 pin files/HEADs,689 original caller/script
+bytes and eight original Cargo manifests/locks stay unchanged. Ten producer
+records identify exactly R27. No skipped gates, relaxed checks or generated
+body edits. Evidence: r27-preservation-control/final-audit.json. Both broad
+guards released; acceptance remains the two Numbers module scopes,2/8 overall.
+
+Refreshed Codec audit is codec-r27-rewrite-audit/ARCHITECTURE-AUDIT.txt. Relative
+to R22,94 UTF16 AsRef diagnostics and48 incompatible-result diagnostics disappear,
+but the native-math configuration changed: R27 explicitly loads the real math
+pack, exposing absent BigInteger.toByteArray where R22 had an unimplemented
+opaque stub. No accepted algorithm regression is inferred from that new header.
+Native split, typed String constants/array literals, class-base virtual state,
+array/Object domains, callbacks/completion, JCE and resource lookup remain real
+contracts; a lower error count is not Codec acceptance.
+
+Parallel next-entry evidence confirms Parser's apparent raw-list Sync demand
+includes false native/source identity reachability. Parsing erased the explicit
+java.text.ParseException owner; restoring the descriptor alone still hit source
+leaf fallback. Exact-artifact cloned-AST experiments isolate the false roots,
+and a bounded isolated parser/resolver/storage repair is under independent
+review. Valid inherited member-type aliases and native callback captures must
+survive stricter source lookup. These are diagnostic experiments/isolated work,
+not main deliverables or permission to weaken domains. Properties checked-key
+JVM27 rows separately establish hash/equality direction, monitor state and node
+identity/reentry obligations before any native map activation.
+
+2026-11-02: verified assembly classifier reuse
+Exact CLI assembly reconstruction reproduces all35 original R27 stage outputs
+without translation or Cargo. Profiling240 Python invocations identifies the
+pure per-line brace classifier in prelude restoration as the largest finite
+reuse opportunity. Only that function now has a bounded65536-entry exact-line
+cache; lexer logic and source/context-sensitive decisions stay unchanged.
+One unprofiled old/memo pair measures100.558s/77.466s, both35outputs byte-exact,
+160guards stable and bash syntax0. This is a single-task pair with system/order
+variation, not a generalized speedup claim. Existing idiom controls85/89pass;
+four failures reproduce byte-identical assertion payloads on old00d55e7 with
+the same library/helpers. No assertion weakening or all-green claim. All pair/
+control handles reaped and guards released. Full evidence and scope are in
+apache-commons-development-profile.txt and r27-cli-assembly-memo-pair/final-audit.json.

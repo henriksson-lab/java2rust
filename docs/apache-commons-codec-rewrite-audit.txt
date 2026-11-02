@@ -260,3 +260,53 @@ Apache Commons goal. Full80 remeasurement belongs after substantial related
 changes; cheap contract fixtures should catch boundaries before another
 22-minute baseline. Current framework can express some local/text/array/body
 replay repairs, but full Codec needs the resource/JCE/base-view contracts above.
+
+2026-11-02: refreshed full R27 entry measurement
+
+Exact same80 production sources and128 resources/233815 bytes at pin9651097;
+original javac0, all source/POM/resource/staged hashes unchanged. Frozen R27
+opt1/debug0/assertions+overflow producer25b24d00 is source-equivalent to main
+00d55e7. Full first-five controller48309 terminal/reaped1 verifies one producer
+across CLI/RNG/Gamma/Combinatorics/Codec. Codec generates80/80,parse0 but still
+has489 errors,18 invalid files,2 unsupported members and9 no-op callsites.
+No additional API/resource/backend acceptance. Complete refreshed whole-path
+audit: .tmp/commons-sweep/s41/codec-r27-rewrite-audit/ARCHITECTURE-AUDIT.txt;
+classified-results.json and parsed-errors.json preserve every occurrence.
+
+R22 had636 errors/19 invalid files. Header deltas remove94 JavaString AsRef
+errors,48 incompatible-result errors,three generic mismatches,two moved inputs
+and one allocation diagnostic; add one missing BigInteger.to_byte_array. That
+new method error replaces an old opaque unimplemented stub because the R27
+standard runner explicitly supplies the real java-math pack. The two profiles
+are not interchangeable, and generic headers alone do not prove body equivalence.
+Caverphone1/2 fall55/79 to4/4 actual diagnostics but do not compile: constant
+requiredness, Locale lowering and constant receiver physical shape remain.
+
+Remaining bounded text batches now have concrete scope:18 AsRef errors are nine
+String.split calls needing checked UTF16 Pattern/Matcher split semantics and
+fresh arrays;56 String mismatches are typed static literal/array producers
+(DoubleMetaphone34,MatchRating21,PhoneticEngine1);24 required-String .as_ref
+failures need physical constant witnesses, preserving class-init differences
+between inlined constants and real static arrays. Locale/Character and builder
+overloads need actual selected backends. Unsupported regex grammar remains an
+independent runtime limit even where replacement emission now compiles.
+
+Larger boundaries remain33 allocation-domain diagnostics,16 class upcasts
+(14 BaseNCodec and two Phoneme),48 Object-interface Local/Sync mismatches, plus
+captured callbacks/generic builders and protected-loop completion. Source base
+views must retain the original most-derived state and Context aliases; native
+FilterInputStream initialization currently drops its real input. Guarded native
+collection callbacks must release payload loans. No arbitrary CloneAny, payload
+cloning or late Local-to-Sync upgrade is a semantic repair.
+
+ClassLoader still returns an empty stream for any resource path; MessageDigest,
+Mac,SecretKeySpec and SecureRandom still contain unsupported/default operations.
+Resource census/JVM inventory is not a runtime loader. Genuine state/provider,
+key/byte ownership, reset/clone/error and stream delegation backends remain
+required. A bounded real BigInteger.toByteArray extension is being verified
+separately; no copied Base64 algorithm or full Codec parity is implied.
+
+R27 pipeline927.972s translation,312.696s assembly,14.650s check,total1258.971s.
+Emission and assembly dominate, so another full80 run belongs after a substantial
+coherent batch. New assembly profiling preserves all original output bytes and
+is recorded separately from translator semantic changes and this measurement.

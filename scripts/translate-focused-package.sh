@@ -1379,6 +1379,7 @@ restore_missing_prelude_support_items() {
   python3 - "$rust_path" "$raw_path" "$source_types_path" "$shared_types_path" "$rust_item_utils_dir" <<'PY'
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 if not sys.argv[5]:
@@ -1436,6 +1437,7 @@ def is_char_literal_start(line: str, index: int) -> bool:
     return index + 2 < len(line) and line[index + 2] == "'"
 
 
+@lru_cache(maxsize=65536)
 def brace_delta(line: str) -> int:
     delta = 0
     index = 0
