@@ -1,6 +1,243 @@
 Apache Commons translation handover — 2026-11-02
 Workspace: /data/henriksson/github/claude/new_java2rust
 
+LATEST TRANSFER ADDENDUM — R31 / SECOND TRANSFER
+This addendum supersedes the older current-state/process/private-candidate notes
+below. The user resumed after the first transfer, then explicitly requested:
+"another llm will take. continue to a good point, save handover document, then pause".
+The existing all-eight goal must remain PAUSED at this transfer; acceptance is
+still 2/8. Resume only on user instruction. No new corpus acceptance is claimed.
+The code base for everything in this addendum is
+9987fbae25c1c1b0641c90bd302902eb650b8b6e. Main source/runtime have not changed.
+Any later transfer commit changes documentation only. All new implementations
+listed here are PRIVATE, unpromoted, and must be reviewed/integrated narrowly.
+
+LATEST BROAD MEASUREMENT
+R31 independently archives the exact 2152 executable inputs from 9987, checking
+Git blobs/executable modes and the complete file census. Fresh normal optimized
+producer: .tmp/commons-sweep/s41/r31-producer/frozen/translator-r31-opt
+SHA256 cd793e0a633a2570e1bc75d711870dcbe6b91e35a5f648dd828004306a404a0e.
+Actual Cargo opt1/debug0, assertions/overflow checks enabled; build245.411seconds.
+Metadata/provenance/normal diagnostic rlib: r31-producer/ under the same S41 root.
+Do not assume any mutable target/debug binary is this producer.
+
+R31 full12 preservation is TERMINAL, controller33176 reaped exit1:
+11PASS, CSV-onlyFAIL, zero skips. Independent post-reap audit passes 2152 input
+hashes/modes/census,899 pinned files,322 original scripts/callers and frozen
+producer guards: r31-preservation-control/final-audit.json. CSV retains exactly
+17 primary errors/two invalid files, same error multiset as R30; see
+r31-preservation-control/csv-r30-comparison.json. This is no CSV waiver.
+Gamma/Combinatorics/Field/Core/Fraction/BigFraction and both RNG preservation
+families pass their unchanged Java/Rust comparisons and numerical policies.
+R31 standard first-five is TERMINAL, controller4287 reaped exit1. Complete
+CLI/RNG/Gamma/Combinatorics/Codec errors78/3/0/0/379; primary error-header
+multisets equal R30 for every corpus. All production sources26/8/47/57/80
+and Codec128 resources retained, generation/parse0. Required CLI2invalid/3noop,
+Codec18invalid/2unsupportedmembers/9noop remain failures. Independent after-reap
+audit: first-five-r31-prepared/final-audit.json; r30-comparison.json preserves
+the explicit error-header comparisons. No acceptance follows from these counts.
+
+Owned-analysis CLI is a SEPARATE supplemental measurement, not a replacement
+for the ordinary CLI baseline. Same frozen R31 producer, all26 original sources,
+explicit trusted JDK and fresh owned-analysis workspace: 87 errors versus
+standard78; generation/parse0, two invalid files/three no-op sites unchanged.
+It removes two E0308 mismatched-type errors but exposes ten E0277 query/remove
+errors (JavaErasedValue:JavaMapKey) and one iterator-result ABI error in
+MissingOptionException.createMessage. Audited after root54976 reaped1; auditor
+20861 reaped0. Evidence: first-five-r31-owned-prepared/final-audit.json and
+standard-comparison.json. Never label that run a CLI acceptance or regression
+measurement for the default configuration.
+
+ROOT PRIVATE CANDIDATE: CANONICAL CURSOR ABI / CHECKED CASTS
+Source: .tmp/commons-sweep/s41/raw-iterator-canonical-9987-private
+Evidence: .tmp/commons-sweep/s41/raw-iterator-canonical-repair/
+Read rewrite-audit.txt, v4-results.json and all failed/verified epochs there.
+Main is untouched. Relevant production ownership: src/signature.rs,
+src/lower.rs, src/shape_projection.rs and src/call_plan.rs, plus new fixtures and
+test harnesses. Do not overlay these whole files over other agents' changes.
+
+Actual baseline probes use frozen e4f463f6... producer described below, with
+producer hashes before/after, original Java compiled/executed twice and original
+source guards. raw-iterator-ingress-entry-9987 proves Iterator<?> retains legacy
+Box<dyn Any> while the raw-list producer now stores canonical JavaErasedValue.
+raw-cursor-routes-entry-9987 exercises returned/stored cursors, ListIterator
+mutation and Map values/keySet; raw-cursor-casts-entry-9987 exercises null cast,
+failed CCE consuming one element, then the original mutable Cell alias.
+Full RawCursorRoutesProbe remains UNACCEPTED because a separate
+Map<String,Object> source-value copy boundary still requires dyn Any Clone.
+ListCursorRoutesProbe is explicitly a list-only reduction, not full Map support.
+Do not seed all Object-valued maps canonical: boxed/new-Object ingress remains
+unsupported and would regress otherwise usable non-iterated maps.
+
+Private rewrite path:
+- Canonical storage propagates on actual Value/Alias child edges; native-root
+  BackingView/retention/callback edges do not imply identical positional headers.
+- Selected map view child explicitly projects key/value erased-header positions;
+  retained ownership-domain coupling remains independent.
+- Actual stored canonical call-result shape reaches early target-typed casts.
+  Existing checked reference-carrier downcast clones the actual Rc/Arc/String
+  header; no payload Clone, fake .downcast method or unconditional CCE fallback.
+- native_cursor_returned_child peels synthetic Nullable, then requires actual
+  selected Iterator/ListIterator protocol ownership. Genuine Optional<Iterator>,
+  foreign owners and nonexistent Spliterator.next are negative controls.
+  This fixes the first observed loss on nullable escaped cursor.next(), rather
+  than patching generated Rust or guessing target Cell from nominal Object.
+
+V1 failure and verified V2 are preserved separately (failed-v1/, verified-v2/).
+V2 passed13 distinct tests plus check--tests at2154 unchanged inputs. V3 map-shape
+units passed but ListCursorRoutes failed because nullable cursor lost its actual
+child shape; failed-v3/ preserves that exact source/log epoch. V4 adds the
+nullable protocol selector and tests;21 distinct focused checks PASS plus cargo
+check--tests0. Controller89920 terminal/reaped0,2158 protected inputs unchanged.
+Post-reap census/hash/mode audit and exact ten-path candidate patch/archive:
+raw-iterator-canonical-repair/handover-sealed/HANDOVER.json. Patch SHA256
+6ee23eedecd8481f5aa4a4199e3946598d0fcd576278dee1e2ff2076ae726708;
+git apply --check passes against main. Sealing5224 reaped0. Full CLI has not
+been rerun against this private candidate. Final independent review and coherent
+main integration verification remain required before promoting this candidate.
+
+AGENT A PRIVATE: TYPED SOURCE CONSUMER WRITE
+Agent rng_lookahead source rng-stream-write-9987fba-private. Evidence prefixes:
+owned-stream-write-9987fba-rebase/, consumer-write-9987fba-shape-v*/,
+consumer-write adapter/storage gates. Read native-consumer-write-9987fba-handover/HANDOVER.txt and handover.json.
+Its2154-input sealed archive18-path diff SHA256 is
+9891577025c2f492dd81c7f60d49e5585713926fa23ca671bdc8f8eaf7b3f397.
+Latest check--tests43459 reaped0, packaging10406 reaped0; no jobs/guards remain.
+CheckedConsumerWriteInput separates structural solved-shape use from executable
+final-catalog admission. Original type-use provenance stays per parameter/field/
+local/return; actual physical Consumer<Item> and original Consumer<? super Item>
+are not interchangeable metadata. Native original-reference factories retain
+canonical original object/class identity across views, Local/Sync separately.
+Source spliterator ABI must transport the opaque WRITE A witness through its
+own selected bound-source construction, not guess typed A for all spliterators.
+Signature seeding and stream/source factory activation remain OFF.
+Verified independently before transfer: shape12, structural/final2, original
+type-use3, source-spliterator ABI4, ordinary Consumer<Object> adapter5 tests.
+The strengthened adapter5 epoch65696 reaped0 also compiles/runs compiler-produced
+adapter with unchanged emitted support and actual external Item implementation.
+C then found a REAL untested effect gap: checked Consumer getter is already
+completed, but Let plus fresh-header tail loses that witness and risks a second
+?/unwrap. Do not activate before preserving direct/checked getter regressions,
+transferring ONLY the operand's completed marker, and negative controls for
+nullable maps/fresh Result. No blanket prelude-Try completion inference.
+Full original8-row source-stream oracle, retained same action/list, SIZED count
+without draws, bulk/advance exception fences and actual primitive/parallel cases
+remain required. No dummy Any recovery or invented Java errors.
+
+AGENT B PRIVATE: CHECKED ARRAYLIST QUERY / BACKING ARCHITECTURE
+Source /tmp/java2rust-s41-array-list-foundation-9987 (preserve it!). Evidence:
+raw-list-next-entry-9987/{architecture.md,wholepath-audit.json,capacity-results.json}
+and array-list-foundation-9987-private/current-handoff.json under S41.
+Read array-list-foundation-9987-private/HANDOVER.json and
+handover-sealed/patch-manifest.json before integrating. Six narrow deltas sealed;
+latest sourceguard2771 matches verified86442.21 distinct checks, not9+12/4+6
+overlapping epoch sums. All agent jobs terminal/reaped; no active sourceguard.
+Actual original Java baselines prove raw String contains/remove compares identity
+incorrectly; source queries fail JavaMapKey. Six JVM capacity rows prove captured
+elementData plus initial size, with current signed size/modCount on fastRemove.
+No snapshot Vec/current-index or infallible equals trait is semantically adequate.
+
+New private java_array_list.rs: domain-associated Local/Sync cells, signed size,
+modCount, actual backing owner/capacity/default-empty sentinel, outer vacant cells
+distinct from Java-null T. Copies require compiler-proved pure header copier,
+not generic T:Clone. Release backing/root/outer provider loans before checked
+query.equals, which may throw/reenter even for identical non-null references.
+Associated-domain backend keeps other native collection implementations separate;
+no mixed Rc/Arc enum, unsafe Send, or Shared-allocation-as-backend-evidence.
+Runtime12/backend mechanics6/copy receipt2 tests passed. Latest metadata-only
+backend origin propagation1 test passes: selected constructor birth through
+field/formal/return/id and unmodifiable view; mixed ArrayList/LinkedList remains
+a union and fresh typed Cell has NO fake pure copier. Root86442 reaped0.
+NEXT: explicit selected-backend child-copy/storage requirement must participate
+in provider fixedpoint before Shared root rendering/constructors/query activation.
+34 runtime direct-access sites/12 method-family migration ledger remains required.
+Callback hash/equals/toString cannot run while outer collection guard is held.
+Source ArrayList subclass native-super state and virtual toArray are required,
+not replaceable by accepting an exact-native-only milestone as full CLI support.
+
+AGENT C PRIVATE: SHARED GENERIC METHOD PLAN / INITIALIZER PER-USE WITNESS
+Source source-method-instantiation-rebase-9987/source; evidence sibling control
+directories under S41. Latest packet:
+source-method-instantiation-rebase-9987/handover/handoff.json (plus HANDOVER.txt).
+Combined atomic patch SHA256
+a47c705f1733bc4f4f113bc45eba29617e3584ff21933a30c79fa589f85ad176;
+01-root-prerequisite-only.patch then02-C-component-only.patch reproduces the
+exact private files. Read these for component vs dependency
+overlay: root's initializer4-file and nongeneric2-function changes are separate
+prerequisites, not claims about C's standalone patch. Seven exact Git include
+dependencies were materialized for check--tests; earlier missing-include failures
+remain preserved. Never count an old failed broad target as a passing test.
+
+Shared pure source_method_instantiation module retains exact declaration schema,
+callable key, resolved binding, original origin/current Reps and binder scope.
+Physical T strips only synthetic Nullable occurrence shell, preserving actual
+Optional/container/domain/dispatch/view shape. Packed varargs, explicit Rust
+generic arguments and result metadata use this SAME plan. Live source casts copy
+proven canonical Rc/Arc headers before consuming owned trait conversion.
+Initializer inventory now stores per-use generic instantiation witnesses; checker
+instantiates full solved parameter/result before endpoint projection. Missing
+evidence is Pending. Declaration lookup is indexed once, not repeated AST scan.
+
+Broad generic-method-binding5, clone-capabilities3, sourcebounds2 and an old
+Map assertion fail equally on frozen CURRENT or historical baseline as explicitly
+audited. The Map assertion expects String but actual main and candidate both use
+JavaString/Option<JavaString>; do not weaken assertions or report those as PASS.
+A separate thin caller Result mismatch is likewise an actual current baseline.
+Candidate earlier coherent epoch had34 distinct positive checks before that
+baseline assertion stop. Final SAME39834 controller is terminal/reaped0:
+40 distinct focused checks PASS plus cargo check--tests0,2172 source inputs
+and seven exact Git include dependencies unchanged. Earlier epochs overlap;
+do not sum34+40. Read C's final manifest for exact cases and remaining proof gaps.
+BoundedInitializerProbe is accepted by frozen R31, so new validator must preserve
+<T extends Node> T hold(T) with exact concrete current Node header evidence.
+Narrow self-class receipt still uses Vec<Option<String>> plus current type
+comparison; harden to exact-context opaque receipt/current concrete proof before
+promotion. It is NOT general inheritance/interface/native-bound proof.
+Generic CLASS initializer caller binder frame is still absent: retain exact
+caller frame or conservatively Pending; never assume owner T concrete.
+Original full10 Optional/source-interface/equality oracle remains required and
+unaccepted; initializer proof is not whole class-initialization parity.
+
+NEW ROOT IO ENTRY AUDIT (NO CODE CHANGE)
+writer-charset-native-entry-9987/ immutable WriterCharsetProbe: JVM twice0,
+frozen current emit0/rustc0 but runtime failure: ISO8859_1 writer emits UTF8.
+writer-files-architecture-entry-9987/{WriterFilesOracle.java,audit.json,rewrite-audit.txt}
+has15 exact JVM rows twice0; no Rust acceptance. Charset writer is incremental,
+with pending surrogates, BOM/error policy/closed-state semantics. ISO2022JP needs
+shift state/end reset; encoding the whole string separately each write is wrong.
+Files.newBufferedWriter uses REPORT vs OutputStreamWriter(Charset) REPLACE;
+ASCII e9 error occurs at flush. APPEND-only missing file must not create it,
+READ option is IllegalArgumentException, missing parent fails at construction.
+Current Files helpers are placeholder IOException, BufferedWriter ignores actual
+capacity, FileOutputStream defers open failure. Requires coherent encoder/error-
+action/lifecycle/stream/options/TWR producer-to-consumer design, not signatures
+or UTF8 fallback. Audit already surfaced this substantial gap to the user.
+Previous class-init/Throwable and IO array-header audits below remain applicable.
+
+FINAL TRANSFER STATE
+All root build/test/corpus controllers are terminal/reaped. R31 standard4287=1,
+owned CLI54976=1, full1233176=1; these failures are explicitly accounted above.
+Root private V4 89920=0, seal5224=0; no sourceguards remain live. A/B jobs are
+terminal/reaped and stopped. C final39834=0, archive21916=0 and packaging34721=0
+are reaped; all agent work stopped. Final packet is at the path above.
+Root independently checked all four packets' patch/archive/source/result hashes:
+.tmp/commons-sweep/s41/transfer-r31-handover/manifest.json.
+No source/runtime changes were integrated this turn.
+Only HANDOVER.txt and docs/apache-commons-corpus-roadmap.txt are committed for
+this transfer; .tmp evidence and all private candidates remain unstaged.
+
+Suggested next continuation: resume the EXISTING all-eight goal, read exact
+latest handover packets, then independently review/integrate the small canonical
+cursor batch with focused main verification. Preserve A/B/C hunks during rebase.
+A needs checked-getter completion proof before WRITE activation; C needs bounded
+receipt/caller-binder hardening before generic initializer promotion. B needs
+backend origin -> child storage/provider fixedpoint -> emitted signatures and
+all callback routes as one coherent migration. Keep Map copy, class initialization/
+Throwable and incremental charset/filesystem plans as explicit required gaps.
+Do not repeat broad corpus runs until a substantial integrated batch justifies it.
+
+END LATEST TRANSFER ADDENDUM — older history follows.
+
 STOP / CURRENT STATE
 The user requested transfer to another LLM, a saved handover, then pause.
 Leave the existing all-eight goal PAUSED; resume only when the user asks.
