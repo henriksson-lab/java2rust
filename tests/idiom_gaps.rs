@@ -46125,9 +46125,14 @@ class ArraysAsListAddAll {
         "arrays_as_list_add_all_nullable_elements",
         translation.rust,
         r#"
+trait ArraysAsListProbeValue { fn checked_value(self) -> i32; }
+impl ArraysAsListProbeValue for i32 { fn checked_value(self) -> i32 { self } }
+impl<E: std::fmt::Debug> ArraysAsListProbeValue for Result<i32, E> {
+    fn checked_value(self) -> i32 { self.unwrap() }
+}
 #[test]
 fn add_all_preserves_the_array_element_carrier_once() {
-    assert_eq!(ArraysAsListAddAll::run(), 2);
+    assert_eq!(ArraysAsListAddAll::run().checked_value(), 2);
 }
 "#,
     );

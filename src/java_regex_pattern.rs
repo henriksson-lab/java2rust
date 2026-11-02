@@ -149,6 +149,66 @@ impl Pattern {
     pub fn flags(&self) -> i32 {
         self.state.flags
     }
+    // A valid but unimplemented regex is a translator backend boundary, not
+    // a Java no-match and not a PatternSyntaxException.
+    fn require_split_program(&self) {
+        if self.state.program.is_none() {
+            unimplemented!("Java regex backend cannot execute this valid pattern for split");
+        }
+    }
+    pub fn split_sequence_default_result<I: JavaSequenceAccess + Clone>(
+        &self, input: Option<I>,
+    ) -> Result<Vec<Option<JavaString>>, JavaException> {
+        self.split_sequence_result(input, 0)
+    }
+    pub fn split_sequence_result<I: JavaSequenceAccess + Clone>(
+        &self, input: Option<I>, limit: i32,
+    ) -> Result<Vec<Option<JavaString>>, JavaException> {
+        let input = input.ok_or_else(|| JavaException::new("NullPointerException", "Pattern.split input is null"))?;
+        let matcher = self.matcher_sequence_result(Some(input.clone()))?;
+        self.require_split_program();
+        let limited = limit > 0;
+        let mut index = 0usize;
+        let mut parts = Vec::new();
+        // Even once the returned tail is captured, Java continues find().
+        // A live CharSequence may throw or mutate during those later reads.
+        while matcher.find_result()? {
+            let start = matcher.start_result()? as usize;
+            let end = matcher.end_result()? as usize;
+            if !limited || parts.len() < (limit - 1) as usize {
+                if index == 0 && start == 0 && end == 0 { continue; }
+                parts.push(java_sequence_capture_text(&input, index, start)?);
+                index = end;
+            } else if parts.len() == (limit - 1) as usize {
+                let length = input.java_sequence_length_result()? as usize;
+                parts.push(java_sequence_capture_text(&input, index, length)?);
+                index = end;
+            }
+        }
+        if index == 0 {
+            // No-match and the empty-prefix limit branch use the original
+            // input's toString, not subSequence(0,length).toString.
+            return Ok(vec![input.java_sequence_text_result()?]);
+        }
+        if !limited || parts.len() < limit as usize {
+            let length = input.java_sequence_length_result()? as usize;
+            parts.push(java_sequence_capture_text(&input, index, length)?);
+        }
+        if limit == 0 {
+            while let Some(part) = parts.last() {
+                // Pattern.split invokes String.equals("") on each tail
+                // cell it inspects. A user CharSequence.toString may legally
+                // return null; only this matched, limit-zero trim dereferences
+                // it. Other limits and the no-match early return retain null.
+                let part = part.as_ref().ok_or_else(|| JavaException::new(
+                    "NullPointerException", "Pattern.split trailing String is null",
+                ))?;
+                if !part.is_empty() { break; }
+                parts.pop();
+            }
+        }
+        Ok(parts)
+    }
     pub fn matcher_sequence_result<I: JavaSequenceAccess + Clone>(
         &self,
         input: Option<I>,

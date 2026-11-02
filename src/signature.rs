@@ -1692,6 +1692,7 @@ pub struct SignatureConstraintState {
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    intrinsic_reference_storage_endpoints: Arc<HashSet<NativeCollectionStorageEndpoint>>,
     concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
     method_allocation_slots: Arc<
         HashMap<SignatureDependencyNode, crate::source_generic_allocations::GenericAllocationSlot>,
@@ -2565,7 +2566,7 @@ fn solve_signature_round_with_protocol_items(
     let owner_alias_topology = build_source_owner_alias_receiver_topology(&constraints);
     constraints.rebuild_method_lookup_index();
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
-    install_source_generic_allocation_edges(support_program, facts, &mut constraints);
+    install_source_generic_allocation_edges(support_program, usage, facts, &mut constraints);
     let collect_constraints_ms = collect_start.elapsed().as_millis();
     emit_signature_solver_progress(
         progress_sink,
@@ -2852,7 +2853,7 @@ fn collect_signature_constraints_with_optional_representations(
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     seed_native_list_projection_slots(&mut constraints, usage);
     seed_native_external_returns(program, &mut constraints, usage, facts);
-    install_source_generic_allocation_edges(program, facts, &mut constraints);
+    install_source_generic_allocation_edges(program, usage, facts, &mut constraints);
     constraints
 }
 
@@ -3026,6 +3027,7 @@ fn seed_native_appendable_overrides(program: &Program, facts: &FactSet, constrai
 
 fn install_source_generic_allocation_edges(
     program: &Program,
+    usage: &UsageFacts,
     facts: &FactSet,
     constraints: &mut SignatureConstraintState,
 ) {
@@ -3066,6 +3068,31 @@ fn install_source_generic_allocation_edges(
     }
     constraints.generic_allocation_edges = Arc::new(edges);
     constraints.generic_allocation_schedule = None;
+    // A use-site child can already own a canonical reference even when its
+    // declaration root is an opaque generic parameter. Keep the evidence on
+    // that exact endpoint, with its original binder/source owner authority.
+    constraints.intrinsic_reference_storage_endpoints = Arc::new(
+        native_collection_storage_edges(constraints, usage).into_iter()
+            .flat_map(|(left, right, _, _)| [left, right])
+            .filter(|endpoint| intrinsic_reference_storage_endpoint(
+                constraints, endpoint, facts, &declared,
+            ))
+            .collect(),
+    );
+}
+
+fn intrinsic_reference_storage_endpoint(
+    constraints: &SignatureConstraintState,
+    endpoint: &NativeCollectionStorageEndpoint,
+    facts: &FactSet,
+    declared: &HashSet<String>,
+) -> bool {
+    let ty = crate::types::generic_read_type(&endpoint.2);
+    let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
+    !constraints.method_allocation_slots.get(&endpoint.0).is_some_and(|slot|
+        java_type_name(&ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name)))
+        && !source_declared_type_name_shadows_external_receiver(&ty, declared)
+        && EffectiveFacts::new(facts).native_shared_reference_carrier(&ty)
 }
 
 fn source_generic_allocation_slots(
@@ -8560,12 +8587,10 @@ fn method_generic_allocation_transfer_allowed_with_prefix(
         .chain(path)
         .copied()
         .collect::<Vec<_>>();
-    let Some(source_ty) = RustSlotShape::native_child_type_at_path(&source.ty, &source_path) else {
-        return true;
-    };
-    let source_ty = optional_element_type(&source_ty).unwrap_or(source_ty);
-    if !matches!(&source_ty, JavaType::Named { name, args } if args.is_empty() && source.scope.contains(name))
-    {
+    // Qualifiers below an opaque binder are conditional on its eventual
+    // instantiation too. A failed child lookup below U is not proof that an
+    // int actual argument has that structural path.
+    if !native_allocation_path_reaches_scoped_binder(&source.ty, &source_path, &source.scope) {
         return true;
     }
     let Some(target) = constraints.method_allocation_slots.get(target) else {
@@ -8574,9 +8599,17 @@ fn method_generic_allocation_transfer_allowed_with_prefix(
     if crate::source_generic_allocations::native_argument_allocation_target(&target.ty, path) {
         return true;
     }
-    RustSlotShape::native_child_type_at_path(&target.ty, path).is_some_and(|ty| {
-        let ty = optional_element_type(&ty).unwrap_or(ty);
-        matches!(&ty, JavaType::Named { name, args } if args.is_empty() && target.scope.contains(name))
+    native_allocation_path_reaches_scoped_binder(&target.ty, path, &target.scope)
+}
+
+fn native_allocation_path_reaches_scoped_binder(
+    ty: &JavaType, path: &[usize], scope: &[String],
+) -> bool {
+    (0..=path.len()).any(|length| {
+        RustSlotShape::native_child_type_at_path(ty, &path[..length]).is_some_and(|ty| {
+            let ty = optional_element_type(&ty).unwrap_or(ty);
+            matches!(&ty, JavaType::Named { name, args } if args.is_empty() && scope.contains(name))
+        })
     })
 }
 
@@ -9308,6 +9341,7 @@ fn propagate_native_collection_child_allocations(
             [(&left, &right), (&right, &left)].into_iter().enumerate()
         {
             if retain && !constraints.native_reference_slots.contains(&target.0)
+                && !constraints.intrinsic_reference_storage_endpoints.contains(target)
                 && !is_erased_object_alias_type(&crate::types::generic_read_type(
                     &optional_element_type(&target.2).unwrap_or_else(|| target.2.clone()),
                 ))
@@ -42332,5 +42366,70 @@ mod source_protocol_item_schema_contracts {
         assert!(source_protocol_action_item_witness(&wrong,&item,&facts).is_none());
         let mut sync=action.clone();sync.require_native_allocation_at(&[0],crate::storage_strategy::StoragePlacement::new(true,false,true));
         assert!(source_protocol_action_item_witness(&sync,&item,&facts).is_none(),"erased callback child domain cannot silently upgrade original Item");
+    }
+}
+
+#[cfg(test)]
+mod intrinsic_generic_storage_contracts {
+    use super::*;
+    fn node(name: &str) -> SignatureDependencyNode {
+        SignatureDependencyNode::MethodParam {
+            method: MethodKey::rust_identity("Probe", name), name: name.into(), index: 0,
+        }
+    }
+    fn slots(source: &str, source_scope: &[&str], target: &str, target_scope: &[&str]) -> SignatureConstraintState {
+        let mut state = SignatureConstraintState::default();
+        for (name, ty, scope) in [("source",source,source_scope),("target",target,target_scope)] {
+            Arc::make_mut(&mut state.method_allocation_slots).insert(node(name),
+                crate::source_generic_allocations::GenericAllocationSlot {
+                    node: node(name), owner: "Probe".into(), ty: crate::parser::parse_hierarchy_type(ty),
+                    shadows: scope.iter().map(|s|s.to_string()).collect(),
+                    scope: scope.iter().map(|s|s.to_string()).collect(), declaration: true,
+                });
+        }
+        state
+    }
+    fn required(path: &[usize]) -> SignatureConstraint {
+        native_allocation_requirement(path.to_vec(), crate::storage_strategy::StoragePlacement::new(true,true,false))
+    }
+    #[test]
+    fn intrinsic_generic_storage_conditional_child_qualifiers_preserve_valid_actuals_and_symbolic_targets() {
+        for (target, scope, expected) in [
+            ("int",vec![],false), ("char[]",vec![],false),
+            ("int[][]",vec![],true), ("java.util.List<int[]>",vec![],true),
+            ("java.util.List<String>",vec![],false), ("V",vec!["V"],true),
+            ("java.util.Optional<V>",vec!["V"],true), ("SourceLeaf",vec![],false),
+        ] {
+            let state=slots("U", &["U"],target,&scope);
+            assert_eq!(method_generic_allocation_transfer_allowed(&state,&node("source"),&node("target"),&required(&[0])),expected,"{target}");
+        }
+    }
+    #[test]
+    fn intrinsic_generic_storage_expanded_varargs_keep_the_scoped_binder_projection() {
+        let scalar=slots("U[]",&["U"],"int",&[]);
+        assert!(!method_generic_allocation_transfer_allowed_with_prefix(&scalar,&node("source"),&node("target"),&required(&[0]),&[0]));
+        let array=slots("U[]",&["U"],"int[]",&[]);
+        assert!(method_generic_allocation_transfer_allowed_with_prefix(&array,&node("source"),&node("target"),&required(&[]),&[0]));
+    }
+    #[test]
+    fn intrinsic_generic_storage_does_not_erase_explicit_malformed_concrete_requirements() {
+        let state=slots("SourceLeaf",&[],"TargetLeaf",&[]);
+        assert!(method_generic_allocation_transfer_allowed(&state,&node("source"),&node("target"),&required(&[0])),"checker must still see a malformed concrete requirement");
+        assert!(!native_allocation_path_reaches_scoped_binder(&crate::parser::parse_type("java.util.Optional<SourceLeaf>"),&[0,0],&[]));
+        assert!(native_allocation_path_reaches_scoped_binder(&crate::parser::parse_type("java.util.Optional<U>"),&[0,0],&["U".into()]));
+    }
+    #[test]
+    fn intrinsic_generic_storage_endpoint_evidence_keeps_source_and_binder_authority() {
+        let state=slots("U",&["U"],"int",&[]);
+        let endpoint=(node("source"),vec![0],crate::parser::parse_type("java.lang.CharSequence"),crate::parser::parse_type("Iterable<? extends java.lang.CharSequence>"));
+        assert!(intrinsic_reference_storage_endpoint(&state,&endpoint,&FactSet::default(),&HashSet::new()));
+        let mut foreign=endpoint.clone();foreign.2=crate::parser::parse_type("other.CharSequence");
+        assert!(!intrinsic_reference_storage_endpoint(&state,&foreign,&FactSet::default(),&HashSet::new()));
+        let binder=slots("CharSequence",&["CharSequence"],"int",&[]);
+        let mut short=endpoint.clone();short.2=crate::parser::parse_type("CharSequence");
+        assert!(!intrinsic_reference_storage_endpoint(&binder,&short,&FactSet::default(),&HashSet::new()));
+        let parsed=crate::parser::parse_java_source("class CharSequence {}");
+        let facts=crate::resolve::declaration_facts_from_program(&parsed.program);
+        assert!(!intrinsic_reference_storage_endpoint(&state,&short,&facts,&program_declared_source_type_names(&parsed.program)));
     }
 }

@@ -41275,6 +41275,11 @@ fn fresh_java_array_value_with_class_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    let completed = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else { None };
     if let Some(target) = slot_target_shape(slot)
         && target.view == ViewShape::ReferenceArray
     {
@@ -41360,7 +41365,13 @@ fn fresh_java_array_value_with_class_for_slot(
             vec![value, rust_string_literal_projection(&name)],
         );
     }
-    apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts)
+    let value=apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts);
+    // Allocation/class registration adapts an already-produced array value;
+    // it cannot restore the checked operation's consumed Result carrier.
+    match completed {
+        Some(effect)=>RustExpr::shaped_as(effect,slot_target_shape(slot).cloned(),value),
+        None=>value,
+    }
 }
 
 /// Runtime names come from reifiable creation syntax, never the receiving slot.
@@ -41489,8 +41500,7 @@ fn fresh_native_array_result_shape(
     };
     // Cheap candidate pruning only. The selected target below still owns
     // native/source authority and the operation's fresh-allocation contract.
-    if !args.is_empty()
-        || !matches!(name.as_str(), "toCharArray" | "to_char_array" | "toByteArray")
+    if !matches!((name.as_str(),args.len()), ("toCharArray" | "to_char_array" | "toByteArray",0) | ("split",1|2))
     {
         return None;
     }
@@ -41502,6 +41512,11 @@ fn fresh_native_array_result_shape(
         }) => Some(RustSlotShape::for_storage(JavaType::Array(Box::new(
             JavaType::Primitive(PrimitiveType::Char),
         )))),
+        CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {method: NativeJavaInstanceMethod::StringSplit | NativeJavaInstanceMethod::StringSplitLiteral,..}) => Some(crate::shape_projection::string_split_array_value_shape()),
+        CallExprPlan::Target(CallTargetPlan::ExternalFacadeReceiver {receiver_type, rust_path,..})
+            if matches!(rust_path.as_str(),"Pattern::split_sequence_result"|"Pattern::split_sequence_default_result")
+            && matches!(crate::stdlib::canonical_external_receiver_type_key(&receiver_type).as_str(),"Pattern")
+            && !crate::call_plan::java_type_owner_is_parsed_source(&receiver_type,env.type_env(),ctx.facts) => Some(crate::shape_projection::string_split_array_value_shape()),
         // This explicit mapped Java API is fresh by its native contract. Do
         // not infer freshness from an arbitrary external owned Vec return.
         CallExprPlan::Target(CallTargetPlan::ExternalCrateReceiver {
@@ -86360,6 +86375,10 @@ fn lower_expr_for_slot_with_refinements_impl(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some((value, actual)) = lower_native_string_regex(expr, env, ctx) {
+        if matches!(actual.java_ty, JavaType::Array(_)) && slot_target_shape(&slot).is_some_and(|target| target.native_allocation.shared()) {
+            let class=reifiable_runtime_type_descriptor(&actual.java_ty,ctx);
+            return fresh_java_array_value_with_class_for_slot(value,actual,class,&slot,ctx);
+        }
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = lower_native_string_substring_call(expr, env, ctx, refinements) {
@@ -96051,6 +96070,10 @@ fn lower_owned_collection_as_iterable(
             name: "java.util.List".to_string(),
             args: vec![element.clone()],
         });
+        for (path, placement) in &target.nested_native_allocations {
+            actual.require_native_allocation_at(path, *placement);
+        }
+        actual.inherit_nested_collection_views(target);
     }
     // The selected producer above proves a fresh allocation. Its contextual
     // result may have been planned as a borrowed slice for local consumers;
@@ -96124,7 +96147,22 @@ fn lower_owned_collection_as_iterable(
         ctx.representations,
     )
     .and_then(|child| erased_collection_reference_copy_operation(&child, ctx));
-    let source = lower_expr_for_slot(expr, env, Slot::Assignment(actual), ctx);
+    let source = if !allow_remove {
+        // This selected factory creates fresh varargs storage. Context chooses
+        // its complete child ABI: adapt each value before allocating the Vec,
+        // instead of letting Rust infer an unconverted heterogeneous element.
+        // The single-array backing view and lone-null array were excluded above.
+        let args = direct_arrays_as_list_view_args(expr, env, ctx)?;
+        let mut child = crate::shape_projection::native_collection_stored_child_shape(
+            &actual, 0, ctx.facts, ctx.representations,
+        )?;
+        crate::shape_projection::apply_owned_collection_value_projection(&mut child);
+        RustExpr::VecLiteral(args.iter().map(|arg|
+            lower_argument_for_explicit_slot(arg, env, Slot::Argument(child.clone()), ctx)
+        ).collect())
+    } else {
+        lower_expr_for_slot(expr, env, Slot::Assignment(actual), ctx)
+    };
     let adapted = function_call_projection(
         RustExpr::path([
             "Iterable",
@@ -116040,7 +116078,7 @@ fn lower_native_string_regex(
     if !ctx.facts.java_string_identity_representation { return None; }
     let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
     if !matches!((name.as_str(), args.len()),
-        ("replaceFirst" | "replace_first" | "replaceAll" | "replace_all", 2) | ("matches", 1))
+        ("replaceFirst" | "replace_first" | "replaceAll" | "replace_all", 2) | ("matches", 1) | ("split", 1 | 2))
     { return None; }
     let CallExprPlan::Target(CallTargetPlan::NativeJavaInstance { method, .. }) =
         plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
@@ -116049,13 +116087,17 @@ fn lower_native_string_regex(
         NativeJavaInstanceMethod::StringReplaceFirst => ("java_string_replace_first_result", JavaType::String),
         NativeJavaInstanceMethod::StringReplaceAll => ("java_string_replace_all_result", JavaType::String),
         NativeJavaInstanceMethod::StringMatches => ("java_string_matches_result", JavaType::Primitive(PrimitiveType::Boolean)),
+        NativeJavaInstanceMethod::StringSplit => ("java_string_split_result", JavaType::Array(Box::new(JavaType::String))),
+        NativeJavaInstanceMethod::StringSplitLiteral => ("java_string_split_literal_result", JavaType::Array(Box::new(JavaType::String))),
         _ => return None,
     };
     let value = crate::coercion::lossless_string_regex_projection(
         function, native_string_comparison_operand(receiver, env, ctx),
-        args.iter().map(|arg| native_string_comparison_operand(arg, env, ctx)).collect(),
+        if matches!(method, NativeJavaInstanceMethod::StringSplit | NativeJavaInstanceMethod::StringSplitLiteral) {
+            vec![native_string_comparison_operand(&args[0], env, ctx), args.get(1).map(|arg| lower_expr_for_slot(arg,env,Slot::Argument(RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int))),ctx)).unwrap_or_else(|| RustExpr::Literal("0".into()))]
+        } else { args.iter().map(|arg| native_string_comparison_operand(arg, env, ctx)).collect() },
     );
-    let actual = value_shape(ty);
+    let actual = if matches!(ty,JavaType::Array(_)) {crate::shape_projection::string_split_array_value_shape()} else {value_shape(ty)};
     let value = apply_result_value_policy_from_ctx(value, ctx);
     Some((RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(actual.clone()), value), actual))
 }
@@ -124458,6 +124500,53 @@ class Child extends Base {}
 
     fn lower_test_ctx() -> LowerCtx<'static> {
         lower_test_ctx_with_facts(FactSet::default())
+    }
+
+    fn checked_split_fresh_completion_case(effect: Option<RustExprShape>) {
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation=true;
+        let ctx=lower_test_ctx_with_facts(facts);
+        let actual=crate::shape_projection::string_split_array_value_shape();
+        let mut target=actual.clone();
+        target.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false);
+        let raw=function_call_projection(RustExpr::path(["new_array_result"]),vec![propagate_result_projection(function_call_projection(RustExpr::path(["argument_effect"]),vec![]))]);
+        let input=match effect {
+            Some(RustExprShape::ResultPropagated)=>propagate_result_projection(raw),
+            Some(RustExprShape::ResultPanicRecovered)=>crate::coercion::unwrap_result_or_panic_uncaught_java_exception(propagate_result_projection(raw)),
+            None=>raw,
+            _=>unreachable!(),
+        };
+        let result=fresh_java_array_value_with_class_for_slot(input,actual,Some("[Ljava.lang.String;".into()),&Slot::Assignment(target),ctx);
+        assert_eq!(crate::coercion::expr_is_result_propagated(&result),effect==Some(RustExprShape::ResultPropagated));
+        assert_eq!(crate::coercion::rust_expr_is_result_panic_recovered(&result),effect==Some(RustExprShape::ResultPanicRecovered));
+        let rendered=emit_expr(&result);
+        assert!(rendered.contains("java_register_local_array_class")&&rendered.contains("RefCell::new"),"{rendered}");
+        assert_eq!(rendered.matches("new_array_result(").count(),1,"{rendered}");
+        assert_eq!(rendered.matches("argument_effect(").count(),1,"argument must execute exactly once");
+        if effect==Some(RustExprShape::ResultPanicRecovered) {
+            assert!(!result.has_unbound_try(),"the existing panic boundary recovers nested argument effects too");
+            assert!(rendered.contains("uncaught Java exception"));
+        } else {
+            assert!(result.has_unbound_try(),"unrecovered argument effect must remain visible");
+        }
+    }
+    #[test] fn checked_split_fresh_array_completion_propagated(){checked_split_fresh_completion_case(Some(RustExprShape::ResultPropagated));}
+    #[test] fn checked_split_fresh_array_completion_panic_recovered(){checked_split_fresh_completion_case(Some(RustExprShape::ResultPanicRecovered));}
+    #[test] fn checked_split_fresh_array_completion_unconsumed_stays_fresh(){checked_split_fresh_completion_case(None);}
+
+    #[test]
+    fn checked_split_local_source_sync_result_keeps_independent_domains() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            let result=crate::translate_source(include_str!("../tests/fixtures/SequenceLocalSyncSplitProbe.java"));
+            assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+            let provider=result.rust.lines().find(|line|line.contains("impl JavaSequenceProvider<JavaLocalCharSequence> for ")&&line.contains("SequenceLocalSyncSplitProbe_Sequence")).expect("actual source provider");
+            assert!(provider.contains("std::rc::Rc<"),"canonical Local source header must remain Local: {provider}");
+            assert!(!result.rust.lines().any(|line|line.contains("impl JavaSequenceProvider<JavaSyncCharSequence> for ")&&line.contains("SequenceLocalSyncSplitProbe_Sequence")));
+            let owner=result.rust.split("impl SequenceLocalSyncSplitProbe {").nth(1).expect("source owner");
+            assert!(owner.contains("java_register_sync_array_class"),"fresh static result selects Sync at birth");
+            let source=result.rust.split("pub struct SequenceLocalSyncSplitProbe_Sequence {").nth(1).expect("source payload").split('}').next().unwrap();
+            assert!(source.contains("Supplier<")&&!source.contains("SyncSupplier<"),"{source}");
+        }).unwrap().join().unwrap();
     }
 
     #[test]
@@ -140043,4 +140132,5 @@ mod boxed_boolean_unboxing_source_storage_tests {
         assert!(slot_java_type_is_shared_handle(&source, &facts));
         assert!(slot_java_type_is_shared_handle_with_representations(&source, &facts, &representations));
     }
+
 }

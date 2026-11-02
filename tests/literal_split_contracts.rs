@@ -34,9 +34,8 @@ fn literal_split_admission_respects_regex_syntax_shadowing_and_source_ownership(
             translation.diagnostics
         );
         assert!(
-            !translation
-                .rust
-                .contains("java_string_split_literal_identity("),
+            !translation.rust.split("impl Probe {").nth(1).expect("source owner")
+                .contains("java_string_split_literal_result("),
             "{source}"
         );
     }
@@ -52,9 +51,8 @@ fn literal_split_admission_respects_regex_syntax_shadowing_and_source_ownership(
             translation.diagnostics
         );
         assert!(
-            translation
-                .rust
-                .contains("java_string_split_literal_identity("),
+            translation.rust.split("impl Probe {").nth(1).expect("source owner")
+                .contains("java_string_split_literal_result("),
             "{source}"
         );
     }

@@ -3817,6 +3817,15 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         }
     }
     add_jdk_regex_matcher_facts(facts);
+    for owner in ["String", "java.lang.String"] {
+        for arity in [1, 2] {
+            let mut effect = jdk_instance_api_fact(owner, "split", arity, JavaType::Array(Box::new(JavaType::String)));
+            effect.thrown = ["NullPointerException", "PatternSyntaxException"].iter().map(|name| JavaType::Named {name:(*name).into(),args:vec![]}).collect();
+            facts.external_api_effect_facts.push(effect);
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:"split".into(),arg_count:Some(arity),returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
+        }
+    }
+
     add_jdk_builder_sequence_facts(facts);
     add_jdk_checked_sequence_facts(facts);
     add_jdk_checked_builder_append_facts(facts);
@@ -5005,6 +5014,17 @@ fn add_jdk_regex_matcher_facts(facts: &mut FactSet) {
             facts.external_api_effect_facts.push(jdk_instance_api_fact(owner,method,0,returned));
             facts.facade_abi_facts.push(rust_stdlib_method_abi(owner,method,0,&format!("Pattern::{runtime}"),vec![],FacadeSlot::Owned));
             facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:method.into(),arg_count:Some(0),returns_result:false,provenance:FactProvenance::BuiltinExternalModel});
+        }
+        for (arity, runtime) in [(1, "split_sequence_default_result"), (2, "split_sequence_result")] {
+            let mut effect = jdk_instance_api_fact(owner, "split", arity, JavaType::Array(Box::new(JavaType::String)));
+            effect.thrown.push(JavaType::Named {name:"Throwable".into(),args:vec![]});
+            facts.external_api_effect_facts.push(effect);
+            let mut slots=vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))];
+            if arity==2 { slots.push(FacadeSlot::Owned); }
+            let abi=jdk_result_method_abi(owner,"split",arity,&format!("Pattern::{runtime}"),slots,FacadeSlot::Owned);
+            facts.facade_abi_facts.push(abi);
+            facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some(owner.into()),method_name:"split".into(),arg_count:Some(arity),returns_result:true,provenance:FactProvenance::BuiltinExternalModel});
+            facts.external_api_argument_effect_facts.push(ExternalApiArgumentEffectFact {null_message_function:None,method_name:"split".into(),receiver_type:Some(owner.into()),arg_count:Some(arity),parameter_index:0,parameter_type:Some(sequence.clone()),parameter_nullability:NullabilityState::MaybeNull,argument_mutability:ReceiverMutabilityFact::ReadOnly,alias_policy:ExternalArgumentAliasPolicy::Escapes,provenance:FactProvenance::BuiltinExternalModel});
         }
         let mut effect = jdk_instance_api_fact(owner, "matcher", 1, matcher.clone());
         effect.thrown.push(JavaType::Named {name:"Throwable".into(),args:vec![]});
@@ -17023,7 +17043,7 @@ pub fn java_arrays_set_all_result<T, E, B: JavaArrayWriteInput<T>, F: FnMut(i32)
 
 pub(crate) fn java_stream_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(
-        r#"/// An escaping Java stream. Aliases share consumption/link state, not a
+        [r#"/// An escaping Java stream. Aliases share consumption/link state, not a
 /// copied payload. Fallible factories bind their traversal only at a terminal.
 pub struct JavaStream<T> {
     source: std::rc::Rc<std::cell::RefCell<Option<JavaStreamSource<T>>>>,
@@ -17287,8 +17307,7 @@ impl<T: 'static> JavaStream<T> {
         Ok(result)
     }
 }
-"#
-        .to_string(),
+"#, include_str!("java_stream_traversal.rs")].concat(),
     )
 }
 
@@ -22369,6 +22388,17 @@ pub fn java_string_matches_result<V: JavaRegexTextArgument, R: JavaRegexTextArgu
     let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
     Pattern::compile_result(regex)?.matcher_result(Some(value))?.matches_result()
 }
+pub fn java_string_split_result<V: JavaRegexTextArgument, R: JavaRegexTextArgument>(value: V, regex: R, limit: i32) -> Result<Vec<Option<JavaString>>, JavaException> {
+    let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
+    Pattern::compile_result(regex)?.split_sequence_result(Some(CharSequence::from(value)), limit)
+}
+pub fn java_string_split_literal_result<V: JavaRegexTextArgument, R: JavaRegexTextArgument>(value: V, regex: R, limit: i32) -> Result<Vec<Option<JavaString>>, JavaException> {
+    let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
+    let regex = regex.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String.split pattern is null"))?;
+    Ok(java_string_split_literal_identity(&value, regex, limit))
+}
+
+
 "#);
         }
         support.push_str(
@@ -43176,7 +43206,7 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
             (receiver.is_some()
                 && matches!((name.as_str(), args.len()),
                     ("replaceFirst" | "replace_first" | "replaceAll" | "replace_all", 2)
-                    | ("matches", 1)))
+                    | ("matches", 1) | ("split", 1 | 2)))
                 || receiver.as_deref().is_some_and(|receiver| {
                     expr_is_java_logging_receiver_call(receiver, name, args)
                 })

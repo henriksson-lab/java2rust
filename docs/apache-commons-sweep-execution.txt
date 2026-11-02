@@ -4891,3 +4891,37 @@ IDENTICAL Rust plus same sole E0425; dependencies/producers/source guards pass.
 This is recorded as unchanged existing support-demand failure, never counted as
 pass or fixed. Root73753 remainingcheck reaped0. Private source patch is not yet
 applied main and has no fullIO acceptance; docs/sourcegoal remain all eight.
+
+2026-11-02: combined reference/checked-split main batch verified
+
+RootIO component77fde6a7 +owned stream foundationd650a273 +CORRECTED split
+componentf34484f8 applied as narrow hunks. All unshared component hashes match;
+shared lower/stdlib preserve all three reverse-apply checks. Old split0073 packet
+was held: root JVM review found nulltoString matchedlimit0 mustNPE during trim,
+while no-match returns[null]. Independent12-row probe plus new14-case original
+Java/runtime regression corrects that checked boundary; old packet unchanged.
+Main R1 controller44921 terminal/reaped1:65distinct controlsPASS,2147 exact
+source hashes/modes/symlinks/census and14metadata guards true. Extra unchanged
+nullableAsList test exposed its old thinRust caller expectingplaini32 instead of
+checkedResult; finalcheck intentionally stopped. Onlylocal testadapter changed
+to unwrapResult whenpresent (plaini32 alsoaccepted), originalJava bytes and
+expected2 unchanged. Independentjavac/JVMtwice confirms2; no translated Java
+or generatedbody edits. MainR2 30453 terminal/reaped0: additionalcontrolPASS,
+cargo check--tests0/gitdiffcheck0,2147source+19metadata guards independentlytrue.
+Combined66distinctPASS, R1failureandallpriorprivatefailed epochs preserved.
+Final audit: io-stream-foundation-main-integration/main-validation-r2/
+final-combined-audit.json. Allsourcewriters released; staging/commit authorized.
+
+The source changes include scoped-binder conditional native-layout projection;
+positive intrinsic header evidence for exact original storage endpoints; fresh
+varargs cell conversion using its full contextual child slot; owned Local/Sync
+sinks and strategy traversal preserving escaped callbacks/returned list aliases;
+checked String.split/Pattern.split with actuallive CharSequence operation timing,
+UTF16/limits/nulls/exceptions, required result/support metadata and fresh-array
+birth/class/domain contracts; canonical source sequence ingress as a separate
+input ABI requirement, with no input-to-result alias/domain edge. Regression
+covers Local/nonSend source with Syncfresh resultarray without sourceupgrade.
+Valid unsupported regex grammar stays an explicit backend failure, never false
+no-match or fabricated PatternSyntax. Full regex/crypto/resource/basevirtual/
+source-stream primitive/parallel and remaining all-eight obligations persist.
+No fullcorpus acceptance or guessed error-count improvement is inferred here.

@@ -982,9 +982,15 @@ fn plan_storage_strategies_with_provider_requirements(
     let interface_names = declared.with_names(interfaces.clone());
     let mut interface_value_types = source_interfaces_used_as_value_types(program, &interfaces);
     let empty_erasure_facts = FactSet::default();
+    let sequence_formals=native_sequence_ingress_formals(facts.unwrap_or(&empty_erasure_facts));
+    let sequence_ingress_candidates=sequence_formals.keys().map(|key|(key.member_name().to_string(),key.arity())).collect();
     let collection_context = StorageFactContext {
         program,
         erasure_facts: facts.unwrap_or(&empty_erasure_facts),
+        native_ingress_index: facts.unwrap_or(&empty_erasure_facts).external_lookup_index(),
+        method_binders: std::cell::RefCell::new(Vec::new()),
+        sequence_ingress_candidates,
+        sequence_formals,
         identity_requirements: std::cell::RefCell::new(
             crate::item_assembly::SourceReferenceIdentityRequirements::new(program),
         ),
@@ -2276,9 +2282,49 @@ fn collect_threaded(ty: &TypeDecl, declared: &SourceStorageNames, into: &mut BTr
 struct StorageFactContext<'a> {
     program: &'a Program,
     erasure_facts: &'a FactSet,
+    native_ingress_index: crate::facts::ExternalFactLookupIndex<'a>,
+    sequence_ingress_candidates: BTreeSet<(String,usize)>,
+    sequence_formals: std::collections::HashMap<crate::facts::CallableKey,BTreeMap<usize,JavaType>>,
+    method_binders: std::cell::RefCell<Vec<String>>,
     identity_requirements:
         std::cell::RefCell<crate::item_assembly::SourceReferenceIdentityRequirements<'a>>,
     hash_requirements: std::cell::RefCell<crate::item_assembly::SourceReferenceRequirements<'a>>,
+}
+
+// Exact selected callable keys and explicit arities only. Conflicting
+// overload/argument facts decline a certificate; leaf aliases and a broad
+// package model cannot manufacture a native CharSequence formal. Cache this
+// immutable catalog once per storage pass, not once per expression.
+fn native_sequence_ingress_formals(facts:&FactSet)->std::collections::HashMap<crate::facts::CallableKey,BTreeMap<usize,JavaType>> {
+    let mut grouped=std::collections::HashMap::new();
+    for effect in &facts.external_api_argument_effect_facts {
+        if effect.arg_count.is_none(){continue;}
+        let Some(key)=effect.callable_key()else{continue;};
+        let slot=(key,effect.parameter_index);
+        match grouped.entry(slot) {
+            std::collections::hash_map::Entry::Vacant(entry)=>{entry.insert(effect.parameter_type.clone());},
+            std::collections::hash_map::Entry::Occupied(mut entry)=>{
+                if entry.get()!=&effect.parameter_type {entry.insert(None);}
+            },
+        }
+    }
+    let mut selected:std::collections::HashMap<_,BTreeMap<_,_>>=std::collections::HashMap::new();
+    for ((key,index),ty) in grouped {
+        if let Some(ty)=ty && crate::effective_facts::EffectiveFacts::new(facts).native_sequence_reference_carrier(crate::types::without_nullable(&ty)) {
+            selected.entry(key).or_default().insert(index,ty);
+        }
+    }
+    selected
+}
+
+struct StorageBinderScope<'a> { names: &'a std::cell::RefCell<Vec<String>>, previous: usize }
+impl Drop for StorageBinderScope<'_> { fn drop(&mut self) { self.names.borrow_mut().truncate(self.previous); } }
+impl StorageFactContext<'_> {
+    fn binder_scope<'a>(&'a self, names: &[String]) -> StorageBinderScope<'a> {
+        let previous=self.method_binders.borrow().len();
+        self.method_binders.borrow_mut().extend(names.iter().cloned());
+        StorageBinderScope {names:&self.method_binders,previous}
+    }
 }
 
 impl std::ops::Deref for StorageFactContext<'_> {
@@ -2625,6 +2671,7 @@ fn collect_type_facts(
     threaded: &BTreeSet<String>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
+    let _type_binders=program.binder_scope(&ty.type_params);
     let implicit_identity_body = |body: &Block| {
         crate::semantic_analysis::block_invokes_default_object_equals_on_this(ty, body, program)
     };
@@ -2716,6 +2763,7 @@ fn collect_type_facts(
                     collect_erased_cast_identity_aliases(method_usage, ty, program, declared, into);
                 }
                 if let Some(body) = &method.body {
+                    let _method_binders=program.binder_scope(&method.type_params);
                     let mut locals = local_types_from_params(&method.params);
                     crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
                         if let Stmt::Return(Some(value)) = stmt {
@@ -2743,6 +2791,7 @@ fn collect_type_facts(
                     collect_unknown_boundary_escapes(constructor_usage, ty, declared, into);
                 }
                 if let Some(body) = &constructor.body {
+                    let _constructor_binders=program.binder_scope(&constructor.type_params);
                     let mut locals = local_types_from_params(&constructor.params);
                     collect_block_facts(body, ty, program, declared, true, &mut locals, into);
                 }
@@ -3000,6 +3049,54 @@ fn collect_block_facts(
 /// Entering an erased reference slot retains the constructed source object.
 /// A payload box is not a substitute for a canonical, cloneable Java handle.
 /// Reuse this boundary rule for declarations, fields, returns, casts and calls.
+fn native_sequence_source_actual_type(
+    value: &Expr, owner: &TypeDecl, program: &StorageFactContext<'_>,
+    declared: &SourceStorageNames, locals: &BTreeMap<String,JavaType>,
+) -> Option<JavaType> {
+    let actual=match value {
+        Expr::New {ty,body:None,..}=>ty.clone(),
+        Expr::This=>return Some(JavaType::Named {name:owner.name.clone(),args:vec![]}),
+        Expr::Var(name)=>locals.get(name).cloned().or_else(||owner.members.iter().find_map(|m|match m { Member::Field(f) if f.name==*name=>Some(f.ty.clone()), _=>None }))?,
+        Expr::Call {resolved:Some(call),..}=>{
+            let returned=crate::types::without_nullable(&call.return_type);
+            if let Some(decl)=source_type_decl(program,&call.declaring_type,declared)
+                && let JavaType::Named {name,args}=returned
+                && args.is_empty() && !name.contains('.')
+                && (decl.type_params.contains(name) || decl.members.iter().any(|m|matches!(m,Member::Method(method) if (method.rust_name.as_deref()==Some(call.rust_name.as_str()) || method.name==call.rust_name) && method.type_params.contains(name))))
+            { return None; }
+            call.return_type.clone()
+        },
+        Expr::FieldAccess(receiver,field)=>{
+            let receiver_ty=if matches!(receiver.as_ref(),Expr::This) {JavaType::Named {name:owner.name.clone(),args:vec![]}}
+                else if let Expr::Var(name)=receiver.as_ref() {
+                    locals.get(name).cloned().unwrap_or_else(||JavaType::Named{name:name.clone(),args:vec![]})
+                } else {native_sequence_source_actual_type(receiver,owner,program,declared,locals)?};
+            let name=declared_type_name(&receiver_ty,&owner.name,declared)?;
+            let decl=source_type_decl(program,&name,declared)?;
+            // Unsubstituted generic field occurrences have no concrete owner
+            // certificate. Generic holder transport is a separate obligation.
+            if !decl.type_params.is_empty() {return None;}
+            decl.members.iter().find_map(|m|match m {Member::Field(f)if f.name==*field=>Some(f.ty.clone()),_=>None})?
+        },
+        Expr::Binary {op:crate::java_ir::BinaryOp::Assign,right,..}=>return native_sequence_source_actual_type(right,owner,program,declared,locals),
+        Expr::Cast {expr,..}=>return native_sequence_source_actual_type(expr,owner,program,declared,locals),
+        _=>return None,
+    };
+    if storage_sequence_type_is_binder(&actual,program) {return None;}
+    Some(actual)
+}
+
+fn storage_sequence_type_is_binder(ty:&JavaType,program:&StorageFactContext<'_>)->bool {
+    matches!(crate::types::without_nullable(ty),JavaType::Named{name,args} if args.is_empty() && !name.contains('.') && program.method_binders.borrow().contains(name))
+}
+
+fn source_call_sequence_target_is_binder(call:&crate::java_ir::ResolvedCall,target:&JavaType,program:&StorageFactContext<'_>,declared:&SourceStorageNames)->bool {
+    let JavaType::Named{name,args}=crate::types::without_nullable(target)else{return false;};
+    if !args.is_empty()||name.contains('.') {return false;}
+    let Some(owner)=source_type_decl(program,&call.declaring_type,declared)else{return false;};
+    owner.type_params.contains(name)||owner.members.iter().any(|m|matches!(m,Member::Method(method) if (crate::java_signature::source_method_rust_name(method)==call.rust_name || method.name==call.rust_name) && method.type_params.contains(name)))
+}
+
 fn record_erased_reference_storage(
     target: &JavaType,
     value: &Expr,
@@ -3009,14 +3106,30 @@ fn record_erased_reference_storage(
     locals: &BTreeMap<String, JavaType>,
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
-    if !crate::semantic_analysis::java_type_is_native_object(
-        target,
-        owner,
-        program,
-        program.erasure_facts,
-    ) {
+    let native_sequence=!storage_sequence_type_is_binder(target,program)
+        && crate::effective_facts::EffectiveFacts::new(program.erasure_facts)
+            .native_sequence_reference_carrier(crate::types::without_nullable(target));
+    if native_sequence {
+        match value {
+            Expr::Ternary {then_expr,else_expr,..} => {
+                for branch in [then_expr,else_expr] { record_erased_reference_storage(target,branch,owner,program,declared,locals,into); }
+            },
+            Expr::Cast {expr,..} => record_erased_reference_storage(target,expr,owner,program,declared,locals,into),
+            _ => if let Some(actual)=native_sequence_source_actual_type(value,owner,program,declared,locals)
+                && let Some(name)=declared_type_name(&actual,&owner.name,declared)
+                && let Some(decl)=source_type_decl(program,&name,declared)
+                && crate::java_sequence_plan::source_type_implements_native_sequence(decl,program,program.erasure_facts)
+                && let Some(storage)=into.get_mut(&name)
+            {
+                // This reference crosses a native view ABI. Materialize its
+                // one canonical Local header before constructors/signatures;
+                // no result edge or new Sync demand is created here.
+                storage.borrowed_object_dispatch=true;
+            },
+        }
         return;
     }
+    if !crate::semantic_analysis::java_type_is_native_object(target,owner,program,program.erasure_facts) { return; }
     match value {
         Expr::New { ty, body: None, .. } => {
             if let Some(name) = declared_type_name(ty, &owner.name, declared)
@@ -3489,7 +3602,7 @@ fn collect_anonymous_body_facts_from_expr(
         }
     }
     if let Expr::Call {
-        receiver, resolved, ..
+        receiver, resolved, name, args, ..
     } = expr
     {
         let mut env = crate::types::TypeEnv::new();
@@ -3499,6 +3612,18 @@ fn collect_anonymous_body_facts_from_expr(
         for member in &owner.members {
             if let Member::Field(field) = member {
                 env.insert_field(field.name.clone(), field.ty.clone());
+            }
+        }
+        if let Some(receiver)=receiver.as_deref()
+            && program.sequence_ingress_candidates.contains(&(name.clone(),args.len()))
+            && !crate::effective_facts::EffectiveFacts::new(program.erasure_facts)
+                .has_parsed_source_definition(&crate::types::infer_expr_type(receiver,&env))
+            && let Some(abi)=crate::call_plan::facade_abi_for_receiver_call(receiver,name,args,program.erasure_facts,&program.native_ingress_index,&env)
+        {
+            for (index,argument) in args.iter().enumerate() {
+                if let Some(target)=program.sequence_formals.get(&abi.key).and_then(|parameters|parameters.get(&index))
+                    && crate::effective_facts::EffectiveFacts::new(program.erasure_facts).native_sequence_reference_carrier(crate::types::without_nullable(target))
+                { record_erased_reference_storage(target,argument,owner,program,declared,locals,into); }
             }
         }
         if let Some(append) =
@@ -3708,6 +3833,8 @@ fn collect_anonymous_body_facts_from_expr(
                     }
                 }
                 for (argument, target) in args.iter().zip(&call.arg_target_types) {
+                    if crate::effective_facts::EffectiveFacts::new(program.erasure_facts).native_sequence_reference_carrier(crate::types::without_nullable(target))
+                        && source_call_sequence_target_is_binder(call,target,program,declared) {continue;}
                     record_erased_reference_storage(
                         target, argument, owner, program, declared, locals, into,
                     );
@@ -3788,6 +3915,7 @@ fn collect_anonymous_body_facts_from_expr(
                     if let Member::Method(method) = member
                         && let Some(body) = &method.body
                     {
+                        let _method_binders=program.binder_scope(&method.type_params);
                         let mut closure_locals = locals.clone();
                         closure_locals.extend(local_types_from_params(&method.params));
                         collect_block_facts(
@@ -6379,5 +6507,81 @@ mod qualified_descriptor_native_callback_review_tests {
         let p=plan("interface Supplier<T>{T get();}class NativeCell{int value;}class SourceCell{int value;}class Host{static java.util.function.Supplier<Integer> ROOT=nativeFactory();static java.util.function.Supplier<Integer> nativeFactory(){NativeCell c=new NativeCell();return ()->++c.value;}static Supplier<Integer> sourceFactory(){SourceCell c=new SourceCell();return ()->++c.value;}}");
         assert!(p.facts("NativeCell").unwrap().threaded());assert!(!p.facts("SourceCell").unwrap().threaded(),"{p:?}");
         assert!(!p.native_capture_targets.keys().any(|(origin,_)|matches!(origin,crate::facts::CaptureOrigin::Method{method_name,..}if method_name=="sourceFactory")));
+    }
+}
+
+#[cfg(test)]
+mod checked_split_sequence_ingress_tests {
+    use super::*;
+    const SEQ:&str=r#"class Seq implements java.lang.CharSequence {
+        public int length(){return 1;} public char charAt(int i){return 'x';}
+        public java.lang.CharSequence subSequence(int a,int b){return "x".subSequence(a,b);}
+        public String toString(){return "x";}
+    }"#;
+    fn planned(source:&str)->StoragePlan {
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
+        let usage=crate::usage::analyze_usage_with_facts(&resolved.program,&facts);
+        plan_storage_strategies_from_facts(&resolved.program,&usage,&facts)
+    }
+    #[test]
+    fn checked_split_sequence_ingress_fresh_new_uses_actual_native_formal() {
+        let source=format!("import java.util.regex.Pattern; {SEQ} class Use {{static String[] run(){{Pattern p=Pattern.compile(\"x\");return p.split(new Seq());}}}} ");
+        let plan=planned(&source);let p=plan.facts("Seq").unwrap();
+        assert!(p.borrowed_object_dispatch,"{p:?}");assert!(plan.placement("Seq").shared());assert!(!plan.placement("Seq").sync());
+    }
+    #[test]
+    fn checked_split_sequence_ingress_declarations_returns_conditionals_and_source_formals() {
+        for body in [
+            "java.lang.CharSequence value = new Seq();",
+            "void make(){java.lang.CharSequence value = new Seq();}",
+            "java.lang.CharSequence value; void set(){value=new Seq();}",
+            "java.lang.CharSequence make(boolean flag){return flag?new Seq():null;}",
+            "void accept(java.lang.CharSequence value){} void invoke(){accept(new Seq());}",
+        ] {
+            let plan=planned(&format!("{SEQ} class Use {{{body}}}"));
+            assert!(plan.facts("Seq").unwrap().borrowed_object_dispatch,"{body}");
+        }
+    }
+    #[test]
+    fn checked_split_sequence_ingress_source_shadow_and_unknown_facet_decline() {
+        let shadow=planned("interface CharSequence {} class Seq implements CharSequence {} class Pattern {String[] split(CharSequence value){return null;}} class Use {static String[] run(){Pattern p=new Pattern();return p.split(new Seq());}}");
+        assert!(!shadow.facts("Seq").unwrap().borrowed_object_dispatch);
+        let unknown=planned("class Parent {} class Seq extends Parent {} class Use {java.lang.CharSequence make(){return (java.lang.CharSequence)new Seq();}}");
+        assert!(!unknown.facts("Seq").unwrap().borrowed_object_dispatch);
+    }
+    #[test]
+    fn checked_split_sequence_ingress_method_binder_does_not_become_same_leaf_class() {
+        let decl=SEQ.replace("class Seq ","class T ");
+        let plan=planned(&format!("import java.util.regex.Pattern; {decl} class Use {{static <T extends java.lang.CharSequence> String[] run(T value){{Pattern p=Pattern.compile(\"x\");return p.split(value);}}}}"));
+        assert!(!plan.facts("T").unwrap().borrowed_object_dispatch);
+        let plan=planned(&format!("import java.util.regex.Pattern; {decl} class Use {{static <T extends java.lang.CharSequence> String[] run(T value){{Pattern p=Pattern.compile(\"x\");return p.split(value);}} static String[] concrete(){{Pattern p=Pattern.compile(\"x\");return p.split(new T());}}}}"));
+        assert!(plan.facts("T").unwrap().borrowed_object_dispatch,"binder scope must end before the next callable");
+    }
+    #[test]
+    fn checked_split_sequence_ingress_sync_result_does_not_upgrade_input() {
+        let plan=planned(&format!("import java.util.regex.Pattern; {SEQ} class Use {{static String[] output;static void run(){{Pattern p=Pattern.compile(\"x\");output=p.split(new Seq());}}}}"));
+        assert!(plan.placement("Seq").shared());assert!(!plan.placement("Seq").sync());
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        assert!(!facts.native_retained_inputs.values().any(|contract|contract.rust_path.starts_with("Pattern::split_")));
+    }
+}
+
+#[cfg(test)]
+mod checked_split_sequence_formal_catalog_tests {
+    use super::*;
+    #[test]
+    fn checked_split_sequence_ingress_formal_requires_unambiguous_exact_arity() {
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        let model=facts.external_api_argument_effect_facts.iter().find(|effect|effect.receiver_type.as_deref()==Some("Pattern")&&effect.method_name=="split"&&effect.arg_count==Some(1)&&effect.parameter_index==0).cloned().expect("native descriptor");
+        let key=model.callable_key().unwrap();
+        assert!(native_sequence_ingress_formals(&facts).get(&key).is_some_and(|p|p.contains_key(&0)));
+        let mut conflict=model.clone();conflict.parameter_type=Some(JavaType::String);facts.external_api_argument_effect_facts.push(conflict);
+        assert!(!native_sequence_ingress_formals(&facts).get(&key).is_some_and(|p|p.contains_key(&0)),"same-key differing formal types are no positive certificate");
+        facts.external_api_argument_effect_facts.retain(|effect|effect.receiver_type.as_deref()!=Some("Pattern")||effect.method_name!="split");
+        let mut generic=model;generic.arg_count=None;facts.external_api_argument_effect_facts.push(generic);
+        assert!(!native_sequence_ingress_formals(&facts).get(&key).is_some_and(|p|p.contains_key(&0)),"universal arity cannot create this formal");
     }
 }

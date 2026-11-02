@@ -2,6 +2,27 @@ Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
 
+Latest source batch passes66 distinct focused checks and cargo check --tests,
+with2147 source/runtime/test/script/Cargo hashes, modes, symlinks and exact census
+unchanged. It repairs conditional native qualifiers escaping generic binders,
+contextual fresh Arrays.asList child conversions, owned Local/Sync stream sink
+and traversal foundations, and checked UTF16 String/Pattern split. Live source
+CharSequence inputs materialize canonical headers independently of fresh result
+array domains; split preserves original operation order, null/error behavior,
+UTF16 units and limit semantics, including null trailing cells after real matches.
+Fresh array wrappers preserve already completed Result witnesses.
+
+The first main epoch passed65 controls, then the additional existing nullable-list
+control exposed its thin Rust caller's checked Result ABI. Only that Rust adapter
+changed; original Java and expected value2 are byte/semantically unchanged and
+independently verified on Java twice. The second epoch reran that control and
+final checks; all other65 inputs stayed unchanged. No assertion was removed.
+The earlier missing Enumeration declaration no longer blocks this control.
+Evidence: io-stream-foundation-main-integration/main-validation-r2/
+final-combined-audit.json. A new frozen producer/corpus preservation run is still
+required; the completed R29 measurements below remain the broad reference.
+No additional corpus acceptance or source-stream factory activation is claimed.
+
 Source commit4537016d8823efa1be7a0e8441a87682b9ca82dd repairs identical mapped
 numerical value ABI, consuming owned optional carriers, and positive typed Item
 transport for source spliterators. Main verification passes40 distinct controls
