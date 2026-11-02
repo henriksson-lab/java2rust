@@ -230,7 +230,7 @@ Gamma ACCEPTED at S1 (one of eight)
 s1/gamma-acceptance-audit.json records the requirement review. All47 original
 production files+client compile;333 exact IEEE/text/state observations, focused
 semantic and previous-interface/outer-Supplier tests pass. Field121, Core contract
-and oracle, CSV32, RNG1.0 native12601 and source642865 preservation pass exactly.
+and oracle, CSV32, RNG1.0 native 12,601 and source64 2,865 preservation pass exactly.
 RNG source64 is measured in its original11-file closure: using its old caller
 against the larger24-file native context exposed two caller array-ABI mismatches,
 so matching-scope translation/oracle was run rather than changing library code.
@@ -3636,7 +3636,7 @@ S41 verified source-interface boundary and nullable borrowed returns/getters
 
 
 S41 terminal285c first-five audit and canonical interface self views
-- Fresh285c preservation results terminal11/12; onlyCSVfails10compileerrors/2invalid. Gamma47closure333 andCombinatorics57closure1837 exact Java/Rust output bytes independently checked; protected runtime/pipeline/callers andall1999 frozeninputs remainunchanged. Currentroot atthisaudit differs onlythe previouslyrecordedtestharnessfollowup. See nullable-borrowed-return-preservation-audit.json. Field121/Core11/Fraction1560/BigFraction1318/RNGnative12601/source642865 gatespass; RNG1.0 doesnotaccept RNG1.6client.
+- Fresh285c preservation results terminal11/12; onlyCSVfails10compileerrors/2invalid. Gamma47closure333 andCombinatorics57closure1837 exact Java/Rust output bytes independently checked; protected runtime/pipeline/callers andall1999 frozeninputs remainunchanged. Currentroot atthisaudit differs onlythe previouslyrecordedtestharnessfollowup. See nullable-borrowed-return-preservation-audit.json. Field121/Core11/Fraction1560/BigFraction1318/RNG native 12,601/source64 2,865 gatespass; RNG1.0 doesnotaccept RNG1.6client.
 - First-five285c refresh terminal:CLI26/82errors;RNG8/426errors/1invalid;Gamma47/333exact;Combinatorics57/1837exact;Codec80+128resources/618errors/18invalid/2unsupportedmembers/9reachableNoop. Independent original/staged bytes andsource/resourcecensus verifiedfromexactGitpins; originaljavac0. first-five-285c-refresh-audit.json. No scopeexclusions or newacceptance.
 - Properties285c originaldomain0/load0(21observations),gen0/still13errors. Renewedproperties-rewrite-audit.json explicitlysupersedesoldEnumerationplaceholderdescription:cursorcoreisreal, but canonicalheterogenousowner/live defaults/precisefactories/retainedbucketnodes needredesign. FlatVecmapcannotexpress audited reentrantConcurrentHashMap traversal.
 - RNGreduced originalRngInterfaceViewProbe Java0,gen0,11E0308. Generateddefault passes&Self to&mutdynParent;companionpassesRefMutpayload ratherthancanonicalhandle. Diagnosticcopyusescanonicalclone_box/ownedupcast/borrow,passes6originalbranches andindependentstatefulactual-defaultcaller:identitytokensmatch,escapingcallbackseescounter18afterparent/childviewsdrop. Savedpatchdiagnosticonly. Wholepathaudit rng-interface-view-rewrite-audit.json precedesgeneralfix.
@@ -3667,7 +3667,7 @@ S41 retained primitive supplier streams and typed native contracts
 - Fresh69errorRNGalsoexposesretainingconstructor/stagingownedthis asClone(&self),6as_ref/40mismatch/3upcast/2Fn constraints. Reduced6branchOwnedInterfaceSelfProbe originalJava0;46240freshgeneration/checkrunning on9f60. Auditthatcanonicalownedreference path beforechoosingnextbatch; do notaddFn/Clone/Sizedbounds, clonepayloads orborrowstoredreferences.
 
 S41 preservation cache recovery and owned interface this entry
-- Original9f60preservation35763terminal:Gamma333/Combi1837/Field121/RNGnative12601/source642865 pass,CSV10codeerrors. Coreconsumer/Fractiontranslation failedofflinecachelookup(num-bigint), dependentFractionbehavior skipped. /tmpCARGO_HOMEregistry/index/cache disappearedexternally; namedtargets remained, filesystemfreegrew82GiB; nobroaddeletionbyroot. Restored30lockedcratesfromexistingglobalcache, eacharchiveSHA256matcheslock;offlineCargoJavaMathmetadata succeeds. offline-registry-restore.json.
+- Original9f60preservation35763terminal:Gamma333/Combi1837/Field121/RNG native 12,601/source64 2,865 pass,CSV10codeerrors. Coreconsumer/Fractiontranslation failedofflinecachelookup(num-bigint), dependentFractionbehavior skipped. /tmpCARGO_HOMEregistry/index/cache disappearedexternally; namedtargets remained, filesystemfreegrew82GiB; nobroaddeletionbyroot. Restored30lockedcratesfromexistingglobalcache, eacharchiveSHA256matcheslock;offlineCargoJavaMathmetadata succeeds. offline-registry-restore.json.
 - Recovery33178terminal0/reapedrerunonly4affected/skippedgates:Core0,Fractiontranslation0,Fraction1560/BigFraction1318exact. Originalfailure evidence preserved. Combined11/12pass;CSV10onlycodefailure; nofullpreservationclaim. IndependentGamma333/Combi1837exactbytes andallprotectedinputguardsverified;primitive-stream-factories-preservation-audit.json. Currentfrozenmanifestdeltaonlynewlower.rsownedThisfollowup; noexistingruntime/pipeline/Java callersmodified.
 - OwnedInterfaceSelfProbe46240originalJava0(6branches),generation0/18errors (12&Self:Base traitbound,6mismatch). DefaultsuseClone(&self) orBox<&Self>forretainingconstructors/returnthis. Diagnosticclone_box/upcastcopy73821passesoriginal6branchesandindependentactualdefaultCaller; identitytokensmatch/retainedHolderdraws1..5afterotherviewsdrop. FirstthinCaller40243failedbecauseHolderdrawreturnsResult; correctedcallerunwraponly. Diagnosticgeneratedpatchnotdeliverable.
 - Wholepathaudit rng-owned-self-rewrite-audit.json beforegeneralfix:canonicaldefaultinterfaceowneradapterextendsOwnedargument/return slots;bothshaped/explicitargumentadmissionrecoversownerbeforeABImatching. Existingcanonicalclone_box+ownedChild->ParentInto contractsreused, noFn/Clone/Sizedbounds orpayloadcopies. PermanentOwnedInterfaceSelfProbe+owned_interface_self_contracts; focused36056live. Newfollowuphasnobroadmeasurementclaim;9f60RNG69stilllatestfullscope.
@@ -4824,3 +4824,54 @@ new rounding19 two paths, bytes4, existing numeric4, borrowed facade1, rounding2
 and staticString2. No full corpus acceptance is inferred from focused checks.
 Only preguard test additions were unchanged19fixture/harness and removal of an
 extra EOF blank from the new mapped Rust harness. Original Java bytes unchanged.
+
+2026-11-02: R29 full measurements complete and independently audited
+
+Verified source4537016 (40 distinct focused checks/check-tests0,2132 guarded
+inputs) built opt1/debug0 in241.804s; producer07d79274f333cf4e406d488c1d188704be2b20de6ccf119d604775373193f99e,
+88222432bytes, actualCargo profile asserts/overflow true. Exact committed source
+blob/executable-mode proof is r29-producer/source-equivalent-commit.json.
+Rootfirst-five36622 terminal/reaped1, independent auditor50665 reaped0:
+first-five-r29-prepared/final-audit.json. All five complete: CLI78/RNG3/Gamma0/
+Combi0/Codec397; all original/staged source/resource/POM bytes and source encoding,
+imports, pin Git status and producer/script/source hash/mode/census guards pass.
+Codec retains128resources/233815 bytes,18 invalid/two unsupported members/nine
+no-op callsites. CLI retains two invalid/three no-op callsites. No new acceptance.
+
+Full12 controller16996 terminal/reaped1,2352.18s:11PASS, CSVonlyFAIL17errors/two
+invalid files; all12 completed, zero skips. Independent final audit saved at
+r29-preservation-control/final-audit.json. Gamma333/Combi1837/Field121/Core11files,
+Fraction1560/BigFraction1318 match Java. RNG native 12,601/source64 2,865 observations
+retain strict IEEE verifier comparison; decimal formatting is not byte-equality.
+Post-reap guards:2132 snapshot hashes/modes/census,322 original callers/scripts,
+899 original pinned files, producer/metadata/helpers/links all true. CSV17 primary
+message multiset equalsR28 but remains required and does not pass behavior.
+R29 restores the mapped value/Core optional regressions; all-eight acceptance2/8.
+
+Exact current-source private IO prefix95412 completed/reaped0 after1618.853s
+analysis; diagnostic hooks stop before lowering, no generated-body edits/main
+writes. Source/runtime/script/Cargo/pin guards pass; frozen diagnostic library
+and static helper retained. Current native report18 invalid paths/five nonnative
+leaves plus one varargs-initializer conversion family. First seed is retained
+Iterable<? extends CharSequence> child0 into generic Uncheck.u; the conditional
+path later propagates onto UncheckedFilterReader.off:int. Original independent
+Files-write reduction83638 and nativeIO-free mutable sequence reduction1541
+both JVMpass twice and frozenR29 emission fails exact scalar[0] diagnostic.
+Earlier Set/OpenOption reduction remains JVMpass/emitpass negative evidence.
+
+Private root repair22629 reaped1 preserves4pure passes, generated zero invalid
+paths then two actual Arrays.<CharSequence>asList element-view E0308 peroutput.
+V1source/generated/frozenproducer archived. V2 private40510 is guarded focused
+verification of endpoint authority, scoped-binder projection and contextual fresh
+varargs child conversion; Java fixture unchanged. No full IO rerun or acceptance.
+See io-generic-contract-repair/entry-audit.json and failed-v1-audit.json.
+
+Parallel private evidence: owned-stream-foundation-sealed/handoff.json10checks+
+check-tests pass, all2137 inputs unchanged; no factory activation. CLI binding
+witness proves all six raw List declarations using exact original environment,
+plus Unicode/raw-span controls, but needs original syntax IDs and a distinct
+canonical Object ABI qualifier/producer receipts before atomic activation.
+Checked-split grammar spans13260 JVM rows match the selected real kernel; valid
+unsupported lookaround1560rows remain unselected/explicit limit. NativeString32
+runtime probe passes standalone/production privately; live source CharSequence
+placement/alias/timing remains under audit. None of these accepts another corpus.

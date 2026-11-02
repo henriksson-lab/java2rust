@@ -2,52 +2,68 @@ Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
 
-Main2399735b2ccb734ca3cce1e62d5916a15a1cb274 includes signed BigInteger byte
-arrays, native String static-array/constant producers and qualified source/native
-owner identity repairs. Latest main verification passes220 distinct controls and
-cargo check --tests. Frozen optimized R28 SHAe5721b9898dd989409cb337ae70987a72aa149dc40ee43359bc2eee53ef44d92
-has actual Cargo opt1/debug0/testfalse provenance and2122 exact committed Git
-blob/mode proofs. Its pure first-five measurements are complete: CLI78 errors,
-RNG3, Gamma53, Combinatorics53 and Codec397 (previously489). CLI still has two
-invalid files/three no-op call sites; Codec has18 invalid files, two unsupported
-members and nine no-op call sites. No new corpus is accepted by these counts.
-All measured inputs, resources, pins, encodings and producer guards pass.
+Source commit4537016d8823efa1be7a0e8441a87682b9ca82dd repairs identical mapped
+numerical value ABI, consuming owned optional carriers, and positive typed Item
+transport for source spliterators. Main verification passes40 distinct controls
+and cargo check --tests; all2132 source/runtime/test/script/Cargo inputs and exact
+census were unchanged. No source factory or stream traversal activation follows
+from the Item prerequisite alone.
 
-R28 full12 preservation is complete: four passes, six failures and two behavior
-steps skipped because their translation prerequisite failed. Gamma, Combinatorics,
-Field and Fraction each fail53 E0425 errors:44 BigInteger and nine BigDecimal
-mapped arguments become Rust type markers instead of values. Core fails eight
-related markers and one separate owned Option<RoundingMode>.copied() error.
-CSV remains a required failure with17 errors/two invalid files; its primary
-message multiset matches R27. All four RNG1.0 translation/behavior gates pass,
-including exact floating bits. R28 is unpreserved; retained R27 checkpoints stand.
+Frozen R29 optimized producer SHA
+07d79274f333cf4e406d488c1d188704be2b20de6ccf119d604775373193f99e has actual
+Cargo opt1/debug0/assertions+overflow provenance,241.804s build and2132 exact
+committed blob/executable-mode proofs. Both broad controllers are complete and
+reaped: pure first-five36622 exit1 and required full12 preservation16996 exit1.
+Independent final audits recheck source/modes/census, producer/helpers, original
+pins/POM/import/encoding/resource closure and every staged byte.
 
-Three complementary changes pass combined main verification: facts-aware
-identical mapped value ABI proof, preservation of an owned optional carrier,
-and positive typed Item transport for source spliterators. Original24-case
-mapped-operand and19-case rounding fixtures pass both Rust output paths in the
-isolated combined repair. Main passes40 distinct focused checks and cargo check
---tests, with2132 protected inputs/census unchanged (controller81972 reaped0).
-Broader preservation still requires a fresh producer.
-The spliterator prerequisite preserves null/identity/callback state but does not
-activate RNG1.6 factories or complete its remaining stream and traversal backend.
+Pure full-production measurements: CLI26 sources78 errors/two invalid files/
+three no-op callsites; RNG8 sources3 errors; Gamma47 sourceszero errors;
+Combinatorics57 sourceszero errors; Codec80 sources397 errors/18 invalid files/
+two unsupported members/nine no-op callsites, plus all128 resources/233815 bytes.
+All generation/parse failures are zero. Counts alone do not accept a backend.
+Codec's397 equals R28 (R27 was489); no new causal performance or scope claim.
 
-All eight exact production closures have now had frozen-R27 entry baselines:
-CLI26, RNG8, Gamma47, Combinatorics57, Codec80 plus128resources, Lang249,
-IO253 and Text107 plus its actual declared Lang3.14 dependency246. Every original
-javac/pin/POM/import/encoding/staged-byte gate passes. Lang/IO/Text stop at a
-shared allocation-contract generation boundary (138/23/194 diagnostics), repeated
-in every module; ordinary Rust bodies are absent, so zero unsupported counters
-do not prove implementation. Diagnose that boundary first, then perform the
-required whole-path Rust rewrite audit as soon as bodies are available. Text's
-dependency is exactc8774fa, not gathered Lang3.17. Evidence and remaining backend
-obligations are recorded in apache-commons-sweep-execution.txt and the decoded
-later-entry-allocation-audit. Acceptance remains two Numbers module scopes,2/8.
+R29 full12 preservation is11 passes and required CSV failure17 errors/two invalid
+files, zero skipped gates. Gamma333, Combinatorics1837, Field121, Fraction1560,
+BigFraction1318 and Core's complete11-production-file/original-client gate match
+Java. RNG1.0 native 12,601 and source64 2,865 observations retain strict floating bits.
+All2132 snapshot inputs,899 pin files and322 original callers/scripts pass final
+post-reap guards. CSV's primary error multiset equals R28; this is comparison
+evidence, never a waiver or CSV behavior pass. All-eight acceptance remains two
+retained Numbers module scopes,2/8. R29 restores the R28 mapped-number/Core
+regressions and the R27 preservation outcome; CSV still requires restoration.
 
-R27 full12 preservation remains the restoration reference:11 passes and CSV's
-required17-error/two-invalid-file failure. Its Numbers/RNG observations and exact
-floating bits remain unchanged. R28 results above do not replace those retained
-checkpoints; the repaired candidate must complete fresh preservation.
+R28 regression history remains preserved: e5721b98/source2399735 first-five
+78/3/53/53/397 and full12 four passes/six failures/two dependency-skipped behavior
+steps. Gamma/Combinatorics/Field/Fraction each had44 BigInteger+nine BigDecimal
+Rust type-as-value markers; Core added the owned Option<RoundingMode>.copied()
+error. R29 resolves these actual gates without changing original Java sources.
+
+All eight exact production closures have frozen entry baselines: Lang249,
+IO253 and Text107 plus declared Lang3.14 dependency246 remain at shared generation
+boundaries138/23/194 in R27, rather than ordinary Rust bodies. Text dependency
+is exactc8774fa, never substituted gathered Lang3.17. Diagnose each boundary and
+repeat whole-path audit once bodies are available. Current private4537016 IO
+prefix trace preserves all253 source units and stops before lowering:18 invalid
+paths, five unsupported native leaves and one separately exposed initializer
+conversion. It identifies Iterable<? extends CharSequence> child retention into
+an opaque generic binder, later copied onto a scalar offset. Two new independent
+JVM-pass reductions reproduce the exact invalid path; the earlier Set reduction
+remains negative evidence. A private coherent endpoint/projection/fresh-varargs
+producer repair is under focused verification, not corpus acceptance.
+
+Parallel architectural work remains private: owned stream sinks/traversal and
+canonical returned-list accumulators (10 foundation checks/check-tests pass;
+actual source factories, primitive operations and real parallel still required);
+optional verified original-compilation binding certificates for all six CLI raw
+List declarations plus a DISTINCT canonical erased-header storage qualifier
+(legacy local Shared is not that ABI); checked UTF16 split through actual native
+calls/methodrefs/fresh arrays and live source CharSequence operations. Native
+source placement, crypto/resource lookup, checked collection query/removal and
+retained virtual-base/native-stream delegation remain explicit required work.
+These batches preserve the all-eight scope and do not accept helper compilation
+or placeholder native facades as full component support.
 
 Earlier preserved checkpoint
 
