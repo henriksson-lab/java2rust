@@ -45,6 +45,9 @@ pub(crate) struct NativeContractInventory {
     pub source_spliterator_plans: Vec<crate::java_spliterator_plan::SourceSpliteratorProtocolPlan>,
     /// Actual provider-to-view retention edges; these couple only domains.
     pub retained_source_providers: Vec<(NativeSlotKey, NativeSlotKey)>,
+    /// Selected native Map stores retain source headers. Their owning erased
+    /// header domain is derived physically, independently of native shells.
+    pub map_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
     pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,
 }
 
@@ -209,6 +212,7 @@ pub(crate) enum SlotResolution<'a> {
 pub(crate) struct ResolvedNativeContracts<'a> {
     signatures: &'a SignaturePlan,
     facts: &'a FactSet,
+    representations: Option<&'a crate::representation::RepresentationPlan>,
 }
 
 #[derive(Debug)]
@@ -235,7 +239,11 @@ fn satisfies(selected: StoragePlacement, required: StoragePlacement) -> bool {
 
 impl<'a> ResolvedNativeContracts<'a> {
     pub(crate) fn new(signatures: &'a SignaturePlan, facts: &'a FactSet) -> Self {
-        Self { signatures, facts }
+        Self { signatures, facts, representations: None }
+    }
+    pub(crate) fn with_representations(mut self, representations: &'a crate::representation::RepresentationPlan) -> Self {
+        self.representations = Some(representations);
+        self
     }
     pub(crate) fn shape(&self, slot: &NativeSlotKey) -> SlotResolution<'a> {
         self.signatures.native_contract_shape(&slot.node)
@@ -303,7 +311,17 @@ impl<'a> ResolvedNativeContracts<'a> {
                         SlotResolution::Resolved(view) => satisfies(placement_at(view, &target.path), required_domain),
                         _ => false,
                     });
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence {
+                let map_header_evidence = self.representations.is_some_and(|representations|
+                    inventory.map_source_header_retentions.iter()
+                        .filter(|(source,_)| *source == required.slot)
+                        .any(|(_,target)| match self.signatures.native_contract_shape(&target.node) {
+                            SlotResolution::Resolved(map) => crate::shape_projection::native_map_erased_value_header_domain(
+                                map, &target.path, self.facts, representations,
+                            ).is_some_and(|domain| satisfies(domain, required_domain)),
+                            _ => false,
+                        })
+                );
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {

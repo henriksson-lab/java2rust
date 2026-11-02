@@ -1616,6 +1616,22 @@ pub(crate) fn native_map_entry_accessor_shape(
     Some((index, shape))
 }
 
+/// Bounded physical preflight for an inline cursor factory. Its nominal
+/// descriptor may be unavailable (List.listIterator) or lack a stored header.
+/// Plan the selected operation from the actual backing value before reading
+/// the child, without recursively inferring unrelated call prefixes.
+fn native_collection_cursor_factory_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    if !(matches!(name.as_str(),"iterator")&&args.is_empty()
+        || matches!(name.as_str(),"listIterator"|"list_iterator")&&args.len()<=1){return None;}
+    let facts=ctx.facts?;let representations=ctx.representations?;
+    if resolved.as_ref().is_some_and(|call|crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)){return None;}
+    let parent=infer_expr_shape_with_context(receiver,env,ctx);
+    let crate::call_plan::CallTargetPlan::NativeCollectionMethod{method,..}=
+        crate::call_plan::plan_native_collection_receiver_call_for_type(receiver,name,Some(args),&parent.java_ty,env.type_env())? else{return None;};
+    crate::shape_projection::retained_native_collection_cursor_shape(&parent,method,facts,representations)
+}
+
 /// Physical result of selected native protocols whose getter discharges its
 /// lookup/iteration failure before returning the stored Java value. Keep a
 /// nullable stored value distinct from that discharged lookup carrier.
@@ -1638,7 +1654,8 @@ pub(crate) fn native_stored_call_result_shape(
     }
     // This preflight uses only the receiver declaration; ordinary/non-native
     // calls must not recursively infer every prefix twice.
-    let materialized = native_stream_materialized_collection_shape(receiver, env, ctx);
+    let materialized = native_collection_cursor_factory_shape(receiver, env, ctx)
+        .or_else(|| native_stream_materialized_collection_shape(receiver, env, ctx));
     let nominal = materialized.as_ref().map(|shape| shape.java_ty.clone())
         .unwrap_or_else(|| infer_expr_type(receiver, env.type_env()));
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
@@ -2171,40 +2188,8 @@ fn resolved_call_return_shape_by_java_key(
     })
 }
 
-pub(crate) fn native_cursor_shape_with_element(
-    owner: &str,
-    mut child: RustSlotShape,
-) -> RustSlotShape {
-    child.ownership = OwnershipShape::Owned;
-    if matches!(child.view, ViewShape::Str | ViewShape::Slice) {
-        child.view = ViewShape::Native;
-    }
-    let mut shape = RustSlotShape::for_storage(JavaType::Named {
-        name: owner.into(),
-        args: vec![child.java_ty.clone()],
-    });
-    shape.retain_nominal_java_type(&JavaType::Named {
-        name: owner.into(),
-        args: vec![child.nominal_java_type().clone()],
-    });
-    if child.native_allocation.shared() {
-        shape.require_native_allocation_at(&[0], child.native_allocation);
-    }
-    for (path, allocation) in &child.nested_native_allocations {
-        let mut path = path.clone();
-        path.insert(0, 0);
-        shape.require_native_allocation_at(&path, *allocation);
-    }
-    shape.nested_collection_views = child.nested_collection_views.clone();
-    if child.view != ViewShape::Native {
-        shape.nested_collection_views.push((
-            child
-                .optional_element_type()
-                .unwrap_or_else(|| child.java_ty.clone()),
-            child.view,
-        ));
-    }
-    shape
+pub(crate) fn native_cursor_shape_with_element(owner:&str, child:RustSlotShape)->RustSlotShape {
+    crate::shape_projection::native_cursor_shape_with_element(owner,child)
 }
 
 /// Optional.get clones the contained canonical Java reference. It returns an
@@ -2681,6 +2666,13 @@ fn native_java_call_expr_shape(
         }
     }
 
+    if let crate::call_plan::CallTargetPlan::NativeCollectionMethod { receiver, method, .. } = &target
+        && matches!(method, crate::call_plan::NativeCollectionMethod::Iterator | crate::call_plan::NativeCollectionMethod::ListIterator)
+        && let Some(representations)=ctx.representations
+    {
+        let parent=infer_expr_shape_with_context_and_external_index(receiver,env,ctx,external_index);
+        if let Some(cursor)=crate::shape_projection::retained_native_collection_cursor_shape(&parent,*method,facts,representations){return Some(cursor);}
+    }
     if let crate::call_plan::CallTargetPlan::NativeCollectionMethod {
         receiver, method, ..
     } = &target
@@ -5237,4 +5229,24 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         assert_eq!(env.simple_map_entry_value("type"), None);
         assert_eq!(env.immutable_collection_view_local("type__"), None);
     }
+}
+
+#[cfg(test)]
+mod inline_cursor_physical_shape_contracts {
+ use super::*;
+ #[test]fn inline_cursor_physical_shape_matches_bound_cursor_next_and_previous(){
+  let facts=FactSet::default();let reps=RepresentationPlan::default();let mut env=ShapeEnv::new();
+  let mut collection=RustSlotShape::for_storage(JavaType::Named{name:"java.util.List".into(),args:vec![crate::types::nullable_java_type(JavaType::Named{name:"java.lang.Object".into(),args:vec![]})]});
+  collection.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false);collection.erased_reference_storage.require_canonical_at(&[0]);env.insert_local_shape("values",collection);
+  let ctx=ExprShapeContext::new(None,Some(&reps),Some(&facts));
+  for(factory,operation)in [("iterator","next"),("listIterator","previous")]{
+   let factory=crate::parser::parse_expr(&format!("values.{factory}()"));let cursor=infer_expr_shape_with_context(&factory,&env,ctx);
+   assert_eq!(cursor.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
+   env.insert_local_shape("cursor",cursor);
+   let inline=Expr::Call{receiver:Some(Box::new(factory)),name:operation.into(),type_args:vec![],args:vec![],resolved:None};
+   let bound=crate::parser::parse_expr(&format!("cursor.{operation}()"));
+   let inline=native_stored_call_result_shape(&inline,&env,ctx).unwrap();let bound=native_stored_call_result_shape(&bound,&env,ctx).unwrap();
+   assert_eq!(inline,bound);assert!(crate::erased_reference_storage::canonical_header_slot(&inline,&facts));
+  }
+ }
 }

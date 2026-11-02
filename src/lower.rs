@@ -40066,7 +40066,9 @@ fn lower_erased_object_cast_to_reference_carrier(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    if !matches!(actual_shape.dispatch, DispatchShape::ErasedObject) {
+    if !matches!(actual_shape.dispatch, DispatchShape::ErasedObject)
+        && !crate::erased_reference_storage::canonical_header_slot(actual_shape, ctx.facts)
+    {
         return None;
     }
     // String's canonical carrier is a reference too. Reuse the same borrowed
@@ -67558,6 +67560,30 @@ fn lower_map_insert_args(
             .iter()
             .zip(shapes)
             .map(|(source, shape)| {
+                // Typed canonical erasure already copies any reusable source
+                // header before constructing the Object carrier. The legacy
+                // reuse adapter below reconstructs a nominal Any conversion
+                // and would discard that completed reference recipe.
+                if let Some(value) = lower_canonical_erased_reference_for_slot(
+                    source, env, &argument_slot(shape.clone()), ctx, &ExprRefinements::default(),
+                ) {
+                    return value;
+                }
+                if crate::erased_reference_storage::canonical_header_slot(&shape, ctx.facts) {
+                    let actual = physical_call_value_shape(source, env, ctx);
+                    if crate::erased_reference_storage::canonical_header_slot(&actual, ctx.facts) {
+                        // An existing Object parameter already carries the
+                        // complete header. Recover that header before any
+                        // nullable/role conversion; legacy Any recovery is a
+                        // different physical ABI.
+                        let mut owned = actual.clone();
+                        owned.ownership = OwnershipShape::Owned;
+                        let value = lower_expr_for_slot(source, env, argument_slot(owned.clone()), ctx);
+                        let value = apply_clone_recovery_decision(value,
+                            clone_recovery_decision_for_argument(source, &owned, Some(&actual), env, ctx));
+                        return apply_expr_to_slot_via_plan(value, owned, &argument_slot(shape.clone()), ctx.facts);
+                    }
+                }
                 if let Some(value) = lower_native_sam_value_argument(source, env, &shape, ctx) {
                     return value;
                 }
@@ -109583,6 +109609,11 @@ fn lower_collection_iterator_next_call_expr_for_slot(
             && effective
                 .retained_native_collection_kind(&receiver_shape.java_ty)
                 .is_some();
+    // The checked cursor returns the stored physical child. Reconstructing
+    // from JavaType alone loses erased-header layout and Sync placement.
+    let stored_result_shape = uses_checked_cursor.then(||
+        crate::expr_shape::native_stored_call_result_shape(expr, env, shape_ctx)
+    ).flatten();
     let next_result = if uses_checked_cursor {
         // A native Iterable is a retained Java iterator factory, not a slice.
         // Keep both protocol calls (and exceptions), rather than fusing the
@@ -109628,7 +109659,15 @@ fn lower_collection_iterator_next_call_expr_for_slot(
                 body: RustClosureBody::Expr(Box::new(java_null_pointer_exception_expr())),
             }],
         ));
-        let actual = sequence_get_result_element_shape_with_facts(element_ty, ctx);
+        let actual = stored_result_shape.as_ref().filter(|shape|
+            matches!(shape.java_ty, JavaType::Nullable(_))
+        ).map(|shape| {
+            let mut actual = shape.clone();
+            actual.java_ty = crate::types::without_nullable(&actual.java_ty).clone();
+            let nominal = crate::types::without_nullable(actual.nominal_java_type()).clone();
+            actual.retain_nominal_java_type(&nominal);
+            actual
+        }).unwrap_or_else(|| sequence_get_result_element_shape_with_facts(element_ty, ctx));
         return Some(apply_expr_to_slot_via_plan(
             unwrapped, actual, slot, ctx.facts,
         ));
@@ -109638,7 +109677,8 @@ fn lower_collection_iterator_next_call_expr_for_slot(
     } else {
         unwrap_result_or_panic_uncaught_java_exception(next_result)
     };
-    let actual = sequence_get_result_element_shape_with_facts(element_ty, ctx);
+    let actual = stored_result_shape.unwrap_or_else(||
+        sequence_get_result_element_shape_with_facts(element_ty, ctx));
     Some(apply_expr_to_slot_via_plan(
         next_expr, actual, slot, ctx.facts,
     ))
@@ -139938,6 +139978,54 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
             "only nullable receiver evaluation may carry `?`; the primitive overload returns bool: {wrapper_return}"
         );
     }
+    mod canonical_sync_reference_cast_contracts {
+        use super::*;
+        fn context() -> LowerCtx<'static> {
+            let mut facts=FactSet::default();facts.java_string_identity_representation=true;
+            let mut ctx=lower_test_ctx_with_facts(facts);
+            ctx.result_propagation_mode=ResultPropagationMode::Propagate;ctx
+        }
+        fn header(nullable:bool,sync:bool,canonical:bool)->RustSlotShape {
+            let mut shape=RustSlotShape::for_storage(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});
+            if nullable{shape.java_ty=crate::types::nullable_java_type(shape.java_ty);}
+            shape.native_allocation=crate::storage_strategy::StoragePlacement::new(sync,false,sync);
+            if canonical{shape.erased_reference_storage.require_canonical_at(&[]);}
+            shape.dispatch=DispatchShape::Concrete;shape.ownership=OwnershipShape::Owned;
+            shape
+        }
+        #[test]
+        fn canonical_sync_reference_cast_borrows_intrinsic_and_explicit_headers_without_consuming() {
+            let ctx=context();
+            for (sync,canonical) in [(true,false),(false,true)] {
+                for nullable in [false,true] {
+                    let actual=header(nullable,sync,canonical);let mut env=ShapeEnv::new();env.insert_local_shape("value",actual.clone());
+                    let lowered=lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).expect("positive native Object header must use borrowed reference cast");
+                    let text=emit_expr(&lowered);
+                    assert!(text.contains("java_erased_object_downcast_ref::<JavaString>"),"{text}");
+                    assert!(!text.contains(".downcast::<"),"cast cannot consume owning header: {text}");
+                    if nullable {
+                        assert!(text.contains("value.as_ref().map("),"null must remain a null result: {text}");
+                        assert!(text.contains(".cloned()"),"copy canonical String header: {text}");
+                        assert!(text.contains(".transpose()?"),"CCE must propagate after null map: {text}");
+                    } else {
+                        assert!(text.contains("std::clone::Clone::clone"),"copy canonical String header: {text}");
+                    }
+                }
+            }
+        }
+        #[test]
+        fn canonical_sync_reference_cast_declines_concrete_legacy_optional_and_foreign_slots() {
+            let ctx=context();let mut shared_legacy=header(false,false,false);
+            shared_legacy.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,false);
+            let mut foreign=header(false,true,false);foreign.java_ty=JavaType::Named{name:"foreign.Object".into(),args:vec![]};
+            let mut optional=header(false,true,false);optional.java_ty=JavaType::Named{name:"java.util.Optional".into(),args:vec![JavaType::Named{name:"java.lang.Object".into(),args:vec![]}]};
+            for actual in [header(false,false,false),shared_legacy,foreign,optional] {
+                let mut env=ShapeEnv::new();env.insert_local_shape("value",actual.clone());
+                assert!(lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).is_none(),"no canonical header proof: {actual:?}");
+            }
+        }
+    }
+
 }
 
 #[cfg(test)]
@@ -140101,6 +140189,8 @@ class TwrNullableSharedClose {
         assert!(!method.contains("__java_twr_resource.lock()"), "no guard across user close: {method}");
         assert!(!method.contains("__java_twr_resource.borrow_mut()"), "{method}");
     }
+
+
 }
 
 #[cfg(test)]

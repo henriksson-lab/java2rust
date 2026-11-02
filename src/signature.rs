@@ -2853,6 +2853,7 @@ fn collect_signature_constraints_with_optional_representations(
             &mut constraints,
         );
     }
+    index_original_storage_origins(program, &mut constraints);
     seed_verified_raw_collection_declarations(program,facts,&mut constraints);
     install_verified_erased_positions(program,facts,&mut constraints);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
@@ -3288,6 +3289,13 @@ fn seed_native_external_returns(
     }
     let mut pending = Vec::new();
     let mut append = |caller: SignatureCallableKey, body: &MethodUsageFacts| {
+        for slot in body.native_erased_copy_requirements() {
+            if let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, slot)
+                && constraints.verified_erased_positions.contains(&(node.clone(), slot.path.clone()))
+            {
+                pending.push((node, SignatureConstraint::RequiredCanonicalErasedHeaderAt(slot.path.clone())));
+            }
+        }
         for (slot, placement) in body.native_value_allocation_requirements() {
             if let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, slot) {
                 pending.push((node, native_allocation_requirement(slot.path.clone(), *placement)));
@@ -13659,7 +13667,7 @@ fn build_signature_plan_from_constraints(
         provider.native_item_slot=item_slot.or_else(||provider.physical_native_split.as_ref().and_then(|_|provider.native_item.as_ref()).and_then(|item|
             matches!(item,JavaType::Primitive(_)).then(||RustSlotShape::conservative(item.clone()))));
     }
-    let report = plan.resolved_native_contracts(facts).check();
+    let report = plan.resolved_native_contracts(facts).with_representations(representations).check();
     for issue in report
         .diagnostics
         .iter()
@@ -13843,6 +13851,27 @@ fn native_contract_inventory(
         ..NativeContractInventory::default()
     };
     let slots = source_generic_allocation_slots(program, constraints);
+    let source_identities = crate::resolve::source_type_identity_aliases(program);
+    // Read the SAME physical stored Object domain as emission. A static Map
+    // root can require a synchronized erased child even without an explicit
+    // constraint at child[1]. This demand belongs to a proven source header,
+    // never to the native payload of an unrelated typed child.
+    let erased_header_domain = |node: &SignatureDependencyNode, root: &JavaType, path: &[usize]| {
+        let mut physical = RustSlotShape::for_storage(root.clone());
+        for requirement in collection_storage_node_constraints(constraints, node).unwrap_or_default() {
+            match requirement {
+                SignatureConstraint::RequiredNativeAllocation(placement) => physical.require_native_allocation_at(&[], *placement),
+                SignatureConstraint::RequiredNestedNativeAllocation { path, placement } => physical.require_native_allocation_at(path, *placement),
+                SignatureConstraint::RequiredCanonicalErasedHeaderAt(path) => physical.erased_reference_storage.require_canonical_at(path),
+                _ => {},
+            }
+        }
+        crate::shape_projection::native_map_erased_value_header_domain(&physical, path, facts, representations)
+    };
+    let exact_source = |name: &str, decl: &TypeDecl| {
+        crate::resolve::resolve_qualified_source_alias(name, &|key| source_identities.aliases.get(key).and_then(Option::as_deref))
+            == Some(decl.name.as_str())
+    };
     inventory.source_storage_instances = slots.iter().map(|slot| (slot.owner.clone(), slot.ty.clone())).collect();
     inventory.symbolic_occurrences =
         crate::source_generic_allocations::symbolic_occurrence_paths(program, &slots);
@@ -13878,6 +13907,49 @@ fn native_contract_inventory(
         if constraints.constructors.contains_key(&key) {
             erased_producer(body, SignatureCallableKey::Constructor(key));
         }
+    }
+    // This selected Map-store provenance is distinct from historical scalar
+    // and array erasure routes. Source domain retention is necessary with
+    // either erased payload ABI; only canonical-copy admission needs the
+    // original-Java erased-position receipt.
+    let mut map_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
+        for (source_owner, source_ty, source, target) in body.native_map_source_header_retentions() {
+            let Some(target_node) = collection_storage_slot_dependency_node(constraints, body, &caller, target) else { continue; };
+            let Some(target_slot) = slots.iter().find(|slot| slot.node == target_node) else { continue; };
+            let Some(domain) = erased_header_domain(&target_node, &target_slot.ty, &target.path) else { continue; };
+            // Never re-resolve a producer's class from the destination owner.
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, "", source_owner) else { continue; };
+            if !exact_source(source_owner, decl)
+                || !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+            { continue; }
+            let target_key = NativeSlotKey { node: target_node, path: target.path.clone() };
+            let key = if let Some(source) = source {
+                let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, source) else { continue; };
+                let Some(slot) = slots.iter().find(|slot| slot.node == node) else { continue; };
+                if java_type_name_for_signature_dispatch(source_ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name)) { continue; }
+                let key = NativeSlotKey { node, path: source.path.clone() };
+                key
+            } else { target_key.clone() };
+            inventory.map_source_header_retentions.push((key.clone(), target_key));
+            if !inventory.source_protocol_providers.iter().any(|provider| provider.slot == key && provider.type_name == decl.name) {
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                    slot: key.clone(), type_name: decl.name.clone(),
+                    physical: crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name)),
+                });
+                inventory.source_storage_instances.push((source_owner.clone(), source_ty.clone()));
+            }
+            inventory.requirements.push(NativeRequirement { slot: key, placement: domain });
+        }
+    };
+    for (key, body) in usage.method_entries() {
+        if let Some(key) = method_key_for_usage(constraints, key) { map_header_retention(body, SignatureCallableKey::Method(key)); }
+    }
+    for (key, body) in usage.constructor_entries() {
+        let key = ConstructorKey::from_usage_key(key);
+        if constraints.constructors.contains_key(&key) { map_header_retention(body, SignatureCallableKey::Constructor(key)); }
+    }
+    for (key, body) in usage.field_initializer_entries() {
+        if constraints.fields.contains_key(key) { map_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
     for slot in &slots {
         for requirement in
@@ -42523,43 +42595,123 @@ mod intrinsic_generic_storage_contracts {
 fn raw_schema_java_type(java_ty:&JavaType,constraints:&[SignatureConstraint])->JavaType {
     constraints.iter().find_map(|constraint|if let SignatureConstraint::RequiredRawCollectionSchema{receipt,nominal}=constraint {let mut shape=RustSlotShape::for_storage(java_ty.clone());shape.retain_nominal_java_type(nominal);receipt.materialize(receipt.origin(),&shape).ok().map(|shape|shape.java_ty)}else{None}).unwrap_or_else(||java_ty.clone())
 }
-fn seed_verified_raw_collection_declarations(program:&Program,facts:&FactSet,constraints:&mut SignatureConstraintState){
-    let Some(context)=&facts.original_raw_collection_context else{return};
-    let requirement=|origin:Option<&crate::original_java_authority::OriginalTypeUseId>,nominal:&JavaType|context.declaration(origin?).map(|receipt|SignatureConstraint::RequiredRawCollectionSchema{receipt:receipt.clone(),nominal:nominal.clone()});
-    fn locals(body:&Block,index:Option<&crate::original_java_authority::OriginalSyntaxIndex>,context:&crate::original_java_authority::VerifiedRawCollectionContext,sets:&mut [LocalConstraintSet]){
-        let Some(index)=index else{return};
-        crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|{if let Stmt::VarDecl{original_span,ty,binding:Some(binding),..}=stmt
-            && let Some(origin)=index.declaration_at(*original_span) && let Some(receipt)=context.declaration(origin)
-            && let Some(set)=sets.iter_mut().find(|set|&set.binding==binding){push_unique_signature_constraints(&mut set.constraints,&[SignatureConstraint::RequiredRawCollectionSchema{receipt:receipt.clone(),nominal:ty.clone()}]);}});
+fn index_original_storage_origins(program: &Program, state: &mut SignatureConstraintState) {
+    use crate::original_java_authority::{OriginalSyntaxIndex, OriginalTypeUseId};
+    fn record(out: &mut HashMap<SignatureDependencyNode, OriginalTypeUseId>,
+        ambiguous: &mut HashSet<SignatureDependencyNode>, node: SignatureDependencyNode, origin: Option<&OriginalTypeUseId>) {
+        let Some(origin) = origin else { ambiguous.insert(node); return; };
+        if let Some(previous) = out.get(&node) {
+            if previous != origin { ambiguous.insert(node); }
+        } else { out.insert(node, origin.clone()); }
     }
-    fn walk(ty:&TypeDecl,context:&crate::original_java_authority::VerifiedRawCollectionContext,constraints:&mut SignatureConstraintState,req:&impl Fn(Option<&crate::original_java_authority::OriginalTypeUseId>,&JavaType)->Option<SignatureConstraint>){
-        for member in &ty.members {match member {
-            Member::Field(field)=>if let Some(requirement)=req(field.original_type_use.as_ref(),&field.ty) && let Some(set)=constraints.fields.get_mut(&FieldKey::source_field(ty,field)){push_unique_signature_constraints(set,&[requirement]);},
-            Member::Method(method)=>if let Some(set)=constraints.methods.get_mut(&MethodKey::source_method(ty,method)){
-                if let Some(requirement)=req(method.original_type_context.as_ref().and_then(|index|index.return_at(method.span)),&method.return_type){push_unique_signature_constraints(&mut set.return_constraints,&[requirement]);}
-                for(n,param)in method.params.iter().enumerate(){if let Some(requirement)=req(method.original_type_context.as_ref().and_then(|index|index.parameter_at(method.span,n)),&param.ty){push_unique_signature_constraints(&mut set.params[n],&[requirement]);}}
-                if let Some(body)=&method.body{locals(body,method.original_type_context.as_deref(),context,&mut set.locals);}
+    fn locals(body: &Block, index: Option<&OriginalSyntaxIndex>, node: &impl Fn(&BindingId, &str) -> SignatureDependencyNode,
+        out: &mut HashMap<SignatureDependencyNode, OriginalTypeUseId>, ambiguous: &mut HashSet<SignatureDependencyNode>) {
+        // Signature local collection allocates fallback IDs for ID-less
+        // declarations. Such a declaration cannot borrow a known same-name
+        // local's origin through that fallback identity; other local names,
+        // parameters and returns keep their independent authority.
+        let mut unknown_names = HashSet::new();
+        crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+            if let Stmt::VarDecl { binding: None, name, .. } = stmt { unknown_names.insert(name.clone()); }
+        });
+        crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+            if let Stmt::VarDecl { binding: Some(binding), name, original_span, .. } = stmt {
+                let origin = if unknown_names.contains(name) { None } else { index.and_then(|i| i.declaration_at(*original_span)) };
+                record(out, ambiguous, node(binding, name), origin);
+            }
+        });
+    }
+    fn walk(ty: &TypeDecl, out: &mut HashMap<SignatureDependencyNode, OriginalTypeUseId>, ambiguous: &mut HashSet<SignatureDependencyNode>) {
+        for member in &ty.members { match member {
+            Member::Field(field) => record(out, ambiguous, SignatureDependencyNode::Field { field: FieldKey::source_field(ty, field) }, field.original_type_use.as_ref()),
+            Member::Method(method) => {
+                let key = MethodKey::source_method(ty, method);
+                let index = method.original_type_context.as_deref();
+                record(out, ambiguous, SignatureDependencyNode::MethodReturn { method: key.clone() }, index.and_then(|i| i.return_at(method.span)));
+                for (n, param) in method.params.iter().enumerate() {
+                    record(out, ambiguous, SignatureDependencyNode::MethodParam { method: key.clone(), name: param.name.clone(), index: n }, index.and_then(|i| i.parameter_at(method.span, n)));
+                }
+                if let Some(body) = &method.body {
+                    locals(body, method.original_type_context.as_deref(), &|binding, name| SignatureDependencyNode::MethodLocal { method: key.clone(), name: name.into(), binding: Some(binding.clone()) }, out, ambiguous);
+                }
             },
-            Member::Constructor(ctor)=>if let Some(set)=constraints.constructors.get_mut(&ConstructorKey::source_constructor(ty,ctor)){
-                for(n,param)in ctor.params.iter().enumerate(){if let Some(requirement)=req(ctor.original_type_context.as_ref().and_then(|index|index.parameter_at(ctor.span,n)),&param.ty){push_unique_signature_constraints(&mut set.params[n],&[requirement]);}}
-                if let Some(body)=&ctor.body{locals(body,ctor.original_type_context.as_deref(),context,&mut set.locals);}
+            Member::Constructor(ctor) => {
+                let key = ConstructorKey::source_constructor(ty, ctor);
+                let index = ctor.original_type_context.as_deref();
+                for (n, param) in ctor.params.iter().enumerate() {
+                    record(out, ambiguous, SignatureDependencyNode::ConstructorParam { constructor: key.clone(), name: param.name.clone(), index: n }, index.and_then(|i| i.parameter_at(ctor.span, n)));
+                }
+                if let Some(body) = &ctor.body {
+                    locals(body, ctor.original_type_context.as_deref(), &|binding, name| SignatureDependencyNode::ConstructorLocal { constructor: key.clone(), name: name.into(), binding: Some(binding.clone()) }, out, ambiguous);
+                }
             },
-            Member::Type(child)=>walk(child,context,constraints,req),_=>{},
+            Member::Type(child) => walk(child, out, ambiguous), _ => {},
         }}
     }
-    for ty in &program.types{walk(ty,context,constraints,&requirement);}
+    state.original_storage_origins.clear();
+    let mut ambiguous = HashSet::new();
+    for ty in &program.types { walk(ty, &mut state.original_storage_origins, &mut ambiguous); }
+    for node in ambiguous { state.original_storage_origins.remove(&node); }
+}
+
+fn seed_verified_raw_collection_declarations(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
+    use crate::original_java_authority::{OriginalSyntaxIndex, OriginalTypeUseId, VerifiedRawCollectionContext};
+    let Some(context) = &facts.original_raw_collection_context else { return; };
+    let origins = constraints.original_storage_origins.clone();
+    let requirement = |node: SignatureDependencyNode, origin: Option<&OriginalTypeUseId>, nominal: &JavaType| {
+        let origin = origin?;
+        if origins.get(&node) != Some(origin) { return None; }
+        context.declaration(origin).map(|receipt| SignatureConstraint::RequiredRawCollectionSchema { receipt: receipt.clone(), nominal: nominal.clone() })
+    };
+    fn locals(body: &Block, index: Option<&OriginalSyntaxIndex>, context: &VerifiedRawCollectionContext,
+        sets: &mut [LocalConstraintSet], origins: &HashMap<SignatureDependencyNode, OriginalTypeUseId>,
+        node: &impl Fn(&BindingId, &str) -> SignatureDependencyNode) {
+        let Some(index) = index else { return; };
+        crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+            if let Stmt::VarDecl { original_span, ty, name, binding: Some(binding), .. } = stmt
+                && let Some(origin) = index.declaration_at(*original_span)
+                && origins.get(&node(binding, name)) == Some(origin)
+                && let Some(receipt) = context.declaration(origin)
+                && let Some(set) = sets.iter_mut().find(|set| &set.binding == binding) {
+                push_unique_signature_constraints(&mut set.constraints, &[SignatureConstraint::RequiredRawCollectionSchema { receipt: receipt.clone(), nominal: ty.clone() }]);
+            }
+        });
+    }
+    fn walk(ty: &TypeDecl, context: &VerifiedRawCollectionContext, state: &mut SignatureConstraintState,
+        origins: &HashMap<SignatureDependencyNode, OriginalTypeUseId>, req: &impl Fn(SignatureDependencyNode, Option<&OriginalTypeUseId>, &JavaType) -> Option<SignatureConstraint>) {
+        for member in &ty.members { match member {
+            Member::Field(field) => {
+                let field_key = FieldKey::source_field(ty, field);
+                if let Some(requirement) = req(SignatureDependencyNode::Field { field: field_key.clone() }, field.original_type_use.as_ref(), &field.ty)
+                    && let Some(set) = state.fields.get_mut(&field_key) { push_unique_signature_constraints(set, &[requirement]); }
+            },
+            Member::Method(method) => {
+                let key = MethodKey::source_method(ty, method);
+                if let Some(set) = state.methods.get_mut(&key) {
+                    if let Some(requirement) = req(SignatureDependencyNode::MethodReturn { method: key.clone() }, method.original_type_context.as_ref().and_then(|i| i.return_at(method.span)), &method.return_type) { push_unique_signature_constraints(&mut set.return_constraints, &[requirement]); }
+                    for (n, param) in method.params.iter().enumerate() {
+                        if let Some(requirement) = req(SignatureDependencyNode::MethodParam { method: key.clone(), name: param.name.clone(), index: n }, method.original_type_context.as_ref().and_then(|i| i.parameter_at(method.span, n)), &param.ty) { push_unique_signature_constraints(&mut set.params[n], &[requirement]); }
+                    }
+                    if let Some(body) = &method.body { locals(body, method.original_type_context.as_deref(), context, &mut set.locals, origins, &|binding, name| SignatureDependencyNode::MethodLocal { method: key.clone(), name: name.into(), binding: Some(binding.clone()) }); }
+                }
+            },
+            Member::Constructor(ctor) => {
+                let key = ConstructorKey::source_constructor(ty, ctor);
+                if let Some(set) = state.constructors.get_mut(&key) {
+                    for (n, param) in ctor.params.iter().enumerate() {
+                        if let Some(requirement) = req(SignatureDependencyNode::ConstructorParam { constructor: key.clone(), name: param.name.clone(), index: n }, ctor.original_type_context.as_ref().and_then(|i| i.parameter_at(ctor.span, n)), &param.ty) { push_unique_signature_constraints(&mut set.params[n], &[requirement]); }
+                    }
+                    if let Some(body) = &ctor.body { locals(body, ctor.original_type_context.as_deref(), context, &mut set.locals, origins, &|binding, name| SignatureDependencyNode::ConstructorLocal { constructor: key.clone(), name: name.into(), binding: Some(binding.clone()) }); }
+                }
+            },
+            Member::Type(child) => walk(child, context, state, origins, req), _ => {},
+        }}
+    }
+    for ty in &program.types { walk(ty, context, constraints, &origins, &requirement); }
 }
 
 fn install_verified_erased_positions(program:&Program,facts:&FactSet,state:&mut SignatureConstraintState){
     let Some(context)=&facts.original_raw_collection_context else{return};
-    fn locals(body:&Block,index:Option<&crate::original_java_authority::OriginalSyntaxIndex>,node:&impl Fn(&BindingId,&str)->SignatureDependencyNode,out:&mut HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>){if let Some(index)=index{crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|if let Stmt::VarDecl{binding:Some(binding),name,original_span,..}=stmt && let Some(origin)=index.declaration_at(*original_span){out.insert(node(binding,name),origin.clone());});}}
-    fn walk(ty:&TypeDecl,state:&mut SignatureConstraintState){for member in &ty.members{match member{
-        Member::Field(field)=>if let Some(origin)=&field.original_type_use{state.original_storage_origins.insert(SignatureDependencyNode::Field{field:FieldKey::source_field(ty,field)},origin.clone());},
-        Member::Method(method)=>{let key=MethodKey::source_method(ty,method);if let Some(index)=&method.original_type_context{if let Some(origin)=index.return_at(method.span){state.original_storage_origins.insert(SignatureDependencyNode::MethodReturn{method:key.clone()},origin.clone());}for(n,param)in method.params.iter().enumerate(){if let Some(origin)=index.parameter_at(method.span,n){state.original_storage_origins.insert(SignatureDependencyNode::MethodParam{method:key.clone(),name:param.name.clone(),index:n},origin.clone());}}}if let Some(body)=&method.body{locals(body,method.original_type_context.as_deref(),&|id,name|SignatureDependencyNode::MethodLocal{method:key.clone(),name:name.into(),binding:Some(id.clone())},&mut state.original_storage_origins);}},
-        Member::Constructor(ctor)=>{let key=ConstructorKey::source_constructor(ty,ctor);if let Some(index)=&ctor.original_type_context{for(n,param)in ctor.params.iter().enumerate(){if let Some(origin)=index.parameter_at(ctor.span,n){state.original_storage_origins.insert(SignatureDependencyNode::ConstructorParam{constructor:key.clone(),name:param.name.clone(),index:n},origin.clone());}}}if let Some(body)=&ctor.body{locals(body,ctor.original_type_context.as_deref(),&|id,name|SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:name.into(),binding:Some(id.clone())},&mut state.original_storage_origins);}},
-        Member::Type(child)=>walk(child,state),_=>{},
-    }}}
-    for ty in &program.types{walk(ty,state);}
     fn paths(ty:&JavaType,path:&mut Vec<usize>,out:&mut Vec<Vec<usize>>){out.push(path.clone());match crate::types::without_nullable(ty){JavaType::Array(child)=>{path.push(0);paths(child,path,out);path.pop();},JavaType::Named{args,..}=>for(n,child)in args.iter().enumerate(){path.push(n);paths(child,path,out);path.pop();},_=>{}}}
     for slot in source_generic_allocation_slots(program,state){let Some(origin)=state.original_storage_origins.get(&slot.node)else{continue};let mut positions=Vec::new();paths(&slot.ty,&mut Vec::new(),&mut positions);for path in positions{
         // Only native erased reads at actual structural native carrier paths.
@@ -42615,5 +42767,232 @@ fn propagate_canonical_erased_header_requirements(constraints:&mut SignatureCons
         let typed_shape=solved.fields.get(&FieldKey::source_field(owner,typed)).unwrap();assert_eq!(typed_shape.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader,"{typed_shape:?}");
         let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m && m.name=="values"{Some(m)}else{None}).unwrap();let result=solved.methods.get(&MethodKey::source_method(owner,method)).unwrap().return_shape.as_ref().unwrap();assert_eq!(result.nominal_java_type(),&method.return_type);assert_eq!(result.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod map_erased_copy_demand_contracts {
+    use super::*;
+    fn solve_context(source: &str, owned: bool) -> (Program, SignaturePlan, FactSet, RepresentationPlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        if owned {
+            let root = std::env::temp_dir().join(format!("java2rust-map-copy-authority-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir(&root).unwrap();
+            let file = root.join("Owner.java"); std::fs::write(&file, source).unwrap();
+            let original = Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest {
+                jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(), source_files: vec![file.clone()],
+                encoding: crate::original_java_authority::OriginalEncoding::Utf8, workspace: root.join("owned"),
+            }).unwrap());
+            facts.original_raw_collection_context = Some(original.raw_collection_context(&[(file, &parsed)]).unwrap());
+        }
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        let mut reps = crate::representation::plan_representations(&resolved.program, &facts);
+        let solved = solve_signatures_and_provider_storage(&resolved.program, &mut reps, &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+        let report = solved.resolved_native_contracts(&facts).with_representations(&reps).check();
+        assert!(report.diagnostics.iter().all(|d|d.rule != "source_protocol_provider"), "{:?}", report.diagnostics);
+        (resolved.program, solved, facts, reps)
+    }
+    fn solve(source: &str, owned: bool) -> (Program, SignaturePlan) {
+        let (program, plan, _, _) = solve_context(source, owned);
+        (program, plan)
+    }
+    fn layout(program: &Program, plan: &SignaturePlan, name: &str, path: &[usize]) -> crate::erased_reference_storage::ErasedReferenceLayout {
+        let owner = &program.types[0];
+        let field = owner.members.iter().find_map(|member| if let Member::Field(field)=member && field.name==name {Some(field)}else{None}).unwrap();
+        plan.fields[&FieldKey::source_field(owner, field)].erased_reference_storage.at(path)
+    }
+    const ORDINARY: &str = "import java.util.Map; import java.util.Collection; class Owner { Map<String,Object> used; Map<String,Object> untouched; Collection<Object> values() {return used.values();} }";
+    #[test]
+    fn map_erased_copy_demand_selects_only_original_owned_used_value_child() {
+        use crate::erased_reference_storage::ErasedReferenceLayout::*;
+        let (program,plan)=solve(ORDINARY,true);
+        assert_eq!(layout(&program,&plan,"used",&[1]),CanonicalHeader);
+        assert_eq!(layout(&program,&plan,"used",&[0]),LegacyOpaque);
+        assert_eq!(layout(&program,&plan,"used",&[]),LegacyOpaque);
+        assert_eq!(layout(&program,&plan,"untouched",&[1]),LegacyOpaque);
+    }
+    #[test]
+    fn map_erased_copy_demand_cannot_mint_original_authority() {
+        let (program,plan)=solve(ORDINARY,false);
+        assert_eq!(layout(&program,&plan,"used",&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+    }
+    #[test]
+    fn map_erased_copy_demand_uses_native_wildcard_read_not_payload_spelling() {
+        use crate::erased_reference_storage::ErasedReferenceLayout::*;
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} Map<String,? super Cell> used; Map<String,Cell> typed; Collection<? super Cell> values() {return used.values();} Collection<Cell> typedValues(){return typed.values();} }";
+        let (program,plan)=solve(source,true);
+        assert_eq!(layout(&program,&plan,"used",&[1]),CanonicalHeader);
+        assert_eq!(layout(&program,&plan,"typed",&[1]),LegacyOpaque);
+    }
+    #[test]
+    fn map_erased_copy_demand_reaches_constructor_alias_and_input_contract() {
+        use crate::erased_reference_storage::ErasedReferenceLayout::*;
+        let source="import java.util.Map; import java.util.Collection; class Owner { Map<String,Object> used; Collection<Object> view; Owner(Map<String,Object> input){used=input;view=used.values();} }";
+        let (program,plan)=solve(source,true);
+        assert_eq!(layout(&program,&plan,"used",&[1]),CanonicalHeader);
+        assert_eq!(layout(&program,&plan,"view",&[0]),CanonicalHeader);
+        let owner=&program.types[0];
+        let ctor=owner.members.iter().find_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}).unwrap();
+        let signature=plan.constructors.get(&ConstructorKey::source_constructor(owner,ctor)).unwrap();
+        assert_eq!(signature.params()[0].shape().erased_reference_storage.at(&[1]),CanonicalHeader);
+    }
+    #[test]
+    fn map_erased_copy_demand_visits_field_initializer_receiver() {
+        use crate::erased_reference_storage::ErasedReferenceLayout::*;
+        let source="import java.util.Map; import java.util.Collection; import java.util.HashMap; class Owner { Map<String,Object> used=new HashMap<>(); Collection<Object> view=used.values(); }";
+        let (program,plan)=solve(source,true);
+        assert_eq!(layout(&program,&plan,"used",&[1]),CanonicalHeader);
+        assert_eq!(layout(&program,&plan,"view",&[0]),CanonicalHeader);
+    }
+    #[test]
+    fn map_erased_copy_demand_projects_static_domain_to_named_source_header() {
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} static Map<String,Object> used; static Collection<Object> values(){Cell cell=new Cell();used.put(\"v\",cell);return used.values();} }";
+        let (_,plan)=solve(source,true);
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p| p.type_name.ends_with("Cell") && p.physical.shared() && p.physical.sync()),"{:?}",plan.native_contracts.source_protocol_providers);
+        let local=plan.methods.values().flat_map(|m|m.locals()).find(|local|local.name()=="cell").unwrap();
+        assert!(!local.shape().native_allocation.shared(),"source header demand must not add a native payload shell: {:?}",local.shape());
+    }
+    #[test]
+    fn map_erased_copy_demand_projects_static_domain_to_fresh_constructor_header() {
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} static class File {} static Map<String,Object> used; static Collection<Object> values(){used.put(\"v\",new Cell());return used.values();} }";
+        let (_,plan)=solve(source,true);
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p| p.type_name.ends_with("Cell") && p.physical.shared() && p.physical.sync()),"{:?}",plan.native_contracts.source_protocol_providers);
+        assert!(plan.native_contracts.source_protocol_providers.iter().all(|p|!p.type_name.ends_with("File")));
+    }
+    #[test]
+    fn map_erased_copy_demand_ambiguous_field_key_cannot_borrow_map_origin() {
+        let source="class Owner { java.lang.Object Some; java.util.Map<String,Object> some; java.util.Collection<Object> values(){return some.values();} }";
+        let (program,plan)=solve(source,true);
+        let fields=program.types[0].members.iter().filter_map(|m|if let Member::Field(f)=m{Some(f)}else{None}).collect::<Vec<_>>();
+        let key=FieldKey::source_field(&program.types[0],fields[0]);
+        assert_eq!(key,FieldKey::source_field(&program.types[0],fields[1]));
+        assert_ne!(fields[0].original_type_use,fields[1].original_type_use);
+        let mut state=SignatureConstraintState::default();index_original_storage_origins(&program,&mut state);
+        assert!(!state.original_storage_origins.contains_key(&SignatureDependencyNode::Field{field:key.clone()}));
+        assert_eq!(plan.fields[&key].erased_reference_storage.at(&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+    }
+    #[test]
+    fn map_erased_copy_demand_ambiguous_field_key_cannot_seed_raw_schema() {
+        let source="class Owner { java.lang.Object Some; java.util.List some; }";
+        let (program,plan)=solve(source,true);
+        let field=program.types[0].members.iter().find_map(|m|if let Member::Field(f)=m{Some(f)}else{None}).unwrap();
+        assert_eq!(plan.fields[&FieldKey::source_field(&program.types[0],field)].erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+    }
+    #[test]
+    fn map_erased_copy_demand_ambiguous_origin_cannot_resurrect_after_replay() {
+        let (program,_)=solve("class Owner { java.lang.Object Some; java.util.List some; }",true);
+        let fields=program.types[0].members.iter().filter(|m|matches!(m,Member::Field(_))).cloned().collect::<Vec<_>>();
+        for order in [[0,1,0],[1,0,1]] {
+            let mut replay=program.clone();replay.types[0].members=order.into_iter().map(|n|fields[n].clone()).collect();
+            let mut state=SignatureConstraintState::default();index_original_storage_origins(&replay,&mut state);
+            assert!(state.original_storage_origins.is_empty());
+        }
+    }
+    #[test]
+    fn map_erased_copy_demand_missing_origin_tombstones_known_replay() {
+        let (program,_)=solve("class Owner { java.util.List some; }",true);
+        let field=program.types[0].members.iter().find_map(|m|if let Member::Field(f)=m{Some(f.clone())}else{None}).unwrap();
+        assert!(field.original_type_use.is_some());
+        let mut missing=field.clone();missing.original_type_use=None;
+        for order in [[0,1,0],[1,0,1]] {
+            let mut replay=program.clone();replay.types[0].members=order.into_iter().map(|n|Member::Field(if n==0{field.clone()}else{missing.clone()})).collect();
+            let mut state=SignatureConstraintState::default();index_original_storage_origins(&replay,&mut state);
+            assert!(state.original_storage_origins.is_empty());
+        }
+        let mut same=program.clone();same.types[0].members=vec![Member::Field(field.clone()),Member::Field(field)];
+        let mut state=SignatureConstraintState::default();index_original_storage_origins(&same,&mut state);
+        assert_eq!(state.original_storage_origins.len(),1);
+    }
+    #[test]
+    fn map_erased_copy_demand_separates_source_sync_domain_from_owned_copy_admission() {
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} static Map<String,Object> used; static Collection<Object> values(){Cell cell=new Cell();used.put(\"v\",cell);return used.values();} }";
+        let (program,plan)=solve(source,false);
+        // The real static store requires a Sync source header independently of
+        // canonical-copy authority. Absence of owned context forbids that ABI,
+        // not the reference-domain demand mandated by Java storage.
+        assert_eq!(layout(&program,&plan,"used",&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name.ends_with("Cell")&&p.physical.sync()));
+    }
+    #[test]
+    fn map_erased_copy_demand_native_qualified_source_leaf_cannot_gain_sync() {
+        let source="class Owner { static class Object {} static java.util.Map<String,java.lang.Object> used; static java.util.Collection<java.lang.Object> values(){used.put(\"v\",new java.lang.Object());return used.values();} }";
+        let (_,plan)=solve(source,true);
+        assert!(!plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name.ends_with(".Object")&&p.physical.sync()));
+    }
+    #[test]
+    fn map_erased_copy_demand_idless_local_cannot_borrow_fallback_identity() {
+        let (program,_)=solve("class Owner { void m(java.util.List input){java.util.List foo=null;} }",true);
+        let owner=&program.types[0];
+        let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let key=MethodKey::source_method(owner,method);
+        let known=method.body.as_ref().unwrap().statements[0].clone();
+        let (name,binding)=if let Stmt::VarDecl{name,binding:Some(binding),..}=&known{(name.clone(),binding.clone())}else{panic!("resolved original local required")};
+        let mut unknown=known.clone();if let Stmt::VarDecl{binding,..}=&mut unknown{*binding=None;}
+        for order in [[0,1,0],[1,0,1]] {
+            let mut replay=program.clone();
+            let method=replay.types[0].members.iter_mut().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+            method.body.as_mut().unwrap().statements=order.into_iter().map(|n|if n==0{known.clone()}else{unknown.clone()}).collect();
+            let mut state=SignatureConstraintState::default();index_original_storage_origins(&replay,&mut state);
+            assert!(!state.original_storage_origins.contains_key(&SignatureDependencyNode::MethodLocal{method:key.clone(),name:name.clone(),binding:Some(binding.clone())}));
+            assert!(state.original_storage_origins.contains_key(&SignatureDependencyNode::MethodParam{method:key.clone(),name:"input".into(),index:0}),"unrelated parameters keep their exact origin");
+        }
+    }
+    #[test]
+    fn map_erased_copy_demand_fresh_source_domain_does_not_need_owned_copy_context() {
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} static Map<String,Object> used; static Collection<Object> values(){used.put(\"v\",new Cell());return used.values();} }";
+        let (program,plan)=solve(source,false);
+        assert_eq!(layout(&program,&plan,"used",&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name.ends_with("Cell")&&p.physical.sync()));
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());
+        assert_eq!(semantic.usage.method_entries().map(|(_,m)|m.native_map_source_header_retentions().len()).sum::<usize>(),1);
+        assert!(semantic.usage.method_entries().all(|(_,m)|m.erased_source_producers().is_empty()),"new Map provenance must not publish legacy producer facts");
+    }
+    #[test]
+    fn map_erased_copy_demand_generic_binder_cannot_promote_namesake_class() {
+        let source="import java.util.Map; import java.util.Collection; class Owner { static class Cell {} static Map<String,Object> used; static <Cell> Collection<Object> values(Cell cell){used.put(\"v\",cell);return used.values();} }";
+        let (_,plan)=solve(source,true);
+        assert!(!plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name.ends_with("Cell")),"{:?}",plan.native_contracts.source_protocol_providers);
+    }
+    #[test]
+    fn map_erased_copy_demand_fresh_source_identity_is_from_producer_owner() {
+        let source="class Producer { static class Cell {} } class Owner { static class Cell {} static java.util.Map<String,Object> used; static java.util.Collection<Object> values(){used.put(\"v\",new Producer.Cell());return used.values();} }";
+        let (program,plan)=solve(source,true);
+        let producer=program.types.iter().find(|t|t.name=="Producer").unwrap();
+        let cell=producer.members.iter().find_map(|m|if let Member::Type(t)=m{Some(t)}else{None}).unwrap();
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name==cell.name&&p.physical.sync()),"{:?}",plan.native_contracts.source_protocol_providers);
+        let owner=program.types.iter().find(|t|t.name=="Owner").unwrap();
+        let wrong=owner.members.iter().find_map(|m|if let Member::Type(t)=m{Some(t)}else{None}).unwrap();
+        assert!(plan.native_contracts.source_protocol_providers.iter().all(|p|p.type_name!=wrong.name));
+    }
+    #[test]
+    fn map_erased_copy_demand_selected_store_visits_field_initializer_producer() {
+        let source="class Owner { static class Cell {} static java.util.Map<String,Object> used=new java.util.HashMap<>(); static Object previous=used.put(\"v\",new Cell()); static java.util.Collection<Object> view=used.values(); }";
+        let (_,plan)=solve(source,true);
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name.ends_with("Cell")&&p.physical.sync()),"{:?}",plan.native_contracts.source_protocol_providers);
+    }
+    #[test]
+    fn map_erased_copy_demand_domain_validation_rejects_missing_or_wrong_map_premise() {
+        let source="class Owner { static class Cell {} java.util.Map<String,Object> used; java.util.Collection<Object> values(){Cell cell=new Cell();used.put(\"v\",cell);return used.values();} }";
+        let (_,mut plan,facts,reps)=solve_context(source,true);
+        let report=plan.resolved_native_contracts(&facts).check();
+        assert!(report.diagnostics.iter().any(|d|d.rule=="source_protocol_provider"),"compatibility checker without physical Reps cannot mint the new domain proof");
+        assert!(!plan.native_contracts.map_source_header_retentions.is_empty());
+        for (_,target) in &mut plan.native_contracts.map_source_header_retentions { target.path=vec![0]; }
+        let report=plan.resolved_native_contracts(&facts).with_representations(&reps).check();
+        assert!(report.diagnostics.iter().any(|d|d.rule=="source_protocol_provider"),"Map key position cannot prove the erased value header domain");
+    }
+    #[test]
+    fn map_erased_copy_demand_declines_source_owned_map_protocol() {
+        let source="import java.util.Collection; class Owner { static class Map<K,V> {Collection<V> values(){return null;}} Map<String,Object> used; Collection<Object> values(){return used.values();} }";
+        let (program,plan)=solve(source,true);
+        assert_eq!(layout(&program,&plan,"used",&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
     }
 }

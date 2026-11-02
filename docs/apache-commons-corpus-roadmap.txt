@@ -2,22 +2,28 @@ Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
 
-The user resumed the existing all-eight goal after the R31 transfer. The new
-main batch carries canonical erased-reference headers across native cursor
-Value/Alias edges, returned/stored nullable Iterator/ListIterator results, selected
-Map key/value child projection and checked reference casts. Actual source/String/
-null identity and Local/Sync domains are preserved.35 focused main checks and
-cargo check--tests pass,2158 protected input hashes/modes/census unchanged.
-Evidence: canonical-cursor-main-integration/final-main-audit.json under S41.
-Normal frozen producer SHA256
-eec85bd5f373b48be81b9147f1d99c4d9c764ecc66c75e974fc4c9cc0fad36c7.
+The resumed all-eight goal retains acceptance2/8. The current Map/cursor batch
+preserves canonical erased value copies for selected Map.values() operations,
+source-header retention domains and complete inline cursor child contracts.
+Synchronized Object headers use borrowed checked reference casts even when the
+expression's dispatch was normalized to Concrete. Exact original declaration
+origins gate copy ABI; source Sync retention is independently required by the
+actual static store. Ambiguous/missing origins cannot borrow raw schema authority.
 
-The unchanged full cursor routes probe removes its two iterator ABI errors;
-two legacy Map value-copy errors remain. This is not full Map acceptance.
-No full corpus was rerun for this focused batch. R31 below is the latest broad
-measurement and predates these cursor changes. Acceptance stays2/8; source
-stream factory, checked ArrayList backend and generic initializer candidates
-remain private, with explicit proof gates recorded in root HANDOVER.txt.
+65 distinct private focused checks and cargo check--tests pass. Main repeats50
+checks and cargo check--tests;2166 protected inputs remain stable and its actual
+normal producer bytes match the private producer. Frozen SHA256:
+018162909272ccf88d5aef2bf2a225aab56371806c2cf9b0164074d879aa2a0f.
+Evidence: map-copy-demand-main-integration/final-main-audit.json under S41.
+The unchanged full RawCursorRoutesProbe now compiles and returns0 like Java;
+its two remaining Map value-copy errors are resolved. This validates the probe,
+not full Map support. No corpus scope or correctness gate has been reduced.
+
+R31 below remains the latest broad measurement and predates the cursor/Map
+batches. A fresh optimized current-producer first-five/all12 preservation cycle
+is next; CSV stays mandatory. Source-stream factory integration, checked
+ArrayList/equality migration and final-frame generic initializer candidates
+remain private; root HANDOVER.txt records their concrete proof gates.
 
 The preceding checked-in batch adds owned original-Java binding analysis and a
 separate canonical erased-reference storage axis. Actual original declaration

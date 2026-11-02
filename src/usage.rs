@@ -580,6 +580,11 @@ pub struct MethodUsageFacts {
     nullable_collection_storage_flows:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     native_collection_retention_requirements: Vec<NativeCollectionStorageSlot>,
+    // A selected operation copies a stored erased value header. This is an ABI
+    // demand, not a native allocation requirement or a source copy receipt.
+    native_erased_copy_requirements: Vec<NativeCollectionStorageSlot>,
+    // Selected Map stores retain source headers independently of copy ABI.
+    native_map_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
     native_value_allocation_requirements: Vec<(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)>,
     // Fresh source allocations and `this` need no intermediate local slot.
     // Retain their concrete type until the destination's domain is solved.
@@ -884,6 +889,14 @@ impl MethodUsageFacts {
 
     pub(crate) fn native_value_allocation_requirements(&self) -> &[(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)] {
         &self.native_value_allocation_requirements
+    }
+
+    pub(crate) fn native_erased_copy_requirements(&self) -> &[NativeCollectionStorageSlot] {
+        &self.native_erased_copy_requirements
+    }
+
+    pub(crate) fn native_map_source_header_retentions(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)] {
+        &self.native_map_source_header_retentions
     }
 
     pub(crate) fn erased_source_producers(&self) -> &[(JavaType, NativeCollectionStorageSlot)] {
@@ -6523,6 +6536,42 @@ fn record_native_call_input_domains(
     else {
         return;
     };
+    // Map values views copy the backing map's actual value headers. Seed only
+    // the selected native operation; declaration authority is checked later by
+    // the signature solver at the exact receiver binding/child path.
+    if args.is_empty() && matches!(name.as_str(), "values") {
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
+        let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        if native_storage_method_for_type(receiver, name, args, &receiver_ty, &storage_types, context)
+            == Some(crate::call_plan::NativeCollectionMethod::MapValues)
+            && let Some(child) = crate::shape_projection::native_protocol_child_java_type(
+                &receiver_ty, 1, &crate::effective_facts::EffectiveFacts::new(context.facts),
+            )
+            && crate::effective_facts::EffectiveFacts::new(context.facts)
+                .native_erased_object_carrier(&child)
+            && let Some(stored) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
+                .and_then(|slot| slot.child(&[1]))
+            && !facts.native_erased_copy_requirements.contains(&stored)
+        {
+            facts.native_erased_copy_requirements.push(stored);
+        }
+    }
+    // A stored source reference needs an owning source-header domain even
+    // when its value is known non-null. Scalar nullability flow below must not
+    // be the only route retaining named or fresh Map value producers.
+    if args.len() == 2 {
+        let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+        let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        if matches!(native_storage_method_for_type(receiver, name, args, &receiver_ty, &storage_types, context),
+            Some(crate::call_plan::NativeCollectionMethod::MapInsert | crate::call_plan::NativeCollectionMethod::MapPutIfAbsent))
+            && let Some(read) = crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 1, &crate::effective_facts::EffectiveFacts::new(context.facts))
+            && crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(&read)
+            && let Some(mut target) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context).and_then(|slot| slot.child(&[1]))
+        {
+            target.ty = read;
+            record_erased_source_header_retention(&args[1], target, facts, owner, &storage_types, context);
+        }
+    }
     // Interface append can execute an overriding implementation which retains
     // its source argument. There need not be an intermediate CharSequence
     // declaration to establish this canonical provider requirement.
@@ -6655,7 +6704,7 @@ fn record_native_call_input_domains(
             .retained_native_map_kind(&receiver_ty)
             .is_some()
     {
-        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         if let Some(source) =
             native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
         {
@@ -7620,7 +7669,7 @@ fn record_stored_stream_stage_domains(
     if !matches!(name.as_str(), "map" | "filter") || args.len() != 1 {
         return false;
     }
-    let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+    let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
     let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
     let receiver_ty = crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
     let JavaType::Named {
@@ -7978,6 +8027,39 @@ fn record_retained_input_domains(
     usage.native_retained_input_domains.push((input, result, input_native, result_native));
 }
 
+/// Record source allocation/header retention without attaching a native
+/// container shell to that source, or widening branch-refined nullability.
+fn record_erased_source_header_retention(
+    expr: &Expr, destination: NativeCollectionStorageSlot, facts: &mut MethodUsageFacts,
+    owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    if let Expr::Ternary { then_expr, else_expr, .. } = expr {
+        record_erased_source_header_retention(then_expr, destination.clone(), facts, owner, types, context);
+        record_erased_source_header_retention(else_expr, destination, facts, owner, types, context);
+        return;
+    }
+    if let Expr::Binary { op: BinaryOp::Assign, right, .. } = expr {
+        record_erased_source_header_retention(right, destination, facts, owner, types, context);
+        return;
+    }
+    let source_ty = native_storage_expr_type(expr, facts, owner, types, context);
+    if usage_java_type_name(crate::types::without_nullable(&source_ty)).is_some_and(|name| types.is_type_parameter_name(name))
+        || !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(crate::types::without_nullable(&source_ty))
+    { return; }
+    let Some(name) = usage_java_type_name(crate::types::without_nullable(&source_ty)) else { return; };
+    // Resolve the source identity in the producer's actual scope, before it
+    // crosses a field/parameter destination owned by a different declaration.
+    let Some(symbols) = context.source_symbols.as_ref() else { return; };
+    let source_owner = symbols.source_type_name(name);
+    if !symbols.has_source_type(source_owner) { return; }
+    let source = native_collection_storage_slot(expr, facts, owner, types, context);
+    if source.is_none() && !matches!(expr, Expr::New { body: None, .. } | Expr::This) { return; }
+    let retention = (source_owner.to_string(), source_ty, source, destination);
+    if !facts.native_map_source_header_retentions.contains(&retention) {
+        facts.native_map_source_header_retentions.push(retention);
+    }
+}
+
 fn record_native_value_domain_storage(
     expr: &Expr,
     destination: NativeCollectionStorageSlot,
@@ -8044,7 +8126,7 @@ fn record_native_value_domain_storage(
     if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
         && context.facts.native_return_allocations.keys().any(|key| key.member_name() == name && key.arity() == args.len())
     {
-        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         let ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
         let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
         let receiver_owner = match &ty {
@@ -8707,7 +8789,7 @@ fn record_native_value_domain_storage(
         && matches!(&destination.ty, JavaType::Named { name, args }
             if args.len() == 1 && matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(), "ListIterator" | "java.util.ListIterator"))
     {
-        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         if native_storage_method(receiver, name, args, &storage_types, context)
             == Some(crate::call_plan::NativeCollectionMethod::ListIterator)
             && let Some(mut source) =
@@ -8753,7 +8835,7 @@ fn record_native_value_domain_storage(
         ..
     } = expr
     {
-        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
         if functional_value_invocation_matches(
             &receiver_ty,
@@ -8974,7 +9056,7 @@ fn record_native_value_domain_storage(
         && name == "clone"
         && args.is_empty()
     {
-        let storage_types = native_storage_type_env(&[receiver], facts, owner, types, context);
+        let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
         let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
         let receiver_ty = crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
         if matches!(receiver_ty, JavaType::Array(_))

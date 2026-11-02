@@ -256,6 +256,23 @@ pub(crate) fn native_collection_stored_child_shape(
     Some(shape)
 }
 
+/// The owning source header retained by an erased Map value is shared even
+/// when its carrier has no explicit native allocation shell (e.g. Local
+/// JavaErasedValue). Derive its domain from the same stored-child projection
+/// used by emission, and require the selected structural Map value position.
+pub(crate) fn native_map_erased_value_header_domain(
+    root: &RustSlotShape, path: &[usize], facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Option<crate::storage_strategy::StoragePlacement> {
+    let (last, prefix) = path.split_last()?;
+    let mut parent = root.clone();
+    for index in prefix { parent = native_collection_stored_child_shape(&parent, *index, facts, representations)?; }
+    if *last != 1 || EffectiveFacts::new(facts).retained_native_map_kind(&parent.java_ty).is_none() { return None; }
+    let child = native_collection_stored_child_shape(&parent, *last, facts, representations)?;
+    EffectiveFacts::new(facts).native_erased_object_carrier(&child.java_ty)
+        .then(|| crate::storage_strategy::StoragePlacement::new(true, false, child.native_allocation.sync()))
+}
+
 /// Map views retain the map allocation while projecting one stored child
 /// domain into the collection's element domain. Planning and emission must
 /// agree on this carrier: it is a live collection, not a snapshot array.
@@ -327,6 +344,68 @@ pub(crate) fn retained_native_map_view_result_shape(
     view.nested_collection_views.clear();
     view.inherit_nested_collection_views(parent);
     Some(view)
+}
+
+pub(crate) fn native_cursor_shape_with_element(
+    owner: &str,
+    mut child: RustSlotShape,
+) -> RustSlotShape {
+    child.ownership = OwnershipShape::Owned;
+    if matches!(child.view, ViewShape::Str | ViewShape::Slice) {
+        child.view = ViewShape::Native;
+    }
+    let mut shape = RustSlotShape::for_storage(JavaType::Named {
+        name: owner.into(),
+        args: vec![child.java_ty.clone()],
+    });
+    shape.retain_nominal_java_type(&JavaType::Named {
+        name: owner.into(),
+        args: vec![child.nominal_java_type().clone()],
+    });
+    if child.native_allocation.shared() {
+        shape.require_native_allocation_at(&[0], child.native_allocation);
+    }
+    for (path, allocation) in &child.nested_native_allocations {
+        let mut path = path.clone();
+        path.insert(0, 0);
+        shape.require_native_allocation_at(&path, *allocation);
+    }
+    shape.nested_collection_views = child.nested_collection_views.clone();
+    if child.view != ViewShape::Native {
+        shape.nested_collection_views.push((
+            child
+                .optional_element_type()
+                .unwrap_or_else(|| child.java_ty.clone()),
+            child.view,
+        ));
+    }
+    shape.erased_reference_storage = child.erased_reference_storage.prefix(&[0]);
+    shape
+}
+
+
+/// A selected native collection iterator owns its operation state internally.
+/// Only the stored child crosses from collection[0] to cursor[0]; the backing
+/// collection's Rc/Mutex allocation is not an allocation around the cursor.
+pub(crate) fn retained_native_collection_cursor_shape(
+    parent:&RustSlotShape, method:crate::call_plan::NativeCollectionMethod,
+    facts:&FactSet, representations:&RepresentationPlan,
+)->Option<RustSlotShape>{
+    use crate::call_plan::NativeCollectionMethod;
+    let owner=match method{NativeCollectionMethod::Iterator=>"java.util.Iterator",NativeCollectionMethod::ListIterator=>"java.util.ListIterator",_=>return None};
+    let effective=EffectiveFacts::new(facts);
+    let JavaType::Named{name,..}=crate::types::without_nullable(&parent.java_ty)else{return None;};
+    if !effective.allows_platform_hierarchy_fallback(name){return None;}
+    // Existing kind recognition is leaf-based; require an actual native owner
+    // before using it as a physical transport proof (foreign q.List declines).
+    let key=crate::stdlib::canonical_external_receiver_type_key(name);
+    let leaf=key.strip_prefix("java.util.").unwrap_or(&key);
+    if leaf.contains('.') {return None;}
+    let kind=effective.retained_native_collection_kind(&parent.java_ty)?;
+    if method==NativeCollectionMethod::ListIterator
+        && (kind!=crate::stdlib::JavaCollectionKind::List || parent.native_allocation.sync()) {return None;}
+    let child=native_collection_stored_child_shape(parent,0,facts,representations)?;
+    Some(native_cursor_shape_with_element(owner,child))
 }
 
 /// Retained element operations transfer an owned Java reference out of their
@@ -2948,4 +3027,61 @@ mod canonical_map_view_child_contracts {
         let rendered=crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&child,&facts,&crate::representation::RepresentationPlan::default()));
         assert_eq!(rendered,"JavaSyncErasedReference");
     }
+}
+
+#[cfg(test)]
+mod inline_collection_cursor_shape_contracts {
+ use super::*;
+ use crate::call_plan::NativeCollectionMethod as Method;
+ use crate::erased_reference_storage::ErasedReferenceLayout;
+ use crate::storage_strategy::StoragePlacement;
+ fn object()->JavaType{JavaType::Named{name:"java.lang.Object".into(),args:vec![]}}
+ fn collection(owner:&str)->RustSlotShape{
+  let mut value=RustSlotShape::for_storage(JavaType::Named{name:owner.into(),args:vec![optional_java_type(object())]});
+  value.native_allocation=StoragePlacement::new(true,true,false);
+  value.erased_reference_storage.require_canonical_at(&[0]);value
+ }
+ #[test]fn inline_collection_cursor_shape_rebases_nullable_canonical_child_without_backing_owner(){
+  let facts=FactSet::default();let reps=RepresentationPlan::default();let mut parent=collection("java.util.Collection");
+  parent.java_ty=optional_java_type(parent.java_ty);parent.erased_reference_storage.require_canonical_at(&[]);
+  let result=retained_native_collection_cursor_shape(&parent,Method::Iterator,&facts,&reps).unwrap();
+  assert!(!result.native_allocation.shared());assert!(result.optional_element_type().is_none());
+  assert_eq!(result.erased_reference_storage.at(&[]),ErasedReferenceLayout::LegacyOpaque);
+  let child=native_collection_stored_child_shape(&result,0,&facts,&reps).unwrap();
+  assert_eq!(child.java_ty,optional_java_type(object()));assert_eq!(child.erased_reference_storage.at(&[]),ErasedReferenceLayout::CanonicalHeader);
+  assert_eq!(crate::slot_render::rust_type_for_slot_with_facts_and_representations(&child,&facts,&reps),crate::rust_ir::RustType::Option(Box::new(crate::rust_ir::RustType::Named("JavaErasedValue".into()))));
+ }
+ #[test]fn inline_collection_cursor_shape_keeps_selected_child_domain_separate_from_cursor_state(){
+  let facts=FactSet::default();let reps=RepresentationPlan::default();
+  for sync in [false,true]{
+   let mut parent=collection("java.util.List");let domain=StoragePlacement::new(true,false,sync);parent.require_native_allocation_at(&[0],domain);
+   let result=retained_native_collection_cursor_shape(&parent,Method::Iterator,&facts,&reps).unwrap();
+   assert!(!result.native_allocation.shared());let child=native_collection_stored_child_shape(&result,0,&facts,&reps).unwrap();
+   assert_eq!(child.native_allocation,domain);
+   if sync{assert!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&child,&facts,&reps)).contains("JavaSyncErasedReference"));}
+  }
+ }
+ #[test]fn inline_collection_cursor_shape_preserves_genuine_optional_and_nested_array_view(){
+  let facts=FactSet::default();let reps=RepresentationPlan::default();let array=JavaType::Array(Box::new(object()));
+  let element=optional_java_type(JavaType::Named{name:"java.util.Optional".into(),args:vec![array.clone()]});
+  let mut parent=RustSlotShape::for_storage(JavaType::Named{name:"java.util.ArrayList".into(),args:vec![element.clone()]});
+  parent.native_allocation=StoragePlacement::new(true,true,false);parent.require_native_allocation_at(&[0,0],StoragePlacement::new(true,true,true));
+  parent.erased_reference_storage.require_canonical_at(&[0,0,0]);parent.nested_collection_views.push((array,ViewShape::ReferenceArray));
+  let before=native_collection_stored_child_shape(&parent,0,&facts,&reps).unwrap();let cursor=retained_native_collection_cursor_shape(&parent,Method::Iterator,&facts,&reps).unwrap();
+  let after=native_collection_stored_child_shape(&cursor,0,&facts,&reps).unwrap();
+  assert_eq!(before.java_ty,after.java_ty);assert_eq!(before.native_allocation,after.native_allocation);assert_eq!(before.nested_native_allocations,after.nested_native_allocations);
+  assert_eq!(before.nested_collection_views,after.nested_collection_views);assert_eq!(before.erased_reference_storage,after.erased_reference_storage);
+ }
+ #[test]fn inline_collection_cursor_shape_keeps_list_operation_and_owner_authority(){
+  let facts=FactSet::default();let reps=RepresentationPlan::default();let list=collection("java.util.List");
+  assert!(retained_native_collection_cursor_shape(&list,Method::ListIterator,&facts,&reps).is_some());
+  assert!(retained_native_collection_cursor_shape(&collection("java.util.Set"),Method::ListIterator,&facts,&reps).is_none());
+  assert!(retained_native_collection_cursor_shape(&collection("foreign.Collection"),Method::Iterator,&facts,&reps).is_none());
+  let mut sync=list.clone();sync.native_allocation=StoragePlacement::new(true,true,true);
+  assert!(retained_native_collection_cursor_shape(&sync,Method::ListIterator,&facts,&reps).is_none(),"Sync ListIterator runtime is not admitted here");
+  let mut source=facts.clone();source.type_capability_overrides.push(crate::facts::TypeCapabilityOverride{type_name:"java.util.List".into(),copy:None,clone:None,string_like:None,sequence_like:None,implements:vec![],extends:None,final_type:None,object_safe_trait:None,provenance:crate::facts::FactProvenance::ParsedSource});
+  assert!(retained_native_collection_cursor_shape(&list,Method::Iterator,&source,&reps).is_none());
+  let wrapped=RustSlotShape::for_storage(JavaType::Named{name:"java.util.Optional".into(),args:vec![list.java_ty.clone()]});
+  assert!(retained_native_collection_cursor_shape(&wrapped,Method::Iterator,&facts,&reps).is_none());
+ }
 }

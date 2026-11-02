@@ -1,7 +1,70 @@
 Apache Commons translation handover — 2026-11-02
 Workspace: /data/henriksson/github/claude/new_java2rust
 
-CURRENT RESUMED STATE — CANONICAL CURSOR BATCH
+CURRENT RESUMED STATE — MAP VALUE HEADER AND CURSOR BATCH
+The existing all-eight goal remains resumed by explicit user instruction.
+Acceptance stays2/8. The previous transfer's PAUSED/STOP text and older current
+producer references below are historical. Preserve all scopes/correctness gates;
+continue parallel semantic review under AGENTS.md. Stage/commit coherent verified
+compiling batches as the user authorized. Do not stage scratch/pins/build outputs.
+
+The source batch containing this addendum fixes selected Map.values() erased
+header copies, tracked/fresh source-header retention into native Map Object
+values, inline iterator physical result transfer, and checked casts from
+intrinsically canonical synchronized Object headers. Source header domains and
+canonical-copy admission are separate: a real static Map requires Sync source
+retention with or without owned-copy context, while CanonicalHeader layout needs
+exact original-Java erased-position authority. Separate Map-store provenance
+keeps legacy scalar/array provider routes unchanged. The native contract checker
+rederives that owning header domain with the same physical Map child projector;
+it cannot mint the new premise without its current representation context.
+The original-storage index permanently tombstones ambiguous/missing origins and
+IDless same-name local collisions, so raw schema receipts cannot borrow authority
+from another declaration. Shared runtime/callback/type-parameter names are not
+proof. No payload Clone, guessed type identity or native source-payload shell.
+
+Verified:65 distinct private focused checks PASS +cargo check--tests0; exact
+14-file source/fixture/harness content applied to main;50 main repeats PASS and
+cargo check--tests0;2166 executable input hashes/modes/census stable per root.
+The independently built private/main normal producer bytes match (opt0/debug0,
+not a test binary). Main frozen producer:
+.tmp/commons-sweep/s41/map-copy-demand-main-integration/frozen/translator-map-demand-main
+SHA256 018162909272ccf88d5aef2bf2a225aab56371806c2cf9b0164074d879aa2a0f.
+Main78333/private37981 are terminal/reaped0; seal88155 terminal/reaped0.
+Audit: .tmp/commons-sweep/s41/map-copy-demand-main-integration/final-main-audit.json.
+Private complete source/guard/proof: map-copy-demand-private-v11 under S41.
+All failed earlier epochs/diagnostic instrumentation remain scratch evidence;
+none is a deliverable or a replacement for the general source changes.
+
+The exact unchanged full RawCursorRoutesProbe now has JVM twice0, emission0,
+rustc0 and Rust runtime0 on both independently frozen producer paths. Its last
+two Map value-copy errors are gone. Diagnostics82374/53252 terminal/reaped0;
+raw-cursor-routes-after-map-demand-{v11,main}/results.json under S41. This proves
+that full probe, not the whole Map API or any additional corpus acceptance.
+Runtime coverage also checks live retained Map values, null replacement,
+source/String identity, mutation visibility and Object parameter forwarding.
+Untracked return-value producers, generic/aliased wrapper transport, Map.Entry,
+queries/virtual equality/callback mutation and Sync ListIterator remain required
+outside this slice. Sources/pins/oracle algorithms remain byte-untouched.
+
+R31 is still the latest BROAD measurement, predating both the cursor and Map
+source batches. Next measurement should use one freshly frozen optimized current
+producer across first-five and all12 preservation gates, retaining CSV's failure
+without waiver. No new broad measurements are claimed here.
+
+Parallel private work (no activation or whole-file overlays in this commit):
+A has sealed managed Spliterator runtime9/check-tests0; actual compiler birth,
+READ/WRITE destination modes and exact postpublication default-null field proof
+are in progress. Primitive/parallel/open-SPI exception scope remains required.
+B has actual Javac Object.equals dispatch authority and executing canonical
+source adapter controls; generic source-call header-copy staging and directional
+legacy/canonical equality migration are in progress. ArrayList activation is off.
+C is checking generic initializer Rust obligations against the actual postinstall
+emission frame; earlier native storage validation remains layout-only. Missing
+Clone/key or source/current-frame proof stays Pending; full generic originals
+remain required. Consult the agents' current S41 packets/checkpoint.json.
+
+PREVIOUS RESUMED STATE — CANONICAL CURSOR BATCH (6fc3499)
 The user explicitly resumed the existing all-eight goal after the R31 transfer.
 The older PAUSED/STOP instructions below describe that completed transfer and
 are superseded by this fresh resume. Retained acceptance remains2/8; keep all
