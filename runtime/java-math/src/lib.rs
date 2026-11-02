@@ -18,7 +18,7 @@ pub fn rounding_mode_null_message() -> &'static str {
 use immutable_reference::JavaImmutableReference;
 pub use integer::{
     abs, add, bit_length, divide, double_value, flip_bit, gcd, get_lowest_set_bit, hash_code,
-    int_value_exact, long_value_exact, negate, signum, subtract,
+    int_value_exact, long_value_exact, negate, signum, subtract, to_byte_array,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

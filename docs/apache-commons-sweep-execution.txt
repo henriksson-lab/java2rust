@@ -4647,3 +4647,32 @@ four failures reproduce byte-identical assertion payloads on old00d55e7 with
 the same library/helpers. No assertion weakening or all-green claim. All pair/
 control handles reaped and guards released. Full evidence and scope are in
 apache-commons-development-profile.txt and r27-cli-assembly-memo-pair/final-audit.json.
+
+2026-11-02: BigInteger signed byte arrays and allocation contracts
+The R27 Codec audit exposed a missing real BigInteger.toByteArray mapping.
+The explicit math pack now maps that API to minimal signed big-endian bytes,
+including zero's one-byte result. Every call allocates independent storage.
+Lowering recognizes freshness only for the selected mapped native BigInteger
+owner, creates the solved Local/Sync array header at birth and derives the
+actual byte-array runtime class. The existing String.toCharArray route remains
+supported. Arbitrary external Vec results acquire no freshness authority;
+source-shadowed owners remain source calls. Cheap candidate pruning precedes
+full call planning, avoiding a new planner pass for unrelated expressions.
+
+Integrated-main validation passes31 focused tests and cargo check --tests:
+20 math-runtime tests, four new integration tests, one existing native String
+array test, four source-call/rebinding tests and two char/numeric tests. Original
+Java contracts cover signed boundaries, fresh aliases, call order, array class
+and static Sync retention; unchanged Java executes through standalone and
+production translation routes. All2116 noncache executable inputs stay exact
+before/after every command. Evidence: big-integer-byte-array-main-integration/
+validation-results.json and big-integer-byte-array-entry-gated/handoff.json.
+The independent pinned Base64 JVM entry audit motivates the API but is not Rust
+Base64 parity or Codec acceptance. No full corpus rerun for this single API;
+broader measurements follow a coherent related batch. All-eight active2/8.
+
+Later baselines now run from a guarded14a1e88 source snapshot with the same
+frozen R27 producer, independently of main changes: Lang3.17 closure249,
+IO2.16.1 closure253, then Text1.12 closure353 including its declared exact
+Lang3.14 dependency. Declared ISO-8859-1 encodings are honored without changing
+pinned bytes. Results remain pending in later-three-r27/results.json.

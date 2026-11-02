@@ -41418,10 +41418,11 @@ fn lower_fresh_native_array_for_slot(
     let actual = fresh_native_array_result_shape(expr, env, ctx)?;
     let value = lower_expr_with_refinements(expr, env, ctx, refinements);
     let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let runtime_class = reifiable_runtime_type_descriptor(&actual.java_ty, ctx);
     Some(fresh_java_array_value_with_class_for_slot(
         value,
         actual,
-        Some("[C".to_string()),
+        runtime_class,
         slot,
         ctx,
     ))
@@ -41442,28 +41443,36 @@ fn fresh_native_array_result_shape(
     else {
         return None;
     };
-    if !matches!(name.as_str(), "toCharArray" | "to_char_array") {
+    // Cheap candidate pruning only. The selected target below still owns
+    // native/source authority and the operation's fresh-allocation contract.
+    if !args.is_empty()
+        || !matches!(name.as_str(), "toCharArray" | "to_char_array" | "toByteArray")
+    {
         return None;
     }
-    if !matches!(
-        plan_call_expr_with_lower_context(
-            receiver.as_deref(),
-            name,
-            args,
-            resolved.as_ref(),
-            ctx,
-            env
-        ),
-        CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {
-            method: NativeJavaInstanceMethod::StringToCharArray,
-            ..
-        })
+    match plan_call_expr_with_lower_context(
+        receiver.as_deref(), name, args, resolved.as_ref(), ctx, env,
     ) {
-        return None;
+        CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {
+            method: NativeJavaInstanceMethod::StringToCharArray, ..
+        }) => Some(RustSlotShape::for_storage(JavaType::Array(Box::new(
+            JavaType::Primitive(PrimitiveType::Char),
+        )))),
+        // This explicit mapped Java API is fresh by its native contract. Do
+        // not infer freshness from an arbitrary external owned Vec return.
+        CallExprPlan::Target(CallTargetPlan::ExternalCrateReceiver {
+            receiver_type, method_name, crate_name, rust_name, ..
+        }) if args.is_empty()
+            && matches!(receiver_type.as_str(), "BigInteger" | "java.math.BigInteger")
+            && method_name == "toByteArray"
+            && crate_name == "java_math_runtime" && rust_name == "to_byte_array"
+            && !crate::call_plan::java_type_owner_is_parsed_source(
+                &receiver_type, env.type_env(), ctx.facts,
+            ) => Some(RustSlotShape::for_storage(JavaType::Array(Box::new(
+                JavaType::Primitive(PrimitiveType::Byte),
+            )))),
+        _ => None,
     }
-    Some(RustSlotShape::for_storage(JavaType::Array(Box::new(
-        JavaType::Primitive(PrimitiveType::Char),
-    ))))
 }
 
 fn lower_java_array_clone_call(

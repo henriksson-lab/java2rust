@@ -90,3 +90,6 @@ external-pack-api jdk.big_integer java.math.BigInteger longValueExact mapped get
 external-pack-api jdk.big_integer java.math.BigInteger shiftLeft mapped getter read-only definitely-non-null params=int return=java.math.BigInteger throws=java.lang.ArithmeticException rust=shift_left rust-result=true
 external-pack-argument jdk.big_integer java.math.BigInteger shiftLeft 0 definitely-non-null read-only no-alias type=int
 external-pack-api jdk.big_decimal java.math.BigDecimal toBigInteger mapped getter read-only definitely-non-null args=0 return=java.math.BigInteger throws=java.lang.ArithmeticException rust=decimal_to_big_integer rust-result=true
+
+# toByteArray returns a freshly allocated Java signed-byte array, including zero.
+external-pack-api jdk.big_integer java.math.BigInteger toByteArray mapped getter read-only definitely-non-null args=0 return=byte[] rust=to_byte_array

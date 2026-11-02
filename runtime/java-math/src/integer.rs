@@ -33,6 +33,16 @@ impl BigInteger {
         let bytes = magnitude.iter().map(|byte| *byte as u8).collect::<Vec<_>>();
         Ok(Self::from_value(BigInt::from_bytes_be(sign, &bytes)))
     }
+    /// A new minimal signed big-endian two's-complement array on every call.
+    /// Conversion allocates bytes, without copying or changing the BigInteger.
+    pub fn to_byte_array(&self) -> Vec<i8> {
+        self.0
+            .to_signed_bytes_be()
+            .into_iter()
+            .map(|byte| byte as i8)
+            .collect()
+    }
+
     pub fn int_value_exact(&self) -> Result<i32, ArithmeticException> {
         i32::try_from(self.0.payload())
             .map_err(|_| ArithmeticException("BigInteger out of int range"))
@@ -211,6 +221,7 @@ unary_adapter!(int_value_exact, Result<i32, ArithmeticException>);
 unary_adapter!(long_value_exact, Result<i64, ArithmeticException>);
 unary_adapter!(double_value, f64);
 unary_adapter!(signum, i32);
+unary_adapter!(to_byte_array, Vec<i8>);
 unary_adapter!(abs, BigInteger);
 unary_adapter!(negate, BigInteger);
 unary_adapter!(bit_length, i32);
@@ -420,5 +431,44 @@ mod tests {
         assert_eq!(integer("4294967296").hash_code(), 31);
         assert_eq!(integer("-4294967296").hash_code(), -31);
         assert_eq!(integer("18446744073709551615").hash_code(), -32);
+    }
+}
+
+#[cfg(test)]
+mod signed_byte_array_contracts {
+    use super::*;
+    #[test]
+    fn signed_big_endian_minimal_width_and_independent_results() {
+        for (decimal, expected) in [
+            ("0", vec![0]),
+            ("1", vec![1]),
+            ("-1", vec![-1]),
+            ("127", vec![127]),
+            ("128", vec![0, -128]),
+            ("129", vec![0, -127]),
+            ("255", vec![0, -1]),
+            ("256", vec![1, 0]),
+            ("-127", vec![-127]),
+            ("-128", vec![-128]),
+            ("-129", vec![-1, 127]),
+            ("-255", vec![-1, 1]),
+            ("-256", vec![-1, 0]),
+            ("32767", vec![127, -1]),
+            ("32768", vec![0, -128, 0]),
+            ("-32768", vec![-128, 0]),
+            ("-32769", vec![-1, 127, -1]),
+            ("18446744073709551616", vec![1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            ("-18446744073709551616", vec![-1, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            let value: BigInteger = decimal.parse().unwrap();
+            let mut first = value.to_byte_array();
+            let second = to_byte_array(&value);
+            assert_eq!(first, expected, "{decimal}");
+            assert_eq!(second, expected, "{decimal}");
+            assert_ne!(first.as_ptr(), second.as_ptr());
+            first[0] ^= 1;
+            assert_eq!(second, expected);
+            assert_eq!(value.to_byte_array(), expected);
+        }
     }
 }
