@@ -30,6 +30,12 @@ pub trait JavaSpliteratorAccess<Item, SplitCarrier, Action, Comparator = Box<dyn
         Ok(self.characteristics_result()? & bits == bits)
     }
 
+    /// Positive typed item transport only. None means Unknown, never a Java
+    /// failed cast. For nullable Item, Some(None) is the known Java null.
+    fn project_item_from_erased(&self, _value: Option<&dyn std::any::Any>) -> Option<Item> {
+        None
+    }
+
     /// Copy the original owning Java header, never this adapter's allocation.
     /// This hook performs reference copying only and must not call Java code.
     fn original_reference(&self) -> Box<dyn std::any::Any>;
@@ -105,6 +111,9 @@ impl<Item: 'static, Action: 'static, Comparator: 'static>
     }
     pub fn has_characteristics_result(&self, bits: i32) -> Result<bool, JavaException> {
         self.source.as_ref().has_characteristics_result(bits)
+    }
+    pub fn project_item_from_erased(&self, value: Option<&dyn std::any::Any>) -> Option<Item> {
+        self.source.as_ref().project_item_from_erased(value)
     }
     pub fn original_reference(&self) -> Box<dyn std::any::Any> {
         self.source.as_ref().original_reference()
@@ -193,6 +202,9 @@ impl<Item: 'static, Action: 'static, Comparator: 'static>
     }
     pub fn has_characteristics_result(&self, bits: i32) -> Result<bool, JavaException> {
         self.source.as_ref().has_characteristics_result(bits)
+    }
+    pub fn project_item_from_erased(&self, value: Option<&dyn std::any::Any>) -> Option<Item> {
+        self.source.as_ref().project_item_from_erased(value)
     }
     pub fn original_reference(&self) -> Box<dyn std::any::Any> {
         self.source.as_ref().original_reference()

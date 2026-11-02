@@ -79,6 +79,7 @@ mod java_sequence_plan;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
 mod java_spliterator_shape;
+mod java_spliterator_item_projection;
 mod flattened_state_base;
 mod java_number_plan;
 mod java_float_parse;

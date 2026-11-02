@@ -4786,3 +4786,41 @@ exact original pins and all four remaining scopes/resources preflighted.
 Continuation68273 runs only the remaining RNG/Gamma/Combinatorics/Codec closures
 on the SAME artifact and source; the completed CLI output is not overwritten or
 rerun. Final audit must join both controllers. Full12 is agent-owned72487.
+
+2026-11-02: completed R28 measurements and restoration batch
+
+R28 e5721b9898dd989409cb337ae70987a72aa149dc40ee43359bc2eee53ef44d92,
+source-equivalent2399735, completed first-five CLI78/RNG3/Gamma53/Combi53/
+Codec397. Final joined audit: .tmp/commons-sweep/s41/first-five-r28-combined/
+final-audit.json. The original CLI controller20354 stopped before RNG generation
+because its snapshot pin link was missing; that historical stop is retained.
+After exact-link repair and upfront closure/resource preflight, continuation68273
+completed the remaining four and was reaped1. No output or producer was replaced.
+
+Required full12 preservation finished4pass/6fail/2dependency-skipped; controller
+72487 reaped1. Final audit: r28-preservation-control/final-audit.json. Gamma,
+Combi, Field and Fraction each53 mapped type-as-value errors; Core8 mapped
+markers plus separate owned-optional copied error. CSV17/two-invalid remains
+required and unchanged by primary diagnostic multiset. Four RNG gates pass,
+strict12601+2865 observations with exact floating bits. R28 is unpreserved.
+All source, pin, original caller, manifest and frozen-producer guards pass.
+
+Isolated mapped ABI repair plus owned-carrier planner repair passes22 focused
+checks and cargo check --tests; controller51609 reaped0,2742 guarded inputs.
+Uses explicit8MiB Rust test-worker stack; earlier default-stack abort remains
+recorded and has not been established as preexisting. New immutable Java24 and
+19-case fixtures both pass standalone and production Rust paths. Main integration
+also includes separately verified positive source-protocol Item prerequisite;
+main combined verification and fresh preservation are pending. No corpus source
+edits, generated-body deliverables, backend waivers or new acceptance claims.
+
+Combined main verification now PASS:40 distinct checks +cargo check --tests0,
+controller81972 terminal/reaped0,887.96s. All2132 protected source/runtime/test/
+script/Cargo hashes and exact census unchanged; guard released. Final audit:
+.tmp/commons-sweep/s41/source-item-numeric-core-main-validation/final-audit.json.
+Explicit RUST_MIN_STACK=8388608, offline jobs2/debug0/incremental0. The40 checks
+include18 planner/schema units, protocol2+priorAccess3, new mapped24 two paths,
+new rounding19 two paths, bytes4, existing numeric4, borrowed facade1, rounding2
+and staticString2. No full corpus acceptance is inferred from focused checks.
+Only preguard test additions were unchanged19fixture/harness and removal of an
+extra EOF blank from the new mapped Rust harness. Original Java bytes unchanged.

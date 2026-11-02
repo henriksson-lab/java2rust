@@ -7,15 +7,30 @@ arrays, native String static-array/constant producers and qualified source/nativ
 owner identity repairs. Latest main verification passes220 distinct controls and
 cargo check --tests. Frozen optimized R28 SHAe5721b9898dd989409cb337ae70987a72aa149dc40ee43359bc2eee53ef44d92
 has actual Cargo opt1/debug0/testfalse provenance and2122 exact committed Git
-blob/mode proofs. New pure first-five measurements and full12 preservation are
-running from that source snapshot; their completion/acceptance is not inferred.
-The first R28 preservation result is a real Gamma regression:53 E0425 errors,
-where mapped BigInteger/BigDecimal arguments become Rust type markers instead
-of values. That candidate is not preserved/accepted. The isolated repair targets
-fact-aware identical mapped ABI proof while retaining qualified Java descriptors;
-the previously preserved R27 artifact remains available. Remaining gates continue.
-The first new CLI measurement remains78 errors/two invalid files/three no-op
-call sites, though generated parser-list headers now confirm Local storage.
+blob/mode proofs. Its pure first-five measurements are complete: CLI78 errors,
+RNG3, Gamma53, Combinatorics53 and Codec397 (previously489). CLI still has two
+invalid files/three no-op call sites; Codec has18 invalid files, two unsupported
+members and nine no-op call sites. No new corpus is accepted by these counts.
+All measured inputs, resources, pins, encodings and producer guards pass.
+
+R28 full12 preservation is complete: four passes, six failures and two behavior
+steps skipped because their translation prerequisite failed. Gamma, Combinatorics,
+Field and Fraction each fail53 E0425 errors:44 BigInteger and nine BigDecimal
+mapped arguments become Rust type markers instead of values. Core fails eight
+related markers and one separate owned Option<RoundingMode>.copied() error.
+CSV remains a required failure with17 errors/two invalid files; its primary
+message multiset matches R27. All four RNG1.0 translation/behavior gates pass,
+including exact floating bits. R28 is unpreserved; retained R27 checkpoints stand.
+
+Three complementary changes pass combined main verification: facts-aware
+identical mapped value ABI proof, preservation of an owned optional carrier,
+and positive typed Item transport for source spliterators. Original24-case
+mapped-operand and19-case rounding fixtures pass both Rust output paths in the
+isolated combined repair. Main passes40 distinct focused checks and cargo check
+--tests, with2132 protected inputs/census unchanged (controller81972 reaped0).
+Broader preservation still requires a fresh producer.
+The spliterator prerequisite preserves null/identity/callback state but does not
+activate RNG1.6 factories or complete its remaining stream and traversal backend.
 
 All eight exact production closures have now had frozen-R27 entry baselines:
 CLI26, RNG8, Gamma47, Combinatorics57, Codec80 plus128resources, Lang249,
@@ -29,11 +44,10 @@ dependency is exactc8774fa, not gathered Lang3.17. Evidence and remaining backen
 obligations are recorded in apache-commons-sweep-execution.txt and the decoded
 later-entry-allocation-audit. Acceptance remains two Numbers module scopes,2/8.
 
-The most recent completed full12 preservation is R27:11 passes, CSV required
-failure17 errors/two invalid files, exactly matching its earlier preserved
-diagnostic summaries. Numbers/RNG observations and exact floating bits remain
-unchanged. The older frozen checkpoint below records that lineage; it is not a
-substitute for completing the new R28 preservation run.
+R27 full12 preservation remains the restoration reference:11 passes and CSV's
+required17-error/two-invalid-file failure. Its Numbers/RNG observations and exact
+floating bits remain unchanged. R28 results above do not replace those retained
+checkpoints; the repaired candidate must complete fresh preservation.
 
 Earlier preserved checkpoint
 

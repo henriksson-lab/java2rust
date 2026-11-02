@@ -2504,6 +2504,33 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
     support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
+    let mut nullable_returns = HashSet::new();
+    let mut previous: Option<SignatureSolverProfile> = None;
+    loop {
+        let mut solved = solve_signature_round_with_protocol_items(
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns,
+        );
+        let discovered = nullable_source_protocol_item_returns(&solved.plan, facts);
+        let mut grew = false;
+        for key in discovered { grew |= nullable_returns.insert(key); }
+        if let Some(old) = previous.take() {
+            macro_rules! add {($($field:ident),*) => {$(solved.profile.$field = solved.profile.$field.saturating_add(old.$field);)*};}
+            add!(collect_constraints_ms,dependency_graph_ms,scc_analysis_ms,pass_plan_ms,fixpoint_ms,plan_build_ms,
+                iteration_budget,fixpoint_iterations,component_sweeps,changed_component_sweeps,state_clones,
+                state_clone_ms,propagation_sweep_ms,component_rollback_ms,component_change_check_ms);
+            for (name,arm) in old.propagation_arms {solved.profile.propagation_arms.entry(name).or_default().merge_from(arm);}
+        }
+        if !grew { return solved; }
+        previous = Some(solved.profile);
+    }
+}
+
+fn solve_signature_round_with_protocol_items(
+    program: &Program, representations: &RepresentationPlan, usage: &UsageFacts,
+    facts: &FactSet, support_program: &Program,
+    progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    nullable_returns: &HashSet<JavaCallableKey>,
+) -> ProfiledSignaturePlan {
     emit_signature_solver_progress(
         progress_sink,
         "collect_constraints",
@@ -2522,6 +2549,12 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
             facts,
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
+    }
+    // Producer-item qualifiers enter the ordinary constraint graph before
+    // callable ABI finalization and every call-result/storage propagation.
+    seed_source_protocol_item_returns(program, nullable_returns, &mut constraints);
+    if !std::ptr::eq(program,support_program) {
+        seed_source_protocol_item_returns(support_program, nullable_returns, &mut constraints);
     }
     let override_topology =
         build_source_override_constraint_topology(&constraints, support_program, facts);
@@ -2827,6 +2860,74 @@ fn collect_signature_constraints_with_optional_representations(
 /// Native Spliterator conformance is a source callable contract. Nullable action
 /// ingress must enter before nullflow saturation, not be fabricated by the
 /// generated adapter after source ABI emission.
+/// Project the declared Consumer super-bound without performing its erased
+/// Object read. Only root synthetic Nullable may be joined; genuine Optional
+/// and every existing Item domain/view remain part of the exact descriptor.
+fn source_protocol_action_item_witness(
+    action: &RustSlotShape, item: &RustSlotShape, facts: &FactSet,
+) -> Option<RustSlotShape> {
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    effective.native_functional_carrier(crate::types::without_nullable(&action.java_ty))?;
+    let JavaType::Named{name,args}=crate::types::without_nullable(&action.java_ty) else{return None};
+    if !matches!(crate::stdlib::canonical_external_receiver_type_key(name).as_str(),"Consumer"|"java.util.function.Consumer") || args.len()!=1 {return None;}
+    let raw=&args[0]; let root_null=crate::types::nullable_element_type(raw).is_some();
+    let raw=crate::types::without_nullable(raw);
+    let bound=match raw {JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(bound)))=>bound.as_ref(),_=>return None};
+    let bound_null=crate::types::nullable_element_type(bound).is_some();
+    if crate::types::without_nullable(bound)!=crate::types::without_nullable(&item.java_ty) {return None;}
+    let mut projected=item.clone();
+    if root_null || bound_null {
+        projected.java_ty=crate::types::nullable_java_type(projected.java_ty);
+        projected.retain_nominal_java_type(item.nominal_java_type());
+    }
+    // A callback root's own domain is unrelated to its input. Transfer only
+    // explicit child metadata, then require the original Item domain contract.
+    projected.inherit_nested_collection_views(action);
+    for (path,placement) in &action.nested_native_allocations {
+        if path.first()==Some(&0) {projected.require_native_allocation_at(&path[1..],*placement);}
+    }
+    if projected.native_allocation!=item.native_allocation || projected.nested_native_allocations!=item.nested_native_allocations
+        || projected.nested_collection_views!=item.nested_collection_views || projected.view!=item.view || projected.dispatch!=item.dispatch
+    {return None;}
+    Some(projected)
+}
+
+fn nullable_source_protocol_item_returns(plan:&SignaturePlan,facts:&FactSet)->HashSet<JavaCallableKey> {
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    let mut required=HashSet::new();
+    for provider in &plan.native_contracts.source_spliterator_plans {
+        let Some(item)=provider.native_item_slot.as_ref() else {continue};
+        if item.optional_element_type().is_some() || matches!(item.java_ty,JavaType::Primitive(_)|JavaType::Void) {continue;}
+        let Some(split)=provider.selected_operation(Op::Split) else {continue};
+        let input=|op| {
+            let selected=provider.selected_operation(op)?;
+            let signature=plan.methods_by_java_key.get(&selected.declaration)?;
+            let action=signature.params().first()?.shape();
+            source_protocol_action_item_witness(action,item,facts)
+        };
+        let (Some(advance),Some(bulk))=(input(Op::Advance),input(Op::Bulk)) else {continue};
+        // Inconsistent solved Action families need a separate adapter proof,
+        // never an arbitrary Item relabel or cross-domain callback conversion.
+        if advance!=bulk || advance.optional_element_type().is_none() {continue;}
+        required.insert(split.declaration.clone());
+    }
+    required
+}
+
+fn seed_source_protocol_item_returns(program:&Program,required:&HashSet<JavaCallableKey>,constraints:&mut SignatureConstraintState) {
+    if required.is_empty(){return;}
+    fn visit(ty:&TypeDecl,required:&HashSet<JavaCallableKey>,constraints:&mut SignatureConstraintState) {
+        for member in &ty.members {match member {
+            Member::Method(method) if required.contains(&JavaCallableKey::source_method_for_type(ty,method))=>{
+                if let Some(slot)=constraints.methods.get_mut(&MethodKey::source_method(ty,method)) {
+                    push_unique_signature_constraints(&mut slot.return_constraints,&[SignatureConstraint::NullableValueAtPath(vec![0])]);
+                }
+            },Member::Type(nested)=>visit(nested,required,constraints),_=>{},
+        }}
+    }
+    for ty in &program.types {visit(ty,required,constraints);}
+}
+
 fn seed_native_spliterator_overrides(program:&Program,facts:&FactSet,usage:&UsageFacts,constraints:&mut SignatureConstraintState) {
     use crate::java_spliterator_plan::{OperationCandidateSelection,SpliteratorOperation};
     let plans=crate::java_spliterator_plan::plan(program,facts,usage);
@@ -13996,7 +14097,17 @@ impl SignaturePlan {
         if crate::effective_facts::EffectiveFacts::new(facts).parsed_source_controls_native_carrier(payload) {return false;}
         self.native_contracts.source_spliterator_plans.iter().any(|provider| {
             provider.native_item_slot.is_some()
-                && provider.physical_native_split.as_ref()==Some(payload)
+                && provider.physical_native_split.as_ref().is_some_and(|expected| {
+                    if expected==payload {return true;}
+                    // A selected protocol's solved Item may gain exactly its
+                    // synthetic Java-null shell. Keep native owner, logical
+                    // Item identity and selected source callable unchanged.
+                    let (JavaType::Named{name:expected_owner,args:expected_args},JavaType::Named{name:actual_owner,args:actual_args})=(expected,payload) else{return false;};
+                    expected_owner==actual_owner && expected_args.len()==1 && actual_args.len()==1
+                        && crate::types::nullable_element_type(&actual_args[0]).as_ref()==Some(&expected_args[0])
+                        && provider.native_item_slot.as_ref().is_some_and(|item|item.java_ty==actual_args[0])
+                        && provider.native_split.as_ref()==Some(shape.nominal_java_type())
+                })
                 && provider.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split).is_some_and(|selected|
                     selected.declaration.owner()==method.type_name()
                     && self.rust_method_names_by_java_key.get(&selected.declaration)==Some(&method.rust_name))
@@ -42175,5 +42286,51 @@ class NegativeBoundaries {
             }
         }
         assert_eq!(checked, 2);
+    }
+}
+
+#[cfg(test)]
+mod source_protocol_item_schema_contracts {
+    use super::*;
+    #[test]
+    fn source_protocol_positive_item_solved_action_and_split_schema_preserve_nullable_item() {
+        let source=include_str!("../tests/fixtures/SourceProtocolItemProjectionProbe.java");
+        let mut parsed=crate::parser::parse_java_source(source);
+        crate::prepare_program_after_parse(&mut parsed.program,source);
+        let ancestry=crate::java_spliterator_plan::collect_original_units(&[&parsed.program]);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let program=resolved.program;
+        let semantic=crate::semantic_analysis::analyze_program(&program,&resolved.facts,&FactSet::default());
+        let mut facts=semantic.facts;facts.source_spliterator_ancestry=ancestry;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&facts);
+        let mut reps=crate::representation::plan_representations(&program,&facts);
+        let solved=solve_signatures_and_provider_storage_with_body_context(&program,&mut reps,&semantic.usage,&mut facts,&program,&Program::default(),None);
+        let plan=solved.plan();let provider=plan.native_contracts.source_spliterator_plans.iter().find(|p|p.owner.ends_with(".Cursor")).unwrap();
+        let item=provider.native_item_slot.as_ref().unwrap();
+        assert!(item.optional_element_type().is_some(),"actual nullable source producer must appear in full protocol Item: {item:?}");
+        let schema=crate::java_spliterator_shape::native_view_protocol_shapes(crate::java_spliterator_shape::NativeSpliteratorKind::Object,item,&facts,&reps).unwrap();
+        for operation in [crate::java_spliterator_plan::SpliteratorOperation::Advance,crate::java_spliterator_plan::SpliteratorOperation::Bulk] {
+            let action=plan.methods_by_java_key.get(&provider.selected_operation(operation).unwrap().declaration).unwrap().params()[0].shape();
+            let payload=crate::conversion_plan::optional_element_slot_shape(action,action.optional_element_type().unwrap());
+            let render=|shape|crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape,&facts,&reps));
+            assert_eq!(render(&payload),render(&schema.action),"actual source callback and view facade must have identical physical schema");
+        }
+        let split=plan.methods_by_java_key.get(&provider.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split).unwrap().declaration).unwrap().return_shape().unwrap();
+        assert_eq!(split.nominal_java_type(),provider.native_split.as_ref().unwrap(),"logical Java descriptor unchanged");
+        assert_eq!(&crate::shape_projection::native_collection_stored_child_shape(split,0,&facts,&reps).unwrap(),item);
+        let report=plan.resolved_native_contracts(&facts).check();
+        assert!(!report.diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"),"selected solved nullable Item is part of the view, not an arbitrary nested native allocation: {report:?}");
+    }
+    #[test]
+    fn source_protocol_positive_item_action_witness_preserves_genuine_optional_and_declines_other_bound_or_domain() {
+        let facts=FactSet::default();let parse=crate::parser::parse_type;
+        let item=RustSlotShape::for_storage(parse("java.util.Optional<Value>"));
+        let action=RustSlotShape::for_storage(parse("java.util.function.Consumer<? super java.util.Optional<Value>>"));
+        let projected=source_protocol_action_item_witness(&action,&item,&facts).unwrap();
+        assert_eq!(projected.java_ty,item.java_ty);assert!(projected.optional_element_type().is_none(),"genuine Optional is not Java null storage");
+        let wrong=RustSlotShape::for_storage(parse("java.util.function.Consumer<? super Other>"));
+        assert!(source_protocol_action_item_witness(&wrong,&item,&facts).is_none());
+        let mut sync=action.clone();sync.require_native_allocation_at(&[0],crate::storage_strategy::StoragePlacement::new(true,false,true));
+        assert!(source_protocol_action_item_witness(&sync,&item,&facts).is_none(),"erased callback child domain cannot silently upgrade original Item");
     }
 }

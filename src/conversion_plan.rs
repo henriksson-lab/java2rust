@@ -2517,6 +2517,7 @@ pub struct BorrowedElementSlotAdapterPolicy {
     matches: bool,
     adapter: Option<BorrowedElementAdapterPolicy>,
     string_reference_view: bool,
+    mapped_value_abi_matches: bool,
 }
 
 impl BorrowedElementSlotAdapterPolicy {
@@ -2536,7 +2537,12 @@ impl BorrowedElementSlotAdapterPolicy {
             matches,
             adapter,
             string_reference_view: false,
+            mapped_value_abi_matches: false,
         }
+    }
+
+    pub fn mapped_value_abi_matches(&self) -> bool {
+        self.mapped_value_abi_matches
     }
 
     pub fn string_reference_view(&self) -> bool {
@@ -2676,6 +2682,15 @@ pub fn borrowed_element_slot_adapter_policy(
         adapter,
     );
     plan.string_reference_view = string_reference_view;
+    let effective = EffectiveFacts::new(facts);
+    plan.mapped_value_abi_matches = !effective.has_parsed_source_definition(&element_shape.java_ty)
+        && !effective.has_parsed_source_definition(&plan.target.java_ty)
+        && matches!(element_shape.dispatch, DispatchShape::Concrete)
+        && matches!(plan.target.dispatch, DispatchShape::Concrete)
+        && concrete_nominal_rust_abi_is_identical(element_shape, &plan.target, facts)
+        && EffectiveFacts::new(facts).external_rust_crate_mapping_pack_for_type(
+            java_type_name_for_dispatch(crate::types::without_nullable(&plan.target.java_ty)).unwrap_or(""),
+        ).is_some();
     plan
 }
 
@@ -3066,7 +3081,7 @@ pub fn dispatch_coercion_policy_with_facts(
         (DispatchShape::Concrete, DispatchShape::Concrete) => {
             if let Some(adapter) = java_collection_conversion_policy(actual, target) {
                 adapter
-            } else if concrete_nominal_rust_abi_is_identical(actual, target) {
+            } else if concrete_nominal_rust_abi_is_identical(actual, target, facts) {
                 // Nested source types can reach this boundary through two
                 // equivalent Java spellings (`Owner.Item` and the flattened
                 // emitted `Owner_Item`).  Their Rust value type is already
@@ -3469,21 +3484,66 @@ fn dyn_trait_rust_abi_path(trait_name: &str, java_ty: &JavaType, facts: &FactSet
     crate::slot_render::parameterized_dyn_trait_path_with_facts(trait_name, java_ty, facts)
 }
 
-fn concrete_nominal_rust_abi_is_identical(actual: &RustSlotShape, target: &RustSlotShape) -> bool {
-    let (
-        JavaType::Named {
-            args: actual_args, ..
-        },
-        JavaType::Named {
-            args: target_args, ..
-        },
-    ) = (&actual.java_ty, &target.java_ty)
-    else {
-        return false;
-    };
-    actual_args == target_args
-        && rust_nominal_type_name_policy(&actual.java_ty).into_target_type()
-            == rust_nominal_type_name_policy(&target.java_ty).into_target_type()
+fn concrete_nominal_rust_abi_is_identical(
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    facts: &FactSet,
+) -> bool {
+    // This is dispatch identity of the value after the independently planned
+    // synthetic-null adapter. Keep that adapter (and its NPE) intact; a genuine
+    // Java Optional constructor is never peeled by this query.
+    let actual_null = actual.optional_element_type().map(|ty|
+        optional_element_slot_shape_with_facts(actual, ty, facts));
+    let target_null = target.optional_element_type().map(|ty|
+        optional_element_slot_shape_with_facts(target, ty, facts));
+    let had_null_shell = actual_null.is_some() || target_null.is_some();
+    let actual = actual_null.as_ref().unwrap_or(actual);
+    let target = target_null.as_ref().unwrap_or(target);
+    let (JavaType::Named { name: actual_name, args: actual_args },
+        JavaType::Named { name: target_name, args: target_args }) =
+        (&actual.java_ty, &target.java_ty)
+    else { return false; };
+    if actual_args != target_args { return false; }
+    let effective = EffectiveFacts::new(facts);
+    let actual_mapping = (!effective.has_parsed_source_definition(&actual.java_ty))
+        .then(|| effective.external_rust_crate_mapping_pack_for_type(actual_name)).flatten();
+    let target_mapping = (!effective.has_parsed_source_definition(&target.java_ty))
+        .then(|| effective.external_rust_crate_mapping_pack_for_type(target_name)).flatten();
+    match (actual_mapping, target_mapping) {
+        (Some(actual_pack), Some(target_pack)) => {
+            // Descriptor preservation can expose a qualified spelling next to
+            // its imported spelling. Only the same selected external owner and
+            // mapping make them the same value ABI; a shared Rust leaf alone
+            // must never equate unrelated Java types or a parsed source owner.
+            let same_type_mapping = match (facts.external_crate_type_mapping_for(actual_name),
+                facts.external_crate_type_mapping_for(target_name)) {
+                (Some(actual), Some(target)) => actual == target,
+                _ => false,
+            };
+            if !same_type_mapping || actual_pack != target_pack
+                || actual_pack.rust_target.is_none()
+                || !(actual_name == target_name
+                    || (!actual_name.contains('.') && target_name.rsplit('.').next() == Some(actual_name.as_str()))
+                    || (!target_name.contains('.') && actual_name.rsplit('.').next() == Some(target_name.as_str())))
+                || actual.native_allocation != target.native_allocation
+                || actual.nested_native_allocations != target.nested_native_allocations
+                || actual.view != target.view
+                || actual.nested_collection_views != target.nested_collection_views
+            { return false; }
+            let owned_value = |shape: &RustSlotShape| {
+                let mut shape = shape.clone();
+                shape.ownership = OwnershipShape::Owned;
+                shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                crate::slot_render::rust_type_for_slot_with_facts(&shape, facts)
+            };
+            owned_value(actual) == owned_value(target)
+        }
+        (None, None) => {
+            !had_null_shell && rust_nominal_type_name_policy(&actual.java_ty).into_target_type()
+                == rust_nominal_type_name_policy(&target.java_ty).into_target_type()
+        }
+        _ => false,
+    }
 }
 
 fn erased_object_closed_enum_variants_for_target(
@@ -5368,14 +5428,11 @@ pub(crate) fn reused_optional_unwrap_plan_for_slot(
         ));
     }
     if move_owned_carrier && option_shape.ownership == OwnershipShape::Owned {
-        let actual = LoweredType::optional_element_borrow_from_option_shape(
-            option_shape.clone(),
-            element_ty,
-            Some(OwnershipShape::Owned),
-            facts,
-        )?;
+        // The caller has materialized an owned carrier and permitted its
+        // consumption. Keep that physical value witness: an element-borrow
+        // type would incorrectly add .copied() to Option<CopyValue>.
         return Some(ReusedOptionalUnwrapPlan::new(
-            actual,
+            LoweredType::Slot(Box::new(option_shape.clone())),
             ReusedOptionalUnwrapProjection::KeepCarrier,
         ));
     }
@@ -6078,6 +6135,20 @@ pub fn lowered_slot_conversion_plan_with_facts(
                 return SlotConversionPlan::Shape(shape_coercion_plan_with_facts(
                     &carrier, target, facts,
                 ));
+            }
+            let mut erased_target = target.clone();
+            if let Some(element) = target.optional_element_type() {
+                erased_target = optional_element_slot_shape(target, element);
+            }
+            if matches!(crate::source_interface_erasure::plan(element_shape, &erased_target, facts),
+                crate::source_interface_erasure::TypedInterfaceErasure::Admitted(_))
+            {
+                // A borrowed field still carries its original Java interface
+                // descriptor. Prefer canonical header/capability erasure over
+                // the legacy generic facade Clone-to-Any shortcut below.
+                let mut carrier = (**option_shape).clone();
+                carrier.ownership = element_shape.ownership;
+                return SlotConversionPlan::Shape(shape_coercion_plan_with_facts(&carrier,target,facts));
             }
             if slot_or_optional_element_targets_erased_object(target) {
                 SlotConversionPlan::OptionalRustBorrowedFacadeReturn(
@@ -7677,5 +7748,140 @@ mod tests {
                 "std::rc::Rc<std::cell::RefCell<HmmLogSpace<Box<dyn std::any::Any>>>>",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod mapped_numeric_nominal_abi_contracts {
+    use super::*;
+    fn facts() -> FactSet {
+        crate::external_packs::parse_external_pack_manifest(include_str!("../runtime/java-math/manifests/big-integer.facts")).facts().clone()
+    }
+    fn shape(name: &str) -> RustSlotShape {
+        RustSlotShape::for_storage(crate::parser::parse_hierarchy_type(name))
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_keeps_selected_short_and_qualified_values() {
+        let facts=facts();
+        for (short,qualified) in [("BigInteger","java.math.BigInteger"),("BigDecimal","java.math.BigDecimal")] {
+            for (actual,target) in [(short,qualified),(qualified,short)] {
+                let actual=shape(actual);let mut target=shape(target);target.ownership=OwnershipShape::SharedBorrow;
+                assert!(concrete_nominal_rust_abi_is_identical(&actual,&target,&facts));
+                assert_eq!(dispatch_coercion_policy_with_facts(&actual,&target,&facts),DispatchCoercionPolicy::NoDispatchChange);
+            }
+        }
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_denies_source_and_distinct_java_mapping_owners() {
+        let mut facts=facts();
+        let source=crate::parser::parse_java_source("class BigInteger { int value; }");
+        facts.extend_from(crate::resolve::declaration_facts_from_program(&source.program));
+        assert!(!concrete_nominal_rust_abi_is_identical(&shape("BigInteger"),&shape("java.math.BigInteger"),&facts));
+        let mapped=crate::external_packs::parse_external_pack_manifest(
+            "external-pack p p.First rust-crate-mapping mapped target=shared_runtime rust-type=Same\nexternal-pack p p.Second rust-crate-mapping mapped target=shared_runtime rust-type=Same\n");
+        assert!(!mapped.diagnostics().has_errors(),"{:?}",mapped.diagnostics());
+        assert!(!concrete_nominal_rust_abi_is_identical(&shape("p.First"),&shape("p.Second"),mapped.facts()));
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_requires_generic_args_and_complete_value_carrier() {
+        let mapped=crate::external_packs::parse_external_pack_manifest(
+            "external-pack p p.Value rust-crate-mapping mapped target=shared_runtime rust-type=Value\n");
+        let facts=mapped.facts();
+        assert!(!concrete_nominal_rust_abi_is_identical(&shape("Value<String>"),&shape("p.Value<Integer>"),facts));
+        let actual=shape("Value<int[]>");let mut target=shape("p.Value<int[]>");
+        target.require_native_allocation_at(&[0],crate::storage_strategy::StoragePlacement::new(true,true,false));
+        assert!(!concrete_nominal_rust_abi_is_identical(&actual,&target,facts));
+        let mut nullable=shape("p.Value<int[]>");nullable.java_ty=crate::types::nullable_java_type(nullable.java_ty);
+        // Dispatch sameness never discharges the outer-null check.
+        let plan=shape_coercion_plan_with_facts(&nullable,&actual,facts);
+        assert!(matches!(plan.optional(), OptionalShapeCoercionPolicy::Unwrap{..}));
+        assert_eq!(plan.dispatch(), &DispatchCoercionPolicy::NoDispatchChange);
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_requires_positive_selected_type_mapping() {
+        let mapped=crate::external_packs::parse_external_pack_manifest(
+            "external-pack p p.Value rust-crate-mapping mapped target=shared_runtime\n");
+        assert!(!mapped.diagnostics().has_errors(),"{:?}",mapped.diagnostics());
+        assert!(mapped.facts().external_rust_crate_mapping_pack_for_type("p.Value").is_some());
+        assert!(mapped.facts().external_crate_type_mapping_for("p.Value").is_none());
+        assert!(!concrete_nominal_rust_abi_is_identical(&shape("Value"),&shape("p.Value"),mapped.facts()));
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_borrowed_element_keeps_checked_value() {
+        let facts=facts();let mut target=shape("java.math.BigInteger");target.ownership=OwnershipShape::SharedBorrow;
+        let mut element=shape("BigInteger");element.ownership=OwnershipShape::SharedBorrow;
+        let mut option=shape("BigInteger");option.java_ty=crate::types::nullable_java_type(option.java_ty);
+        let policy=borrowed_element_slot_adapter_policy(BorrowedElementCarrier::Option,&target,&option,&element,&facts);
+        assert!(policy.mapped_value_abi_matches());
+        let value=crate::coercion::apply_slot_conversion_plan(crate::rust_ir::RustExpr::Var("token".into()),&SlotConversionPlan::BorrowedElement(policy));
+        let text=crate::emit::emit_expr(&value);
+        assert!(text.contains("Java null receiver"),"checked null adapter remains: {text}");
+        assert_eq!(text.matches("token").count(),1,"evaluate operand once: {text}");
+        assert!(!text.contains("let _java_value") && !text.contains("&JavaMathBigInteger"),"retain canonical argument: {text}");
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_source_element_never_claims_mapped_policy() {
+        let mut facts=facts();
+        let source=crate::parser::parse_java_source("class BigInteger { int value; }");
+        facts.extend_from(crate::resolve::declaration_facts_from_program(&source.program));
+        assert!(EffectiveFacts::new(&facts).external_rust_crate_mapping_pack_for_type("BigInteger").is_some(),"external lookup itself is not source authority");
+        let mut element=shape("BigInteger");element.ownership=OwnershipShape::SharedBorrow;
+        let mut option=shape("BigInteger");option.java_ty=crate::types::nullable_java_type(option.java_ty);
+        let policy=borrowed_element_slot_adapter_policy(BorrowedElementCarrier::Option,&element,&option,&element,&facts);
+        assert!(!policy.mapped_value_abi_matches(),"same parsed source value retains legacy source policy");
+    }
+    #[test]
+    fn mapped_numeric_nominal_abi_preserves_legacy_nonmapped_source_alias_proof() {
+        assert!(concrete_nominal_rust_abi_is_identical(&shape("Owner.Item"),&shape("Owner_Item"),&FactSet::default()));
+        assert!(!concrete_nominal_rust_abi_is_identical(&shape("p.Item"),&shape("q.Item"),&FactSet::default()));
+    }
+}
+
+
+#[cfg(test)]
+mod owned_optional_copy_carrier_contracts {
+    use super::*;
+    fn shape(ownership:OwnershipShape)->RustSlotShape {
+        let mut shape=RustSlotShape::for_storage(crate::types::nullable_java_type(crate::parser::parse_type("java.math.RoundingMode")));
+        shape.ownership=ownership;shape
+    }
+    fn target()->Slot { Slot::Argument(RustSlotShape::for_storage(crate::parser::parse_type("java.math.RoundingMode"))) }
+    fn facts()->FactSet {crate::external_packs::parse_external_pack_manifest(include_str!("../runtime/java-math/manifests/big-integer.facts")).facts().clone()}
+    #[test]
+    fn owned_optional_copy_carrier_keeps_complete_owned_value_witness() {
+        let facts=facts();let mut source=shape(OwnershipShape::Owned);
+        source.nominal_java_ty=Some(crate::parser::parse_type("java.math.RoundingMode"));
+        let plan=reused_optional_unwrap_plan_for_slot(&source,source.optional_element_type().unwrap(),&target(),true,&facts).unwrap();
+        assert_eq!(plan.actual(),&LoweredType::Slot(Box::new(source.clone())));
+        assert_eq!(plan.projection(),ReusedOptionalUnwrapProjection::KeepCarrier);
+        let value=crate::conversion_lowering::apply_reused_optional_unwrap(crate::rust_ir::RustExpr::Var("owned_mode".into()),&plan);
+        let rendered=crate::emit::emit_expr(&crate::coercion::apply_lowered_expr_to_slot_with_facts(value,&target(),&facts));
+        assert!(!rendered.contains(".copied()"),"{rendered}");
+        assert!(rendered.contains("expect(\"Java null receiver\")"),"Java null still checked: {rendered}");
+    }
+    #[test]
+    fn owned_optional_copy_carrier_preserves_actual_borrowed_get_and_nonconsuming_local_projection() {
+        let facts=facts();
+        for (ownership,move_owned) in [(OwnershipShape::SharedBorrow,true),(OwnershipShape::Owned,false)] {
+            let source=shape(ownership);
+            let plan=reused_optional_unwrap_plan_for_slot(&source,source.optional_element_type().unwrap(),&target(),move_owned,&facts).unwrap();
+            assert!(matches!(plan.actual(),LoweredType::OptionalElementBorrow{element_shape,..}if element_shape.ownership==OwnershipShape::SharedBorrow));
+            let expr=if ownership==OwnershipShape::SharedBorrow {crate::rust_ir::RustExpr::Raw("map.get(&key)".into())}else{crate::rust_ir::RustExpr::Var("reused_mode".into())};
+            let value=crate::conversion_lowering::apply_reused_optional_unwrap(expr,&plan);
+            let rendered=crate::emit::emit_expr(&crate::coercion::apply_lowered_expr_to_slot_with_facts(value,&target(),&facts));
+            assert!(rendered.contains(".copied()"),"a real borrowed optional Copy payload still needs recovery: {rendered}");
+            if !move_owned {assert!(rendered.contains(".as_ref()"),"nonconsuming local borrows before copy: {rendered}");}
+        }
+    }
+    #[test]
+    fn owned_optional_copy_carrier_keeps_noncopy_and_borrowed_string_metadata() {
+        let facts=FactSet::default();let mut source=RustSlotShape::for_storage(crate::types::nullable_java_type(crate::java_ir::JavaType::String));
+        source.ownership=OwnershipShape::Owned;source.view=ViewShape::Native;
+        let target=Slot::Argument(RustSlotShape::for_storage(crate::java_ir::JavaType::String));
+        let plan=reused_optional_unwrap_plan_for_slot(&source,crate::java_ir::JavaType::String,&target,true,&facts).unwrap();
+        assert_eq!(plan.actual(),&LoweredType::Slot(Box::new(source.clone())));
+        source.ownership=OwnershipShape::SharedBorrow;source.view=ViewShape::Str;
+        let plan=reused_optional_unwrap_plan_for_slot(&source,crate::java_ir::JavaType::String,&target,true,&facts).unwrap();
+        assert!(matches!(plan.actual(),LoweredType::OptionalElementBorrow{element_shape,..} if element_shape.ownership==OwnershipShape::SharedBorrow&&element_shape.view==ViewShape::Str));
     }
 }

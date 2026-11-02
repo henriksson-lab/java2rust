@@ -4906,6 +4906,14 @@ fn source_native_spliterator_impl_item(
     }
     methods.push(format!("fn get_comparator_result(&self) -> Result<Option<{}>, JavaException> {{ Err(JavaException::new(\"IllegalStateException\", \"spliterator is not sorted\".to_string())) }}",
         emit::emit_type(&comparator_rust)));
+    if let Some(projection) = crate::java_spliterator_item_projection::plan(
+        &contract.item, ctx.facts, ctx.representations,
+    ) {
+        // The helper query and this Access impl use the identical full Item
+        // slot. No logical-only rebuilding can erase its null/domain shell.
+        debug_assert_eq!(projection.full_item, contract.item);
+        methods.push(projection.method(&item_rust));
+    }
     methods.push("fn original_reference(&self) -> Box<dyn std::any::Any> { Box::new(std::clone::Clone::clone(self)) }".into());
     // No complete previous Object header is stored in Rc/Arc<Source>; leave
     // erased_reference at its explicit Unknown default rather than invent one.
