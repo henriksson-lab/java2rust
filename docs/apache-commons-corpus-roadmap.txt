@@ -1,6 +1,36 @@
-Apache Commons corpus roadmap — 2026-11-01
+Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
+
+Main2399735b2ccb734ca3cce1e62d5916a15a1cb274 includes signed BigInteger byte
+arrays, native String static-array/constant producers and qualified source/native
+owner identity repairs. Latest main verification passes220 distinct controls and
+cargo check --tests. Frozen optimized R28 SHAe5721b9898dd989409cb337ae70987a72aa149dc40ee43359bc2eee53ef44d92
+has actual Cargo opt1/debug0/testfalse provenance and2122 exact committed Git
+blob/mode proofs. New pure first-five measurements and full12 preservation are
+running from that source snapshot; their completion/acceptance is not inferred.
+The first new CLI measurement remains78 errors/two invalid files/three no-op
+call sites, though generated parser-list headers now confirm Local storage.
+
+All eight exact production closures have now had frozen-R27 entry baselines:
+CLI26, RNG8, Gamma47, Combinatorics57, Codec80 plus128resources, Lang249,
+IO253 and Text107 plus its actual declared Lang3.14 dependency246. Every original
+javac/pin/POM/import/encoding/staged-byte gate passes. Lang/IO/Text stop at a
+shared allocation-contract generation boundary (138/23/194 diagnostics), repeated
+in every module; ordinary Rust bodies are absent, so zero unsupported counters
+do not prove implementation. Diagnose that boundary first, then perform the
+required whole-path Rust rewrite audit as soon as bodies are available. Text's
+dependency is exactc8774fa, not gathered Lang3.17. Evidence and remaining backend
+obligations are recorded in apache-commons-sweep-execution.txt and the decoded
+later-entry-allocation-audit. Acceptance remains two Numbers module scopes,2/8.
+
+The most recent completed full12 preservation is R27:11 passes, CSV required
+failure17 errors/two invalid files, exactly matching its earlier preserved
+diagnostic summaries. Numbers/RNG observations and exact floating bits remain
+unchanged. The older frozen checkpoint below records that lineage; it is not a
+substitute for completing the new R28 preservation run.
+
+Earlier preserved checkpoint
 
 Compiler/runtime base f569bb16f04cb31f7aab7330594d571d7a1a2d66 has a frozen
 2,058-input optimized producer, SHA256
