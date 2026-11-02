@@ -19,9 +19,24 @@ independently verified on Java twice. The second epoch reran that control and
 final checks; all other65 inputs stayed unchanged. No assertion was removed.
 The earlier missing Enumeration declaration no longer blocks this control.
 Evidence: io-stream-foundation-main-integration/main-validation-r2/
-final-combined-audit.json. A new frozen producer/corpus preservation run is still
-required; the completed R29 measurements below remain the broad reference.
-No additional corpus acceptance or source-stream factory activation is claimed.
+final-combined-audit.json. This batch is committed as de34d8a. R30 now measures
+that exact2147-input source snapshot with one frozen opt1/debug0 producer,
+SHA256 2d6cbc846147c4ea22961cd2db8d09d62717c3afe9f41e3cd44b9d2d1008066a.
+Fresh complete first-five compilation errors are78/3/0/0/379 (CLI/RNG/Gamma/
+Combinatorics/Codec), versus R29's78/3/0/0/397. Codec removes18 occurrences of
+JavaUtf16String lacking AsRef<str>, with no added primary error headers; all80
+production files and128 resources are included. Its18 invalid-pattern files,
+2 unsupported members and9 no-op call sites remain required failures.
+
+R30 full12 preservation completes11PASS/CSVonlyFAIL17 errors+2invalid files,
+with no skips; CSV's primary error multiset equals R29. Gamma333, Combinatorics
+1837, Field121, Core client, Fraction1560, BigFraction1318 and native/source RNG
+12601/2865 observations retain their established exact/strict policies. Both
+controllers are reaped and independently audited;2147 snapshot inputs/modes/
+census,899 pin files,322 original scripts/callers, staged bytes and frozen
+producer guards pass. Evidence: first-five-r30-prepared/final-audit.json and
+r30-preservation-control/final-audit.json under .tmp/commons-sweep/s41/.
+Acceptance remains2/8; no source-stream factory activation is claimed.
 
 Source commit4537016d8823efa1be7a0e8441a87682b9ca82dd repairs identical mapped
 numerical value ABI, consuming owned optional carriers, and positive typed Item

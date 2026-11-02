@@ -1,8 +1,36 @@
 Apache Commons eight-corpus sweep — active
 
 Scope is ALL eight targets in apache-commons-corpus-roadmap.txt and
-scripts/corpus-sweep-candidates.json. No corpus is accepted in this sweep yet.
-Field and earlier corpus evidence remain separate preservation requirements.
+scripts/corpus-sweep-candidates.json. Current acceptance is2/8: exact Numbers
+Gamma/Combinatorics module scopes. Field and earlier corpus evidence remain
+separate preservation requirements. Earlier sections below retain their dated
+baseline state; they do not override the latest measured state here.
+
+Latest R30, exact committed source de34d8a (2147 executable inputs)
+
+One frozen opt1/debug0 translator, SHA256
+2d6cbc846147c4ea22961cd2db8d09d62717c3afe9f41e3cd44b9d2d1008066a,
+measures all five full production closures at untouched pins. Fresh compilation
+errors CLI78/RNG3/Gamma0/Combinatorics0/Codec379; generation and parse failures0
+throughout. Codec80+128resources retains18invalid files/2unsupported members/
+9no-op call sites. Against R29, exactly18 AsRef<str> error occurrences disappear;
+no primary error headers are added. Counts are diagnostic evidence, not acceptance.
+
+Full12 preservation completes11PASS/CSVonlyFAIL17 errors+2invalid files, zero
+skips. CSV's primary error multiset is unchanged from R29. Original Java parity
+remains exact for Gamma333, Combinatorics1837, Field121, Core client2lines,
+Fraction1560 and BigFraction1318; native/source RNG12601/2865 comparisons retain
+strict IEEE policy. Final after-reap audits independently verify2147 snapshot
+hashes/modes/census,899 pin files,322 original scripts/callers, original Git
+blobs, all staged source/resource bytes, producer and metadata guards.
+
+Root first-five51773/auditor39257 and full12 controller15644/auditor56486 are
+terminal/reaped. Evidence: .tmp/commons-sweep/s41/first-five-r30-prepared/
+final-audit.json, codec/r29-comparison.json, r30-preservation-control/
+final-audit.json. The source batch's66 distinct focused checks/check-tests0
+remain documented in the roadmap. No new acceptance, scope waiver, or generated
+body edit follows from these results. Private raw-list, owned-source-stream and
+initializer/generic-call batches remain separate unpromoted work.
 
 B0 entry baselines
 
