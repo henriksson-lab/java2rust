@@ -3338,6 +3338,44 @@ fn record_receiver_mutation(
     }
 }
 
+/// Assignments evaluated while constructing an argument cannot introduce a
+/// new local scope. `Expr::Var` carries a spelling, so resolve that spelling in
+/// the caller's lexical local frame and never descend into another callable.
+fn argument_rebinds_local(expr: &Expr, local: &str) -> bool {
+    let child = |expr: &Expr| argument_rebinds_local(expr, local);
+    match expr {
+        Expr::Binary { op, left, right } => {
+            (*op == crate::java_ir::BinaryOp::Assign
+                && matches!(left.as_ref(), Expr::Var(name) if name == local))
+                || child(left)
+                || child(right)
+        }
+        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. }
+        | Expr::Cast { expr: receiver, .. } | Expr::InstanceOf { expr: receiver, .. } => child(receiver),
+        Expr::ArrayAccess(array, index) => child(array) || child(index),
+        Expr::ArrayCreation { dimensions, initializer, .. } => {
+            dimensions.iter().any(child)
+                || initializer.iter().flatten().any(child)
+        }
+        Expr::ArrayInitializer(values) => values.iter().any(child),
+        Expr::Ternary { condition, then_expr, else_expr } => {
+            child(condition) || child(then_expr) || child(else_expr)
+        }
+        Expr::Switch { selector, cases } => child(selector) || cases.iter().any(|case| child(&case.value)),
+        Expr::Call { receiver, args, .. } => {
+            receiver.as_deref().is_some_and(child) || args.iter().any(child)
+        }
+        Expr::New { qualifier, args, .. } => {
+            qualifier.as_deref().is_some_and(child) || args.iter().any(child)
+        }
+        // Capturing a method-reference receiver evaluates that expression,
+        // whereas a lambda or anonymous method body executes at another call.
+        Expr::MethodReference { receiver, .. } => receiver.as_deref().is_some_and(child),
+        Expr::Lambda { .. } | Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super
+        | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => false,
+    }
+}
+
 /// Anonymous class bodies execute after their enclosing method has constructed
 /// aliases. Their field writes must therefore contribute mutation facts for
 /// captured handles; otherwise the outer type is incorrectly planned as
@@ -3570,6 +3608,22 @@ fn collect_anonymous_body_facts_from_expr(
             ..
         } => {
             if let Some(call) = resolved {
+                if call.kind == CallKind::Instance
+                    && source_type_decl(program, &call.declaring_type).is_some()
+                    && let Some(Expr::Var(local)) = receiver.as_deref()
+                    && locals.contains_key(local)
+                    && args.iter().any(|arg| argument_rebinds_local(arg, local))
+                    && let Some(name) = handle_type_name(receiver.as_deref().unwrap(), owner, declared, locals)
+                {
+                    // Java retains the old receiver before argument writes
+                    // replace its local. This temporary alias needs the same
+                    // canonical handle as an explicit `Cell old = current`.
+                    for family in source_hierarchy_family_names(program, &name, declared) {
+                        if let Some(storage) = into.get_mut(&family) {
+                            storage.locally_aliased = true;
+                        }
+                    }
+                }
                 for (argument, target) in args.iter().zip(&call.arg_target_types) {
                     record_erased_reference_storage(
                         target, argument, owner, program, declared, locals, into,
@@ -6064,4 +6118,100 @@ mod source_interface_materialization_storage_tests {
         assert_eq!(counter.placement(),StoragePlacement::new(true,true,false));
     }
 
+}
+#[cfg(test)]
+mod rebound_source_receiver_storage_tests {
+    use super::*;
+
+    fn plan(source: &str) -> StoragePlan {
+        let parsed = crate::parser::parse_java_source(source);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors());
+        let usage = crate::usage::analyze_usage(&resolved.program);
+        plan_storage_strategies(&resolved.program, &usage)
+    }
+
+    #[test]
+    fn rebound_source_receiver_storage_retains_original_invocation_owner() {
+        let source = include_str!("../tests/fixtures/SourceReboundReceiverProbe.java");
+        let storage = plan(source);
+        assert_eq!(
+            storage.strategy("SourceReboundReceiverProbe_Cell"),
+            StorageStrategy::SharedImmutable
+        );
+        assert!(
+            storage
+                .facts("SourceReboundReceiverProbe_Cell")
+                .unwrap()
+                .locally_aliased()
+        );
+    }
+
+    #[test]
+    fn rebound_source_receiver_storage_reuses_mutable_and_sync_joins() {
+        for (prefix, expected) in [
+            ("", StorageStrategy::SharedLocal),
+            ("static Cell root;", StorageStrategy::SharedSync),
+        ] {
+            let source = format!(
+                "class Cell {{ int n; Cell(int n) {{ this.n=n; }} int add(int x) {{ this.n=this.n+x;return n; }} }} class Use {{ {prefix} static int run() {{ Cell p=new Cell(1); return p.add((p=new Cell(9)).n); }} }}"
+            );
+            assert_eq!(plan(&source).strategy("Cell"), expected);
+        }
+    }
+
+    #[test]
+    fn rebound_source_receiver_storage_static_and_no_write_controls_remain_values() {
+        for method in [
+            "int add(int x) {return n+x;}",
+            "static int add(int x) {return x;}",
+        ] {
+            let argument = if method.starts_with("static") {
+                "(p=new Cell(9)).n"
+            } else {
+                "1"
+            };
+            let source = format!(
+                "class Cell {{ int n;Cell(int x) {{n=x;}} {method} }} class Use {{static int run() {{Cell p=new Cell(1);return p.add({argument});}}}}"
+            );
+            assert_eq!(plan(&source).strategy("Cell"), StorageStrategy::Value);
+        }
+    }
+
+    #[test]
+    fn rebound_source_receiver_storage_uses_current_lexical_local_type() {
+        let source = "class Cell {int n; int add(int x){return n+x;}} class Other {int n;int add(int x){return n+x;}} class Use {static int one(){Cell p=new Cell();return p.add(1);} static int two(){Other p=new Other();return p.add((p=new Other()).n);}}";
+        let storage = plan(source);
+        assert_eq!(storage.strategy("Cell"), StorageStrategy::Value);
+        assert_eq!(storage.strategy("Other"), StorageStrategy::SharedImmutable);
+    }
+
+    #[test]
+    fn rebound_source_receiver_storage_does_not_execute_deferred_lambda_writes() {
+        let parsed = crate::parser::parse_java_source(
+            "class Cell {} class Use { static void run() { java.util.function.Function<Cell,Cell> f = p -> p = new Cell(); } }",
+        );
+        let mut checked = false;
+        for owner in &parsed.program.types {
+            for member in &owner.members {
+                let Member::Method(method) = member else {
+                    continue;
+                };
+                let Some(body) = &method.body else {
+                    continue;
+                };
+                for stmt in &body.statements {
+                    if let Stmt::VarDecl {
+                        initializer: Some(expr @ Expr::Lambda { .. }),
+                        ..
+                    } = stmt
+                    {
+                        assert!(!argument_rebinds_local(expr, "p"));
+                        checked = true;
+                    }
+                }
+            }
+        }
+        assert!(checked);
+    }
 }

@@ -5826,6 +5826,21 @@ pub(crate) fn string_matches_projection(receiver: RustExpr, pattern: RustExpr) -
     )
 }
 
+/// Operand snapshots contain owned String headers, never live source loans.
+/// Invocation checks belong to the checked helper after every operand runs.
+pub(crate) fn lossless_string_regex_projection(
+    function: &str,
+    receiver: RustExpr,
+    arguments: Vec<RustExpr>,
+) -> RustExpr {
+    staged_instance_call_projection(receiver, arguments, |receiver, arguments| {
+        function_call_projection(
+            RustExpr::path([function]),
+            std::iter::once(receiver).chain(arguments).collect(),
+        )
+    })
+}
+
 pub(crate) fn string_split_projection(
     receiver: RustExpr,
     regex: RustExpr,

@@ -62,12 +62,86 @@ producer-result-completion-review/handoff.json
 cli-contract-isolated-validation/{remaining-results.json,cache-guard-correction.json}
 cli-result-nullable-batch/{inputs.json,results.json}
 
-Next coherent CLI batch
-Guarded equality must stage the refinement-aware physical value with the
-correct borrow level; simply changing the optional-shape helper leaves an
-extra reference. Live owning String values in conditional arms must copy the
-canonical header before consumption, using the enclosing statement's actual
-liveness. Keep boxed primitive and source-interface equality representations,
-receiver/argument order and genuine null behavior. Generic Converter/Class
-recovery, collection identity/overloads, Properties/Enumeration and platform
-paths remain separate obligations. Do not weaken the complete 26-file gate.
+Verified String and invocation batch
+Guarded native String equality now refines the already selected physical shape,
+materializes an owning canonical header from a required loan, and plans the
+Any borrow from that produced shape. A requested owning slot alone did not
+materialize guarded owning locals, so the concrete JavaString header-copy
+operation is explicit. Source fields retain their nullable carrier. Native
+String identity comparison consumes the same refined carrier evidence; boxed,
+source-interface and erased planners retain their existing authorities.
+
+Selected conditional arms reuse the existing binding-liveness reference-copy
+policy before an owning destination consumes them. This includes the direct
+Some(conditional) fast path, nullable/mixed branches and completed fallible
+branches. Primitive/borrowed destinations receive no blanket Clone, and array
+reference copies retain the original canonical array. The specialized
+instanceof-pattern conditional path is separate and is not certified by these
+ordinary-arm tests.
+
+Selected native substring calls capture the raw String reference, finish every
+integer argument and its conversion, then check the captured receiver. Stable
+loans remain loans; fields/computed receivers finish a canonical header copy
+without retaining a guard across callbacks. The checked loan is bound before
+calling the unchanged runtime kernel, avoiding an extra borrow around Try.
+The selected helper runs before generic text-erasure shortcuts in both ordinary
+expression and typed-slot paths. One-argument fallback staging also preserves a
+live owning header. A nullable intrinsic String return now receives the same
+Concrete/Native/Owned normalization as a required String, preserving its strict
+Nullable shell and genuine Optional/source-type distinctions.
+
+Source instance invocation follows a shared staging helper in expression and
+typed-slot consumers. Retained receivers copy canonical Rc/Arc/interface headers.
+A stable un-rebound Inline nullable local captures presence before arguments,
+then takes its payload loan afterwards, permitting argument reads/mutation of
+the same object. It does not clone the object's payload or hold a mutable loan
+through those arguments. Borrowed String call results receive stable canonical
+header owners before formal loans are lent across sibling argument statements.
+The source receiver is checked even if an optimized Rust body omits self;
+Java static calls through null values do not receive an instance null check.
+When eager arguments rebind a source receiver local, storage analysis records
+the transient Java alias and reuses existing Rc/RefCell/Sync joins before
+emission. Deferred callable bodies and other lexical bindings are excluded.
+The final checked receiver binding retains mutability required by source
+interface trait objects.
+
+Native String replaceAll/replaceFirst/matches now use the existing checked,
+lossless Pattern/Matcher APIs. Operand evaluation precedes receiver checks,
+pattern compilation and invocation; regex/replacement nulls keep their actual
+JVM precedence. replaceAll delays null replacement demand until a match;
+replaceFirst checks it eagerly. Unmatched replacement preserves the original
+String header. Produced JavaString results bypass the old fresh relift. Scalar
+compatibility wrappers remain separate; no lossy AsRef<str>, replacement source
+algorithms, new regex grammar or no-op adapters were added. The first regex
+oracle mistakenly expected no-match replaceFirst(null) to succeed; original
+JVM failures were preserved and the expectation was corrected to the observed
+NPE before the successful independent parity runs.
+
+Validation covers40 distinct focused checks plus cargo check --tests, across
+guarded staged snapshots. The final delta is only the checked receiver local's
+Rust mutable-binding permission;16 affected/preservation runtime contracts
+were rerun on that final snapshot, including source ordering and all9 object
+equality contracts. The preceding snapshot passed28 checks;4 source-order
+checks overlap, so the union is40 (not44). All2132 final source/script/test
+hashes stay unchanged. Full CLI26 refresh and full12 corpus preservation use
+one new frozen producer; their fresh results must be inspected before claiming
+any complete CLI support. Generic Converter/Class recovery, collection
+identity/overloads, Properties/Enumeration and platform paths remain separate.
+
+Additional evidence under .tmp/commons-sweep/s41:
+cli-refined-branch-batch/{aggregate-audit.json,results.json,eighth-results.json}
+conditional-branch-reuse-handoff/handoff.json
+string-substring-staged-handoff/handoff.json
+substring-signature-first-loss/{source-audit.json,negative-oracle-correction.json}
+source-null-receiver-entry/{implementation-handoff.json,independent-source-order-review.json}
+source-rebound-receiver-entry/{audit.json,storage-handoff.json}
+regex-only-validation/{preparation.json,results.json}
+
+Isolated follow-on boundaries (not in this main batch)
+Measured external-index reuse and source static-owner admission changes remain
+isolated. An independent source static method returning107 was retargeted by a
+late native spelling heuristic to a function returning7. The selected-source
+repair then exposed uppercase Java value names colliding with Rust native
+marker constructors; a general injective binding namespace and pattern-scope
+proof are under separate validation. Preserve the original failing oracles;
+do not manufacture a passing gate by lowercasing their Java source names.

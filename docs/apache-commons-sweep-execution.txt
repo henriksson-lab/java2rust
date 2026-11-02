@@ -4306,3 +4306,50 @@ cli-context-clone-measurement/measurement.json, handle54329 terminal/reaped0.
 All-eight goal remains active2/8. The next CLI batch addresses actual refined
 equality snapshot/borrow shape and live owning values in conditional branches,
 then refreshes the complete pinned26 gate after coherent related changes.
+
+2026-11-02: R23 String/reference and invocation batch
+General fixes now align refined native String equals/identity with actual
+materialized headers, recover live references at selected conditional arms
+including Some fast paths, preserve substring receiver/argument/check order,
+and keep nullable String result signatures native. Source instance calls share
+one raw-reference/argument/check/dispatch protocol across expressions and typed
+slots; stable Inline locals defer payload loans until after argument effects.
+Receiver rebinding in eager arguments records a transient alias and uses the
+existing source shared-storage tiers. No payload clones or new storage backend.
+String replaceAll/replaceFirst/matches reuse checked lossless Pattern/Matcher,
+preserving null precedence, isolated surrogates, capture replacement and the
+original header on no match; regex grammar coverage remains its existing gate.
+The source algorithms, pinned inputs, resources and old acceptance scopes stay
+unchanged. No source/native owner namespace/index experiments are promoted.
+
+Verification:40 DISTINCT focused checks and cargo check --tests pass. The first
+28 checks passed the complete new String/substring/source order/rebinding/regex
+fixtures and prior nullable/result controls. A preserved source-interface check
+caught a checked local binding missing Rust mutability (four E0596), fixed by
+only mutable:false->true at that binding. The16 affected/preservation runtime
+checks then all pass on the final snapshot, with4 source-order checks overlapping
+the initial28: union40. Existing boxed Number, CSV staging/String.equals(Object)
+and all9 object-equality contracts pass. Source-order oracles include nullable
+receivers, throwing arguments, optimized receiver-omitted instance bodies,
+static-through-null exclusion, same-object argument reentry, and receiver-local
+rebinding (three independent original JVM routes). All2132 final input hashes
+match; check --tests0. Earlier failing snapshots remain recorded and were not
+relaxed. Evidence: cli-refined-branch-batch/aggregate-audit.json and results.json.
+
+FrozenR23 /tmp/java2rust-s41-cli-string-contract-r23-opt/
+translator-cli-string-contract-r23-opt SHA256
+408478901b6132e93b2826f30982ee885ec5a1bed5bd12d9b7a91eefc9222e51,
+87,981,888bytes. Actual Cargo artifact opt1/debug0/assertions+overflow enabled,
+203.928s;2132 source guards pass, build handle73726 terminal/reaped0. Fresh
+fullCLI26 and unchanged full12 preservation are assigned this producer, with
+separate private outputs/targets and no main source edits during their guards.
+No fresh complete-corpus result or additional acceptance is implied yet.
+
+Codec's complete rewrite entry gate is now persisted in
+apache-commons-codec-rewrite-audit.txt; measured generation/assembly bottlenecks
+and the finite index-reuse plan are in apache-commons-development-profile.txt.
+An isolated actual source-static-value oracle proves107 was wrongly emitted as7;
+late native retargeting and lexical value/constructor namespace gaps are being
+fixed separately, retaining the original oracles and new source pattern-scope
+producer evidence. Those unfinished changes remain outside this commit.
+All-eight scope and acceptance remain2/8, goal active.

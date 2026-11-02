@@ -1,0 +1,262 @@
+Commons Codec 1.17.1 — fresh R22 corpus entry gate
+
+Evidence and scope
+
+Checkout: .tmp/corpus-sweep-candidates/commons-codec-1.17.1
+Exact Git commit: 965109705c5236b05011e1c45f47d991abfa521e.
+Primary closure: ALL 80 src/main/java files, including package-info files.
+Resources: ALL 128 src/main/resources files, 233,815 original bytes.
+The POM has only test-scope dependencies; production imports are JDK java/javax
+or this same Codec closure. Independent full javac succeeds. Every Java file,
+resource and POM matches its pinned Git blob; Java input is UTF-8. No source
+exclusions, body rewrites or reduced corpus acceptance are involved.
+
+Frozen compiler: /tmp/java2rust-s41-update-expression-r22-opt/translator-update-expression-r22-opt
+SHA256: 0e580c89b888e9dca187f397875a67d207f5f2868a96e58944b6a46c6c99e8e4
+Profile: actual Cargo opt1/debug0, assertions and overflow checks retained.
+Output: .tmp/commons-sweep/s41/codec-r22-production
+Control, full guards and structured errors:
+.tmp/commons-sweep/s41/codec-r22-entry-control/.
+All evidence basenames below refer to that control directory.
+
+Fresh result: generation 80/80; parse failures 0; invalid-pattern files 19;
+unsupported-member count 2; Cargo reports 636 errors. Summary additionally
+records 773 unmodelled types, 213 unmodelled call sites, 125 no-op facade
+methods and 10 no-op facade call sites. These are diagnostics, not independent
+semantic root-cause counts. No Codec Rust acceptance has been achieved.
+
+Elapsed: 981.700 s translation, 330.533 s crate assembly, 13.194 s Cargo check;
+1329.472 s total. Actual Rust checking is about 1% of this baseline wall time.
+Generation/assembly, rather than rustc, dominate this particular full pass.
+All 2,114 protected source/runtime/test/script inputs, frozen compiler, pinned
+Java/resource bytes and POM stayed unchanged across the run. The controller
+is terminal and reaped; its source guard is released. Later main-tree work
+must not be represented as the compiler used for this measurement.
+
+Independent JVM contracts retained
+
+resource-jvm-audit.json: actual production Resources.getInputStream loads all
+128 resources twice. Every loaded byte digest matches the pinned original;
+a missing resource throws IllegalArgumentException. Both runs give the same
+130 ordered rows. The byte-exact resource snapshot is retained here and on
+the original JVM classpath. The package runner has no resource-input flag;
+this snapshot is evidence, not a claim that translated class loading works.
+
+wholepath-jvm-audit.json: 22 checks twice against the real production classes:
+Object/typed BinaryEncoder dispatch, null and empty-array identity, digest
+aliasing/incremental update/reset/independent clone/ByteBuffer position,
+algorithm fallback identity/cause, HMAC defensive key copy/reset/return
+identity/repeated finalization/null-key precedence, raw comparator dispatch,
+and resource-driven Daitch-Mokotoff/BM output for actual names. These are JVM
+oracles only, not translated implementations or replacements for source.
+
+Classified required rewrites
+
+1. Lossless Java text at native helper boundaries — cross-function contract.
+
+Observed: 112 E0277 diagnostics specifically reject JavaUtf16String:
+AsRef<str>; many E0308 diagnostics expect &str or JavaString but receive the
+other carrier. Example: Caverphone1.rs:15 passes an actual Java string literal
+to java_string_replace_all<R: AsRef<str>,T:AsRef<str>> in shared support.
+Resources.rs:16 also passes JavaString to ClassLoader's Into<String> API.
+Metaphone.rs:108 calls StringBuilder.append_3 with no matching native method.
+
+Smallest correct rewrite: positively selected Java text/CharSequence helpers
+consume the existing lossless Java-text interface/UTF-16 units and produce
+JavaString where the solved Java result is String. Preserve receiver identity
+and argument evaluation before null checks. Implement substring/range append
+using Java code-unit bounds and Java exception order. Helpers that genuinely
+need scalar UTF-8 must have an explicit, semantically justified conversion;
+JavaString must NOT gain a blanket lossy AsRef<str> implementation. Regex
+pattern/replacement and Locale operations need their actual Java contracts,
+not a universal to_string() compatibility patch. Existing Java-text/runtime
+assets can be reused; exact regex engine coverage remains to be certified.
+
+Separate producer-proof defect: Caverphone1.rs:70 applies .as_ref().ok_or(...)
+to JavaString::intern_literal(Self::SIX_1). The emitted constant is required,
+while the consumer treats it as an optional carrier. Trace the actual folded
+constant read/recorded slot and final signature, then preserve its true
+physical carrier before optional projection. This is not repaired by adding
+AsRef<str>. Its first wrong metadata producer has not been independently
+instrumented; the emitted mismatch is proven, the exact seed is still open.
+
+Cheap gates: null/empty and unpaired-surrogate UTF-16 inputs; code-unit range
+append with aliased builder; non-null folded static String constant used in a
+nullable surrounding method; helper argument/result rendered-type equality;
+source/native owner-shadow controls. Use actual Codec regexes/names as well
+as the generic boundary cases, without substituting Codec algorithms.
+
+2. Native arrays/Object transport domains — cross-function storage contract.
+
+Observed: 34 explicit compile_error boundaries require identity-preserving
+allocation conversion among inline/local Rc and synchronized Arc domains.
+Source shared support and stream wrappers contain these boundaries. Repeated
+E0308 cases also expect Option<JavaSyncErasedReference> but receive
+Option<Box<dyn Any>>, or expect Arc<Mutex<Vec<i8>>> but receive Vec<i8>.
+
+Correct whole path: producer allocation, source fields, parameters, erased
+Object, return slots and native operations must agree on ONE canonical array
+header and its supported domain before emission. Reference copying preserves
+that header. A real Java array-copy operation creates a new header/data copy;
+compiler-added reference clones must not copy payload. Keep null versus empty
+and existing empty-input identity (BaseNCodec returns its input on empty/null)
+through Object and interface entry points. A local->Sync requirement cannot
+be satisfied by deep copying a live array. A Sync->local view may retain the
+same underlying owner only through an existing proven transport adapter.
+
+Native digest/stream result arrays must be fresh canonical Java arrays with
+accurate producer metadata, rather than bare Vec values paired with a facade
+signature claiming an Arc array. Solve propagation or reject unsupported
+boundaries explicitly; do not force every byte array to a single global kind.
+
+Cheap gates: one array through local, field, typed interface and Object aliases;
+empty/null encode return identity; Java explicit clone/copy independence;
+static-table and caller-array sharing; output-buffer mutation visibility;
+Local/Sync positive adapters and honest unsupported negative cases.
+
+3. BaseNCodec state and base-typed virtual dispatch — representation/framework.
+
+Original path: Base64InputStream constructors supply new Base64(...) to
+BaseNCodecInputStream(InputStream,BaseNCodec,boolean). The latter stores the
+baseNCodec reference and one mutable Context, then read() invokes virtual
+baseNCodec.encode/decode(...,context). Concrete Base16/32/64 overrides must run
+on the SAME original codec object and context. Null/empty fast paths preserve
+input identity; EOF is a separate call into the selected concrete codec.
+
+Actual output: BaseNCodecInputStream.rs:15 stores Option<Arc<BaseNCodec>>;
+Base64InputStream.rs:24 has an explicit unsupported Base64->BaseNCodec class
+upcast. There are 14 such explicit Base16/32/64->BaseNCodec errors. BaseNCodec
+is emitted as a struct and its abstract chunk method panics. Direct known-leaf
+inherited-body replay does exist: Base64.encode(...) invokes the leaf's chunk
+override. Do NOT incorrectly describe all inheritance/replay as absent. The
+missing boundary is a retained base-typed view and its virtual operation
+contract across fields/functions; copying a BaseNCodec payload is incorrect.
+
+Minimum coherent Rust model: a canonical owner of the concrete codec plus a
+base dispatch view, with header-copy/identity operations and encode/decode/
+readResults/configuration methods. A base view owns or references that same
+owner, not a reconstructed independent BaseNCodec. Reuse the concrete inherited
+body replay and actual companion method inventory where valid. Keep Context
+as its own canonical mutable reference, and release codec/context/buffer
+guards before virtual calls. This resembles a source-interface dispatch view,
+but abstract SOURCE CLASS fields, constructors, protected members and static
+namespace must remain represented, rather than rewriting Java into interfaces.
+
+Constructor limit: BaseNCodec.java:473-481 assigns a computed lineLength and
+Objects.requireNonNull(CodecPolicy), with this()-delegating overloads. The
+current primitive/formal-assignment flattened-state-base certificate does not
+prove this hierarchy. Do not broaden it by dropping checks. Audit ordered
+super/field initialization and nonprimitive final config reference semantics
+before extending a bounded pure-base-frame proof. General this escape,
+throwing/virtual super constructors and external subclass ABI require a
+separate proven strategy; their support cannot be inferred from leaf replay.
+
+Additional actual native-super constructor loss: BaseNCodecInputStream.java:54
+calls FilterInputStream(inputStream), but generated constructors initialize
+r#in:None. Its field is even an opaque JavaIoInputStream facade while the
+constructor accepts the real InputStream runtime. Preserve the supplied
+underlying stream's canonical header and native superclass initialization.
+Existing InputStream memory/from_bytes and JavaInputStreamDispatch are real
+reusable runtime paths. Unify the positively native IO owner/field ABI and
+source-subclass dispatch rather than adding a second placeholder InputStream.
+
+Inherited synchronized methods also reference missing __java_monitor fields
+on leaf stream types (E0609). Compiler-owned monitor state must follow the
+same most-derived Java identity through base/leaf views. Copying monitor state
+or acquiring a different base object's lock changes semantics.
+
+Cheap gates: real Base64 through a base-typed holder and both interface entry
+points; chunked input/output/EOF; two aliases alternating calls with one Context;
+leaf/base identity; input-stream constructor/read/close propagation; inherited
+monitor reentry; constructor ordering with config/null errors. Generic builder
+T/B self types and external derived implementations need explicit evidence,
+not erased equality or a closed-leaf assumption presented as general support.
+
+4. Classpath resources — artifact/runtime contract, reusable backend available.
+
+Proven fresh output: ClassLoader::get_resource_as_stream ignores its path and
+returns Some(InputStream::default()); JavaClass's resource method does likewise.
+Valid rule resources therefore become empty streams and missing names wrongly
+succeed. This is a semantic failure even if all 636 compile errors disappeared.
+
+Minimum rewrite: carry all resource names and raw bytes through a declared
+artifact/resource catalogue; lookup returns None for absent keys, and a fresh
+InputStream cursor over the exact bytes for each successful open. Reuse
+InputStream::from_bytes/dispatch rather than replacing rule parsing. Independent
+opens must have independent cursors; aliases to a stream share that cursor and
+close state. Preserve Class versus ClassLoader name resolution/relative-path
+rules for supported native entry points. Resource snapshots alone are not the
+backend. JVM128 loaded-byte/missing-resource oracle is the first cheap gate.
+Then run unmodified Languages/Lang/Rule and DaitchMokotoff parsers with all128.
+Do not deliver hardcoded precomputed phonetic rule tables as source fixes.
+
+5. JCE MessageDigest/Mac/SecretKeySpec/SecureRandom — native backend framework.
+
+Fresh DigestUtils/HmacUtils support contains unimplemented getInstance,
+update, digest/doFinal, init and reset methods; MessageDigest and Mac are empty
+facade structs. Some aliases emit JavaxCryptoMac static calls separately from
+Mac instances. These are not merely missing Rust method spellings.
+
+Correct whole path: authoritative native owner/method facts select a genuine
+algorithm/state backend; ordinary Rust reference cloning preserves the original
+mutable digest/Mac header across source fields/returns/aliases. Explicit Java
+MessageDigest.clone copies algorithm state to a DISTINCT header. digest/doFinal
+return fresh Java byte arrays and perform the specified reset. HmacUtils itself
+resets in updateHmac: preserve the original source algorithm and its identity
+return. SecretKeySpec copies key bytes at construction. ByteBuffer update must
+consume its remaining region/advance position. Preserve unknown algorithm,
+invalid key/null precedence and cause chains; unsupported implementation is
+not evidence that the JVM lacks an algorithm. SecureRandom salt overloads need
+a real entropy-backed provider, not a deterministic dummy. Backend/provider
+coverage and dependency choice remain an architectural decision for root.
+
+The 22-check original JVM packet already supplies aliased state, independent
+clone, reset, defensive-copy and exception-order gates. Add production algorithm
+vectors, stream partial-read/error state and provider/name/alias coverage before
+calling JCE-supported Codec paths accepted. Do not rewrite DigestUtils or crypt
+source loops to precomputed digests.
+
+6. Phonetic callbacks/generics and plain-try completion — two distinct contracts.
+
+Rule has escaping anonymous source subclasses/callbacks. Actual Rule.rs errors
+include fn-item dynamic captures (E0434), missing anonymous clone contract,
+trait used as value (E0782), and two misleading same-named Phoneme upcast errors.
+Languages/Rule static maps are nested EnumMap/Map/List structures; PhoneticEngine
+uses comparator-driven TreeMap<Phoneme,Phoneme>. Canonical capture/state/reference
+copy, actual comparator input ABI and complete nested storage views must be
+solved, not satisfied by payload Clone or blanket Ord. RPattern receivers and
+Java CharSequence/regex/locale UTF-16 operations also need their actual contracts.
+The exact first lost closure/copy witness and same-named-upcast descriptor still
+need targeted inspection; do not declare those diagnoses settled by counts.
+
+There is a separate proven abrupt-flow failure: QuotedPrintableCodec.java:132-135
+has a plain try/catch inside a loop and continues that loop on CR. The generated
+closure contains the original continue (E0267 at generated line217). Reuse the
+archived lexical completion protocol only after extending admission beyond
+hasResources/TWR: capture the real outer continue target, finish catches/finally,
+then dispatch that target/update exactly once. Preserve locally contained switch
+breaks, nested-loop continues, returns and callable/lambda boundaries. No source
+branch deletion or replacement decoder is appropriate. This is now actual
+production motivation for the formerly deferred completion family.
+
+Proposed coherent ordering (root selects; no campaign started)
+
+A. Lossless native text helper input/result contracts plus folded constant
+   carrier witness; cheap source/shadow/null/UTF-16 tests, then Codec examples.
+B. Canonical native array/erased-Object domain closure across producers, source
+   interface/field slots and native buffers. Keep generic/Sync obligations real.
+C. Base-typed source class protocol and native IO superclass initialization/
+   subtype dispatch, reusing existing InputStream backend and inherited replay.
+D. Resource catalogue/packaging + real classloader-to-stream lookup, then actual
+   resource scanners/static caches/phonetic pipeline on the preserved 128 files.
+E. Separate genuine JCE state/provider backend, guarded by original JVM vectors
+   and alias/reset/exception contracts. Avoid a facade-only compile campaign.
+F. Scoped closure capture/generic map/comparator witnesses and general protected
+   completion integration; the latter already has a concrete Codec continue.
+
+Several batches share foundations with IO/Lang/Text and may be interleaved.
+No batch should remove source/resource files or narrow the first-five/full
+Apache Commons goal. Full80 remeasurement belongs after substantial related
+changes; cheap contract fixtures should catch boundaries before another
+22-minute baseline. Current framework can express some local/text/array/body
+replay repairs, but full Codec needs the resource/JCE/base-view contracts above.

@@ -40944,7 +40944,9 @@ fn constrained_return_shape(
     } else if source_method_return_should_borrow_object(ty, method, facts) {
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
     }
-    if return_type == JavaType::String && !borrowed_string_return_requested {
+    if crate::types::without_nullable(&return_type) == &JavaType::String
+        && !borrowed_string_return_requested
+    {
         // Callee return constraints do not prove a lifetime for this caller's
         // result. Preserve nullable storage, but materialize the owning String
         // handle unless this method proves a borrowed parameter return.
@@ -42030,5 +42032,148 @@ mod native_contract_tests {
                 "complete selected plan differs for {source}"
             );
         }
+    }
+}
+#[cfg(test)]
+mod nullable_intrinsic_string_return_contract_tests {
+    use super::*;
+
+    #[test]
+    fn nullable_intrinsic_string_return_retains_native_owning_abi() {
+        let parsed = crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/StringSubstringOrderProbe.java"
+        ));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        assert!(
+            semantic
+                .facts
+                .dispatch_requirement_facts
+                .iter()
+                .any(|fact| {
+                    fact.type_name == "String"
+                        && fact.requirement == DispatchRequirementKind::NeedsUnknownRuntimeObject
+                })
+        );
+        let representations =
+            crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = solve_signatures_with_facts(
+            &resolved.program,
+            &representations,
+            &semantic.usage,
+            &semantic.facts,
+        );
+        let mut checked = 0;
+        for owner in &resolved.program.types {
+            for member in &owner.members {
+                let Member::Method(method) = member else {
+                    continue;
+                };
+                if !matches!(method.name.as_str(), "receiver" | "guarded" | "slice") {
+                    continue;
+                }
+                let shape = signatures
+                    .required_method_signature(owner, method)
+                    .return_shape()
+                    .expect("String return");
+                assert_eq!(shape.nominal_java_type(), &JavaType::String);
+                assert_eq!(
+                    shape.java_ty,
+                    if method.name == "slice" {
+                        JavaType::String
+                    } else {
+                        crate::types::nullable_java_type(JavaType::String)
+                    },
+                    "{}",
+                    method.name
+                );
+                assert_eq!(shape.dispatch, DispatchShape::Concrete, "{}", method.name);
+                assert_eq!(shape.view, ViewShape::Native, "{}", method.name);
+                assert_eq!(shape.ownership, OwnershipShape::Owned, "{}", method.name);
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 3);
+    }
+
+    #[test]
+    fn nullable_intrinsic_string_return_does_not_reclassify_named_containers() {
+        let parsed = crate::parser::parse_java_source(
+            r#"package shadow;
+interface String { int read(); }
+class NegativeBoundaries {
+    static shadow.String source;
+    static java.util.Optional<java.lang.String> optional;
+    static shadow.String sourceValue() { return source; }
+    static java.util.Optional<java.lang.String> optionalValue() { return optional; }
+}"#,
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        let representations =
+            crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = solve_signatures_with_facts(
+            &resolved.program,
+            &representations,
+            &semantic.usage,
+            &semantic.facts,
+        );
+        let mut checked = 0;
+        for owner in &resolved.program.types {
+            for member in &owner.members {
+                let Member::Method(method) = member else {
+                    continue;
+                };
+                if !matches!(method.name.as_str(), "sourceValue" | "optionalValue") {
+                    continue;
+                }
+                let shape = signatures
+                    .required_method_signature(owner, method)
+                    .return_shape()
+                    .expect("reference return");
+                assert_eq!(shape.nominal_java_type(), &method.return_type);
+                assert_eq!(
+                    shape.java_ty,
+                    crate::types::nullable_java_type(method.return_type.clone())
+                );
+                assert_eq!(shape.ownership, OwnershipShape::Owned);
+                if method.name == "sourceValue" {
+                    assert_eq!(
+                        method.return_type,
+                        JavaType::Named {
+                            name: "shadow.String".into(),
+                            args: vec![],
+                        }
+                    );
+                    assert_eq!(
+                        shape.dispatch,
+                        DispatchShape::BoxedDynTrait {
+                            trait_name: "shadow.String".into(),
+                        }
+                    );
+                    assert_eq!(shape.view, ViewShape::DynTraitView);
+                } else {
+                    assert_eq!(
+                        method.return_type,
+                        JavaType::Named {
+                            name: "java.util.Optional".into(),
+                            args: vec![JavaType::String],
+                        }
+                    );
+                    assert_eq!(shape.dispatch, DispatchShape::Concrete);
+                    assert_eq!(shape.view, ViewShape::Native);
+                }
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2);
     }
 }

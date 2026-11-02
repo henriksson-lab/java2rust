@@ -22353,6 +22353,24 @@ fn java_simple_regex_literal(regex: &str) -> &str {
     );
     support.push_str(include_str!("java_string_search.rs"));
     if regex_replacement_support {
+        if lossless_strings {
+            support.push_str(r#"
+// Native String operations keep Java references and UTF16 text throughout.
+// All operands have been evaluated before these invocation checks begin.
+pub fn java_string_replace_all_result<V: JavaRegexTextArgument, R: JavaRegexTextArgument, T: JavaRegexTextArgument>(value: V, regex: R, replacement: T) -> Result<JavaString, JavaException> {
+    let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
+    Pattern::compile_result(regex)?.matcher_result(Some(value))?.replace_all_result(replacement)
+}
+pub fn java_string_replace_first_result<V: JavaRegexTextArgument, R: JavaRegexTextArgument, T: JavaRegexTextArgument>(value: V, regex: R, replacement: T) -> Result<JavaString, JavaException> {
+    let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
+    Pattern::compile_result(regex)?.matcher_result(Some(value))?.replace_first_result(replacement)
+}
+pub fn java_string_matches_result<V: JavaRegexTextArgument, R: JavaRegexTextArgument>(value: V, regex: R) -> Result<bool, JavaException> {
+    let value = value.java_regex_text_argument().ok_or_else(|| JavaException::new("NullPointerException", "String receiver is null"))?;
+    Pattern::compile_result(regex)?.matcher_result(Some(value))?.matches_result()
+}
+"#);
+        }
         support.push_str(
             r#"
 fn java_string_replace_first_runtime(value: &str, regex: &str, replacement: &str) -> String {
@@ -43132,11 +43150,9 @@ fn expr_uses_java_platform_facades(expr: &Expr) -> bool {
             // these instance helpers are present, even if the source never
             // names java.util.regex.Pattern explicitly.
             (receiver.is_some()
-                && args.len() == 2
-                && matches!(
-                    name.as_str(),
-                    "replaceFirst" | "replace_first" | "replaceAll" | "replace_all"
-                ))
+                && matches!((name.as_str(), args.len()),
+                    ("replaceFirst" | "replace_first" | "replaceAll" | "replace_all", 2)
+                    | ("matches", 1)))
                 || receiver.as_deref().is_some_and(|receiver| {
                     expr_is_java_logging_receiver_call(receiver, name, args)
                 })
