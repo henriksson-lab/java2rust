@@ -51528,7 +51528,7 @@ fn lower_args_with_plan_and_source_callbacks(
                             ctx,
                         );
                     }
-                    if let Some(value) = lower_slice_loan_argument(arg, env, shape, ctx) {
+                    if let Some(value) = lower_matching_borrowed_loan_argument(arg, env, shape, ctx) {
                         return value;
                     }
                     if let Some(value) = lower_planned_string_value_of_for_slot(
@@ -54923,7 +54923,7 @@ fn lower_argument_for_explicit_slot(
         return value;
     }
     if let Some(target) = slot_target_shape(&slot)
-        && let Some(value) = lower_slice_loan_argument(arg, env, target, ctx)
+        && let Some(value) = lower_matching_borrowed_loan_argument(arg, env, target, ctx)
     {
         return value;
     }
@@ -55244,10 +55244,13 @@ fn lower_argument_for_explicit_slot(
     )
 }
 
-/// Generic native calls and operand tuples do not supply Rust's implicit
-/// reborrow context. Pass a new loan of a mutable slice, never its &mut value,
-/// so another operation (or the next loop iteration) can reuse that buffer.
-fn lower_slice_loan_argument(
+/// Generic calls and operand tuples do not supply Rust's implicit reborrow
+/// context. A selected reference to the exact same referent needs a fresh
+/// loan, so staging cannot consume the original mutable-reference binding.
+/// An outer Option<&mut T> and representation-changing views are separate
+/// conversions; they do not satisfy this root-reference proof. A reference
+/// to a whole optional container, &mut Option<T>, remains an ordinary loan.
+fn lower_matching_borrowed_loan_argument(
     source: &Expr,
     env: &ShapeEnv,
     target: &RustSlotShape,
@@ -55276,6 +55279,7 @@ fn lower_slice_loan_argument(
             ..
         },
         RustType::Ref {
+            mutable: target_mutable,
             inner: target_inner,
             ..
         },
@@ -55283,7 +55287,9 @@ fn lower_slice_loan_argument(
     else {
         return None;
     };
-    if !matches!(actual_inner.as_ref(), RustType::Slice(_)) || actual_inner != target_inner {
+    if actual_inner != target_inner
+        || *target_mutable != (target.ownership == OwnershipShape::MutableBorrow)
+    {
         return None;
     }
     let value = deref_borrowed_projection(lower_expr(source, env, ctx));
@@ -133377,6 +133383,59 @@ class ResourceInitializerLiveness {
     }
 
     #[test]
+    fn matching_borrowed_loan_preserves_exact_mutable_and_shared_referents() {
+        let ctx = lower_test_ctx();
+        let source = Expr::Var("buffer".into());
+        for ty in [
+            crate::parser::parse_type("CharBuffer"),
+            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char))),
+        ] {
+            let mut actual = value_shape(ty);
+            actual.ownership = OwnershipShape::MutableBorrow;
+            actual.borrow_target = crate::slot_shape::BorrowTarget::Payload;
+            let mut env = ShapeEnv::new();
+            env.insert_local_shape("buffer", actual.clone());
+            for (ownership, spelling) in [
+                (OwnershipShape::MutableBorrow, "&mut *buffer"),
+                (OwnershipShape::SharedBorrow, "&*buffer"),
+            ] {
+                let mut target = actual.clone();
+                target.ownership = ownership;
+                let value = lower_matching_borrowed_loan_argument(&source, &env, &target, ctx)
+                    .expect("same physical referent has a reusable loan");
+                assert_eq!(emit::emit_expr(&value), spelling);
+                assert_eq!(value.recorded_slot_shape(), Some(&target));
+            }
+        }
+    }
+
+    #[test]
+    fn matching_borrowed_loan_declines_optional_shell_and_changed_referent() {
+        let ctx = lower_test_ctx();
+        let source = Expr::Var("buffer".into());
+        let mut actual = value_shape(crate::parser::parse_type("CharBuffer"));
+        actual.ownership = OwnershipShape::MutableBorrow;
+        actual.borrow_target = crate::slot_shape::BorrowTarget::Payload;
+        let mut env = ShapeEnv::new();
+        env.insert_local_shape("buffer", actual.clone());
+        let mut different = actual.clone();
+        different.java_ty = crate::parser::parse_type("Reader");
+        assert!(lower_matching_borrowed_loan_argument(&source, &env, &different, ctx).is_none());
+        let mut shared = actual.clone();
+        shared.ownership = OwnershipShape::SharedBorrow;
+        env.insert_local_shape("buffer", shared);
+        assert!(lower_matching_borrowed_loan_argument(&source, &env, &actual, ctx).is_none());
+        let mut optional = actual.clone();
+        optional.java_ty = crate::types::optional_java_type(optional.java_ty);
+        env.insert_local_shape("buffer", optional.clone());
+        assert!(lower_matching_borrowed_loan_argument(&source, &env, &optional, ctx).is_none());
+        env.insert_local_shape("buffer", actual.clone());
+        assert!(lower_matching_borrowed_loan_argument(
+            &Expr::FieldAccess(Box::new(Expr::This), "buffer".into()), &env, &actual, ctx,
+        ).is_none());
+    }
+
+    #[test]
     fn unshaped_generic_call_reborrows_mutable_parameter() {
         let translation = crate::translate_source(
             r#"
@@ -133403,7 +133462,8 @@ class ResourceInitializerLiveness {
         let body = translation.split("impl MutableGenericArgument {").nth(1).unwrap()
             .split("\n}\n").next().unwrap();
         assert!(
-            body.matches("read_char_buffer(buffer)").count() == 2
+            body.matches("&mut *buffer").count() == 2
+                && body.matches(".read_char_buffer(").count() == 2
                 && body.matches(".java_append_range(").count() == 2
                 && body.matches("<CharBuffer as std::clone::Clone>::clone").count() == 2,
             "{body}"

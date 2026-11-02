@@ -145,3 +145,95 @@ repair then exposed uppercase Java value names colliding with Rust native
 marker constructors; a general injective binding namespace and pattern-scope
 proof are under separate validation. Preserve the original failing oracles;
 do not manufacture a passing gate by lowercasing their Java source names.
+
+2026-11-02: completed R23 full-production measurement
+Producer408478901b6132e93b2826f30982ee885ec5a1bed5bd12d9b7a91eefc9222e51
+is source-equivalent to committed2eba744c09bcd4f20b0b4951b410e7f93500cbba.
+All26 original CLI1.9.0 production sources at pin698b238276c0e22e97e4aec703a0b00201d29666
+and POM bytes match Git blobs; UTF8, no production resources, all five POM
+dependencies test-scoped, production imports JDK/own CLI. Original javac0;
+generation26/26, parse0, unsupportedmembers0. Full assembled crate still fails:
+80 diagnostics versus87 previously, four invalid markers in two files. Header
+multiset removes two String as_ref, two redundant Try, two moved-token and one
+lifetime error, with no added diagnostic headers. Generic E0308 headings alone
+do not establish individual body equivalence. No new corpus acceptance.
+
+Disjoint remaining groups: Properties/Enumeration17; raw mixed required-options
+list20; retained collection/null/key/identity14; reflection/class/generic
+Converter/erasure/native backend23; boxed Boolean shortcircuit2; native text
+constructor/append2; native/source exception sum1; mutating callback receiver1.
+The inherited parser bodies multiply shared source contracts. Properties needs
+a lossless canonical carrier with defaults and a real Enumeration; extending
+the HashMap<String,String> alias cannot express the required UTF16/Object/null
+semantics. A mixed list copy needs a new container retaining canonical erased
+element headers, not payload Clone or reuse of the unmodifiable input list.
+Retained query adapters must preserve actual physical key nullability and
+reference identity, releasing owner loans before equality/comparator callbacks.
+Converter needs actual generic result/exception/header flow end to end;
+reflection and date parsing additionally need real native backends. A generated
+closed class switch cannot establish Java's caller-extensible reflection API.
+
+Next bounded candidates are boxed-Boolean guarded unboxing and native text
+constructor/append source-authority controls, alongside an original Properties
+whole-path oracle. The larger carrier/backend changes require their own
+architectural batch and alias/null/callback tests before another full gate.
+Full audit with concrete source sites and smallest proposed rewrites:
+.tmp/commons-sweep/s41/cli-r23-production-control/ARCHITECTURE-AUDIT.txt.
+Classifications: classified-results.json and parsed-errors.json in that folder.
+Generation255.137s (emission223.995s), assembly98.912s, check6.888s,
+total363.416s. This changed-semantics comparison is not a speedup experiment.
+All2132 source inputs, pin/POM and producer guards unchanged; controller51924
+terminal/reaped1. No generated bodies or pinned corpus sources were edited.
+
+R23 preservation completed separately:11/12 gates pass; CSV remains required
+failure and regresses17 to18 errors. The new E0382 moves buffer:&mut CharBuffer
+into a staged argument tuple, then the real IOUtils loop reuses it at flip().
+The old direct call implicitly reborrowed it. Correct general emission must
+materialize a new exact-referent loan before argument staging, preserving Java
+evaluation/null order and buffer identity/state. Existing slice-only loan
+adaptation is the bounded producer entry point; optional/different referents
+and simultaneous aliased mutable arguments are separate proof obligations.
+No payload clone or removal of staging is an acceptable correction. Fix pending.
+Evidence: cli-r23-preservation-control/final-audit.json and
+csv-r23-buffer-staging-audit/REVIEW.txt. Full source/pin/producer guards passed.
+
+Next-batch entry evidence, before implementation
+The original BoxedBooleanGuardProbe passes javac and two JVM runs. Frozen R23
+emission, guarded before/after by the exact4084789 producer hash, fails a direct
+Rust metadata check with precisely six E0308 errors: field/local guarded &&/||
+and effectful getter variants all use Option<bool> as a Boolean operand. The
+two-operand logical fallback lowers bare expressions, while the existing
+three-or-more operand route already selects condition slots. Separately, the
+required Boolean return emits an expect and a plain bool signature; the caller
+catch has no Result to receive its NPE. This latter result is emitted-code
+evidence, not a runtime panic observation (the six compile failures prevent
+execution). Numeric-only nullable return effect classification omits Boolean.
+The coherent fix therefore needs both the local logical consumer and selected
+native Boolean unboxing effects through signatures/callers/catch scopes; a
+guard-specific unwrap cannot establish the exception contract. Source-defined
+Boolean names must remain authoritative. Evidence and unchanged original:
+.tmp/commons-sweep/s41/boxed-boolean-r23-entry/{results.json,rustc.err,independent-review/audit.json}.
+
+PropertiesWholePathProbe also passes original javac and two JVM runs. It proves
+live default-header mutation and local aliases; non-String Object value lookup
+falls back to the default String; non-String keys make propertyNames throw CCE
+while stringPropertyNames excludes them. propertyNames membership is captured
+before a later insertion (no iteration order asserted). Isolated-surrogate
+keys/values remain exact, null key/value writes fail without insertion, and a
+null receiver still evaluates its key argument before NPE. This is JVM-only
+entry evidence, with no Rust parity or new Properties backend claimed:
+.tmp/commons-sweep/s41/properties-wholepath-entry/results.json.
+
+Subsequent R24 preservation repair, 2026-11-02
+The exact-referent argument-loan generalization is implemented and verified in
+the translator. Ten focused checks plus cargo check --tests pass. Required
+CSV12 rerun with frozen final R24 a5f4fd090a346147787b5ff721578a1816efc228e4669399720eca943a314787
+removes only the new E0382 mutable-buffer move:17 historical diagnostics remain,
+two invalid files unchanged. All2102 executable input and107 pinned-file guards
+pass;8895 terminal/reaped1. See apache-commons-sweep-execution.txt and
+.tmp/commons-sweep/s41/csv-r24-preservation-control/classified-results.json.
+The separate char-to-int completion-witness loss is retained as an open producer
+boundary; the regression oracle checks exact characters directly. Optional
+reference shells, representation-changing loans and simultaneous Java aliases
+are outside the newly established exact-referent proof. No additional corpus
+acceptance or full12 rerun is claimed.

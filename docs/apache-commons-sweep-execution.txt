@@ -4353,3 +4353,86 @@ late native retargeting and lexical value/constructor namespace gaps are being
 fixed separately, retaining the original oracles and new source pattern-scope
 producer evidence. Those unfinished changes remain outside this commit.
 All-eight scope and acceptance remain2/8, goal active.
+
+2026-11-02: completed frozen R23 production and preservation gates
+CLI1.9.0 exact26/POM closure at pin698b238: original javac0, generation26/26,
+parse0, unsupportedmembers0. Full crate80 errors (previous87), two invalid
+files/four markers. No new top diagnostic headers; seven removed comprise
+two String as_ref, two redundant Try, two moved-token and one lifetime error.
+Remaining whole-path contracts and proposed batch order are recorded in
+apache-commons-cli-value-contract-audit.txt; Properties/Enumeration and mixed
+erased lists need shared carrier contracts, Converter/reflection/date retain
+explicit substantial generic/backend obligations. No complete CLI acceptance.
+Translation255.137s,assembly98.912s,Cargo6.888s,total363.416s. This is a new
+correctness measurement, not a controlled performance comparison.
+cli-r23-production-control/{ARCHITECTURE-AUDIT.txt,classified-results.json};
+controller51924 terminal/reaped1, all2132 input/pin/producer guards unchanged.
+
+Unchanged full12 preservation completed1187.436s,11/12 pass, controller91739
+terminal/reaped1. Gamma333, Combinatorics1837, Field121, Corefull11+original
+client, Fraction1560, BigFraction1318, RNGnative12601 and RNGsource64 2865
+observations pass exactly; floating-point bits identical. CSV alone fails18
+errors versus17: a new E0382 moves a reused &mut CharBuffer into argument
+staging. The previous17 errors and two invalid files/11 marker matches remain
+unchanged, no no-op sites. CSV is required and not waived. This identifies a
+general explicit-reborrow boundary, not a reason to remove evaluation staging.
+All2132 source hashes,899 pinned files,689 original runner/caller bytes and
+all per-step/final guards match. Producer4084789 is source-equivalent to
+commit2eba744; original launch metadata on aa6ae09 remains preserved. Source
+guard released. Evidence: cli-r23-preservation-control/final-audit.json.
+All-eight goal resumed active, acceptance remains2/8; focused general reborrow
+fix and isolated source-owner/index/naming validation continue in parallel.
+
+2026-11-02: explicit mutable-loan staging repair
+The shared argument producer now creates a fresh &mut *value or &*value when
+the actual value is a mutable reference and the selected formal has the exact
+same rendered referent. This generalizes the existing slice-only proof to
+CharBuffer and other matching reference types before argument staging can move
+the binding. Root reference shape, selected borrow ownership/mutability and
+exact referent checks stay mandatory. Outer optional references, changed views
+and field places continue through their separate existing protocols. No payload
+clone or removal of Java receiver/argument/null-check staging was introduced.
+
+Ten distinct focused checks pass: two new mutable/shared exact-loan shape
+controls (including slices and refusal cases), the original generic mutable
+argument unit, the nullable mutable trait argument unit, two executable Java/
+Rust buffer-loop contracts (standalone and production), and four existing
+source-order/receiver-rebinding contracts. cargo check --tests and diff --check
+pass; all2102 protected noncache executable inputs remain stable. Original JVM
+oracle passes twice. Buffer checks cover repeated reads, loop/repeated copy,
+canonical aliases, null input and isolated high/low UTF16 surrogate units.
+Evidence: csv-reborrow-repair/handoff.json and final/{inputs.json,results.json}.
+
+Earlier probe snapshots are retained. The first draft used unsupported native
+clear/position/limit methods and was revised before Rust execution. The second
+compiled past the moved-buffer error but exposed a separate CharBuffer.charAt
+to-int completion-witness loss (duplicate ? after an infallible as_u16 cast).
+The final oracle preserves every content/alias observation by checking each
+character directly, and keeps the original CSV copy loop unchanged. That
+numeric projection bug remains recorded for a separate general producer fix.
+An old optional-array ABI assertion also fails unchanged frozenR23 emission;
+its expected borrowed-slice ABI predates current canonical shared array storage.
+The old test was not weakened or counted as passing. Neither these measurements
+nor the new reborrow proof establish simultaneous aliased mutable arguments or
+callback reentry storage contracts.
+
+Frozen final R24 producer a5f4fd090a346147787b5ff721578a1816efc228e4669399720eca943a314787
+at /tmp/java2rust-s41-mutable-loan-r24-final-opt/translator-mutable-loan-r24-final-opt
+is87,981,624bytes, opt1/debug0/assertions+overflow enabled. Initial build206.265s;
+after the Java-only oracle revision, Cargo's actual fresh artifact refresh
+took0.625s and is byte-identical. Both distinct producer manifests/metadata are
+retained; final2102 guards pass. Build8121 terminal/reaped0; final refresh0.
+
+The unchanged required CSV12 gate at pin5b99c860986a87f9da664bf47a3a7c0026673123
+now returns the historical17 errors, removing only the new E0382 buffer move
+from R23's18; no new diagnostic headers. The generated real IOUtils call stages
+a fresh mutable loan, and the loop can reuse buffer. Two invalid-pattern files
+and their complete summary remain byte-identical; generation12/12,parse0,
+unsupportedmembers0,no-op-call-sites0. Required gate still fails and no CSV
+runtime parity was reached. This is a regression repair, not CSV acceptance or
+a rerun of the other11 preservation gates. Total150.484s, controller8895
+terminal/reaped1;2102 sources,107 pin files, pin HEAD and frozen binary guards
+all pass. Main guard released. Evidence:
+csv-r24-preservation-control/{results.json,classified-results.json,csv.log}.
+All-eight goal remains active2/8; Boolean effect/consumer and source namespace/
+constructor/index packets remain isolated, with their wider carrier gaps explicit.
