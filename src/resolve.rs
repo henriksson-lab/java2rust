@@ -3993,6 +3993,7 @@ fn resolve_stmt_calls(
     enclosing_member: Option<&str>,
     expected_return_type: Option<&JavaType>,
 ) {
+    let precondition_loop = matches!(stmt, Stmt::While { .. });
     match stmt {
         Stmt::VarDecl {
             initializer: Some(expr),
@@ -4124,13 +4125,14 @@ fn resolve_stmt_calls(
                 external_facts,
                 enclosing_member,
             );
+            let mut then_env = env.scoped_for_condition(condition, true);
             resolve_block_calls(
                 then_block,
                 current_type,
                 symbols,
                 methods,
                 constructors,
-                &mut env.clone(),
+                &mut then_env,
                 diagnostics,
                 facts,
                 external_facts,
@@ -4138,13 +4140,14 @@ fn resolve_stmt_calls(
                 expected_return_type,
             );
             if let Some(block) = else_block {
+                let mut else_env = env.scoped_for_condition(condition, false);
                 resolve_block_calls(
                     block,
                     current_type,
                     symbols,
                     methods,
                     constructors,
-                    &mut env.clone(),
+                    &mut else_env,
                     diagnostics,
                     facts,
                     external_facts,
@@ -4170,13 +4173,16 @@ fn resolve_stmt_calls(
                 external_facts,
                 enclosing_member,
             );
+            let mut body_env = if precondition_loop {
+                env.scoped_for_condition(condition, true)
+            } else { env.clone() };
             resolve_block_calls(
                 body,
                 current_type,
                 symbols,
                 methods,
                 constructors,
-                &mut env.clone(),
+                &mut body_env,
                 diagnostics,
                 facts,
                 external_facts,
@@ -4220,13 +4226,15 @@ fn resolve_stmt_calls(
                     enclosing_member,
                 );
             }
+            let mut body_env = condition.as_ref().map(|condition|
+                env.scoped_for_condition(condition, true)).unwrap_or_else(|| env.clone());
             for expr in update {
                 resolve_expr_calls(
                     expr,
                     current_type,
                     symbols,
                     methods,
-                    env,
+                    &mut body_env,
                     diagnostics,
                     facts,
                     external_facts,
@@ -4239,7 +4247,7 @@ fn resolve_stmt_calls(
                 symbols,
                 methods,
                 constructors,
-                &mut env.clone(),
+                &mut body_env,
                 diagnostics,
                 facts,
                 external_facts,
@@ -5092,7 +5100,7 @@ fn resolve_expr_calls(
                 enclosing_member,
             );
         }
-        Expr::Binary { left, right, .. } => {
+        Expr::Binary { op, left, right } => {
             resolve_expr_calls(
                 left,
                 current_type,
@@ -5104,12 +5112,17 @@ fn resolve_expr_calls(
                 external_facts,
                 enclosing_member,
             );
+            let mut scoped_env;
+            let right_env = if matches!(op, crate::java_ir::BinaryOp::And | crate::java_ir::BinaryOp::Or) {
+                scoped_env = env.scoped_for_condition(left, *op == crate::java_ir::BinaryOp::And);
+                &mut scoped_env
+            } else { env };
             resolve_expr_calls(
                 right,
                 current_type,
                 symbols,
                 methods,
-                env,
+                right_env,
                 diagnostics,
                 facts,
                 external_facts,
@@ -5143,12 +5156,14 @@ fn resolve_expr_calls(
                 external_facts,
                 enclosing_member,
             );
+            let mut then_env = env.scoped_for_condition(condition, true);
+            let mut else_env = env.scoped_for_condition(condition, false);
             resolve_expr_calls(
                 then_expr,
                 current_type,
                 symbols,
                 methods,
-                env,
+                &mut then_env,
                 diagnostics,
                 facts,
                 external_facts,
@@ -5159,7 +5174,7 @@ fn resolve_expr_calls(
                 current_type,
                 symbols,
                 methods,
-                env,
+                &mut else_env,
                 diagnostics,
                 facts,
                 external_facts,

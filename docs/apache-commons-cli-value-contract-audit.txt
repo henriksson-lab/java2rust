@@ -249,3 +249,18 @@ stable. An actual original static-final String.charAt initializer also compiles
 on the previous frozen producer, so its hypothetical panic-recovery-marker
 issue was not activated as a new requirement. Full evidence and limitations are
 in apache-commons-sweep-execution.txt and char-numeric-completion-batch/.
+
+Subsequent source namespace/owner integration, 2026-11-02
+The source107/native7 wrong-static-owner rewrite and uppercase value constructor
+collisions are fixed in the translator, with definite pattern type scopes shared
+by resolution, external effects and static-demand collection. Actual source
+pattern receivers no longer manufacture a Some facade. Constructor assignments
+share the parser's exact declaration-key producer, preserving uppercase fields
+and existing camelCase normalization. Native static-through-null remains valid.
+The immutable external index is reused without introducing a new cache or
+profiling instrumentation. Main29 focused/runtime checks and cargo check --tests
+pass under2107 stable input hashes; no new full CLI measurement or acceptance.
+The failed short-context integration hunk and corrected full-callee application
+are recorded explicitly in apache-commons-sweep-execution.txt. Abrupt-guard
+pattern continuation, arbitrary unmodeled lowercase external Rust value globals,
+and the parser's raw camelCase/camel_case collapse remain outside this proof.

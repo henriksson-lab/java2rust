@@ -1424,6 +1424,7 @@ fn collect_external_api_effects_from_stmt_with_env(
     env: &mut TypeEnv,
     current_type: &str,
 ) {
+    let precondition_loop = matches!(stmt, Stmt::While { .. });
     match stmt {
         Stmt::VarDecl {
             ty, initializer, ..
@@ -1583,6 +1584,7 @@ fn collect_external_api_effects_from_stmt_with_env(
                 env,
                 current_type,
             );
+            let mut then_env = env.scoped_for_condition(condition, true);
             collect_external_api_effects_from_block_with_env(
                 then_block,
                 source_types,
@@ -1595,10 +1597,11 @@ fn collect_external_api_effects_from_stmt_with_env(
                 guessed_count,
                 budget_exhausted,
                 diagnostics,
-                &mut env.clone(),
+                &mut then_env,
                 current_type,
             );
             if let Some(else_block) = else_block {
+                let mut else_env = env.scoped_for_condition(condition, false);
                 collect_external_api_effects_from_block_with_env(
                     else_block,
                     source_types,
@@ -1611,7 +1614,7 @@ fn collect_external_api_effects_from_stmt_with_env(
                     guessed_count,
                     budget_exhausted,
                     diagnostics,
-                    &mut env.clone(),
+                    &mut else_env,
                     current_type,
                 );
             }
@@ -1636,6 +1639,9 @@ fn collect_external_api_effects_from_stmt_with_env(
                 env,
                 current_type,
             );
+            let mut body_env = if precondition_loop {
+                env.scoped_for_condition(condition, true)
+            } else { env.clone() };
             collect_external_api_effects_from_block_with_env(
                 body,
                 source_types,
@@ -1648,7 +1654,7 @@ fn collect_external_api_effects_from_stmt_with_env(
                 guessed_count,
                 budget_exhausted,
                 diagnostics,
-                &mut env.clone(),
+                &mut body_env,
                 current_type,
             );
         }
@@ -1694,6 +1700,8 @@ fn collect_external_api_effects_from_stmt_with_env(
                     current_type,
                 );
             }
+            let mut body_env = condition.as_ref().map(|condition|
+                loop_env.scoped_for_condition(condition, true)).unwrap_or_else(|| loop_env.clone());
             for expr in update {
                 collect_external_api_effects_from_expr_with_env(
                     expr,
@@ -1706,7 +1714,7 @@ fn collect_external_api_effects_from_stmt_with_env(
                     guessed_count,
                     budget_exhausted,
                     diagnostics,
-                    &mut loop_env,
+                    &mut body_env,
                     current_type,
                 );
             }
@@ -1722,7 +1730,7 @@ fn collect_external_api_effects_from_stmt_with_env(
                 guessed_count,
                 budget_exhausted,
                 diagnostics,
-                &mut loop_env,
+                &mut body_env,
                 current_type,
             );
         }
@@ -1955,7 +1963,7 @@ fn collect_external_api_effects_from_expr_with_env(
         env,
         current_type,
     );
-    walk_expr_outside_lambdas(expr, &mut |expr| {
+    walk_expr_with_condition_env(expr, env, &mut |expr, env| {
         if let Expr::MethodReference {
             target,
             method,
@@ -2523,9 +2531,9 @@ fn seed_typed_external_call_effects_for_expected_type(
             allow_named_return_type,
         ),
         Expr::Ternary {
+            condition,
             then_expr,
             else_expr,
-            ..
         } => {
             seed_typed_external_call_effects_for_expected_type(
                 then_expr,
@@ -2536,7 +2544,7 @@ fn seed_typed_external_call_effects_for_expected_type(
                 enable_builtin_external_packs,
                 guessed_count,
                 budget_exhausted,
-                env,
+                &env.scoped_for_condition(condition, true),
                 current_type,
                 allow_named_return_type,
             );
@@ -2549,7 +2557,7 @@ fn seed_typed_external_call_effects_for_expected_type(
                 enable_builtin_external_packs,
                 guessed_count,
                 budget_exhausted,
-                env,
+                &env.scoped_for_condition(condition, false),
                 current_type,
                 allow_named_return_type,
             );
@@ -2759,6 +2767,99 @@ fn external_api_role_can_be_fluent_from_context(
             | ExternalApiRole::FluentMutator
             | ExternalApiRole::IndexedSetter
     ) || (allow_unknown_role && role == ExternalApiRole::Unknown)
+}
+
+fn walk_expr_with_condition_env(expr: &Expr, env: &TypeEnv, visit: &mut impl FnMut(&Expr, &TypeEnv)) {
+    visit(expr, env);
+    match expr {
+        Expr::FieldAccess(receiver, _)
+        | Expr::MethodReference {
+            receiver: Some(receiver),
+            ..
+        } => walk_expr_with_condition_env(receiver, env, visit),
+        Expr::ArrayAccess(array, index) => {
+            walk_expr_with_condition_env(array, env, visit);
+            walk_expr_with_condition_env(index, env, visit);
+        }
+        Expr::ArrayCreation {
+            dimensions,
+            initializer,
+            ..
+        } => {
+            for expr in dimensions {
+                walk_expr_with_condition_env(expr, env, visit);
+            }
+            if let Some(initializer) = initializer {
+                for expr in initializer {
+                    walk_expr_with_condition_env(expr, env, visit);
+                }
+            }
+        }
+        Expr::ArrayInitializer(dimensions) => {
+            for expr in dimensions {
+                walk_expr_with_condition_env(expr, env, visit);
+            }
+        }
+        Expr::Binary { op, left, right } => {
+            walk_expr_with_condition_env(left, env, visit);
+            let scoped_env;
+            let right_env = if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                scoped_env = env.scoped_for_condition(left, *op == BinaryOp::And);
+                &scoped_env
+            } else { env };
+            walk_expr_with_condition_env(right, right_env, visit);
+        }
+        Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => {
+            walk_expr_with_condition_env(expr, env, visit);
+        }
+        Expr::Ternary {
+            condition,
+            then_expr,
+            else_expr,
+        } => {
+            walk_expr_with_condition_env(condition, env, visit);
+            walk_expr_with_condition_env(then_expr, &env.scoped_for_condition(condition, true), visit);
+            walk_expr_with_condition_env(else_expr, &env.scoped_for_condition(condition, false), visit);
+        }
+        Expr::Switch { selector, cases } => {
+            walk_expr_with_condition_env(selector, env, visit);
+            for case in cases {
+                for label in &case.labels {
+                    if let SwitchLabel::Expr(expr) = label {
+                        walk_expr_with_condition_env(expr, env, visit);
+                    }
+                }
+                walk_expr_with_condition_env(&case.value, env, visit);
+            }
+        }
+        Expr::Call { receiver, args, .. } => {
+            if let Some(receiver) = receiver {
+                walk_expr_with_condition_env(receiver, env, visit);
+            }
+            for arg in args {
+                walk_expr_with_condition_env(arg, env, visit);
+            }
+        }
+        Expr::New {
+            qualifier, args, ..
+        } => {
+            if let Some(qualifier) = qualifier {
+                walk_expr_with_condition_env(qualifier, env, visit);
+            }
+            for arg in args {
+                walk_expr_with_condition_env(arg, env, visit);
+            }
+        }
+        Expr::Lambda { .. }
+        | Expr::Literal(_)
+        | Expr::Var(_)
+        | Expr::This
+        | Expr::Super
+        | Expr::MethodReference { .. }
+        | Expr::ClassLiteral(_)
+        | Expr::Raw(_)
+        | Expr::Unsupported { .. } => {}
+    }
 }
 
 pub(crate) fn walk_expr_outside_lambdas(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
@@ -8168,4 +8269,19 @@ fn ragged_array_creation_value(value: &Expr) -> bool {
             initializer: None,
         } if dimensions.len() == 1
     )
+}
+
+#[cfg(test)]
+mod pattern_condition_scope_contract_tests {
+    #[test]
+    fn pattern_condition_scope_does_not_invent_pattern_receiver_facades() {
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/fixtures/PatternTypeScopeProbe.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors());
+        assert!(!resolved.facts.unresolved_target_facts.iter().any(|fact| {
+            matches!(&fact.receiver_type,Some(crate::java_ir::JavaType::Unknown(name)) if name=="Some")
+        }),"{:#?}",resolved.facts.unresolved_target_facts);
+        let semantic = super::analyze_program(&resolved.program,&resolved.facts,&crate::facts::FactSet::default());
+        assert!(!semantic.facts.external_api_effect_facts.iter().any(|fact| fact.receiver_type.as_deref()==Some("Some")),"{:#?}",semantic.facts.external_api_effect_facts);
+    }
 }

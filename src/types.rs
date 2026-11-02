@@ -2,6 +2,27 @@ use std::collections::{HashMap, HashSet};
 
 use crate::java_ir::{BinaryOp, Expr, JavaType, Literal, PrimitiveType, Stmt, WildcardBound};
 
+/// Visit only exact Java pattern bindings definite for this outcome.
+/// Consumers share this rule for typed scopes and static-owner shadowing.
+pub(crate) fn visit_condition_pattern_bindings(
+    condition: &Expr, outcome: bool, visit: &mut impl FnMut(&str, &JavaType),
+) {
+    match condition {
+        Expr::InstanceOf { ty, binding: Some(name), .. } if outcome => visit(name, ty),
+        Expr::Unary { op: crate::java_ir::UnaryOp::Not, expr } =>
+            visit_condition_pattern_bindings(expr, !outcome, visit),
+        Expr::Binary { op: BinaryOp::And, left, right } if outcome => {
+            visit_condition_pattern_bindings(left, true, visit);
+            visit_condition_pattern_bindings(right, true, visit);
+        }
+        Expr::Binary { op: BinaryOp::Or, left, right } if !outcome => {
+            visit_condition_pattern_bindings(left, false, visit);
+            visit_condition_pattern_bindings(right, false, visit);
+        }
+        _ => {}
+    }
+}
+
 /// Locate symbolic owner binders structurally before actual-type substitution.
 /// Method/constructor binders shadow same-named owner binders.
 pub(crate) fn type_parameter_paths(
@@ -292,6 +313,16 @@ impl TypeEnv {
                     self.locals.get(&format!("r#{name}"))
                 }
             })
+    }
+
+    /// Bind only pattern variables definitely established by this outcome.
+    /// Keep exact Java spellings: `Some` and `some` are different bindings.
+    pub(crate) fn scoped_for_condition(&self, condition: &Expr, outcome: bool) -> Self {
+        let mut env = self.clone();
+        visit_condition_pattern_bindings(condition, outcome, &mut |name, ty| {
+            env.insert_local(name.to_string(), ty.clone());
+        });
+        env
     }
 
     /// Exact Java value bindings shadow types. A normalized compatibility
@@ -1956,5 +1987,38 @@ mod primitive_widening_tests {
             JavaType::Unknown("this".into())
         );
         assert_eq!(infer_expr_type(&Expr::This, &outer), ty);
+    }
+}
+
+#[cfg(test)]
+mod pattern_condition_scope_tests {
+    use super::*;
+    fn pattern(name: &str) -> Expr {
+        Expr::InstanceOf { expr: Box::new(Expr::Var("value".into())), ty: JavaType::String, binding: Some(name.into()) }
+    }
+    #[test]
+    fn pattern_condition_scope_keeps_exact_java_bindings_and_parent_scope() {
+        let mut env = TypeEnv::new();
+        env.insert_local("some", JavaType::Primitive(PrimitiveType::Int));
+        env.insert_field("Some", JavaType::Primitive(PrimitiveType::Long));
+        let condition = pattern("Some");
+        let positive = env.scoped_for_condition(&condition, true);
+        assert_eq!(positive.local_type("Some"), Some(&JavaType::String));
+        assert_eq!(positive.local_type("some"), Some(&JavaType::Primitive(PrimitiveType::Int)));
+        assert_eq!(env.local_type("Some"), None);
+        assert_eq!(env.scoped_for_condition(&condition, false).local_type("Some"), None);
+        assert_eq!(positive.field_type("Some"), Some(&JavaType::Primitive(PrimitiveType::Long)));
+    }
+    #[test]
+    fn pattern_condition_scope_uses_only_definite_boolean_outcomes() {
+        let env = TypeEnv::new();
+        let and = Expr::Binary {op: BinaryOp::And, left: Box::new(pattern("Some")), right: Box::new(pattern("Other"))};
+        assert!(env.scoped_for_condition(&and,true).local_type("Other").is_some());
+        assert!(env.scoped_for_condition(&and,false).local_type("Some").is_none());
+        let not = |expr| Expr::Unary {op: crate::java_ir::UnaryOp::Not,expr:Box::new(expr)};
+        let or = Expr::Binary {op:BinaryOp::Or,left:Box::new(not(pattern("Some"))),right:Box::new(not(pattern("Other")))};
+        assert!(env.scoped_for_condition(&or,false).local_type("Some").is_some());
+        assert!(env.scoped_for_condition(&or,false).local_type("Other").is_some());
+        assert!(env.scoped_for_condition(&or,true).local_type("Some").is_none());
     }
 }

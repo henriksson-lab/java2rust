@@ -20298,10 +20298,7 @@ fn lower_stmt(
                     ctx,
                     refinements,
                 ));
-                env.insert_local_shape(
-                    binding.binding_name.to_string(),
-                    instanceof_pattern_binding_shape(&binding.ty),
-                );
+                insert_instanceof_pattern_binding(env, binding.binding_name, &binding.ty);
             }
             refine_local_shapes_from_branch_assignments(then_block, else_block.as_ref(), env, ctx);
         }
@@ -22382,7 +22379,7 @@ fn pattern_binding_refinement_stmt(
     refinements: &ExprRefinements,
 ) -> RustStmt {
     let lowered_source = lower_expr_with_refinements(binding.source_expr, env, ctx, refinements);
-    let rust_name = crate::parser::to_snake_case(binding.binding_name);
+    let rust_name = instanceof_pattern_binding_access_name(binding.binding_name);
     let plan = plan_instanceof_with_array_runtime_class(binding.source_expr, &binding.ty, env, ctx);
     let downcast_source =
         instanceof_pattern_downcast_ref_projection(lowered_source.clone(), plan.check())
@@ -22611,6 +22608,15 @@ fn lower_instanceof_pattern_if_stmt(
     then_refinements: &ExprRefinements,
     else_refinements: &ExprRefinements,
 ) -> Option<RustStmt> {
+    if let Expr::Unary { op: UnaryOp::Not, expr } = condition
+        && let Some(else_block) = else_block
+    {
+        // A successful type test belongs to the original else branch.
+        return lower_instanceof_pattern_if_stmt(
+            expr, else_block, Some(then_block), env, wrap_returns_in_ok,
+            else_ctx, then_ctx, else_refinements, then_refinements,
+        );
+    }
     if let Expr::Binary {
         op: BinaryOp::And,
         left,
@@ -22642,7 +22648,7 @@ fn lower_instanceof_pattern_if_stmt(
             return unsupported_instanceof_pattern_stmt(&plan, then_ctx);
         };
         let mut pattern_env = env.clone();
-        pattern_env.insert_local_shape(binding.clone(), instanceof_pattern_binding_shape(ty));
+        insert_instanceof_pattern_binding(&mut pattern_env, &binding, ty);
         let right_condition = lower_expr_for_slot(right, &pattern_env, condition_slot(), then_ctx);
         let then_body = lower_block_with_refinements(
             then_block,
@@ -22701,7 +22707,7 @@ fn lower_instanceof_pattern_if_stmt(
         return unsupported_instanceof_pattern_stmt(&plan, then_ctx);
     };
     let mut then_env = env.clone();
-    then_env.insert_local_shape(binding.clone(), instanceof_pattern_binding_shape(ty));
+    insert_instanceof_pattern_binding(&mut then_env, &binding, ty);
     let then_body = lower_block_with_refinements(
         then_block,
         &mut then_env,
@@ -22819,10 +22825,7 @@ fn lower_instanceof_pattern_value_expr(
             let (binding, downcast) =
                 instanceof_pattern_option_projection(pattern, env, ctx, refinements)?;
             let mut pattern_env = env.clone();
-            pattern_env.insert_local_shape(
-                binding.clone(),
-                instanceof_pattern_binding_shape(instanceof_pattern_target_type(pattern)?),
-            );
+            insert_instanceof_pattern_binding(&mut pattern_env, &binding, instanceof_pattern_target_type(pattern)?);
             let mut then_lowered =
                 lower_expr_with_refinements(then_expr, &pattern_env, ctx, refinements);
             if let Some(guard) = guard {
@@ -22902,7 +22905,7 @@ fn instanceof_pattern_ternary_match_projection(
 }
 
 fn instanceof_pattern_some_binding_pattern(binding: &str) -> String {
-    format!("Some({})", crate::parser::to_snake_case(binding))
+    format!("Some({})", instanceof_pattern_binding_access_name(binding))
 }
 
 fn instanceof_pattern_guard_method_projection(
@@ -22918,7 +22921,7 @@ fn instanceof_pattern_guard_method_projection(
             is_move: false,
             return_type: None,
             params: vec![RustClosureParam {
-                pattern: crate::parser::to_snake_case(binding),
+                pattern: instanceof_pattern_binding_access_name(binding),
                 ty: None,
             }],
             body: RustClosureBody::Expr(Box::new(guard)),
@@ -23579,9 +23582,22 @@ fn lower_instanceof_pattern_guard(
 ) -> RustExpr {
     let mut pattern_env = env.clone();
     if let Some(ty) = instanceof_pattern_target_type(pattern) {
-        pattern_env.insert_local_shape(binding.to_string(), instanceof_pattern_binding_shape(ty));
+        insert_instanceof_pattern_binding(&mut pattern_env, &binding, ty);
     }
     lower_expr_for_slot(guard, &pattern_env, condition_slot(), ctx)
+}
+
+fn instanceof_pattern_binding_access_name(binding: &str) -> String {
+    crate::java_naming::source_binding_rust_names([binding])
+        .remove(binding)
+        .expect("pattern access name")
+}
+
+fn insert_instanceof_pattern_binding(env: &mut ShapeEnv, binding: &str, ty: &JavaType) {
+    env.insert_local_shape_with_access_name_and_java_type(
+        binding.to_string(), instanceof_pattern_binding_access_name(binding),
+        instanceof_pattern_binding_shape(ty), ty.clone(),
+    );
 }
 
 fn instanceof_pattern_binding_shape(ty: &JavaType) -> RustSlotShape {
@@ -38312,11 +38328,12 @@ fn lower_call_expr_variant_with_refinements(
                         .map(|(rust_name, _)| rust_name.clone())
                 });
             let fallback_rust_name = if resolved.as_ref().is_some_and(|resolved| {
-                crate::call_plan::resolved_external_instance_call_rust_name(
+                crate::call_plan::resolved_external_instance_call_rust_name_with_external_index(
                     resolved,
                     name,
                     args.len(),
                     ctx.facts,
+                    ctx.external_index,
                 )
                 .is_some()
             }) {
@@ -38710,6 +38727,7 @@ fn lower_call_expr_variant_with_refinements(
                 receiver.as_deref(),
                 name,
                 args,
+                resolved.as_ref(),
                 env,
                 ctx,
             );
@@ -73540,9 +73558,18 @@ fn retarget_static_owner_native_java_static_call<'a>(
     receiver: Option<&'a Expr>,
     java_method_name: &str,
     args: &'a [Expr],
+    resolved: Option<&ResolvedCall>,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> CallTargetPlan<'a> {
+    if matches!(target, CallTargetPlan::StaticOwner { .. })
+        && let Some(Expr::Var(name)) = receiver
+        && crate::call_plan::resolved_source_static_value_receiver(
+            name, resolved, env.type_env(), ctx.facts,
+        )
+    {
+        return target;
+    }
     match &target {
         CallTargetPlan::StaticOwner { owner, rust_name } => {
             if matches!(rust_name.as_str(), "toString" | "to_string" | "to_string_2")
@@ -117682,11 +117709,12 @@ fn lower_external_call_expr_for_slot(
         .as_ref()
         .map(|signature| signature.rust_name.clone());
     let fallback_rust_name = if resolved.as_ref().is_some_and(|resolved| {
-        crate::call_plan::resolved_external_instance_call_rust_name(
+        crate::call_plan::resolved_external_instance_call_rust_name_with_external_index(
             resolved,
             name,
             args.len(),
             ctx.facts,
+            ctx.external_index,
         )
         .is_some()
     }) {
@@ -117822,6 +117850,7 @@ fn lower_external_call_expr_for_slot(
         receiver.as_deref(),
         name,
         args,
+        resolved.as_ref(),
         env,
         ctx,
     );
@@ -119117,10 +119146,7 @@ fn lower_instanceof_pattern_while_stmt(
     let (binding, downcast) =
         instanceof_pattern_option_projection(condition, env, ctx, refinements)?;
     let mut pattern_env = env.clone();
-    pattern_env.insert_local_shape(
-        binding.clone(),
-        instanceof_pattern_binding_shape(instanceof_pattern_target_type(condition)?),
-    );
+    insert_instanceof_pattern_binding(&mut pattern_env, &binding, instanceof_pattern_target_type(condition)?);
     let lowered_body = lower_block(body, &mut pattern_env, wrap_returns_in_ok, ctx);
     Some(while_let_stmt(
         label.map(str::to_string),
@@ -119153,10 +119179,7 @@ fn lower_instanceof_pattern_ternary_for_slot(
     }
     let (binding, downcast) = instanceof_pattern_option_projection(pattern, env, ctx, refinements)?;
     let mut pattern_env = env.clone();
-    pattern_env.insert_local_shape(
-        binding.clone(),
-        instanceof_pattern_binding_shape(instanceof_pattern_target_type(pattern)?),
-    );
+    insert_instanceof_pattern_binding(&mut pattern_env, &binding, instanceof_pattern_target_type(pattern)?);
     let mut then_lowered = lower_expr_for_slot_with_refinements(
         then_expr,
         &pattern_env,
@@ -136440,6 +136463,7 @@ class ResourceInitializerLiveness {
             Some(&receiver),
             "parseInt",
             &args,
+            None,
             &ShapeEnv::default(),
             lower_test_ctx(),
         );

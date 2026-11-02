@@ -31145,6 +31145,16 @@ fn collect_block_imported_static_owner_calls(
     }
 }
 
+fn condition_imported_static_shadows(
+    shadows: &BTreeSet<String>, condition: &Expr, outcome: bool,
+) -> BTreeSet<String> {
+    let mut scoped = shadows.clone();
+    crate::types::visit_condition_pattern_bindings(condition, outcome, &mut |name, _| {
+        scoped.insert(name.to_string());
+    });
+    scoped
+}
+
 fn collect_stmt_imported_static_owner_calls(
     stmt: &Stmt,
     aliases: &BTreeMap<String, String>,
@@ -31152,6 +31162,7 @@ fn collect_stmt_imported_static_owner_calls(
     shadows: &mut BTreeSet<String>,
     calls: &mut BTreeMap<(String, String), BTreeSet<usize>>,
 ) {
+    let precondition_loop = matches!(stmt, Stmt::While { .. });
     match stmt {
         Stmt::VarDecl {
             initializer: Some(expr),
@@ -31194,19 +31205,21 @@ fn collect_stmt_imported_static_owner_calls(
                 shadows,
                 calls,
             );
+            let mut then_shadows = condition_imported_static_shadows(shadows, condition, true);
             collect_block_imported_static_owner_calls(
                 then_block,
                 aliases,
                 static_members,
-                shadows,
+                &mut then_shadows,
                 calls,
             );
             if let Some(else_block) = else_block {
+                let mut else_shadows = condition_imported_static_shadows(shadows, condition, false);
                 collect_block_imported_static_owner_calls(
                     else_block,
                     aliases,
                     static_members,
-                    shadows,
+                    &mut else_shadows,
                     calls,
                 );
             }
@@ -31224,11 +31237,14 @@ fn collect_stmt_imported_static_owner_calls(
                 shadows,
                 calls,
             );
+            let mut body_shadows = if precondition_loop {
+                condition_imported_static_shadows(shadows, condition, true)
+            } else { shadows.clone() };
             collect_block_imported_static_owner_calls(
                 body,
                 aliases,
                 static_members,
-                shadows,
+                &mut body_shadows,
                 calls,
             );
         }
@@ -31257,6 +31273,9 @@ fn collect_stmt_imported_static_owner_calls(
                     &for_shadows,
                     calls,
                 );
+            }
+            if let Some(condition) = condition {
+                for_shadows = condition_imported_static_shadows(&for_shadows, condition, true);
             }
             for expr in update {
                 collect_expr_imported_static_owner_calls(
@@ -31561,13 +31580,18 @@ fn collect_expr_imported_static_owner_calls(
                 );
             }
         }
-        Expr::Binary { left, right, .. } => {
+        Expr::Binary { op, left, right } => {
             collect_expr_imported_static_owner_calls(left, aliases, static_members, shadows, calls);
+            let right_shadows;
+            let scoped_shadows = if matches!(op, crate::java_ir::BinaryOp::And | crate::java_ir::BinaryOp::Or) {
+                right_shadows = condition_imported_static_shadows(shadows, left, *op == crate::java_ir::BinaryOp::And);
+                &right_shadows
+            } else { shadows };
             collect_expr_imported_static_owner_calls(
                 right,
                 aliases,
                 static_members,
-                shadows,
+                scoped_shadows,
                 calls,
             );
         }
@@ -31590,14 +31614,14 @@ fn collect_expr_imported_static_owner_calls(
                 then_expr,
                 aliases,
                 static_members,
-                shadows,
+                &condition_imported_static_shadows(shadows, condition, true),
                 calls,
             );
             collect_expr_imported_static_owner_calls(
                 else_expr,
                 aliases,
                 static_members,
-                shadows,
+                &condition_imported_static_shadows(shadows, condition, false),
                 calls,
             );
         }
@@ -49312,5 +49336,24 @@ mod native_generic_find_first_metadata_tests {
         let plan = crate::call_plan::plan_call_expr(receiver.as_deref(), name, args, Some(call), &facts, &env);
         assert!(matches!(plan, crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::InstanceReceiver { .. })), "{plan:?}");
         assert_eq!(known_external_method_return_type_for_receiver(Some(&crate::parser::parse_hierarchy_type("q.Stream<String>")), "findFirst", 0), None);
+    }
+}
+
+#[cfg(test)]
+mod pattern_condition_scope_imported_owner_tests {
+    #[test]
+    fn pattern_condition_scope_does_not_invent_static_owner_from_value_binding() {
+        for source in [
+            include_str!("../tests/fixtures/BindingNamespaceProbe.java"),
+            include_str!("../tests/fixtures/PatternTypeScopeProbe.java"),
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            let resolved = crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+            let calls = super::collect_imported_static_owner_calls(&resolved.program);
+            assert!(!calls.keys().any(|(owner,_)|owner=="Some"),"{calls:#?}");
+        }
+        let parsed = crate::parser::parse_java_source("class Some {static int length(){return 3;}} class Caller {static int run(){return Some.length();}}");
+        let calls = super::collect_imported_static_owner_calls(&parsed.program);
+        assert!(calls.contains_key(&("Some".to_string(),"length".to_string())),"a real type qualifier remains a type: {calls:#?}");
     }
 }

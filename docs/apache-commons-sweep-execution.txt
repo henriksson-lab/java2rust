@@ -4466,3 +4466,64 @@ Try/unwrap. Therefore the proposed panic-recovery marker concern is not a
 reproduced Java failure in that route and does not expand this repair. Evidence:
 static-char-completion-entry/{results.json,REVIEW.txt,generated.rs,rustc.log}.
 All-eight goal active2/8; no additional acceptance.
+
+Character batch committed0fbf57da8d8728d9beb9a7b10b9cb0ac16a071fe after the
+reborrow commitbc17d33d94a208fbb66b9dbb952870e5f07ec1d1. Frozen R25 debug
+producer /tmp/java2rust-s41-char-numeric-r25-debug/translator-char-numeric-r25-debug
+SHA29760c81baafdf8b51369375697ecc683aa817ca4a653f61fd7f3d70721ca7dc,
+100,177,912bytes, actual Cargo opt0/debug0/assertions+overflow enabled,
+61.188s, controller4359 terminal/reaped0. Every2102 protected input hash and
+Git blob matches commit0fbf57d; source-equivalent sidecar preserves original
+build metadata. This debug artifact is for focused diagnostics; broad gates
+await one optimized producer after the next coherent integration batch.
+
+2026-11-02: source owner, value namespace and definite pattern scopes
+Selected source static declarations now outrank platform-looking lexical value
+names through both call planning and later native retargeting. The untouched
+CustomFactory oracle returns107 instead of the old native-rewritten7, including
+static dispatch through a null source value. Native static-through-null controls
+remain valid. Type-shaped Java value bindings occupy an injective reserved Rust
+name family, with prefix-origin names escaped again consistently across params,
+locals, constructors, lambdas and patterns; Java type qualifiers stay separate.
+
+One exact definite-condition binding law now feeds resolver types, external
+effect collection and imported-static owner demand. It scopes successful
+instanceof bindings into guaranteed &&/|| operands, branches, ternaries and
+precondition loops/for updates without leaking into the parent or do-while
+body. Lowered pattern declarations and accesses share the value-name allocator,
+including negated if/else branches. This removes a phantom Some static facade
+without suppressing genuine source Some.length demand. Abrupt-guard continuation
+and the existing parser camelCase/camel_case spelling collapse remain unclaimed.
+
+Constructor field assignment inventory now uses the very same declaration-key
+producer as the parser. Actual metadata preserves Integer/Foo/foo but normalizes
+camelCase to camel_case; arbitrary raw/snakecase alias guessing was rejected.
+The original uppercase constructor oracle now observes its assigned8 instead
+of initializer3. Bare local/parameter assignments remain deferred to the
+binding-aware lowering path.
+
+Call naming reuses the existing immutable ExternalFactLookupIndex at the two
+lowerer sites and internal arity/effect queries. Four independent full-scan/index
+controls preserve owner aliases, builtin-disable state, wildcard/specific arity
+and override order. No new hierarchy/name cache or Program-clone instrumentation
+is included. No combined-source speedup or byte-equivalence claim is made.
+
+Isolated entry evidence passed17 units, two actual runtime assemblies over four
+unchanged Java oracles, regex3 and check --tests. Main integration applies only
+11 ordered narrow patches plus five regression files; no whole older lower/lib/
+signature/coercion/common_type or profiler overlays. Initial compile74227 caught
+two E0061 from a short-context patch placing resolved at a neighboring String
+retarget instead of the static-owner retarget. Root corrected the two arguments;
+the sealed patch now includes full callee context and verifies actual callsites,
+not only zero-fuzz application/hash matching. Failed snapshot remains preserved.
+
+Fresh main verification88484 terminal/reaped0:29 checks pass (17 focused units,
+two owner runtime assemblies, regex3, source-order/rebinding4, buffer/character
+contracts2, exact nullable join1), plus cargo check --tests0. All2107 protected
+noncache executable input hashes remain unchanged. No Java oracle edits or
+pinned corpus changes. Main guard released. Evidence:
+source-owner-complete-promotion/{manifest.json,preview-apply.json,README.txt};
+source-owner-main-integration/validation-retry/final-audit.json.
+Additional scope and remaining backend/carrier requirements stay explicit;
+all-eight goal remains active2/8. Boolean work is still isolated pending its
+complete producer/storage/signature/consumer and final site-catalog validation.

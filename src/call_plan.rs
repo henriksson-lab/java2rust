@@ -1746,7 +1746,7 @@ pub(crate) fn external_call_lowered_type_with_external_index(
     )?;
     let rust_method = receiver_key
         .as_deref()
-        .map(|receiver_key| external_method_rust_name(receiver_key, name, arg_count, facts))
+        .map(|receiver_key| external_method_rust_name_with_external_index(receiver_key, name, arg_count, external_index))
         .unwrap_or_else(|| crate::parser::to_snake_case(name));
     let Some(effect) = external_index
         .external_api_effect_for_receiver_with_arity(receiver_key.as_deref(), name, Some(arg_count))
@@ -3802,7 +3802,7 @@ fn native_utility_static_owner(
             resolved,
             receiver_name,
             native_owner,
-            types,
+            types, facts,
         )
         && !static_type_alias_shadows_native_owner(&written_owner, native_owner, types))
     .then_some(())
@@ -4104,7 +4104,7 @@ fn plan_call_target_with_external_index_impl<'a>(
     if let Some(call) = resolved
         && let (CallKind::Instance, Some(receiver)) = (&call.kind, receiver)
         && let Some(external_rust_name) =
-            resolved_external_instance_call_rust_name(call, name, arg_count, facts)
+            resolved_external_instance_call_rust_name_with_external_index(call, name, arg_count, facts, external_index)
     {
         return CallTargetPlan::FallbackReceiver {
             receiver,
@@ -4127,7 +4127,7 @@ fn plan_call_target_with_external_index_impl<'a>(
     {
         return CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(owner, facts),
-            rust_name: external_method_rust_name(owner, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(owner, name, arg_count, external_index),
         };
     }
 
@@ -4161,7 +4161,7 @@ fn plan_call_target_with_external_index_impl<'a>(
     if let Some(call) = resolved
         && let (CallKind::Instance, None) = (&call.kind, receiver)
         && let Some(external_rust_name) =
-            resolved_external_instance_call_rust_name(call, name, arg_count, facts)
+            resolved_external_instance_call_rust_name_with_external_index(call, name, arg_count, facts, external_index)
     {
         return CallTargetPlan::FallbackSelf {
             rust_name: external_rust_name,
@@ -4229,7 +4229,7 @@ fn plan_call_target_with_external_index_impl<'a>(
 
     if let Some(call) = resolved {
         if let Some(external_rust_name) =
-            resolved_external_instance_call_rust_name(call, name, arg_count, facts)
+            resolved_external_instance_call_rust_name_with_external_index(call, name, arg_count, facts, external_index)
         {
             return match (&call.kind, receiver) {
                 (CallKind::Instance, Some(receiver)) => CallTargetPlan::FallbackReceiver {
@@ -4293,14 +4293,14 @@ fn plan_call_target_with_external_index_impl<'a>(
         if let Some(owner) = types.static_member_import_owner(name) {
             return CallTargetPlan::StaticOwner {
                 owner: rust_static_owner_type_name_with_facts(owner, facts),
-                rust_name: external_method_rust_name(owner, name, arg_count, facts),
+                rust_name: external_method_rust_name_with_external_index(owner, name, arg_count, external_index),
             };
         }
         let rust_name = crate::parser::to_snake_case(name);
         if let Some(owner) = types.static_member_import_owner(&rust_name) {
             return CallTargetPlan::StaticOwner {
                 owner: rust_static_owner_type_name_with_facts(owner, facts),
-                rust_name: external_method_rust_name(owner, name, arg_count, facts),
+                rust_name: external_method_rust_name_with_external_index(owner, name, arg_count, external_index),
             };
         }
         CallTargetPlan::FallbackFree {
@@ -4315,6 +4315,19 @@ pub(crate) fn resolved_external_instance_call_rust_name(
     arg_count: usize,
     facts: &FactSet,
 ) -> Option<String> {
+    let external_index = facts.external_lookup_index();
+    resolved_external_instance_call_rust_name_with_external_index(
+        call, java_name, arg_count, facts, &external_index,
+    )
+}
+
+pub(crate) fn resolved_external_instance_call_rust_name_with_external_index(
+    call: &ResolvedCall,
+    java_name: &str,
+    arg_count: usize,
+    facts: &FactSet,
+    external_index: &ExternalFactLookupIndex<'_>,
+) -> Option<String> {
     if call.kind != CallKind::Instance {
         return None;
     }
@@ -4322,7 +4335,7 @@ pub(crate) fn resolved_external_instance_call_rust_name(
         .into_iter()
         .flatten()
     {
-        let external_name = external_method_rust_name(&owner, java_name, arg_count, facts);
+        let external_name = external_method_rust_name_with_external_index(&owner, java_name, arg_count, external_index);
         if external_name != call.rust_name
             && crate::stdlib::canonical_external_receiver_type_key(&owner) == "PrintStream"
             && matches!(
@@ -4332,8 +4345,7 @@ pub(crate) fn resolved_external_instance_call_rust_name(
         {
             return Some(external_name);
         }
-        let effect = facts
-            .external_lookup_index()
+        let effect = external_index
             .external_api_effect_for_receiver_with_arity(Some(&owner), java_name, Some(arg_count))
             .cloned()
             .or_else(|| {
@@ -4715,7 +4727,7 @@ fn plan_declared_external_static_call<'a>(
         shared_external_pack_static_facade_owner(owner_key, name, arg_count).unwrap_or(owner_key);
     Some(CallTargetPlan::StaticOwner {
         owner: rust_static_owner_type_name_with_facts(owner_key, facts),
-        rust_name: external_method_rust_name(owner_key, name, arg_count, facts),
+        rust_name: external_method_rust_name_with_external_index(owner_key, name, arg_count, external_index),
     })
 }
 
@@ -4894,7 +4906,7 @@ fn static_utility_owner_call_target<'a>(
     {
         return Some(CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(native_receiver_key, facts),
-            rust_name: external_method_rust_name(native_receiver_key, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(native_receiver_key, name, arg_count, external_index),
         });
     }
     if matches!(name, "valueOf" | "value_of")
@@ -4915,7 +4927,7 @@ fn static_utility_owner_call_target<'a>(
                 .rsplit('.')
                 .next()
                 .unwrap_or(native_receiver_key),
-            types,
+            types, facts,
         )
         && let Some(target) = plan_native_java_static_owner_call(receiver_name, name, args, types)
     {
@@ -4937,7 +4949,7 @@ fn static_utility_owner_call_target<'a>(
                 external_fact_proven_static_owner(owner, name, arg_count, facts, external_index)
         {
             return Some(CallTargetPlan::StaticOwner {
-                rust_name: external_method_rust_name(&owner_key, name, arg_count, facts),
+                rust_name: external_method_rust_name_with_external_index(&owner_key, name, arg_count, external_index),
                 owner,
             });
         }
@@ -4945,7 +4957,7 @@ fn static_utility_owner_call_target<'a>(
             crate::javalibs::preferred_static_owner_alias(owner, name, arg_count).unwrap_or(owner);
         return Some(CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(owner, facts),
-            rust_name: external_method_rust_name(owner, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(owner, name, arg_count, external_index),
         });
     }
     if let Some((owner_key, owner)) =
@@ -4953,7 +4965,7 @@ fn static_utility_owner_call_target<'a>(
     {
         return Some(CallTargetPlan::StaticOwner {
             owner,
-            rust_name: external_method_rust_name(&owner_key, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(&owner_key, name, arg_count, external_index),
         });
     }
     let query_owner = receiver_key;
@@ -4971,13 +4983,13 @@ fn static_utility_owner_call_target<'a>(
         };
         Some(CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(&owner_key, facts),
-            rust_name: external_method_rust_name(&query_owner, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(&query_owner, name, arg_count, external_index),
         })
     } else if unproven_simple_receiver_can_be_static_owner(receiver_name) {
         let owner_key = upper_camel_from_snake_or_preserved(receiver_name);
         Some(CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(&owner_key, facts),
-            rust_name: external_method_rust_name(&owner_key, name, arg_count, facts),
+            rust_name: external_method_rust_name_with_external_index(&owner_key, name, arg_count, external_index),
         })
     } else {
         let owner_key = upper_camel_from_snake_or_preserved(receiver_name);
@@ -4993,7 +5005,7 @@ fn static_utility_owner_call_target<'a>(
             };
             Some(CallTargetPlan::StaticOwner {
                 owner,
-                rust_name: external_method_rust_name(&owner_key, name, arg_count, facts),
+                rust_name: external_method_rust_name_with_external_index(&owner_key, name, arg_count, external_index),
             })
         } else {
             None
@@ -5327,7 +5339,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
     if name == "generate"
         && native_static_owner_matches(receiver_name, "Stream")
         && !java_type_owner_is_parsed_source(receiver_name, types, facts)
-        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, "Stream", types)
+        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, "Stream", types, facts)
         && !static_type_alias_shadows_native_owner(receiver_name, "Stream", types)
     {
         return Some(CallTargetPlan::NativeCollectionStatic {
@@ -5338,7 +5350,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
         && let Some(kind) = PrimitiveStreamKind::for_owner(receiver_name)
         && native_static_owner_matches(receiver_name, kind.java_name())
         && !java_type_owner_is_parsed_source(receiver_name, types, facts)
-        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, kind.java_name(), types)
+        && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, kind.java_name(), types, facts)
         && !static_type_alias_shadows_native_owner(receiver_name, kind.java_name(), types)
     {
         return Some(CallTargetPlan::NativeCollectionStatic {
@@ -5360,7 +5372,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
         if matches_method
             && native_static_owner_matches(receiver_name, owner)
             && !java_type_owner_is_parsed_source(receiver_name, types, facts)
-            && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, owner, types)
+            && !resolved_static_owner_shadows_native_owner(resolved, receiver_name, owner, types, facts)
             && !static_type_alias_shadows_native_owner(receiver_name, owner, types)
         {
             return Some(CallTargetPlan::NativeCollectionStatic { method });
@@ -5368,7 +5380,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
     }
     if native_static_owner_matches(receiver_name, "Arrays") {
         if java_type_owner_is_parsed_source(receiver_name, types, facts)
-            || resolved_static_owner_shadows_native_owner(resolved, receiver_name, "Arrays", types)
+            || resolved_static_owner_shadows_native_owner(resolved, receiver_name, "Arrays", types, facts)
             || static_type_alias_shadows_native_owner(receiver_name, "Arrays", types)
         {
             return None;
@@ -5396,7 +5408,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
                 resolved,
                 receiver_name,
                 "Collections",
-                types,
+                types, facts,
             )
             || static_type_alias_shadows_native_owner(receiver_name, "Collections", types)
         {
@@ -5435,7 +5447,7 @@ pub(crate) fn plan_native_collection_static_call<'a>(
     }
     if receiver_key == "EnumSet" {
         if java_type_owner_is_parsed_source(receiver_name, types, facts)
-            || resolved_static_owner_shadows_native_owner(resolved, receiver_name, "EnumSet", types)
+            || resolved_static_owner_shadows_native_owner(resolved, receiver_name, "EnumSet", types, facts)
             || static_type_alias_shadows_native_owner(receiver_name, "EnumSet", types)
         {
             return None;
@@ -6403,7 +6415,7 @@ fn plan_native_java_static_call<'a>(
         return None;
     }
     let receiver_simple = receiver_key.rsplit('.').next().unwrap_or(receiver_key);
-    if resolved_static_owner_shadows_native_owner(resolved, receiver_name, receiver_simple, types)
+    if resolved_static_owner_shadows_native_owner(resolved, receiver_name, receiver_simple, types, facts)
         || static_type_alias_shadows_native_owner(receiver_name, receiver_simple, types)
     {
         return None;
@@ -6438,17 +6450,51 @@ pub(crate) fn implicit_java_lang_static_owner_is_unshadowed(
             .any(|qualified| qualified.starts_with("java.lang."))
 }
 
+/// A lexical value binding plus a selected source declaration outranks a
+/// platform utility's familiar spelling, including after later retargeting.
+pub(crate) fn resolved_source_static_value_receiver(
+    receiver_name: &str,
+    resolved: Option<&ResolvedCall>,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> bool {
+    let Some(call) = resolved.filter(|call| call.kind == CallKind::Static) else {
+        return false;
+    };
+    // A selected source static declaration reached through a bound value is
+    // stronger than a platform-looking variable name. Its nullable value is
+    // evaluated by the caller, but Java does not dereference it for dispatch.
+    if let Some(bound) = types.local_type(receiver_name).or_else(|| types.field_type(receiver_name)) {
+        let bound = crate::types::without_nullable(bound);
+        if let JavaType::Named { name, .. } | JavaType::Unknown(name) = bound
+            && java_type_owner_is_parsed_source(name, types, facts)
+            && java_type_owner_is_parsed_source(&call.declaring_type, types, facts)
+            && (name == &call.declaring_type
+                || facts.hierarchy_subtype_policy(bound, &JavaType::Named {
+                    name: call.declaring_type.clone(), args: Vec::new(),
+                }).reaches())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn resolved_static_owner_shadows_native_owner(
     resolved: Option<&ResolvedCall>,
     receiver_name: &str,
     native_owner: &str,
     types: &TypeEnv,
+    facts: &FactSet,
 ) -> bool {
     let Some(call) = resolved else {
         return false;
     };
     if call.kind != CallKind::Static {
         return false;
+    }
+    if resolved_source_static_value_receiver(receiver_name, resolved, types, facts) {
+        return true;
     }
     if native_static_owner_qualified_names(native_owner).contains(&call.declaring_type.as_str()) {
         return false;
@@ -7054,7 +7100,7 @@ fn plan_external_crate_receiver_call<'a>(
         crate_name: pack.rust_target.clone()?,
         rust_name: mapping
             .map(|mapping| mapping.rust_name)
-            .unwrap_or_else(|| external_method_rust_name(&receiver_name, name, arg_count, facts)),
+            .unwrap_or_else(|| external_method_rust_name_with_external_index(&receiver_name, name, arg_count, external_index)),
         mutates_receiver: effect.as_ref().is_some_and(|effect| {
             effect.receiver_mutability == ReceiverMutabilityFact::MutatesReceiver
         }),
@@ -7130,7 +7176,7 @@ fn plan_external_crate_static_call(
         owner: rust_static_owner_type_name_with_facts(&receiver_key, facts),
         rust_name: mapping
             .map(|mapping| mapping.rust_name)
-            .unwrap_or_else(|| external_method_rust_name(&receiver_key, name, arg_count, facts)),
+            .unwrap_or_else(|| external_method_rust_name_with_external_index(&receiver_key, name, arg_count, external_index)),
     })
 }
 
@@ -7540,11 +7586,11 @@ fn external_method_rust_name_for_receiver(
         types,
         None,
     )?;
-    Some(external_method_rust_name(
+    Some(external_method_rust_name_with_external_index(
         &receiver_type,
         method_name,
         arg_count,
-        facts,
+        external_index,
     ))
 }
 
@@ -12189,6 +12235,480 @@ mod tests {
                 },
                 ..
             }
+        ));
+    }
+}
+
+#[cfg(test)]
+mod indexed_call_naming_equivalence_tests {
+    use super::*;
+    use crate::facts::{
+        ExternalApiEffectFact, ExternalApiRole, FactProvenance, NullabilityState,
+        ReceiverMutabilityFact,
+    };
+
+    fn effect(
+        owner: Option<&str>,
+        method: &str,
+        arity: Option<usize>,
+        provenance: FactProvenance,
+        result: JavaType,
+    ) -> ExternalApiEffectFact {
+        ExternalApiEffectFact {
+            method_name: method.into(),
+            receiver_type: owner.map(str::to_string),
+            arg_count: arity,
+            parameter_patterns: None,
+            role: ExternalApiRole::Getter,
+            receiver_mutability: ReceiverMutabilityFact::ReadOnly,
+            return_type: Some(result),
+            return_nullability: NullabilityState::MaybeNull,
+            thrown: vec![],
+            provenance,
+        }
+    }
+
+    #[test]
+    fn indexed_call_naming_keeps_legacy_alias_and_wildcard_arity_sets() {
+        for disabled in [false, true] {
+            let mut facts = FactSet::default();
+            facts.disable_builtin_external_packs = disabled;
+            for (owner, name, arity) in [
+                (Some("dep.pkg.Reader"), "readValue", Some(0)),
+                (Some("dep.pkg.Reader"), "read_value", Some(2)),
+                (Some("dep.pkg.Reader"), "readValue", None),
+                (Some("other.Reader"), "readValue", Some(3)),
+                (Some("dep.pkg.Reader"), "getURL", Some(1)),
+                (Some("dep.pkg.Reader"), "get_url", Some(4)),
+                (Some("dep.pkg.Reader"), "type", Some(1)),
+                (Some("dep.pkg.Reader"), "r#type", Some(2)),
+                (Some("dep.pkg.Reader"), "foo_1", Some(1)),
+                (None, "readValue", Some(7)),
+            ] {
+                facts.external_api_effect_facts.push(effect(
+                    owner,
+                    name,
+                    arity,
+                    FactProvenance::UserOverride,
+                    JavaType::String,
+                ));
+            }
+            let index = facts.external_lookup_index();
+            for owner in [
+                "dep.pkg.Reader",
+                "Reader",
+                "DepPkgReader",
+                "other.Reader",
+                "missing.Owner",
+                "PrintStream",
+                "java.io.Reader",
+                "Integer",
+            ] {
+                for method in [
+                    "readValue",
+                    "read_value",
+                    "getURL",
+                    "get_url",
+                    "type",
+                    "r#type",
+                    "foo_1",
+                    "missing",
+                    "println",
+                    "read",
+                    "toString",
+                ] {
+                    assert_eq!(
+                        external_method_arities_for_with_external_index(&index, owner, method),
+                        external_method_arities_for(&facts, owner, method),
+                        "{owner}::{method}"
+                    );
+                    for arity in [0, 1, 2, 3, 7] {
+                        assert_eq!(
+                            external_method_rust_name_with_external_index(
+                                owner, method, arity, &index
+                            ),
+                            external_method_rust_name(owner, method, arity, &facts),
+                            "{owner}::{method}/{arity}, disabled={disabled}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_call_naming_reused_effect_queries_keep_override_and_none_order() {
+        for reverse in [false, true] {
+            let mut facts = FactSet::default();
+            facts.disable_builtin_external_packs = true;
+            let specific = effect(
+                Some("dep.Reader"),
+                "getValue",
+                Some(1),
+                FactProvenance::UserOverride,
+                JavaType::String,
+            );
+            let global = effect(
+                None,
+                "getValue",
+                None,
+                FactProvenance::UserOverride,
+                JavaType::Primitive(PrimitiveType::Long),
+            );
+            let pack = effect(
+                Some("dep.Reader"),
+                "getValue",
+                Some(1),
+                FactProvenance::ExternalLibraryPack,
+                JavaType::Primitive(PrimitiveType::Int),
+            );
+            let mut rows = vec![specific.clone(), global, pack];
+            if reverse {
+                rows.reverse();
+            }
+            facts.external_api_effect_facts = rows;
+            let index = facts.external_lookup_index();
+            for (owner, method, arity) in [
+                (Some("dep.Reader"), "getValue", Some(1)),
+                (Some("dep.Reader"), "get_value", None),
+                (Some("other.Reader"), "getValue", Some(2)),
+                (None, "getValue", Some(1)),
+                (Some("dep.Reader"), "missing", Some(1)),
+            ] {
+                for _ in 0..2 {
+                    assert_eq!(
+                        index.external_api_effect_for_receiver_with_arity(owner, method, arity),
+                        facts.external_api_effect_for_receiver_with_arity(owner, method, arity)
+                    );
+                }
+            }
+            assert_eq!(
+                index.external_api_effect_for_receiver_with_arity(
+                    Some("dep.Reader"),
+                    "getValue",
+                    Some(1)
+                ),
+                Some(&specific),
+                "receiver-specific override beats global and pack"
+            );
+        }
+    }
+
+    #[test]
+    fn indexed_call_naming_resolved_instance_and_static_guards_match_expected_names() {
+        let mut facts = FactSet::default();
+        facts.disable_builtin_external_packs = true;
+        for arity in [0, 2] {
+            facts.external_api_effect_facts.push(effect(
+                Some("dep.Reader"),
+                "readValue",
+                Some(arity),
+                FactProvenance::UserOverride,
+                JavaType::String,
+            ));
+        }
+        let index = facts.external_lookup_index();
+        let mut call = ResolvedCall {
+            declaring_type: "dep.Reader".into(),
+            rust_name: "read_value".into(),
+            kind: CallKind::Instance,
+            type_args: vec![],
+            return_type: JavaType::String,
+            arg_target_types: vec![],
+            arg_coercions: vec![],
+        };
+        assert_eq!(
+            resolved_external_instance_call_rust_name_with_external_index(
+                &call,
+                "readValue",
+                2,
+                &facts,
+                &index
+            ),
+            Some("read_value_2".into())
+        );
+        assert_eq!(
+            resolved_external_instance_call_rust_name_with_external_index(
+                &call,
+                "readValue",
+                2,
+                &facts,
+                &index
+            ),
+            resolved_external_instance_call_rust_name(&call, "readValue", 2, &facts)
+        );
+        call.rust_name = "read_value_2".into();
+        assert_eq!(
+            resolved_external_instance_call_rust_name_with_external_index(
+                &call,
+                "readValue",
+                2,
+                &facts,
+                &index
+            ),
+            None
+        );
+        call.kind = CallKind::Static;
+        call.rust_name = "read_value".into();
+        assert_eq!(
+            resolved_external_instance_call_rust_name_with_external_index(
+                &call,
+                "readValue",
+                2,
+                &facts,
+                &index
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn indexed_call_naming_source_shadow_and_local_value_match_legacy_authority() {
+        let parsed = crate::parser::parse_java_source(
+            "class Math { static int abs(int value){return value;} }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let index = resolved.facts.external_lookup_index();
+        let receiver = Expr::Var("Math".into());
+        let types = TypeEnv::new();
+        assert!(!matches!(
+            plan_call_target_with_external_index_and_arity(
+                Some(&receiver),
+                "abs",
+                1,
+                None,
+                &resolved.facts,
+                &index,
+                &types
+            ),
+            CallTargetPlan::NativeJavaStatic { .. }
+        ));
+        // Calling a source static method through a value is legal Java.
+        // Its resolved source declaration outranks the value's spelling,
+        // even when that spelling is also a platform utility owner.
+        let parsed = crate::parser::parse_java_source(
+            "class CustomFactory { static int requireNonNull(int value) { return value; } } \
+             class Caller { static int run() { CustomFactory Objects = new CustomFactory(); \
+             return Objects.requireNonNull(7); } }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let call = resolved
+            .program
+            .types
+            .iter()
+            .flat_map(|owner| &owner.members)
+            .find_map(|member| match member {
+                crate::java_ir::Member::Method(method) if method.name == "run" => {
+                    method.body.as_ref().and_then(|body| {
+                        body.statements.iter().find_map(|stmt| {
+                            if let crate::java_ir::Stmt::Return(Some(expr @ Expr::Call { .. })) =
+                                stmt
+                            {
+                                Some(expr)
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                }
+                _ => None,
+            })
+            .expect("resolved source call");
+        let Expr::Call {
+            receiver: Some(receiver),
+            name,
+            args,
+            resolved: Some(selected),
+            ..
+        } = call
+        else {
+            panic!("selected source call: {call:?}");
+        };
+        assert_eq!(selected.declaring_type, "CustomFactory");
+        assert_eq!(selected.kind, CallKind::Static);
+        let mut types = TypeEnv::new();
+        let Expr::Var(local_name) = receiver.as_ref() else {
+            panic!("local receiver");
+        };
+        types.insert_local(
+            local_name,
+            JavaType::Named {
+                name: "CustomFactory".into(),
+                args: vec![],
+            },
+        );
+        let index = resolved.facts.external_lookup_index();
+        let indexed = plan_call_target_with_external_index_and_arity(
+            Some(receiver),
+            name,
+            args.len(),
+            Some(selected),
+            &resolved.facts,
+            &index,
+            &types,
+        );
+        let legacy = plan_call_target_with_facts_and_arity(
+            Some(receiver),
+            name,
+            args.len(),
+            Some(selected),
+            &resolved.facts,
+            &types,
+        );
+        assert_eq!(indexed, legacy);
+        // Selected-owner correctness has separate semantic regressions below;
+        // this performance control verifies exact legacy planner equivalence.
+    }
+}
+#[cfg(test)]
+mod source_static_value_owner_tests {
+    use super::*;
+
+    fn selected_call<'a>(program: &'a crate::java_ir::Program, method_name: &str) -> &'a Expr {
+        program
+            .types
+            .iter()
+            .flat_map(|owner| &owner.members)
+            .find_map(|member| {
+                let crate::java_ir::Member::Method(method) = member else {
+                    return None;
+                };
+                if method.name != method_name {
+                    return None;
+                }
+                method.body.as_ref()?.statements.iter().find_map(|stmt| {
+                    if let crate::java_ir::Stmt::Return(Some(expr @ Expr::Call { .. })) = stmt {
+                        Some(expr)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .expect("selected source call")
+    }
+
+    #[test]
+    fn source_static_value_owner_outranks_platform_looking_value_name() {
+        let parsed = crate::parser::parse_java_source(
+            "class CustomFactory { static int requireNonNull(int value){return value+100;} } class Calls {static int present(){CustomFactory Objects=new CustomFactory();return Objects.requireNonNull(7);} static int absent(){CustomFactory Objects=null;return Objects.requireNonNull(7);}}",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let index = resolved.facts.external_lookup_index();
+        for method in ["present", "absent"] {
+            let Expr::Call {
+                receiver: Some(receiver),
+                name,
+                args,
+                resolved: Some(selected),
+                ..
+            } = selected_call(&resolved.program, method)
+            else {
+                panic!("resolved call");
+            };
+            assert_eq!(selected.declaring_type, "CustomFactory");
+            assert_eq!(selected.kind, CallKind::Static);
+            let Expr::Var(local) = receiver.as_ref() else {
+                panic!("local");
+            };
+            let mut types = TypeEnv::new();
+            let ty = JavaType::Named {
+                name: "CustomFactory".into(),
+                args: vec![],
+            };
+            types.insert_local(
+                local,
+                if method == "absent" {
+                    crate::types::nullable_java_type(ty)
+                } else {
+                    ty
+                },
+            );
+            let plan = plan_call_target_with_external_index_and_arity(
+                Some(receiver),
+                name,
+                args.len(),
+                Some(selected),
+                &resolved.facts,
+                &index,
+                &types,
+            );
+            assert!(
+                matches!(plan,CallTargetPlan::StaticOwner {ref owner,..} if owner=="CustomFactory"),
+                "{plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn source_static_value_owner_preserves_native_static_through_null() {
+        let parsed = crate::parser::parse_java_source(
+            "class Calls { static Object run() {java.util.Objects Objects=null;return Objects.requireNonNull(7);} }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let Expr::Call {
+            receiver: Some(receiver),
+            name,
+            args,
+            resolved: selected,
+            ..
+        } = selected_call(&resolved.program, "run")
+        else {
+            panic!("native call");
+        };
+        let Expr::Var(local) = receiver.as_ref() else {
+            panic!("local");
+        };
+        let mut types = TypeEnv::new();
+        types.insert_local(
+            local,
+            crate::types::nullable_java_type(JavaType::Named {
+                name: "java.util.Objects".into(),
+                args: vec![],
+            }),
+        );
+        let index = resolved.facts.external_lookup_index();
+        let plan = plan_call_target_with_external_index_and_arity(
+            Some(receiver),
+            name,
+            args.len(),
+            selected.as_ref(),
+            &resolved.facts,
+            &index,
+            &types,
+        );
+        assert!(
+            matches!(
+                plan,
+                CallTargetPlan::NativeJavaStatic {
+                    method: NativeJavaStaticMethod::ObjectsRequireNonNull
+                }
+            ),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn source_static_value_owner_requires_actual_source_binding_not_unrelated_summary() {
+        let parsed = crate::parser::parse_java_source(
+            "class CustomFactory {static int abs(int x){return x+100;}}",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let selected = ResolvedCall {
+            declaring_type: "CustomFactory".into(),
+            rust_name: "abs".into(),
+            kind: CallKind::Static,
+            type_args: vec![],
+            return_type: JavaType::Primitive(PrimitiveType::Int),
+            arg_target_types: vec![JavaType::Primitive(PrimitiveType::Int)],
+            arg_coercions: vec![],
+        };
+        let types = TypeEnv::new();
+        assert!(!resolved_static_owner_shadows_native_owner(
+            Some(&selected),
+            "Math",
+            "Math",
+            &types,
+            &resolved.facts
         ));
     }
 }

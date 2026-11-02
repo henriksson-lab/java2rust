@@ -785,7 +785,10 @@ fn constructor_field_assignments(body: Option<&Block>) -> Vec<(String, &Expr)> {
                     Expr::FieldAccess(receiver, field)
                         if matches!(receiver.as_ref(), Expr::This) =>
                     {
-                        Some((crate::parser::to_snake_case_unescaped(field), value))
+                        // Use the parser's declaration key, which preserves
+                        // type-shaped names but normalizes ordinary camelCase.
+                        // Rust field allocation still happens after selection.
+                        Some((crate::parser::expression_identifier_name(field), value))
                     }
                     // A bare name can be a parameter or local that shadows a
                     // field. It is deliberately retained as an ordered
@@ -974,6 +977,38 @@ enum E {
                 ConstructorFieldValuePlan::Default { shape, .. } => shape,
             };
             assert_eq!(actual, &expected);
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_constructor_field_identity_tests {
+    use super::*;
+    #[test]
+    fn source_constructor_field_identity_preserves_case_and_assignment_precedence() {
+        let parsed = crate::parser::parse_java_source("class Fields {int Integer=3;int camelCase=4;int Foo=5;int foo=6;Fields(int Integer,int camelCase,int Foo,int foo){this.Integer=Integer;this.camelCase=camelCase;this.Foo=Foo;this.foo=foo;}}");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let owner=&resolved.program.types[0];
+        let ctor=owner.members.iter().find_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}).unwrap();
+        let assigned=constructor_field_assignments(ctor.body.as_ref());
+        assert_eq!(assigned.iter().map(|(name,_)|name.as_str()).collect::<Vec<_>>(),vec!["Integer","camel_case","Foo","foo"]);
+        for field in owner.members.iter().filter_map(|m|if let Member::Field(f)=m{Some(f)}else{None}) {
+            let plan=plan_constructor_field_value(field,RustSlotShape::for_storage(field.ty.clone()),&assigned);
+            let expected = assigned.iter().find(|(name,_)|name==&field.name).unwrap().1;
+            assert!(matches!(plan,ConstructorFieldValuePlan::Assigned {field_name,value,..}
+                if field_name==field.name && std::ptr::eq(value,expected)));
+        }
+    }
+    #[test]
+    fn source_constructor_field_identity_keeps_initializers_and_parameter_shadow_writes() {
+        let parsed=crate::parser::parse_java_source("class Fields {int Integer=3;Fields(){} Fields(int Integer){Integer=9;}}");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let owner=&resolved.program.types[0];
+        let field=owner.members.iter().find_map(|m|if let Member::Field(f)=m{Some(f)}else{None}).unwrap();
+        for ctor in owner.members.iter().filter_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}) {
+            let assigned=constructor_field_assignments(ctor.body.as_ref());
+            assert!(assigned.is_empty());
+            assert!(matches!(plan_constructor_field_value(field,RustSlotShape::for_storage(field.ty.clone()),&assigned),ConstructorFieldValuePlan::FieldInitializer {value:Expr::Literal(crate::java_ir::Literal::Int(3)),..}));
         }
     }
 }

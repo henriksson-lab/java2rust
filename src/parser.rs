@@ -2405,7 +2405,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
 /// likewise occupy distinct Java spellings even though Rust normalization
 /// would merge them. This preserves spelling, not a decision that the name is
 /// a type: an exact local binding still takes precedence during resolution.
-fn expression_identifier_name(source_name: &str) -> String {
+pub(crate) fn expression_identifier_name(source_name: &str) -> String {
     if is_java_constant_name(source_name)
         || crate::java_naming::java_name_part_looks_like_type(source_name)
     {

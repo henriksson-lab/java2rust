@@ -213,7 +213,16 @@ pub(crate) fn source_binding_rust_names<'a>(
         .collect::<HashSet<_>>();
     let mut names = HashMap::new();
     for source_name in source_names {
-        let rust_name = if rust_keyword_needs_rename(source_name) {
+        // Rust unit/tuple constructors and prelude variants occupy the value
+        // namespace too. Keep type-shaped Java values in a separate family.
+        // Escape prefix-origin Java names again: this makes the mapping
+        // injective even when params, nested blocks and callbacks are named
+        // independently, without inspecting another scope's occupied names.
+        let rust_name = if java_name_part_looks_like_type(source_name)
+            || source_name.starts_with("__java_value_")
+        {
+            format!("__java_value_{source_name}")
+        } else if rust_keyword_needs_rename(source_name) {
             allocate_rust_ident(source_name, &occupied)
         } else {
             source_name.to_string()
@@ -606,6 +615,42 @@ mod tests {
         let names = source_binding_rust_names(["self", "self__"]);
         assert_eq!(names.get("self").map(String::as_str), Some("self___"));
         assert_eq!(names.get("self__").map(String::as_str), Some("self__"));
+    }
+
+    #[test]
+    fn source_binding_namespace_partition_is_injective_across_scopes() {
+        let source_names = [
+            "Foo",
+            "foo",
+            "__java_value_Foo",
+            "__java_value___java_value_Foo",
+        ];
+        let together = source_binding_rust_names(source_names);
+        let distinct = together.values().collect::<HashSet<_>>();
+        assert_eq!(distinct.len(), source_names.len());
+        for source in source_names {
+            let independent = source_binding_rust_names([source]);
+            assert_eq!(independent.get(source), together.get(source));
+        }
+        assert_eq!(together["Foo"], "__java_value_Foo");
+        assert_eq!(together["foo"], "foo");
+        assert_eq!(
+            together["__java_value_Foo"],
+            "__java_value___java_value_Foo"
+        );
+    }
+
+    #[test]
+    fn source_binding_namespace_partition_covers_constructors_and_prelude_values() {
+        for source in ["Integer", "Objects", "Some", "None", "Ok", "Err"] {
+            assert_eq!(
+                source_binding_rust_names([source])[source],
+                format!("__java_value_{source}")
+            );
+        }
+        // Type/qualifier spellings do not use the value-binding allocator.
+        assert_eq!(rust_name_for_java_named_type("Integer"), "Integer");
+        assert_eq!(rust_name_for_java_named_type("Objects"), "Objects");
     }
 
     #[test]
