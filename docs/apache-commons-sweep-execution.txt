@@ -4875,3 +4875,19 @@ Checked-split grammar spans13260 JVM rows match the selected real kernel; valid
 unsupported lookaround1560rows remain unselected/explicit limit. NativeString32
 runtime probe passes standalone/production privately; live source CharSequence
 placement/alias/timing remains under audit. None of these accepts another corpus.
+
+IO trace configuration clarification: source code is4537016 with narrow diagnostic
+hooks, but the preserved helper uses the explicit R27 math manifest (SHAc5c954ec),
+not R29's934b9889 manifest. Only added API is BigInteger.toByteArray. This is a
+current-source diagnostic prefix under stated historical facts, not a fresh R29
+full-production IO measurement. Independent frozenR29 reductions reproduce the
+same scalarpath failure without math API usage. Configuration sidecar retained.
+
+Root private V2 focused verification:14 distinct tests pass plus cargo check
+--tests0, all2134 hashes/modes/census unchanged. Additional original nullable-list
+control fails missing Enumeration. Baseline comparison32661 reaped0 links actual
+frozenR29 vs candidate libraries, re-emits exact original Java, and finds BYTE-
+IDENTICAL Rust plus same sole E0425; dependencies/producers/source guards pass.
+This is recorded as unchanged existing support-demand failure, never counted as
+pass or fixed. Root73753 remainingcheck reaped0. Private source patch is not yet
+applied main and has no fullIO acceptance; docs/sourcegoal remain all eight.

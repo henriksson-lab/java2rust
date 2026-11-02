@@ -45,7 +45,9 @@ IO253 and Text107 plus declared Lang3.14 dependency246 remain at shared generati
 boundaries138/23/194 in R27, rather than ordinary Rust bodies. Text dependency
 is exactc8774fa, never substituted gathered Lang3.17. Diagnose each boundary and
 repeat whole-path audit once bodies are available. Current private4537016 IO
-prefix trace preserves all253 source units and stops before lowering:18 invalid
+prefix trace preserves all253 source units and stops before lowering. It uses the
+historical explicit R27 math manifest (missing only toByteArray versus R29), so
+this is not a fresh R29 full-production measurement. Its report has18 invalid
 paths, five unsupported native leaves and one separately exposed initializer
 conversion. It identifies Iterable<? extends CharSequence> child retention into
 an opaque generic binder, later copied onto a scalar offset. Two new independent
