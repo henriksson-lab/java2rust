@@ -2710,6 +2710,28 @@ impl RepresentationPlan {
         matches.next().is_none().then_some(first)
     }
 
+    /// Publish only the extends edge implemented by the settled, unpublished
+    /// constructor replay and its canonical shared header. A merged declaration
+    /// alone cannot certify an omitted constructor body.
+    pub(crate) fn record_certified_flattened_state_base_edges(
+        &mut self,
+        program: &Program,
+        summaries: &Program,
+        facts: &FactSet,
+    ) {
+        let represented = all_types(program).into_iter().filter_map(|ty| {
+            let parent = ty.extends.as_ref()?;
+            let (_, construction) =
+                crate::flattened_state_base::canonical_header_with_flattened_state_base(
+                    ty, program, facts, self,
+                )?;
+            crate::flattened_state_base::replay_owners_have_body_context(
+                &construction, program, summaries,
+            ).then(|| (ty.name.clone(), parent.clone()))
+        }).collect::<Vec<_>>();
+        self.concretely_lowered_hierarchy_edges.extend(represented);
+    }
+
     pub fn diagnostics_for_program(&self, program: &Program) -> Vec<RepresentationDiagnostic> {
         self.diagnostics_for_program_with_anonymous_context(program, program)
     }
@@ -6648,5 +6670,59 @@ class PlainFieldMap {
                 .any(|diagnostic| diagnostic.code() == "unsupported_anonymous_class"),
             "anonymous bodies that use this are rejected by lowering and must stay diagnostic-visible"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod certified_flattened_state_base_edge_tests {
+    use super::*;
+
+    #[test]
+    fn flattened_state_base_edge_requires_settled_header_and_real_body_context() {
+        let parsed = crate::parser::parse_java_source(r#"
+interface View { long estimateSize(); }
+class Base { long position; final long end;
+    Base(long start,long end){position=start;this.end=end;} }
+class Leaf extends Base implements View {
+    final Runnable generator;
+    Leaf(long start,long end,Runnable generator){super(start,end);this.generator=generator;}
+    public long estimateSize(){position++;return end-position;}
+}
+class Bridge { static Object erase(View value){return value;}
+    static Object make(Runnable generator){return erase(new Leaf(0,3,generator));} }
+"#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let program = resolved.program;
+        let semantic = crate::semantic_analysis::analyze_program(
+            &program, &resolved.facts, &FactSet::default(),
+        );
+        let mut facts = semantic.facts;
+        facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program, &semantic.usage, &resolved.facts,
+        );
+        let mut plan = plan_representations(&program, &facts);
+        plan.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures = crate::signature::solve_signatures_and_provider_storage(
+            &program, &mut plan, &semantic.usage, &mut facts, &program, None,
+        ).into_parts().0;
+        plan.source_generic_allocations = signatures.source_generic_allocations.clone();
+        plan.install_hierarchy_products(&program, &signatures);
+        let leaf = all_types(&program).into_iter().find(|ty| ty.name == "Leaf").unwrap();
+        let edge = (leaf.name.clone(), leaf.extends.clone().unwrap());
+        // Distinguish this certificate from other independently admitted edges.
+        plan.concretely_lowered_hierarchy_edges.remove(&edge);
+        let mut missing_storage = plan.clone();
+        missing_storage.record_certified_flattened_state_base_edges(
+            &program, &Program::default(), &FactSet::default(),
+        );
+        assert!(!missing_storage.concretely_lowered_hierarchy_edges.contains(&edge));
+        let mut summary = plan.clone();
+        summary.record_certified_flattened_state_base_edges(&program, &program, &facts);
+        assert!(!summary.concretely_lowered_hierarchy_edges.contains(&edge));
+        plan.record_certified_flattened_state_base_edges(&program, &Program::default(), &facts);
+        assert!(plan.concretely_lowered_hierarchy_edges.contains(&edge));
+        assert!(!plan.diagnostics_for_type(leaf).iter()
+            .any(|diagnostic| diagnostic.code() == "unsupported_inheritance"));
     }
 }

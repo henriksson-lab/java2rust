@@ -78,6 +78,7 @@ mod java_append_plan;
 mod java_sequence_plan;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
+mod java_spliterator_shape;
 mod flattened_state_base;
 mod java_number_plan;
 mod java_float_parse;
@@ -1215,18 +1216,20 @@ fn build_batch_translation_context(
         );
     };
     let profiled_signatures =
-        signature::solve_signatures_and_provider_storage(
+        signature::solve_signatures_and_provider_storage_with_body_context(
             &support_program,
             &mut representations,
             &semantic.usage,
             &mut semantic.facts,
             &support_program,
+            &summary_program,
             event_sink.map(|_| &signature_progress as signature::SignatureSolverProgressSink<'_>),
         );
     timings.global_signature_ms = signature_start.elapsed().as_millis();
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
+    representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
     source_interface_projection::publish_with_body_context(&support_program, &summary_program, &mut semantic.facts, &representations);
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
@@ -1687,12 +1690,13 @@ fn translate_parsed_source_with_context(
     let summary_program = summary_program_context
         .as_ref()
         .unwrap_or(&empty_summary_program);
-    let signatures = signature::solve_signatures_and_provider_storage(
+    let signatures = signature::solve_signatures_and_provider_storage_with_body_context(
         &semantic_program, &mut representations, &semantic.usage,
-        &mut semantic.facts, support_program, None,
+        &mut semantic.facts, support_program, summary_program, None,
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
+    representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
     source_interface_projection::publish_with_body_context(support_program, summary_program, &mut semantic.facts, &representations);
     let mut lowered = lower::lower_program_with_semantic_plans_and_support_context(
         &resolved.program,

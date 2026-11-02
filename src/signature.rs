@@ -1806,6 +1806,9 @@ impl SignatureConstraintState {
 #[derive(Debug, Clone, Default)]
 pub struct MethodConstraintSet {
     return_java_type: Option<JavaType>,
+    /// Logical source-native descriptor when physical source-owner names have
+    /// been rebound through the same settled original-unit declaration proof.
+    native_spliterator_return_nominal: Option<JavaType>,
     // Immutable body proof, distinct from propagated storage observations.
     normal_return_proven_non_null: bool,
     native_erased_facade_params: HashSet<usize>,
@@ -2392,6 +2395,24 @@ pub(crate) fn solve_signatures_and_provider_storage(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, None, progress_sink)
+}
+
+/// The summaries argument is explicit source provenance, not inferred from a
+/// merged Program. The compatibility wrapper cannot activate new demands.
+pub(crate) fn solve_signatures_and_provider_storage_with_body_context(
+    program: &Program, representations: &mut RepresentationPlan,
+    usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
+    summaries: &Program, progress_sink: Option<SignatureSolverProgressSink<'_>>,
+) -> ProfiledSignaturePlan {
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, Some(summaries), progress_sink)
+}
+
+fn solve_signatures_and_provider_storage_impl(
+    program: &Program, representations: &mut RepresentationPlan,
+    usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
+    summaries: Option<&Program>, progress_sink: Option<SignatureSolverProgressSink<'_>>,
+) -> ProfiledSignaturePlan {
     facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     loop {
@@ -2400,6 +2421,15 @@ pub(crate) fn solve_signatures_and_provider_storage(
         );
         let inventory = &solved.plan.native_contracts;
         let mut grew = false;
+        for provider in &inventory.source_spliterator_plans {
+            let Some(requested)=provider.provider_storage_demand else {continue;};
+            let Some(construction)=provider.flattened_state_base.as_ref() else {continue;};
+            let Some(summaries)=summaries else {continue;};
+            if !crate::flattened_state_base::replay_owners_have_body_context(construction,support_program,summaries) {continue;}
+            let current=requirements.entry(provider.owner.clone()).or_default();
+            let next=current.join(requested);
+            grew|=next!=*current;*current=next;
+        }
         for provider in &inventory.source_protocol_providers {
             for requirement in inventory.requirements.iter().filter(|required| required.slot == provider.slot) {
                 let requested = crate::storage_strategy::StoragePlacement::new(
@@ -2781,6 +2811,7 @@ fn collect_signature_constraints_with_optional_representations(
             &mut constraints,
         );
     }
+    seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
     seed_native_appendable_overrides(program, facts, &mut constraints);
     seed_native_sequence_slice_domains(program, facts, &mut constraints);
     constraints.initializer_storage_edges = initializer_storage_edges(program, &constraints);
@@ -2790,6 +2821,46 @@ fn collect_signature_constraints_with_optional_representations(
     seed_native_external_returns(program, &mut constraints, usage, facts);
     install_source_generic_allocation_edges(program, facts, &mut constraints);
     constraints
+}
+
+
+/// Native Spliterator conformance is a source callable contract. Nullable action
+/// ingress must enter before nullflow saturation, not be fabricated by the
+/// generated adapter after source ABI emission.
+fn seed_native_spliterator_overrides(program:&Program,facts:&FactSet,usage:&UsageFacts,constraints:&mut SignatureConstraintState) {
+    use crate::java_spliterator_plan::{OperationCandidateSelection,SpliteratorOperation};
+    let plans=crate::java_spliterator_plan::plan(program,facts,usage);
+    fn visit<'a>(types:&'a[TypeDecl],out:&mut Vec<&'a TypeDecl>){for ty in types {out.push(ty);for member in &ty.members {if let Member::Type(n)=member {visit(std::slice::from_ref(n),out);}}}}
+    let mut owners=Vec::new();visit(&program.types,&mut owners);
+    for plan in plans {
+        if plan.physical_native_split.is_none() {continue;}
+        for operation in plan.operations.iter().filter(|op|op.selection==OperationCandidateSelection::Selected) {
+            let Some((owner,method))=owners.iter().find_map(|owner|owner.members.iter().find_map(|m|match m {
+                Member::Method(method) if JavaCallableKey::source_method_for_type(owner,method)==operation.declaration=>Some((*owner,method)),_=>None,
+            })) else {continue;};
+            let Some(slots)=constraints.methods.get_mut(&MethodKey::source_method(owner,method)) else {continue;};
+            match operation.operation {
+                SpliteratorOperation::Advance|SpliteratorOperation::Bulk=>{
+                    if let Some(action)=slots.params.first_mut() {
+                        push_unique_signature_constraints(action,&[SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)]);
+                    }
+                },
+                SpliteratorOperation::Split=>{
+                    if let Some(split)=&plan.physical_native_split {
+                        slots.return_java_type=Some(split.clone());
+                        slots.native_spliterator_return_nominal=plan.native_split.clone();
+                        push_unique_signature_constraints(&mut slots.return_constraints,&[
+                            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            SignatureConstraint::RequiredOwnership(OwnershipShape::Owned),
+                            SignatureConstraint::RequiredView(ViewShape::Native),
+                            SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true,false,plan.proposed_canonical_storage.sync())),
+                        ]);
+                    }
+                },
+                _=>{},
+            }
+        }
+    }
 }
 
 fn seed_native_sequence_slice_domains(program: &Program, facts: &FactSet, constraints: &mut SignatureConstraintState) {
@@ -13390,7 +13461,9 @@ fn build_signature_plan_from_constraints(
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
-        crate::source_callbacks::SourceCallbackPlan::build(support_program, facts);
+        crate::source_callbacks::SourceCallbackPlan::build_with_native_protocols(
+            support_program, facts, &plan.native_contracts.source_spliterator_plans,
+        );
     for ty in &program.types {
         collect_interface_return_shapes(ty, support_program, &mut plan);
     }
@@ -13429,6 +13502,16 @@ fn build_signature_plan_from_constraints(
         facts,
         &mut plan,
     );
+    // Publish actual final slot metadata only after all ABI finalization.
+    for provider in &mut plan.native_contracts.source_spliterator_plans {
+        let item_slot=provider.physical_native_split.as_ref()
+            .and_then(|_|provider.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split))
+            .and_then(|op|plan.methods_by_java_key.get(&op.declaration))
+            .and_then(|method|method.return_shape())
+            .and_then(|split|crate::shape_projection::native_collection_stored_child_shape(split,0,facts,representations));
+        provider.native_item_slot=item_slot.or_else(||provider.physical_native_split.as_ref().and_then(|_|provider.native_item.as_ref()).and_then(|item|
+            matches!(item,JavaType::Primitive(_)).then(||RustSlotShape::conservative(item.clone()))));
+    }
     let report = plan.resolved_native_contracts(facts).check();
     for issue in report
         .diagnostics
@@ -13899,6 +13982,27 @@ impl SignaturePlan {
         }
         self.install_param_shape_before_freeze(method, &keys[0], index, shape)
     }
+    /// A retained source-native view marker is not a general by-name native
+    /// allocation capability. Only its selected original source declaration
+    /// authorizes this root return slot; propagation needs its own edge proof.
+    pub(crate) fn native_spliterator_view_has_selected_source_origin(
+        &self, slot:&crate::plan_contracts::NativeSlotKey, facts:&FactSet,
+    )->bool {
+        if !slot.path.is_empty() {return false;}
+        let SignatureDependencyNode::MethodReturn{method}=&slot.node else{return false;};
+        let crate::plan_contracts::SlotResolution::Resolved(shape)=self.native_contract_shape(&slot.node) else{return false;};
+        if !shape.native_allocation.shared() || shape.native_allocation.interior_mutable() {return false;}
+        let payload=crate::types::without_nullable(&shape.java_ty);
+        if crate::effective_facts::EffectiveFacts::new(facts).parsed_source_controls_native_carrier(payload) {return false;}
+        self.native_contracts.source_spliterator_plans.iter().any(|provider| {
+            provider.native_item_slot.is_some()
+                && provider.physical_native_split.as_ref()==Some(payload)
+                && provider.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split).is_some_and(|selected|
+                    selected.declaration.owner()==method.type_name()
+                    && self.rust_method_names_by_java_key.get(&selected.declaration)==Some(&method.rust_name))
+        })
+    }
+
     pub(crate) fn native_contract_inventory(
         &self,
     ) -> &crate::plan_contracts::NativeContractInventory {
@@ -15532,6 +15636,9 @@ fn collect_type_signatures(
                         ty,
                         &[support_program],
                     );
+                if let Some(return_ty)=method_constraints.and_then(|set|set.return_java_type.as_ref()) {
+                    effective_method.return_type=return_ty.clone();
+                }
                 canonicalize_nested_source_method_types(
                     &mut effective_method,
                     authoritative_program,
@@ -15576,7 +15683,7 @@ fn collect_type_signatures(
                         let constraints = method_constraints
                             .map(|constraints| constraints.return_constraints.clone())
                             .unwrap_or_default();
-                        constrained_return_shape(
+                        let mut shape=constrained_return_shape(
                             ty,
                             &effective_method,
                             representations,
@@ -15584,7 +15691,12 @@ fn collect_type_signatures(
                             &constraints,
                             facts,
                             &type_param_scope,
-                        )
+                        );
+                        if let Some(shape)=shape.as_mut()
+                            && let Some(nominal)=method_constraints.and_then(|set|set.native_spliterator_return_nominal.as_ref()) {
+                            shape.retain_nominal_java_type(nominal);
+                        }
+                        shape
                     },
                     effective_method
                         .body
@@ -20102,6 +20214,7 @@ fn collect_type_signature_constraints(
                     MethodKey::source_method(ty, method),
                     MethodConstraintSet {
                         return_java_type: Some(method.return_type.clone()),
+                        native_spliterator_return_nominal: None,
                         normal_return_proven_non_null:
                             method_returns_only_post_refined_non_null_locals(method),
                         native_erased_facade_params: method

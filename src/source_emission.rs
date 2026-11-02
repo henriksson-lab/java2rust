@@ -166,3 +166,131 @@ mod tests {
         assert_eq!(plan.rust_owner("other.Owner"), None);
     }
 }
+
+// Append to source_emission.rs. This is a local lowered-owner inventory, not
+// mutable global SourceEmissionPlan state and not a nominal signature guess.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CanonicalCompanionEmission {
+    pub declaration: crate::java_signature::JavaCallableKey,
+    pub emitted_owner: crate::java_signature::JavaOwnerKey,
+    pub rust_owner: String,
+    pub rust_name: String,
+    pub argument_types: Vec<crate::rust_ir::RustType>,
+    pub return_type: Option<crate::rust_ir::RustType>,
+    pub where_bounds: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct SourceCallableEmissionInventory {
+    owner: crate::java_signature::JavaOwnerKey,
+    rust_owner: String,
+    canonical_header: crate::rust_ir::RustType,
+    companions: Vec<CanonicalCompanionEmission>,
+}
+impl SourceEmissionPlan {
+    pub(crate) fn callable_inventory_for_type(
+        &self, owner: &TypeDecl, canonical_header: crate::rust_ir::RustType,
+    ) -> Option<SourceCallableEmissionInventory> {
+        self.contains_declaration(owner).then(||SourceCallableEmissionInventory {
+            owner:crate::java_signature::JavaOwnerKey::source_type(owner),
+            rust_owner:crate::item_assembly::rust_use_name_for_source_type(owner),
+            canonical_header,companions:Vec::new(),
+        })
+    }
+}
+impl SourceCallableEmissionInventory {
+    /// Call immediately after the actual source/inherited push helper, with
+    /// ONLY functions appended by that one exact Java declaration lowering.
+    pub(crate) fn record(
+        &mut self, declaring_owner:&TypeDecl, method:&crate::java_ir::MethodDecl,
+        emitted_rust_method:&str, emitted:&[crate::rust_ir::RustFunction],
+    ) {
+        if method.body.is_none() || !method.type_params.is_empty()
+            || method.modifiers.contains(&crate::java_ir::Modifier::Static) {return;}
+        let expected=crate::java_naming::outer_handle_companion_name(emitted_rust_method);
+        for function in emitted {
+            if function.name!=expected || function.receiver.is_some() || !function.type_params.is_empty()
+                || function.params.len()!=method.params.len()+1 {continue;}
+            let Some(header)=function.params.first() else {continue;};
+            if header.name!="__java_self" || header.ty!=self.canonical_header {continue;}
+            self.companions.push(CanonicalCompanionEmission {
+                declaration:crate::java_signature::JavaCallableKey::source_method_for_type(declaring_owner,method),
+                emitted_owner:self.owner.clone(),rust_owner:self.rust_owner.clone(),rust_name:function.name.clone(),
+                argument_types:function.params[1..].iter().map(|p|p.ty.clone()).collect(),
+                return_type:function.return_type.clone(),where_bounds:function.where_bounds.clone(),
+            });
+        }
+    }
+    pub(crate) fn exact_companion(
+        &self, declaration:&crate::java_signature::JavaCallableKey,
+        expected_arguments:&[crate::rust_ir::RustType],
+    ) -> Option<&CanonicalCompanionEmission> {
+        let mut matches=self.companions.iter().filter(|entry|
+            &entry.declaration==declaration && entry.emitted_owner==self.owner
+                && entry.argument_types.as_slice()==expected_arguments);
+        let entry=matches.next()?;
+        matches.next().is_none().then_some(entry)
+    }
+}
+
+#[cfg(test)]
+mod callable_emission_tests {
+    use super::*;
+    use crate::rust_ir::{RustFunction,RustParam,RustType};
+    fn declarations()->(Program,TypeDecl,TypeDecl,crate::java_ir::MethodDecl) {
+        let parsed=crate::parser::parse_java_source("package own; class Base { long estimateSize(){return 2;} } class Leaf extends Base {}");
+        let p=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics).program;
+        let base=p.types[0].clone();let leaf=p.types[1].clone();
+        let method=base.members.iter().find_map(|m|if let Member::Method(f)=m {Some(f.clone())} else {None}).unwrap();
+        (p,base,leaf,method)
+    }
+    fn header()->RustType {RustType::Raw("std::rc::Rc<std::cell::RefCell<Leaf>>".into())}
+    fn emitted(name:&str)->RustFunction {
+        RustFunction{name:name.into(),type_params:vec![],params:vec![RustParam{name:"__java_self".into(),ty:header()}],
+            return_type:Some(RustType::I64),where_bounds:vec![],body:vec![],is_pub:true,is_pub_crate:false,receiver:None}
+    }
+    #[test]
+    fn source_protocol_emission_binds_inherited_declaration_to_actual_child_companion() {
+        let (p,base,leaf,method)=declarations();let mut owner=SourceEmissionPlan::default();owner.add_program(&p);
+        let mut inventory=owner.callable_inventory_for_type(&leaf,header()).unwrap();
+        let actual=emitted("estimate_size_with_outer");
+        inventory.record(&base,&method,"estimate_size",&[actual]);
+        let key=crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method);
+        let proof=inventory.exact_companion(&key,&[]).unwrap();
+        assert_eq!(proof.emitted_owner,crate::java_signature::JavaOwnerKey::source_type(&leaf));
+        assert_eq!(proof.rust_owner,"Leaf");assert_eq!(proof.rust_name,"estimate_size_with_outer");
+        assert_eq!(proof.return_type,Some(RustType::I64));
+        let wrong_owner=crate::java_signature::JavaCallableKey::source_method_for_type(&leaf,&method);
+        assert!(inventory.exact_companion(&wrong_owner,&[]).is_none());
+    }
+    #[test]
+    fn source_protocol_emission_rejects_missing_foreign_or_wrong_canonical_receiver() {
+        let (p,base,leaf,method)=declarations();let mut owner=SourceEmissionPlan::default();
+        assert!(owner.callable_inventory_for_type(&leaf,header()).is_none());owner.add_program(&p);
+        for bad in ["estimate_size","estimate_size_with_outer_other"] {
+            let mut inv=owner.callable_inventory_for_type(&leaf,header()).unwrap();
+            inv.record(&base,&method,"estimate_size",&[emitted(bad)]);
+            assert!(inv.exact_companion(&crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method),&[]).is_none());
+        }
+        let mut inv=owner.callable_inventory_for_type(&leaf,header()).unwrap();let mut wrong=emitted("estimate_size_with_outer");
+        wrong.params[0].ty=RustType::Raw("std::rc::Rc<Base>".into());
+        inv.record(&base,&method,"estimate_size",&[wrong]);
+        assert!(inv.exact_companion(&crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method),&[]).is_none());
+    }
+    #[test]
+    fn source_protocol_emission_preserves_actual_full_parameter_and_result_abi() {
+        let (p,base,leaf,mut method)=declarations();method.params.push(crate::java_ir::Param{name:"action".into(),source_name:"action".into(),ty:crate::parser::parse_hierarchy_type("java.util.function.Consumer<Object>"),is_varargs:false,binding:None});
+        let mut owner=SourceEmissionPlan::default();owner.add_program(&p);let mut inv=owner.callable_inventory_for_type(&leaf,header()).unwrap();
+        let mut actual=emitted("try_advance_with_outer");let action=RustType::Raw("Option<Consumer<Box<dyn std::any::Any>>>".into());
+        actual.params.push(RustParam{name:"action".into(),ty:action.clone()});actual.return_type=Some(crate::exception_lowering::exception_result_type(RustType::Bool));
+        inv.record(&base,&method,"try_advance",&[actual]);let key=crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method);
+        let proof=inv.exact_companion(&key,&[action]).unwrap();assert_eq!(proof.return_type,Some(crate::exception_lowering::exception_result_type(RustType::Bool)));
+        assert!(inv.exact_companion(&key,&[RustType::Raw("Consumer<Box<dyn std::any::Any>>".into())]).is_none(),"do not silently unwrap nullable action before original source prefix");
+    }
+    #[test]
+    fn source_protocol_emission_rejects_summary_or_duplicate_callable_claim() {
+        let (p,base,leaf,mut method)=declarations();let mut owner=SourceEmissionPlan::default();owner.add_program(&p);
+        let mut inv=owner.callable_inventory_for_type(&leaf,header()).unwrap();let key=crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method);
+        method.body=None;inv.record(&base,&method,"estimate_size",&[emitted("estimate_size_with_outer")]);assert!(inv.exact_companion(&key,&[]).is_none());
+        let (_,_,_,method)=declarations();for _ in 0..2 {inv.record(&base,&method,"estimate_size",&[emitted("estimate_size_with_outer")]);}assert!(inv.exact_companion(&key,&[]).is_none());
+    }
+}

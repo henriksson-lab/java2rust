@@ -46,6 +46,21 @@ pub(crate) struct SourceCallbackPlan {
 
 impl SourceCallbackPlan {
     pub(crate) fn build(program: &Program, facts: &FactSet) -> Self {
+        Self::build_with_native_protocols(program, facts, &[])
+    }
+
+    pub(crate) fn build_with_native_protocols(
+        program: &Program,
+        facts: &FactSet,
+        protocols: &[crate::java_spliterator_plan::SourceSpliteratorProtocolPlan],
+    ) -> Self {
+        use crate::java_spliterator_plan::SpliteratorOperation;
+        let native_value_methods = protocols.iter().flat_map(|plan| {
+            [SpliteratorOperation::Advance, SpliteratorOperation::Bulk]
+                .into_iter()
+                .filter_map(|operation| plan.selected_operation(operation))
+                .map(|operation| operation.declaration.clone())
+        }).collect::<HashSet<_>>();
         let mut types = Vec::new();
         collect_types(&program.types, &mut types);
         let mut slots = Vec::new();
@@ -154,6 +169,11 @@ impl SourceCallbackPlan {
                     || (owner.kind == crate::java_ir::TypeKind::Interface
                         && !method.modifiers.contains(&crate::java_ir::Modifier::Static))
                     || virtual_methods.contains(&MethodKey::source_method(owner, method))
+                    // A selected native protocol slot has a concrete callback ABI,
+                    // even when this body only invokes it. This is not retention.
+                    || (*index == 0 && native_value_methods.contains(
+                        &crate::java_signature::JavaCallableKey::source_method_for_type(owner, method),
+                    ))
                     || method_passes_ordering_comparator_value(owner, method, *index, facts)
             })
             .collect::<Vec<_>>();
@@ -1688,6 +1708,29 @@ class CallbackForwarding {
             );
         }
         assert_eq!(seen.len(), 6);
+    }
+
+    #[test]
+    fn source_spliterator_value_abi_does_not_disable_ordinary_inline_callbacks() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.function.IntConsumer;
+            class OrdinaryCallbacks {
+                static void invoke(IntConsumer action) { action.accept(7); }
+            }
+        "#);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "invoke" => Some(method),
+            _ => None,
+        }).unwrap();
+        let ordinary = SourceCallbackPlan::build_with_native_protocols(
+            &resolved.program, &resolved.facts, &[],
+        );
+        assert!(ordinary.is_inline(owner, method, 0));
+        let key = (MethodKey::source_method(owner, method), 0);
+        assert!(!ordinary.value_carrier.contains(&key));
+        assert!(!ordinary.retained.contains(&key));
     }
 
     #[test]

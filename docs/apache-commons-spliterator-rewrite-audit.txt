@@ -320,9 +320,131 @@ flattened-state-base-pinned-structural-audit/audit.json,
 inherited-canonical-header-r18/{remaining-results,independent-audit}.json and
 inherited-canonical-header-r18-rng-production-control/classified-results.json.
 
-The provider-storage-demand and emitted-callable-certificate scratch packets
-remain unapplied. Next join body provenance with actual canonical native
-provider demand and emitted companion ABI, seed nullable actions/typed split
-results, and implement object plus primitive operation backends. Preserve
-bulk/advance/SIZED behavior, retained owned sinks, comparator/supplier timing,
-boxed overloads and genuine parallel execution; none is accepted by this batch.
+On resume, the provider-storage-demand and emitted-callable-certificate packets
+were integrated into a pending R19 batch. Original-bound typed operation
+selection now seeds nullable Action ingress and nullable native Split returns
+before final ABI solving. A backend ownership demand joins the existing
+body-context/canonical-header proof; it does not admit arbitrary root providers.
+The shared physical Item/Action/Comparator schema retains nested qualifiers and
+uses Consumer<? super Item> read semantics, not Consumer<Item>. Primitive
+facets retain their primitive Action and independently typed Comparator.
+
+JavaLocalSpliterator/JavaSyncSpliterator own a checked Access provider, preserve
+the original Java header identity and pass the original nullable Action through.
+The emitter defines Access only from actual emitted companion ABI. Source view
+construction uses typed eligibility and a hard Rust Access bound: missing actual
+emission is a compile failure. This avoids a cyclic emission prepass through
+trySplit without fabricating an implementation certificate. Shared object view
+slots consume an explicit native-allocation requirement; inline iterator-backed
+Spliterators retain their separate existing representation.
+
+Entry audit found two further concrete integration boundaries: qualified native
+Comparator must render the same typed carrier that support emits, and Java
+instance calls on a native view need explicit checked operation dispatch.
+Generic snake-case/facade fallback is not a protocol implementation. The latter
+dispatch work is pending; thin Rust runtime callers cannot establish it.
+The initial guarded build found one String-versus-JavaType interface-binding
+error; its failed logs remain in source-spliterator-r19/. The corrected R19b
+compiled and ran28 focused tests:24 passed,4 failed. It exposed two proof-test
+setups, missing identity support in the isolated iterator-only runtime, and a
+provider emission failure with both an unregistered certified extends edge and
+an unrecognized primitive-view allocation requirement. All2,101 input hashes
+matched. Session55847 is terminal/reaped101.
+
+R19c keeps source Access in the full core with its real identity protocol,
+preserving the independent checked-iterator support. Positive emitted-source
+view eligibility explicitly requests that core; callback names alone do not.
+An exact selected split-return proof admits the required primitive native-view
+allocation; arbitrary same-named types and child paths remain rejected. Field
+and local view evidence propagation is still pending. Certified extends edges
+are published only at the two context-ready pipeline boundaries, requiring
+real constructor bodies and excluding declaration-only summary owners.
+R19c compiles and passes28 of30 focused tests. The original SourceIntCursor
+provider emission now passes; the canonical source-shadow fixture still needed
+actual ParsedSource capability facts rather than SourceNames alone. Its negative
+assertion is retained. A second no-Objects/null-only-split provider exposed a
+cross-function ABI boundary: action.accept-only methods are optimized to generic
+FnMut while the companion certificate correctly requires the native value ABI.
+The earlier requireNonNull fixture incidentally prevented that optimization.
+Selected native Advance/Bulk parameter zero must join SourceCallbackPlan's
+existing value_carrier contract. This is virtual ABI evidence, not evidence
+that the source retains a callback; ordinary nonnative inline callbacks should
+remain optimized. The original no-Objects fixture and provider/core assertions
+remain required. R19c session45038 is terminal/reaped101, with all2,101 hashes
+matching; no acceptance is claimed from it.
+
+An independent original JVM oracle passes twice with164 checks across all4
+facets, including advance/bulk commit order, errors, reentry, null actions,
+aliases, split partition/identity and metadata. Evidence is in
+source-spliterator-direct-protocol-entry/jvm-audit.json. Rust parity remains
+pending. Preserve bulk/advance/SIZED behavior, retained owned sinks,
+comparator/supplier timing, boxed overloads and genuine parallel execution;
+these remain separate gates and are not accepted by the pending batch.
+
+R21 source-provider milestone (2026-11-02), superseding the pending R19 notes:
+
+The general translator now emits checked Access implementations from actual
+source companion ABIs, owning the original canonical header. Selected native
+callback parameters retain native value-carrier ABI without inventing callback
+retention. Runtime declarations follow selected view demand independently of
+complete provider eligibility; unqualified primitive and object slots preserve
+their previous representation. No method-name-only adapter is admitted.
+
+Packaged nested owners exposed two further whole-path identity boundaries.
+Operation/default witnesses now cross from the exact current declaration to its
+original canonical owner and compare unchanged callable slots. Physical native
+split types separately materialize only positively bound source owners through
+unique current declarations. Original BoundTypes, logical native item/action/
+split and nominal return descriptors remain intact. Missing, ambiguous, opaque
+external and generic source domains do not gain a new storage/ABI contract.
+The generic canonicalizer and constructor replay grammar were not broadened.
+
+R21 passes41 focused units,3 persistent executable contracts (original Java,
+standalone generated Rust and production batch Rust), and cargo check --tests.
+All2,112 guarded inputs match. Initial isolated compile checks had omitted
+existing repro/documentation include files; the completed root check includes
+them. The earlier9 inheritance/interface/SAM preservation contracts also pass
+(8 generated executions and1 emission-only). Complete12-corpus preservation
+remains the older f569 result, not a new claim for this producer.
+
+Frozen optimized producer:
+/tmp/java2rust-s41-source-spliterator-r21-opt/translator-source-spliterator-r21-opt
+SHA2561938825d8db711b92e8670ab9910f301e22313dbdef2bee15900f3280acb166e,
+87,937,688 bytes, Cargo opt1/debug0, assertions and overflow checks enabled.
+Actual Cargo artifact/profile and source input manifests are retained beside
+the producer and under source-spliterator-r21/.
+
+Fresh exact-eight RNG production generates every unit and all4 real Access
+providers with Rc<RefCell<Source>> headers, nullable actions and the correct
+physical source-item trait. Exactly the same3 E0308 legacy stream-factory
+conversions remain at SplittableUniformRandomProvider341/346/351. The temporary
+R19 missing-view and R20 package-sanitized-item trait errors are resolved, with
+their failed artifacts preserved. R21 takes57.94s (translation21.15s,
+assembly32.37s); every pinned blob, UTF8, producer and2,112 input guards match.
+Generation/parse/unsupported/stubbed-constant/invalid-pattern scans are zero.
+The run still reports229 unmodelled types,31 unmodelled calls,5 facade methods
+and61 unmodelled upcasts; zero reported facade call sites is not proof that
+reachable primitive StreamSupport placeholders are implemented.
+
+Actual generated source-int and no-Objects providers independently compile/run
+against original JVM callers. The latter preserves its own per-item failure
+commit and exhausted null-action behavior, rather than imposing the first
+fixture's bulk-to-end policy. Full4-facet164-check Rust execution is blocked by
+a separate preexisting cast/postfix parser bug: old ec021 and new1f912 emit
+byte-identical invalid updates for a tiny original-JVM-passing reproduction.
+Neither the164-check source nor generated algorithm bodies were edited.
+
+The actual RNG leaf-provider methods release cursor guards before source/gen
+calls and preserve operand/state order. External SPI clone_box identity and
+unchecked split-exception contracts remain separate verification obligations.
+Native Java instance dispatch, object-view storage propagation, mixed iterator/
+source backends, owned stream sinks, boxed overloads and true parallel traversal
+remain open. No new corpus is accepted; the sweep remains2/8 scopes.
+
+Evidence under .tmp/commons-sweep/s41/: source-spliterator-r21/
+{remaining-results,producer}.json, source-spliterator-r21-rng-production-control/
+classified-results.json, source-spliterator-r20-retained-generator-audit.json,
+source-int-spliterator-r19f-entry/audit.json,
+native-only-spliterator-r19f-entry/audit.json,
+source-spliterator-direct-protocol-entry/r19-entry/results.json and
+cast-postfix-entry/{comparison,next-batch-plan}.json.

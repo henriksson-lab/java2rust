@@ -456,3 +456,24 @@ all8 pinned units, reproducible on two runs. Its real abstract generator
 implementations exercise sampling, state, jump/split and lazy streams from
 the untouched client API. No Rust parity or full behavior coverage is claimed;
 Spliterator/parallel details and final acceptance runners remain to be built.
+
+2026-11-02: source Spliterator provider plumbing is a verified framework
+milestone, not full RNG acceptance. All4 pinned RNG providers now have checked
+owning Access implementations; the exact8 production compile retains only the
+same3 legacy stream-factory conversions. R21 passes41 focused units,3 new
+JVM/generated-runtime contracts and check --tests. Stream traversal, native
+interface-call dispatch, mixed backends and full oracles remain required.
+
+Fresh CLI1.9 full26 baselines on the same-source normal and optimized frozen
+producers both have87 compile errors,2 invalid-pattern files and3 registry
+placeholder calls; original javac and all pin/producer/input guards pass.
+All assembled source modules/shared support/crate metadata and ordered compiler
+diagnostics are byte-identical between profiles. Observed translation time is
+1091.1s normal versus209.9s opt1; assembly remains about103--107s. Use optimized
+frozen producers for subsequent sweeps, retaining actual profile provenance.
+The entry audit partitions all87 failures into9 semantic families. A suitable
+next CLI batch covers actual String-slot ownership/refinement/liveness and
+consumed-Result propagation; generic Converter/Class recovery, collection
+identity/overloads, Properties/Enumeration and platform paths remain explicit.
+Evidence: cli-source-spliterator-r19-{profile-equivalence,rewrite}-audit.json.
+No CLI acceptance or scope reduction is implied; the overall goal remains2/8.

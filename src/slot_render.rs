@@ -17,6 +17,62 @@ pub(crate) fn rust_generic_type(base: impl Into<String>, args: Vec<RustType>) ->
     }
 }
 
+#[cfg(test)]
+mod source_spliterator_slot_tests {
+    use super::*;
+    fn render(shape: &RustSlotShape) -> String {
+        crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+            shape, &FactSet::default(), &RepresentationPlan::default(),
+        ))
+    }
+    #[test]
+    fn source_spliterator_qualified_comparator_uses_the_native_typed_carrier() {
+        let shape = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Comparator".into(), args: vec![JavaType::String],
+        });
+        assert_eq!(render(&shape), "Comparator<String>");
+    }
+    #[test]
+    fn source_spliterator_view_and_iterator_backend_have_distinct_storage_contracts() {
+        let mut shape = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Spliterator".into(), args: vec![JavaType::String],
+        });
+        assert_eq!(render(&shape), "JavaIteratorSpliterator<String>");
+        shape.native_allocation = StoragePlacement::new(true, false, false);
+        let view = render(&shape);
+        assert!(view.starts_with("JavaLocalSpliterator<String, Consumer<"), "{view}");
+        assert!(view.contains(", Comparator<"), "{view}");
+        assert!(!view.contains("JavaUtilComparator"), "{view}");
+        assert!(!view.starts_with("Rc<"), "{view}");
+        shape.java_ty = crate::types::nullable_java_type(shape.java_ty);
+        assert_eq!(render(&shape), format!("Option<{view}>"));
+    }
+    #[test]
+    fn source_spliterator_sync_root_keeps_local_callback_input_domain() {
+        let mut shape = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.Spliterator".into(), args: vec![JavaType::String],
+        });
+        shape.native_allocation = StoragePlacement::new(true, false, true);
+        let view = render(&shape);
+        assert!(view.starts_with("JavaSyncSpliterator<String, Consumer<"), "{view}");
+        assert!(!view.contains("JavaSyncErasedObject"), "{view}");
+    }
+    #[test]
+    fn source_spliterator_primitive_views_use_typed_callbacks_and_comparators() {
+        for (kind, item, action) in [("Int", "i32", "IntConsumer"), ("Long", "i64", "LongConsumer"), ("Double", "f64", "DoubleConsumer")] {
+            let mut shape = RustSlotShape::for_storage(JavaType::Named {
+                name: format!("java.util.Spliterator.Of{kind}"), args: vec![],
+            });
+            assert!(!render(&shape).contains("JavaLocalSpliterator"), "unselected primitive view must retain its previous representation");
+            shape.native_allocation = StoragePlacement::new(true, false, false);
+            let view = render(&shape);
+            assert!(view.starts_with(&format!("JavaLocalSpliterator<{item}, {action}, ")), "{view}");
+            assert!(view.contains(", Comparator<"), "{view}");
+            assert!(!view.contains("JavaUtilComparator"), "{view}");
+        }
+    }
+}
+
 /// Static members live on the nominal source declaration, not its virtual
 /// instance carrier. Java owner binders are out of scope in a static member;
 /// spell their existing planned raw erasures rather than leaking those binders
@@ -302,6 +358,15 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(rendered) = source_spliterator_slot_rust_type(
+        shape, &effective_facts, representations, |child| {
+            rust_type_for_slot_with_effective_facts_and_representations(
+                child, facts, effective_facts, representations,
+            )
+        },
+    ) {
+        return rendered;
+    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, &effective_facts) {
         return rendered;
     }
@@ -668,6 +733,13 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(rendered) = source_spliterator_slot_rust_type(
+        shape, facts, &RepresentationPlan::default(), |child| {
+            rust_type_for_slot_with_effective_facts(child, facts)
+        },
+    ) {
+        return rendered;
+    }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, facts) {
         return rendered;
     }
@@ -764,6 +836,45 @@ pub fn rust_type_for_slot_with_effective_facts(
     let rendered =
         render_slot_rust_type_policy(&slot_rust_type_policy_with_effective_facts(shape, facts));
     shared_handle_slot_rust_type(shape, facts, rendered)
+}
+
+/// Source protocol views carry their own owning header. Consume the explicit
+/// shared native view requirement here instead of adding another Rc layer.
+/// Slots without this requirement retain their existing representation.
+fn source_spliterator_slot_rust_type(
+    shape: &RustSlotShape,
+    facts: &EffectiveFacts<'_>,
+    representations: &RepresentationPlan,
+    mut render: impl FnMut(&RustSlotShape) -> RustType,
+) -> Option<RustType> {
+    use crate::java_spliterator_shape::NativeSpliteratorKind as Kind;
+    if !shape.native_allocation.shared()
+        || shape.optional_element_type().is_some()
+        || facts.parsed_source_controls_native_carrier(&shape.java_ty)
+    {
+        return None;
+    }
+    let kind = Kind::for_java_type(&shape.java_ty)?;
+    let item = match kind {
+        Kind::Object => crate::shape_projection::native_collection_stored_child_shape(
+            shape, 0, facts.base_facts(), representations,
+        )?,
+        Kind::Int => RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)),
+        Kind::Long => RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long)),
+        Kind::Double => RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Double)),
+    };
+    let protocol = crate::java_spliterator_shape::native_view_protocol_shapes(
+        kind, &item, facts.base_facts(), representations,
+    )?;
+    let view = rust_generic_type(
+        if shape.native_allocation.sync() { "JavaSyncSpliterator" } else { "JavaLocalSpliterator" },
+        vec![render(&protocol.item), render(&protocol.action), render(&protocol.comparator)],
+    );
+    Some(match shape.ownership {
+        OwnershipShape::SharedBorrow => RustType::Ref { mutable: false, lifetime: None, inner: Box::new(view) },
+        OwnershipShape::MutableBorrow => RustType::Ref { mutable: true, lifetime: None, inner: Box::new(view) },
+        _ => view,
+    })
 }
 
 /// Native SAM facts prove platform identity before canonicalizing its Rust

@@ -249,6 +249,12 @@ impl<'a> EffectiveFacts<'a> {
         }
     }
 
+    /// Underlying immutable facts for projections which also need the slot
+    /// storage helpers. Keep contextual lookups on `EffectiveFacts` itself.
+    pub(crate) fn base_facts(&self) -> &'a FactSet {
+        self.facts
+    }
+
     pub(crate) fn has_parsed_source_definition(&self, ty: &JavaType) -> bool {
         capability_type_name(ty)
             .is_some_and(|name| self.has_parsed_source_type_capability_for_name(name))

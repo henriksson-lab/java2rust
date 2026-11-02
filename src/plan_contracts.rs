@@ -333,6 +333,11 @@ impl<'a> ResolvedNativeContracts<'a> {
                     let child = crate::types::optional_element_type(&child).unwrap_or(child);
                     let effective = crate::effective_facts::EffectiveFacts::new(self.facts);
                     crate::slot_render::native_allocation_has_outer_carrier(&child, &effective)
+                        // Retained source Spliterator views own a canonical
+                        // operation header internally. Require their selected
+                        // original callable proof, not an OfInt leaf spelling.
+                        || (!required.placement.interior_mutable()
+                            && self.signatures.native_spliterator_view_has_selected_source_origin(&required.slot,self.facts))
                         // The lossless String carrier is an immutable Arc
                         // reference. Provider retention may copy this header,
                         // but cannot impose a mutable payload allocation.

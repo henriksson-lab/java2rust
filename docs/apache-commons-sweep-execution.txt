@@ -4202,3 +4202,31 @@ is still the older frozen f569 result, not a new claim for this producer.
 Evidence: inherited-canonical-header-entry/, inherited-canonical-header-r18/,
 flattened-state-base-pinned-structural-audit/ and
 inherited-canonical-header-r18-rng-production-control/classified-results.json.
+
+R21 source Spliterator provider batch,2026-11-02:41 focused units+3 new
+original-JVM/standalone-Rust/production-Rust contracts and cargo check --tests
+pass. Root sessions26876/45296 are terminal/reaped0. Earlier9 inheritance/
+interface/SAM preservation contracts pass; full12 remains historical f569.
+All4 exact RNG providers now emit real checked Access implementations over
+canonical owning headers with correct current item names and original nominal
+descriptors. Final exact8 production retains exactlyold3E0308 stream-factory
+conversions; no E0405/E0425/Consumer family.2112 input hashes,8 pin blobs,UTF8
+and frozen producer guards pass. No new acceptance;2/8 scopes remain accepted.
+Optimized producer /tmp/java2rust-s41-source-spliterator-r21-opt/
+translator-source-spliterator-r21-opt SHA256
+1938825d8db711b92e8670ab9910f301e22313dbdef2bee15900f3280acb166e,
+87,937,688bytes, actual Cargo opt1/debug0/assertions+overflow enabled.
+Evidence: source-spliterator-r21/, source-spliterator-r21-rng-production-control/,
+source-spliterator-r20-retained-generator-audit.json and persistent
+tests/source_spliterator_access_contracts.rs.
+
+Fresh complete CLI26 normal+optimized baseline: bothjavac0/gen0/parse0,
+87compile,2invalid,3registry placeholders; all source/producer/pin guards pass.
+Every assembled module/crate and ordered diagnostics are byte-identical.
+Observed normal/opt translation1091.1/209.9s; total1200.5/323.3s. Controllers
+68274/74653 are terminal/reaped0 (expected generated-crate pipeline failure).
+Use optimized producers going forward. All87 failures have a whole-path entry
+audit; initial shared payoff is String actual-slot staging/liveness and consumed
+Result propagation. See cli-source-spliterator-r19-rewrite-audit.json.
+The unchanged164-check native-protocol Rust probe remains blocked by a proven
+preexisting cast/postfix parser error, separately scoped for the next batch.

@@ -17742,3 +17742,109 @@ class LambdaKeywordParamScope {
         );
     }
 }
+
+/// A selected native StreamSupport boundary retaining an actual source value.
+/// This is value flow, not a generic qualifier/subtyping relation.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub(crate) struct SourceSpliteratorRetentionUse {
+    pub caller_owner:String,
+    pub caller:Option<JavaCallableKey>,
+    pub body_kind:String,
+    pub ordinal:usize,
+    pub factory:String,
+    pub source_type:JavaType,
+}
+
+/// Read canonical resolved call identities; never rebuild static imports from
+/// the merged context. Unknown/unselected or source-owned StreamSupport does
+/// not create a provider demand. Raw/interface-typed origins without a concrete
+/// source producer remain absent, not guessed to be one parsed implementation.
+pub(crate) fn source_spliterator_retention_uses(program:&Program,facts:&FactSet)->Vec<SourceSpliteratorRetentionUse> {
+    fn declarations<'a>(types:&'a[TypeDecl],out:&mut Vec<&'a TypeDecl>) {
+        for ty in types {out.push(ty);for member in &ty.members {if let Member::Type(n)=member {declarations(std::slice::from_ref(n),out)}}}
+    }
+    let mut all=Vec::new();declarations(&program.types,&mut all);
+    let symbols=crate::resolve::source_symbols_from_canonical_program(program);
+    let platform="java.util.stream.StreamSupport";
+    if symbols.has_source_type(platform) {return Vec::new();}
+    let mut base=TypeEnv::new();
+    for owner in &all {
+        for inherited in crate::inherited_members::inherited_instance_field_refs_for_type_in_programs(owner,&[program]) {
+            base.insert_type_field(&owner.name,&inherited.field().name,inherited.field().ty.clone());
+            if let Some(names)=&owner.source_names {base.insert_type_field(&names.canonical,&inherited.field().name,inherited.field().ty.clone());}
+        }
+        for member in &owner.members {if let Member::Field(field)=member {
+            base.insert_type_field(&owner.name,&field.name,field.ty.clone());
+            if let Some(names)=&owner.source_names {base.insert_type_field(&names.canonical,&field.name,field.ty.clone());}
+        }}
+    }
+    let mut result=Vec::new();
+    for owner in all {
+        let mut owner_env=base.clone();owner_env.bind_this_type(owner);
+        for inherited in crate::inherited_members::inherited_instance_field_refs_for_type_in_programs(owner,&[program]) {
+            owner_env.insert_field(&inherited.field().name,inherited.field().ty.clone());
+        }
+        // Own fields shadow inherited fields, including their source type.
+        for member in &owner.members {if let Member::Field(field)=member {owner_env.insert_field(&field.name,field.ty.clone());}}
+        let mut scan=|body:&Block,params:&[Param],caller:Option<JavaCallableKey>,body_kind:String| {
+            let mut env=owner_env.clone();for param in params {env.insert_param(&param.name,param.ty.clone());env.insert_param(&param.source_name,param.ty.clone());}
+            let allowed=source_spliterator_callable_expr_addresses(body);
+            let mut ordinal=0usize;
+            crate::semantic_analysis::walk_block_exprs_with_types(body,&env,&mut |expr,types| {
+                if !allowed.contains(&(expr as *const Expr as usize)) {return;}
+                let Expr::Call {resolved:Some(selected),name,args,..}=expr else {return;};
+                let index=ordinal;ordinal+=1;
+                if selected.kind!=crate::java_ir::CallKind::Static || selected.declaring_type!=platform || args.len()!=2
+                    || !matches!(name.as_str(),"stream"|"intStream"|"longStream"|"doubleStream") {return;}
+                let source_type=match &args[0] {
+                    Expr::New {resolved,ty,body:None,..}=>resolved.as_ref().map(|r|r.constructed_type.clone()).unwrap_or_else(||ty.clone()),
+                    Expr::New {body:Some(_),..}=>return,
+                    Expr::Call {resolved:Some(call),..}=>call.return_type.clone(),
+                    source=>crate::types::infer_expr_type(source,types),
+                };
+                result.push(SourceSpliteratorRetentionUse {caller_owner:owner.name.clone(),caller:caller.clone(),body_kind:body_kind.clone(),ordinal:index,factory:name.clone(),source_type});
+            });
+        };
+        for member in &owner.members {
+            match member {
+                Member::Method(method)=>{if let Some(body)=&method.body {scan(body,&method.params,Some(JavaCallableKey::source_method_for_type(owner,method)),"method".into());}},
+                Member::Constructor(ctor)=>{if let Some(body)=&ctor.body {scan(body,&ctor.params,None,"constructor".into());}},
+                Member::Field(field)=>{if let Some(value)=&field.initializer {scan(&Block{statements:vec![Stmt::Expr(value.clone())]},&[],None,format!("field:{}",field.name));}},
+                _=>{},
+            }
+        }
+        for (index,block) in owner.static_init_blocks.iter().enumerate() {scan(&block.block,&[],None,format!("static:{index}"));}
+    }
+    // The fact parameter is intentionally retained in the API: only positively
+    // resolved native owners are eligible today; no implicit domain upgrade.
+    let _=facts;
+    result
+}
+
+// Session-local pointer membership only, never persisted as a source identity.
+// The general typed walker enters anonymous/local bodies with enclosing this
+// metadata; exclude those scopes here until they have their own owner proof.
+fn source_spliterator_callable_expr_addresses(body:&Block)->HashSet<usize> {
+    fn expression(expr:&Expr,out:&mut HashSet<usize>) {
+        crate::semantic_analysis::walk_expr_outside_lambdas(expr,&mut |value| {
+            out.insert(value as *const Expr as usize);
+            if let Expr::Lambda{body,..}=value {match body {
+                LambdaBody::Expr(expr)=>expression(expr,out),
+                LambdaBody::Block(block)=>block_expressions(block,out),
+            }}
+        });
+    }
+    fn block_expressions(body:&Block,out:&mut HashSet<usize>) {
+        crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|match stmt {
+            Stmt::VarDecl{initializer:Some(value),..}|Stmt::Expr(value)|Stmt::Throw(value)|Stmt::Return(Some(value))=>expression(value,out),
+            Stmt::Assign{target,value}=>{expression(target,out);expression(value,out);},
+            Stmt::If{condition,..}|Stmt::While{condition,..}|Stmt::DoWhile{condition,..}=>expression(condition,out),
+            Stmt::For{condition,update,..}=>{if let Some(condition)=condition {expression(condition,out);} for value in update {expression(value,out);}},
+            Stmt::EnhancedFor{iterable,..}=>expression(iterable,out),
+            Stmt::Switch{selector,cases,..}=>{expression(selector,out);for case in cases {for label in &case.labels {if let SwitchLabel::Expr(value)=label {expression(value,out);}}}},
+            Stmt::ConstructorInvocation{args,..}=>{for arg in args {expression(arg,out);}},
+            _=>{},
+        });
+    }
+    let mut out=HashSet::new();block_expressions(body,&mut out);out
+}

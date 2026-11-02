@@ -519,6 +519,7 @@ impl NativeGenericCompositionContract {
 }
 
 pub(crate) fn native_functional_owner(name: &str) -> &str {
+    if name == "java.util.Comparator" { return "Comparator"; }
     name.strip_prefix("java.util.function.").unwrap_or(name)
 }
 
@@ -13835,6 +13836,7 @@ impl<K: Ord + Clone + JavaArraysDeepToStringElement, V: JavaArraysDeepToStringEl
 "#,
         java_iterator_methods_runtime_support(),
         include_str!("java_iterator_spliterator.rs"),
+        include_str!("java_spliterator_access.rs"),
         r#"
 
 impl<T: Clone + 'static> JavaListIterator<T> {
@@ -25051,6 +25053,7 @@ impl ExternalApiFacadeSupport {
         // own existing representation paths.
         for parent in ty.extends.iter().chain(&ty.implements) {
             let parent = crate::parser::parse_hierarchy_type(parent);
+            self.add_native_spliterator_callback_dependencies(&parent, local_types);
             if let JavaType::Named { name, args } = &parent {
                 let canonical = canonical_external_receiver_type_key(name);
                 let native = native_functional_owner(&canonical);
@@ -26349,6 +26352,7 @@ impl ExternalApiFacadeSupport {
 
     fn add_declared_java_type(&mut self, java_type: &JavaType, local_types: &BTreeSet<String>) {
         self.add_native_stream_callback_dependencies(java_type, local_types);
+        self.add_native_spliterator_callback_dependencies(java_type, local_types);
         match java_type {
             JavaType::Intersection(bounds) => {
                 for bound in bounds {
@@ -26387,6 +26391,31 @@ impl ExternalApiFacadeSupport {
             | JavaType::String
             | JavaType::Wildcard(None)
             | JavaType::Unknown(_) => {}
+        }
+    }
+
+    fn add_native_spliterator_callback_dependencies(
+        &mut self,
+        java_type: &JavaType,
+        local_types: &BTreeSet<String>,
+    ) {
+        use crate::java_spliterator_shape::NativeSpliteratorKind as Kind;
+        let JavaType::Named { name, .. } = java_type else { return; };
+        let Some(kind) = Kind::for_java_type(java_type) else { return; };
+        let canonical = canonical_external_receiver_type_key(name);
+        if local_types.contains(name) || local_types.contains(&canonical)
+            || self.source_declared_facade_shadows.contains(&canonical) { return; }
+        // The native protocol declares these types even if a source class
+        // inherits getComparator and never names Comparator in its body.
+        for callback in [match kind {
+            Kind::Object => "Consumer",
+            Kind::Int => "IntConsumer",
+            Kind::Long => "LongConsumer",
+            Kind::Double => "DoubleConsumer",
+        }, "Comparator"] {
+            self.add_declared_java_type(
+                &JavaType::Named { name: callback.into(), args: Vec::new() }, local_types,
+            );
         }
     }
 
@@ -32759,6 +32788,9 @@ fn main() {{
     fn checked_iterator_runtime_compiles_without_the_platform_facade() {
         let iterator = raw_support_item_text(java_iterator_runtime_support_item());
         assert!(!iterator.contains("InputStream"));
+        let text = raw_support_item_text(java_utf16_string_support_item());
+        let append = raw_support_item_text(java_append_value_trait_support_item());
+        let floating = raw_support_item_text(java_floating_point_display_support_item());
         let exceptions = raw_support_item_text(
             crate::exception_lowering::java_exception_support_item_with_facts(&FactSet::default()),
         );
@@ -32769,7 +32801,10 @@ impl<T> JavaClass<T> {
     fn for_name<S: Into<String>>(_: S) -> Self { Self(std::marker::PhantomData) }
 }"#;
         let source = format!(
-            r#"{exceptions}
+            r#"{text}
+{append}
+{floating}
+{exceptions}
 {classes}
 {iterator}
 struct NonClone(i32);

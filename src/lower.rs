@@ -987,8 +987,19 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             support_local_type_program,
             source_summary_type_program,
         ]);
+    // A selected split signature requires native view declarations even when
+    // the source provider remains incomplete. Declaring the runtime is separate
+    // from proving an Access implementation from emitted companions.
+    let uses_source_spliterator_runtime = signatures.native_contract_inventory()
+        .source_spliterator_plans.iter().any(|plan| {
+            find_context_type_decl_by_erased_name(ctx, &plan.owner).is_some_and(|owner|
+                ctx.source_emission.contains_declaration(owner)
+                    && (source_native_spliterator_view_rust_type(owner, ctx).is_some()
+                        || plan.selected_operation(crate::java_spliterator_plan::SpliteratorOperation::Split).is_some()))
+        });
     let uses_java_platform_facades = !declares_java_platform_facade_shadow
-        && (program_uses_java_platform_facades(program)
+        && (uses_source_spliterator_runtime
+            || program_uses_java_platform_facades(program)
             || crate::stdlib::program_mentions_java_type(program, "DecimalFormat")
             || (context_sources_are_emitted
                 && (program_uses_java_platform_facades(support_local_type_program)
@@ -3426,6 +3437,11 @@ fn lower_type(
             .abstract_owner_uses_runtime_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
+    let mut protocol_callables = ctx.signatures.native_contract_inventory()
+        .source_spliterator_plans.iter().any(|plan| plan.owner == ty.name)
+        .then(|| ctx.source_emission.callable_inventory_for_type(
+            ty, shared_storage_handle_rust_type(ty, ctx),
+        )).flatten();
     for member in &ty.members {
         if let Some(kind) = plan_unsupported_member(member) {
             let diagnostic = unsupported_member_diagnostic_policy(kind);
@@ -3453,7 +3469,12 @@ fn lower_type(
                 } else {
                     &mut functions
                 };
-                push_method_with_outer_handle_companion(target, program, ty, method, ctx)
+                let emitted_from = target.len();
+                push_method_with_outer_handle_companion(target, program, ty, method, ctx);
+                if let Some(inventory) = &mut protocol_callables {
+                    inventory.record(ty, method, &crate::java_signature::source_method_rust_name(method),
+                        &target[emitted_from..]);
+                }
             }
             _ => {}
         }
@@ -3471,14 +3492,16 @@ fn lower_type(
         if construction_only {
             continue;
         }
+        let emitted_from = functions.len();
+        let declaration_owner = inherited.declaring_ty();
+        let declaration = inherited.method();
+        let rust_name = inherited.rust_name().to_string();
         push_inherited_method_with_outer_handle_companion(
-            &mut functions,
-            program,
-            ty,
-            inherited,
-            ctx,
-            None,
+            &mut functions, program, ty, inherited.clone(), ctx, None,
         );
+        if let Some(inventory) = &mut protocol_callables {
+            inventory.record(declaration_owner, declaration, &rust_name, &functions[emitted_from..]);
+        }
     }
     record_lowering_profile_detail(
         profile_lowering,
@@ -3561,6 +3584,11 @@ fn lower_type(
         file.items
             .extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
         return;
+    }
+    if let Some(inventory) = protocol_callables.as_ref()
+        && let Some(item) = source_native_spliterator_impl_item(ty, ctx, inventory)
+    {
+        file.items.push(RustItem::Raw(item));
     }
     if let Some(item) = source_map_entry_adapter_item_for_type(ty, ctx) {
         file.items.push(RustItem::Raw(item));
@@ -4706,6 +4734,252 @@ fn source_object_protocol_method_call(
     ctx: LowerCtx<'_>,
 ) -> Option<(String, Vec<String>)> {
     source_protocol_method_call(ty, declaring_ty, method, rust_method, args, ctx, false)
+}
+
+// Native Spliterator dispatch joins the actual companion ABI with the typed
+// source operation plan before it publishes an executable provider.
+#[derive(Clone, Debug)]
+struct CertifiedSourceProtocolCall {
+    checked_call: RustExpr,
+    source_ok_type: RustType,
+    where_bounds: Vec<String>,
+}
+fn source_protocol_method_call_from_emission(
+    ty:&TypeDecl, declaring_ty:&TypeDecl, method:&MethodDecl,
+    arguments:Vec<RustExpr>, expected_argument_types:&[RustType],
+    inventory:&crate::source_emission::SourceCallableEmissionInventory, ctx:LowerCtx<'_>,
+) -> Option<CertifiedSourceProtocolCall> {
+    let placement=source_shared_storage_placement(&ty.name,ctx);
+    if !placement.shared() || !placement.is_implemented()
+        || !ctx.source_emission.contains_declaration(ty) {return None;}
+    // Operation/override selection remains the native plan's separate typed
+    // certificate. Here we require the EXACT declaration and actual call ABI.
+    let key=crate::java_signature::JavaCallableKey::source_method_for_type(declaring_ty,method);
+    let emitted=inventory.exact_companion(&key,expected_argument_types)?;
+    if emitted.emitted_owner!=crate::java_signature::JavaOwnerKey::source_type(ty)
+        || arguments.len()!=emitted.argument_types.len() {return None;}
+    let mut args=vec![apply_clone_projection(RustExpr::Var("self".into()))];
+    args.extend(arguments);
+    let call=function_call_projection(
+        owner_associated_path_projection(&emitted.rust_owner,&emitted.rust_name),args,
+    );
+    // Actual emitted return ABI is authoritative. Do not reconstruct it from
+    // a possibly unspecialized inherited fallibility summary or nominal type.
+    let (checked_call,source_ok_type)=match emitted.return_type.as_ref() {
+        Some(RustType::Generic{base,args}) if base=="Result" && args.len()==2
+            && args[1]==RustType::Named("JavaException".into()) => (call,args[0].clone()),
+        source=>{
+            let ok=source.cloned().unwrap_or(RustType::Unit);
+            (function_call_projection(crate::exception_lowering::java_exception_ok_path(ok.clone()),vec![call]),ok)
+        },
+    };
+    Some(CertifiedSourceProtocolCall{checked_call,source_ok_type,where_bounds:emitted.where_bounds.clone()})
+}
+
+struct SourceNativeSpliteratorViewContract {
+    header: crate::representation_lowering::CanonicalSourceHeaderImpl,
+    item: RustSlotShape,
+    action: RustSlotShape,
+    comparator: RustSlotShape,
+    view: RustType,
+}
+
+/// Eligibility only. The generated from_provider call also has a hard Access
+/// trait bound; only the companion-verified emitter below defines that impl.
+fn source_native_spliterator_view_contract(
+    ty: &TypeDecl, ctx: LowerCtx<'_>,
+) -> Option<SourceNativeSpliteratorViewContract> {
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
+        .iter().find(|plan| plan.owner == ty.name)?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        ty, ctx.support_local_type_program, ctx.source_summary_type_program, ctx.facts, ctx.representations,
+    )?;
+    let placement = source_shared_storage_placement(&ty.name, ctx);
+    if placement != header.placement || !placement.shared() || !placement.is_implemented()
+        || !plan.native_defaults_only || plan.operations.iter().any(|op| op.operation == Op::Comparator)
+    { return None; }
+    for op in [Op::Advance, Op::Bulk, Op::Split, Op::EstimateSize, Op::Characteristics] {
+        source_spliterator_operation_decl(ty, plan.selected_operation(op)?, ctx)?;
+    }
+    let kind = crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(plan.native_split.as_ref()?)?;
+    let shapes = crate::java_spliterator_shape::native_view_protocol_shapes(
+        kind, plan.native_item_slot.as_ref()?, ctx.facts, ctx.representations,
+    )?;
+    let mut item = shapes.item;
+    let mut action = shapes.action;
+    let mut comparator = shapes.comparator;
+    for shape in [&mut item, &mut action, &mut comparator] {
+        shape.ownership = OwnershipShape::Owned;
+        shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    }
+    let action_rust = rust_type_for_slot_with_facts_and_representations(&action, ctx.facts, ctx.representations);
+    for op in [Op::Advance, Op::Bulk] {
+        let (owner, method) = source_spliterator_operation_decl(ty, plan.selected_operation(op)?, ctx)?;
+        let signature = source_implementation_signature_in_frame(ty, owner, method, ctx)?;
+        let parameter = signature.params().first()?.shape();
+        let payload = parameter.optional_element_type()?;
+        let mut payload = crate::conversion_plan::optional_element_slot_shape(parameter, payload);
+        payload.ownership = OwnershipShape::Owned;
+        payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
+            != emit::emit_type(&action_rust) { return None; }
+    }
+    let view = crate::slot_render::rust_generic_type(
+        if placement.sync() { "JavaSyncSpliterator" } else { "JavaLocalSpliterator" },
+        [&item, &action, &comparator].into_iter().map(|shape|
+            rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations)).collect(),
+    );
+    Some(SourceNativeSpliteratorViewContract { header, item, action, comparator, view })
+}
+fn source_native_spliterator_view_rust_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<RustType> {
+    source_native_spliterator_view_contract(ty, ctx).map(|contract| contract.view)
+}
+
+/// Emit only from typed original-unit operation selections AND actual local
+/// canonical companion ABI. A candidate name/arity is never an adapter proof.
+fn source_native_spliterator_impl_item(
+    ty: &TypeDecl,
+    ctx: LowerCtx<'_>,
+    inventory: &crate::source_emission::SourceCallableEmissionInventory,
+) -> Option<String> {
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
+        .iter().find(|plan| plan.owner == ty.name)?;
+    let contract = source_native_spliterator_view_contract(ty, ctx)?;
+    let header = contract.header;
+    let view = contract.view;
+    let item_rust = rust_type_for_slot_with_facts_and_representations(&contract.item, ctx.facts, ctx.representations);
+    let action_rust = rust_type_for_slot_with_facts_and_representations(&contract.action, ctx.facts, ctx.representations);
+    let comparator_rust = rust_type_for_slot_with_facts_and_representations(&contract.comparator, ctx.facts, ctx.representations);
+    let mut nullable_action = contract.action;
+    nullable_action.java_ty = crate::types::nullable_java_type(nullable_action.java_ty);
+    let mut methods = Vec::new();
+    let mut bounds = Vec::new();
+    for (operation, rust_name, expected_ok, parameter) in [
+        (Op::Advance, "try_advance_result", RustType::Bool, Some(("action", nullable_action.clone()))),
+        (Op::Bulk, "for_each_remaining_result", RustType::Unit, Some(("action", nullable_action))),
+        (Op::Split, "try_split_result", RustType::Option(Box::new(view.clone())), None),
+        (Op::EstimateSize, "estimate_size_result", RustType::I64, None),
+        (Op::Characteristics, "characteristics_result", RustType::I32, None),
+        (Op::ExactSize, "exact_size_if_known_result", RustType::I64, None),
+        (Op::HasCharacteristics, "has_characteristics_result", RustType::Bool,
+            Some(("bits", RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int))))),
+    ] {
+        let candidate = match plan.selected_operation(operation) {
+            Some(candidate) => candidate,
+            None if matches!(operation, Op::ExactSize | Op::HasCharacteristics) => continue,
+            None => return None,
+        };
+        let (declaring, method) = source_spliterator_operation_decl(ty, candidate, ctx)?;
+        let signature = source_implementation_signature_in_frame(ty, declaring, method, ctx)?;
+        let mut arguments = Vec::new();
+        let mut expected_arguments = Vec::new();
+        let parameters = if let Some((name, actual)) = parameter {
+            let target = signature.params().first()?.shape().clone();
+            if matches!(operation, Op::Advance | Op::Bulk) {
+                // Keep original source null-action timing and native input ABI.
+                let payload = target.optional_element_type()?;
+                let mut payload = crate::conversion_plan::optional_element_slot_shape(&target, payload);
+                payload.ownership = OwnershipShape::Owned;
+                payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
+                    != emit::emit_type(&action_rust) { return None; }
+            }
+            let actual_rust = rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations);
+            if !crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &target, ctx.facts)
+                .unsupported_diagnostics().is_empty() { return None; }
+            expected_arguments.push(rust_type_for_slot_with_facts_and_representations(&target, ctx.facts, ctx.representations));
+            arguments.push(apply_expr_to_slot_via_plan(RustExpr::Var(name.into()), actual,
+                &argument_slot(target), ctx.facts));
+            format!(", {name}: {}", emit::emit_type(&actual_rust))
+        } else {
+            if !signature.params().is_empty() { return None; }
+            String::new()
+        };
+        let call = source_protocol_method_call_from_emission(ty, declaring, method, arguments,
+            &expected_arguments, inventory, ctx)?;
+        if emit::emit_type(&call.source_ok_type) != emit::emit_type(&expected_ok) { return None; }
+        for bound in call.where_bounds { if !bounds.contains(&bound) { bounds.push(bound); } }
+        methods.push(format!("fn {rust_name}(&self{parameters}) -> Result<{}, JavaException> {{ {} }}",
+            emit::emit_type(&expected_ok), emit::emit_expr(&call.checked_call)));
+    }
+    methods.push(format!("fn get_comparator_result(&self) -> Result<Option<{}>, JavaException> {{ Err(JavaException::new(\"IllegalStateException\", \"spliterator is not sorted\".to_string())) }}",
+        emit::emit_type(&comparator_rust)));
+    methods.push("fn original_reference(&self) -> Box<dyn std::any::Any> { Box::new(std::clone::Clone::clone(self)) }".into());
+    // No complete previous Object header is stored in Rc/Arc<Source>; leave
+    // erased_reference at its explicit Unknown default rather than invent one.
+    let clause = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
+    Some(format!("impl JavaSpliteratorAccess<{}, {}, {}, {}> for {}{clause} {{\n{}\n}}",
+        emit::emit_type(&item_rust), emit::emit_type(&view), emit::emit_type(&action_rust),
+        emit::emit_type(&comparator_rust), header.physical_header, methods.join("\n")))
+}
+
+fn source_spliterator_operation_decl<'a>(
+    ty: &'a TypeDecl,
+    candidate: &crate::java_spliterator_plan::SourceSpliteratorOperationCandidate,
+    ctx: LowerCtx<'a>,
+) -> Option<(&'a TypeDecl, &'a MethodDecl)> {
+    let mut declarations = ty.members.iter().filter_map(|member| match member {
+        Member::Method(method) => Some((ty, method)), _ => None,
+    }).collect::<Vec<_>>();
+    for inherited in crate::inherited_members::inherited_instance_method_refs_for_type(ty, ctx.support_local_type_program) {
+        declarations.push((inherited.declaring_ty(), inherited.method()));
+    }
+    let mut exact = declarations.into_iter().filter(|(owner, method)|
+        crate::java_signature::JavaCallableKey::source_method_for_type(owner, method) == candidate.declaration);
+    let found = exact.next()?;
+    exact.next().is_none().then_some(found)
+}
+#[cfg(test)]
+mod source_native_spliterator_emission_tests {
+    #[test]
+    fn source_native_spliterator_provider_uses_actual_companions_and_nullable_action() {
+        let translation = crate::translate_source(r#"
+import java.util.Spliterator;
+import java.util.Objects;
+import java.util.function.IntConsumer;
+class Bounds {
+    protected long position;
+    protected final long end;
+    Bounds(long start, long end) { position=start; this.end=end; }
+    public long estimateSize() { return end-position; }
+    public int characteristics() { return 17728; }
+}
+class SourceIntCursor extends Bounds implements Spliterator.OfInt {
+    SourceIntCursor(long start,long end) { super(start,end); }
+    public boolean tryAdvance(IntConsumer action) {
+        Objects.requireNonNull(action);
+        if (position<end) { position++; action.accept(7); return true; }
+        return false;
+    }
+    public void forEachRemaining(IntConsumer action) {
+        Objects.requireNonNull(action);
+        long first=position; position=end;
+        while (first++<end) { action.accept(7); }
+    }
+    public Spliterator.OfInt trySplit() {
+        long first=position;
+        long middle=(first+end)>>>1;
+        if (middle<=first) return null;
+        position=middle;
+        return new SourceIntCursor(first,middle);
+    }
+}
+"#);
+        assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+        let start=translation.rust.find("impl JavaSpliteratorAccess<i32,").expect("selected concrete provider emission");
+        let body=&translation.rust[start..];
+        let body=&body[..body.find("\n}").expect("provider impl end")];
+        for method in ["try_advance", "for_each_remaining", "try_split", "estimate_size", "characteristics"] {
+            assert!(body.contains(&format!("SourceIntCursor::{method}_with_outer")), "{body}");
+        }
+        assert!(body.contains("action: Option<IntConsumer>"), "{body}");
+        assert!(!body.contains("ok_or_else"), "source owns null-action check timing: {body}");
+        assert!(!body.contains("borrow_mut().try_advance"), "{body}");
+        assert!(body.contains("original_reference"), "{body}");
+        assert!(body.contains("get_comparator_result"), "{body}");
+    }
 }
 
 fn source_protocol_method_call(
@@ -90429,6 +90703,11 @@ fn lower_source_subtype_to_supertype_slot(
     if same_concrete_java_type_name(&actual.java_ty, target_name) {
         return None;
     }
+    if let Some(adapter) = lower_source_spliterator_implementor_adapter(
+        lowered_expr, actual_name, target, ctx,
+    ) {
+        return Some(adapter);
+    }
     if let Some(adapter) = lower_source_iterator_implementor_adapter(
         lowered_expr,
         actual_name,
@@ -90740,6 +91019,47 @@ fn rust_expr_is_reflective_new_instance_value(expr: &RustExpr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Typed source-to-native view demand. Eligibility is not an assertion that
+/// the Access implementation exists: from_provider's Rust trait bound is the
+/// final witness supplied only by the actual companion-verified emitter.
+fn lower_source_spliterator_implementor_adapter(
+    lowered_expr: &RustExpr,
+    actual_name: &str,
+    target: &RustSlotShape,
+    ctx: LowerCtx,
+) -> Option<RustExpr> {
+    if target.ownership != OwnershipShape::Owned || target.optional_element_type().is_some()
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .parsed_source_controls_native_carrier(&target.java_ty)
+        || crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&target.java_ty).is_none()
+    { return None; }
+    let source = find_context_type_decl_by_erased_name(ctx, actual_name)?;
+    let expected = source_native_spliterator_view_rust_type(source, ctx)?;
+    let target_rust = rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations);
+    if target_rust != expected { return None; }
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        source, ctx.support_local_type_program, ctx.source_summary_type_program,
+        ctx.facts, ctx.representations,
+    )?;
+    let value = if source_constructor_result_needs_storage(lowered_expr, actual_name, ctx) {
+        crate::slot_render::storage_placement_construction_expr(header.placement, lowered_expr.clone())
+    } else {
+        // Qualify Clone on the owning reference itself, so Deref cannot select
+        // a payload clone. The source expression is evaluated exactly once.
+        function_call_projection(
+            RustExpr::raw_leaf(if header.placement.sync() {
+                "<std::sync::Arc<_> as std::clone::Clone>::clone"
+            } else { "<std::rc::Rc<_> as std::clone::Clone>::clone" }),
+            vec![shared_borrow_expr(lowered_expr.clone())],
+        )
+    };
+    let value = function_call_projection(
+        RustExpr::raw_leaf(format!("<{}>::from_provider", emit::emit_type(&expected))),
+        vec![value],
+    );
+    Some(RustExpr::shaped_as(RustExprShape::PlainValue, Some(target.clone()), value))
 }
 
 fn lower_source_iterator_implementor_adapter(
@@ -139096,5 +139416,47 @@ mod original_spliterator_context_tests {
         let restored = original_unit_protocol_facts(&native, &fresh);
         assert_eq!(restored.source_spliterator_ancestry.origins.len(), 1,
             "a fresh producer replaces old tombstones instead of merging unrelated contexts");
+    }
+}
+
+#[cfg(test)]
+mod source_spliterator_runtime_demand_tests {
+    #[test]
+    fn source_spliterator_selected_partial_view_declares_runtime_without_fabricating_provider() {
+        let result = crate::translate_source(r#"
+import java.util.Spliterator;
+abstract class PartialCursor implements Spliterator.OfInt {
+    public Spliterator.OfInt trySplit() { return null; }
+}
+"#);
+        assert!(result.rust.contains("JavaLocalSpliterator<i32"), "selected split signature needs a view");
+        assert!(result.rust.contains("pub trait JavaSpliteratorAccess<"), "view declarations must not depend on complete provider eligibility");
+        assert!(!result.rust.contains("impl JavaSpliteratorAccess<i32,"), "missing source operations cannot fabricate a provider");
+    }
+    #[test]
+    fn source_spliterator_runtime_demand_includes_core_without_objects_calls() {
+        std::thread::Builder::new().stack_size(8*1024*1024).spawn(|| {
+            let result=crate::translate_source(r#"
+import java.util.Spliterator;
+import java.util.function.IntConsumer;
+class NativeOnlyState {
+    long position; final long end;
+    NativeOnlyState(long start,long end){position=start;this.end=end;}
+    public long estimateSize(){return end-position;}
+    public int characteristics(){return 64;}
+}
+class NativeOnlyCursor extends NativeOnlyState implements Spliterator.OfInt {
+    NativeOnlyCursor(long start,long end){super(start,end);}
+    public boolean tryAdvance(IntConsumer action){if(position<end){position++;action.accept(7);return true;}return false;}
+    public void forEachRemaining(IntConsumer action){while(position<end){position++;action.accept(7);}}
+    public Spliterator.OfInt trySplit(){return null;}
+}
+"#);
+            assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+            assert!(result.rust.contains("impl JavaSpliteratorAccess<i32,"),"actual selected provider must emit");
+            assert!(result.rust.contains("pub trait JavaSpliteratorAccess<"),"source provider requires Access runtime");
+            assert!(result.rust.contains("pub trait JavaReferenceIdentity"),"source provider requires original identity core");
+            assert!(result.rust.contains("pub struct Comparator<"),"implicit comparator physical slot requires its native facade");
+        }).unwrap().join().unwrap();
     }
 }
