@@ -4256,3 +4256,53 @@ update-expression-r22-preservation-control/final-audit.json and
 update-expression-r22-preservation/results.json. CSV is not waived or accepted.
 CLI String/refinement/liveness and consumed-Result first-loss probes are ready;
 their generated rewrites are diagnostic only, not translator deliverables.
+
+2026-11-02: CLI value-contract batch after R22
+Reviewed general translator fixes preserve a consumed producer Result completion
+witness through the erased-reference adapter, and join an exact reference with
+its strict internal Nullable shell. The original nullable String probe now
+keeps String storage through argument staging and passes alias/null/substring/
+exception checks in both standalone and production assemblies. This also
+avoids the previous borrowed-reference Object boxing and illegal null unwrap.
+The producer fixture checks factory exceptions stop later argument evaluation,
+successful null results retain null, and pure factories receive no extra Try.
+Verification: four new executable contracts, one nullable-join unit (including
+container/generic/primitive negatives), eight existing result-discharge units,
+three conditional/escaping-supplier/array-order preservation contracts, and
+cargo check --tests all pass. All2118 protected input hashes remain unchanged.
+Evidence: cli-result-nullable-batch/{contracts.json,results.json,inputs.json}.
+The first nullable fixture invocation failed javac because its public class
+filename mismatched; successful verification uses its matching original name.
+No generated-body correction or pinned corpus edit is part of the deliverable.
+Successful non-null generic producer adapters still hit distinct representation
+failures; the separate panic-recovered static-initializer diagnostic passes.
+See docs/apache-commons-cli-value-contract-audit.txt for the whole-path audit.
+
+Exact full Codec1.17.1 baseline uses frozen R22 0e580c89, untouched pin9651097,
+all80 production files and128 resources. Original javac succeeds; generation80
+and parse0 pass, but fullcrate has636 errors,19 invalid-pattern files andtwo
+unsupported members. Summary additionally reports773 unmodelled types,213 calls,
+125 no-op facade methods/10 calls and77 unmodelled upcasts. These are diagnostic
+inventories, not independent acceptance evidence. Runtime resource checks load
+all128 exact byte/hash payloads twice and reject a missing resource in Java;
+the emitted ClassLoader instead returns an empty stream for every path. Native
+JCE backends and abstract BaseNCodec state/virtual storage also require design.
+No Codec fix campaign or acceptance is inferred from successful generation.
+Baseline total1329.5s: translation981.7s,assembly330.5s,Cargo13.2s. All pin,
+resource,2114 source and producer guards pass; handle34186 terminal/reaped1.
+Evidence: codec-r22-production/summary.tsv and codec-r22-entry-control/.
+
+CLI profiling used one isolated opt1 binary205858 with diagnostic counters and
+the producer-completion fix, preceding the nullable-join change. Two complete26
+raw emissions with counters off/on are byte-identical; pin/2700 inputs/binary
+remain unchanged. The five suspected Program clone sites total145 copies,
+169.584ms construction within173.994s inclusive lowering (0.0975%). HelpFormatter
+alone43 copies43.721ms within61.602s (0.0710%). Validation26 rebuilds67.516ms is
+outside those inclusive clocks; all prepared programs are structurally equal.
+Off206.304s/on203.386s wall variation is not a speedup. Drop/inherited traversal
+costs are unmeasured. This evidence does not justify a context-cache optimization;
+diagnostic instrumentation stays outside the committed translator. Measurement:
+cli-context-clone-measurement/measurement.json, handle54329 terminal/reaped0.
+All-eight goal remains active2/8. The next CLI batch addresses actual refined
+equality snapshot/borrow shape and live owning values in conditional branches,
+then refreshes the complete pinned26 gate after coherent related changes.

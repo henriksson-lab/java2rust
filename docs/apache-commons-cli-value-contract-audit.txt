@@ -1,0 +1,73 @@
+Apache Commons CLI value contracts, 2026-11-02
+
+Scope and baseline
+CLI 1.9.0 remains the complete 26-production-file scope at untouched pin
+698b238276c0e22e97e4aec703a0b00201d29666. The preceding same-source normal and
+opt1 baselines have identical generated modules, support and crate metadata,
+87 compile errors, two invalid-pattern files and three registry placeholder
+calls. No CLI acceptance follows from the focused fixes below.
+
+Consumed producer Result: local emission correction
+lower_source_producer_erasure_for_slot lowers the invocation and discharges its
+Result before staging the reference. Its clone_box/nullable-map/Some adapter
+tail then copies the Java reference and does not introduce another Result.
+Previously the staging block lost the completion witness, allowing an outer
+assignment/call policy to append another question mark to a plain nullable
+producer value. Preserve ResultPropagated or ResultPanicRecovered from the
+completed initializer on the reference-copy block, alongside the existing
+OwnedRecovery and produced-slot contract. Do not inspect arbitrary block tails
+or tag pure producers as effectful.
+
+The managed-producer fixture checks a throwing factory stops before the later
+argument, a successful null factory runs that argument, and a pure factory has
+no second Result discharge. Both standalone and production runtime assemblies
+have independent original javac/java oracles. Independent diagnostic probes
+also verify panic-recovered completion in a static initializer. Real non-null
+producer probes expose separate typed/erased generic interface and closed-enum
+representation failures; successful Some alias/callback paths remain open.
+These diagnostic generated bodies are unchanged and are not deliverables.
+
+Conditional String: cross-expression logical/physical contract correction
+The immutable original nullable-staging probe is resolved, semantically
+analyzed, signature-solved and inspected through shape_env_for_method. Actual
+then arm: logical String, physical owned/native/concrete. Actual else arm:
+logical Nullable(String), physical shared-borrow/Str/concrete. common_type
+previously returned Unknown(common_type), and shape inference consequently
+selected owned erased Object. Mutating-self argument staging then boxed a
+borrowed reference, downcast the erased result and forced a legal null branch
+through a null exception. This is an observed exact-descriptor mismatch; no
+String alias normalization is needed.
+
+Join an exact reference payload with its internal Nullable shell in either
+order. Keep genuine Optional and all generic children intact. Primitive, void,
+unresolved Unknown and unequal nominal/generic payloads retain existing rules.
+Numeric promotion remains unchanged. The resulting owned nullable String slot
+lets existing slot-directed conditional lowering adapt each selected arm to
+the same canonical reference carrier. This is not a new general join policy
+for unrelated source interfaces or collection allocation domains.
+
+The unchanged Java probe verifies original-header identity on the false arm,
+legal null preservation, substring content on the true arm, and the original
+null-receiver exception when that arm is selected. Both standalone and actual
+production crate assemblies pass. Initial test setup used an invalid filename
+for a public Java class; the fixture now retains the matching original class
+filename, and the successful checks use that file. Further batch validation is
+recorded in the sweep execution ledger.
+
+Evidence under .tmp/commons-sweep/s41 (scratch, excluded from commits):
+cli-string5-entry/first-loss-rewrite-audit.json
+cli-string-shape-inspection/{inspect.rs,observed.txt,audit.json,contracts-second.log}
+source-producer-result-managed-entry/diagnostic-rewrite.json
+producer-result-completion-review/handoff.json
+cli-contract-isolated-validation/{remaining-results.json,cache-guard-correction.json}
+cli-result-nullable-batch/{inputs.json,results.json}
+
+Next coherent CLI batch
+Guarded equality must stage the refinement-aware physical value with the
+correct borrow level; simply changing the optional-shape helper leaves an
+extra reference. Live owning String values in conditional arms must copy the
+canonical header before consumption, using the enclosing statement's actual
+liveness. Keep boxed primitive and source-interface equality representations,
+receiver/argument order and genuine null behavior. Generic Converter/Class
+recovery, collection identity/overloads, Properties/Enumeration and platform
+paths remain separate obligations. Do not weaken the complete 26-file gate.

@@ -88937,6 +88937,13 @@ fn lower_source_producer_erasure_for_slot(
     // Keep field/receiver temporaries in their structured scope. Serializing
     // a guarded read inside a Raw method receiver lets later projection
     // recovery mistake its statement list for a parenthesized expression.
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        None
+    };
     let source_name = env.fresh_local_name("__java_producer_source");
     let source = RustExpr::Var(source_name.clone());
     let mut produced = target_payload;
@@ -88965,6 +88972,12 @@ fn lower_source_producer_erasure_for_slot(
     // This adapter has already copied the Java reference and selected its
     // nullable erased ABI. Later assignment handling must use that produced
     // contract rather than reconverting the original typed source.
+    // Its tail only copies/wraps a reference; it cannot restore a Result that
+    // the source invocation already discharged in the staged initializer.
+    let value = match completion {
+        Some(completion) => RustExpr::shaped(completion, value),
+        None => value,
+    };
     let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value);
     Some(apply_expr_to_slot_via_plan(
         value, produced, slot, ctx.facts,

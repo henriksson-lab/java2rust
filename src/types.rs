@@ -1178,6 +1178,42 @@ mod nullable_stage0_tests {
     use super::*;
 
     #[test]
+    fn nullable_reference_common_type_preserves_exact_payload_and_container() {
+        for payload in [
+            JavaType::String,
+            JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int))),
+            crate::parser::parse_hierarchy_type("Owner<Value>"),
+            crate::parser::parse_hierarchy_type("java.util.Optional<String>"),
+            crate::parser::parse_hierarchy_type("Optional<String>"),
+        ] {
+            let nullable = JavaType::Nullable(Box::new(payload.clone()));
+            assert_eq!(common_type(&payload, &nullable), nullable);
+            assert_eq!(common_type(&nullable, &payload), nullable);
+        }
+        for payload in [JavaType::Primitive(PrimitiveType::Int), JavaType::Void,
+            JavaType::Unknown("unresolved".into())] {
+            let nullable = JavaType::Nullable(Box::new(payload.clone()));
+            assert_eq!(common_type(&payload, &nullable), JavaType::Unknown("common_type".into()));
+            assert_eq!(common_type(&nullable, &payload), JavaType::Unknown("common_type".into()));
+        }
+        assert_eq!(common_type(&JavaType::String,
+            &JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type("Owner")))),
+            JavaType::Unknown("common_type".into()));
+        for (left, right) in [
+            ("java.util.Optional<String>", "String"),
+            ("Owner<Left>", "Owner<Right>"),
+        ] {
+            let left = crate::parser::parse_hierarchy_type(left);
+            let right = crate::parser::parse_hierarchy_type(right);
+            assert_eq!(common_type(&left, &right), JavaType::Unknown("common_type".into()));
+            assert_eq!(common_type(&left, &JavaType::Nullable(Box::new(right))),
+                JavaType::Unknown("common_type".into()));
+        }
+        assert_eq!(common_type(&JavaType::Primitive(PrimitiveType::Int),
+            &JavaType::Primitive(PrimitiveType::Long)), JavaType::Primitive(PrimitiveType::Long));
+    }
+
+    #[test]
     fn nullable_constructor_has_no_java_source_alias() {
         let value = crate::parser::parse_hierarchy_type("Packet");
         let nullable = nullable_java_type(value.clone());
@@ -1429,6 +1465,16 @@ fn numeric_binary_type(left: &JavaType, right: &JavaType) -> JavaType {
 fn common_type(left: &JavaType, right: &JavaType) -> JavaType {
     if left == right {
         left.clone()
+    } else if let JavaType::Nullable(inner) = left
+        && inner.as_ref() == right
+        && !matches!(right, JavaType::Primitive(_) | JavaType::Void | JavaType::Unknown(_))
+    {
+        left.clone()
+    } else if let JavaType::Nullable(inner) = right
+        && inner.as_ref() == left
+        && !matches!(left, JavaType::Primitive(_) | JavaType::Void | JavaType::Unknown(_))
+    {
+        right.clone()
     } else if matches!(left, JavaType::Unknown(name) if name == "null")
         && !matches!(right, JavaType::Primitive(_) | JavaType::Void)
     {
