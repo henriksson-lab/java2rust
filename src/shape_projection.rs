@@ -320,6 +320,10 @@ pub(crate) fn retained_native_map_view_result_shape(
             Some((projected, *placement))
         })
         .collect();
+    // A value view maps map[V] (or map[K]) into collection element zero.
+    // The other map child and the map owner's own erased-reference layout
+    // do not describe values read through this new operation view.
+    view.erased_reference_storage = parent.erased_reference_storage.child(child).prefix(&[0]);
     view.nested_collection_views.clear();
     view.inherit_nested_collection_views(parent);
     Some(view)
@@ -2908,5 +2912,40 @@ mod retained_native_sam_input_numeric_array_map_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod canonical_map_view_child_contracts {
+    use super::*;
+    use crate::erased_reference_storage::ErasedReferenceLayout;
+    #[test]
+    fn selected_map_views_rebase_only_the_selected_canonical_child() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        for canonical in [0,1] {
+            let mut map=RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.Map<java.lang.Object, java.lang.Object>"));
+            map.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false);
+            map.erased_reference_storage.require_canonical_at(&[canonical]);
+            for (method,child) in [(crate::call_plan::NativeCollectionMethod::MapKeys,0),(crate::call_plan::NativeCollectionMethod::MapValues,1)] {
+                let view=retained_native_map_view_result_shape(&map,method,&facts).unwrap();
+                assert_eq!(view.erased_reference_storage.at(&[0]), if child==canonical {ErasedReferenceLayout::CanonicalHeader}else{ErasedReferenceLayout::LegacyOpaque});
+                assert_eq!(view.erased_reference_storage.at(&[1]),ErasedReferenceLayout::LegacyOpaque);
+                assert_eq!(view.native_allocation,map.native_allocation);
+            }
+        }
+    }
+    #[test]
+    fn synchronized_value_view_keeps_the_same_complete_stored_header_domain() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        let mut map=RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.Map<String, java.lang.Object>"));
+        map.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,true);
+        map.require_native_allocation_at(&[1],crate::storage_strategy::StoragePlacement::new(true,false,true));
+        map.erased_reference_storage.require_canonical_at(&[1]);
+        let view=retained_native_map_view_result_shape(&map,crate::call_plan::NativeCollectionMethod::MapValues,&facts).unwrap();
+        let child=native_collection_stored_child_shape(&view,0,&facts,&crate::representation::RepresentationPlan::default()).unwrap();
+        assert_eq!(child.erased_reference_storage.at(&[]),ErasedReferenceLayout::CanonicalHeader);
+        assert!(child.native_allocation.sync());
+        let rendered=crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&child,&facts,&crate::representation::RepresentationPlan::default()));
+        assert_eq!(rendered,"JavaSyncErasedReference");
     }
 }

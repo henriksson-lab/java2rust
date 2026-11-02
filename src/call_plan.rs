@@ -9449,11 +9449,20 @@ pub(crate) fn native_cursor_returned_child(
     if arg_count != 0 || !matches!(name, "next" | "next_element" | "previous") {
         return None;
     }
-    let ty = effective_native_collection_receiver_type(receiver_ty);
+    // A nullable cursor is still the same selected native cursor protocol.
+    // The collection-only helper deliberately does not recognize Iterator,
+    // so using it here discarded the physical stored child on escaped fields.
+    // Peel only Java storage nullability, never a genuine Optional container.
+    let ty = crate::types::without_nullable(receiver_ty).clone();
     let JavaType::Named { name: owner, .. } = &ty else {
         return None;
     };
     if java_type_owner_is_parsed_source(owner, types, facts) {
+        return None;
+    }
+    if !matches!(crate::stdlib::canonical_external_receiver_type_key(owner).as_str(),
+        "Iterator" | "java.util.Iterator" | "JavaIterator" |
+        "ListIterator" | "java.util.ListIterator" | "JavaListIterator") {
         return None;
     }
     let effective = EffectiveFacts::new(facts);
@@ -12710,5 +12719,30 @@ mod source_static_value_owner_tests {
             &types,
             &resolved.facts
         ));
+    }
+}
+
+#[cfg(test)]
+mod canonical_nullable_cursor_contracts {
+    use super::*;
+    #[test]
+    fn nullable_native_cursor_retains_stored_child_without_unwrapping_optional_containers() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();
+        let types=crate::types::TypeEnv::new();
+        let cursor=crate::parser::parse_hierarchy_type("java.util.Iterator<java.lang.Object>");
+        let nullable=crate::types::nullable_java_type(cursor.clone());
+        let expected=native_cursor_returned_child(&cursor,"next",0,&types,&facts).unwrap();
+        assert_eq!(native_cursor_returned_child(&nullable,"next",0,&types,&facts),Some(expected));
+        let optional=crate::java_ir::JavaType::Named{name:"java.util.Optional".into(),args:vec![cursor]};
+        assert!(native_cursor_returned_child(&optional,"next",0,&types,&facts).is_none());
+        assert!(native_cursor_returned_child(&crate::types::nullable_java_type(optional),"next",0,&types,&facts).is_none());
+    }
+    #[test]
+    fn cursor_projection_keeps_operation_arity_and_foreign_owner_boundaries() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let types=crate::types::TypeEnv::new();
+        for (ty,method,arity,admitted) in [("java.util.ListIterator<String>","previous",0,true),("java.util.Iterator<String>","previous",0,false),("java.util.Iterator<String>","next",1,false),("foreign.Iterator<String>","next",0,false),("java.util.Spliterator<String>","next",0,false)] {
+            let ty=crate::types::nullable_java_type(crate::parser::parse_hierarchy_type(ty));
+            assert_eq!(native_cursor_returned_child(&ty,method,arity,&types,&facts).is_some(),admitted,"{ty:?}/{method}/{arity}");
+        }
     }
 }

@@ -101186,6 +101186,29 @@ fn lower_target_typed_external_call_cast_source_for_slot(
     else {
         return None;
     };
+    // Stored native values carry a physical erased-header ABI which an
+    // external Java return descriptor cannot replace with Box<dyn Any>.
+    // Reuse the ordinary checked reference cast before this target-typed
+    // shortcut; it copies only positively selected canonical handles, never
+    // their payloads. The operand is evaluated once by that shared path.
+    let physical = crate::expr_shape::native_stored_call_result_shape(
+        inner, env, ctx.expr_shape_context(),
+    ).unwrap_or_else(|| physical_call_value_shape(inner, env, ctx));
+    if crate::erased_reference_storage::canonical_header_slot(&physical, ctx.facts)
+        && let Some(value) = lower_erased_object_cast_to_reference_carrier(
+            ty, inner, &physical, env, ctx, refinements,
+        )
+    {
+        let mut produced = crate::shape_projection::storage_shape_for_java_type(
+            ctx.representations, ty.clone(),
+        );
+        if physical.optional_element_type().is_some() {
+            produced.java_ty = crate::types::optional_java_type(produced.java_ty);
+        }
+        produced.ownership = OwnershipShape::Owned;
+        produced.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        return Some(apply_expr_to_slot_via_plan(value, produced, slot, ctx.facts));
+    }
     let plan = plan_call_expr_with_lower_context(
         receiver.as_deref(),
         name,
@@ -101485,6 +101508,11 @@ fn target_typed_call_cast_actual_shape(
     target_ty: &JavaType,
     slot_target: &RustSlotShape,
 ) -> RustSlotShape {
+    if let Some(physical) = crate::expr_shape::native_stored_call_result_shape(
+        expr, env, ctx.expr_shape_context(),
+    ) && crate::erased_reference_storage::canonical_header_slot(&physical, ctx.facts) {
+        return physical;
+    }
     if let Some(call_shape) = external_call_expr_result_shape(expr, env, ctx) {
         if shape_is_erased_object_boundary(&call_shape) {
             return call_shape;

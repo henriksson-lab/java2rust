@@ -2,7 +2,24 @@ Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
 
-The latest checked-in batch adds owned original-Java binding analysis and a
+The user resumed the existing all-eight goal after the R31 transfer. The new
+main batch carries canonical erased-reference headers across native cursor
+Value/Alias edges, returned/stored nullable Iterator/ListIterator results, selected
+Map key/value child projection and checked reference casts. Actual source/String/
+null identity and Local/Sync domains are preserved.35 focused main checks and
+cargo check--tests pass,2158 protected input hashes/modes/census unchanged.
+Evidence: canonical-cursor-main-integration/final-main-audit.json under S41.
+Normal frozen producer SHA256
+eec85bd5f373b48be81b9147f1d99c4d9c764ecc66c75e974fc4c9cc0fad36c7.
+
+The unchanged full cursor routes probe removes its two iterator ABI errors;
+two legacy Map value-copy errors remain. This is not full Map acceptance.
+No full corpus was rerun for this focused batch. R31 below is the latest broad
+measurement and predates these cursor changes. Acceptance stays2/8; source
+stream factory, checked ArrayList backend and generic initializer candidates
+remain private, with explicit proof gates recorded in root HANDOVER.txt.
+
+The preceding checked-in batch adds owned original-Java binding analysis and a
 separate canonical erased-reference storage axis. Actual original declaration
 provenance survives parser/IR rewrites; typed source references, JavaString and
 null preserve identity through raw-list storage, copies and unmodifiable views.
@@ -34,10 +51,11 @@ Separate opt-in owned-analysis CLI26 exposes87 errors versus standard78:
 ten JavaErasedValue:JavaMapKey query errors and one canonical iterator result
 error appear while two mismatched-type errors disappear. It is separately
 audited in first-five-r31-owned-prepared/, never a standard baseline replacement.
-Private canonical cursor/cast, checked ArrayList backend, generic/initializer
-and typed Consumer WRITE work are unpromoted. Root HANDOVER.txt records exact
+Private checked ArrayList backend, generic/initializer and typed Consumer WRITE
+work are unpromoted; the canonical cursor/cast slice is now verified on main. Root HANDOVER.txt records exact
 private snapshots, remaining architectural gates and transfer process states.
-Read root HANDOVER.txt before continuing; the goal is paused for transfer.
+Read root HANDOVER.txt before continuing; its current resumed-state note
+supersedes the historical transfer STOP instructions.
 
 Latest source batch passes66 distinct focused checks and cargo check --tests,
 with2147 source/runtime/test/script/Cargo hashes, modes, symlinks and exact census

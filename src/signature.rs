@@ -42578,8 +42578,16 @@ fn canonical_header_paths(requirements:&[SignatureConstraint])->Vec<Vec<usize>>{
 }
 fn propagate_canonical_erased_header_requirements(constraints:&mut SignatureConstraintState,usage:&UsageFacts,scope:Option<SignatureMutationScope<'_>>)->bool {
     let mut pending=Vec::new();
-    for(left,right,_retain,projection)in native_collection_storage_edges(constraints,usage){
-        if matches!(projection,CollectionStorageProjection::RetainedInput{..}|CollectionStorageProjection::CallbackEnvironment){continue;}
+    // Canonical headers are a value ABI, independent of native payload
+    // allocation. Cursor/view reads intentionally use value-only edges: they
+    // transfer stored headers without joining the collection/cursor owners.
+    // Keep exact original-Java erased-position authority on each destination.
+    for(left,right,_retain,projection)in collection_storage_edges(constraints,usage,CollectionStorageEdgeKind::All){
+        // Domain/backing/capture coupling is not a positional value alias.
+        // Map views and callbacks publish their actual child value edges
+        // separately; copying a root's paths here would mix key/value or
+        // captured environment storage with an unrelated invocation input.
+        if !matches!(projection,CollectionStorageProjection::Value|CollectionStorageProjection::Alias){continue;}
         for(source,target)in[(&left,&right),(&right,&left)]{
             for path in canonical_header_paths(collection_storage_node_constraints(constraints,&source.0).unwrap_or_default()){
                 let Some(suffix)=path.strip_prefix(source.1.as_slice())else{continue};let mut mapped=target.1.clone();mapped.extend_from_slice(suffix);

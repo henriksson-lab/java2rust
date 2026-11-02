@@ -1,6 +1,62 @@
 Apache Commons translation handover — 2026-11-02
 Workspace: /data/henriksson/github/claude/new_java2rust
 
+CURRENT RESUMED STATE — CANONICAL CURSOR BATCH
+The user explicitly resumed the existing all-eight goal after the R31 transfer.
+The older PAUSED/STOP instructions below describe that completed transfer and
+are superseded by this fresh resume. Retained acceptance remains2/8; keep all
+original corpus scopes and correctness gates. Main's latest verified code batch
+preserves canonical erased headers through native Iterator/ListIterator child
+Value/Alias paths, selected Map key/value view projection, nullable cursor reads
+and checked reference casts. It preserves actual source/String/null identity,
+Local/Sync header domains, null versus CCE, and single evaluation of the operand.
+Source changes are in call_plan.rs, lower.rs, shape_projection.rs and signature.rs
+plus three original Java fixtures and their standalone/production harness pairs.
+Both independent reviews found no concrete blocker. Nondefault native/generic
+cast-target contracts and Map.Entry mapping are NOT established by this slice.
+
+Main verification:35 distinct focused checks PASS plus cargo check--tests0;
+2158 executable source/runtime/test/script/Cargo hashes/modes/census unchanged.
+Normal Cargo opt0/debug0/testfalse producer frozen at
+.tmp/commons-sweep/s41/canonical-cursor-main-integration/frozen/translator-canonical-cursor-main
+SHA256 eec85bd5f373b48be81b9147f1d99c4d9c764ecc66c75e974fc4c9cc0fad36c7.
+Controller78474 terminal/reaped0. Post-reap independent audit:
+canonical-cursor-main-integration/final-main-audit.json under S41.
+The exact sealed private ten-path patch was applied; no A/B/C whole-file overlay.
+Only this coherent source batch/tests/docs are committed, never .tmp evidence.
+
+The unchanged full RawCursorRoutesProbe JVM twice0 and fresh current emission0
+now has two Rust errors instead of four. Both remaining errors are the separate
+Map<String,Object> legacy value-copy boundary (dyn Any:Clone), not cursor ABI.
+Evidence raw-cursor-routes-after-canonical-cursor/comparison.json; diagnostic
+46746 reaped0, child rustc failed1 as expected. Full Map probe remains UNACCEPTED.
+Read-only whole-path next-plan: map-erased-copy-demand-lookahead/plan.txt. Demand
+must come from actual selected copy operations and real source/header producer
+receipts, never blanket all-Object Map promotion or payload Clone.
+
+R31 below is still the latest BROAD corpus/preservation measurement and predates
+this cursor source batch. No full corpus was rerun for this small coherent fix.
+The current frozen producer is eec85... above; R31cd793e... is historical for
+current-source diagnostics. Verify producer path/hash before and after emission.
+
+Private parallel work resumed (no main writes by A/B/C):
+A's checked getter completion gap is now repaired and sealed separately:
+consumer-write-getter-effect-fixed-v1/handoff.json,7 focusedPASS, original JVM
+references twice0; no new fullcheck/factory/signature seeds. It transfers ONLY
+the actual operand's completed witness across known infallible WRITE construction.
+Next selected-provider exact provenance and solved Split WRITE ABI gates are in
+that packet's activation-gates.json. Older original8-row stream oracle and full
+primitive/parallel behavior remain required/unaccepted.
+B's ArrayList backend origin -> explicit source-child copy/provider fixedpoint
+prerequisite is being tested privately; no constructor/query activation yet.
+C's fresh source-method-proof-hardening-9987 candidate replaces String self-bound
+receipts with exact declaration/current emitted-bound/representation evidence;
+validation remains private. Initializer caller-class binder proof remains separate.
+Read latest checkpoint/CURRENT for live private handles; do not poll reaped IDs.
+Keep prior failed epochs and source archives. All broad acceptance stays2/8.
+
+END CURRENT RESUMED STATE — historical transfer follows.
+
 LATEST TRANSFER ADDENDUM — R31 / SECOND TRANSFER
 This addendum supersedes the older current-state/process/private-candidate notes
 below. The user resumed after the first transfer, then explicitly requested:
