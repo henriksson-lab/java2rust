@@ -278,6 +278,7 @@ pub(super) fn constructors(ty: &TypeDecl, ctx: LowerCtx) -> Vec<RustFunction> {
     let implicit;
     let constructors = if declared.is_empty() {
         implicit = ConstructorDecl {
+            original_type_context: None,
             name: ty.name.clone(),
             rust_name: Some("new".into()),
             type_params: vec![],

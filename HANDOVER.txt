@@ -1,0 +1,235 @@
+Apache Commons translation handover — 2026-11-02
+Workspace: /data/henriksson/github/claude/new_java2rust
+
+STOP / CURRENT STATE
+The user requested transfer to another LLM, a saved handover, then pause.
+Leave the existing all-eight goal PAUSED; resume only when the user asks.
+This handover is committed together with the verified raw-reference batch.
+Use git log -1 for its exact commit; its parent is
+06495660b634fa6d3ba932b1a4ab4b137eea1643 (R30 documentation).
+There must be no live build/controller/agent work at the end of this transfer.
+Scratch evidence and unpromoted implementations remain under .tmp/; do not stage
+or delete them. Main source contains NONE of the unfinished work listed below.
+
+GOAL / WORKING RULES
+Keep the EXISTING persistent goal: ALL EIGHT exact production closures in
+scripts/corpus-sweep-candidates.json and docs/apache-commons-corpus-roadmap.txt.
+Acceptance remains 2/8: Numbers Gamma and Combinatorics module scopes. This does
+not mean the entire Commons Numbers component is supported. Never shrink the
+goal, waive hard APIs/resources, or mark it complete at an intermediate milestone.
+CLI1.9.0, RNG client1.6, Gamma1.3, Combinatorics1.3, Codec1.17.1, Lang3.17.0,
+Text1.12.0 (actual declared Lang3.14.0 dependency), IO2.16.1 remain required.
+
+Read AGENTS.md/user repository rules. Baseline each new corpus, diagnose generation
+first, then audit representative generated failures and minimal semantic rewrites
+through producers, storage, signatures and consumers. Counts alone are no plan.
+Reaudit new families/stalls and surface substantial redesign before patch campaigns.
+Pinned Java sources stay untouched; generated-body edits are diagnostic only.
+Batch coherent translator changes; focused executable checks during development,
+expensive corpus/preservation runs at substantial boundaries. Keep provenance,
+encoding, mode/census, source and producer guards. Numerical corner work follows
+actual production needs; preserve strict policies without chasing artificial JVM
+libm last-bit stress. CSV remains a required preservation failure, not a waiver.
+
+The user explicitly asked for multiple parallel reasoning/review agents and said
+"treat tokens as cheap" and "use this strategy from now on; ensure you dont forget
+it". Continue isolated agent-owned candidates and early independent whole-path
+reviews. Root integrates narrow reviewed patches, preserves shared-file changes,
+and owns coherent verification. Do not overlay old whole files onto newer main.
+User also authorized staging/committing coherent compiling verified code; do so
+without asking again. No scratch inclusion, pushing, publishing or external messages.
+Statistics/Jahmm paused work remains untouched.
+
+WHAT MAIN NOW CONTAINS / VERIFIED
+Previous source de34d8a: IO conditional generic qualifier repair and fresh
+Arrays.asList child conversion, owned Local/Sync stream traversal foundation,
+checked UTF16 String/Pattern split and canonical source CharSequence ingress.
+That combined batch passed66 distinct checks/check --tests0 (2147 guarded inputs).
+
+The new 36-file batch adds:
+- Optional ACTUAL owned-Javac binding authority; JSON observations cannot mint it.
+- Original declaration/type-use provenance through parser/IR cloning/rewrites.
+- Canonical erased-reference storage axis separate from payload/native allocation.
+- Real typed source/String/null producers, raw-list copies/unmodifiable views,
+  preserving object/list identity and aliases, with no payload Clone requirement.
+- Opt-in CLI owned analysis; default CLI path stays ordinary. Set
+  JAVA2RUST_ORIGINAL_ANALYSIS_JDK to a trusted JDK root (this run used
+  /usr/lib/jvm/java-19-openjdk-amd64). Optional analysis workspace must be fresh.
+- Helper compile uses explicit empty class/source paths; real hostile-cwd test.
+- Independent actual analyses cannot union authority merely from equal source
+  bytes; opaque execution witnesses survive clones.
+- Opt-in summary/package-summary inputs fail closed without original mapping.
+  Actual Parent.List omission counterfactual proves why this is needed.
+
+This is one coherent canonical raw-copy slice, NOT complete CLI support.
+All six CLI raw declaration positions were verified against actual original26
+source analysis; all-six runtime behavior/full CLI translation are not claimed.
+Unknown/public legacy Any ingress, query/remove, subclass virtual toArray,
+boxed/new-Object/Optional identity producers, opaque generic conditional header
+transport, nonempty dependency class/module paths, escaped-type parser and
+percent-encoded URI cases remain unsupported/unaccepted where documented.
+Do not silently upgrade Any, invent a CCE, bypass virtual toArray, or add fake data.
+
+Validation: 126 DISTINCT checks in corrected private lineage:
+57 final unique library controls +2 actual runtime paths +1 summary-negative
+control +66 existing preservation controls. Earlier library filters executed57
+but only55 were unique; two overlaps and later corrections are preserved.
+Main repeated12 authority +3 runtime/summary +1 existing nullable-asList check,
+and cargo check --tests0. All2152 executable source/runtime/test/script/Cargo
+hashes, filesystem modes and exact census stayed unchanged. Root84063 reaped0.
+Actual normal main producer is BYTE-IDENTICAL to verified private producer:
+e4f463f6c2495e76caea347377e39130b1e2e9eefad15f0061930e13c55e07d1
+Frozen copy: .tmp/commons-sweep/s41/raw-canonical-main-integration/frozen/
+translator-raw-canonical-main
+Audits: raw-canonical-main-integration/final-main-audit.json,
+main-validation-results.json; cli-raw-storage-0649566-rebase/final-audit.json and
+sealed-rebased-v2/manifest.json, all under .tmp/commons-sweep/s41/.
+All36 applied file hashes equal the tested candidate. Main0664 non-executable
+modes were preserved versus archive0644; Git modes agree. New files0644.
+No class-init or new source-stream factory activation is in this batch.
+
+LAST BROAD MEASUREMENT IS R30, BEFORE THE NEW RAW BATCH
+Exact source de34d8a,2147 executable inputs; frozen opt1/debug0 producer:
+2d6cbc846147c4ea22961cd2db8d09d62717c3afe9f41e3cd44b9d2d1008066a
+First-five full pure production closures (26/8/47/57/80 Java; Codec128resources):
+CLI78 / RNG3 / Gamma0 / Combinatorics0 / Codec379 compilation errors.
+Generation/parse/stubbed-constant failures0. CLI2invalid+3noop callsites;
+RNG0invalid/noops; Numbers zero failure counters; Codec18invalid/2unsupported
+members/9noop callsites. Against R29, only18 AsRef<str> headers disappear in
+Codec, no primary error headers added. No new acceptance follows counts.
+
+Full12 preservation:12 complete,11PASS, CSVonlyFAIL17errors+2invalid,0skips.
+CSV primary header multiset equals R29. Exact Gamma333, Combinatorics1837,
+Field121, Core client2lines, Fraction1560, BigFraction1318 observations pass;
+RNG native12601/source2865 retain strict IEEE comparisons. Controllers51773 and
+15644 reaped1; independent auditors39257/56486 reaped0. All2147 snapshot modes/
+hashes/census,899pinfiles,322original scripts/callers, staged bytes and producer
+metadata guards pass. Evidence first-five-r30-prepared/final-audit.json and
+r30-preservation-control/final-audit.json under .tmp/commons-sweep/s41/.
+DO NOT label R30 as testing the newly committed raw batch. Fresh optimized frozen
+producer + justified broad runs are next, after choosing a coherent boundary.
+
+Later full baselines remain historical R27: Lang249=>138 generation diagnostics;
+IO253=>23 (18 invalid paths,5nonnative); Text107+actual Lang3.14 dep246=>353=>194.
+Generation failed, so no ordinary generated-body compilation acceptance. Text's
+Lang3.14 pin is c8774fa74adbbbcd4e5f915ab6bc3aa10d877419; never substitute3.17.
+Preserve ISO-8859-1 where declared. A later private IO453 trace used explicitly
+historical R27 math facts; configuration-audit.json records this. It is NOT an
+identically configured fresh R29/R30 full-IO measurement.
+
+UNPROMOTED PRIVATE WORK — DO NOT APPLY SNAPSHOTS BLINDLY
+All relative paths below are under .tmp/commons-sweep/s41/.
+
+A / rng_lookahead — source stream / Consumer WRITE view:
+owned-stream-WRITE-handover/HANDOVER.txt and handover.json are authoritative.
+Immutable prerequisite: owned-stream-B-positive-transport-sealed/handoff.json,
+14distinct tests +check0, actual external implementing caller/runtime evidence.
+Combined snapshot patch3c9e17c01cc9323b0bf71aa318b19fe2a9d0428c9919196dfb6258ee274688e2
+contains old A plus unactivated B; NOT a main-applicable component.
+Separate UNTESTED five-file WRITE draft patch:
+0be3da63377ff1dc86c0aaddb5e9d743e687e95a9cc9b54ff215e20b0848960d
+Exact2139-input archive/current files are in the handover directory.
+Proposal: real Consumer<fullSolvedItem> WRITE view, original nominal wildcard
+retained, opaque native Consumer/Item witness before signatures, propagation
+through retained fields/returns/forwarders, total ordinary Any->typed adapter.
+Need canonical original-header/class/cast-back provenance, complete head-forEach
+Action metadata, nullable callback input flow, cache/reentry/alias semantics.
+Existing Consumer<Any> CANNOT advertise a typed-only sink with dummy ordinary
+callback/Unknown->CCE/panic. No factory until whole-path contracts pass. Primitive
+factories and real parallel execution remain required later, not scope waivers.
+All A jobs reaped; no guards/work remain. Draft risks listed in its HANDOVER.
+
+C / sam_descriptor_review — generic physical-T / cast alias foundation:
+Start source-method-instantiation-control/handover/HANDOVER.txt and handoff.json.
+Exact2164-input archive SHA256:
+de2dcf223fc68a2bdc5e01b9e15ae26094011dc23c14215838ecec31a47278a1.
+Component production patch SHA256:
+2245624016768ea0c1eefbb612207b8ab23d521dd55036292bde3f75b2773dac.
+Ordered01generic/02cast apply-checked; Root2 overlay excluded/reapplied separately
+for exact snapshot verification. Private source: source-method-instantiation-private;
+evidence: source-method-instantiation-control. Root initializer base was separately
+copied; this is not current main and lacks the new raw/origin fields.
+Shared pure physical-T plan fixes actual unresolved dummyT vararg packing,
+unsized dyn generic args, row Arc/Mutex loss, and direct-T result metadata/heuristic
+precedence. A narrow actual canonical-header copy before consuming source casts
+fixes frozen-R30 E0382 while preserving later aliases, never cloning payloads.
+Root's two nongeneric lower functions are a SEPARATE overlay, excluded from C delta.
+R9 controller63904 was deliberately stopped for handover, reaped143. Exact2164
+input hashes/modes unchanged. Latest epoch passes8pure+3generic-allocation units,
+CanonicalCastAlias2 and new8-caseAlias2. Actual in-flight Optional transport2
+finished FAIL ONLY thin Rust observer E0277 (JavaUtf16String lacks Display);
+actual generated crates compiled. Do not guess a text adapter; inspect real units/
+text-view API. ExistingArray6 Java passed JVMtwice but its Rust tests and remaining
+queued old guards NEVER STARTED. No further code/gates after stop. Packaging40381/90601 reaped0; no C jobs or
+guards remain. Cached private producer7d0be7.../rlib and limited profile claims
+are recorded in its handoff. Component is NOT READY TO PROMOTE.
+Full original10-case oracle stays required/unaccepted (preexisting Optional source
+interface producer/consumer and cross-representation equality failures). Exact
+frozen-R30 nongeneric reductions independently verify those failure families.
+Five broad generic_method_binding failures also match frozen-R30 header multisets;
+never report that target passed or weaken assertions to manufacture acceptance.
+Pure core can be extracted for initializer checking; lower-only fix is not proof
+of all initializer endpoints. Rebase narrowly onto new main, rerun needed guards.
+
+Root / initializer storage:
+Private io-initializer-path-de34; evidence io-initializer-path-repair/.
+Audit: io-initializer-path-audit-de34.txt. Initial coherent path batch17distinct
+PASS/check0 at2149inputs (3pure+12native contracts+2 original Java/Rust assemblies).
+Caches pathful initializer endpoints, handles ALL expanded actuals (old zip lost
+second+), projects native return requirements, explicit borrowed Reps for full
+solved child conversion. Constructor projection added. This is NOT promoted.
+Subsequent two-function PRIVATE overlay fixes owned stored-cell shape and uses
+retained constructor coercion proof for fixed vs expanded array arguments:
+nongeneric-packed-child-and-constructor-private.patch +json. Matrix14 compiler
+errors become0, but unchanged Matrix runtime fails class-init order. Root2155
+source state/fixtures preserved; minimal FieldInitializationOrderProbe also fails
+runtime; no selector-only class-init patch applied.
+Inventory still drops per-use generic instantiation (keys/paths alone project
+formalT instead of actualT). Must retain exact declaration/call binding witness,
+share pure physical-T projection, then validate concrete boundary before claiming
+whole-path initializer proof. Existing root primitive-array field recipes stay
+root-only. Source-field actuals/aliases and generic cases need explicit coverage.
+Rebase source changes, not whole files; new main has original-context/erased-axis
+fields and all prior IO/stream/split changes.
+
+ARCHITECTURAL GAPS / NEXT DECISIONS
+Class init / Throwable: class-initialization-throwable-architecture-handoff.json
+plus class-init-architecture-handoff.txt; original JVM6boundary+7failure rows.
+Selector-only activation is UNSAFE: field-only initialization omitted; empty child
+must initialize superclass; default-method interfaces have ordered prerequisites.
+Prepared forward/reentrant reads return zero/NULL, not execute lazy initializer
+or fabricate an owner/Optional.empty. This affects getter/return nullable ABI.
+Direct new initializes BEFORE args; invokestatic/putstatic after args/RHS. Existing
+Once/threadflag mishandles failure/reentry reset. Need owner-thread state machine,
+no locks over Java bodies, EIIE versus original Error, cached NCDFE and SAME cause/
+throwable identity. Current JavaException is value Clone/boxed cause. Concrete
+R30 CLI From<MissingOptionException> -> JavaException keeps ONLY __java_super and
+drops source missing_options payload. Shared Throwable representation is a real
+CLI requirement, not an artificial class-init stress demand. Design all producer/
+storage/signature/consumer paths before activation; no class-init code was changed.
+
+Other root audit: io-array-domain-entry-r30 original Java0 twice reproduces
+File[],URL[],sourceOption[] -> Object[] length helper wrong child Sync allocation.
+Diagnostic-only de34 trace48070 reaped0: child obligations flow backward through
+propagate_call_site_constraints from erased Object[] header ABI into payload.
+B's distinct header axis represents this separation, but IO fix not implemented.
+Do not whitelist File/URL/enums or suppress validators. Two Set<Option> mutable
+child cases still need first-seed audit; no common-cause claim yet.
+
+CSV required17: fresh R30 evidence r30-preservation/csv/...kkXNYP/translation/.
+Initial read-only audit identifies unmodelled Files.newBufferedWriter; Object[]
+asList/Iterable view birth/identity adapters; Stream<Any> -> Sync erased header
+input mismatches; Reader/Clob casts incorrectly use BoxAny downcast on Sync header;
+Iterable localAny vs Sync read ABI; Option? inside Result. No new CSV fixes/runs.
+Audit representative producer/storage/consumer rewrites before campaign; full
+JDBC/filesystem behavior is required, not replaceable by dummy providers.
+
+OPERATIONS / RESUME
+Central scratch pointers: checkpoint.json and CURRENT-2026-11-02.txt, but prefer
+this root document and latest agent handovers over older appended epochs.
+Do not poll historical/reaped tool IDs; child exec handles are agent-scoped.
+All source guards are released at final pause. Main is committed; only .tmp is
+untracked. No push/publish. /tmp last14GiB free, workspace528GiB; avoid blanket
+cleanup. Never delete pins, frozen producers, source archives or claimed evidence.
+Move new large targets to workspace .tmp. The frozen normal main producer is
+preserved outside its mutable Cargo target. No other work should remain running.

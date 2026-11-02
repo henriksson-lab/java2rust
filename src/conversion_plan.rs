@@ -472,6 +472,8 @@ pub enum DispatchCoercionPolicy {
         clone_source: bool,
     },
     EraseObject,
+    BoxCanonicalErasedHeader,
+    LocalizeCanonicalErasedHeader,
     CheckedSequenceCast { synchronized: bool },
     EraseSynchronizedObject,
     LocalizeSynchronizedObject,
@@ -1773,6 +1775,13 @@ pub fn ownership_coercion_policy_with_effective_facts(
     target: &RustSlotShape,
     facts: &EffectiveFacts,
 ) -> OwnershipCoercionPolicy {
+    if actual.erased_reference_storage.at(&[])==crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+        && facts.native_erased_object_carrier(&actual.java_ty)
+        && matches!(actual.ownership,OwnershipShape::SharedBorrow|OwnershipShape::MutableBorrow)
+        && target.ownership==OwnershipShape::Owned {
+        return OwnershipCoercionPolicy::RecoverOwnedWithClone{policy:CloneRecoveryPolicy::ProvenCloneCapability{java_ty:actual.java_ty.clone()}};
+    }
+
     if actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
         && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
         && target.ownership == OwnershipShape::Owned
@@ -2791,6 +2800,23 @@ pub fn dispatch_coercion_policy_with_facts(
     facts: &FactSet,
 ) -> DispatchCoercionPolicy {
     let effective = EffectiveFacts::new(facts);
+    let actual_local_header=crate::erased_reference_storage::canonical_header_slot(actual,facts) && !actual.native_allocation.sync();
+    let target_local_header=crate::erased_reference_storage::canonical_header_slot(target,facts) && !target.native_allocation.sync();
+    if effective.native_erased_object_carrier(&actual.java_ty) && effective.native_erased_object_carrier(&target.java_ty) {
+        if target_local_header {
+            return if actual.native_allocation.sync(){DispatchCoercionPolicy::LocalizeCanonicalErasedHeader}
+                else if actual_local_header{DispatchCoercionPolicy::NoDispatchChange}
+                else{unsupported_dispatch_coercion_policy(actual,target)};
+        }
+        if actual_local_header {
+            return if target.native_allocation.sync(){unsupported_dispatch_coercion_policy(actual,target)}else{DispatchCoercionPolicy::BoxCanonicalErasedHeader};
+        }
+    }
+    if target_local_header && !effective.native_erased_object_carrier(&actual.java_ty) {
+        // Only an explicit typed original-header producer plan can cross this
+        // boundary. Never reinterpret arbitrary Any/payload erasure as a receipt.
+        return unsupported_dispatch_coercion_policy(actual,target);
+    }
     if effective.native_erased_object_carrier(&actual.java_ty)
         && effective.native_erased_object_carrier(&target.java_ty)
     {
@@ -6123,7 +6149,7 @@ pub fn lowered_slot_conversion_plan_with_facts(
             },
             Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target),
         ) => {
-            if element_shape.native_allocation.sync()
+            if crate::erased_reference_storage::canonical_header_slot(element_shape,facts)
                 && EffectiveFacts::new(facts).native_erased_object_carrier(&element_shape.java_ty)
                 && EffectiveFacts::new(facts).native_erased_object_carrier(&target.java_ty)
             {

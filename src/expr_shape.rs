@@ -4716,6 +4716,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             false,
         )];
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: java_ty.clone(),
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -4778,6 +4779,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             false,
         )];
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: java_ty,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -4806,6 +4808,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
             false,
         )];
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: java_ty,
             name: "self__".to_string(),
             source_name: "self".to_string(),
@@ -4938,6 +4941,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
     fn map_view_shape_learning_preserves_access_name_alias() {
         fn view_decl(name: &str) -> Stmt {
             Stmt::VarDecl {
+                original_span: Default::default(),
                 ty: JavaType::Named {
                     name: "java.util.Collection".to_string(),
                     args: Vec::new(),
@@ -5004,6 +5008,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
 
         let entry_binding = BindingId::new(BindingKind::Local, "self".to_string(), 0);
         let entry_decl = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::Named {
                 name: "java.util.Map.Entry".to_string(),
                 args: vec![JavaType::String, JavaType::String],
@@ -5027,6 +5032,7 @@ class BoundFieldUse<E extends BoundFieldHolder<BoundFieldVertex>> {}
         let simple_binding = BindingId::new(BindingKind::Local, "entry".to_string(), 0);
         env.insert_binding_access_name("entry", "entry__");
         let simple_decl = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::Named {
                 name: "java.util.Map.Entry".to_string(),
                 args: vec![JavaType::String, JavaType::String],

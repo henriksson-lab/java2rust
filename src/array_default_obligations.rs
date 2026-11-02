@@ -414,6 +414,7 @@ class Holder {
                 peer.clone(),
                 TypeDecl {
                     members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "m".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -447,6 +448,7 @@ class Holder {
                 empty_type_decl("pkg.Node"),
                 TypeDecl {
                     members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "m".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),

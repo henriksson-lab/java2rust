@@ -16,6 +16,8 @@ pub struct RustSlotShape {
     /// the child's spelling (Map<Set<T>, Set<T>> has two distinct slots).
     /// Internal optional wrappers do not consume a path component.
     pub nested_native_allocations: Vec<(Vec<usize>, crate::storage_strategy::StoragePlacement)>,
+    /// Distinct erased Object ABI. Native Shared is retention, not a copy receipt.
+    pub erased_reference_storage: crate::erased_reference_storage::ErasedReferenceStorage,
     pub ownership: OwnershipShape,
     /// A specialized generic `&T` borrows T's canonical Java carrier, not
     /// the object payload that a concrete source-type borrow can project.
@@ -179,6 +181,7 @@ impl RustSlotShape {
     }
 
     pub(crate) fn inherit_native_collection_child(&mut self, parent: &Self, index: usize) {
+        self.erased_reference_storage.join(&parent.erased_reference_storage.child(index));
         self.inherit_nested_collection_views(parent);
         if let Some(nominal_parent) = &parent.nominal_java_ty
             && let Some(nominal_child) = Self::nominal_child_type_at_path(nominal_parent, &[index])
@@ -255,6 +258,7 @@ impl RustSlotShape {
         Self {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             ownership: conservative_ownership(&java_ty),
@@ -270,6 +274,7 @@ impl RustSlotShape {
         Self {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             ownership: conservative_ownership(&java_ty),

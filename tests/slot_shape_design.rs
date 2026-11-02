@@ -374,6 +374,7 @@ fn test_missing_declared_field_shape<'a>(
 ) -> Option<&'a RustSlotShape> {
     let (ty, existing_field) = test_declared_field(program, type_name, existing_field_name);
     let missing_field = FieldDecl {
+        original_type_use: None,
         name: "__missing_test_field__".to_string(),
         ty: existing_field.ty.clone(),
         modifiers: Vec::new(),

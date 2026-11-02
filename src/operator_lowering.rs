@@ -1409,6 +1409,7 @@ mod equality_symmetry_tests {
         RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -1751,6 +1752,7 @@ mod shared_handle_identity_tests {
         RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),

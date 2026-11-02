@@ -30,6 +30,7 @@ struct UsageAnalysisContext<'a> {
     facts: &'a FactSet,
     external_lookup: ExternalFactLookupIndex<'a>,
     source_symbols: Option<crate::resolve::SourceSymbols>,
+    raw_storage: crate::erased_reference_storage::RawStorageIndex,
     source_return_tables: HashMap<String, HashMap<(String, usize), NullabilityState>>,
     nullable_native_results: HashSet<(String, usize)>,
 }
@@ -40,6 +41,7 @@ impl<'a> UsageAnalysisContext<'a> {
             facts,
             external_lookup: facts.external_lookup_index(),
             source_symbols: None,
+            raw_storage: Default::default(),
             source_return_tables: HashMap::new(),
             nullable_native_results: facts.facade_abi_facts.iter()
                 .filter(|abi| matches!(abi.return_slot, crate::facts::FacadeSlot::Optional(_)))
@@ -538,6 +540,9 @@ fn rust_method_family_key_matches(
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MethodUsageFacts {
+    raw_origin_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
+    raw_binding_types: HashMap<BindingId,JavaType>,
+    raw_return_type: Option<JavaType>,
     declared_return_type: Option<JavaType>,
     declared_field_types: std::sync::Arc<HashMap<String, JavaType>>,
     // Transient plans keyed by identity in this immutable AST traversal. They
@@ -1814,6 +1819,7 @@ pub fn analyze_usage(program: &Program) -> UsageFacts {
 pub fn analyze_usage_with_facts(program: &Program, semantic_facts: &FactSet) -> UsageFacts {
     let mut semantic_facts = UsageAnalysisContext::new(semantic_facts);
     semantic_facts.source_symbols = Some(crate::resolve::source_symbols_from_program(program));
+    semantic_facts.raw_storage=crate::erased_reference_storage::RawStorageIndex::new(program,semantic_facts.facts);
     for ty in &program.types {
         semantic_facts.collect_source_return_tables(ty);
     }
@@ -2352,6 +2358,8 @@ fn analyze_type_usage(
             Member::Method(method) => {
                 let mut method_facts = MethodUsageFacts::default();
                 method_facts.declared_return_type = Some(method.return_type.clone());
+                method_facts.raw_origin_context=method.original_type_context.clone();
+                method_facts.raw_return_type=method.original_type_context.as_ref().and_then(|index|index.return_at(method.span)).and_then(|origin|crate::erased_reference_storage::physical_type_for_origin(Some(origin),&method.return_type,semantic_facts.facts));
                 method_facts.declared_field_types = std::sync::Arc::clone(&declared_field_types);
                 method_facts.source_local_slots =
                     crate::null_diagnostic::SourceLocalSlots::for_method(method)
@@ -2362,7 +2370,8 @@ fn analyze_type_usage(
                     usage_type_params_in_scope(&ty.type_params, &method.type_params);
                 let mut type_env =
                     usage_type_env(ty, &method.type_params, &method.type_param_bounds);
-                for param in &method.params {
+                for (index,param) in method.params.iter().enumerate() {
+                    if let Some(binding)=&param.binding && let Some(physical)=semantic_facts.raw_storage.param(&ty.name,&source_method_rust_name(method),index){method_facts.raw_binding_types.insert(binding.clone(),physical);}
                     type_env.insert_param(param.source_name.clone(), param.ty.clone());
                     insert_binding_use_facts(
                         &mut method_facts,
@@ -2417,13 +2426,15 @@ fn analyze_type_usage(
             }
             Member::Constructor(ctor) => {
                 let mut ctor_facts = MethodUsageFacts::default();
+                ctor_facts.raw_origin_context=ctor.original_type_context.clone();
                 ctor_facts.declared_field_types = std::sync::Arc::clone(&declared_field_types);
                 ctor_facts.static_field_names = std::sync::Arc::clone(&static_field_names);
                 ctor_facts.same_type_method_arg_targets = same_type_method_arg_targets.clone();
                 ctor_facts.type_params_in_scope =
                     usage_type_params_in_scope(&ty.type_params, &ctor.type_params);
                 let mut type_env = usage_type_env(ty, &ctor.type_params, &ctor.type_param_bounds);
-                for param in &ctor.params {
+                for (index,param) in ctor.params.iter().enumerate() {
+                    if let Some(binding)=&param.binding && let Some(physical)=semantic_facts.raw_storage.constructor_param(&ty.name,ctor.rust_name.as_deref().unwrap_or("new"),index){ctor_facts.raw_binding_types.insert(binding.clone(),physical);}
                     type_env.insert_param(param.source_name.clone(), param.ty.clone());
                     insert_binding_use_facts(
                         &mut ctor_facts,
@@ -4625,6 +4636,7 @@ fn analyze_stmt(
 ) {
     match stmt {
         Stmt::VarDecl {
+            original_span,
             ty,
             name,
             source_name,
@@ -4636,6 +4648,10 @@ fn analyze_stmt(
                 self_field_name(initializer, facts, field_names).map(str::to_string)
             });
             insert_binding_use_facts(facts, source_name.clone(), binding.clone(), ty.clone());
+            if let Some(binding)=binding
+                && let Some(origin)=facts.raw_origin_context.as_ref().and_then(|index|index.declaration_at(*original_span))
+                && let Some(physical)=crate::erased_reference_storage::physical_type_for_origin(Some(origin),ty,semantic_facts.facts){facts.raw_binding_types.insert(binding.clone(),physical);}
+
             if let Some(field_name) = initialized_from_field {
                 facts.field_uses.push(FieldUse::AssignedToLocal {
                     field_name,
@@ -4643,6 +4659,7 @@ fn analyze_stmt(
                     local_binding: binding.clone(),
                 });
             }
+            let storage_ty=binding.as_ref().and_then(|id|facts.raw_binding_types.get(id)).cloned().unwrap_or_else(||ty.clone());
             if let Some(initializer) = initializer {
                 if let Some(binding) = binding
                     && has_projectable_native_value_domain(initializer)
@@ -4652,8 +4669,8 @@ fn analyze_stmt(
                         NativeCollectionStorageSlot {
                             root: NativeCollectionStorageRoot::Binding(binding.clone()),
                             path: vec![],
-                            ty: ty.clone(),
-                            root_ty: ty.clone(),
+                            ty: storage_ty.clone(),
+                            root_ty: storage_ty.clone(),
                         },
                         facts,
                         current_type,
@@ -5046,7 +5063,7 @@ fn analyze_stmt(
                 );
                 return;
             }
-            if let Some(target) = declared_return_type {
+            if let Some(target) = facts.raw_return_type.as_ref().or(declared_return_type).cloned() {
                 record_native_value_domain_storage(
                     expr,
                     NativeCollectionStorageSlot {
@@ -6282,13 +6299,13 @@ fn native_storage_expr_type(
     context: &UsageAnalysisContext<'_>,
 ) -> JavaType {
     let ty = match expr {
-        Expr::Var(name) => agreed_binding_java_type(facts, name)
+        Expr::Var(name) => facts.visible_binding_id_for_name(name).and_then(|binding|facts.raw_binding_types.get(&binding).cloned()).or_else(||agreed_binding_java_type(facts,name))
             .or_else(|| {
                 context
                     .source_symbols
                     .as_ref()?
                     .source_lexical_field_identity(owner, name)
-                    .map(|(_, _, ty)| ty)
+                    .map(|(owner,name,ty)|context.raw_storage.field(&owner,&name).unwrap_or(ty))
             })
             .unwrap_or_else(|| crate::types::infer_expr_type(expr, types)),
         Expr::This => JavaType::Named {
@@ -6301,7 +6318,7 @@ fn native_storage_expr_type(
                 .source_symbols
                 .as_ref()
                 .and_then(|symbols| symbols.source_field_identity_for_receiver(&ty, field))
-                .map(|(_, _, ty)| ty)
+                .map(|(owner,name,ty)|context.raw_storage.field(&owner,&name).unwrap_or(ty))
                 .unwrap_or_else(|| crate::types::infer_expr_type(expr, types))
         }
         Expr::Call { receiver: Some(receiver), name, args, resolved, .. } => {
@@ -6325,8 +6342,9 @@ fn native_storage_expr_type(
                         receiver, name, args, &receiver_ty, types, context,
                     ))
             }).flatten();
-            native_result.unwrap_or_else(|| crate::types::infer_expr_type(expr, types))
+            resolved.as_ref().and_then(|call|context.raw_storage.result(call)).or(native_result).unwrap_or_else(|| crate::types::infer_expr_type(expr, types))
         }
+        Expr::Call{resolved:Some(call),..}=>context.raw_storage.result(call).unwrap_or_else(||crate::types::infer_expr_type(expr,types)),
         _ => crate::types::infer_expr_type(expr, types),
     };
     native_storage_bound_type(ty, types, context)
@@ -6420,15 +6438,15 @@ fn native_storage_type_env(
                 _ => None,
             };
             if let Some(name) = name {
-                if let Some(ty) = agreed_binding_java_type(facts, name) {
+                if let Some(ty) = facts.visible_binding_id_for_name(name).and_then(|id|facts.raw_binding_types.get(&id).cloned()).or_else(||agreed_binding_java_type(facts,name)) {
                     types.insert_local(name, ty);
-                } else if let Some((_, java_name, ty)) = context
+                } else if let Some((declaring_owner, java_name, ty)) = context
                     .source_symbols
                     .as_ref()
                     .and_then(|symbols| symbols.source_lexical_field_identity(owner, name))
                     && (!matches!(expr, Expr::MethodReference { .. }) || java_name == *name)
                 {
-                    types.insert_field(name, ty);
+                    types.insert_field(name, context.raw_storage.field(&declaring_owner,&java_name).unwrap_or(ty));
                 }
             }
         });
@@ -6439,7 +6457,7 @@ fn native_storage_type_env(
                 if let Expr::FieldAccess(receiver, field) = expr {
                     let receiver_ty =
                         native_storage_expr_type(receiver, facts, owner, &types, context);
-                    let Some((_, _, ty)) = context.source_symbols.as_ref().and_then(|symbols| {
+                    let Some((declaring_owner, java_name, ty)) = context.source_symbols.as_ref().and_then(|symbols| {
                         symbols.source_field_identity_for_receiver(&receiver_ty, field)
                     }) else {
                         // An unresolved qualified owner is not evidence of a
@@ -6447,6 +6465,7 @@ fn native_storage_type_env(
                         // from the shared static-owner planner.
                         return;
                     };
+                    let ty=context.raw_storage.field(&declaring_owner,&java_name).unwrap_or(ty);
                     if matches!(receiver.as_ref(), Expr::This) {
                         types.insert_field(field, ty);
                     } else {
@@ -7967,6 +7986,8 @@ fn record_native_value_domain_storage(
     types: &TypeEnv,
     context: &UsageAnalysisContext<'_>,
 ) {
+    let destination=physical_raw_storage_destination(destination,facts,context);
+
     // Native calls have no source method-return node. Their selected physical
     // nullable result still qualifies the destination, including a SAM's
     // projected result child. Never infer this from a method spelling alone.
@@ -10221,8 +10242,8 @@ fn native_collection_storage_slot(
     Some(NativeCollectionStorageSlot {
         root,
         path: vec![],
-        ty: crate::types::infer_expr_type(expr, types),
-        root_ty: crate::types::infer_expr_type(expr, types),
+        ty: native_storage_expr_type(expr,facts,owner,types,context),
+        root_ty: native_storage_expr_type(expr,facts,owner,types,context),
     })
 }
 
@@ -16517,6 +16538,7 @@ class Use {
     fn keyword_renamed_bound_local_records_uses_by_source_binding() {
         let binding = BindingId::new(BindingKind::Local, "self", 0);
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "self__".to_string(),
             source_name: "self".to_string(),
@@ -17164,6 +17186,7 @@ class TernaryPatternUsageScope {
         let s_binding = BindingId::new(BindingKind::Param, "s", 0);
         let o_binding = BindingId::new(BindingKind::Param, "o", 0);
         let method = crate::java_ir::MethodDecl {
+            original_type_context: None,
             name: "f".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -17190,6 +17213,7 @@ class TernaryPatternUsageScope {
             body: Some(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "x".to_string(),
@@ -17847,4 +17871,20 @@ fn source_spliterator_callable_expr_addresses(body:&Block)->HashSet<usize> {
         });
     }
     let mut out=HashSet::new();block_expressions(body,&mut out);out
+}
+
+fn physical_raw_storage_destination(mut slot:NativeCollectionStorageSlot,facts:&MethodUsageFacts,context:&UsageAnalysisContext<'_>)->NativeCollectionStorageSlot {
+    let physical=match &slot.root {
+        NativeCollectionStorageRoot::Binding(binding)=>facts.raw_binding_types.get(binding).cloned(),
+        NativeCollectionStorageRoot::Return=>facts.raw_return_type.clone(),
+        NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::Field{owner,name})=>context.raw_storage.field(owner,name),
+        NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call))=>context.raw_storage.result(call),
+        NativeCollectionStorageRoot::MethodArgument{call,index}=>context.raw_storage.param(&call.declaring_type,&call.rust_name,*index),
+        NativeCollectionStorageRoot::ConstructorArgument{call,index}=>context.raw_storage.constructor_param(&call.declaring_type,&call.rust_name,*index),
+    };
+    if let Some(mut physical)=physical {
+        if crate::types::nullable_element_type(&slot.root_ty).is_some(){physical=crate::types::nullable_java_type(physical);}
+        if let Some(child)=crate::slot_shape::RustSlotShape::native_child_type_at_path(&physical,&slot.path){slot.root_ty=physical;slot.ty=child;}
+    }
+    slot
 }

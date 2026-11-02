@@ -7912,6 +7912,7 @@ mod tests {
     #[test]
     fn collections_sort_consumes_comparator_param_as_callback() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "sortValues".to_string(),
             rust_name: None,
             type_params: Vec::new(),

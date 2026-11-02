@@ -499,6 +499,8 @@ pub enum SignatureConstraint {
     /// so a resolved forwarding capability can refine it monotonically while
     /// real RequiredOwnership/StorageSlot obligations remain authoritative.
     ApiOwnedFallback,
+    RequiredRawCollectionSchema { receipt:crate::erased_reference_storage::VerifiedRawCollectionDeclaration, nominal:JavaType },
+    RequiredCanonicalErasedHeaderAt(Vec<usize>),
     RequiredNativeAllocation(crate::storage_strategy::StoragePlacement),
     RequiredNestedNativeAllocation {
         path: Vec<usize>,
@@ -813,6 +815,8 @@ impl SignatureShapeRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MergedSignatureConstraints {
+    raw_collection_schema: Option<(crate::erased_reference_storage::VerifiedRawCollectionDeclaration,JavaType)>,
+    canonical_erased_paths: Vec<Vec<usize>>,
     native_allocation: crate::storage_strategy::StoragePlacement,
     nested_native_allocations: Vec<(Vec<usize>, crate::storage_strategy::StoragePlacement)>,
     required_owner: Option<OwnershipShape>,
@@ -860,6 +864,8 @@ impl SignatureConstraintConflict {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureConstraintProvenance {
+    VerifiedRawCollectionSchema,
+    CanonicalErasedHeaderRequirement,
     ApiOwnershipFallback,
     NativeAllocationRequirement,
     OwnedRequirement,
@@ -1680,6 +1686,8 @@ impl SignatureReportCount {
 
 #[derive(Debug, Clone, Default)]
 pub struct SignatureConstraintState {
+    original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
+    verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
     method_generic_bounds: HashMap<(MethodKey, usize), method_generic_bounds::MethodGenericBound>,
     method_generic_bound_edges: Vec<NativeCollectionStorageEdge>,
     field_java_types: HashMap<FieldKey, JavaType>,
@@ -2845,6 +2853,8 @@ fn collect_signature_constraints_with_optional_representations(
             &mut constraints,
         );
     }
+    seed_verified_raw_collection_declarations(program,facts,&mut constraints);
+    install_verified_erased_positions(program,facts,&mut constraints);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
     seed_native_appendable_overrides(program, facts, &mut constraints);
     seed_native_sequence_slice_domains(program, facts, &mut constraints);
@@ -3106,10 +3116,11 @@ fn source_generic_allocation_slots(
         slots: &mut Vec<GenericAllocationSlot>,
     ) {
         let mut push = |node, java_ty: &JavaType, shadows: &[String], declaration| {
+            let physical=raw_schema_java_type(java_ty,collection_storage_node_constraints(constraints,&node).unwrap_or_default());
             slots.push(GenericAllocationSlot {
                 node,
                 owner: ty.name.clone(),
-                ty: java_ty.clone(),
+                ty: physical,
                 shadows: shadows.to_vec(),
                 scope: type_params_in_scope(&ty.type_params, shadows),
                 declaration,
@@ -9460,6 +9471,7 @@ fn propagate_native_collection_child_allocations(
         changed |=
             add_collection_storage_constraint_scoped(constraints, &target, requirement, scope);
     }
+    changed |= propagate_canonical_erased_header_requirements(constraints,usage,scope);
     changed
 }
 
@@ -18631,6 +18643,11 @@ impl MergedSignatureConstraints {
     }
 
     pub fn apply_to_shape(&self, mut shape: RustSlotShape) -> RustSlotShape {
+        if let Some((receipt,nominal))=&self.raw_collection_schema {
+            shape.retain_nominal_java_type(nominal);
+            if let Ok(physical)=receipt.materialize(receipt.origin(),&shape) {shape=physical;}
+        }
+        for path in &self.canonical_erased_paths {shape.erased_reference_storage.require_canonical_at(path);}
         shape.native_allocation = shape.native_allocation.join(self.native_allocation);
         for (path, placement) in &self.nested_native_allocations {
             shape.require_native_allocation_at(path, *placement);
@@ -18682,6 +18699,8 @@ impl MergedSignatureConstraints {
 
     fn add_constraint(&mut self, constraint: &SignatureConstraint) {
         match constraint {
+            SignatureConstraint::RequiredRawCollectionSchema{receipt,nominal}=>self.raw_collection_schema=Some((receipt.clone(),nominal.clone())),
+            SignatureConstraint::RequiredCanonicalErasedHeaderAt(path)=>if !self.canonical_erased_paths.contains(path){self.canonical_erased_paths.push(path.clone());self.canonical_erased_paths.sort();},
             SignatureConstraint::ApiOwnedFallback => self.api_owned_fallback = true,
             SignatureConstraint::RequiredNativeAllocation(placement) => {
                 self.native_allocation = self.native_allocation.join(*placement);
@@ -18824,6 +18843,8 @@ pub fn signature_constraint_provenance(
     constraint: &SignatureConstraint,
 ) -> SignatureConstraintProvenance {
     match constraint {
+        SignatureConstraint::RequiredRawCollectionSchema{..}=>SignatureConstraintProvenance::VerifiedRawCollectionSchema,
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(_)=>SignatureConstraintProvenance::CanonicalErasedHeaderRequirement,
         SignatureConstraint::ApiOwnedFallback => {
             SignatureConstraintProvenance::ApiOwnershipFallback
         }
@@ -18906,6 +18927,8 @@ pub fn signature_constraint_provenance_label(
     provenance: SignatureConstraintProvenance,
 ) -> &'static str {
     match provenance {
+        SignatureConstraintProvenance::VerifiedRawCollectionSchema=>"verified native raw collection schema",
+        SignatureConstraintProvenance::CanonicalErasedHeaderRequirement=>"canonical erased-reference header ABI",
         SignatureConstraintProvenance::ApiOwnershipFallback => {
             "conservative API ownership fallback"
         }
@@ -29013,6 +29036,7 @@ class TrackingStream extends InputStream {
     fn signature_source_key_constructors_use_resolved_rust_names() {
         let ty = named_test_type("Owner");
         let method = MethodDecl {
+            original_type_context: None,
             name: "camelCase".to_string(),
             rust_name: Some("camel_case".to_string()),
             type_params: Vec::new(),
@@ -29025,6 +29049,7 @@ class TrackingStream extends InputStream {
             span: Span::default(),
         };
         let constructor = ConstructorDecl {
+            original_type_context: None,
             name: "Owner".to_string(),
             rust_name: Some("new_int".to_string()),
             type_params: Vec::new(),
@@ -29049,6 +29074,7 @@ class TrackingStream extends InputStream {
     #[test]
     fn duplicate_owner_aliases_count_as_one_java_callable_but_overloads_do_not() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "setScore".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29208,6 +29234,7 @@ class TrackingStream extends InputStream {
 
     fn private_static_returning_param_method(param: Param) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: "borrow".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29221,6 +29248,7 @@ class TrackingStream extends InputStream {
                     Stmt::Block(Block {
                         statements: vec![
                             Stmt::VarDecl {
+                original_span: Default::default(),
                                 is_final: false,
                                 ty: JavaType::String,
                                 name: "value".to_string(),
@@ -29243,6 +29271,7 @@ class TrackingStream extends InputStream {
 
     fn return_string_method(statements: Vec<Stmt>) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: "make".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29270,6 +29299,7 @@ class TrackingStream extends InputStream {
     fn method_param_boundary_policy_uses_source_name_for_keyword_param_usage() {
         let param = idless_keyword_string_param();
         let method = MethodDecl {
+            original_type_context: None,
             name: "borrow".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29317,6 +29347,7 @@ class TrackingStream extends InputStream {
             binding: None,
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "touch".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29460,6 +29491,7 @@ class FormatLine extends CompoundLine {
             binding: None,
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "write".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -29506,6 +29538,7 @@ class FormatLine extends CompoundLine {
             binding: None,
         };
         let ctor = ConstructorDecl {
+            original_type_context: None,
             name: "Owner".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -30042,6 +30075,7 @@ class SourceEnhancedForNullableLocalOnly {
         let body = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::Unknown("Object".to_string()),
                     name: "value".to_string(),
@@ -30077,6 +30111,7 @@ class SourceEnhancedForNullableLocalOnly {
         let body = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::Unknown("Object".to_string()),
                     name: "value".to_string(),
@@ -30116,6 +30151,7 @@ class SourceEnhancedForNullableLocalOnly {
         let body = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::Unknown("Object".to_string()),
                     name: "value".to_string(),
@@ -30133,6 +30169,7 @@ class SourceEnhancedForNullableLocalOnly {
                     args: Vec::new(),
                     body: Some(vec![crate::java_ir::Member::Constructor(
                         crate::java_ir::ConstructorDecl {
+            original_type_context: None,
                             name: "Local".to_string(),
                             rust_name: None,
                             type_params: Vec::new(),
@@ -30424,6 +30461,7 @@ class PublicMapLookup {
     fn call_result_alias_for_visible_local_still_detected() {
         let method = return_string_method(vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -30441,6 +30479,7 @@ class PublicMapLookup {
     fn call_result_alias_from_inner_shadow_does_not_leak_by_name() {
         let method = return_string_method(vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -30450,6 +30489,7 @@ class PublicMapLookup {
             },
             Stmt::Block(Block {
                 statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::String,
                     name: "value".to_string(),
@@ -30468,6 +30508,7 @@ class PublicMapLookup {
     fn call_result_alias_is_cleared_by_visible_reassignment() {
         let method = return_string_method(vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -30493,6 +30534,7 @@ class PublicMapLookup {
         helper.name = "helper".to_string();
         let caller = return_string_method(vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -30594,6 +30636,7 @@ class PublicMapLookup {
     fn bound_local_mutability_does_not_fall_back_to_name_set_when_liveness_is_missing() {
         let binding = BindingId::new(BindingKind::Local, "value", 0);
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -31043,6 +31086,7 @@ class PublicMapLookup {
         let binding = BindingId::new(BindingKind::Local, "value", 0);
         let block = Block {
             statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -31070,6 +31114,7 @@ class PublicMapLookup {
         let block = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::String,
                     name: "value".to_string(),
@@ -31088,6 +31133,7 @@ class PublicMapLookup {
                     implements: Vec::new(),
                     permits: Vec::new(),
                     members: vec![crate::java_ir::Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "shadow".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -31098,6 +31144,7 @@ class PublicMapLookup {
                         modifiers: Vec::new(),
                         body: Some(Block {
                             statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                                 is_final: false,
                                 ty: JavaType::String,
                                 name: "value".to_string(),
@@ -31367,6 +31414,7 @@ class GuardFlow {
         let choose = BindingId::new(BindingKind::Param, "choose", 0);
         let shadow = BindingId::new(BindingKind::Local, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31387,6 +31435,7 @@ class GuardFlow {
                         condition: Expr::Var("choose".to_string()),
                         then_block: Block {
                             statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                                 is_final: false,
                                 ty: JavaType::Unknown("Object".to_string()),
                                 name: "value".to_string(),
@@ -31414,6 +31463,7 @@ class GuardFlow {
             permits: Vec::new(),
             members: vec![
                 crate::java_ir::Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "value".to_string(),
                     ty: JavaType::Unknown("Object".to_string()),
                     modifiers: Vec::new(),
@@ -31446,6 +31496,7 @@ class GuardFlow {
     fn source_return_nullability_tracks_field_value_through_returned_local() {
         let old = BindingId::new(BindingKind::Local, "old", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "replace".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31457,6 +31508,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "old".to_string(),
@@ -31484,6 +31536,7 @@ class GuardFlow {
             permits: Vec::new(),
             members: vec![
                 crate::java_ir::Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "value".to_string(),
                     ty: JavaType::String,
                     modifiers: Vec::new(),
@@ -31516,6 +31569,7 @@ class GuardFlow {
     fn source_return_nullability_in_scope_binding_does_not_fall_back_to_field() {
         let local = BindingId::new(BindingKind::Local, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31527,6 +31581,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::Unknown("Object".to_string()),
                         name: "value".to_string(),
@@ -31551,6 +31606,7 @@ class GuardFlow {
             permits: Vec::new(),
             members: vec![
                 crate::java_ir::Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "value".to_string(),
                     ty: JavaType::Unknown("Object".to_string()),
                     modifiers: Vec::new(),
@@ -31583,6 +31639,7 @@ class GuardFlow {
     #[test]
     fn source_return_nullability_pattern_binding_does_not_fall_back_to_field() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31634,6 +31691,7 @@ class GuardFlow {
             permits: Vec::new(),
             members: vec![
                 crate::java_ir::Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "value".to_string(),
                     ty: JavaType::Unknown("Object".to_string()),
                     modifiers: Vec::new(),
@@ -31667,6 +31725,7 @@ class GuardFlow {
     fn source_return_nullability_pattern_assignment_does_not_update_outer_param() {
         let value = BindingId::new(BindingKind::Param, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31721,6 +31780,7 @@ class GuardFlow {
     #[test]
     fn source_return_nullability_ternary_pattern_binding_does_not_fall_back_to_field() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31760,6 +31820,7 @@ class GuardFlow {
             permits: Vec::new(),
             members: vec![
                 crate::java_ir::Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "value".to_string(),
                     ty: JavaType::Unknown("Object".to_string()),
                     modifiers: Vec::new(),
@@ -31793,6 +31854,7 @@ class GuardFlow {
     fn source_return_nullability_ternary_pattern_assignment_does_not_update_outer_param() {
         let value = BindingId::new(BindingKind::Param, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31847,6 +31909,7 @@ class GuardFlow {
     fn source_return_nullability_short_circuit_pattern_assignment_does_not_update_outer_param() {
         let value = BindingId::new(BindingKind::Param, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "keep".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31905,6 +31968,7 @@ class GuardFlow {
     fn source_return_nullability_scopes_for_initializer_binding() {
         let binding = BindingId::new(BindingKind::Local, "value", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "first".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31916,6 +31980,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![Stmt::For {
                     init: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "value".to_string(),
@@ -31946,6 +32011,7 @@ class GuardFlow {
     fn source_return_nullability_param_scope_uses_source_name() {
         let binding = BindingId::new(BindingKind::Param, "self", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "first".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -31983,6 +32049,7 @@ class GuardFlow {
     #[test]
     fn typed_source_return_nullability_map_get_param_uses_source_name() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "lookup".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32037,6 +32104,7 @@ class GuardFlow {
     fn source_return_nullability_local_scope_uses_source_name() {
         let binding = BindingId::new(BindingKind::Local, "self", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "first".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32048,6 +32116,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "self__".to_string(),
@@ -32077,6 +32146,7 @@ class GuardFlow {
     fn source_return_nullability_scopes_enhanced_for_binding() {
         let binding = BindingId::new(BindingKind::LoopVariable, "item", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "first".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32119,6 +32189,7 @@ class GuardFlow {
     fn source_return_nullability_enhanced_for_scope_uses_source_name() {
         let binding = BindingId::new(BindingKind::LoopVariable, "self", 0);
         let method = MethodDecl {
+            original_type_context: None,
             name: "first".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32164,6 +32235,7 @@ class GuardFlow {
             args: vec![JavaType::String],
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "items".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32197,6 +32269,7 @@ class GuardFlow {
             args: vec![JavaType::String],
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "items".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32211,6 +32284,7 @@ class GuardFlow {
             body: Some(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: local_ty.clone(),
                         name: "self__".to_string(),
@@ -32234,6 +32308,7 @@ class GuardFlow {
             args: vec![JavaType::String],
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "items".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32305,6 +32380,7 @@ class GuardFlow {
             binding: Some(BindingId::new(BindingKind::Param, "self", 0)),
         };
         let method = MethodDecl {
+            original_type_context: None,
             name: "fill".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -32364,6 +32440,7 @@ class GuardFlow {
         let block = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: buffer_facade_type(),
                     name: "self__".to_string(),
@@ -32630,6 +32707,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Field(
                     crate::java_ir::FieldDecl {
+            original_type_use: None,
                         name: "changed".to_string(),
                         ty: JavaType::String,
                         modifiers: Vec::new(),
@@ -32666,6 +32744,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Constructor(
                     crate::java_ir::ConstructorDecl {
+            original_type_context: None,
                         name: "Local".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -32707,6 +32786,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Field(
                     crate::java_ir::FieldDecl {
+            original_type_use: None,
                         name: "seen".to_string(),
                         ty: JavaType::String,
                         modifiers: Vec::new(),
@@ -32831,6 +32911,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Field(
                     crate::java_ir::FieldDecl {
+            original_type_use: None,
                         name: "changed".to_string(),
                         ty: JavaType::String,
                         modifiers: Vec::new(),
@@ -32958,6 +33039,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Constructor(
                     crate::java_ir::ConstructorDecl {
+            original_type_context: None,
                         name: "Local".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -33031,6 +33113,7 @@ class GuardFlow {
                 args: Vec::new(),
                 body: Some(vec![crate::java_ir::Member::Constructor(
                     crate::java_ir::ConstructorDecl {
+            original_type_context: None,
                         name: "Local".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -33151,6 +33234,7 @@ class GuardFlow {
         let body = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::Unknown("Object".to_string()),
                     name: "value".to_string(),
@@ -33187,6 +33271,7 @@ class GuardFlow {
     #[test]
     fn string_return_borrowed_view_uses_param_source_name() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "keyword".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -33226,6 +33311,7 @@ class GuardFlow {
     #[test]
     fn string_return_borrowed_view_rejects_returned_call_result() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "run".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -34818,7 +34904,7 @@ fn local_java_type_with_signature_constraints_and_nominal(
     nominal: &JavaType,
     constraints: &[SignatureConstraint],
 ) -> JavaType {
-    let mut result = java_ty.clone();
+    let mut result = raw_schema_java_type(java_ty,constraints);
     for constraint in constraints {
         let path = match constraint {
             SignatureConstraint::RequiredStorageNullability(
@@ -42431,5 +42517,95 @@ mod intrinsic_generic_storage_contracts {
         let parsed=crate::parser::parse_java_source("class CharSequence {}");
         let facts=crate::resolve::declaration_facts_from_program(&parsed.program);
         assert!(!intrinsic_reference_storage_endpoint(&state,&short,&facts,&program_declared_source_type_names(&parsed.program)));
+    }
+}
+
+fn raw_schema_java_type(java_ty:&JavaType,constraints:&[SignatureConstraint])->JavaType {
+    constraints.iter().find_map(|constraint|if let SignatureConstraint::RequiredRawCollectionSchema{receipt,nominal}=constraint {let mut shape=RustSlotShape::for_storage(java_ty.clone());shape.retain_nominal_java_type(nominal);receipt.materialize(receipt.origin(),&shape).ok().map(|shape|shape.java_ty)}else{None}).unwrap_or_else(||java_ty.clone())
+}
+fn seed_verified_raw_collection_declarations(program:&Program,facts:&FactSet,constraints:&mut SignatureConstraintState){
+    let Some(context)=&facts.original_raw_collection_context else{return};
+    let requirement=|origin:Option<&crate::original_java_authority::OriginalTypeUseId>,nominal:&JavaType|context.declaration(origin?).map(|receipt|SignatureConstraint::RequiredRawCollectionSchema{receipt:receipt.clone(),nominal:nominal.clone()});
+    fn locals(body:&Block,index:Option<&crate::original_java_authority::OriginalSyntaxIndex>,context:&crate::original_java_authority::VerifiedRawCollectionContext,sets:&mut [LocalConstraintSet]){
+        let Some(index)=index else{return};
+        crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|{if let Stmt::VarDecl{original_span,ty,binding:Some(binding),..}=stmt
+            && let Some(origin)=index.declaration_at(*original_span) && let Some(receipt)=context.declaration(origin)
+            && let Some(set)=sets.iter_mut().find(|set|&set.binding==binding){push_unique_signature_constraints(&mut set.constraints,&[SignatureConstraint::RequiredRawCollectionSchema{receipt:receipt.clone(),nominal:ty.clone()}]);}});
+    }
+    fn walk(ty:&TypeDecl,context:&crate::original_java_authority::VerifiedRawCollectionContext,constraints:&mut SignatureConstraintState,req:&impl Fn(Option<&crate::original_java_authority::OriginalTypeUseId>,&JavaType)->Option<SignatureConstraint>){
+        for member in &ty.members {match member {
+            Member::Field(field)=>if let Some(requirement)=req(field.original_type_use.as_ref(),&field.ty) && let Some(set)=constraints.fields.get_mut(&FieldKey::source_field(ty,field)){push_unique_signature_constraints(set,&[requirement]);},
+            Member::Method(method)=>if let Some(set)=constraints.methods.get_mut(&MethodKey::source_method(ty,method)){
+                if let Some(requirement)=req(method.original_type_context.as_ref().and_then(|index|index.return_at(method.span)),&method.return_type){push_unique_signature_constraints(&mut set.return_constraints,&[requirement]);}
+                for(n,param)in method.params.iter().enumerate(){if let Some(requirement)=req(method.original_type_context.as_ref().and_then(|index|index.parameter_at(method.span,n)),&param.ty){push_unique_signature_constraints(&mut set.params[n],&[requirement]);}}
+                if let Some(body)=&method.body{locals(body,method.original_type_context.as_deref(),context,&mut set.locals);}
+            },
+            Member::Constructor(ctor)=>if let Some(set)=constraints.constructors.get_mut(&ConstructorKey::source_constructor(ty,ctor)){
+                for(n,param)in ctor.params.iter().enumerate(){if let Some(requirement)=req(ctor.original_type_context.as_ref().and_then(|index|index.parameter_at(ctor.span,n)),&param.ty){push_unique_signature_constraints(&mut set.params[n],&[requirement]);}}
+                if let Some(body)=&ctor.body{locals(body,ctor.original_type_context.as_deref(),context,&mut set.locals);}
+            },
+            Member::Type(child)=>walk(child,context,constraints,req),_=>{},
+        }}
+    }
+    for ty in &program.types{walk(ty,context,constraints,&requirement);}
+}
+
+fn install_verified_erased_positions(program:&Program,facts:&FactSet,state:&mut SignatureConstraintState){
+    let Some(context)=&facts.original_raw_collection_context else{return};
+    fn locals(body:&Block,index:Option<&crate::original_java_authority::OriginalSyntaxIndex>,node:&impl Fn(&BindingId,&str)->SignatureDependencyNode,out:&mut HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>){if let Some(index)=index{crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|if let Stmt::VarDecl{binding:Some(binding),name,original_span,..}=stmt && let Some(origin)=index.declaration_at(*original_span){out.insert(node(binding,name),origin.clone());});}}
+    fn walk(ty:&TypeDecl,state:&mut SignatureConstraintState){for member in &ty.members{match member{
+        Member::Field(field)=>if let Some(origin)=&field.original_type_use{state.original_storage_origins.insert(SignatureDependencyNode::Field{field:FieldKey::source_field(ty,field)},origin.clone());},
+        Member::Method(method)=>{let key=MethodKey::source_method(ty,method);if let Some(index)=&method.original_type_context{if let Some(origin)=index.return_at(method.span){state.original_storage_origins.insert(SignatureDependencyNode::MethodReturn{method:key.clone()},origin.clone());}for(n,param)in method.params.iter().enumerate(){if let Some(origin)=index.parameter_at(method.span,n){state.original_storage_origins.insert(SignatureDependencyNode::MethodParam{method:key.clone(),name:param.name.clone(),index:n},origin.clone());}}}if let Some(body)=&method.body{locals(body,method.original_type_context.as_deref(),&|id,name|SignatureDependencyNode::MethodLocal{method:key.clone(),name:name.into(),binding:Some(id.clone())},&mut state.original_storage_origins);}},
+        Member::Constructor(ctor)=>{let key=ConstructorKey::source_constructor(ty,ctor);if let Some(index)=&ctor.original_type_context{for(n,param)in ctor.params.iter().enumerate(){if let Some(origin)=index.parameter_at(ctor.span,n){state.original_storage_origins.insert(SignatureDependencyNode::ConstructorParam{constructor:key.clone(),name:param.name.clone(),index:n},origin.clone());}}}if let Some(body)=&ctor.body{locals(body,ctor.original_type_context.as_deref(),&|id,name|SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:name.into(),binding:Some(id.clone())},&mut state.original_storage_origins);}},
+        Member::Type(child)=>walk(child,state),_=>{},
+    }}}
+    for ty in &program.types{walk(ty,state);}
+    fn paths(ty:&JavaType,path:&mut Vec<usize>,out:&mut Vec<Vec<usize>>){out.push(path.clone());match crate::types::without_nullable(ty){JavaType::Array(child)=>{path.push(0);paths(child,path,out);path.pop();},JavaType::Named{args,..}=>for(n,child)in args.iter().enumerate(){path.push(n);paths(child,path,out);path.pop();},_=>{}}}
+    for slot in source_generic_allocation_slots(program,state){let Some(origin)=state.original_storage_origins.get(&slot.node)else{continue};let mut positions=Vec::new();paths(&slot.ty,&mut Vec::new(),&mut positions);for path in positions{
+        // Only native erased reads at actual structural native carrier paths.
+        // Source wrapper type arguments are not hidden storage fields.
+        let mut parent=slot.ty.clone();let mut supported=true;
+        for index in &path{let base=crate::types::without_nullable(&parent);let effective=EffectiveFacts::new(facts);if !matches!(base,JavaType::Array(_)) && (effective.has_parsed_source_definition(base) || !(crate::stdlib::java_collection_kind_for_type(base).is_some() || effective.native_functional_carrier(base).is_some() || effective.native_iterable_element_type(base).is_some() || effective.native_cursor_element_type(base).is_some() || effective.native_list_cursor_element_type(base).is_some() || effective.native_map_entry_type_args(base).is_some() || crate::stdlib::canonical_native_optional_payload_type(base,facts).is_some())){supported=false;break;}let Some(child)=RustSlotShape::native_child_type_at_path(&parent,&[*index])else{supported=false;break};parent=child;}
+        if supported && context.native_erased_read_at(origin,&path){state.verified_erased_positions.insert((slot.node.clone(),path));}
+    }}
+}
+
+fn canonical_header_paths(requirements:&[SignatureConstraint])->Vec<Vec<usize>>{
+    let mut paths=Vec::new();for requirement in requirements{match requirement{
+        SignatureConstraint::RequiredRawCollectionSchema{..}=>paths.push(vec![0]),
+        SignatureConstraint::RequiredCanonicalErasedHeaderAt(path)=>paths.push(path.clone()),_=>{},
+    }}paths.sort();paths.dedup();paths
+}
+fn propagate_canonical_erased_header_requirements(constraints:&mut SignatureConstraintState,usage:&UsageFacts,scope:Option<SignatureMutationScope<'_>>)->bool {
+    let mut pending=Vec::new();
+    for(left,right,_retain,projection)in native_collection_storage_edges(constraints,usage){
+        if matches!(projection,CollectionStorageProjection::RetainedInput{..}|CollectionStorageProjection::CallbackEnvironment){continue;}
+        for(source,target)in[(&left,&right),(&right,&left)]{
+            for path in canonical_header_paths(collection_storage_node_constraints(constraints,&source.0).unwrap_or_default()){
+                let Some(suffix)=path.strip_prefix(source.1.as_slice())else{continue};let mut mapped=target.1.clone();mapped.extend_from_slice(suffix);
+                if constraints.verified_erased_positions.contains(&(target.0.clone(),mapped.clone())){pending.push((target.0.clone(),SignatureConstraint::RequiredCanonicalErasedHeaderAt(mapped)));}
+            }
+        }
+    }
+    let mut changed=false;for(node,requirement)in pending{changed|=add_collection_storage_constraint_scoped(constraints,&node,requirement,scope);}changed
+}
+
+#[cfg(test)]mod raw_header_signature_tests {
+    use super::*;
+    #[test]
+    fn raw_header_signatures_join_typed_raw_field_param_and_return_without_changing_java_declarations(){
+        let source="import java.util.List; import java.util.ArrayList; class Owner { List<Object> typed; List raw; Owner(List<Object> input) { typed=input; raw=new ArrayList(input); } List values() { return raw; } }";
+        let root=std::env::temp_dir().join(format!("java2rust-raw-signatures-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&root).unwrap();let file=root.join("Owner.java");std::fs::write(&file,source).unwrap();
+        let parsed=crate::parser::parse_java_source(source);let env=Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:crate::original_java_authority::OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());let context=env.raw_collection_context(&[(file,&parsed)]).unwrap();
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.original_raw_collection_context=Some(context);facts.extend_from(resolved.facts.clone());
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());let mut facts=semantic.facts;let mut reps=crate::representation::plan_representations(&resolved.program,&facts);
+        let solved=solve_signatures_and_provider_storage(&resolved.program,&mut reps,&semantic.usage,&mut facts,&resolved.program,None).into_parts().0;
+        let owner=&resolved.program.types[0];let raw=owner.members.iter().find_map(|m|if let Member::Field(f)=m && f.name=="raw"{Some(f)}else{None}).unwrap();let typed=owner.members.iter().find_map(|m|if let Member::Field(f)=m && f.name=="typed"{Some(f)}else{None}).unwrap();
+        assert!(matches!(&raw.ty,JavaType::Named{args,..}if args.is_empty()));
+        let raw_shape=solved.fields.get(&FieldKey::source_field(owner,raw)).unwrap();assert_eq!(raw_shape.nominal_java_type(),&raw.ty);assert_eq!(raw_shape.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
+        let typed_shape=solved.fields.get(&FieldKey::source_field(owner,typed)).unwrap();assert_eq!(typed_shape.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader,"{typed_shape:?}");
+        let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m && m.name=="values"{Some(m)}else{None}).unwrap();let result=solved.methods.get(&MethodKey::source_method(owner,method)).unwrap().return_shape.as_ref().unwrap();assert_eq!(result.nominal_java_type(),&method.return_type);assert_eq!(result.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -66,6 +66,7 @@ fn materialize_type(ty: &mut TypeDecl) {
         }
     }
     ty.members.push(Member::Method(MethodDecl {
+            original_type_context: None,
         name: INITIALIZER_NAME.into(),
         rust_name: Some("__java_class_init_body".into()),
         type_params: Vec::new(),

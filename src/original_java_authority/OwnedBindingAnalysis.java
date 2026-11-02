@@ -1,0 +1,173 @@
+import java.io.*;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import javax.lang.model.element.*;
+import javax.lang.model.type.*;
+import javax.lang.model.util.*;
+import javax.tools.*;
+import com.sun.source.tree.*;
+import com.sun.source.util.*;
+
+/** Analysis-only metadata experiment. Never calls generate or executes source code. */
+public final class OwnedBindingAnalysis {
+    static String sha(byte[] value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+    }
+    static void record(String kind, String... fields) {
+        StringJoiner line = new StringJoiner("\t");
+        line.add(kind);
+        for (String field : fields) line.add(Base64.getEncoder().encodeToString(field.getBytes(StandardCharsets.UTF_8)));
+        System.out.println(line);
+    }
+    static final class SnapshotSource extends SimpleJavaFileObject {
+        final byte[] originalBytes; final String text;
+        SnapshotSource(String path,byte[] bytes,String encoding) {
+            super(Path.of(path).toUri(),JavaFileObject.Kind.SOURCE);
+            originalBytes=bytes.clone(); text=new String(originalBytes,java.nio.charset.Charset.forName(encoding));
+        }
+        @Override public CharSequence getCharContent(boolean ignoreErrors) { return text; }
+        @Override public InputStream openInputStream() { return new ByteArrayInputStream(originalBytes); }
+    }
+    static byte[] inputBytes(DataInputStream input,int maximum) throws IOException {
+        int size=input.readInt();if(size<0||size>maximum)throw new IOException("invalid owned source snapshot size");
+        byte[] bytes=input.readNBytes(size);if(bytes.length!=size)throw new EOFException("truncated owned source snapshot");return bytes;
+    }
+    static final class CaptureManager extends ForwardingJavaFileManager<StandardJavaFileManager> {
+        final Map<String, String[]> dependencies = new TreeMap<>();
+        CaptureManager(StandardJavaFileManager base) { super(base); }
+        final class Captured extends ForwardingJavaFileObject<JavaFileObject> {
+            final String binary;
+            Captured(JavaFileObject file, String binary) { super(file); this.binary = binary; }
+            JavaFileObject original() { return fileObject; }
+            @Override public InputStream openInputStream() throws IOException {
+                byte[] bytes;
+                try (InputStream input = fileObject.openInputStream()) { bytes = input.readAllBytes(); }
+                try { dependencies.put(binary + "@" + toUri(), new String[]{binary, toUri().toString(), sha(bytes)}); }
+                catch (Exception error) { throw new IOException(error); }
+                return new ByteArrayInputStream(bytes);
+            }
+        }
+        JavaFileObject unwrap(JavaFileObject file) { return file instanceof Captured ? ((Captured) file).original() : file; }
+        JavaFileObject wrap(JavaFileObject file, String binary) {
+            return file == null || file.getKind() != JavaFileObject.Kind.CLASS ? file : new Captured(file, binary);
+        }
+        @Override public Iterable<JavaFileObject> list(Location location, String pkg, Set<JavaFileObject.Kind> kinds, boolean recurse) throws IOException {
+            List<JavaFileObject> result = new ArrayList<>();
+            for (JavaFileObject file : super.list(location, pkg, kinds, recurse)) result.add(wrap(file, super.inferBinaryName(location, file)));
+            return result;
+        }
+        @Override public JavaFileObject getJavaFileForInput(Location location, String binary, JavaFileObject.Kind kind) throws IOException {
+            return wrap(super.getJavaFileForInput(location, binary, kind), binary);
+        }
+        @Override public String inferBinaryName(Location location, JavaFileObject file) { return super.inferBinaryName(location, unwrap(file)); }
+        @Override public boolean isSameFile(FileObject a, FileObject b) {
+            if (a instanceof JavaFileObject) a = unwrap((JavaFileObject) a);
+            if (b instanceof JavaFileObject) b = unwrap((JavaFileObject) b);
+            return super.isSameFile(a, b);
+        }
+    }
+    static final class Scan extends TreePathScanner<Void, Void> {
+        final Trees trees; final Elements elements; final Types types; final CompilationUnitTree unit;
+        final String source; final SourcePositions positions;
+        Scan(Trees trees, Elements elements, Types types, CompilationUnitTree unit) throws IOException {
+            this.trees=trees; this.elements=elements; this.types=types; this.unit=unit;
+            source=unit.getSourceFile().getCharContent(true).toString(); positions=trees.getSourcePositions();
+        }
+        String owner(Element element) {
+            if (element == null) return "<none>";
+            if (element instanceof TypeElement) return elements.getBinaryName((TypeElement)element).toString();
+            if (element instanceof PackageElement) return ((PackageElement)element).getQualifiedName().toString();
+            if (element instanceof ExecutableElement) return owner(element.getEnclosingElement())+"#"+element.getSimpleName()+types.erasure(element.asType());
+            return owner(element.getEnclosingElement())+"#"+element.getKind()+":"+element.getSimpleName();
+        }
+        String describe(TypeMirror type) {
+            if (type == null) return "<none>";
+            if (type.getKind()==TypeKind.TYPEVAR) {
+                TypeParameterElement parameter=(TypeParameterElement)((TypeVariable)type).asElement();
+                return "TYPEVAR["+owner(parameter.getGenericElement())+":"+parameter.getSimpleName()+"]";
+            }
+            if (type.getKind()==TypeKind.ARRAY) return "ARRAY["+describe(((ArrayType)type).getComponentType())+"]";
+            if (type.getKind()==TypeKind.WILDCARD) {
+                WildcardType wildcard=(WildcardType)type;
+                return "WILDCARD[extends="+describe(wildcard.getExtendsBound())+",super="+describe(wildcard.getSuperBound())+"]";
+            }
+            if (type instanceof DeclaredType) {
+                DeclaredType declared=(DeclaredType)type;
+                TypeElement target=(TypeElement)declared.asElement();
+                ModuleElement module=elements.getModuleOf(target);
+                String origin=trees.getPath(target)!=null ? "SOURCE" : "CLASS";
+                StringJoiner arguments=new StringJoiner(",");
+                for(TypeMirror argument:declared.getTypeArguments()) arguments.add(describe(argument));
+                return type.getKind()+"["+owner(target)+";module="+module.getQualifiedName()+";origin="+origin+";args=["+arguments+"]]";
+            }
+            return type.getKind()+"["+type+"]";
+        }
+        void emit(String role, Tree node, TypeMirror type, Element declaration) {
+            if(node==null) node=getCurrentPath().getLeaf();
+            long start=positions.getStartPosition(unit,node), end=positions.getEndPosition(unit,node);
+            if(start<0 || end<0) return; // javac-generated nodes are not original declarations
+            String slice=start>=0 && end>=start && end<=source.length() ? source.substring((int)start,(int)end) : "";
+            record("BIND",unit.getSourceFile().toUri().toString(),role,Long.toString(start),Long.toString(end),slice,describe(type),owner(declaration),declaration==null?"":declaration.getKind().toString());
+        }
+        @Override public Void visitVariable(VariableTree node, Void value) {
+            Element declaration=trees.getElement(getCurrentPath());
+            emit("VARIABLE:"+node.getName(),node.getType(),declaration==null?null:declaration.asType(),declaration);
+            return super.visitVariable(node,value);
+        }
+        @Override public Void visitMethod(MethodTree node, Void value) {
+            Element declaration=trees.getElement(getCurrentPath());
+            if(node.getReturnType()!=null) emit("RETURN:"+node.getName(),node.getReturnType(),declaration instanceof ExecutableElement ? ((ExecutableElement)declaration).getReturnType():null,declaration);
+            return super.visitMethod(node,value);
+        }
+        @Override public Void visitClass(ClassTree node, Void value) {
+            Element declaration=trees.getElement(getCurrentPath());
+            if(declaration instanceof TypeElement) {
+                TypeElement target=(TypeElement)declaration;
+                if(node.getExtendsClause()!=null) emit("EXTENDS:"+node.getSimpleName(),node.getExtendsClause(),target.getSuperclass(),target);
+            }
+            return super.visitClass(node,value);
+        }
+        @Override public Void visitNewClass(NewClassTree node, Void value) {
+            emit("NEW_INFERRED",node,trees.getTypeMirror(getCurrentPath()),trees.getElement(getCurrentPath()));
+            return super.visitNewClass(node,value);
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
+        DiagnosticCollector<JavaFileObject> diagnostics=new DiagnosticCollector<>();
+        try(StandardJavaFileManager standard=compiler.getStandardFileManager(diagnostics,Locale.ROOT,java.nio.charset.Charset.forName(args[0]))) {
+            CaptureManager manager=new CaptureManager(standard);
+            DataInputStream input=new DataInputStream(System.in);
+            int count=input.readInt();if(count<0||count>100000)throw new IOException("invalid source count");
+            List<SnapshotSource> files=new ArrayList<>();
+            for(int i=0;i<count;i++) {
+                String path=new String(inputBytes(input,1<<20),StandardCharsets.UTF_8);
+                files.add(new SnapshotSource(path,inputBytes(input,1<<28),args[0]));
+            }
+            if(input.read()!=-1)throw new IOException("unexpected source snapshot suffix");
+            List<String> options=List.of("-proc:none","-implicit:none","-encoding",args[0],"--class-path",args[1],"--source-path",args[1],"-Xlint:none");
+            record("OPTIONS",String.join("\u0000",options));
+            JavacTask task=(JavacTask)compiler.getTask(null,manager,diagnostics,options,null,files);
+            List<CompilationUnitTree> units=new ArrayList<>(); for(CompilationUnitTree unit:task.parse())units.add(unit);
+            task.analyze();
+            Trees trees=Trees.instance(task);
+            for(CompilationUnitTree unit:units) {
+                byte[] raw=files.stream().filter(file->file.toUri().equals(unit.getSourceFile().toUri())).findFirst().orElseThrow().originalBytes;
+                String decoded=unit.getSourceFile().getCharContent(true).toString();
+                record("SOURCE",unit.getSourceFile().toUri().toString(),sha(raw),sha(decoded.getBytes(StandardCharsets.UTF_16LE)),args[0]);
+                new Scan(trees,task.getElements(),task.getTypes(),unit).scan(unit,null);
+            }
+            for(String[] dependency:manager.dependencies.values())record("DEPENDENCY",dependency);
+            int errors=0;
+            for(Diagnostic<? extends JavaFileObject> diagnostic:diagnostics.getDiagnostics()) {
+                if(diagnostic.getKind()==Diagnostic.Kind.ERROR)errors++;
+                record("DIAGNOSTIC",diagnostic.getKind().toString(),diagnostic.getCode(),diagnostic.getMessage(Locale.ROOT));
+            }
+            record("SUMMARY",Integer.toString(units.size()),Integer.toString(manager.dependencies.size()),Integer.toString(errors));
+            if(errors!=0)System.exit(2);
+        }
+    }
+}

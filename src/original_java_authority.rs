@@ -1,0 +1,1469 @@
+//! Optional, owned original-Java analysis authority. Untrusted serialized
+//! observations cannot construct a verified environment.
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct OriginalDeclarationId {
+    unit: Arc<str>,
+    start: usize,
+    end: usize,
+    kind: String,
+    raw_name: String,
+    lexical_owners: Vec<String>,
+    enclosing_callable: Option<(usize, usize)>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginalTypeUseId {
+    declaration: OriginalDeclarationId,
+    start: usize,
+    end: usize,
+    role: String,
+}
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct OriginalSyntaxIndex {
+    unit: Arc<str>,
+    valid_syntax: bool,
+    uses: Vec<OriginalTypeUseId>,
+}
+impl OriginalSyntaxIndex {
+    pub fn type_uses(&self) -> &[OriginalTypeUseId] {
+        &self.uses
+    }
+    pub(crate) fn declaration_at(
+        &self,
+        span: crate::diagnostics::Span,
+    ) -> Option<&OriginalTypeUseId> {
+        self.uses
+            .iter()
+            .find(|u| u.declaration.start == span.start() && u.declaration.end == span.end())
+    }
+    pub(crate) fn return_at(&self, span: crate::diagnostics::Span) -> Option<&OriginalTypeUseId> {
+        self.uses.iter().find(|u| {
+            u.role.starts_with("RETURN:")
+                && u.declaration.start == span.start()
+                && u.declaration.end == span.end()
+        })
+    }
+    pub(crate) fn parameter_at(
+        &self,
+        span: crate::diagnostics::Span,
+        index: usize,
+    ) -> Option<&OriginalTypeUseId> {
+        self.uses
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.declaration.kind.as_str(),
+                    "formal_parameter" | "spread_parameter"
+                ) && u.declaration.enclosing_callable == Some((span.start(), span.end()))
+            })
+            .nth(index)
+    }
+    pub(crate) fn attach_members(&self, types: &mut [crate::java_ir::TypeDecl]) {
+        fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
+            for member in &mut ty.members {
+                match member {
+                    crate::java_ir::Member::Field(field) => {
+                        field.original_type_use = index.declaration_at(field.span).cloned()
+                    }
+                    crate::java_ir::Member::Method(method) => {
+                        method.original_type_context = Some(index.clone())
+                    }
+                    crate::java_ir::Member::Constructor(ctor) => {
+                        ctor.original_type_context = Some(index.clone())
+                    }
+                    crate::java_ir::Member::Type(child) => walk(child, index),
+                    _ => {}
+                }
+            }
+        }
+        let shared = Arc::new(self.clone());
+        for ty in types {
+            walk(ty, &shared);
+        }
+    }
+    pub(crate) fn capture(root: tree_sitter::Node<'_>, source: &str) -> Self {
+        fn walk(
+            node: tree_sitter::Node<'_>,
+            source: &Arc<str>,
+            owners: &mut Vec<String>,
+            out: &mut Vec<OriginalTypeUseId>,
+        ) {
+            let name = node
+                .child_by_field_name("name")
+                .and_then(|n| source.get(n.byte_range()))
+                .unwrap_or("");
+            let owner = matches!(
+                node.kind(),
+                "class_declaration"
+                    | "interface_declaration"
+                    | "record_declaration"
+                    | "enum_declaration"
+                    | "method_declaration"
+                    | "constructor_declaration"
+            );
+            if owner {
+                owners.push(format!("{}:{}@{}", node.kind(), name, node.start_byte()));
+            }
+            let mut add = |decl: tree_sitter::Node<'_>,
+                           ty: tree_sitter::Node<'_>,
+                           name: String,
+                           role: String| {
+                out.push(OriginalTypeUseId {
+                    declaration: OriginalDeclarationId {
+                        unit: source.clone(),
+                        start: decl.start_byte(),
+                        end: decl.end_byte(),
+                        kind: decl.kind().into(),
+                        raw_name: name,
+                        lexical_owners: owners.clone(),
+                        enclosing_callable: {
+                            let mut at = Some(decl);
+                            let mut result = None;
+                            while let Some(node) = at {
+                                if matches!(
+                                    node.kind(),
+                                    "method_declaration" | "constructor_declaration"
+                                ) {
+                                    result = Some((node.start_byte(), node.end_byte()));
+                                    break;
+                                }
+                                at = node.parent();
+                            }
+                            result
+                        },
+                    },
+                    start: ty.start_byte(),
+                    end: ty.end_byte(),
+                    role,
+                });
+            };
+            match node.kind() {
+                "field_declaration" | "local_variable_declaration" => {
+                    if let Some(ty) = node.child_by_field_name("type") {
+                        let mut cursor = node.walk();
+                        for decl in node
+                            .named_children(&mut cursor)
+                            .filter(|n| n.kind() == "variable_declarator")
+                        {
+                            if let Some(name) = decl
+                                .child_by_field_name("name")
+                                .and_then(|n| source.get(n.byte_range()))
+                            {
+                                add(decl, ty, name.into(), format!("VARIABLE:{name}"));
+                            }
+                        }
+                    }
+                }
+                "formal_parameter" | "spread_parameter" => {
+                    if let Some(ty) = node.child_by_field_name("type") {
+                        add(node, ty, name.into(), format!("VARIABLE:{name}"));
+                    }
+                }
+                "method_declaration" => {
+                    if let Some(ty) = node.child_by_field_name("type") {
+                        add(node, ty, name.into(), format!("RETURN:{name}"));
+                    }
+                }
+                _ => {}
+            }
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                walk(child, source, owners, out);
+            }
+            if owner {
+                owners.pop();
+            }
+        }
+        let mut result = Self {
+            unit: Arc::from(source),
+            valid_syntax: !root.has_error(),
+            uses: Vec::new(),
+        };
+        walk(root, &Arc::from(source), &mut Vec::new(), &mut result.uses);
+        result
+    }
+}
+impl OriginalTypeUseId {
+    pub fn original_slice(&self) -> &str {
+        &self.declaration.unit[self.start..self.end]
+    }
+    pub fn original_byte_range(&self) -> std::ops::Range<usize> {
+        self.start..self.end
+    }
+    pub fn declaration(&self) -> &OriginalDeclarationId {
+        &self.declaration
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OriginalEncoding {
+    Utf8,
+    Iso8859_1,
+}
+impl OriginalEncoding {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Iso8859_1 => "ISO-8859-1",
+        }
+    }
+    fn decode(self, raw: &[u8]) -> Result<String, String> {
+        match self {
+            Self::Utf8 => String::from_utf8(raw.to_vec()).map_err(|e| e.to_string()),
+            Self::Iso8859_1 => Ok(raw.iter().map(|b| char::from(*b)).collect()),
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub struct OwnedOriginalAnalysisRequest {
+    pub jdk_home: PathBuf,
+    pub source_files: Vec<PathBuf>,
+    pub encoding: OriginalEncoding,
+    /// Must be a fresh, private directory. Not a serialized authority input.
+    pub workspace: PathBuf,
+}
+#[derive(Clone)]
+struct OwnedAnalysisExecution(Arc<()>);
+impl PartialEq for OwnedAnalysisExecution {
+    fn eq(&self, other:&Self)->bool { Arc::ptr_eq(&self.0,&other.0) }
+}
+impl Eq for OwnedAnalysisExecution {}
+#[derive(Clone, PartialEq, Eq)]
+pub struct VerifiedOriginalEnvironment {
+    execution: OwnedAnalysisExecution,
+    encoding: OriginalEncoding,
+    observations: String,
+    input_bytes: BTreeMap<PathBuf, Arc<[u8]>>,
+    sources: BTreeMap<PathBuf, String>,
+    bindings: Vec<OwnedBinding>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedBinding {
+    source: PathBuf,
+    role: String,
+    start_utf16: usize,
+    end_utf16: usize,
+    slice: String,
+    selected_type: String,
+    java_declaration: String,
+    binder_kind: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedTypeUse {
+    original: OriginalTypeUseId,
+    selected_type: String,
+    java_declaration: String,
+    binder_kind: String,
+}
+impl VerifiedTypeUse {
+    pub fn original(&self) -> &OriginalTypeUseId {
+        &self.original
+    }
+    pub fn selected_type(&self) -> &str {
+        &self.selected_type
+    }
+    pub fn java_declaration(&self) -> &str {
+        &self.java_declaration
+    }
+    pub fn binder_kind(&self) -> &str {
+        &self.binder_kind
+    }
+}
+
+/// Scalar boundaries only: an offset inside a UTF-16 surrogate pair is invalid.
+pub fn utf16_to_original_utf8(source: &str, offset: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, ch) in source.char_indices() {
+        if units == offset {
+            return Some(byte);
+        }
+        units += ch.len_utf16();
+    }
+    (units == offset).then_some(source.len())
+}
+fn decode64(value: &str) -> Result<String, String> {
+    let mut output = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0;
+    for b in value.bytes() {
+        if b == b'=' {
+            break;
+        }
+        let n = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return Err("invalid owned analyzer encoding".into()),
+        };
+        buffer = (buffer << 6) | u32::from(n);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    String::from_utf8(output).map_err(|e| e.to_string())
+}
+fn owned_java_command(binary: impl AsRef<Path>) -> Command {
+    let mut command = Command::new(binary.as_ref());
+    // Environment options can install agents/plugins despite -proc:none.
+    for key in [
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "JDK_JAVAC_OPTIONS",
+        "CLASSPATH",
+    ] {
+        command.env_remove(key);
+    }
+    command
+}
+impl VerifiedOriginalEnvironment {
+    /// Mint authority only by compiling/executing the bundled analyzer. This
+    /// API has no `from_json`, owner override or externally claimed tool hash.
+    pub fn analyze(request: &OwnedOriginalAnalysisRequest) -> Result<Self, String> {
+        if request.workspace.exists() {
+            return Err("owned analysis workspace must be fresh".into());
+        }
+        let jdk = request.jdk_home.canonicalize().map_err(|e| e.to_string())?;
+        let mut inputs = BTreeMap::new();
+        for name in ["bin/java", "bin/javac", "lib/modules", "release"] {
+            let path = jdk.join(name).canonicalize().map_err(|e| e.to_string())?;
+            inputs.insert(
+                path.clone(),
+                Arc::<[u8]>::from(std::fs::read(path).map_err(|e| e.to_string())?),
+            );
+        }
+        let mut sources = BTreeMap::new();
+        for file in &request.source_files {
+            let path = file.canonicalize().map_err(|e| e.to_string())?;
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            sources.insert(path.clone(), request.encoding.decode(&bytes)?);
+            inputs.insert(path, Arc::<[u8]>::from(bytes));
+        }
+        std::fs::create_dir_all(&request.workspace).map_err(|e| e.to_string())?;
+        let workspace = request
+            .workspace
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        let helper = workspace.join("OwnedBindingAnalysis.java");
+        let owned = include_bytes!("original_java_authority/OwnedBindingAnalysis.java");
+        std::fs::write(&helper, owned).map_err(|e| e.to_string())?;
+        let classes = workspace.join("classes");
+        let empty = workspace.join("empty");
+        std::fs::create_dir(&classes).map_err(|e| e.to_string())?;
+        std::fs::create_dir(&empty).map_err(|e| e.to_string())?;
+        let compiled = owned_java_command(jdk.join("bin/javac"))
+            .args(["-proc:none", "--class-path"])
+            .arg(&empty)
+            .arg("--source-path")
+            .arg(&empty)
+            .arg("-d")
+            .arg(&classes)
+            .arg(&helper)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !compiled.status.success() {
+            return Err(format!(
+                "owned analyzer compilation failed: {}",
+                String::from_utf8_lossy(&compiled.stderr)
+            ));
+        }
+        let mut generated = BTreeMap::new();
+        for entry in std::fs::read_dir(&classes).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            generated.insert(
+                path.clone(),
+                Arc::<[u8]>::from(std::fs::read(path).map_err(|e| e.to_string())?),
+            );
+        }
+        let mut frame = Vec::new();
+        frame.extend_from_slice(
+            &u32::try_from(sources.len())
+                .map_err(|_| "too many source units")?
+                .to_be_bytes(),
+        );
+        for path in sources.keys() {
+            let name = path
+                .to_str()
+                .ok_or("non-UTF8 original source path")?
+                .as_bytes();
+            let bytes = inputs.get(path).ok_or("source snapshot missing")?;
+            for blob in [name, bytes.as_ref()] {
+                frame.extend_from_slice(
+                    &u32::try_from(blob.len())
+                        .map_err(|_| "original source snapshot too large")?
+                        .to_be_bytes(),
+                );
+                frame.extend_from_slice(blob);
+            }
+        }
+        let mut child = owned_java_command(jdk.join("bin/java"))
+            .arg("-cp")
+            .arg(&classes)
+            .arg("OwnedBindingAnalysis")
+            .arg(request.encoding.name())
+            .arg(&empty)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let sent = match child.stdin.take() {
+            Some(mut input) => input.write_all(&frame).map_err(|e| e.to_string()),
+            None => Err("owned source pipe unavailable".into()),
+        };
+        // Always reap the owned analyzer, including a failed source-pipe write.
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        sent?;
+        if !output.status.success() {
+            return Err(format!(
+                "original Java analysis failed: {}",
+                String::from_utf8_lossy(&output.stdout)
+            ));
+        }
+        if std::fs::read(&helper).map_err(|e| e.to_string())? != owned {
+            return Err("owned analyzer changed".into());
+        }
+        for (path, bytes) in inputs.iter().chain(generated.iter()) {
+            if std::fs::read(path).map_err(|e| e.to_string())?.as_slice() != bytes.as_ref() {
+                return Err(format!("analysis input changed: {}", path.display()));
+            }
+        }
+        if std::fs::read_dir(&empty)
+            .map_err(|e| e.to_string())?
+            .next()
+            .is_some()
+        {
+            return Err("analysis class/source path changed".into());
+        }
+        let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        let mut bindings = Vec::new();
+        for line in observations.lines() {
+            let mut columns = line.split('\t');
+            let kind = columns.next().unwrap_or("");
+            let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "BIND" && fields.len() == 8 {
+                let uri = fields[0]
+                    .strip_prefix("file://")
+                    .ok_or("owned source URI not file")?;
+                // Percent-encoded paths need a URI decoder before admission.
+                if uri.contains('%') {
+                    return Err("encoded source URI is not yet admitted".into());
+                }
+                let source = PathBuf::from(uri)
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?;
+                if !sources.contains_key(&source) {
+                    return Err("unlisted original source".into());
+                }
+                bindings.push(OwnedBinding {
+                    source,
+                    role: fields[1].clone(),
+                    start_utf16: fields[2].parse().map_err(|_| "bad start")?,
+                    end_utf16: fields[3].parse().map_err(|_| "bad end")?,
+                    slice: fields[4].clone(),
+                    selected_type: fields[5].clone(),
+                    java_declaration: fields[6].clone(),
+                    binder_kind: fields[7].clone(),
+                });
+            }
+        }
+        Ok(Self {
+            // Only completed, validated actual execution mints this witness.
+            execution: OwnedAnalysisExecution(Arc::new(())),
+            encoding: request.encoding,
+            observations,
+            input_bytes: inputs,
+            sources,
+            bindings,
+        })
+    }
+    pub fn validate_unchanged(&self) -> Result<(), String> {
+        for (path, bytes) in &self.input_bytes {
+            if std::fs::read(path).map_err(|e| e.to_string())?.as_slice() != bytes.as_ref() {
+                return Err(format!("verified environment stale: {}", path.display()));
+            }
+        }
+        Ok(())
+    }
+    /// External JSON/text is never authority: it must equal observations from
+    /// this actual owned execution. Wrong-owner edits fail with unchanged input.
+    pub fn matches_untrusted_observations(&self, untrusted: &str) -> bool {
+        self.observations == untrusted
+    }
+    pub fn observations(&self) -> &str {
+        &self.observations
+    }
+    pub fn bind_index(
+        &self,
+        path: &Path,
+        index: &OriginalSyntaxIndex,
+    ) -> Result<Vec<VerifiedTypeUse>, String> {
+        self.validate_unchanged()?;
+        self.bind_index_snapshot(path, index)
+    }
+    fn bind_index_snapshot(
+        &self,
+        path: &Path,
+        index: &OriginalSyntaxIndex,
+    ) -> Result<Vec<VerifiedTypeUse>, String> {
+        if !index.valid_syntax {
+            return Err("original parser syntax is not admitted".into());
+        }
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let source = self
+            .sources
+            .get(&path)
+            .ok_or("source not in owned environment")?;
+        if index.unit.as_ref() != source {
+            return Err("original syntax/source mismatch".into());
+        }
+        let mut result = Vec::new();
+        for original in index.type_uses() {
+            if original.declaration.unit.as_ref() != source {
+                return Err("original syntax/source mismatch".into());
+            }
+            let candidates = self
+                .bindings
+                .iter()
+                .filter(|b| {
+                    b.source == path
+                        && b.role == original.role
+                        && utf16_to_original_utf8(source, b.start_utf16) == Some(original.start)
+                        && utf16_to_original_utf8(source, b.end_utf16) == Some(original.end)
+                        && b.slice == original.original_slice()
+                })
+                .collect::<Vec<_>>();
+            if candidates.len() == 1 {
+                let b = candidates[0];
+                result.push(VerifiedTypeUse {
+                    original: original.clone(),
+                    selected_type: b.selected_type.clone(),
+                    java_declaration: b.java_declaration.clone(),
+                    binder_kind: b.binder_kind.clone(),
+                });
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn original_authority_utf16_scalar_boundary_and_original_escapes() {
+        let s = "😀é\\uu0069\r\n";
+        assert_eq!(utf16_to_original_utf8(s, 1), None);
+        assert_eq!(utf16_to_original_utf8(s, 2), Some(4));
+        assert_eq!(utf16_to_original_utf8(s, 3), Some(6));
+        assert_eq!(
+            utf16_to_original_utf8(s, s.encode_utf16().count()),
+            Some(s.len())
+        );
+    }
+    #[test]
+    fn original_authority_base64_is_strict() {
+        assert_eq!(
+            decode64("amF2YS51dGlsLkxpc3Q="),
+            Ok("java.util.List".into())
+        );
+        assert!(decode64("bad!").is_err());
+    }
+}
+
+#[cfg(test)]
+mod owned_execution_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    fn scratch() -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "java2rust-owned-original-{}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&p).unwrap();
+        p
+    }
+    #[test]
+    fn original_authority_original_syntax_keeps_raw_name_and_type_use_spans() {
+        let source = "import java.util.List; class Owner { List camelCase; List method(List input) { return input; } }";
+        let parsed = crate::parser::parse_java_source(source);
+        let uses = parsed.original_syntax.type_uses();
+        assert_eq!(uses.len(), 3);
+        let field = uses
+            .iter()
+            .find(|u| u.declaration.raw_name == "camelCase")
+            .unwrap();
+        assert_eq!(field.original_slice(), "List");
+        assert_eq!(
+            &source[field.declaration.start..field.declaration.end],
+            "camelCase"
+        );
+        assert!(!field.declaration.lexical_owners.is_empty());
+    }
+    #[test]
+    fn original_authority_owned_execution_rejects_tampered_owner_and_stale_source() {
+        let root = scratch();
+        let source = root.join("Owner.java");
+        std::fs::write(&source,"import java.util.List; class Owner { List camelCase; List method(List input) { return input; } }").unwrap();
+        let request = OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+            source_files: vec![source.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("owned"),
+        };
+        let verified = VerifiedOriginalEnvironment::analyze(&request).unwrap();
+        let parsed = crate::parser::parse_java_source(&std::fs::read_to_string(&source).unwrap());
+        let bindings = verified
+            .bind_index(&source, &parsed.original_syntax)
+            .unwrap();
+        assert_eq!(bindings.len(), 3);
+        assert!(
+            bindings
+                .iter()
+                .all(|b| b.selected_type().contains("java.util.List"))
+        );
+        assert!(
+            bindings
+                .iter()
+                .any(|b| b.java_declaration().ends_with("#FIELD:camelCase"))
+        );
+        assert!(verified.matches_untrusted_observations(verified.observations()));
+        // Change an actual owner claim with unchanged source/environment.
+        assert!(
+            verified
+                .observations()
+                .contains("T3duZXIjRklFTEQ6Y2FtZWxDYXNl")
+        );
+        let tampered = verified.observations().replace(
+            "T3duZXIjRklFTEQ6Y2FtZWxDYXNl",
+            "Rm9yZWlnbiNGSUVMRDpjYW1lbENhc2U=",
+        );
+        assert_ne!(tampered, verified.observations());
+        assert!(!verified.matches_untrusted_observations(&tampered));
+        std::fs::write(&source, "class Owner {} ").unwrap();
+        assert!(verified.validate_unchanged().is_err());
+        assert!(
+            verified
+                .bind_index(&source, &parsed.original_syntax)
+                .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn original_authority_owned_analysis_maps_all_original_cli_six_when_requested() {
+        let Some(root) = std::env::var_os("JAVA2RUST_ORIGINAL_CLI_SOURCE") else {
+            return;
+        };
+        fn collect(path: &Path, files: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(path).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    collect(&p, files)
+                } else if p.extension().is_some_and(|x| x == "java") {
+                    files.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        collect(Path::new(&root), &mut files);
+        files.sort();
+        assert_eq!(files.len(), 26);
+        let temp = scratch();
+        let request = OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+            source_files: files.clone(),
+            encoding: OriginalEncoding::Utf8,
+            workspace: temp.join("owned"),
+        };
+        let verified = Arc::new(VerifiedOriginalEnvironment::analyze(&request).unwrap());
+        let parsed_units = files
+            .iter()
+            .map(|file| crate::parser::parse_java_source(&std::fs::read_to_string(file).unwrap()))
+            .collect::<Vec<_>>();
+        let unit_refs = files
+            .iter()
+            .cloned()
+            .zip(parsed_units.iter())
+            .collect::<Vec<_>>();
+        let context = verified.raw_collection_context(&unit_refs).unwrap();
+        assert_eq!(context.declarations().len(), 6);
+        let sources = files
+            .iter()
+            .map(|file| std::fs::read_to_string(file).unwrap())
+            .collect::<Vec<_>>();
+        let source_refs = sources.iter().map(String::as_str).collect::<Vec<_>>();
+        context.validate_original_sources(&source_refs).unwrap();
+        assert!(
+            context
+                .validate_original_sources(&source_refs[..25])
+                .is_err()
+        );
+        let mut extra = source_refs.clone();
+        extra.push("class Unlisted {}");
+        assert!(context.validate_original_sources(&extra).is_err());
+        let mut hits = 0;
+        for unit in &parsed_units {
+            for ty in &unit.program.types {
+                for member in &ty.members {
+                    match member {
+                        crate::java_ir::Member::Field(field) => {
+                            if field
+                                .original_type_use
+                                .as_ref()
+                                .is_some_and(|origin| context.declaration(origin).is_some())
+                            {
+                                hits += 1;
+                            }
+                        }
+                        crate::java_ir::Member::Method(method) => {
+                            if method
+                                .original_type_context
+                                .as_ref()
+                                .and_then(|index| index.return_at(method.span))
+                                .is_some_and(|origin| context.declaration(origin).is_some())
+                            {
+                                hits += 1;
+                            }
+                        }
+                        crate::java_ir::Member::Constructor(ctor) => {
+                            for n in 0..ctor.params.len() {
+                                if ctor
+                                    .original_type_context
+                                    .as_ref()
+                                    .and_then(|index| index.parameter_at(ctor.span, n))
+                                    .is_some_and(|origin| context.declaration(origin).is_some())
+                                {
+                                    hits += 1;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            hits, 6,
+            "all6 actual IR field/return/constructor origins must reach their receipt"
+        );
+        let facts = crate::facts::FactSet {
+            original_raw_collection_context: Some(context),
+            ..Default::default()
+        };
+        let wrong = crate::translate_source_with_facts("class WrongUniverse {}", &facts);
+        assert!(wrong.diagnostics.has_errors());
+        assert!(wrong.rust.is_empty());
+        let mut raw = Vec::new();
+        for file in files {
+            let parsed = crate::parser::parse_java_source(&std::fs::read_to_string(&file).unwrap());
+            for binding in verified.bind_index(&file, &parsed.original_syntax).unwrap() {
+                if binding.selected_type()
+                    == "DECLARED[java.util.List;module=java.base;origin=CLASS;args=[]]"
+                {
+                    let receipt=crate::erased_reference_storage::VerifiedRawCollectionDeclaration::from_owned_binding(&binding).unwrap();
+                    let declared = crate::slot_shape::RustSlotShape::for_storage(
+                        crate::parser::parse_hierarchy_type(binding.original().original_slice()),
+                    );
+                    let physical = receipt.materialize(receipt.origin(), &declared).unwrap();
+                    assert_eq!(physical.nominal_java_type(), &declared.java_ty);
+                    assert_eq!(
+                        receipt.materialize(receipt.origin(), &physical).unwrap(),
+                        physical
+                    );
+                    let rendered = crate::emit::emit_type(
+                        &crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                            &physical,
+                            &Default::default(),
+                            &Default::default(),
+                        ),
+                    );
+                    assert_eq!(
+                        rendered,
+                        "Vec<Option<JavaErasedValue>>",
+                        "{}: {rendered}",
+                        binding.java_declaration()
+                    );
+                    let child = crate::shape_projection::native_collection_stored_child_shape(
+                        &physical,
+                        0,
+                        &Default::default(),
+                        &Default::default(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        child.erased_reference_storage.at(&[]),
+                        crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+                    );
+                    let child_rendered = crate::emit::emit_type(
+                        &crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                            &child,
+                            &Default::default(),
+                            &Default::default(),
+                        ),
+                    );
+                    assert_eq!(child_rendered, "Option<JavaErasedValue>");
+                    raw.push(binding.java_declaration().to_owned());
+                }
+            }
+        }
+        assert_eq!(raw.len(), 6, "{raw:?}");
+        assert_eq!(
+            raw.iter()
+                .filter(|s| s.starts_with("org.apache.commons.cli.MissingOptionException#"))
+                .count(),
+            3
+        );
+        verified.validate_unchanged().unwrap();
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod scope_and_encoding_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    fn root() -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "java2rust-original-scope-{}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&p).unwrap();
+        p
+    }
+    fn request(
+        root: &Path,
+        files: Vec<PathBuf>,
+        encoding: OriginalEncoding,
+    ) -> OwnedOriginalAnalysisRequest {
+        OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+            source_files: files,
+            encoding,
+            workspace: root.join("owned"),
+        }
+    }
+    #[test]
+    fn original_authority_owned_native_source_foreign_binder_and_diamond_are_distinct() {
+        let root = root();
+        let controls = root.join("Controls.java");
+        let foreign = root.join("Foreign.java");
+        std::fs::write(
+            &foreign,
+            "package foreign; class List {} class Use { List value; }",
+        )
+        .unwrap();
+        let source = "import java.util.List; import java.util.ArrayList; class Controls { List raw; java.util.List qualified; List<String> typed; ArrayList<String> diamond=new ArrayList<>(); <List> List binder(List x){return x;} } class Base { static class List {} } class Inherited extends Base { List source; java.util.List nativeQualified; } class Shadow { static class java { static class util { static class List {} } } java.util.List sourceQualified; } class NativeScope extends Exception { List raw; }";
+        std::fs::write(&controls, source).unwrap();
+        let verified = VerifiedOriginalEnvironment::analyze(&request(
+            &root,
+            vec![controls.clone(), foreign.clone()],
+            OriginalEncoding::Utf8,
+        ))
+        .unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        let bindings = verified
+            .bind_index(&controls, &parsed.original_syntax)
+            .unwrap();
+        for name in ["raw", "qualified", "nativeQualified"] {
+            assert!(
+                bindings
+                    .iter()
+                    .filter(|b| b.original.declaration.raw_name == name)
+                    .all(|b| b.selected_type()
+                        == "DECLARED[java.util.List;module=java.base;origin=CLASS;args=[]]")
+            );
+        }
+        let source = bindings
+            .iter()
+            .find(|b| b.original.declaration.raw_name == "source")
+            .unwrap();
+        assert!(
+            source.selected_type().contains("Base$List;")
+                && source.selected_type().contains("origin=SOURCE")
+        );
+        let shadow = bindings
+            .iter()
+            .find(|b| b.original.declaration.raw_name == "sourceQualified")
+            .unwrap();
+        assert!(
+            shadow.selected_type().contains("Shadow$java$util$List;")
+                && shadow.selected_type().contains("origin=SOURCE")
+        );
+        assert!(
+            bindings
+                .iter()
+                .find(|b| b.original.role == "RETURN:binder")
+                .unwrap()
+                .selected_type()
+                .starts_with("TYPEVAR[")
+        );
+        assert!(
+            bindings
+                .iter()
+                .find(|b| b.original.declaration.raw_name == "diamond")
+                .unwrap()
+                .selected_type()
+                .contains("java.lang.String")
+        );
+        let foreign_source = std::fs::read_to_string(&foreign).unwrap();
+        let parsed = crate::parser::parse_java_source(&foreign_source);
+        let foreign_bindings = verified
+            .bind_index(&foreign, &parsed.original_syntax)
+            .unwrap();
+        assert_eq!(foreign_bindings.len(), 1);
+        assert!(
+            foreign_bindings[0]
+                .selected_type()
+                .contains("foreign.List;")
+                && foreign_bindings[0]
+                    .selected_type()
+                    .contains("origin=SOURCE")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn original_authority_owned_utf8_latin1_escape_and_crlf_map_original_ids() {
+        for encoding in [OriginalEncoding::Utf8, OriginalEncoding::Iso8859_1] {
+            let root = root();
+            let file = root.join("Encoding.java");
+            let prefix = if encoding == OriginalEncoding::Utf8 {
+                "😀é"
+            } else {
+                "café"
+            };
+            let source = format!(
+                "import java.util.List;\r\nclass Encoding {{ // {prefix}\r\n List raw; java.util.List escaped; String café=\"été\\uu0041\"; }}"
+            );
+            let raw = match encoding {
+                OriginalEncoding::Utf8 => source.as_bytes().to_vec(),
+                OriginalEncoding::Iso8859_1 => source
+                    .chars()
+                    .map(|c| u8::try_from(u32::from(c)).unwrap())
+                    .collect(),
+            };
+            std::fs::write(&file, raw).unwrap();
+            let verified =
+                VerifiedOriginalEnvironment::analyze(&request(&root, vec![file.clone()], encoding))
+                    .unwrap();
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let bindings = verified.bind_index(&file, &parsed.original_syntax).unwrap();
+            assert_eq!(bindings.len(), 3);
+            let escaped = bindings
+                .iter()
+                .find(|b| b.original.declaration.raw_name == "escaped")
+                .unwrap();
+            assert_eq!(escaped.original.original_slice(), "java.util.List");
+            assert_eq!(
+                escaped.selected_type(),
+                "DECLARED[java.util.List;module=java.base;origin=CLASS;args=[]]"
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod syntax_nonadmission_tests {
+    use super::*;
+    #[test]
+    fn original_authority_owned_valid_java_escaped_type_does_not_repair_parser_syntax() {
+        let root = std::env::temp_dir().join(format!(
+            "java2rust-original-escaped-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("Escaped.java");
+        let source = r"class Escaped { java.util.L\uu0069st raw; }";
+        std::fs::write(&file, source).unwrap();
+        let request = OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+            source_files: vec![file.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: root.join("owned"),
+        };
+        let verified = VerifiedOriginalEnvironment::analyze(&request).unwrap();
+        assert!(
+            verified.bindings.iter().any(|b| b.selected_type
+                == "DECLARED[java.util.List;module=java.base;origin=CLASS;args=[]]")
+        );
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(parsed.diagnostics.has_errors());
+        assert_eq!(
+            verified
+                .bind_index(&file, &parsed.original_syntax)
+                .unwrap_err(),
+            "original parser syntax is not admitted"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod origin_replay_tests {
+    use super::*;
+    use crate::java_ir::{Member, Stmt};
+    #[test]
+    fn original_authority_member_param_and_local_ids_survive_real_inherited_replay() {
+        let source = "import java.util.List; class Base<T> { List camelCase; Base(List input) {} List get(List input) { List local=input; return local; } } class Child extends Base<String> {}";
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let base = &parsed.program.types[0];
+        let child = &parsed.program.types[1];
+        let field = base
+            .members
+            .iter()
+            .find_map(|m| {
+                if let Member::Field(f) = m {
+                    Some(f)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(field.name, "camel_case");
+        let origin = field.original_type_use.as_ref().unwrap();
+        assert_eq!(origin.declaration.raw_name, "camelCase");
+        assert_eq!(origin.original_slice(), "List");
+        let ctor = base
+            .members
+            .iter()
+            .find_map(|m| {
+                if let Member::Constructor(c) = m {
+                    Some(c)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            ctor.original_type_context
+                .as_ref()
+                .unwrap()
+                .parameter_at(ctor.span, 0)
+                .unwrap()
+                .original_slice(),
+            "List"
+        );
+        let inherited = crate::inherited_members::inherited_instance_method_refs_for_type(
+            child,
+            &parsed.program,
+        );
+        let selected = inherited.iter().find(|e| e.method().name == "get").unwrap();
+        let mut method = crate::inherited_members::specialized_inherited_method_for_type(
+            &parsed.program,
+            child,
+            selected,
+        );
+        method.rust_name = Some("renamed_for_emission".into());
+        let context = method.original_type_context.as_ref().unwrap();
+        assert_eq!(
+            context.return_at(method.span).unwrap().original_slice(),
+            "List"
+        );
+        assert_eq!(
+            context
+                .parameter_at(method.span, 0)
+                .unwrap()
+                .original_slice(),
+            "List"
+        );
+        let Stmt::VarDecl { original_span, .. } = &method.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("local")
+        };
+        let local = context.declaration_at(*original_span).unwrap();
+        assert_eq!(local.declaration.raw_name, "local");
+        assert_eq!(local.original_slice(), "List");
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedRawCollectionContext {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    declarations: Vec<crate::erased_reference_storage::VerifiedRawCollectionDeclaration>,
+    type_uses: Vec<VerifiedTypeUse>,
+}
+impl VerifiedOriginalEnvironment {
+    pub fn raw_collection_context(
+        self: &Arc<Self>,
+        units: &[(PathBuf, &crate::parser::ParsedProgram)],
+    ) -> Result<VerifiedRawCollectionContext, String> {
+        self.validate_unchanged()?;
+        let actual = units
+            .iter()
+            .map(|(path, _)| path.canonicalize().map_err(|e| e.to_string()))
+            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+        if actual.len() != units.len() || actual != self.sources.keys().cloned().collect() {
+            return Err("original compilation source census mismatch".into());
+        }
+        let mut declarations = Vec::new();
+        let mut type_uses = Vec::new();
+        for (path, unit) in units {
+            for binding in self.bind_index_snapshot(path, &unit.original_syntax)? {
+                type_uses.push(binding.clone());
+                if let Some(receipt)=crate::erased_reference_storage::VerifiedRawCollectionDeclaration::from_owned_binding(&binding){declarations.push(receipt);}
+            }
+        }
+        self.validate_unchanged()?;
+        Ok(VerifiedRawCollectionContext {
+            environment: self.clone(),
+            declarations,
+            type_uses,
+        })
+    }
+}
+impl VerifiedRawCollectionContext {
+    pub fn declarations(
+        &self,
+    ) -> &[crate::erased_reference_storage::VerifiedRawCollectionDeclaration] {
+        &self.declarations
+    }
+    pub(crate) fn declaration(
+        &self,
+        origin: &OriginalTypeUseId,
+    ) -> Option<&crate::erased_reference_storage::VerifiedRawCollectionDeclaration> {
+        self.declarations
+            .iter()
+            .find(|d| d.origin() == origin.declaration())
+    }
+    pub(crate) fn native_erased_read_at(&self, origin: &OriginalTypeUseId, path: &[usize]) -> bool {
+        if path == [0] && self.declaration(origin).is_some() {
+            return true;
+        }
+        self.type_uses
+            .iter()
+            .find(|b| b.original() == origin)
+            .is_some_and(|b| owned_type_native_object_at(b.selected_type(), path))
+    }
+    pub(crate) fn same_universe(&self, other: &Self) -> bool {
+        self.environment.execution == other.environment.execution
+            && self.environment == other.environment
+    }
+    pub fn validate_original_sources(&self, sources: &[&str]) -> Result<(), String> {
+        self.environment.validate_unchanged()?;
+        let mut actual = sources.to_vec();
+        actual.sort_unstable();
+        let mut expected = self
+            .environment
+            .sources
+            .values()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        expected.sort_unstable();
+        if actual != expected {
+            return Err("verified original compilation source universe mismatch".into());
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for OriginalDeclarationId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginalDeclarationId")
+            .field("range", &(self.start, self.end))
+            .field("kind", &self.kind)
+            .field("raw_name", &self.raw_name)
+            .field("lexical_owners", &self.lexical_owners)
+            .field("original_unit_bytes", &self.unit.len())
+            .finish()
+    }
+}
+impl std::fmt::Debug for OriginalSyntaxIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginalSyntaxIndex")
+            .field("valid_syntax", &self.valid_syntax)
+            .field("original_unit_bytes", &self.unit.len())
+            .field("type_uses", &self.uses)
+            .finish()
+    }
+}
+impl std::fmt::Debug for VerifiedOriginalEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedOriginalEnvironment")
+            .field("encoding", &self.encoding)
+            .field("input_paths", &self.input_bytes.keys().collect::<Vec<_>>())
+            .field("source_paths", &self.sources.keys().collect::<Vec<_>>())
+            .field("binding_count", &self.bindings.len())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod universe_tests {
+    use super::*;
+    #[test]
+    fn original_authority_distinct_whole_universes_never_union_receipts() {
+        let root = std::env::temp_dir().join(format!(
+            "java2rust-universe-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let mut contexts = Vec::new();
+        for n in 0..2 {
+            let dir = root.join(n.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            let file = dir.join("Owner.java");
+            let source =
+                format!("import java.util.List; class Owner {{ List raw; int value={n}; }}");
+            std::fs::write(&file, &source).unwrap();
+            let env = Arc::new(
+                VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                    jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+                    source_files: vec![file.clone()],
+                    encoding: OriginalEncoding::Utf8,
+                    workspace: dir.join("owned"),
+                })
+                .unwrap(),
+            );
+            let parsed = crate::parser::parse_java_source(&source);
+            let context = env.raw_collection_context(&[(file, &parsed)]).unwrap();
+            assert_eq!(context.declarations().len(), 1);
+            context.validate_original_sources(&[&source]).unwrap();
+            contexts.push(context);
+        }
+        let mut facts = crate::facts::FactSet {
+            original_raw_collection_context: Some(contexts[0].clone()),
+            ..Default::default()
+        };
+        facts.extend_from(crate::facts::FactSet::default());
+        assert!(facts.original_raw_collection_context.is_some());
+        facts.extend_from(crate::facts::FactSet {
+            original_raw_collection_context: Some(contexts[1].clone()),
+            ..Default::default()
+        });
+        assert!(facts.original_raw_collection_context.is_none());
+        // An external JSON round trip has no authority constructor. Compact
+        // Debug also must not dump megabytes of compiler-module snapshots.
+        assert!(format!("{:?}", contexts[0]).len() < 16000);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+fn owned_descriptor_children(descriptor: &str) -> Option<Vec<&str>> {
+    let start = descriptor.find(";args=[")? + 7;
+    let body = descriptor.get(start..descriptor.len().checked_sub(2)?)?;
+    if body.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut result = Vec::new();
+    let mut depth = 0isize;
+    let mut first = 0;
+    for (index, byte) in body.bytes().enumerate() {
+        match byte {
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            b',' if depth == 0 => {
+                result.push(&body[first..index]);
+                first = index + 1;
+            }
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    result.push(&body[first..]);
+    Some(result)
+}
+fn owned_type_native_object_at(descriptor: &str, path: &[usize]) -> bool {
+    if path.is_empty() {
+        return descriptor == "DECLARED[java.lang.Object;module=java.base;origin=CLASS;args=[]]"
+            || descriptor == "WILDCARD[extends=<none>,super=<none>]"
+            || descriptor.starts_with("WILDCARD[extends=<none>,super=");
+    }
+    let index = path[0];
+    if let Some(element) = descriptor
+        .strip_prefix("ARRAY[")
+        .and_then(|d| d.strip_suffix(']'))
+    {
+        return index == 0 && owned_type_native_object_at(element, &path[1..]);
+    }
+    let Some(rest)=descriptor.strip_prefix("DECLARED[") else{return false;};
+    let Some((owner,_))=rest.split_once(';') else{return false;};
+    if !rest.contains(";module=java.base;origin=CLASS;"){return false;}
+    let backend=crate::stdlib::java_collection_kind_for_type(&crate::parser::parse_hierarchy_type(owner)).is_some()
+        || matches!(owner,"java.lang.Iterable"|"java.util.Iterator"|"java.util.ListIterator"|"java.util.Map.Entry"|"java.util.Optional"|"java.util.stream.Stream"|"java.util.Spliterator")
+        || ((owner.starts_with("java.util.function.")||owner=="java.util.Comparator") && crate::stdlib::functional_interface_shape(&crate::stdlib::canonical_external_receiver_type_key(owner)).is_some());
+    if !backend{return false;}
+    owned_descriptor_children(descriptor)
+        .and_then(|args| args.get(index).copied())
+        .is_some_and(|child| owned_type_native_object_at(child, &path[1..]))
+}
+
+#[cfg(test)]
+mod helper_compile_boundary_tests {
+    use super::*;
+    #[test]
+    fn original_authority_owned_helper_compilation_excludes_cwd_shadows() {
+        const CHILD: &str = "JAVA2RUST_OWNED_HELPER_CWD_TEST";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = PathBuf::from(root);
+            let file = root.join("Owner.java");
+            let source = std::fs::read_to_string(&file).unwrap();
+            let environment = Arc::new(
+                VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                    jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(),
+                    source_files: vec![file.clone()],
+                    encoding: OriginalEncoding::Utf8,
+                    workspace: root.join("owned"),
+                })
+                .unwrap(),
+            );
+            let parsed = crate::parser::parse_java_source(&source);
+            let context = environment
+                .raw_collection_context(&[(file, &parsed)])
+                .unwrap();
+            assert_eq!(context.declarations().len(), 1);
+            assert!(
+                !root.join("unowned-executed.txt").exists(),
+                "bundled analyzer executed an unowned cwd class"
+            );
+            for entry in std::fs::read_dir(root.join("owned/classes")).unwrap() {
+                assert!(
+                    entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("OwnedBindingAnalysis"),
+                    "helper compile included an unowned source"
+                );
+            }
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "java2rust-helper-cwd-shadow-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("Owner.java"),
+            "class Owner { java.util.List raw; }\n",
+        )
+        .unwrap();
+        let marker = root.join("unowned-executed.txt");
+        std::fs::write(root.join("ToolProvider.java"),format!("public final class ToolProvider {{ public static javax.tools.JavaCompiler getSystemJavaCompiler() {{ try {{ java.nio.file.Files.writeString(java.nio.file.Path.of({:?}), \"executed\"); }} catch (Exception error) {{ throw new RuntimeException(error); }} return javax.tools.ToolProvider.getSystemJavaCompiler(); }} }}",marker.to_str().unwrap())).unwrap();
+        let name = format!(
+            "{}::original_authority_owned_helper_compilation_excludes_cwd_shadows",
+            module_path!().split_once("::").unwrap().1
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(name)
+            .arg("--nocapture")
+            .current_dir(&root)
+            .env(CHILD, &root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "child did not run exactly the requested control"
+        );
+        assert!(
+            root.join("owned/classes/OwnedBindingAnalysis.class")
+                .is_file()
+        );
+        assert!(!marker.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod execution_witness_tests {
+    use super::*;
+    #[test]
+    fn original_authority_independent_runs_never_union_even_for_identical_inputs() {
+        let root = std::env::temp_dir().join(format!(
+            "java2rust-execution-witness-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("Owner.java");
+        let source = "class Owner { java.util.List raw; }";
+        std::fs::write(&file, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        let run = |workspace: &str| {
+            Arc::new(
+                VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                    jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(),
+                    source_files: vec![file.clone()],
+                    encoding: OriginalEncoding::Utf8,
+                    workspace: root.join(workspace),
+                })
+                .unwrap(),
+            )
+        };
+        let left = run("first");
+        let right = run("second");
+        assert_eq!(left.input_bytes, right.input_bytes);
+        assert_eq!(left.sources, right.sources);
+        let a = left
+            .raw_collection_context(&[(file.clone(), &parsed)])
+            .unwrap();
+        let b = right
+            .raw_collection_context(&[(file.clone(), &parsed)])
+            .unwrap();
+        assert!(!a.same_universe(&b));
+        assert_ne!(a, b);
+        let cloned = Arc::new((*left).clone())
+            .raw_collection_context(&[(file, &parsed)])
+            .unwrap();
+        assert!(a.same_universe(&cloned));
+        let mut facts = crate::facts::FactSet {
+            original_raw_collection_context: Some(a),
+            ..Default::default()
+        };
+        facts.extend_from(crate::facts::FactSet {
+            original_raw_collection_context: Some(cloned),
+            ..Default::default()
+        });
+        assert!(facts.original_raw_collection_context.is_some());
+        facts.extend_from(crate::facts::FactSet {
+            original_raw_collection_context: Some(b),
+            ..Default::default()
+        });
+        assert!(facts.original_raw_collection_context.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

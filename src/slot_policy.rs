@@ -1061,6 +1061,7 @@ mod tests {
 
     fn private_static_returning_param_method(param: Param) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: "borrow".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -1074,6 +1075,7 @@ mod tests {
                     Stmt::Block(Block {
                         statements: vec![
                             Stmt::VarDecl {
+                original_span: Default::default(),
                                 is_final: false,
                                 ty: JavaType::String,
                                 name: "value".to_string(),
@@ -1116,6 +1118,7 @@ mod tests {
 
     fn private_static_idless_method_with_body(statements: Vec<Stmt>) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: "borrow".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -1325,6 +1328,7 @@ mod tests {
     fn idless_borrowed_return_param_policy_uses_source_name_not_escaped_name() {
         let param = idless_keyword_string_param();
         let method = MethodDecl {
+            original_type_context: None,
             name: "borrow".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -1633,6 +1637,7 @@ mod tests {
                 qualifier: None,
                 args: Vec::new(),
                 body: Some(vec![Member::Field(crate::java_ir::FieldDecl {
+            original_type_use: None,
                     name: "changed".to_string(),
                     ty: JavaType::String,
                     modifiers: Vec::new(),
@@ -1676,6 +1681,7 @@ mod tests {
                 qualifier: None,
                 args: Vec::new(),
                 body: Some(vec![Member::Constructor(ConstructorDecl {
+            original_type_context: None,
                     name: "Local".to_string(),
                     rust_name: None,
                     type_params: Vec::new(),
@@ -1718,6 +1724,7 @@ mod tests {
             Stmt::Block(Block {
                 statements: vec![
                     Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "value".to_string(),
@@ -1754,6 +1761,7 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_shadowed_local_return() {
         let method = private_static_idless_method_with_body(vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -1861,6 +1869,7 @@ mod tests {
         let method = private_static_idless_method_with_body(vec![
             Stmt::Try {
                 resources: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: JavaType::String,
                     name: "value".to_string(),
@@ -1900,6 +1909,7 @@ mod tests {
     fn idless_borrowed_return_policy_rejects_shadowed_resource_return() {
         let method = private_static_idless_method_with_body(vec![Stmt::Try {
             resources: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::String,
                 name: "value".to_string(),
@@ -2363,6 +2373,7 @@ mod tests {
                             Literal::Int(0),
                         ))],
                         statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                             is_final: false,
                             ty: JavaType::String,
                             name: "value".to_string(),
@@ -2409,6 +2420,7 @@ mod tests {
                         Literal::Int(0),
                     ))],
                     statements: vec![Stmt::VarDecl {
+                original_span: Default::default(),
                         is_final: false,
                         ty: JavaType::String,
                         name: "value".to_string(),

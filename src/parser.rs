@@ -5,6 +5,7 @@ use crate::java_ir::*;
 pub struct ParsedProgram {
     pub program: Program,
     pub diagnostics: DiagnosticBag,
+    pub original_syntax: crate::original_java_authority::OriginalSyntaxIndex,
 }
 
 pub fn parse_java_source(source: &str) -> ParsedProgram {
@@ -16,6 +17,7 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
             return ParsedProgram {
                 program: Program::default(),
                 diagnostics,
+                original_syntax: Default::default(),
             };
         }
     };
@@ -23,14 +25,17 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
         return ParsedProgram {
             program: Program::default(),
             diagnostics,
+            original_syntax: Default::default(),
         };
     };
     normalized.restore_tree_ranges(&mut tree);
     let root = tree.root_node();
+    let original_syntax = crate::original_java_authority::OriginalSyntaxIndex::capture(root, source);
     collect_syntax_diagnostics(root, &mut diagnostics);
 
     let imports = parse_imports(root, source);
     let mut types = parse_top_level_types(root, source, &mut diagnostics);
+    original_syntax.attach_members(&mut types);
     qualify_java_sql_imported_types(&mut types, &imports);
     let package = parse_package(root, source);
     crate::java_naming::record_source_type_names(package.as_deref(), &mut types);
@@ -42,6 +47,7 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
             types,
         },
         diagnostics,
+        original_syntax,
     }
 }
 
@@ -895,6 +901,7 @@ fn parse_record_decl(
 
 fn record_component_members(component: &Param, node: tree_sitter::Node) -> Vec<Member> {
     let field = Member::Field(FieldDecl {
+            original_type_use: None,
         name: component.name.clone(),
         ty: component.ty.clone(),
         modifiers: vec![Modifier::Private, Modifier::Final],
@@ -902,6 +909,7 @@ fn record_component_members(component: &Param, node: tree_sitter::Node) -> Vec<M
         span: span(node),
     });
     let accessor = Member::Method(MethodDecl {
+            original_type_context: None,
         name: component.name.clone(),
         rust_name: None,
         type_params: Vec::new(),
@@ -935,6 +943,7 @@ fn record_canonical_constructor_decl(
     body.statements
         .extend(record_component_assignment_stmts(components));
     ConstructorDecl {
+            original_type_context: None,
         name: record_name.to_string(),
         rust_name: None,
         type_params: node
@@ -1080,6 +1089,7 @@ fn parse_enum_constant_decl(
         resolved: None,
     });
     Some(FieldDecl {
+            original_type_use: None,
         name,
         ty: JavaType::Named {
             name: enum_name.to_string(),
@@ -1169,6 +1179,7 @@ fn parse_field_decl(node: tree_sitter::Node, source: &str) -> Vec<Member> {
                 .child_by_field_name("value")
                 .map(|value| parse_expr_node(value, source));
             Some(Member::Field(FieldDecl {
+            original_type_use: None,
                 name: expression_identifier_name(&name),
                 ty: type_with_declarator_array_dimensions(&ty, declaration_text, &name),
                 modifiers: modifiers.clone(),
@@ -1191,6 +1202,7 @@ fn parse_constructor_decl(
     diagnostics: &mut DiagnosticBag,
 ) -> ConstructorDecl {
     ConstructorDecl {
+            original_type_context: None,
         name: field_text(node, "name", source).unwrap_or_else(|| "Unknown".to_string()),
         rust_name: None,
         type_params: parse_type_parameter_names(node, source),
@@ -1234,6 +1246,7 @@ fn parse_method_decl(
     diagnostics: &mut DiagnosticBag,
 ) -> MethodDecl {
     MethodDecl {
+            original_type_context: None,
         name: field_text(node, "name", source).unwrap_or_else(|| "unknown".to_string()),
         rust_name: None,
         type_params: parse_type_parameter_names(node, source),
@@ -1741,6 +1754,7 @@ fn parse_resource_declaration_text(src: &str) -> Option<Stmt> {
     let left = left.trim();
     let (ty, name) = left.rsplit_once(char::is_whitespace)?;
     Some(Stmt::VarDecl {
+                original_span: Default::default(),
         ty: parse_type(ty.trim()),
         name: to_snake_case(name.trim()),
         source_name: expression_identifier_name(name.trim()),
@@ -1948,6 +1962,7 @@ fn parse_local_var_decls(node: tree_sitter::Node, source: &str) -> Vec<Stmt> {
                 .child_by_field_name("value")
                 .map(|value| parse_expr_node(value, source));
             Stmt::VarDecl {
+                original_span: span(declarator),
                 ty: type_with_declarator_array_dimensions(&ty, declaration_text, &name),
                 name: to_snake_case(&name),
                 source_name: expression_identifier_name(&name),

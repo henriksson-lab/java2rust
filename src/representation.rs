@@ -6214,6 +6214,7 @@ class PlainFieldMap {
             args: Vec::new(),
         };
         let field = crate::java_ir::FieldDecl {
+            original_type_use: None,
             name: "node".to_string(),
             ty: node_type.clone(),
             modifiers: Vec::new(),
@@ -6221,6 +6222,7 @@ class PlainFieldMap {
             span: Span::default(),
         };
         let alias = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: node_type,
             name: "alias".to_string(),
             source_name: "alias".to_string(),
@@ -6268,6 +6270,7 @@ class PlainFieldMap {
     #[test]
     fn class_statement_reference_alias_loses_field_provenance_on_reassignment() {
         let alias = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::Named {
                 name: "Node".to_string(),
                 args: Vec::new(),
@@ -6447,6 +6450,7 @@ class PlainFieldMap {
             implements: Vec::new(),
             permits: Vec::new(),
             members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                 name: method.to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -6554,6 +6558,7 @@ class PlainFieldMap {
             qualifier: None,
             args: Vec::new(),
             body: Some(vec![Member::Method(MethodDecl {
+            original_type_context: None,
                 name: "run".to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -6578,6 +6583,7 @@ class PlainFieldMap {
                 class_type(
                     "UseTask",
                     vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "make".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -6616,6 +6622,7 @@ class PlainFieldMap {
             qualifier: None,
             args: Vec::new(),
             body: Some(vec![Member::Method(MethodDecl {
+            original_type_context: None,
                 name: "run".to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -6645,6 +6652,7 @@ class PlainFieldMap {
                 class_type(
                     "UseTask",
                     vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "make".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),

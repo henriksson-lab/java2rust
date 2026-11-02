@@ -99,6 +99,7 @@ impl SourceLocalSlots {
         ) -> Option<()> {
             match stmt {
                 Stmt::VarDecl {
+                    original_span: _,
                     is_final,
                     ty,
                     name,

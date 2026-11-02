@@ -81,6 +81,7 @@ pub enum Member {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldDecl {
+    pub original_type_use: Option<crate::original_java_authority::OriginalTypeUseId>,
     pub name: String,
     pub ty: JavaType,
     pub modifiers: Vec<Modifier>,
@@ -104,6 +105,7 @@ impl FieldDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MethodDecl {
+    pub original_type_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
     pub name: String,
     pub rust_name: Option<String>,
     pub type_params: Vec<String>,
@@ -124,6 +126,7 @@ impl MethodDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstructorDecl {
+    pub original_type_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
     pub name: String,
     pub rust_name: Option<String>,
     pub type_params: Vec<String>,
@@ -230,6 +233,7 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     VarDecl {
+        original_span: Span,
         /// Source declaration fact; a final primitive/String constant can be
         /// folded by javac without allocating a JVM local register.
         is_final: bool,

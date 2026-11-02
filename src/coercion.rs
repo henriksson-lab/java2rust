@@ -343,6 +343,8 @@ pub enum Coercion {
         trait_name: String,
     },
     EraseObject,
+    BoxCanonicalErasedHeader,
+    LocalizeCanonicalErasedHeader,
     EraseSequenceReference { policy: crate::conversion_plan::SequenceErasurePolicy },
     CheckedSequenceCast { synchronized: bool },
     EraseSynchronizedObject,
@@ -903,6 +905,8 @@ impl DispatchCoercionPolicy {
             }
             DispatchCoercionPolicy::EraseObject => vec![Coercion::EraseObject],
             DispatchCoercionPolicy::CheckedSequenceCast { synchronized } => vec![Coercion::CheckedSequenceCast { synchronized: *synchronized }],
+            DispatchCoercionPolicy::BoxCanonicalErasedHeader=>vec![Coercion::BoxCanonicalErasedHeader],
+            DispatchCoercionPolicy::LocalizeCanonicalErasedHeader=>vec![Coercion::LocalizeCanonicalErasedHeader],
             DispatchCoercionPolicy::EraseSynchronizedObject => vec![Coercion::EraseSynchronizedObject],
             DispatchCoercionPolicy::LocalizeSynchronizedObject => vec![Coercion::LocalizeSynchronizedObject],
             DispatchCoercionPolicy::CloneHierarchyToErasedObject => {
@@ -17467,6 +17471,8 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
                 vec![zero_arg_method_projection(expr, "as_ref")],
             )),
         ),
+        Coercion::BoxCanonicalErasedHeader=>erased_object_box_projection(expr),
+        Coercion::LocalizeCanonicalErasedHeader=>zero_arg_method_projection(expr,"local_view"),
         Coercion::EraseSynchronizedObject => function_call_projection(
             RustExpr::path(["JavaSyncErasedReference", "new"]), vec![expr],
         ),

@@ -1698,6 +1698,7 @@ mod tests {
 
     fn method(name: &str, params: Vec<JavaType>, rust_name: &str) -> Member {
         Member::Method(MethodDecl {
+            original_type_context: None,
             name: name.to_string(),
             rust_name: Some(rust_name.to_string()),
             type_params: Vec::new(),
@@ -1725,6 +1726,7 @@ mod tests {
 
     fn field(name: &str) -> Member {
         Member::Field(FieldDecl {
+            original_type_use: None,
             name: name.to_string(),
             ty: JavaType::Primitive(PrimitiveType::Int),
             modifiers: Vec::new(),

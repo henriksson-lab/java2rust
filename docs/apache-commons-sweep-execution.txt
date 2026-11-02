@@ -6,6 +6,26 @@ Gamma/Combinatorics module scopes. Field and earlier corpus evidence remain
 separate preservation requirements. Earlier sections below retain their dated
 baseline state; they do not override the latest measured state here.
 
+Latest verified source batch after R30: owned raw-reference storage
+
+An optional owned-Javac authority and original syntax provenance establish exact
+raw native collection declarations. A distinct erased-header axis keeps physical
+reference storage separate from payload/native allocation; typed source/String/
+null producers and copy/view consumers use real canonical headers. CLI opt-in
+requires JAVA2RUST_ORIGINAL_ANALYSIS_JDK, rejects summary-only original authority,
+uses guarded empty helper compile paths and isolates actual analysis executions.
+No serialized observations mint authority; unknown legacy ingress remains rejected.
+
+Private corrected/rebased lineage126 distinct checks passes, including all66
+prior main controls; main repeats16 relevant tests and check --tests0 under2152
+unchanged executable-input hashes/modes/census. The actual normal main producer
+is e4f463f6c2495e76caea347377e39130b1e2e9eefad15f0061930e13c55e07d1,
+identical to the tested private binary. Final source/evidence audit:
+.tmp/commons-sweep/s41/raw-canonical-main-integration/final-main-audit.json.
+This is one verified canonical raw-copy slice, not full CLI/Any/query/subclass
+acceptance. No fresh broad measurement follows this batch yet. Root HANDOVER.txt
+records paused private work and architectural gaps; all8 targets remain required.
+
 Latest R30, exact committed source de34d8a (2147 executable inputs)
 
 One frozen opt1/debug0 translator, SHA256

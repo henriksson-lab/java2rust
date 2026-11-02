@@ -4792,6 +4792,7 @@ mod tests {
                     implements: Vec::new(),
                     permits: Vec::new(),
                     members: vec![Member::Field(FieldDecl {
+            original_type_use: None,
                         name: "held".to_string(),
                         ty: JavaType::Named {
                             name: "Item".to_string(),

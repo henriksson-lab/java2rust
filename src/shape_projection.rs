@@ -90,6 +90,7 @@ pub(crate) fn native_collection_storage_value_shape(
     projected.ownership = shape.ownership;
     projected.native_allocation = shape.native_allocation;
     projected.nested_native_allocations = shape.nested_native_allocations;
+    projected.erased_reference_storage = shape.erased_reference_storage;
     projected.view = shape.view;
     projected.mutability = shape.mutability;
     projected.nested_collection_views = shape.nested_collection_views;

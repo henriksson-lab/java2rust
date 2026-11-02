@@ -142,6 +142,8 @@ pub mod signature;
 pub mod slot_policy;
 pub mod slot_render;
 pub mod slot_shape;
+pub mod original_java_authority;
+pub mod erased_reference_storage;
 mod source_callbacks;
 mod source_callback_erasure;
 mod source_constant_values;
@@ -506,6 +508,11 @@ pub fn translate_source(source: &str) -> Translation {
 }
 
 pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Translation {
+    if let Some(context)=&external_facts.original_raw_collection_context
+        && let Err(reason)=context.validate_original_sources(&[source]) {
+        let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
+        return Translation{rust:String::new(),diagnostics};
+    }
     let mut parsed = parser::parse_java_source(source);
     prepare_program_after_parse(&mut parsed.program, source);
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
@@ -580,6 +587,10 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
 ) -> Translation {
+    if let Some(context)=&external_facts.original_raw_collection_context {
+        let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
+    }
     let mut parsed = parser::parse_java_source(source);
     prepare_program_after_parse(&mut parsed.program, source);
     let mut summary_program = Program::default();
@@ -720,6 +731,13 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     external_facts: &FactSet,
     options: &BatchTranslationOptions,
 ) -> BatchTranslationReport {
+    if let Some(context)=&external_facts.original_raw_collection_context {
+        let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_original_sources(&sources){
+            let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
+            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+        }
+    }
     let batch_start = Instant::now();
     let event_sink = options.event_sink();
     let mut timings = BatchTranslationTimings::default();
@@ -973,6 +991,10 @@ fn effective_external_facts_with_stdlib(
 ) -> FactSet {
     let mut effective = stdlib::rust_stdlib_signature_facts();
     effective.extend_from(external_facts.clone());
+    if effective.original_raw_collection_context.as_ref().is_some_and(|context|!context.declarations().is_empty()){
+        effective.java_string_identity_representation=true;
+    }
+
     if let Some(summary_facts) = summary_facts {
         effective.extend_from(summary_facts);
     }
@@ -1883,6 +1905,7 @@ fn local_type_with_synthetic_capture_constructor(
         .iter()
         .map(|capture| {
             Member::Field(java_ir::FieldDecl {
+            original_type_use: None,
                 name: capture.name.clone(),
                 ty: capture.ty.clone(),
                 modifiers: vec![java_ir::Modifier::Private, java_ir::Modifier::Final],
@@ -1892,6 +1915,7 @@ fn local_type_with_synthetic_capture_constructor(
         })
         .collect::<Vec<_>>();
     members.push(Member::Constructor(java_ir::ConstructorDecl {
+            original_type_context: None,
         name: local.name.clone(),
         rust_name: Some("new".to_string()),
         type_params: Vec::new(),

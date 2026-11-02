@@ -502,6 +502,7 @@ mod tests {
 
     fn test_field(name: &str, modifiers: Vec<Modifier>) -> Member {
         Member::Field(FieldDecl {
+            original_type_use: None,
             name: name.to_string(),
             ty: JavaType::Primitive(PrimitiveType::Int),
             modifiers,

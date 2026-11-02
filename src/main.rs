@@ -206,7 +206,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let (external_facts, fact_diagnostics) = match load_external_inputs(&external_inputs) {
+    let (mut external_facts, fact_diagnostics) = match load_external_inputs(&external_inputs) {
         Ok(inputs) => inputs,
         Err(err) => {
             eprintln!("{err}");
@@ -229,6 +229,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
+    if let Err(error)=install_owned_original_analysis(&mut external_facts,&[source_path.clone()],&context_dirs,&context_summary_dirs,&context_dir_packages,source_encoding){eprintln!("{error}");return ExitCode::from(1);}
     let translation = if context_sources.is_empty() && context_summary_sources.is_empty() {
         new_java2rust::translate_source_with_facts(&source, &external_facts)
     } else {
@@ -719,7 +720,7 @@ fn run_translate_batch(
     )?;
 
     let fact_start = Instant::now();
-    let (external_facts, fact_diagnostics) = load_external_inputs(external_inputs)?;
+    let (mut external_facts, fact_diagnostics) = load_external_inputs(external_inputs)?;
     append_batch_phase_event(
         phase_events_path,
         "batch_external_facts",
@@ -731,6 +732,7 @@ fn run_translate_batch(
     let context_load_start = Instant::now();
     let context_sources = load_context_sources(context_dirs, &[], source_encoding)?;
     let context_summary_sources = load_context_sources(context_summary_dirs, context_dir_packages, source_encoding)?;
+    install_owned_original_analysis(&mut external_facts,&primary_sources.iter().map(|source|source.path().to_owned()).collect::<Vec<_>>(),context_dirs,context_summary_dirs,context_dir_packages,source_encoding)?;
     append_batch_phase_event(
         phase_events_path,
         "batch_context_load",
@@ -3463,4 +3465,96 @@ pub fn multiply(
         let err = load_external_fact_providers(&inputs, &mut config).unwrap_err();
         assert!(err.contains("unknown built-in external pack: missing-pack"));
     }
+}
+
+/// Optional authority is minted by this process from the actual original input
+/// universe. No text facts/JSON file can manufacture a verified binding.
+fn install_owned_original_analysis(
+    facts: &mut new_java2rust::facts::FactSet,
+    primary_paths: &[String],
+    context_dirs: &[String],
+    summary_dirs: &[String],
+    packages: &[ContextDirPackage],
+    encoding: SourceEncoding,
+) -> Result<(), String> {
+    let Some(jdk) = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_JDK") else {
+        return Ok(());
+    };
+    if !summary_dirs.is_empty() || !packages.is_empty() {
+        return Err("original_java_authority_summary_requires_original_mapping: caller-supplied summaries cannot certify original inherited member scope; provide an independent original compilation universe".into());
+    }
+    let mut paths = primary_paths.to_vec();
+    for root in context_dirs.iter().chain(summary_dirs) {
+        collect_java_paths(root, &mut paths)?;
+    }
+    for package in packages {
+        collect_java_paths_for_package(
+            &package.path,
+            &package.package_prefix,
+            &mut paths,
+            encoding,
+        )?;
+    }
+    let mut paths = paths
+        .into_iter()
+        .map(|path| {
+            PathBuf::from(path)
+                .canonicalize()
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.sort();
+    paths.dedup();
+    let parsed = paths
+        .iter()
+        .map(|path| {
+            encoding
+                .read(path)
+                .map(|source| {
+                    (
+                        path.clone(),
+                        new_java2rust::parser::parse_java_source(&source),
+                    )
+                })
+                .map_err(|error| format!("original source {}: {error}", path.display()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let workspace = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            env::temp_dir().join(format!(
+                "java2rust-owned-original-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
+        });
+    let environment = Arc::new(
+        new_java2rust::original_java_authority::VerifiedOriginalEnvironment::analyze(
+            &new_java2rust::original_java_authority::OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from(jdk),
+                source_files: paths,
+                encoding: match encoding {
+                    SourceEncoding::Utf8 => {
+                        new_java2rust::original_java_authority::OriginalEncoding::Utf8
+                    }
+                    SourceEncoding::Iso8859_1 => {
+                        new_java2rust::original_java_authority::OriginalEncoding::Iso8859_1
+                    }
+                },
+                workspace,
+            },
+        )?,
+    );
+    facts.original_raw_collection_context = Some(
+        environment.raw_collection_context(
+            &parsed
+                .iter()
+                .map(|(path, unit)| (path.clone(), unit))
+                .collect::<Vec<_>>(),
+        )?,
+    );
+    Ok(())
 }

@@ -2,6 +2,29 @@ Apache Commons corpus roadmap — 2026-11-02
 
 Current checked state
 
+The latest checked-in batch adds owned original-Java binding analysis and a
+separate canonical erased-reference storage axis. Actual original declaration
+provenance survives parser/IR rewrites; typed source references, JavaString and
+null preserve identity through raw-list storage, copies and unmodifiable views.
+Native ownership comes from an actual trusted-JDK analysis, never imported JSON
+or a same-spelled type. The opt-in CLI uses JAVA2RUST_ORIGINAL_ANALYSIS_JDK;
+summary-only inputs are refused until independently mapped to original sources.
+Helper compilation uses explicit empty class/source paths, and independent
+analysis executions cannot union partial authority. Arbitrary legacy Any ingress,
+raw queries/removals, subclass virtual toArray and opaque generic transport remain
+unfinished; this is not full CLI acceptance.
+
+The rebased source lineage passes126 distinct checks (57 distinct library
+controls,2 actual runtime paths,1 summary-negative control,66 preservation).
+Main repeats12 authority +3 runtime/summary +1 nullable-asList checks and cargo
+check --tests; all2152 executable input hashes/modes/census remain unchanged.
+Its normal producer SHA256 e4f463f6c2495e76caea347377e39130b1e2e9eefad15f0061930e13c55e07d1
+is byte-identical to the tested private producer. Evidence:
+.tmp/commons-sweep/s41/raw-canonical-main-integration/final-main-audit.json.
+No corpus was rerun after this batch. R30 below remains the last broad reference.
+Private generic/initializer and typed Consumer WRITE work are not promoted.
+Read root HANDOVER.txt before continuing; the goal is paused for transfer.
+
 Latest source batch passes66 distinct focused checks and cargo check --tests,
 with2147 source/runtime/test/script/Cargo hashes, modes, symlinks and exact census
 unchanged. It repairs conditional native qualifiers escaping generic binders,

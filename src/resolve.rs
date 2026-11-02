@@ -795,6 +795,7 @@ fn materialize_inherited_interface_contracts(program: &mut Program) {
             }
         }
         Some(MethodDecl {
+            original_type_context: None,
             name: shape.method().into(),
             rust_name: None,
             type_params: vec![],
@@ -985,6 +986,7 @@ fn materialize_platform_number_defaults(program: &mut Program, symbols: &Program
                 continue;
             }
             ty.members.push(Member::Method(MethodDecl {
+            original_type_context: None,
                 name: name.into(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -1021,6 +1023,7 @@ fn materialize_platform_number_defaults(program: &mut Program, symbols: &Program
                     continue;
                 }
                 ty.members.push(Member::Method(MethodDecl {
+            original_type_context: None,
                     name: name.into(),
                     rust_name: None,
                     type_params: Vec::new(),

@@ -836,6 +836,7 @@ mod tests {
 
     fn decl(name: &str, init: Expr) -> Stmt {
         Stmt::VarDecl {
+                original_span: Default::default(),
             name: name.to_string(),
             source_name: name.to_string(),
             ty: crate::java_ir::JavaType::String,
@@ -889,6 +890,7 @@ mod tests {
 
     fn int_decl(name: &str, init: i32) -> Stmt {
         Stmt::VarDecl {
+                original_span: Default::default(),
             name: name.to_string(),
             source_name: name.to_string(),
             ty: crate::java_ir::JavaType::Primitive(crate::java_ir::PrimitiveType::Int),

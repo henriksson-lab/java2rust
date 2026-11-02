@@ -367,6 +367,7 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     ) {
         return rendered;
     }
+    if let Some(rendered) = canonical_local_erased_object_slot_rust_type(shape, &effective_facts) { return rendered; }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, &effective_facts) {
         return rendered;
     }
@@ -410,9 +411,10 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     {
         return rendered;
     }
-    if !shape.nested_native_allocations.is_empty() {
+    if !shape.nested_native_allocations.is_empty() || shape.erased_reference_storage.has_nested() {
         let mut outer = shape.clone();
         outer.nested_native_allocations.clear();
+        outer.erased_reference_storage=outer.erased_reference_storage.root_only();
         let rendered = rust_type_for_slot_with_effective_facts_and_representations(
             &outer,
             facts,
@@ -740,6 +742,7 @@ pub fn rust_type_for_slot_with_effective_facts(
     ) {
         return rendered;
     }
+    if let Some(rendered) = canonical_local_erased_object_slot_rust_type(shape, facts) { return rendered; }
     if let Some(rendered) = synchronized_erased_object_slot_rust_type(shape, facts) {
         return rendered;
     }
@@ -764,9 +767,10 @@ pub fn rust_type_for_slot_with_effective_facts(
     if let Some(rendered) = list_interface_slot_rust_type(shape, facts, None) {
         return rendered;
     }
-    if !shape.nested_native_allocations.is_empty() {
+    if !shape.nested_native_allocations.is_empty() || shape.erased_reference_storage.has_nested() {
         let mut outer = shape.clone();
         outer.nested_native_allocations.clear();
+        outer.erased_reference_storage=outer.erased_reference_storage.root_only();
         let rendered = rust_type_for_slot_with_effective_facts(&outer, facts);
         return project_nested_native_allocations(shape, facts, rendered);
     }
@@ -997,6 +1001,20 @@ pub(crate) fn semantic_hash_collection_base(ty: &JavaType) -> Option<&'static st
 /// Overlay solved physical child slots on the canonical rendered payload. Keep
 /// its nullability, dispatch and equality carriers instead of rebuilding child
 /// types from Java spellings without representation context.
+fn canonical_local_erased_object_slot_rust_type(shape:&RustSlotShape,facts:&EffectiveFacts<'_>)->Option<RustType> {
+    if shape.native_allocation.sync()
+        || shape.erased_reference_storage.at(&[])!=crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+        || !facts.native_erased_object_carrier(&shape.java_ty) { return None; }
+    let value=RustType::Named("JavaErasedValue".into());
+    let nullable=shape.optional_element_type().is_some();
+    let borrowed=matches!(shape.ownership,OwnershipShape::SharedBorrow|OwnershipShape::MutableBorrow);
+    let carrier=borrowed && shape.borrow_target==crate::slot_shape::BorrowTarget::Carrier;
+    let reference=|inner|RustType::Ref{mutable:shape.ownership==OwnershipShape::MutableBorrow,lifetime:None,inner:Box::new(inner)};
+    if carrier { return Some(reference(if nullable{RustType::Option(Box::new(value))}else{value})); }
+    let value=if borrowed{reference(value)}else{value};
+    Some(if nullable{RustType::Option(Box::new(value))}else{value})
+}
+
 fn synchronized_erased_object_slot_rust_type(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
@@ -1041,12 +1059,13 @@ fn project_nested_native_allocations(
             }
             return RustType::Option(Box::new(wrap_child(&element, facts, *inner)));
         }
-        synchronized_erased_object_slot_rust_type(shape, facts)
+        canonical_local_erased_object_slot_rust_type(shape,facts)
+            .or_else(|| synchronized_erased_object_slot_rust_type(shape, facts))
             .or_else(|| synchronized_functional_slot_rust_type(shape, facts, |_| rendered.clone()))
             .or_else(|| native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()))
             .unwrap_or(rendered)
     }
-    if shape.nested_native_allocations.is_empty() {
+    if shape.nested_native_allocations.is_empty() && !shape.erased_reference_storage.has_nested() {
         return rendered;
     }
     let java_ty = shape
@@ -4220,7 +4239,8 @@ pub(crate) fn rust_type_for_source_generic_argument(
             return RustType::Option(Box::new(wrap(&element, facts, *inner)));
         }
         let rendered = project_nested_native_allocations(shape, facts, rendered);
-        synchronized_erased_object_slot_rust_type(shape, facts)
+        canonical_local_erased_object_slot_rust_type(shape,facts)
+            .or_else(|| synchronized_erased_object_slot_rust_type(shape, facts))
             .or_else(|| native_allocation_slot_rust_type(shape, facts, |_| rendered.clone()))
             .unwrap_or(rendered)
     }
@@ -5323,6 +5343,7 @@ class ConcreteReader extends Reader<Item> {}
         let shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -5388,6 +5409,7 @@ class ConcreteReader extends Reader<Item> {}
         let shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -5849,6 +5871,7 @@ class ConcreteReader extends Reader<Item> {}
         let shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -5877,6 +5900,7 @@ class ConcreteReader extends Reader<Item> {}
         let shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),

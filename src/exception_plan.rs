@@ -1542,6 +1542,7 @@ fn stmt_has_unhandled_expression_effect<E: Clone>(
                     if let (Some(learn), Some(ty)) = (effect.learn, catch.types.first()) {
                         learn(
                             &Stmt::VarDecl {
+                original_span: Default::default(),
                                 ty: ty.clone(),
                                 name: catch.name.clone(),
                                 source_name: catch.source_name.clone(),
@@ -1621,6 +1622,7 @@ fn stmt_has_unhandled_expression_effect<E: Clone>(
             if let Some(learn) = effect.learn {
                 learn(
                     &Stmt::VarDecl {
+                original_span: Default::default(),
                         ty: var_type.clone(),
                         name: var_name.clone(),
                         source_name: source_var_name.clone(),
@@ -6010,6 +6012,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
 
     fn test_method(java_name: &str, rust_name: Option<&str>) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: java_name.to_string(),
             rust_name: rust_name.map(str::to_string),
             type_params: Vec::new(),
@@ -7115,6 +7118,7 @@ class ResourceCatch {
     fn try_resource_helpers_stay_inside_exception_plan() {
         let resources = vec![
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::Unknown("AutoCloseable".to_string()),
                 name: "input".to_string(),
@@ -7123,6 +7127,7 @@ class ResourceCatch {
                 binding: None,
             },
             Stmt::VarDecl {
+                original_span: Default::default(),
                 is_final: false,
                 ty: JavaType::Unknown("AutoCloseable".to_string()),
                 name: "output".to_string(),

@@ -13725,6 +13725,7 @@ mod type_lookup_tests {
     #[test]
     fn method_type_param_bounds_use_owner_package_before_ambiguous_simple_peer() {
         let method = MethodDecl {
+            original_type_context: None,
             name: "id".to_string(),
             rust_name: Some("id".to_string()),
             return_type: JavaType::Void,

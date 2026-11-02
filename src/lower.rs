@@ -1644,6 +1644,7 @@ fn local_type_with_capture_constructor(local: &TypeDecl, owner: &CaptureOwner) -
         .iter()
         .map(|capture| {
             Member::Field(FieldDecl {
+            original_type_use: None,
                 name: capture.name.clone(),
                 ty: capture.ty.clone(),
                 modifiers: vec![Modifier::Private, Modifier::Final],
@@ -1653,6 +1654,7 @@ fn local_type_with_capture_constructor(local: &TypeDecl, owner: &CaptureOwner) -
         })
         .collect::<Vec<_>>();
     members.push(Member::Constructor(ConstructorDecl {
+            original_type_context: None,
         name: local.name.clone(),
         rust_name: Some("new".to_string()),
         type_params: Vec::new(),
@@ -15187,6 +15189,7 @@ fn substitute_source_constructor_param_stmt_vars_by_name_compat(
 ) -> Stmt {
     match stmt {
         Stmt::VarDecl {
+                original_span,
             ty,
             name,
             initializer,
@@ -15194,6 +15197,7 @@ fn substitute_source_constructor_param_stmt_vars_by_name_compat(
             binding,
             is_final,
         } => Stmt::VarDecl {
+                original_span: *original_span,
             ty: ty.clone(),
             name: name.clone(),
             source_name: source_name.clone(),
@@ -51577,6 +51581,7 @@ fn lower_args_with_plan_and_source_callbacks(
                     }
                     let actual_shape = creation_actual_shape.as_ref()
                         .unwrap_or(&actual_shapes[index]);
+                    if let Some(value)=lower_canonical_erased_reference_for_slot(arg,env,&argument_slot(shape.clone()),ctx,&ExprRefinements::default()){return value;}
                     if let Some(value) = lower_managed_self_erasure_for_slot(
                         arg,
                         &argument_slot(shape.clone()),
@@ -54996,6 +55001,15 @@ fn lower_argument_for_explicit_slot(
     slot: Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if let Some(value)=lower_canonical_erased_reference_for_slot(arg,env,&slot,ctx,&ExprRefinements::default()){return value;}
+    if let Some(target)=slot_target_shape(&slot)
+        && crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&target.java_ty) {
+        let actual=physical_call_value_shape(arg,env,ctx);
+        if crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts) {
+            let value=lower_expr_for_slot(arg,env,slot.clone(),ctx);
+            return adapt_reused_owned_argument(value,arg,target,Some(&actual),env,ctx);
+        }
+    }
     if let Some(value) = lower_managed_self_erasure_for_slot(arg, &slot, ctx) {
         return value;
     }
@@ -69593,7 +69607,7 @@ enum CloneRecoveryDecision {
     NoRecovery,
     CopyErasedReference {
         nullable: bool,
-        synchronized: bool,
+        canonical_header: bool,
     },
     CloneOptionalBeforeConsumingUnwrap {
         name: String,
@@ -69690,6 +69704,12 @@ fn clone_recovery_decision_for_argument(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> CloneRecoveryDecision {
+    if target_shape.ownership==OwnershipShape::Owned
+        && actual_shape.is_some_and(|actual|crate::erased_reference_storage::canonical_header_slot(actual,ctx.facts))
+        && (reused_erased_object_value_argument_needs_clone(source,env,ctx) || reused_owned_argument_needs_clone(source,target_shape,actual_shape,env,ctx)) {
+        return CloneRecoveryDecision::CopyErasedReference{nullable:actual_shape.is_some_and(|a|a.optional_element_type().is_some()),canonical_header:true};
+    }
+
     if target_shape.optional_element_type().is_some()
         && matches!(rust_type_for_slot_with_facts_and_representations(
             target_shape, ctx.facts, ctx.representations,
@@ -69924,11 +69944,11 @@ fn audited_clone_recovery_decision(idempotence: CloneRecoveryIdempotence) -> Clo
 }
 
 fn apply_clone_recovery_decision(lowered: RustExpr, decision: CloneRecoveryDecision) -> RustExpr {
-    if let CloneRecoveryDecision::CopyErasedReference { nullable, synchronized } = decision {
+    if let CloneRecoveryDecision::CopyErasedReference { nullable, canonical_header } = decision {
         if crate::coercion::rust_expr_has_clone_recovery(&lowered) {
             return lowered;
         }
-        if synchronized {
+        if canonical_header {
             // This physical carrier is already a complete transferable
             // reference. Clone its header (and optional null), not local Any.
             return apply_clone_projection(lowered);
@@ -71022,9 +71042,7 @@ fn clone_reused_reference_before_carrier_conversion(
                         lower_expr(source, env, ctx),
                         CloneRecoveryDecision::CopyErasedReference {
                             nullable: false,
-                            synchronized: actual.native_allocation.sync()
-                                && crate::effective_facts::EffectiveFacts::new(ctx.facts)
-                                    .native_erased_object_carrier(&actual.java_ty),
+                            canonical_header: crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts),
                         },
                     )
                 } else {
@@ -71079,9 +71097,7 @@ fn clone_recovery_decision_for_value(
         if shape_is_erased_object_value_like(target_shape) {
             return CloneRecoveryDecision::CopyErasedReference {
                 nullable: target_shape.optional_element_type().is_some(),
-                synchronized: target_shape.native_allocation.sync()
-                    && crate::effective_facts::EffectiveFacts::new(ctx.facts)
-                        .native_erased_object_carrier(&target_shape.java_ty),
+                canonical_header: crate::erased_reference_storage::canonical_header_slot(target_shape,ctx.facts),
             };
         }
         CloneRecoveryDecision::ApplyRecoveryCoercion {
@@ -76694,6 +76710,11 @@ fn lower_generic_reference_identity(
         return None;
     }
     let borrow = |expr: &Expr, shape: &RustSlotShape| {
+        if crate::erased_reference_storage::canonical_header_slot(shape,ctx.facts) {
+            let mut target=shape.clone();target.ownership=OwnershipShape::Owned;
+            let value=lower_argument_for_explicit_slot(expr,env,argument_slot(target),ctx);
+            return if shape.optional_element_type().is_some(){receiver_method_call_projection_exact(value,"as_ref",vec![])}else{option_some_projection(force_shared_borrow_projection(value))};
+        }
         if enum_carrier(shape) {
             // Enum metadata and source discriminants copy canonical constant
             // handles. Materialize that actual carrier before borrowing: a
@@ -86374,6 +86395,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
     if let Some((value, actual)) = lower_native_string_regex(expr, env, ctx) {
         if matches!(actual.java_ty, JavaType::Array(_)) && slot_target_shape(&slot).is_some_and(|target| target.native_allocation.shared()) {
             let class=reifiable_runtime_type_descriptor(&actual.java_ty,ctx);
@@ -109240,6 +109262,9 @@ fn lower_sequence_get_call_expr_for_slot(
         borrowed_actual
     };
     actual.inherit_native_collection_child(&receiver_shape, 0);
+    if crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts) {
+        return Some(apply_expr_to_slot_via_plan(get_expr,actual,slot,ctx.facts));
+    }
     if let Some(adapted) =
         lower_nullable_sequence_get_for_required_slot(get_expr.clone(), &actual, slot, ctx)
     {
@@ -124250,6 +124275,7 @@ class Child extends Base {}
         let mut names = std::collections::HashSet::from(["self".to_string()]);
         collect_stmt_read_names(
             &[Stmt::VarDecl {
+                original_span: Default::default(),
                 ty: JavaType::String,
                 name: "self__".to_string(),
                 source_name: "self".to_string(),
@@ -124994,6 +125020,7 @@ class Child extends Base {}
 
     fn static_final_field(name: &str, ty: JavaType) -> Member {
         Member::Field(FieldDecl {
+            original_type_use: None,
             name: name.to_string(),
             ty,
             modifiers: vec![Modifier::Static, Modifier::Final],
@@ -125004,6 +125031,7 @@ class Child extends Base {}
 
     fn static_final_array_field(name: &str, ty: JavaType) -> Member {
         Member::Field(FieldDecl {
+            original_type_use: None,
             name: name.to_string(),
             ty,
             modifiers: vec![Modifier::Static, Modifier::Final],
@@ -125014,6 +125042,7 @@ class Child extends Base {}
 
     fn instance_field(name: &str, ty: JavaType) -> Member {
         Member::Field(FieldDecl {
+            original_type_use: None,
             name: name.to_string(),
             ty,
             modifiers: Vec::new(),
@@ -125024,6 +125053,7 @@ class Child extends Base {}
 
     fn static_void_method(name: &str) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: name.to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -125039,6 +125069,7 @@ class Child extends Base {}
 
     fn static_int_method_with_param(name: &str, param_ty: JavaType) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             name: name.to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -125060,6 +125091,7 @@ class Child extends Base {}
 
     fn instance_void_method(name: &str) -> MethodDecl {
         MethodDecl {
+            original_type_context: None,
             modifiers: Vec::new(),
             ..static_void_method(name)
         }
@@ -125067,6 +125099,7 @@ class Child extends Base {}
 
     fn interface_method_with_param(name: &str, param_ty: JavaType) -> Member {
         Member::Method(MethodDecl {
+            original_type_context: None,
             name: name.to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -125088,6 +125121,7 @@ class Child extends Base {}
 
     fn zero_arg_constructor(name: &str, statements: Vec<Stmt>) -> Member {
         Member::Constructor(ConstructorDecl {
+            original_type_context: None,
             name: name.to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -125582,6 +125616,7 @@ interface Joined extends Relay<String>, Named {}
                 },
                 TypeDecl {
                     members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "m".to_string(),
                         rust_name: Some("m".to_string()),
                         type_params: Vec::new(),
@@ -125821,6 +125856,7 @@ interface Joined extends Relay<String>, Named {}
                 RustSlotShape {
                     native_allocation: Default::default(),
                     nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
                     nested_collection_views: Default::default(),
             nominal_java_ty: None,
                     borrow_target: Default::default(),
@@ -125883,6 +125919,7 @@ interface Joined extends Relay<String>, Named {}
         let object_shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -125941,6 +125978,7 @@ interface Joined extends Relay<String>, Named {}
             RustSlotShape {
                 native_allocation: Default::default(),
                 nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
                 nested_collection_views: Default::default(),
             nominal_java_ty: None,
                 borrow_target: Default::default(),
@@ -126000,6 +126038,7 @@ interface Joined extends Relay<String>, Named {}
         let object_shape = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -126657,6 +126696,7 @@ interface Joined extends Relay<String>, Named {}
     #[test]
     fn unsupported_source_constructor_handoff_refuses_ambiguous_context_owner() {
         let ctor = Member::Constructor(ConstructorDecl {
+            original_type_context: None,
             name: "Item".to_string(),
             rust_name: None,
             type_params: Vec::new(),
@@ -126876,6 +126916,7 @@ interface Joined extends Relay<String>, Named {}
                 },
                 TypeDecl {
                     members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                         name: "value".to_string(),
                         rust_name: None,
                         type_params: Vec::new(),
@@ -126936,6 +126977,7 @@ interface Joined extends Relay<String>, Named {}
             imports: Vec::new(),
             types: vec![TypeDecl {
                 members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                     name: "value".to_string(),
                     rust_name: None,
                     type_params: Vec::new(),
@@ -126992,6 +127034,7 @@ interface Joined extends Relay<String>, Named {}
             imports: Vec::new(),
             types: vec![TypeDecl {
                 members: vec![Member::Method(MethodDecl {
+            original_type_context: None,
                     name: "value".to_string(),
                     rust_name: None,
                     type_params: Vec::new(),
@@ -127151,6 +127194,7 @@ class Path {
             args: Vec::new(),
         };
         let singleton_field = Member::Field(FieldDecl {
+            original_type_use: None,
             name: "INSTANCE".to_string(),
             ty: config_ty.clone(),
             modifiers: vec![Modifier::Static],
@@ -127215,6 +127259,7 @@ class Path {
             imports: Vec::new(),
             types: vec![TypeDecl {
                 members: vec![Member::Field(FieldDecl {
+            original_type_use: None,
                     name: "INST".to_string(),
                     ty: log_space_ty.clone(),
                     modifiers: vec![Modifier::Static],
@@ -128034,6 +128079,7 @@ class Path {
     fn optional_current_method_display_shape_refuses_ambiguous_current_owner() {
         fn optional_string_method(name: &str) -> MethodDecl {
             MethodDecl {
+            original_type_context: None,
                 name: name.to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -128049,6 +128095,7 @@ class Path {
 
         fn optional_int_method(name: &str) -> MethodDecl {
             MethodDecl {
+            original_type_context: None,
                 return_type: JavaType::Nullable(Box::new(JavaType::Primitive(PrimitiveType::Int))),
                 ..optional_string_method(name)
             }
@@ -128194,6 +128241,7 @@ class Path {
     fn source_trivial_accessor_returned_field_shape_prefers_resolved_owner() {
         fn returned_field_method(name: &str, field: &str) -> MethodDecl {
             MethodDecl {
+            original_type_context: None,
                 name: name.to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -128368,6 +128416,7 @@ class Source {
     fn method_signature_for_owner_aliases_refuses_ambiguous_fallback_owner_alias() {
         fn static_string_method(name: &str) -> Member {
             Member::Method(MethodDecl {
+            original_type_context: None,
                 name: name.to_string(),
                 rust_name: None,
                 type_params: Vec::new(),
@@ -128564,6 +128613,7 @@ class Source {
     fn source_declared_instance_method_lookup_refuses_cross_program_ambiguous_owner() {
         fn renamed_instance_method(java_name: &str, rust_name: &str) -> MethodDecl {
             MethodDecl {
+            original_type_context: None,
                 rust_name: Some(rust_name.to_string()),
                 ..instance_void_method(java_name)
             }
@@ -129308,6 +129358,7 @@ class Source {
             types: vec![
                 TypeDecl {
                     members: vec![Member::Field(FieldDecl {
+            original_type_use: None,
                         name: "cached".to_string(),
                         ty: JavaType::Named {
                             name: "Item".to_string(),
@@ -129355,6 +129406,7 @@ class Source {
             types: vec![
                 TypeDecl {
                     members: vec![Member::Field(FieldDecl {
+            original_type_use: None,
                         name: "cached".to_string(),
                         ty: JavaType::Named {
                             name: "Missing".to_string(),
@@ -129482,6 +129534,7 @@ class Source {
     fn source_context_receiver_fallback_pairs_selected_signature_with_selected_overload() {
         fn instance_int_method_with_param(name: &str, param_ty: JavaType) -> MethodDecl {
             MethodDecl {
+            original_type_context: None,
                 modifiers: Vec::new(),
                 ..static_int_method_with_param(name, param_ty)
             }
@@ -130658,6 +130711,7 @@ class ResourceInitializerLiveness {
         ]));
         ctx.current_local_shapes = local_plans;
         let first = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -130670,6 +130724,7 @@ class ResourceInitializerLiveness {
             is_final: false,
         };
         let second = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -130720,6 +130775,7 @@ class ResourceInitializerLiveness {
         )]));
         ctx.current_local_shapes = local_plans;
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -130752,6 +130808,7 @@ class ResourceInitializerLiveness {
         )]));
         ctx.current_local_shapes = local_plans;
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "self__".to_string(),
             source_name: "self".to_string(),
@@ -130786,6 +130843,7 @@ class ResourceInitializerLiveness {
         )]));
         ctx.current_local_shapes = local_plans;
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -130818,6 +130876,7 @@ class ResourceInitializerLiveness {
         )]));
         ctx.current_local_shapes = local_plans;
         let stmt = Stmt::VarDecl {
+                original_span: Default::default(),
             ty: JavaType::String,
             name: "value".to_string(),
             source_name: "value".to_string(),
@@ -132294,6 +132353,7 @@ class ResourceInitializerLiveness {
         let block = Block {
             statements: vec![
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: list_ty.clone(),
                     name: "view".to_string(),
@@ -132305,6 +132365,7 @@ class ResourceInitializerLiveness {
                 },
                 Stmt::Expr(crate::parser::parse_expr("view.add(value)")),
                 Stmt::VarDecl {
+                original_span: Default::default(),
                     is_final: false,
                     ty: list_ty,
                     name: "fixed".to_string(),
@@ -139217,6 +139278,7 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
         let target = RustSlotShape {
             native_allocation: Default::default(),
             nested_native_allocations: Default::default(),
+            erased_reference_storage: Default::default(),
             nested_collection_views: Default::default(),
             nominal_java_ty: None,
             borrow_target: Default::default(),
@@ -140133,4 +140195,141 @@ mod boxed_boolean_unboxing_source_storage_tests {
         assert!(slot_java_type_is_shared_handle_with_representations(&source, &facts, &representations));
     }
 
+}
+
+/// Typed original-reference erasure. This is deliberately before generic Any
+/// conversion: an unknown Box<dyn Any> cannot acquire a canonical copy receipt.
+fn lower_canonical_erased_reference_for_slot(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    if target.ownership != OwnershipShape::Owned
+        || !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
+        || target.native_allocation.sync()
+    {
+        return None;
+    }
+    if matches!(expr, Expr::Literal(Literal::Null)) {
+        return None;
+    }
+    let actual = physical_call_value_shape(expr, env, ctx);
+    if crate::erased_reference_storage::canonical_header_slot(&actual, ctx.facts) {
+        return None;
+    }
+    let base = actual
+        .optional_element_type()
+        .unwrap_or_else(|| actual.java_ty.clone());
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.view = ViewShape::Native;
+    let native_string = base == JavaType::String && ctx.facts.java_string_identity_representation;
+    let mut expected = None;
+    let mut synchronized = false;
+    if !native_string {
+        let JavaType::Named { name, args } = &base else {
+            return None;
+        };
+        if !args.is_empty() {
+            return None;
+        }
+        let source = find_context_type_decl_by_erased_name(ctx, name)?;
+        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations)?;
+        let rendered = rust_type_for_slot_with_facts_and_representations(
+            &owned,
+            ctx.facts,
+            ctx.representations,
+        );
+        let required = if actual.optional_element_type().is_some() {
+            format!("Option<{}>", header.physical_header)
+        } else {
+            header.physical_header.clone()
+        };
+        if emit::emit_type(&rendered) != required {
+            return None;
+        }
+        if matches!(
+            actual.ownership,
+            OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
+        ) && actual.borrow_target != crate::slot_shape::BorrowTarget::Carrier
+        {
+            return None;
+        }
+        expected = Some(rendered);
+        synchronized = header.placement.sync();
+    }
+    let value = lower_argument_for_explicit_slot(expr, env, Slot::Argument(owned), ctx);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        None
+    };
+    let name = env.fresh_local_name("__java_canonical_erasure_source");
+    let convert = |source: RustExpr| {
+        if native_string {
+            function_call_projection(
+                RustExpr::path(["JavaErasedValue", "from_boxed_object"]),
+                vec![function_call_projection(
+                    RustExpr::path(["java_erase_local_native_sequence"]),
+                    vec![source],
+                )],
+            )
+        } else if synchronized {
+            receiver_method_call_projection_exact(
+                function_call_projection(
+                    RustExpr::path(["JavaSyncErasedReference", "from_native_reference"]),
+                    vec![source],
+                ),
+                "local_view",
+                vec![],
+            )
+        } else {
+            function_call_projection(
+                RustExpr::path(["JavaErasedValue", "from_native_reference"]),
+                vec![source],
+            )
+        }
+    };
+    let mut produced = target.clone();
+    produced.java_ty = JavaType::Named {
+        name: "java.lang.Object".into(),
+        args: vec![],
+    };
+    produced.ownership = OwnershipShape::Owned;
+    let adapted = if actual.optional_element_type().is_some() {
+        produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+        receiver_method_call_projection_exact(
+            RustExpr::Var(name.clone()),
+            "map",
+            vec![single_untyped_closure_expr(
+                "__java_canonical_erased",
+                convert(RustExpr::Var("__java_canonical_erased".into())),
+            )],
+        )
+    } else {
+        convert(RustExpr::Var(name.clone()))
+    };
+    let value = RustExpr::Block {
+        stmts: vec![RustStmt::Let {
+            mutable: false,
+            name,
+            ty: expected,
+            value: Some(value),
+        }],
+        tail: Some(Box::new(adapted)),
+    };
+    let value = if let Some(completion) = completion {
+        RustExpr::shaped(completion, value)
+    } else {
+        value
+    };
+    let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value);
+    let result = apply_expr_to_slot_via_plan(value, produced.clone(), slot, ctx.facts);
+    Some(result)
 }
