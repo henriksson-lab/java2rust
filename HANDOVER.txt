@@ -26,10 +26,18 @@ originals still establish missing virtual hash/filter behavior and live input
 iteration/CME through current semantic-set paths. Wholepath rewrite plan/evidence:
 reference-set-copy-wholepath-audit/{PLAN.txt,audit.json} under S41. Checked hash/
 equality, actual stored hashes and callback-safe public set operations remain.
-R34 ALL12 preservation still uses immutable00b6/opt1c59, predating both later
-small ABI batches. Latest progress: Gamma/Combinatorics/Field/Core/Fraction and
-nativeRNG pass; CSV required17errors/2invalid, same complete17 primary headers
-asR33. Source64 RNG step and independent final audit remain before final status.
+R34 ALL12 preservation is terminal/reaped1 (54048), independently audited:
+11PASS, CSVonlyFAIL17errors/2invalid, ZERO dependency skips. All17 complete CSV
+primary headers exactly matchR33; no waiver. Exact immutable00b6/opt1c59 source
+predates both later small ABI batches. All2199 snapshot hashes/modes/census,
+322 original scripts/callers and899 pinned files were independently rechecked.
+Gamma333/Combinatorics1837/Field121 full original observations recompare byte-
+exactly. RNG1.0 native12,601 and source64 2,865 observations independently recompare
+with existing strict bit policy (decimal float spelling may differ). Core and
+Fraction/BigFraction gates pass. This is NOT RNG1.6 or current37a9 broad acceptance.
+Audit: r34-preservation-control/final-audit.json under S41. Runner's copied
+startup text saysR33; actual paths/source/hash are R34 and the sealed literal
+is preserved with startup-label-note.json, not silently rewritten.
 C0 IO was deliberately SUPERSEDED_PARTIAL:8/253 outputs preserved, exact34663
 reaped130, no orphan; C1 exact12162 continues full253 at the verified faster
 producer. Supersession evidence: io-array-root-query-io-c0/supersession/final-audit.json.
