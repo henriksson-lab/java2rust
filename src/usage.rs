@@ -595,7 +595,7 @@ pub struct MethodUsageFacts {
     field_uses: Vec<FieldUse>,
     // Shared once per owner across callable facts. Static storage still
     // contributes field constraints, but never mutates an instance receiver.
-    static_field_names: std::sync::Arc<HashSet<String>>,
+    source_field_staticness: std::sync::Arc<crate::resolve::SourceValueFieldStaticness>,
     self_argument_uses: Vec<SelfArgumentUse>,
     mutates_self: bool,
     uses_receiver: bool,
@@ -942,10 +942,7 @@ impl MethodUsageFacts {
     }
 
     fn field_is_static(&self, name: &str) -> bool {
-        self.static_field_names.contains(name)
-            || self
-                .static_field_names
-                .contains(&crate::parser::to_snake_case(name))
+        self.source_field_staticness.is_static(name)
     }
 
     pub(crate) fn self_passes_unknown_boundary(&self) -> bool {
@@ -2358,11 +2355,11 @@ fn analyze_type_usage(
         }
     }
     let current_super_type = ty.extends.as_deref();
-    let static_field_names = std::sync::Arc::new(
+    let source_field_staticness = std::sync::Arc::new(
         semantic_facts
             .source_symbols
             .as_ref()
-            .map(|symbols| symbols.source_static_field_names(&ty.name))
+            .map(|symbols| symbols.source_value_field_staticness(&ty.name))
             .unwrap_or_default(),
     );
     let declared_field_types = std::sync::Arc::new(field_types.clone());
@@ -2377,7 +2374,7 @@ fn analyze_type_usage(
                 method_facts.source_local_slots =
                     crate::null_diagnostic::SourceLocalSlots::for_method(method)
                         .map(std::sync::Arc::new);
-                method_facts.static_field_names = std::sync::Arc::clone(&static_field_names);
+                method_facts.source_field_staticness = std::sync::Arc::clone(&source_field_staticness);
                 method_facts.same_type_method_arg_targets = same_type_method_arg_targets.clone();
                 method_facts.type_params_in_scope =
                     usage_type_params_in_scope(&ty.type_params, &method.type_params);
@@ -2441,7 +2438,7 @@ fn analyze_type_usage(
                 let mut ctor_facts = MethodUsageFacts::default();
                 ctor_facts.raw_origin_context=ctor.original_type_context.clone();
                 ctor_facts.declared_field_types = std::sync::Arc::clone(&declared_field_types);
-                ctor_facts.static_field_names = std::sync::Arc::clone(&static_field_names);
+                ctor_facts.source_field_staticness = std::sync::Arc::clone(&source_field_staticness);
                 ctor_facts.same_type_method_arg_targets = same_type_method_arg_targets.clone();
                 ctor_facts.type_params_in_scope =
                     usage_type_params_in_scope(&ty.type_params, &ctor.type_params);
@@ -2484,8 +2481,8 @@ fn analyze_type_usage(
                     let mut initializer_facts = MethodUsageFacts::default();
                     initializer_facts.declared_field_types =
                         std::sync::Arc::clone(&declared_field_types);
-                    initializer_facts.static_field_names =
-                        std::sync::Arc::clone(&static_field_names);
+                    initializer_facts.source_field_staticness =
+                        std::sync::Arc::clone(&source_field_staticness);
                     initializer_facts.same_type_method_arg_targets =
                         same_type_method_arg_targets.clone();
                     initializer_facts.type_params_in_scope = ty.type_params.clone();
@@ -17969,4 +17966,21 @@ fn physical_raw_storage_destination(mut slot:NativeCollectionStorageSlot,facts:&
         if let Some(child)=crate::slot_shape::RustSlotShape::native_child_type_at_path(&physical,&slot.path){slot.root_ty=physical;slot.ty=child;}
     }
     slot
+}
+
+#[cfg(test)]
+mod value_field_receiver_contracts {
+    use super::*;
+    #[test]fn value_field_receiver_effects_follow_real_value_declarations(){
+        let source="class Owner{static class OptionComparator{}int optionComparator;static class Slot{}static int slot;void set(int value){this.optionComparator=value;}void setImplicit(int value){optionComparator=value;}void update(int value){this.slot=value;}}";
+        let parsed=crate::parser::parse_java_source(source);let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());let owner=&resolved.program.types[0];
+        for member in &owner.members {if let Member::Method(method)=member {
+            let expected=method.name!="update";
+            assert_eq!(semantic.usage.source_method_usage(owner,method).unwrap().mutates_self(),expected,"{}",method.name);
+            let effect=semantic.facts.method_receiver_mutability_for(&owner.name,&method.name);
+            assert_eq!(effect,Some(if expected{crate::facts::ReceiverMutabilityFact::MutatesReceiver}else{crate::facts::ReceiverMutabilityFact::ReadOnly}),"{}",method.name);
+        }}
+    }
 }

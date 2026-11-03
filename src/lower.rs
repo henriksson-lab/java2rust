@@ -31669,6 +31669,21 @@ fn source_accessor_requires_emitted_boundary(
         crate::facts::TrivialAccessorKind::Getter { field }
         | crate::facts::TrivialAccessorKind::Setter { field, .. } => field,
     };
+    if let Some(owner) = find_context_type_by_key(ctx.program, field.type_name())
+        && let Some(declaration) = owner.members.iter().find_map(|member| match member {
+            Member::Field(declaration) if declaration.name == accessor_member_name(field.field_name()) => Some(declaration),
+            _ => None,
+        })
+        && (declaration.modifiers.contains(&Modifier::Static)
+            || matches!(accessor.kind, crate::facts::TrivialAccessorKind::Setter { .. })
+                && crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                    .native_functional_carrier(&declaration.ty).is_some())
+    {
+        // A static field is not a receiver place; keep the instance method's
+        // null/dispatch boundary. A retained SAM setter also needs its actual
+        // parameter conversion before the completed value reaches storage.
+        return true;
+    }
     if matches!(accessor.kind, crate::facts::TrivialAccessorKind::Getter { .. })
         && let Some((owner, method)) = emitted_source_callable_for_resolved_call(call, arg_count, ctx)
     {
@@ -102608,7 +102623,14 @@ fn lower_borrowed_receiver_field_owned_recovery_for_slot(
             .external_crate_reference_identity_method_for(name)
             .is_some()
     });
-    let receiver_retains_field = receiver_is_shared_borrow || mapped_reference;
+    // Selected native SAM wrappers own the callback's reference header.
+    // Copying a Java field preserves that header even when its containing
+    // source payload is an owned Rust value; moving it consumes the owner.
+    // Parsed source names cannot supply this platform representation proof.
+    let native_sam_reference = !java_type_is_in_scope_type_parameter(&field_element_ty, ctx)
+        && crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_functional_carrier(&field_element_ty).is_some();
+    let receiver_retains_field = receiver_is_shared_borrow || mapped_reference || native_sam_reference;
     if source_owned_interface_reference_shape(expr, env, ctx).is_some() {
         // Reading a field copies its Java reference even if the containing
         // payload happens to be an owned Rust value. clone_box preserves the
@@ -124590,6 +124612,79 @@ class Child extends Base {}
             env.local_shape(&param.name).unwrap().dispatch,
             DispatchShape::DynTrait { .. }
         ));
+    }
+
+
+    fn native_sam_field_copy_probe(ty: JavaType, ctx: LowerCtx<'_>) -> Option<RustExpr> {
+        let mut env = ShapeEnv::new();
+        env.insert_local_shape("owner", RustSlotShape::for_storage(JavaType::Named {
+            name: "Holder".into(), args: vec![],
+        }));
+        let shape = RustSlotShape::for_storage(ty);
+        let expr = Expr::FieldAccess(Box::new(Expr::Var("owner".into())), "action".into());
+        lower_borrowed_receiver_field_owned_recovery_for_slot(
+            &expr, &env, &Slot::Assignment(shape.clone()), &shape, ctx,
+            &ExprRefinements::default(),
+        )
+    }
+
+    #[test]
+    fn native_sam_field_copy_retains_required_and_nullable_headers_without_payload_clone() {
+        let payload = JavaType::Named { name: "NonClonePayload".into(), args: vec![] };
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.owned_recovery_capability_facts.push(crate::facts::OwnedRecoveryCapabilityFact {
+            type_name: "NonClonePayload".into(),
+            capability: crate::facts::OwnedRecoveryCapability::NonCloneable,
+            provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        let ctx = lower_test_ctx_with_facts(facts);
+        let required = JavaType::Named { name: "Consumer".into(), args: vec![payload] };
+        for ty in [required.clone(), crate::types::nullable_java_type(required)] {
+            let result = native_sam_field_copy_probe(ty, ctx).expect("native callback header must be copied");
+            let output = emit_expr(&result);
+            assert_eq!(output.matches("Clone::clone(").count(), 1, "{output}");
+            assert!(output.contains("owner.action"), "{output}");
+        }
+    }
+
+    #[test]
+    fn native_sam_field_copy_declines_source_homonyms_and_other_owned_handles() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.type_capability_overrides.push(crate::facts::TypeCapabilityOverride {
+            type_name: "IntConsumer".into(), copy: Some(false), clone: Some(false),
+            string_like: None, sequence_like: None, implements: vec![], extends: None,
+            final_type: None, object_safe_trait: None,
+            provenance: crate::facts::FactProvenance::ParsedSource,
+        });
+        let source = JavaType::Named { name: "IntConsumer".into(), args: vec![] };
+        assert!(native_sam_field_copy_probe(crate::types::nullable_java_type(source), lower_test_ctx_with_facts(facts)).is_none());
+        let handle = JavaType::Named { name: "OwnedNativeHandle".into(), args: vec![] };
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.owned_recovery_capability_facts.push(crate::facts::OwnedRecoveryCapabilityFact {
+            type_name: "OwnedNativeHandle".into(),
+            capability: crate::facts::OwnedRecoveryCapability::FfiOwnedHandle { java_ty: handle.clone() },
+            provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(native_sam_field_copy_probe(crate::types::nullable_java_type(handle), lower_test_ctx_with_facts(facts)).is_none());
+    }
+
+    #[test]
+    fn native_sam_field_copy_declines_method_and_class_type_parameter_names() {
+        for source in ["class Frame { <IntConsumer> void method() {} }", "class Frame<IntConsumer> { void method() {} }"] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let owner = &parsed.program.types[0];
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) => Some(method), _ => None,
+            }).unwrap();
+            let ctx = LowerCtx {
+                program: &parsed.program, current_type: Some(&owner.name),
+                current_method_decl: Some(method),
+                ..lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts())
+            };
+            let ty = JavaType::Named { name: "IntConsumer".into(), args: vec![] };
+            assert!(native_sam_field_copy_probe(crate::types::nullable_java_type(ty), ctx).is_none());
+        }
     }
 
     fn lower_test_ctx() -> LowerCtx<'static> {

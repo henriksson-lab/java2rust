@@ -356,19 +356,56 @@ impl SourceSymbols {
         ))
     }
 
-    pub(crate) fn source_static_field_names(
-        &self,
-        owner: &str,
-    ) -> std::collections::HashSet<String> {
-        self.symbols
-            .fields_for_hierarchy(owner)
-            .into_iter()
-            .filter(|field| field.is_static)
-            .flat_map(|field| {
-                let rust_name = crate::parser::to_snake_case(&field.java_name);
-                [field.java_name, rust_name]
-            })
-            .collect()
+    pub(crate) fn source_value_field_staticness(&self, owner: &str) -> SourceValueFieldStaticness {
+        let mut exact = HashMap::new();
+        let mut current = Some(self.symbols.source_type_name(owner).to_string());
+        let mut visited = HashSet::new();
+        while let Some(owner) = current {
+            if !visited.insert(owner.clone()) { break; }
+            // Type selectors share this legacy symbol table but never the
+            // Java value-field namespace. Filter BEFORE declaration hiding.
+            let mut level = HashMap::<String, Option<bool>>::new();
+            for field in self.symbols.fields_by_type.get(&owner).into_iter().flatten()
+                .filter(|field| !field.is_type_selector)
+            {
+                level.entry(field.java_name.clone())
+                    .and_modify(|prior| { if *prior != Some(field.is_static) { *prior = None; } })
+                    .or_insert(Some(field.is_static));
+            }
+            for (name, value) in level { exact.entry(name).or_insert(value); }
+            current = self.symbols.extends_by_type.get(&owner)
+                .map(|parent| self.symbols.source_type_name(parent).to_string());
+        }
+        SourceValueFieldStaticness::from_exact(exact)
+    }
+
+}
+
+/// Mutable receiver effects need value declarations, not names of nested
+/// types or an unqualified set of static aliases. Exact instance observations
+/// take precedence; ambiguous normalized aliases cannot suppress a mutation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SourceValueFieldStaticness {
+    exact: HashMap<String, Option<bool>>,
+    aliases: HashMap<String, Option<bool>>,
+}
+impl SourceValueFieldStaticness {
+    fn from_exact(exact: HashMap<String, Option<bool>>) -> Self {
+        let mut aliases = HashMap::<String, Option<bool>>::new();
+        for (name, value) in &exact {
+            aliases.entry(crate::parser::to_snake_case(name))
+                .and_modify(|prior| { if *prior != *value { *prior = None; } })
+                .or_insert(*value);
+        }
+        Self { exact, aliases }
+    }
+    pub(crate) fn is_static(&self, name: &str) -> bool {
+        // Raw Rust spelling is only an escape of the same Java identifier.
+        // Preserve exact declaration priority after removing that escape.
+        let name = name.strip_prefix("r#").unwrap_or(name);
+        self.exact.get(name).or_else(|| self.aliases.get(name))
+            .or_else(|| self.aliases.get(&crate::parser::to_snake_case(name)))
+            .copied().flatten().unwrap_or(false)
     }
 }
 
@@ -2639,6 +2676,7 @@ struct FieldSymbol {
     java_name: String,
     ty: JavaType,
     is_static: bool,
+    is_type_selector: bool,
 }
 
 fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
@@ -2790,6 +2828,7 @@ fn collect_field_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<FieldSy
                 java_name: field.name.clone(),
                 ty: field.ty.clone(),
                 is_static: field.modifiers.contains(&Modifier::Static),
+                is_type_selector: false,
             }),
             Member::Type(nested) => Some(FieldSymbol {
                 declaring_type: ty.name.clone(),
@@ -2800,6 +2839,7 @@ fn collect_field_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<FieldSy
                     args: Vec::new(),
                 },
                 is_static: true,
+                is_type_selector: true,
             }),
             _ => None,
         })
@@ -4029,6 +4069,7 @@ fn substitute_field_symbol(
         java_name: field.java_name.clone(),
         ty: substitute_method_type_variables(&field.ty, substitutions),
         is_static: field.is_static,
+        is_type_selector: field.is_type_selector,
     }
 }
 
@@ -15284,5 +15325,43 @@ mod qualified_descriptor_v2_review_tests {
         assert!(!aliases.inherited.contains_key("NestedGenericEnclosingProbe.MiddleSub.Leaf"));
         // Alias ownership is proven. This is deliberately NOT a claim that
         // explicit outer.super() or generic inner construction is implemented.
+    }
+}
+
+#[cfg(test)]
+mod value_field_staticness_contracts {
+    use super::*;
+    fn index(source:&str,owner:&str)->SourceValueFieldStaticness {
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        source_symbols_from_program(&parsed.program).source_value_field_staticness(owner)
+    }
+    #[test]fn value_field_staticness_excludes_type_selectors_before_field_hiding(){
+        for members in ["static class Slot {} int slot; static class Global {} static int global;","int slot; static class Slot {} static int global; static class Global {}"] {
+            let value=index(&format!("class Owner{{{members}}}"),"Owner");
+            assert!(!value.is_static("slot"));assert!(value.is_static("global"));
+            assert!(!value.is_static("absent"));
+        }
+    }
+    #[test]fn value_field_staticness_exact_instance_wins_static_alias(){
+        let value=index("class Owner { static int OptionComparator; int optionComparator; }","Owner");
+        assert!(value.is_static("OptionComparator"));
+        assert!(!value.is_static("option_comparator"));assert!(!value.is_static("optionComparator"));
+        assert_eq!(value.aliases.get("option_comparator"),Some(&None));
+    }
+    #[test]fn value_field_staticness_inherited_values_survive_child_type_selectors(){
+        let value=index("class Parent<T>{int changing;static int shared;static int hidden;} class Owner extends Parent<String>{static class Changing{}static class Shared{}int hidden;}","Owner");
+        assert!(!value.is_static("changing"));assert!(value.is_static("shared"));assert!(!value.is_static("hidden"));
+    }
+    #[test]fn value_field_staticness_ambiguous_normalization_cannot_resurrect_static(){
+        let value=index("class Owner{static int fromValue;int from_value;}","Owner");
+        assert_eq!(value.exact.get("from_value"),Some(&None));
+        assert!(!value.is_static("from_value"));assert!(!value.is_static("fromValue"));
+        let value=SourceValueFieldStaticness::from_exact(HashMap::from([("Value".into(),Some(true)),("value".into(),None)]));
+        assert!(value.is_static("Value"));assert!(!value.is_static("value"));assert!(!value.is_static("VALUE"));
+    }
+    #[test]fn value_field_staticness_handles_escaped_static_alias_without_losing_exact_instance(){
+        let value=index("class Owner{static int type;}","Owner");assert!(value.is_static("type"));assert!(value.is_static("r#type"));
+        let value=index("class Owner{static int TYPE;int type;}","Owner");assert!(value.is_static("TYPE"));assert!(!value.is_static("type"));assert!(!value.is_static("r#type"));
     }
 }

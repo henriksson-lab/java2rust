@@ -1,7 +1,63 @@
-Apache Commons translation handover — 2026-11-02
+Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
-CURRENT RESUMED STATE — MAP VALUE HEADER AND CURSOR BATCH
+CURRENT RESUMED STATE — VALUE FIELDS AND CALLBACK HEADER COPIES
+The all-eight goal remains ACTIVE; acceptance2/8. User authorization permits
+parallel reasoning and coherent verified compiling stage/commits. Do not stage
+scratch/pins/builds. Older PAUSED/STOP instructions below are historical.
+
+This batch distinguishes real value fields from nested-type selector symbols
+before inheritance/name hiding. Receiver effects use real exact static/instance
+observations; instancefalse wins aliases and ambiguous normalized aliases cannot
+suppress mutation. Raw Rust identifier escapes preserve exact declaration priority.
+Normal usage->receiver effect->signature->caller planning remains authoritative.
+Static field accessors retain their actual emitted method boundary. Native SAM
+setters retain ordinary argument conversion rather than assigning raw closures.
+Reading a selected native callback field copies its owning reference header even
+when the containing source object is Owned. Existing exact target/null/slot
+conversion rules remain; source homonyms and in-scope generic names cannot mint
+platform callback authority. No arbitrary source/native payload Clone is granted.
+
+Verified42 distinct positive checks: final V6 focused14 +Map/cast22; six unchanged
+V5 original standalone/production runtime paths reused only after ALL THREE
+complete stdout AND translate-batch Rust file sets match byte-for-byte on frozen
+V5/V6 producers. Originals cover value mutation, static access, captured callback
+state, retained aliases, replacement and null/error behavior. Native Consumer
+copies work with NonClone payloads; source/generic/owned-handle negatives pass.
+Main repeats9 focused checks and cargo check--tests0;2172 protected source/runtime/
+script/test/Cargo hashes/modes/census stable, independently rechecked. Actual
+normal opt0/debug0/testfalse private/main producer bytes are identical:
+.tmp/commons-sweep/s41/value-field-staticness-main-integration/frozen/translator-field-namespace-main
+SHA256 018ef89c0929c9140b4fc7291296beaf051e123089de2e0547eaeb48f4d876a4.
+Audit: value-field-staticness-main-integration/final-main-audit.json under S41.
+Main71615, finalprivate50197, emissioncompare59214 are terminal/reaped0.
+V5controller24697 terminal/reaped0; earlier failed epochs are preserved explicitly.
+
+An extra broader FunctionalParentViewProbe test still FAILS generation on four
+invalid native child paths. Exact frozen R32 and final V6 produce identical full
+error Rust bytes (SHA9329223d7b1410abeb39429a35835467d3e77cde024cfd55e782b398b8b2dcab).
+This is a measured pre-existing required gap, not a waived gate or new pass.
+Evidence: value-field-staticness-functional-parent-baseline/results.json;
+V6preservation47808 terminal/reaped1, baseline73764 terminal/reaped0. Separate
+captured shared-field compound-assignment place planning also remains required;
+its earlier failing original has not been rewritten or claimed resolved here.
+R32 below remains latest BROAD measurement, source-equivalent01e5, predating this
+field batch. Do not claim reduced CLI counts until the next frozen broad sweep.
+
+Parallel work remains PRIVATE. A sealed managed-spliterator-compiler-v8 and is
+implementing bounded publicAction READ/WRITE +owned-capture receipts; no factory/
+Plain destination activation or full8-row parity claim. B fresh equality prerequisite
+20-path candidate excludes ArrayList backend;39 distinct checks/checktests0 verified,
+final controllers23943/38154 terminal/reaped0. Exact handover under
+S41/equality-prerequisite-01e5-rebase/HANDOVER.json; merge lower.rs narrowly.
+C actual253-source IO first-enqueue instrumentation proves synchronized Object[]
+length formal child[0] backflows into File/URL/DeleteOption payloads through calls.
+A root-only query ABI still needs a full signature/caller/body plan; simply dropping
+child qualifiers would leave impossible full covariance conversion. Full File/URL
+get/set identity adapters and reflection/Class/Path backends remain separate gaps.
+No private whole-file overlay may replace current main source.
+
+PRECEDING VERIFIED MAP VALUE HEADER AND CURSOR BATCH
 The existing all-eight goal remains resumed by explicit user instruction.
 Acceptance stays2/8. The previous transfer's PAUSED/STOP text and older current
 producer references below are historical. Preserve all scopes/correctness gates;

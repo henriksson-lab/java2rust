@@ -1,6 +1,21 @@
-Apache Commons corpus roadmap — 2026-11-02
+Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
+
+The value-field/callback batch fixes nested-type selectors hiding actual instance
+field mutations, preserves emitted static/native-SAM accessor boundaries, and
+copies native callback field headers from owned containing payloads. Exact source
+and generic-name precedence remains authoritative; no payload Clone fallback.
+42 distinct positive checks cover focused contracts, Map/cast preservation and
+six unchanged original runtime paths whose complete standalone/batch output is
+byte-identical on final producer. Main9 repeats and cargo check--tests pass;
+2172 protected hashes/modes/census stable, normal private/main binaries identical:
+018ef89c0929c9140b4fc7291296beaf051e123089de2e0547eaeb48f4d876a4.
+Evidence: value-field-staticness-main-integration/final-main-audit.json under S41.
+An extra FunctionalParentViewProbe fails generation identically on frozenR32 and
+final producer (four invalid child paths); it remains a required known gap.
+Captured shared-field compound assignment also remains unfinished. Acceptance2/8;
+R32 broad results below predate this source batch and are not new measurements.
 
 The resumed all-eight goal retains acceptance2/8. The current Map/cursor batch
 preserves canonical erased value copies for selected Map.values() operations,
