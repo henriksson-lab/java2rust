@@ -2,6 +2,40 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+CURRENT MAIN — FRESH HASHSET COPY CHILD ABI
+Goal ACTIVE, acceptance2/8. A selected native HashSet(Collection) copy can now
+lift its already-copied nonnull reference elements into the destination's nullable
+Collection child ABI before creating the retained set root. The existing list
+copy lift is retained; sorted/insertion-order constructor policy is not changed.
+The former path produced HashSet<T> where the actual alias required Option<T>,
+including a mismatched equality function; wrapping the root did not adapt children.
+The existing set allocation policy and original source-object headers survive.
+
+Two unchanged independent originals establish oldjavac/JVM0 twice but2 Rust
+E0308 each. All4 current runtime checks PASS (both originals in standalone and
+actual production assembly), including duplicate/null insertion, shared alias
+remove/clear/iterator mutation, and observed source field mutation through the
+original element header. Existing constructor control1 PASS; check--tests0 and
+normal build0. Main controller94872 terminal/reaped0, all2821 full hashes/filesystem
+modes/census independently stable. Exact normal opt0/debug0/testfalse producer:
+.tmp/commons-sweep/s41/collection-copy-child-main-integration/frozen/translator-copy-child-main
+SHA256 dbf6e06e62d6d2573c62ee857de533495fb47633de5bf9039c53c085b057210c.
+Evidence: collection-copy-child-main-integration/final-main-audit.json under S41.
+
+This is a required copy-ABI prerequisite, NOT HashSet/CLI acceptance. Independent
+originals still establish missing virtual hash/filter behavior and live input
+iteration/CME through current semantic-set paths. Wholepath rewrite plan/evidence:
+reference-set-copy-wholepath-audit/{PLAN.txt,audit.json} under S41. Checked hash/
+equality, actual stored hashes and callback-safe public set operations remain.
+R34 ALL12 preservation still uses immutable00b6/opt1c59, predating both later
+small ABI batches. Latest progress: Gamma/Combinatorics/Field/Core/Fraction and
+nativeRNG pass; CSV required17errors/2invalid, same complete17 primary headers
+asR33. Source64 RNG step and independent final audit remain before final status.
+C0 IO was deliberately SUPERSEDED_PARTIAL:8/253 outputs preserved, exact34663
+reaped130, no orphan; C1 exact12162 continues full253 at the verified faster
+producer. Supersession evidence: io-array-root-query-io-c0/supersession/final-audit.json.
+A/B private work continues; older sections below remain historical checkpoints.
+
 CURRENT MAIN — NULLABLE MAP QUERY ARGUMENT STAGING
 Goal ACTIVE, acceptance2/8. Retained native-map get/containsKey/remove now use
 one selected nullable query ABI for both value lowering and owner/loan staging.

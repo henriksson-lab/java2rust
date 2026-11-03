@@ -95304,14 +95304,16 @@ fn lower_retained_collection_construction(
             ctx.facts,
             ctx.representations,
         );
-        if matches!(
-            (&actual_rust, &target_rust),
-            (RustType::Vec(_), RustType::Vec(_))
-        ) && native_sequence_lifts_elements_to_optional(&actual_rust, &target_rust)
+        if matches!(&target_rust, RustType::Vec(_))
+            && (matches!(&actual_rust, RustType::Vec(_))
+                || kind == crate::stdlib::JavaCollectionKind::Set)
+            && native_sequence_lifts_elements_to_optional(&actual_rust, &target_rust)
         {
-            // This Java constructor already made a fresh collection copy.
-            // Lift its copied references into the destination's nullable
-            // element ABI before placing that fresh root in shared storage.
+            // This selected native constructor already made a fresh list or
+            // hash-set copy. Its owned iterator carries the original references;
+            // lift those into the destination's nullable child ABI before
+            // placing the fresh root in retained Collection storage. Keep
+            // the constructor's list/set policy at the wrapper below.
             owned_sequence_elements_to_optional_collection_projection(
                 value,
                 &emit::emit_type(&target_rust),
