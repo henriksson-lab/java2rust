@@ -17473,9 +17473,22 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
         ),
         Coercion::BoxCanonicalErasedHeader=>erased_object_box_projection(expr),
         Coercion::LocalizeCanonicalErasedHeader=>zero_arg_method_projection(expr,"local_view"),
-        Coercion::EraseSynchronizedObject => function_call_projection(
-            RustExpr::path(["JavaSyncErasedReference", "new"]), vec![expr],
-        ),
+        Coercion::EraseSynchronizedObject => {
+            // Header construction consumes the existing value; it does not
+            // restore a Result already discharged by the native producer.
+            let propagated = expr_is_result_propagated(&expr);
+            let recovered = rust_expr_is_result_panic_recovered(&expr);
+            let header = function_call_projection(
+                RustExpr::path(["JavaSyncErasedReference", "new"]), vec![expr],
+            );
+            if propagated {
+                RustExpr::shaped(RustExprShape::ResultPropagated, header)
+            } else if recovered {
+                RustExpr::shaped(RustExprShape::ResultPanicRecovered, header)
+            } else {
+                header
+            }
+        },
         Coercion::EraseSynchronizedArrayReference { source, adapter } => {
             if source.view == ViewShape::ReferenceArray {
                 let view = clone_native_allocation_reference_for_evaluation(expr, source);
@@ -17754,6 +17767,7 @@ fn java_type_param_variant_name(name: &str) -> bool {
 
 pub(crate) fn option_some_projection(expr: RustExpr) -> RustExpr {
     let result_propagated = expr_is_result_propagated(&expr);
+    let result_recovered = rust_expr_is_result_panic_recovered(&expr);
     let expr = normalize_optional_constructed_element_expr(expr);
     let wrapped = RustExpr::shaped(
         RustExprShape::OptionalConstructed,
@@ -17768,6 +17782,8 @@ pub(crate) fn option_some_projection(expr: RustExpr) -> RustExpr {
         // so an enclosing declaration, assignment, or ternary does not append
         // a second `?` to the newly constructed Option.
         RustExpr::shaped(RustExprShape::ResultPropagated, wrapped)
+    } else if result_recovered {
+        RustExpr::shaped(RustExprShape::ResultPanicRecovered, wrapped)
     } else {
         wrapped
     }
@@ -22294,6 +22310,32 @@ mod tests {
             Some(RustExprShape::ResultPropagated)
         );
         assert!(expr_is_result_propagated(&boxed));
+    }
+
+    #[test]
+    fn synchronized_erasure_keeps_consumed_result_through_optional_construction() {
+        let call = || function_call_projection(RustExpr::path(["checked_value"]), vec![]);
+        let value = propagate_result_projection(call());
+        let header = apply_one(value, &Coercion::EraseSynchronizedObject);
+        let optional = option_some_projection(header);
+        assert!(expr_is_result_propagated(&optional));
+        let result = emit::emit_expr(&propagate_result_projection(optional));
+        assert_eq!(result, "Some(JavaSyncErasedReference::new(checked_value()?))");
+        let recovered = unwrap_result_or_panic_uncaught_java_exception(call());
+        let header = apply_one(recovered, &Coercion::EraseSynchronizedObject);
+        let optional = option_some_projection(header);
+        assert!(rust_expr_is_result_panic_recovered(&optional));
+        let completed = emit::emit_expr(&optional);
+        let result = emit::emit_expr(&propagate_result_projection(optional));
+        assert_eq!(result, completed);
+        assert!(result.contains("checked_value().unwrap_or_else"), "{result}");
+        let pure = apply_one(RustExpr::Var("value".into()), &Coercion::EraseSynchronizedObject);
+        assert!(!expr_is_result_propagated(&pure));
+        assert!(!rust_expr_is_result_panic_recovered(&pure));
+        let fresh = function_call_projection(RustExpr::path(["fresh_result"]), vec![
+            apply_one(propagate_result_projection(call()), &Coercion::EraseSynchronizedObject)]);
+        assert!(!expr_is_result_propagated(&fresh));
+        assert_eq!(emit::emit_expr(&propagate_result_projection(fresh)).matches('?').count(), 2);
     }
 
     #[test]

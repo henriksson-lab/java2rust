@@ -851,6 +851,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         required_native_carriers,
     );
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "facade_support");
+    let mut runtime_profile_start = std::time::Instant::now();
     let uses_source_map_entry_values = program_uses_source_map_entry_values(program);
     let uses_map_entry_value_carrier =
         uses_source_map_entry_values || representations.source_map_entry_uses_value_carrier();
@@ -1025,6 +1026,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if program_declares_synchronized_methods(program) && !uses_java_platform_facades {
         file.items.push(java_monitor_support_item());
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_demand_discovery");
     if emits_java_class_support {
         file.items
             .push(java_class_support_item_with_classloader_shim(
@@ -1033,6 +1035,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 facts,
             ));
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_class_support");
     if uses_number_reference_runtime {
         file.items.push(RustItem::Raw(
             include_str!("java_number_reference.rs").to_string(),
@@ -1064,6 +1067,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if emits_erased_object_runtime && uses_java_platform_facades {
         file.items.push(RustItem::Raw(include_str!("java_erased_sequence.rs").into()));
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_erased_support");
     if !emits_erased_object_runtime
         && (facade_support.requires_string_result_protocol
             || facts.java_string_identity_representation
@@ -1103,6 +1107,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         file.items
             .push(crate::stdlib::java_math_scalar_support_item());
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_scalar_support");
     if uses_java_platform_facades {
         file.items.push(crate::stdlib::java_platform_facade_support_item_with_charset_text(
             facts.java_string_identity_representation,
@@ -1157,6 +1162,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ));
         }
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_platform_collection_support");
     let uses_java_stream = programs_use_java_stream_support(
         &[
             program,
@@ -1244,12 +1250,14 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         // hierarchy lowering so the helper is present before assembly.
         file.items.push(java_string_format_support_item(facts));
     }
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_stream_text_support");
     // Static-constant support is emitted after all runtime support.  Treat
     // types declared by those earlier runtime items as existing owners too;
     // otherwise using a constant on a modeled JDK carrier synthesizes a
     // second placeholder struct with the same name.
     let mut declared_support_owners = support_item_declared_type_names(&file.items);
     declared_support_owners.extend(support_item_declared_type_names(&facade_support_items));
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_declared_owner_scan");
     file.items.extend(facade_support_items);
     file.items.extend(
         external_static_string_constant_support_items_with_context_programs_and_declared_owners(
@@ -1262,6 +1270,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             ctx.source_emission,
         ),
     );
+    record_lowering_profile_phase(profile_lowering, &mut runtime_profile_start, "runtime_static_constants");
     record_lowering_profile_phase(
         profile_lowering,
         &mut profile_phase_start,

@@ -6,6 +6,29 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
+    // Reuse the same existing reachability calculation for every native target
+    // of a source declaration. This index borrows only this invocation's facts.
+    let hierarchy = facts.hierarchy_lookup_index();
+    support_with_hierarchy_queries(
+        programs,
+        |actual| hierarchy.reachable_hierarchy_edges_for_type(actual),
+        |actual, target| hierarchy.hierarchy_subtype_policy(actual, target).reaches(),
+    )
+}
+
+fn support_with_hierarchy_queries(
+    programs: &[&Program],
+    reachable: impl Fn(&JavaType) -> Vec<crate::facts::HierarchyEdgeFact>,
+    reaches: impl Fn(&JavaType, &JavaType) -> bool,
+) -> String {
+    let profile = std::env::var_os("NEW_JAVA2RUST_PROFILE_LOWERING").is_some();
+    let mut phase_start = std::time::Instant::now();
+    let mut record = |phase: &str| {
+        if profile {
+            eprintln!("new_java2rust_runtime_class_profile\t{phase}\t{}", phase_start.elapsed().as_millis());
+        }
+        phase_start = std::time::Instant::now();
+    };
     fn visit<'a>(
         ty: &'a TypeDecl,
         program: &'a Program,
@@ -93,6 +116,7 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
     let canonical = |name: &str| aliases.get(name).cloned().unwrap_or_else(|| name.into());
     // The same source edges feed native boundary discovery and final metadata;
     // imports and observed class literals are not a complete dependency list.
+    record("declarations_and_aliases");
     let declarations: Vec<_> = declarations
         .into_iter()
         .map(|(ty, program)| {
@@ -100,10 +124,11 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
                 name: ty.name.clone(),
                 args: vec![],
             };
-            let edges = facts.reachable_hierarchy_edges_for_type(&actual);
+            let edges = reachable(&actual);
             (ty, program, actual, edges)
         })
         .collect();
+    record("initial_source_reachability");
     let mut native = BTreeSet::from([
         "java.lang.Object".to_string(),
         "java.lang.Cloneable".into(),
@@ -174,6 +199,7 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
             }
         }
     }
+    record("native_discovery");
     for actual in &native {
         for target in &native {
             if actual != target && crate::stdlib::is_known_java_platform_subtype(actual, target) {
@@ -184,6 +210,7 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
             }
         }
     }
+    record("native_subtype_pairs");
     let mut enum_kinds = BTreeMap::new();
     for name in [
         "java.lang.Object",
@@ -249,20 +276,15 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
         // Platform boundaries use the existing nominal authority, not a new
         // table of source inheritance answers or an all-source pair scan.
         for target in &native {
-            if facts
-                .hierarchy_subtype_policy(
-                    &actual,
-                    &JavaType::Named {
-                        name: target.clone(),
-                        args: vec![],
-                    },
-                )
-                .reaches()
-            {
+            if reaches(
+                &actual,
+                &JavaType::Named { name: target.clone(), args: vec![] },
+            ) {
                 ancestry.insert(target.clone());
             }
         }
     }
+    record("source_native_boundaries");
     let alias_arms = aliases
         .into_iter()
         .map(|(alias, name)| format!("        {alias:?} => {name:?},"))
@@ -298,10 +320,90 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
         .map(|name| format!("        {name:?} => true,"))
         .collect::<Vec<_>>()
         .join("\n");
-    runtime
+    let support = runtime
         .replace("/* CLASS_ALIASES */", &alias_arms)
         .replace("/* CLASS_PARENTS */", &parent_arms)
         .replace("/* CLASS_COMPLETE */", &complete_arms)
         .replace("/* CLASS_FINAL */", &final_arms)
-        .replace("/* CLASS_ENUM_KIND */", &enum_arms)
+        .replace("/* CLASS_ENUM_KIND */", &enum_arms);
+    record("render_metadata");
+    support
+}
+
+
+#[cfg(test)]
+mod local_hierarchy_index_metadata_tests {
+    use super::*;
+
+    fn parse(source: &str) -> Program {
+        let parsed = crate::parser::parse_java_source(source);
+        crate::resolve::resolve_program(&parsed.program, parsed.diagnostics).program
+    }
+
+    fn compare(programs: &[&Program]) -> (String, FactSet) {
+        let mut facts = FactSet::default();
+        for program in programs {
+            facts.extend_from(crate::resolve::declaration_facts_from_program(program));
+        }
+        // The old implementation made these two exact direct queries.
+        let direct = support_with_hierarchy_queries(
+            programs,
+            |actual| facts.reachable_hierarchy_edges_for_type(actual),
+            |actual, target| facts.hierarchy_subtype_policy(actual, target).reaches(),
+        );
+        let indexed = support(programs, &facts);
+        assert_eq!(indexed, direct, "complete runtime class support must retain every alias, edge, completeness, final and enum arm");
+        (indexed, facts)
+    }
+
+    #[test]
+    fn local_class_index_preserves_nested_source_and_native_boundary_metadata() {
+        let program = parse("package p; import java.io.IOException; class Outer { static class Base extends IOException {} static class Child extends Base {} }");
+        let (support, _) = compare(&[&program]);
+        assert!(support.contains("p.Outer$Base"));
+        assert!(support.contains("p.Outer$Child"));
+        assert!(support.contains("java.io.IOException"));
+    }
+
+    #[test]
+    fn local_class_index_preserves_source_shadow_and_qualified_peer_ambiguity() {
+        let shadow = parse("package p; import java.io.IOException; class Outer { static class IOException {} static class Child extends IOException {} }");
+        let left = parse("package left; class Peer {}");
+        let right = parse("package right; class Peer {}");
+        let (support, _) = compare(&[&shadow, &left, &right]);
+        assert!(support.contains("left.Peer"));
+        assert!(support.contains("right.Peer"));
+        assert!(!support.contains("\"Peer\" =>"), "ambiguous source aliases must not gain a winner");
+        assert!(support.contains("p.Outer$IOException"));
+    }
+
+    #[test]
+    fn local_class_index_queries_raw_declared_generics_without_mixing_arguments() {
+        let program = parse("package p; import java.io.Serializable; class Box<T> implements Serializable {} class Child<T> extends Box<T> {} class Use { Class<?> token(){return Box.class;} }");
+        let (_, facts) = compare(&[&program]);
+        let hierarchy = facts.hierarchy_lookup_index();
+        let output = support_with_hierarchy_queries(
+            &[&program],
+            |actual| {
+                assert!(matches!(actual, JavaType::Named { args, .. } if args.is_empty()));
+                hierarchy.reachable_hierarchy_edges_for_type(actual)
+            },
+            |actual, target| {
+                assert!(matches!(actual, JavaType::Named { args, .. } if args.is_empty()));
+                assert!(matches!(target, JavaType::Named { args, .. } if args.is_empty()));
+                hierarchy.hierarchy_subtype_policy(actual, target).reaches()
+            },
+        );
+        // Keep the complete output check, not only the per-query argument checks.
+        assert_eq!(output, support(&[&program], &facts));
+    }
+
+    #[test]
+    fn local_class_index_preserves_enum_anonymous_record_and_final_metadata() {
+        let program = parse("package p; enum Mode { A { int value(){return 1;} }, B; int value(){return 0;} } record Point(int x) {} final class End {}");
+        let (support, _) = compare(&[&program]);
+        assert!(support.contains("p.Mode"));
+        assert!(support.contains("p.Point"));
+        assert!(support.contains("p.End"));
+    }
 }

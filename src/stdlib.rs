@@ -22866,12 +22866,72 @@ pub(crate) struct SourceBoundaryTraitPlans<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct ExternalFacadeInvariantInputs {
     facade_abi_methods: BTreeMap<(String, String, usize), String>,
+    domain_projection_facts: std::sync::Arc<FactSet>,
+    domain_projections: std::sync::Arc<std::sync::Mutex<DomainProjectionCache>>,
     field_surface_support_facts: FactSet,
     external_field_facts_by_owner: BTreeMap<String, Vec<ExternalFieldFact>>,
     external_field_rust_types: HashMap<JavaType, String>,
 }
 
+// These are modeled API lookup results only. Source/binder exclusions and
+// surface registration remain in the per-owner emitter below.
+type DomainProjectionCache = HashMap<(String, String, usize), std::sync::Arc<DomainMethodProjection>>;
+
+#[derive(Debug)]
+struct DomainMethodProjection {
+    java_method: String,
+    effect: Option<ExternalApiEffectFact>,
+    rust_method: String,
+}
+
+struct DomainProjectionSession<'index, 'facts> {
+    external_index: &'index ExternalFactLookupIndex<'facts>,
+    cache: Option<&'index std::sync::Mutex<DomainProjectionCache>>,
+}
+
+impl DomainProjectionSession<'_, '_> {
+    fn get(&self, owner: &str, rust_method: &str, arity: usize) -> std::sync::Arc<DomainMethodProjection> {
+        let key = (owner.to_string(), rust_method.to_string(), arity);
+        if let Some(cache) = self.cache {
+            if let Some(value) = cache.lock().unwrap().get(&key).cloned() {
+                return value;
+            }
+        }
+        // Never hold the cache lock while querying an index or emitting a surface.
+        let java_method = ExternalApiFacadeSupport::support_lookup_java_method_name(
+            self.external_index, owner, rust_method, arity,
+        );
+        let effect = ExternalApiFacadeSupport::external_api_effect_for_support_owner(
+            self.external_index, owner, &java_method, arity,
+        );
+        let rust_method = crate::call_plan::external_method_rust_name_with_external_index(
+            owner, &java_method, arity, self.external_index,
+        );
+        let projection = std::sync::Arc::new(DomainMethodProjection { java_method, effect, rust_method });
+        if let Some(cache) = self.cache {
+            let mut cache = cache.lock().unwrap();
+            // Bound per-context memory. A full cache simply uses the identical
+            // uncached operation; no cache state is semantic authority.
+            if cache.len() < 262_144 {
+                return cache.entry(key).or_insert_with(|| projection.clone()).clone();
+            }
+        }
+        projection
+    }
+}
+
 impl ExternalFacadeInvariantInputs {
+    fn domain_session<'index, 'facts>(
+        &'index self,
+        index: &'index ExternalFactLookupIndex<'facts>,
+    ) -> DomainProjectionSession<'index, 'facts> {
+        // Check the complete immutable input frame once at the facade entry.
+        // Reusing a callable context with different facts takes the old route.
+        let cache = (self.domain_projection_facts.as_ref() == index.facts())
+            .then_some(self.domain_projections.as_ref());
+        DomainProjectionSession { external_index: index, cache }
+    }
+
     pub(crate) fn new(facts: &FactSet) -> Self {
         let mut external_field_facts_by_owner = BTreeMap::<String, Vec<ExternalFieldFact>>::new();
         for fact in &facts.external_field_facts {
@@ -22915,6 +22975,8 @@ impl ExternalFacadeInvariantInputs {
         }
         Self {
             facade_abi_methods: facade_abi_methods_by_support_key(facts),
+            domain_projection_facts: std::sync::Arc::new(facts.clone()),
+            domain_projections: std::sync::Arc::new(std::sync::Mutex::new(HashMap::new())),
             field_surface_support_facts,
             external_field_facts_by_owner,
             external_field_rust_types,
@@ -23272,14 +23334,22 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
         &mut profile_phase_start,
         "jdk_static_calls",
     );
+    let domain_session = invariant_inputs.domain_session(&external_index);
+    let domain_cache_before = if profile_facade {
+        domain_session.cache.map(|cache| cache.lock().unwrap().len())
+    } else { None };
     support.add_known_domain_getter_surfaces_from_used_calls(
         facts,
-        &external_index,
         invariant_inputs,
+        &domain_session,
         &used_calls,
         &source_type_params,
         &local_types,
     );
+    if profile_facade {
+        let after = domain_session.cache.map(|cache| cache.lock().unwrap().len());
+        eprintln!("new_java2rust_facade_projection_cache\t{:?}\t{:?}", domain_cache_before, after);
+    }
     record_external_facade_profile_phase(
         profile_facade,
         &mut profile_phase_start,
@@ -27719,8 +27789,8 @@ impl ExternalApiFacadeSupport {
     fn add_known_domain_getter_surfaces_from_used_calls(
         &mut self,
         facts: &FactSet,
-        external_index: &ExternalFactLookupIndex<'_>,
         invariant_inputs: &ExternalFacadeInvariantInputs,
+        domain_session: &DomainProjectionSession<'_, '_>,
         used_calls: &BTreeMap<String, BTreeSet<usize>>,
         source_type_params: &BTreeSet<String>,
         source_declared_types: &BTreeSet<String>,
@@ -27761,30 +27831,12 @@ impl ExternalApiFacadeSupport {
             }
             for (rust_lookup_method, arities) in &used_call_surfaces {
                 for arg_count in *arities {
-                    let java_method = Self::support_lookup_java_method_name(
-                        external_index,
-                        &owner,
-                        rust_lookup_method,
-                        *arg_count,
-                    );
-                    if owner_is_builtin_external_facade
-                        && Self::external_api_effect_for_support_owner(
-                            external_index,
-                            &owner,
-                            &java_method,
-                            *arg_count,
-                        )
-                        .is_none()
-                    {
+                    let projection = domain_session.get(&owner, rust_lookup_method, *arg_count);
+                    let java_method = &projection.java_method;
+                    if owner_is_builtin_external_facade && projection.effect.is_none() {
                         continue;
                     }
-                    let planned_rust_method =
-                        crate::call_plan::external_method_rust_name_with_external_index(
-                            &owner,
-                            &java_method,
-                            *arg_count,
-                            external_index,
-                        );
+                    let planned_rust_method = projection.rust_method.clone();
                     let arity_rust_method = format!("{planned_rust_method}_{arg_count}");
                     let support_rust_method = if let Some(abi_rust_method) = facade_abi_methods
                         .get(&(owner_key.clone(), rust_lookup_method.clone(), *arg_count))
@@ -27872,12 +27924,7 @@ impl ExternalApiFacadeSupport {
                         }
                         continue;
                     }
-                    if let Some(effect) = Self::external_api_effect_for_support_owner(
-                        external_index,
-                        &owner,
-                        &java_method,
-                        *arg_count,
-                    ) {
+                    if let Some(effect) = projection.effect.clone() {
                         let return_rust = effect
                             .return_type
                             .as_ref()
@@ -27937,12 +27984,7 @@ impl ExternalApiFacadeSupport {
                         self.add_method(owner.clone(), method_body);
                         continue;
                     }
-                    let Some(return_type) = Self::external_api_effect_for_support_owner(
-                        external_index,
-                        &owner,
-                        &java_method,
-                        *arg_count,
-                    )
+                    let Some(return_type) = projection.effect.clone()
                     .and_then(|effect| effect.return_type)
                     .or_else(|| {
                         known_external_method_return_type(Some(&owner), &java_method, *arg_count)
@@ -49573,5 +49615,98 @@ mod pattern_condition_scope_imported_owner_tests {
         let parsed = crate::parser::parse_java_source("class Some {static int length(){return 3;}} class Caller {static int run(){return Some.length();}}");
         let calls = super::collect_imported_static_owner_calls(&parsed.program);
         assert!(calls.contains_key(&("Some".to_string(),"length".to_string())),"a real type qualifier remains a type: {calls:#?}");
+    }
+}
+
+
+#[cfg(test)]
+mod bounded_domain_projection_context_tests {
+    use super::*;
+
+    fn effect(owner: &str, name: &str, arity: usize) -> ExternalApiEffectFact {
+        ExternalApiEffectFact {
+            method_name: name.into(), receiver_type: Some(owner.into()), arg_count: Some(arity),
+            parameter_patterns: None, role: crate::facts::ExternalApiRole::Getter,
+            receiver_mutability: crate::facts::ReceiverMutabilityFact::ReadOnly,
+            return_type: Some(JavaType::String),
+            return_nullability: crate::facts::NullabilityState::DefinitelyNonNull,
+            thrown: Vec::new(), provenance: crate::facts::FactProvenance::ExternalLibraryPack,
+        }
+    }
+
+    #[test]
+    fn domain_projection_exact_context_keeps_owner_and_arity_distinct() {
+        let mut facts = FactSet::default();
+        facts.external_api_effect_facts.push(effect("a.Widget", "readValue", 1));
+        let invariant = ExternalFacadeInvariantInputs::new(&facts);
+        let index = facts.external_lookup_index();
+        let session = invariant.domain_session(&index);
+        assert!(session.cache.is_some());
+        let first = session.get("a.Widget", "read_value_1", 1);
+        assert!(first.effect.is_some());
+        assert!(std::sync::Arc::ptr_eq(&first, &session.get("a.Widget", "read_value_1", 1)));
+        let other_owner = session.get("b.Widget", "read_value_1", 1);
+        let other_arity = session.get("a.Widget", "read_value_1", 2);
+        // Existing modeled-API lookup may alias qualified same-leaf peers.
+        // The cache must preserve that exact decision without collapsing keys.
+        assert!(!std::sync::Arc::ptr_eq(&first, &other_owner));
+        assert_eq!(other_owner.effect, ExternalApiFacadeSupport::external_api_effect_for_support_owner(
+            &index, "b.Widget", &other_owner.java_method, 1));
+        assert!(session.get("b.OtherWidget", "read_value_1", 1).effect.is_none());
+        assert!(other_arity.effect.is_none());
+    }
+
+    #[test]
+    fn domain_projection_changed_facts_cannot_replay_negative_or_positive_entry() {
+        let old = FactSet::default();
+        let invariant = ExternalFacadeInvariantInputs::new(&old);
+        let old_index = old.external_lookup_index();
+        let negative = invariant.domain_session(&old_index).get("a.Widget", "read_value_1", 1);
+        assert!(negative.effect.is_none());
+        let mut current = old.clone();
+        current.external_api_effect_facts.push(effect("a.Widget", "readValue", 1));
+        let current_index = current.external_lookup_index();
+        let session = invariant.domain_session(&current_index);
+        assert!(session.cache.is_none());
+        let positive = session.get("a.Widget", "read_value_1", 1);
+        assert_eq!(positive.java_method, "readValue");
+        assert!(positive.effect.is_some());
+        assert_eq!(positive.effect, ExternalApiFacadeSupport::external_api_effect_for_support_owner(
+            &current_index, "a.Widget", &positive.java_method, 1));
+        // The old negative entry and new positive entry remain tied to their exact facts.
+        let new_invariant = ExternalFacadeInvariantInputs::new(&current);
+        assert!(new_invariant.domain_session(&old_index).cache.is_none());
+        assert!(new_invariant.domain_session(&old_index).get("a.Widget", "read_value_1", 1).effect.is_none());
+        assert!(invariant.domain_session(&old_index).get("a.Widget", "read_value_1", 1).effect.is_none());
+    }
+
+    #[test]
+    fn domain_projection_does_not_cache_source_binders_scope_or_callback_carrier() {
+        let facts = FactSet::default();
+        let invariant = ExternalFacadeInvariantInputs::new(&facts);
+        let mut uncached = ExternalFacadeInvariantInputs::new(&facts);
+        let mut different = facts.clone(); different.notes.push("different exact input frame".into());
+        uncached.domain_projection_facts = std::sync::Arc::new(different);
+        let empty = Program::default();
+        let reps = RepresentationPlan::default();
+        for source in [
+            "class Use { Object run(Widget w){return w.readValue();} }",
+            "class Use<Widget> { Object run(Widget w){return w.readValue();} }",
+            "class Widget { Object readValue(){return null;} } class Use {Object run(Widget w){return w.readValue();}}",
+            "class Use { Object run(Widget w){return w.readValue(1,2);} }",
+            "import java.util.function.Consumer; class Use { void run(Consumer<String> c){c.accept(\"value\");} }",
+            "class Consumer<T> {void accept(T t){}} class Use { void run(Consumer<String> c){c.accept(\"value\");} }",
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            for emitted in [false, true] {
+                let scope = crate::source_emission::SourceEmissionPlan::empty();
+                let render = |inputs| format!("{:?}", external_api_facade_support_items_with_semantic_plans(
+                    &resolved.program, &facts, &resolved.program, &empty, emitted, &reps, None,
+                    scope, inputs, &[],
+                ).items);
+                assert_eq!(render(&invariant), render(&uncached), "{source}; emitted={emitted}");
+            }
+        }
     }
 }
