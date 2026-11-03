@@ -2,6 +2,38 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+CURRENT MAIN — NULLABLE MAP QUERY ARGUMENT STAGING
+Goal ACTIVE, acceptance2/8. Retained native-map get/containsKey/remove now use
+one selected nullable query ABI for both value lowering and owner/loan staging.
+Previously computed nullable keys were unwrapped during a second nominal-formal
+conversion, causing a false NPE and an incompatible &String/Option<String> ABI.
+The same staging mismatch could evaluate a rebinding argument before capturing
+the original receiver. Current emission retains that receiver before the query.
+No map storage widening or payload Clone workaround; source/foreign map routes
+retain their own contracts and native admission still needs the resolved target.
+
+Two independent immutable originals establish the failures: first javac/JVM0
+twice and actual old Rust E0277; second javac/JVM0 twice and old generated Rust
+compiles but returns AssertionError8 after receiver rebinding. Current final5
+runtime checks PASS, both originals through standalone+production assembly and
+the earlier generic nullable-key/no-Clone-bound preservation. Initial3 checks
+are an overlapping epoch, not3 additional unique checks (5unique/8executions).
+Final check--tests0, normal build0, full2818 hash/filesystem-mode/census guard
+independently PASS. Controllers83650/83988 terminal/reaped0. Normal producer:
+.tmp/commons-sweep/s41/nullable-map-query-final-validation/frozen/translator-nullable-map-query-main
+SHA256 e893c85e859720eb5fa5d1798cd13512c977fb277de9cd55ec82d50f5f0d3069.
+Normal bytes identical across both epochs. Evidence under S41:
+nullable-map-query-final-validation/final-main-audit.json.
+
+The ALL12 R34 preservation run remains live54048 on immutable committed00b6
+source and opt1 producerc59, predating this small Map batch. Gamma passes;
+Combinatorics is running. It is not broad verification of this newer source.
+C0 IO34663 and distinct optimized C1 IO12162 remain live: C1 uses unchanged253
+scope/pins and committed00b6/current-R2 code, with detailed lowering profiling.
+C0 will be deliberately superseded only after comparison/guards, not a timeout.
+A/B private factory/anonymous work continues; no additional corpus is accepted.
+Older sections below are historical checkpoints, superseded by this entry.
+
 CURRENT MAIN — ROOT ARRAY QUERIES AND FRESH ARRAY BIRTH
 Goal ACTIVE; acceptance remains2/8. This coherent21-path batch gives proven
 static nongeneric length/null queries a nonescaping borrowed array-root ABI.

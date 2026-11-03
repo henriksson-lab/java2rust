@@ -53740,6 +53740,12 @@ fn lower_args_for_call_target_with_java_temporaries(
     ctx: LowerCtx,
     fallback_signature: Option<&crate::signature::MethodSignaturePlan>,
 ) -> LoweredCallArgs {
+    // Value lowering and later owner/loan staging must use the same nullable
+    // query ABI. Reusing the nominal Object/K formal here can unwrap a
+    // completed nullable query before a map lookup that accepts Java null.
+    let plan = retained_native_map_query_argument_plan(
+        target, call_receiver, args, env, ctx,
+    ).unwrap_or(plan);
     let rust_args = lower_args_for_call_target(
         target,
         call_receiver,
@@ -57378,25 +57384,11 @@ fn lower_args_for_call_target_impl(
         }
         return lowered;
     }
-    if let CallTargetPlan::NativeCollectionMethod { method, .. } = target
-        && matches!(
-            method,
-            NativeCollectionMethod::MapGet
-                | NativeCollectionMethod::MapRemove
-                | NativeCollectionMethod::MapContainsKey
-        )
-        && let Some(receiver) = call_receiver
-        && let parent = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context())
-        && parent.native_allocation.shared()
-        && crate::effective_facts::EffectiveFacts::new(ctx.facts)
-            .retained_native_map_kind(&parent.java_ty)
-            .is_some()
-        && let Some(plan) =
-            native_collection_argument_plan_for_target(target, call_receiver, args, env, ctx)
-    {
+    if let Some(plan) = retained_native_map_query_argument_plan(
+        target, call_receiver, args, env, ctx,
+    ) {
         // Retained semantic-map queries have a canonical nullable query ABI.
-        // Legacy plain-map shortcuts below instead borrow stored key values
-        // and must not reinterpret null as an untyped Default or add a loan.
+        // Legacy plain-map shortcuts below instead borrow stored key values.
         return lower_args_with_plan(args, env, plan, ctx);
     }
     let mut native_collection_arg_shapes = None;
@@ -58407,6 +58399,27 @@ fn current_method_native_bound_shape(java_ty: &JavaType, ctx: LowerCtx) -> Optio
     ctx.signatures
         .method_generic_bound_shape(owner, method, index)
         .cloned()
+}
+
+fn retained_native_map_query_argument_plan(
+    target: &CallTargetPlan<'_>,
+    call_receiver: Option<&Expr>,
+    args: &[Expr],
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<ArgumentLoweringPlan> {
+    let CallTargetPlan::NativeCollectionMethod { method, .. } = target else { return None; };
+    if !matches!(method, NativeCollectionMethod::MapGet
+        | NativeCollectionMethod::MapRemove | NativeCollectionMethod::MapContainsKey) {
+        return None;
+    }
+    let parent = physical_call_value_shape(call_receiver?, env, ctx);
+    if !parent.native_allocation.shared()
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .retained_native_map_kind(&parent.java_ty).is_none() {
+        return None;
+    }
+    native_collection_argument_plan_for_target(target, call_receiver, args, env, ctx)
 }
 
 fn native_collection_argument_plan_for_target(
