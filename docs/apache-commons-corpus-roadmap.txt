@@ -2,6 +2,54 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+CURRENT MAIN — ROOT ARRAY QUERIES AND FRESH ARRAY BIRTH
+Goal ACTIVE; acceptance remains2/8. This coherent21-path batch gives proven
+static nongeneric length/null queries a nonescaping borrowed array-root ABI.
+The original allocation keeps its own Local/Sync domain and typed children;
+Object[] formals no longer impose an erased Sync element contract for a root-only
+query. Exact original/current body, binding, owner and actual emission-scope
+receipts gate signatures and consumers. Bodyless summaries cannot publish it.
+Calls retain the original root before later arguments and borrow only at the
+final nonescaping boundary; ordinary element/alias/escape/virtual paths decline.
+
+Fresh native Object[] births now construct the real canonical array facade
+before assignment, with runtime component identity and positive initializer
+header-copy recipes. Source/String/interface references retain original headers;
+value facades cannot silently clone payloads as Java references. Unsupported
+File initializer identity stays an explicit diagnostic. Sized-array allocation
+now publishes its intrinsic exception effect through callers and scoped catches;
+negative-size errors retain the first evaluated negative dimension and message.
+
+Final exact private34 focused checks PASS:19pure +10runtime +4byte preservation
++1fresh-char oracle. Main repeats29 (19pure+10runtime), check--tests0, normal
+producer build0. Those29 overlap; unique checks across both remain34. Remaining5
+reuse complete2816 source-file byte/Git-mode equivalence and identical normal
+producer bytes. Original query/birth/negative-message/source-identity fixtures
+execute unchanged through both standalone and production assembly; constructor
+UTF16/null preservation runs both paths. An independent packaged two-unit query
+also executes actual Java/Rust production parity. Required-held uppercase/char
+and boxed-Character dimensions remain failed historical controls, not waived.
+Main controller7995 terminal/reaped0; independent2816 full hash/filesystem-mode/
+census guard PASS. Frozen normal opt0/debug0/testfalse producer:
+.tmp/commons-sweep/s41/io-array-root-query-main-integration/frozen/translator-array-query-main
+SHA256 e44cf1bdc77400b9599fb93dd6b17edddc45ae82bc2e55ed0fa75a8437f2645d.
+Evidence: io-array-root-query-main-integration/final-main-audit.json under S41.
+
+A separate full untouched IO253 diagnostic remains live under C (34663), using
+frozen R1 producer1e51, NOT this final R2 producer. Javac0, original bytes/pin/
+Latin1 encoding/dependency/resource closure checked. Its first ByteOrderMark
+owner now emits real Rust; next owner is in progress. Earlier global generation
+blocker is crossed for that owner only; complete corpus generation/compilation/
+parity remain unproven. Opt0 lower phase is expensive; preserve this live run.
+A separately guarded normal opt1/debug0/testfalse producer build passed,
+controller52205 terminal/reaped0; all2816 inputs independently stable. Producer:
+.tmp/commons-sweep/s41/array-query-optimized-producer/frozen/translator-array-query-opt1
+SHA256 c59f26d4014ca99f947a61914f55ea2c1b7162f27a4baa05a55c69477f10d159.
+It is ready for later measurements; no new broad result is claimed.
+A's current private RNG producer/WRITE work and B's anonymous lifting/header
+work remain private, with unchanged full-scope obligations. All older sections
+below are historical checkpoints, superseded where this entry says otherwise.
+
 Anonymous construction original-site identity and honest admission are integrated.
 Original owned Javac observations remain distinct from actual current-body/lifted
 carrier/emitted-method authority. Lexical body scope excludes constructor args;

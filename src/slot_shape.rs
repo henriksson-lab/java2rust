@@ -53,6 +53,8 @@ pub enum ViewShape {
     ListInterface,
     /// Canonical Object[] operations retaining the original covariant owner.
     ReferenceArray,
+    /// Body-proven source parameter: original array root query only, no element ABI.
+    ArrayRootQuery(Box<crate::source_array_query::ParameterReceipt>),
     /// Native hash collection using Java key equality instead of Rust Eq/Hash.
     JavaSemanticHash,
     Str,

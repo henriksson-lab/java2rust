@@ -52,6 +52,7 @@ pub type SolvedSlotShape = RustSlotShape;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SignaturePlan {
+    array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
     native_contract_report: Option<Arc<crate::plan_contracts::NativeContractReport>>,
@@ -1686,6 +1687,7 @@ impl SignatureReportCount {
 
 #[derive(Debug, Clone, Default)]
 pub struct SignatureConstraintState {
+    array_root_queries: Arc<crate::source_array_query::Catalog>,
     original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
     verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
     method_generic_bounds: HashMap<(MethodKey, usize), method_generic_bounds::MethodGenericBound>,
@@ -2404,7 +2406,7 @@ pub(crate) fn solve_signatures_and_provider_storage(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
-    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, None, progress_sink)
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, None, None, progress_sink)
 }
 
 /// The summaries argument is explicit source provenance, not inferred from a
@@ -2414,19 +2416,31 @@ pub(crate) fn solve_signatures_and_provider_storage_with_body_context(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     summaries: &Program, progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
-    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, Some(summaries), progress_sink)
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, Some(summaries), None, progress_sink)
+}
+
+/// Query ABI authority is the exact set of co-emitted declarations, not the
+/// broader body-bearing analysis/support context.
+pub(crate) fn solve_signatures_and_provider_storage_with_emission_context(
+    program: &Program, representations: &mut RepresentationPlan,
+    usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
+    summaries: &Program, emission: &crate::source_emission::SourceEmissionPlan,
+    progress_sink: Option<SignatureSolverProgressSink<'_>>,
+) -> ProfiledSignaturePlan {
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts,
+        support_program, Some(summaries), Some(emission), progress_sink)
 }
 
 fn solve_signatures_and_provider_storage_impl(
     program: &Program, representations: &mut RepresentationPlan,
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
-    summaries: Option<&Program>, progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    summaries: Option<&Program>, emission: Option<&crate::source_emission::SourceEmissionPlan>, progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
     facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     loop {
-        let solved = solve_signatures_with_facts_and_support_context_profiled_with_progress(
-            program, representations, usage, facts, support_program, progress_sink,
+        let solved = solve_signatures_with_emission_context(
+            program, representations, usage, facts, support_program, progress_sink, emission,
         );
         let inventory = &solved.plan.native_contracts;
         let mut grew = false;
@@ -2512,12 +2526,22 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
     facts: &FactSet,
     support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
+ ) -> ProfiledSignaturePlan {
+    solve_signatures_with_emission_context(program, representations, usage, facts,
+        support_program, progress_sink, None)
+}
+
+fn solve_signatures_with_emission_context(
+    program: &Program, representations: &RepresentationPlan, usage: &UsageFacts,
+    facts: &FactSet, support_program: &Program,
+    progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> ProfiledSignaturePlan {
     let mut nullable_returns = HashSet::new();
     let mut previous: Option<SignatureSolverProfile> = None;
     loop {
         let mut solved = solve_signature_round_with_protocol_items(
-            program, representations, usage, facts, support_program, progress_sink, &nullable_returns,
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, emission,
         );
         let discovered = nullable_source_protocol_item_returns(&solved.plan, facts);
         let mut grew = false;
@@ -2539,6 +2563,7 @@ fn solve_signature_round_with_protocol_items(
     facts: &FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
     nullable_returns: &HashSet<JavaCallableKey>,
+    emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> ProfiledSignaturePlan {
     emit_signature_solver_progress(
         progress_sink,
@@ -2549,13 +2574,10 @@ fn solve_signature_round_with_protocol_items(
     );
     let collect_start = std::time::Instant::now();
     let mut constraints =
-        collect_signature_constraints_with_representations(program, representations, usage, facts);
+        collect_signature_constraints_with_optional_representations(program, Some(representations), usage, facts, emission);
     if !std::ptr::eq(program, support_program) {
-        let support_constraints = collect_signature_constraints_with_representations(
-            support_program,
-            representations,
-            usage,
-            facts,
+        let support_constraints = collect_signature_constraints_with_optional_representations(
+            support_program, Some(representations), usage, facts, emission,
         );
         merge_support_context_nullability_constraints(&mut constraints, support_constraints);
     }
@@ -2815,7 +2837,7 @@ pub fn collect_signature_constraints(
     usage: &UsageFacts,
     facts: &FactSet,
 ) -> SignatureConstraintState {
-    collect_signature_constraints_with_optional_representations(program, None, usage, facts)
+    collect_signature_constraints_with_optional_representations(program, None, usage, facts, None)
 }
 
 pub fn collect_signature_constraints_with_representations(
@@ -2829,6 +2851,7 @@ pub fn collect_signature_constraints_with_representations(
         Some(representations),
         usage,
         facts,
+        None,
     )
 }
 
@@ -2837,8 +2860,10 @@ fn collect_signature_constraints_with_optional_representations(
     representations: Option<&RepresentationPlan>,
     usage: &UsageFacts,
     facts: &FactSet,
+    emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> SignatureConstraintState {
     let mut constraints = SignatureConstraintState::default();
+    constraints.array_root_queries=Arc::new(emission.map(|scope|crate::source_array_query::Catalog::collect_for_emission(program,scope)).unwrap_or_default());
     let declared_source_types = program_declared_source_type_names(program);
     let external_index = facts.external_lookup_index();
     for ty in &program.types {
@@ -7256,6 +7281,13 @@ fn apply_source_call_argument_constraints(
 ) -> bool {
     let mut changed = false;
     for (callee, index, requirement) in pending {
+        // A query formal borrows an operation, not this caller's allocation.
+        // The concrete owner is retained one-sided by collection-storage edges;
+        // only root reference presence crosses this ABI in either direction.
+        if constraints.array_root_queries.parameter(&callee,index).is_some()
+            && !matches!(&requirement,SignatureConstraint::RequiredStorageNullability(_)) {
+            continue;
+        }
         changed |= add_method_param_index_constraint_scoped(
             constraints,
             &callee,
@@ -7326,6 +7358,9 @@ fn propagated_callee_argument_constraints_for_binding(
     let Some(requirements) = callee.params.get(index) else {
         return Vec::new();
     };
+    if constraints.array_root_queries.parameter(callee_key,index).is_some() {
+        return requirements.iter().filter(|c|matches!(c,SignatureConstraint::RequiredStorageNullability(_))).cloned().collect();
+    }
     let projected = if expanded {
         requirements
             .iter()
@@ -8993,6 +9028,21 @@ fn collection_storage_edges(
                 collection_storage_slot_dependency_node(constraints, facts, &caller, left),
                 collection_storage_slot_dependency_node(constraints, facts, &caller, right),
             ) {
+                let query=|node:&SignatureDependencyNode|match node {
+                    SignatureDependencyNode::MethodParam{method,index,..}=>constraints.array_root_queries.parameter(method,*index).is_some(),_=>false,
+                };
+                let left_query=query(&left_node);let right_query=query(&right_node);
+                if left_query || right_query {
+                    if matches!(kind,CollectionStorageEdgeKind::NativeAllocation|CollectionStorageEdgeKind::All) {
+                        for (node,slot,is_query) in [(left_node,left,left_query),(right_node,right,right_query)] {
+                            if !is_query && slot.path.is_empty() && matches!(crate::types::without_nullable(&slot.root_ty),JavaType::Array(_)) {
+                                let endpoint=method_generic_bounds::endpoint(constraints,node,slot);
+                                edges.push((endpoint.clone(),endpoint,true,CollectionStorageProjection::Value));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 edges.push((
                     method_generic_bounds::endpoint(constraints, left_node, left),
                     method_generic_bounds::endpoint(constraints, right_node, right),
@@ -13539,6 +13589,7 @@ fn build_signature_plan_from_constraints(
     usage: &UsageFacts,
 ) -> SignaturePlan {
     let mut plan = SignaturePlan {
+        array_root_queries:constraints.array_root_queries.clone(),
         solve_iterations,
         diagnostics: {
             let mut diagnostics = fixpoint_diagnostics;
@@ -14246,6 +14297,9 @@ impl SignaturePlan {
         self.method_generic_bounds
             .get(&(MethodKey::source_method(ty, method), index))
     }
+    pub(crate) fn array_root_query_parameter(&self,method:&MethodKey,index:usize)->Option<&crate::source_array_query::ParameterReceipt>{self.array_root_queries.parameter(method,index)}
+    pub(crate) fn has_array_root_queries(&self)->bool{!self.array_root_queries.is_empty()}
+    pub(crate) fn array_root_query_context_matches(&self,program:&Program)->bool{self.array_root_queries.as_ref()==&crate::source_array_query::Catalog::collect(program)}
     pub(crate) fn resolved_native_contracts<'a>(
         &'a self,
         facts: &'a FactSet,
@@ -16579,6 +16633,7 @@ pub fn method_param_shape_constraints(
         facts,
         &HashSet::new(),
         &body_facts,
+        None,
     )
 }
 
@@ -16633,6 +16688,7 @@ fn method_param_shape_constraints_with_declared_source_types(
         facts,
         declared_source_types,
         &body_facts,
+        None,
     )
 }
 
@@ -16702,6 +16758,7 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
     facts: &FactSet,
     declared_source_types: &HashSet<String>,
     body_facts: &MethodParamBodyConstraintFacts,
+    array_query: Option<&crate::source_array_query::ParameterReceipt>,
 ) -> Vec<SignatureConstraint> {
     let method_usage = usage.source_method_usage(ty, method);
     let binding = method_usage.and_then(|usage| usage.binding_facts_for_param(param));
@@ -16768,8 +16825,12 @@ fn method_param_shape_constraints_with_declared_source_types_and_body_facts(
     {
         boundary_kind = None;
     }
-    let mut constraints =
-        signature_slot_baseline_policy(&param.ty, boundary_kind, facts).into_constraints();
+    // A proven operation-only parameter does not expose the native collection
+    // runtime. Omit only that inferred baseline; independently discovered
+    // allocation and payload requirements below remain hard constraints.
+    let mut constraints = signature_slot_baseline_policy_with_runtime(
+        &param.ty, boundary_kind, &EffectiveFacts::new(facts), array_query.is_none(),
+    ).into_constraints();
     if boundary_kind == Some(SignatureBoundaryKind::PublicApi)
         && public_collection_param_only_forwards_to_source(
             method,
@@ -17417,6 +17478,12 @@ pub fn signature_slot_baseline_policy_with_effective_facts(
     boundary_kind: Option<SignatureBoundaryKind>,
     facts: &EffectiveFacts<'_>,
 ) -> SignatureSlotBaselinePolicy {
+    signature_slot_baseline_policy_with_runtime(java_ty,boundary_kind,facts,true)
+}
+fn signature_slot_baseline_policy_with_runtime(
+    java_ty:&JavaType, boundary_kind:Option<SignatureBoundaryKind>,
+    facts:&EffectiveFacts<'_>, require_collection_runtime:bool,
+)->SignatureSlotBaselinePolicy {
     let capability_constraints =
         signature_capability_policy_with_effective_facts(java_ty, facts).into_constraints();
     let boundary_constraints = boundary_kind
@@ -17425,7 +17492,7 @@ pub fn signature_slot_baseline_policy_with_effective_facts(
         })
         .unwrap_or_default();
     let mut constraints = capability_constraints.clone();
-    if facts.native_collection_requires_runtime_policy(java_ty) {
+    if require_collection_runtime && facts.native_collection_requires_runtime_policy(java_ty) {
         constraints.push(SignatureConstraint::RequiredNativeAllocation(
             crate::storage_strategy::StoragePlacement::new(true, true, false),
         ));
@@ -18940,7 +19007,7 @@ pub fn signature_constraint_provenance(
             ViewShape::Native
             | ViewShape::JavaSemanticHash
             | ViewShape::ListInterface
-            | ViewShape::ReferenceArray,
+            | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
         ) => SignatureConstraintProvenance::NativeViewRequirement,
         SignatureConstraint::RequiredView(ViewShape::Str) => {
             SignatureConstraintProvenance::StringViewRequirement
@@ -20359,10 +20426,12 @@ fn collect_type_signature_constraints(
                 } else {
                     MethodParamBodyConstraintFacts::collect(method, facts)
                 };
+                let array_queries=constraints.array_root_queries.clone();
+                let query_method=MethodKey::source_method(ty,method);
                 let mut params = method
                     .params
-                    .iter()
-                    .map(|param| {
+                    .iter().enumerate()
+                    .map(|(param_index,param)| {
                         let mut constraints =
                             method_param_shape_constraints_with_declared_source_types_and_body_facts(
                                 ty,
@@ -20372,6 +20441,7 @@ fn collect_type_signature_constraints(
                                 facts,
                                 declared_source_types,
                                 &param_body_facts,
+                                array_queries.parameter(&query_method,param_index),
                             );
                         if accepts_nullable_object {
                             // A Java Object protocol override is callable with
@@ -20410,6 +20480,15 @@ fn collect_type_signature_constraints(
                             &param.ty,
                             facts,
                         );
+                        if let Some(receipt)=array_queries.parameter(&query_method,param_index) {
+                            // Change inferred passing/view roles, never payload demands.
+                            constraints.retain(|c|!matches!(c,SignatureConstraint::RequiredOwnership(_)|SignatureConstraint::RequiredView(_)|SignatureConstraint::RequiredDispatch(_)|SignatureConstraint::ApiOwnedFallback));
+                            constraints.extend([
+                                SignatureConstraint::RequiredOwnership(OwnershipShape::SharedBorrow),
+                                SignatureConstraint::RequiredView(ViewShape::ArrayRootQuery(Box::new(receipt.clone()))),
+                                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
+                            ]);
+                        }
                         constraints
                     })
                     .collect::<Vec<_>>();
@@ -42994,5 +43073,40 @@ mod map_erased_copy_demand_contracts {
         let source="import java.util.Collection; class Owner { static class Map<K,V> {Collection<V> values(){return null;}} Map<String,Object> used; Collection<Object> values(){return used.values();} }";
         let (program,plan)=solve(source,true);
         assert_eq!(layout(&program,&plan,"used",&[1]),crate::erased_reference_storage::ErasedReferenceLayout::LegacyOpaque);
+    }
+}
+
+#[cfg(test)]
+mod source_array_query_signature_contracts {
+    use super::*;
+    fn solved(source:&str)->(Program,FactSet,RepresentationPlan,SignaturePlan){
+        let parsed=crate::parser::parse_java_source(source);let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts.clone());
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());let mut facts=semantic.facts;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&resolved.program,&semantic.usage,&facts);
+        let mut reps=crate::representation::plan_representations(&resolved.program,&facts);reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&resolved.program);
+        let sig=solve_signatures_and_provider_storage_with_emission_context(&resolved.program,&mut reps,&semantic.usage,&mut facts,&resolved.program,&Program::default(),&emission,None).into_parts().0;
+        (resolved.program,facts,reps,sig)
+    }
+    const JAVA:&str="import java.io.File;import java.net.URL;class Q{interface Flag{} static Object[] SHARED=new Object[0];static int measure(Object[] a){return a==null?0:a.length;}static int shared(){return measure(SHARED);}static int files(File[] a){return measure(a);}static int urls(URL[] a){return measure(a);}static int flags(Flag[] a){return measure(a);}}";
+    #[test] fn source_array_query_signature_separates_formal_query_from_real_owner_domains(){
+        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,method).unwrap().params()[0].shape();
+        assert!(matches!(shape.view,ViewShape::ArrayRootQuery(_)),"{shape:?}");assert!(shape.optional_element_type().is_some());
+        assert_eq!(shape.native_allocation,crate::storage_strategy::StoragePlacement::default());assert!(shape.nested_native_allocations.is_empty());
+        assert_eq!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape,&f,&r)),"Option<&dyn JavaArrayRootQuery>");
+        for name in ["files","urls","flags"]{let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name==name{Some(m)}else{None}).unwrap();let param=s.method_signature(owner,m).unwrap().params()[0].shape();assert!(!matches!(param.view,ViewShape::ArrayRootQuery(_)));assert!(param.native_allocation.shared(),"actual owner retained: {name}: {param:?}");assert!(!param.native_allocation.sync(),"another caller's Sync owner cannot upgrade this input: {name}: {param:?}");assert!(param.nested_native_allocations.is_empty(),"no erased-child ABI on typed payload: {name}: {param:?}");}
+        assert!(!s.resolved_native_contracts(&f).with_representations(&r).check().diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"));
+    }
+    #[test] fn source_array_query_explicit_payload_requirement_is_still_a_contract_error(){
+        let(p,f,_r,mut s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let key=MethodKey::source_method(owner,m);
+        let slot=crate::plan_contracts::NativeSlotKey{node:SignatureDependencyNode::MethodParam{method:key,name:m.params[0].name.clone(),index:0},path:vec![0]};
+        s.native_contracts.requirements.push(crate::plan_contracts::NativeRequirement{slot,placement:crate::storage_strategy::StoragePlacement::new(true,false,true)});
+        assert!(s.resolved_native_contracts(&f).check().diagnostics.iter().any(|d|d.code=="native_contract_query_payload_requirement"));
+    }
+    #[test] fn source_array_query_nullable_projection_keeps_receipt_and_borrowed_abi(){
+        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,m).unwrap().params()[0].shape();let element=crate::conversion_plan::optional_element_slot_shape_with_facts(shape,shape.optional_element_type().unwrap(),&f);
+        assert!(matches!(element.view,ViewShape::ArrayRootQuery(_)));assert_eq!(element.ownership,OwnershipShape::SharedBorrow);assert_eq!(element.borrow_target,crate::slot_shape::BorrowTarget::Carrier);
+        assert_eq!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&element,&f,&r)),"&dyn JavaArrayRootQuery");
     }
 }

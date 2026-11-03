@@ -272,6 +272,11 @@ impl<'a> ResolvedNativeContracts<'a> {
             ) else {
                 continue;
             };
+            if matches!(shape.view,crate::slot_shape::ViewShape::ArrayRootQuery(_)) {
+                report.coverage.unsupported+=1;report.invalid_nodes.insert(required.slot.node.clone());
+                diagnostic(&mut report,&required.slot,None,"array_root_query","native_contract_query_payload_requirement","a source root-query ABI has no element or payload allocation; explicit allocation requirements remain unsupported");
+                continue;
+            }
             if matches!(
                 required.slot.node,
                 SignatureDependencyNode::GenericParameter { .. }

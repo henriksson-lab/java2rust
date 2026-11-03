@@ -958,7 +958,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         facts,
         signatures,
         representations,
-        |expr| matches!(expr, Expr::New { .. })
+        |expr| matches!(expr, Expr::New { .. } | Expr::ArrayCreation { initializer: None, .. })
             || matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "copyOf" | "copy_of" | "copyOfRange" | "copy_of_range")),
         None,
         block_has_unhandled_native_array_copy_effect,
@@ -2670,6 +2670,32 @@ fn block_has_unhandled_nullable_array_length(
     )
 }
 
+/// Java array dimensions are promoted int values. Prove only literal constant
+/// ranges, actual primitive char, and the intrinsic length of an actual array;
+/// neither a source `length` field nor a boxed/nullable Character is that proof.
+fn array_creation_may_throw_negative_size(
+    expr:&Expr,env:&crate::expr_shape::ShapeEnv,ctx:crate::expr_shape::ExprShapeContext<'_>,
+)->bool{
+    let Expr::ArrayCreation{dimensions,initializer:None,..}=expr else{return false};
+    let constants=crate::source_constant_values::ConstantScope::new();
+    dimensions.iter().any(|dimension|{
+        match crate::source_constant_values::fold_constant_expr(dimension,&constants){
+            Some(crate::source_constant_values::ConstantValue::Int(value))if value>=0=>return false,
+            Some(crate::source_constant_values::ConstantValue::Char(_))=>return false,
+            _=>{},
+        }
+        let shape=crate::expr_shape::infer_expr_shape_with_context(dimension,env,ctx);
+        if shape.java_ty==JavaType::Primitive(crate::java_ir::PrimitiveType::Char)
+            && shape.nominal_java_type()==&shape.java_ty{return false;}
+        if let Expr::FieldAccess(receiver,name)=dimension && name=="length"{
+            let receiver=crate::expr_shape::infer_expr_shape_with_context(receiver,env,ctx);
+            if matches!(crate::types::without_nullable(&receiver.java_ty),JavaType::Array(_))
+                && matches!(crate::types::without_nullable(receiver.nominal_java_type()),JavaType::Array(_)){return false;}
+        }
+        true
+    })
+}
+
 fn block_has_unhandled_native_array_copy_effect(
     body: &Block,
     env: &crate::expr_shape::ShapeEnv,
@@ -2695,6 +2721,11 @@ fn block_has_unhandled_native_array_copy_effect(
         let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
             let mut found = false;
             crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
+                if matches!(expr,Expr::ArrayCreation{..}) {
+                    found |= thrown=="NegativeArraySizeException"
+                        && array_creation_may_throw_negative_size(expr,env,ctx);
+                    return;
+                }
                 if let Expr::New { ty, args, body: None, .. } = expr {
                     use crate::call_plan::NativeStringNewTarget;
                     let plan = crate::call_plan::plan_native_string_constructor(
@@ -7210,5 +7241,48 @@ mod boxed_boolean_assignment_catalog_tests {
         assert!(bool_hits.get() >= 10, "exercise actual primitive local writes in caught and ordinary contexts");
         assert!(reference_hits.get() >= 3, "boxed/reference writes must not become primitive unboxing sites");
         assert!(ordinary_nodes.get() > 100, "non-assignment expressions remain unmatched");
+    }
+}
+
+#[cfg(test)]
+mod sized_array_allocation_effect_contracts {
+    use super::*;
+    #[test]
+    fn source_array_query_sized_allocation_effect_has_scoped_handlers_and_transitive_calls(){
+        let source=r#"class SizeEffects{
+            static int[] unknown(int n){return new int[n];}
+            static int[] negative(){return new int[-1];}
+            static int[] overflow(){return new int[0x7fffffff+1];}
+            static int[] constant(){return new int[1<<3];}
+            static int[] initialized(){return new int[]{-1,2};}
+            static int[] caught(int n){try{return new int[n];}catch(NegativeArraySizeException e){return new int[0];}}
+            static int[] caughtBroad(int n){try{return new int[n];}catch(RuntimeException e){return new int[0];}}
+            static int[] wrongCatch(int n){try{return new int[n];}catch(IllegalArgumentException e){return new int[0];}}
+            static int[] call(int n){return unknown(n);}
+            static Runnable deferred(int n){return ()->{int[] array=new int[n];};}
+            static int[] fromChar(char n){return new int[n];}
+            static int[] fromArray(int[] source){return new int[source.length];}
+        }"#;
+        let p=crate::parser::parse_java_source(source);let r=crate::resolve::resolve_program(&p.program,p.diagnostics);
+        assert!(!r.diagnostics.has_errors(),"{:?}",r.diagnostics);
+        let graph=crate::usage::build_call_graph_with_facts(&r.program,&r.facts);
+        let plan=plan_program_fallibility(&r.program,&graph,&r.facts);let owner=&r.program.types[0];
+        for member in &owner.members{let Member::Method(method)=member else{continue};
+            let key=CallableKey::source_method_for_type(owner,method);let callable=plan.callable(&key).unwrap();
+            let intrinsic=callable.reasons().contains(&FallibilityReason::NativeArrayCopyThrow);
+            assert_eq!(intrinsic,matches!(method.name.as_str(),"unknown"|"negative"|"overflow"|"wrongCatch"),"{}: {callable:?}",method.name);
+            if method.name=="call"{assert!(plan.returns_result(&key),"the source caller must propagate creation errors");}
+        }
+    }
+    #[test]
+    fn source_array_query_size_proof_rejects_source_length_field_and_boxed_character(){
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let mut env=crate::expr_shape::ShapeEnv::default();
+        env.insert_local_shape("primitive",crate::slot_shape::RustSlotShape::for_storage(JavaType::Primitive(crate::java_ir::PrimitiveType::Char)));
+        env.insert_local_shape("boxed",crate::slot_shape::RustSlotShape::for_storage(crate::types::optional_java_type(crate::parser::parse_type("java.lang.Character"))));
+        env.insert_local_shape("holder",crate::slot_shape::RustSlotShape::for_storage(crate::parser::parse_type("Holder")));
+        let ctx=crate::expr_shape::ExprShapeContext::new(None,None,Some(&facts));
+        for(expr,expected)in [("new int[primitive]",false),("new int[boxed]",true),("new int[holder.length]",true),("new int[]{-1}",false),("new int[(char)-1]",false)]{
+            assert_eq!(array_creation_may_throw_negative_size(&crate::parser::parse_expr(expr),&env,ctx),expected,"{expr}");
+        }
     }
 }

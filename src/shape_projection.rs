@@ -1583,6 +1583,11 @@ pub fn apply_required_ownership(shape: &mut RustSlotShape, ownership: OwnershipS
 }
 
 pub fn apply_required_view(shape: &mut RustSlotShape, view: ViewShape) {
+    if matches!(view,ViewShape::ArrayRootQuery(_)) {
+        shape.ownership=OwnershipShape::SharedBorrow;
+        shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        shape.dispatch=DispatchShape::Concrete;
+    }
     shape.view = view;
 }
 

@@ -1,3 +1,4 @@
+mod source_array_query;
 mod abstract_declaration;
 mod access_lowering;
 mod aliasing;
@@ -528,6 +529,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         None,
         None,
         None,
+        None,
         false,
         &effective_external_facts,
     );
@@ -546,6 +548,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
         return translate_parsed_source_with_context(
             parsed,
+            None,
             None,
             None,
             None,
@@ -637,6 +640,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
         original_spliterator_ancestry = java_spliterator_plan::collect_original_units(&units);
     }
+    let source_emission_context=single_source_emission_plan(&parsed.program,&parsed_context,context_sources_are_emitted);
     let mut source_program = parsed.program.clone();
     for context_parsed in &parsed_context {
         merge_program_context(&mut source_program, context_parsed.program.clone());
@@ -692,6 +696,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         source_program_context,
         support_program_context,
         summary_program_context,
+        Some(source_emission_context),
         context_sources_are_emitted,
         &effective_external_facts,
     );
@@ -915,29 +920,29 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         "resolver/semantic/representation/signature",
     );
     let global_analysis_start = Instant::now();
-    let mut context_build = build_batch_translation_context(
-        source_program,
-        summary_program,
-        context_sources_are_emitted,
-        &effective_external_facts,
-        event_sink,
-        batch_start,
-    );
+    let mut source_emission=source_emission::SourceEmissionPlan::default();
     for (path, parsed) in &parsed_primary {
         if options
             .emission_paths()
             .is_none_or(|paths| paths.contains(path))
         {
-            std::sync::Arc::make_mut(&mut context_build.context.callable_context.source_emission)
-                .add_program(&parsed.program);
+            source_emission.add_program(&parsed.program);
         }
     }
     if context_sources_are_emitted {
         for parsed in &parsed_context {
-            std::sync::Arc::make_mut(&mut context_build.context.callable_context.source_emission)
-                .add_program(&parsed.program);
+            source_emission.add_program(&parsed.program);
         }
     }
+    let mut context_build = build_batch_translation_context(
+        source_program,
+        summary_program,
+        context_sources_are_emitted,
+        &effective_external_facts,
+        &source_emission,
+        event_sink,
+        batch_start,
+    );
     timings.global_analysis_ms = global_analysis_start.elapsed().as_millis();
     timings.global_resolve_ms = context_build.timings.global_resolve_ms;
     timings.global_semantic_ms = context_build.timings.global_semantic_ms;
@@ -1144,6 +1149,7 @@ fn build_batch_translation_context(
     mut summary_program: Program,
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
+    source_emission: &source_emission::SourceEmissionPlan,
     event_sink: Option<&(dyn Fn(BatchTranslationEvent) + Send + Sync)>,
     batch_start: Instant,
 ) -> BatchTranslationContextBuild {
@@ -1255,13 +1261,14 @@ fn build_batch_translation_context(
         );
     };
     let profiled_signatures =
-        signature::solve_signatures_and_provider_storage_with_body_context(
+        signature::solve_signatures_and_provider_storage_with_emission_context(
             &support_program,
             &mut representations,
             &semantic.usage,
             &mut semantic.facts,
             &support_program,
             &summary_program,
+            source_emission,
             event_sink.map(|_| &signature_progress as signature::SignatureSolverProgressSink<'_>),
         );
     timings.global_signature_ms = signature_start.elapsed().as_millis();
@@ -1282,7 +1289,7 @@ fn build_batch_translation_context(
     // The whole batch shares one call graph and one fallibility/exception ABI
     // solution. Rebuilding these plans in every file emitter repeats an
     // identical whole-program fixpoint and dominates large-corpus runtime.
-    let callable_context = lower::plan_lowering_callable_context(
+    let mut callable_context = lower::plan_lowering_callable_context(
         &support_program,
         &summary_program,
         context_sources_are_emitted,
@@ -1291,6 +1298,7 @@ fn build_batch_translation_context(
         &representations,
     );
 
+    callable_context.source_emission=std::sync::Arc::new(source_emission.clone());
     BatchTranslationContextBuild {
         context: BatchTranslationContext {
             source_symbols,
@@ -1650,12 +1658,25 @@ fn emit_batch_translations(
     (translations, events)
 }
 
+/// Only caller-selected, body-bearing source units own emitted definitions.
+/// The broader support program also contains declaration-only summaries and
+/// must never be used as an emission inventory, even when context is emitted.
+fn single_source_emission_plan(
+    primary:&Program,contexts:&[parser::ParsedProgram],contexts_are_emitted:bool,
+)->source_emission::SourceEmissionPlan {
+    let mut scope=source_emission::SourceEmissionPlan::default();
+    scope.add_program(primary);
+    if contexts_are_emitted {for context in contexts {scope.add_program(&context.program);}}
+    scope
+}
+
 fn translate_parsed_source_with_context(
     mut parsed: parser::ParsedProgram,
     source_program_context: Option<Program>,
     semantic_program_context: Option<Program>,
     support_program_context: Option<Program>,
     mut summary_program_context: Option<Program>,
+    source_emission_context: Option<source_emission::SourceEmissionPlan>,
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
 ) -> Translation {
@@ -1729,15 +1750,19 @@ fn translate_parsed_source_with_context(
     let summary_program = summary_program_context
         .as_ref()
         .unwrap_or(&empty_summary_program);
-    let signatures = signature::solve_signatures_and_provider_storage_with_body_context(
+    let mut source_emission=source_emission_context.unwrap_or_default();
+    source_emission.add_program(&resolved.program);
+    let signatures = signature::solve_signatures_and_provider_storage_with_emission_context(
         &semantic_program, &mut representations, &semantic.usage,
-        &mut semantic.facts, support_program, summary_program, None,
+        &mut semantic.facts, support_program, summary_program, &source_emission, None,
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
     source_interface_projection::publish_with_body_context(support_program, summary_program, &mut semantic.facts, &representations);
-    let mut lowered = lower::lower_program_with_semantic_plans_and_support_context(
+    let mut callable_context=lower::plan_lowering_callable_context(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations);
+    callable_context.source_emission=std::sync::Arc::new(source_emission);
+    let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(
         &resolved.program,
         resolved.diagnostics,
         &semantic.facts,
@@ -1749,6 +1774,7 @@ fn translate_parsed_source_with_context(
         &resolved.program,
         summary_program,
         context_sources_are_emitted,
+        &callable_context,
     );
     for diagnostic in semantic.diagnostics {
         let (code, message) = diagnostic.into_parts();
@@ -3332,6 +3358,7 @@ public class Item {
             Program::default(),
             true,
             &external_facts,
+            source_emission::SourceEmissionPlan::empty(),
             None,
             Instant::now(),
         )
@@ -3715,6 +3742,7 @@ public class HeaderUse {
             Program::default(),
             true,
             &FactSet::default(),
+            source_emission::SourceEmissionPlan::empty(),
             None,
             std::time::Instant::now(),
         );
@@ -3824,5 +3852,27 @@ public class HeaderUse {
             "{:?}",
             indexed.shape()
         );
+    }
+}
+
+#[cfg(test)]
+mod source_array_query_single_scope_contracts {
+    #[test]
+    fn source_array_query_single_source_scope_excludes_summary_owners_with_emitted_context(){
+        let primary=crate::parser::parse_java_source("package p;class Use{}");
+        let actual=crate::parser::parse_java_source("package p;class Actual{}");
+        let summary=crate::parser::parse_java_source("package p;class Summary{static int f(Object[] a){return a.length;}}");
+        for emitted in [false,true] {
+            let scope=super::single_source_emission_plan(&primary.program,std::slice::from_ref(&actual),emitted);
+            assert!(scope.contains_declaration(&primary.program.types[0]));
+            assert_eq!(scope.contains_declaration(&actual.program.types[0]),emitted);
+            assert!(!scope.contains_declaration(&summary.program.types[0]),"summary ownership is not inferred from support bodies");
+        }
+        let translated=crate::translate_source_with_context_sources_and_summary_sources(
+            "package p;class Use{static int use(Object[] a){return Summary.f(a);}}",
+            &["package p;class Actual{}".to_string()],
+            &["package p;class Summary{static int f(Object[] a){return a.length;}}".to_string()],
+            true,&crate::facts::FactSet::default());
+        assert!(!translated.rust.contains("JavaArrayRootQuery"),"a bodyless summary is never reanimated as a query definition");
     }
 }

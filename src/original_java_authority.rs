@@ -72,6 +72,8 @@ pub struct OriginalSyntaxIndex {
     anonymous_classes: Vec<OriginalAnonymousClassId>,
 }
 impl OriginalSyntaxIndex {
+    pub(crate) fn original_source_text(&self) -> &str { &self.unit }
+    pub(crate) fn valid_original_syntax(&self) -> bool { self.valid_syntax }
     pub fn type_uses(&self) -> &[OriginalTypeUseId] {
         &self.uses
     }

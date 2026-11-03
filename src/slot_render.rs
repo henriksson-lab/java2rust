@@ -358,6 +358,7 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
     if let Some(rendered) = source_spliterator_slot_rust_type(
         shape, &effective_facts, representations, |child| {
             rust_type_for_slot_with_effective_facts_and_representations(
@@ -735,6 +736,7 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
     if let Some(rendered) = source_spliterator_slot_rust_type(
         shape, facts, &RepresentationPlan::default(), |child| {
             rust_type_for_slot_with_effective_facts(child, facts)
@@ -1253,6 +1255,14 @@ pub(crate) fn retained_native_collection_runtime_name(placement: StoragePlacemen
 }
 
 /// Wraps an **owned** slot of a shared type in its handle (0002/0002b).
+fn source_array_query_slot_rust_type(shape:&RustSlotShape)->Option<RustType>{
+    if !matches!(shape.view,ViewShape::ArrayRootQuery(_)){return None;}
+    let payload=if matches!(shape.ownership,OwnershipShape::Owned|OwnershipShape::CopyValue){
+        rust_generic_type("Box",vec![RustType::DynTrait("JavaArrayRootQuery + '_".into())])
+    }else{RustType::Ref{mutable:false,lifetime:None,inner:Box::new(RustType::DynTrait("JavaArrayRootQuery".into()))}};
+    Some(if shape.optional_element_type().is_some(){RustType::Option(Box::new(payload))}else{payload})
+}
+
 fn reference_array_slot_rust_type(shape: &RustSlotShape) -> Option<RustType> {
     if shape.view != ViewShape::ReferenceArray {
         return None;

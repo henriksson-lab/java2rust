@@ -976,6 +976,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     if facts.java_string_identity_representation {
         file.items.push(java_string_identity_support_item());
     }
+    if signatures.has_array_root_queries(){file.items.push(RustItem::Raw(include_str!("java_array_root_query.rs").into()));}
+
     let uses_broad_ioutils = program_uses_broad_ioutils_facade(program);
     let uses_htsjdk_parsing_utils = program_uses_htsjdk_parsing_utils(program);
     let uses_java_array_blocking_queue = program_mentions_java_array_blocking_queue(program);
@@ -21205,6 +21207,16 @@ fn wrap_optional_assignment_value_if_needed(
     let Some(target) = slot_target_shape(&slot) else {
         return lowered_value;
     };
+    if target.view==ViewShape::ReferenceArray
+        && matches!(value,Expr::ArrayCreation{element_type,..}
+            if crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(element_type))
+        && lowered_value.recorded_shape()==Some(RustExprShape::SlotAdapted)
+        && lowered_value.recorded_slot_shape()==Some(target)
+    {
+        // The fresh-view producer already completed this entire nullable ABI.
+        // Re-inferring its pre-birth Vec cannot plan an optional element cast.
+        return lowered_value;
+    }
     if target.optional_element_type().is_none() || matches!(value, Expr::Literal(Literal::Null)) {
         return lowered_value;
     }
@@ -28845,10 +28857,7 @@ fn lower_array_creation_with_negative_size_result(
                 condition: Box::new(array_negative_dimension_condition(&len_names)?),
                 then_expr: Box::new(function_call_projection(
                     RustExpr::path(["Err"]),
-                    vec![crate::exception_lowering::new_exception_expr(
-                        "NegativeArraySizeException",
-                        rust_string_literal_projection("Java negative array size"),
-                    )],
+                    vec![array_negative_dimension_error(&len_names)?],
                 )),
                 else_expr: Box::new(function_call_projection(
                     RustExpr::path(["Ok"]),
@@ -28882,6 +28891,20 @@ fn array_negative_dimension_condition(names: &[String]) -> Option<RustExpr> {
             left: Box::new(left),
             right: Box::new(right),
         })
+}
+
+/// All dimensions have already been evaluated. The JVM reports the first
+/// negative int dimension; selecting it here performs no Java operation.
+fn array_negative_dimension_error(names:&[String])->Option<RustExpr>{
+    let(last,prefix)=names.split_last()?;
+    let mut value=RustExpr::Var(last.clone());
+    for name in prefix.iter().rev(){
+        value=RustExpr::If{
+            condition:Box::new(RustExpr::Binary{op:"<".into(),left:Box::new(RustExpr::Var(name.clone())),right:Box::new(RustExpr::Literal("0".into()))}),
+            then_expr:Box::new(RustExpr::Var(name.clone())),else_expr:Box::new(value),
+        };
+    }
+    Some(crate::exception_lowering::new_exception_expr("NegativeArraySizeException",value))
 }
 
 fn lower_array_dimension_expr(
@@ -41060,15 +41083,12 @@ fn lower_fresh_collection_to_array(
         tail: Some(Box::new(RustExpr::If {
             condition: Box::new(RustExpr::Binary {
                 op: "<".into(),
-                left: Box::new(RustExpr::Var(length_name)),
+                left: Box::new(RustExpr::Var(length_name.clone())),
                 right: Box::new(RustExpr::Literal("0".into())),
             }),
             then_expr: Box::new(function_call_projection(
                 RustExpr::path(["Err"]),
-                vec![crate::exception_lowering::new_exception_expr(
-                    "NegativeArraySizeException",
-                    rust_string_literal_projection("Java negative array size"),
-                )],
+                vec![array_negative_dimension_error(std::slice::from_ref(&length_name))?],
             )),
             else_expr: Box::new(success),
         })),
@@ -41589,7 +41609,9 @@ fn fresh_java_array_value_with_class_for_slot(
             .unwrap_or_else(|| target.java_ty.clone());
         let view = apply_expr_to_slot_via_plan(view, produced, slot, ctx.facts);
         return RustExpr::shaped(
-            RustExprShape::ResultPropagated,
+            if ctx.result_propagation_mode==ResultPropagationMode::Propagate {
+                RustExprShape::ResultPropagated
+            } else {RustExprShape::ResultPanicRecovered},
             RustExpr::Block {
                 stmts: vec![ordered_assignment_let_stmt(name, erased)],
                 tail: Some(Box::new(view)),
@@ -46405,12 +46427,143 @@ fn lower_source_nested_type_access(
     ))
 }
 
+/// The opaque source receipt is replayed against the actual current body.
+/// It grants a length operation, never an element erasure or store factory.
+fn source_array_query_receipt_current(
+    receipt:&crate::source_array_query::ParameterReceipt,ctx:LowerCtx,
+)->bool {
+    find_context_type_decl_by_erased_name(ctx,receipt.method().type_name()).is_some_and(|owner|
+        ctx.source_emission.contains_declaration(owner) && owner.members.iter().any(|member|matches!(member,Member::Method(method)
+            if receipt.matches_current(owner,method))))
+}
+
+fn lower_source_array_query_argument(
+    source:&Expr,target:&RustSlotShape,index:usize,arg_count:usize,
+    env:&ShapeEnv,ctx:LowerCtx,
+)->RustExpr {
+    let unsupported=||RustExpr::Raw("compile_error!(\"source array query requires a retained original root or a nonescaping final shared loan\")".into());
+    let ViewShape::ArrayRootQuery(receipt)=&target.view else{return unsupported()};
+    if !source_array_query_receipt_current(receipt,ctx){return unsupported();}
+    let mut query_owner=target.clone();query_owner.ownership=OwnershipShape::Owned;
+    if reference_cast_null_literal(source).is_some(){
+        return typed_none_for_slot(&Slot::Assignment(query_owner),ctx).unwrap_or_else(unsupported);
+    }
+    let actual=physical_call_value_shape(source,env,ctx);
+    if !matches!(crate::types::without_nullable(&actual.java_ty),JavaType::Array(_)) {return unsupported();}
+    // An existing query view already retains its operation's owner at the
+    // enclosing call. Forward that borrowed operation without a new adapter.
+    if matches!(actual.view,ViewShape::ArrayRootQuery(_)) {
+        return unsupported(); // Cross-function forwarding requires its own body receipt.
+    }
+    let mut owner_shape=actual.clone();
+    let mut value;
+    if actual.native_allocation.shared() || actual.view==ViewShape::ReferenceArray {
+        // Copy only the canonical root header, even when a later argument
+        // rebinds the original source place. Never retain its payload guard.
+        value=lower_expr(source,env,ctx);
+        value=apply_result_propagation_policy_from_ctx(value,source,env,ctx);
+        value=crate::coercion::clone_native_allocation_reference_for_evaluation(value,&actual);
+        owner_shape.ownership=OwnershipShape::Owned;
+    } else if matches!(actual.ownership,OwnershipShape::SharedBorrow|OwnershipShape::MutableBorrow) {
+        // A scoped shared reborrow is valid only after all siblings have been
+        // evaluated. Unknown aliases across a later Java operand stay pending.
+        if index+1!=arg_count{return unsupported();}
+        value=apply_result_propagation_policy_from_ctx(lower_expr(source,env,ctx),source,env,ctx);
+        if actual.optional_element_type().is_some(){
+            value=receiver_method_call_projection_exact(receiver_method_call_projection_exact(value,"as_ref",vec![]),"map",vec![RustExpr::Closure{
+                is_move:false,params:vec![RustClosureParam{pattern:"__java_query_loan".into(),ty:None}],return_type:None,
+                body:RustClosureBody::Expr(Box::new(RustExpr::Raw("&**__java_query_loan".into()))),
+            }]);
+        } else {value=force_shared_borrow_projection(RustExpr::Unary{op:"*".into(),expr:Box::new(value)});}
+        owner_shape.ownership=OwnershipShape::SharedBorrow;
+    } else {
+        // A fresh allocation may be moved into the operation adapter. Stable
+        // Java variables must have acquired canonical root storage upstream.
+        if !matches!(source,Expr::ArrayCreation{..}|Expr::ArrayInitializer(_)|Expr::Call{..}) {return unsupported();}
+        owner_shape.ownership=OwnershipShape::Owned;
+        value=lower_expr_for_slot(source,env,Slot::Assignment(owner_shape.clone()),ctx);
+        value=apply_result_propagation_policy_from_ctx(value,source,env,ctx);
+    }
+    let completed=if crate::coercion::expr_is_result_propagated(&value){Some(RustExprShape::ResultPropagated)}
+        else if crate::coercion::rust_expr_is_result_panic_recovered(&value){Some(RustExprShape::ResultPanicRecovered)}else{None};
+    let owner=env.fresh_local_name("__java_array_query_owner");
+    let payload=env.fresh_local_name("__java_array_query_payload");
+    let optional=owner_shape.optional_element_type().is_some();
+    let mut payload_shape=owner_shape.clone();
+    if let Some(ty)=payload_shape.optional_element_type(){payload_shape.java_ty=ty;}
+    let mut operation_env=env.clone();operation_env.insert_local_shape(payload.clone(),payload_shape.clone());
+    let operation=if payload_shape.view==ViewShape::ReferenceArray {
+        receiver_method_call_projection_exact(RustExpr::Var(payload.clone()),"length",vec![])
+    } else {
+        let raw=lower_read_sequence_receiver(&Expr::Var(payload.clone()),&operation_env,ctx,&ExprRefinements::default());
+        if matches!(rust_type_for_slot_with_facts_and_representations(&payload_shape,ctx.facts,ctx.representations),RustType::Array2(_))
+            || crate::types::ndarray_array2_element_type(&payload_shape.java_ty).is_some()
+                && !two_dimensional_array_expr_uses_nested_slice(&Expr::Var(payload.clone()),&operation_env,ctx) {
+            array2_rows_i32_projection(raw)
+        } else {len_i32_projection(raw)}
+    };
+    let adapter=function_call_projection(RustExpr::path(["java_array_root_query"]),vec![RustExpr::Closure{
+        is_move:true,params:vec![],return_type:None,body:RustClosureBody::Expr(Box::new(operation)),
+    }]);
+    let tail=if optional {
+        receiver_method_call_projection_exact(RustExpr::Var(owner.clone()),"map",vec![RustExpr::Closure{
+            is_move:true,params:vec![RustClosureParam{pattern:payload,ty:None}],return_type:None,
+            body:RustClosureBody::Expr(Box::new(adapter)),
+        }])
+    } else {function_call_projection(RustExpr::path(["Some"]),vec![RustExpr::Block{
+        stmts:vec![RustStmt::Let{mutable:false,name:payload,ty:None,value:Some(RustExpr::Var(owner.clone()))}],tail:Some(Box::new(adapter)),
+    }])};
+    let owner_type=rust_type_for_slot_with_facts_and_representations(&owner_shape,ctx.facts,ctx.representations);
+    let value=RustExpr::Block{stmts:vec![RustStmt::Let{mutable:false,name:owner,ty:Some(owner_type),value:Some(value)}],tail:Some(Box::new(tail))};
+    match completed{Some(shape)=>RustExpr::shaped(shape,value),None=>value}
+}
+
+fn introduce_source_array_query_argument_temporaries(
+    args:&[Expr],shapes:&[RustSlotShape],mut rust_args:Vec<RustExpr>,
+    resolved:Option<&ResolvedCall>,env:&ShapeEnv,ctx:LowerCtx,
+)->Option<LoweredCallArgs>{
+    if !shapes.iter().any(|shape|matches!(shape.view,ViewShape::ArrayRootQuery(_))){return None;}
+    let selected=resolved.and_then(|call|{
+        let owner=find_context_type_decl_by_erased_name(ctx,&call.declaring_type)?;
+        let method=resolved_source_method_for_call(owner,call,args.len())?;
+        Some((owner,method))
+    });
+    let mut temporaries=Vec::new();
+    for(index,(source,target))in args.iter().zip(shapes).enumerate(){
+        let name=env.fresh_local_name(&format!("__java_array_query_argument_{index}"));
+        let value=if let ViewShape::ArrayRootQuery(receipt)=&target.view {
+            if !selected.is_some_and(|(owner,method)|receipt.index()==index&&receipt.matches_current(owner,method)) {
+                RustExpr::Raw("compile_error!(\"source array query requires its exact selected source declaration\")".into())
+            }else{lower_source_array_query_argument(source,target,index,args.len(),env,ctx)}
+        }else{rust_args[index].clone()};
+        temporaries.push(CallArgumentTemporary::new(name.clone(),value));
+        rust_args[index]=if matches!(target.view,ViewShape::ArrayRootQuery(_)){
+            receiver_method_call_projection_exact(RustExpr::Var(name),"as_deref",vec![])
+        }else{RustExpr::Var(name)};
+    }
+    Some(LoweredCallArgs{args:rust_args,temporaries})
+}
+
 fn lower_java_array_length_access(
     receiver: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    let query_shape=physical_call_value_shape(receiver,env,ctx);
+    if let ViewShape::ArrayRootQuery(receipt)=&query_shape.view {
+        if !matches!(receiver,Expr::Var(name)if name==receipt.parameter_name())
+            || !source_array_query_receipt_current(receipt,ctx)
+            || !ctx.current_method_decl.is_some_and(|method|ctx.current_type.and_then(|name|find_context_type_decl_by_erased_name(ctx,name)).is_some_and(|owner|receipt.matches_current(owner,method))) {
+            return Some(RustExpr::Raw("compile_error!(\"stale source array query body receipt\")".into()));
+        }
+        let mut value=lower_expr_with_refinements(receiver,env,ctx,refinements);
+        if query_shape.optional_element_type().is_some()
+            && !non_null_refinements_make_optional_expr_an_element(receiver,refinements) {
+            value=make_java_null_expect_catchable_in_propagating_ctx(project_optional_receiver(value,OptionalReceiverProjection::Borrowed),ctx);
+        }
+        return Some(receiver_method_call_projection_exact(value,"java_array_root_length",vec![]));
+    }
     if source_java_enum_values_call_owner(receiver, env, ctx)
         .is_some_and(|owner| matches_source_java_enum_type(&owner, ctx))
     {
@@ -53680,6 +53833,7 @@ fn lower_args_for_call_target_with_java_temporaries(
             temporaries: Vec::new(),
         };
     }
+    if let Some(staged)=introduce_source_array_query_argument_temporaries(args,&shapes,rust_args.clone(),resolved,env,ctx){return staged;}
     let self_field_staged = introduce_mutating_self_argument_temporaries(
         target,
         call_receiver,
@@ -55250,6 +55404,10 @@ fn lower_argument_for_explicit_slot(
     slot: Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if slot_target_shape(&slot).is_some_and(|shape|matches!(shape.view,ViewShape::ArrayRootQuery(_))){
+        // The complete call stager captures this operand in Java order.
+        return RustExpr::Raw("compile_error!(\"source array query operand was not staged by its selected call\")".into());
+    }
     if let Some(value)=lower_canonical_erased_reference_for_slot(arg,env,&slot,ctx,&ExprRefinements::default()){return value;}
     if let Some(target)=slot_target_shape(&slot)
         && crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&target.java_ty) {
@@ -86515,6 +86673,112 @@ fn lower_erased_native_array_cast_for_slot(
     }))
 }
 
+/// Birth can erase only an owning reference header with an existing copy
+/// contract. Rust Clone/Send and a target Object domain alone do not prove
+/// Java reference semantics (for example, the value-backed File facade).
+fn fresh_reference_array_element_has_owning_recipe(
+    expr:&Expr,target:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,
+)->bool {
+    if matches!(expr,Expr::Literal(Literal::Null)){return true;}
+    let actual=physical_call_value_shape(expr,env,ctx);
+    if crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts){
+        return !target.native_allocation.sync() || actual.native_allocation.sync();
+    }
+    let base=actual.optional_element_type().unwrap_or_else(||actual.java_ty.clone());
+    let effective=crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    // Literal interning is an existing owning-header producer, including
+    // UTF16 literals that cannot be represented as a Rust str loan.
+    if matches!(expr,Expr::Literal(Literal::String(_)|Literal::StringUtf16(_))) {
+        return base==JavaType::String && ctx.facts.java_string_identity_representation
+            && !effective.parsed_source_controls_native_carrier(&base);
+    }
+    if java_type_is_in_scope_type_parameter(&base,ctx){return false;}
+    let mut owned=actual.clone();owned.ownership=OwnershipShape::Owned;
+    owned.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    // Preserve the actual view/domain; stripping those could turn a payload
+    // loan or an unproved erased cell into a fictitious owning carrier.
+    let owned_rust=rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations);
+    let actual_rust=rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations);
+    fn header_loan(actual:&RustType,owned:&RustType)->bool {
+        actual==owned || matches!(actual,RustType::Ref{inner,..}if inner.as_ref()==owned)
+            || matches!((actual,owned),(RustType::Option(a),RustType::Option(b))if header_loan(a,b))
+    }
+    let carrier_loan=matches!(actual.ownership,OwnershipShape::Owned|OwnershipShape::CopyValue)
+        || actual.borrow_target==crate::slot_shape::BorrowTarget::Carrier;
+    if !carrier_loan || !header_loan(&actual_rust,&owned_rust){return false;}
+    if base==JavaType::String && ctx.facts.java_string_identity_representation
+        && !effective.parsed_source_controls_native_carrier(&base) {
+        let payload=match &owned_rust{RustType::Option(inner)=>inner.as_ref(),other=>other};
+        return matches!(payload,RustType::Named(name)if name=="JavaString");
+    }
+    if let JavaType::Named{name,args}=&base {
+        if let Some(source)=find_context_type_decl_by_erased_name(ctx,name){
+            if !args.is_empty(){return false;}
+            if let Some(header)=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+                source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations){
+                let expected=if actual.optional_element_type().is_some(){format!("Option<{}>",header.physical_header)}else{header.physical_header.clone()};
+                return emit::emit_type(&owned_rust)==expected
+                    && (!target.native_allocation.sync() || header.placement.sync());
+            }
+            // Typed interface erasure has its own final canonical-copy receipt.
+            let mut element=actual.clone();element.java_ty=base;element.ownership=OwnershipShape::Owned;
+            let mut erased=target.clone();erased.java_ty=target.optional_element_type().unwrap_or_else(||target.java_ty.clone());
+            erased.dispatch=DispatchShape::ErasedObject;erased.ownership=OwnershipShape::Owned;
+            return !target.native_allocation.sync() && matches!(crate::source_interface_erasure::plan(&element,&erased,ctx.facts),crate::source_interface_erasure::TypedInterfaceErasure::Admitted(_));
+        }
+    }
+    // This selected native contract explicitly guarantees clone-stable state.
+    // Object was handled only by the canonical-header branch above.
+    !effective.native_erased_object_carrier(&base)
+        && effective.native_shared_reference_carrier(&base)
+}
+
+/// Fresh native Object[] has an allocation birth, not an existing operation
+/// view to clone. Reuse the established fresh-array boundary before the view
+/// adapter; its exact component/class and stored child ABI remain authoritative.
+fn lower_fresh_native_reference_array_for_slot(
+    expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:LowerCtx,refinements:&ExprRefinements,
+)->Option<RustExpr>{
+    let target=slot_target_shape(slot)?;
+    if target.view!=ViewShape::ReferenceArray || !matches!(expr,Expr::ArrayCreation{..}){return None;}
+    let plan=plan_array_expr(expr)?;
+    let component=match &plan{
+        crate::array_plan::ArrayExprPlan::Creation{element_type,dimensions}if dimensions.len()==1=>*element_type,
+        crate::array_plan::ArrayExprPlan::TypedInitializer{element_type,..}=>*element_type,
+        _=>return None,
+    };
+    let effective=crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if !effective.native_erased_object_carrier(component) || java_type_is_in_scope_type_parameter(component,ctx){return None;}
+    let child=crate::shape_projection::native_collection_stored_child_shape(target,0,ctx.facts,ctx.representations)?;
+    if !effective.native_erased_object_carrier(&child.java_ty){return None;}
+    let class=created_array_runtime_class(&plan,ctx)?;
+    if let crate::array_plan::ArrayExprPlan::TypedInitializer{elements,..}=&plan {
+        if elements.iter().any(|element|!fresh_reference_array_element_has_owning_recipe(element,&child,env,ctx)){
+            // Recognized fresh birth cannot fall back to value-cloning legacy
+            // erasure when no reference-copy recipe exists.
+            return Some(RustExpr::Raw("compile_error!(\"fresh reference array initializer has no proved owning element-erasure recipe\")".into()));
+        }
+    }
+    let mut payload=target.clone();
+    payload.java_ty=target.optional_element_type().unwrap_or_else(||target.java_ty.clone());
+    payload.ownership=OwnershipShape::Owned;payload.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    payload.view=ViewShape::Native;payload.dispatch=DispatchShape::Concrete;
+    // Materialize the complete stored child while the parent's birth domain
+    // is still available. Clearing only the root avoids a second allocation.
+    payload.require_native_allocation_at(&[0],child.native_allocation);
+    for(path,placement)in &child.nested_native_allocations{
+        let mut child_path=vec![0];child_path.extend_from_slice(path);payload.require_native_allocation_at(&child_path,*placement);
+    }
+    payload.native_allocation=Default::default();
+    let value=lower_expr_for_slot_with_refinements(expr,env,Slot::Assignment(payload.clone()),ctx,refinements);
+    let value=apply_result_propagation_policy_from_ctx(value,expr,env,ctx);
+    let completed=fresh_java_array_value_with_class_for_slot(value,payload,Some(class),slot,ctx);
+    // Static/optional assignment must consume the completed facade's actual
+    // carrier, not re-infer the source creation's pre-birth Vec allocation.
+    // The inner expression retains its independently discharged Result marker.
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(target.clone()),completed))
+}
+
 fn lower_stored_reference_array_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -86526,6 +86790,7 @@ fn lower_stored_reference_array_for_slot(
     if target.view != ViewShape::ReferenceArray {
         return None;
     }
+    if let Some(value)=lower_fresh_native_reference_array_for_slot(expr,env,slot,ctx,refinements){return Some(value);}
     if matches!(expr, Expr::Literal(Literal::Null)) {
         return Some(RustExpr::Var("None".into()));
     }
@@ -92945,7 +93210,7 @@ fn lower_optional_receiver_field_access_for_slot(
         .filter(|shape| shape.optional_element_type().is_some())
         .unwrap_or(&inferred_receiver_shape);
     let receiver_ty = crate::types::optional_element_type(&receiver_shape.java_ty)?;
-    if field == "length" && receiver_shape.native_allocation.shared() {
+    if field == "length" && (receiver_shape.native_allocation.shared() || matches!(receiver_shape.view,ViewShape::ArrayRootQuery(_))) {
         let length = lower_java_array_length_access(receiver, env, ctx, refinements)?;
         return Some(apply_expr_to_slot_via_plan(
             length,
@@ -97736,10 +98001,7 @@ fn lower_array_creation_with_retained_children(
             condition: Box::new(array_negative_dimension_condition(&names)?),
             then_expr: Box::new(function_call_projection(
                 RustExpr::path(["Err"]),
-                vec![crate::exception_lowering::new_exception_expr(
-                    "NegativeArraySizeException",
-                    rust_string_literal_projection("Java negative array size"),
-                )],
+                vec![array_negative_dimension_error(&names)?],
             )),
             else_expr: Box::new(rows),
         })),
@@ -97909,10 +98171,7 @@ fn lower_ragged_array_creation_with_negative_size_result(
                     condition: Box::new(array_negative_dimension_condition(&len_names)?),
                     then_expr: Box::new(function_call_projection(
                         RustExpr::path(["Err"]),
-                        vec![crate::exception_lowering::new_exception_expr(
-                            "NegativeArraySizeException",
-                            rust_string_literal_projection("Java negative array size"),
-                        )],
+                        vec![array_negative_dimension_error(&len_names)?],
                     )),
                     else_expr: Box::new(function_call_projection(
                         RustExpr::path(["Ok"]),
@@ -97948,10 +98207,7 @@ fn lower_ragged_array_creation_with_negative_size_result(
                     condition: Box::new(array_negative_dimension_condition(&len_names)?),
                     then_expr: Box::new(function_call_projection(
                         RustExpr::path(["Err"]),
-                        vec![crate::exception_lowering::new_exception_expr(
-                            "NegativeArraySizeException",
-                            rust_string_literal_projection("Java negative array size"),
-                        )],
+                        vec![array_negative_dimension_error(&len_names)?],
                     )),
                     else_expr: Box::new(function_call_projection(
                         RustExpr::path(["Ok"]),
@@ -97979,15 +98235,12 @@ fn lower_ragged_array_creation_with_negative_size_result(
             tail: Some(Box::new(RustExpr::If {
                 condition: Box::new(RustExpr::Binary {
                     op: "<".to_string(),
-                    left: Box::new(RustExpr::Var(len_name)),
+                    left: Box::new(RustExpr::Var(len_name.clone())),
                     right: Box::new(RustExpr::Literal("0".to_string())),
                 }),
                 then_expr: Box::new(function_call_projection(
                     RustExpr::path(["Err"]),
-                    vec![crate::exception_lowering::new_exception_expr(
-                        "NegativeArraySizeException",
-                        rust_string_literal_projection("Java negative array size"),
-                    )],
+                    vec![array_negative_dimension_error(std::slice::from_ref(&len_name))?],
                 )),
                 else_expr: Box::new(function_call_projection(
                     RustExpr::path(["Ok"]),
@@ -140354,6 +140607,27 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
             1,
             "only nullable receiver evaluation may carry `?`; the primitive overload returns bool: {wrapper_return}"
         );
+    }
+    mod fresh_reference_array_recipe_contracts {
+        use super::*;
+        #[test]
+        fn source_array_query_fresh_element_recipe_rejects_value_facades_and_local_sync_replay(){
+            let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.java_string_identity_representation=true;
+            let ctx=lower_test_ctx_with_facts(facts);
+            let mut env=ShapeEnv::new();
+            let mut target=RustSlotShape::for_storage(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});
+            target.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,true);
+            let file=RustSlotShape::for_storage(JavaType::Named{name:"java.io.File".into(),args:vec![]});
+            env.insert_local_shape("file",file);
+            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("file".into()),&target,&env,ctx));
+            assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Literal(Literal::Null),&target,&env,ctx));
+            assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Literal(Literal::String("text".into())),&target,&env,ctx));
+            let mut local=target.clone();local.native_allocation=Default::default();local.erased_reference_storage.require_canonical_at(&[]);
+            env.insert_local_shape("local",local);
+            assert!(!fresh_reference_array_element_has_owning_recipe(&Expr::Var("local".into()),&target,&env,ctx));
+            env.insert_local_shape("sync",target.clone());
+            assert!(fresh_reference_array_element_has_owning_recipe(&Expr::Var("sync".into()),&target,&env,ctx));
+        }
     }
     mod canonical_sync_reference_cast_contracts {
         use super::*;

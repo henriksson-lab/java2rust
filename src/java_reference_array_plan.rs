@@ -43,6 +43,7 @@ pub(crate) fn select_stored_view(
     facts: &crate::facts::FactSet,
     type_params: &[String],
 ) {
+    if matches!(shape.view,crate::slot_shape::ViewShape::ArrayRootQuery(_)) {return;}
     let base = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
