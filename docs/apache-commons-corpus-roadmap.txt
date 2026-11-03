@@ -2,6 +2,24 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+The owning Local Spliterator runtime prerequisite is integrated: real public
+Action projections, original callback headers, an ordinary public view with an
+optional positive managed receipt, actual split-child transport and checked owned
+stream/legacy bridges. Unknown ordinary providers remain valid ordinary views;
+Item equality alone never grants an owning channel. Seven narrow paths passed
+private14 and overlapping main5 checks (14 unique/19executions), plus both
+check--tests runs. Main2801 byte/filesystem-mode/census guard held. Nine unchanged
+preservation checks reuse exact executable/test input bytes and Git modes.
+Evidence: managed-public-runtime-main-integration/final-main-audit.json under S41.
+Compiler mode/publication, checked erased-to-Item fallback and all source factory/
+default activation remain required. No normal main executable was rebuilt for
+this runtime batch; the producer hashes below are historical frozen artifacts.
+B's anonymous stage1 metadata/admission51/check0 is sealed but not integrated;
+full lifting and runtime parity remain required. C's private query16/birth14
+standalone+production runtime4 and pure/emission15 pass; message/kernel checks,
+additional negatives/preservation and current-main rebase remain before promotion.
+Acceptance2/8; no new corpus or complete RNG/IO acceptance follows from these tests.
+
 The canonical Object.equals prerequisite is verified on the field/callback batch.
 Original owned Javac override selection and the actual emitted companion ABI
 supply a separate equals capability; owning header identity alone does not.
@@ -31,8 +49,8 @@ and r33-preservation-control/final-audit.json under S41. Older R32 results below
 are historical; later-three most recent generation baseline remains R32.
 CLI Properties and source Throwable erasure audits now document additional native
 backend/reference contract gaps with immutable independent originals. Anonymous
-Object body loss/source-interface panic occur even with all counters0 on both old
-and current producers; full source-body/parity coverage remains mandatory.
+Object body loss/source-interface panic occur even with all counters0 on both
+historical producers audited at source32; full body/parity coverage is mandatory.
 
 The value-field/callback batch fixes nested-type selectors hiding actual instance
 field mutations, preserves emitted static/native-SAM accessor boundaries, and

@@ -1,6 +1,48 @@
 Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
+CURRENT MAIN — MANAGED SPLITERATOR RUNTIME PREREQUISITE
+Goal ACTIVE, acceptance2/8. Seven narrow runtime/test paths are now integrated:
+real owning Local Spliterator protocol, total Action projections and an ordinary
+public view with an optional positive managed receipt. Ordinary providers keep
+Unknown; matching Item alone grants nothing. Exact semantic/physical schema plus
+typed payload checks recover only an actual managed source. Clones/field aliases
+retain their own receipt; split children use their actual returned provider.
+Native Consumer adaptations preserve the complete original callback header.
+Stage sinks clear head metadata; source overrides, null Action, escaping callbacks,
+reentry, cursor commits and identity remain observable. Owned stream handoff uses
+the real traversal; legacy iterator/Items bridges retain checked errors/laziness.
+Unused owned filter/limit/anyMatch/generate entrypoints were excluded from this cut.
+Compiler mode/owner/type-use publication, typed-input registry and all source
+factory/default seeds remain outside this batch. Full RNG scope is NOT accepted.
+
+Exact32 private:14 distinct checks PASS, check--tests0; current main repeats5
+overlapping checks PASS, check--tests0. Unique current positives14 (19executions),
+not19distinct. Nine unchanged preservation checks are reused with complete file
+byte/Git-mode equivalence proof; only handover/roadmap documentation differs.
+Independent main2801 full byte/filesystem-mode/census guard PASS; controller49311
+terminal/reaped0. Evidence: managed-public-runtime-main-integration/final-main-audit.json
+and managed-public-runtime-32-rebase/handoff.json under .tmp/commons-sweep/s41.
+No normal main translator executable was rebuilt for this runtime-only batch:
+d799504... and R33 remain historical frozen producers, not this current source.
+Documentation edits below follow the released main guard.
+
+B's anonymous metadata/admission stage5 is now SEALED:51 distinct focused checks
+PASS and check--tests0; all2802 private inputs stable. Its23 narrow patches passed
+checks against the runtime-modified main and await integration. The earlier
+stage4 constructor-count failure was a test-oracle issue: two static initializers
+reject at an earlier allocation gate, while entry rejects its anonymous body.
+Corrected per-owner controls retain those rejections; all three ordinary-return
+constructors independently reach the anonymous-body gate. Full lifting/captures/
+current-body emission proof and original2 runtime parity remain stage2-required.
+C's R17 original query16 +fresh birth14 now PASS in BOTH standalone/production
+paths (4runtime checks); R16 pure/emission15 PASS. These prove type/order/alias
+behavior, not exact NASE message text. Additive message/kernel work and remaining
+negative/preservation/current-main rebase gates remain private before promotion.
+Frozen R32 primitive allocation was actually rustc0/run101 with the same uncaught
+NASE panic; boxed Character dimension is a separate preexisting two-error physical
+promotion/unboxing gap, not a successful runtime case. No IO253 regeneration yet.
+
 RESUMED REVIEW CHECKPOINT — 2026-11-03
 Goal remains ACTIVE, acceptance2/8; production HEAD remains source-equivalent32c.
 Three private batches are in flight; do not confuse their checks with main or

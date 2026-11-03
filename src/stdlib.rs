@@ -17061,6 +17061,7 @@ pub struct JavaStream<T> {
 
 enum JavaStreamSource<T> {
     Items(Vec<T>),
+    Traversal(JavaOwnedStreamIterator<T>),
     Factory(Box<dyn FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>),
 }
 
@@ -17071,6 +17072,7 @@ pub struct JavaStreamIterator<T> {
 
 enum JavaStreamIteration<T> {
     Items(std::vec::IntoIter<T>),
+    Traversal(JavaOwnedStreamIterator<T>),
     Pending(Option<Box<dyn FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>>),
     Fallible(Box<dyn Iterator<Item = Result<T, JavaException>>>),
 }
@@ -17081,6 +17083,7 @@ impl<T> Iterator for JavaStreamIterator<T> {
         if self.finished { return None; }
         let item = loop { match &mut self.source {
             JavaStreamIteration::Items(items) => break items.next().map(Ok),
+            JavaStreamIteration::Traversal(cursor) => break cursor.next(),
             JavaStreamIteration::Fallible(items) => break items.next(),
             JavaStreamIteration::Pending(factory) => match factory.take().expect("pending stream factory")() {
                 Ok(items) => { self.source = JavaStreamIteration::Fallible(items); }
@@ -17096,6 +17099,7 @@ impl<T> JavaStreamSource<T> {
     fn start(self) -> Result<JavaStreamIterator<T>, JavaException> {
         let source = match self {
             Self::Items(items) => JavaStreamIteration::Items(items.into_iter()),
+            Self::Traversal(cursor) => JavaStreamIteration::Traversal(cursor),
             Self::Factory(factory) => JavaStreamIteration::Pending(Some(factory)),
         };
         Ok(JavaStreamIterator { source, finished: false })
@@ -17258,6 +17262,42 @@ impl<T> IntoIterator for JavaStream<T> {
     fn into_iter(self) -> Self::IntoIter { self.into_iter_once() }
 }
 
+impl<T: 'static> JavaStreamSource<T> {
+    fn into_owned_traversal(self)->JavaLocalStreamTraversal<T>{match self{
+        Self::Traversal(cursor)=>cursor.into_traversal(),
+        Self::Items(items)=>{
+            let items=std::rc::Rc::new(std::cell::RefCell::new(items.into_iter()));
+            let size=items.clone();let advance=items.clone();let bulk=items;
+            JavaLocalStreamTraversal::from_operations(0x4040,move||Ok(Some(size.borrow().len()as i64)),
+                move|sink|{let value=advance.borrow_mut().next();if let Some(value)=value{sink.accept_result(value)?;Ok(true)}else{Ok(false)}},
+                move|sink|{loop{let value=bulk.borrow_mut().next();match value{Some(value)=>sink.accept_result(value)?,None=>break}}Ok(())})
+        },
+        Self::Factory(factory)=>java_owned_traversal_from_legacy_factory(factory),
+    }}
+}
+impl<T: 'static> JavaStream<T> {
+    /// Native owned source entrypoint; no compiler factory is admitted by this API.
+    pub fn from_owned_traversal(source:JavaLocalStreamTraversal<T>)->Self{
+        Self::from_source(JavaStreamSource::Traversal(JavaOwnedStreamIterator::new(source)))
+    }
+    pub fn map_owned_result<U:'static,F>(&self,mapper:F)->Result<JavaStream<U>,JavaException>
+    where F:Fn(T)->Result<U,JavaException>+'static{
+        let source=self.take_source()?.into_owned_traversal();
+        let mut result=JavaStream::from_owned_traversal(source.map_owned(mapper));result.closed=self.closed.clone();Ok(result)
+    }
+    pub fn for_each_owned_result(&self,sink:JavaLocalStreamSink<T>)->Result<(),JavaException>{
+        self.take_source()?.into_owned_traversal().for_each_owned_result(sink)
+    }
+    pub fn count_owned_result(&self)->Result<i64,JavaException>{
+        self.take_source()?.into_owned_traversal().count_owned_result()
+    }
+    pub fn collect_owned_result<A,M>(&self,accumulator:A,make_sink:M)->Result<A,JavaException>
+    where M:FnOnce(&A)->JavaLocalStreamSink<T>{
+        self.take_source()?.into_owned_traversal().collect_owned_result(accumulator,make_sink)
+    }
+
+}
+
 impl<T: 'static> JavaStream<T> {
     /// Validate the supplier now, but invoke it only while traversing. The
     /// checked cursor stops after an exception without drawing another item.
@@ -17316,7 +17356,7 @@ impl<T: 'static> JavaStream<T> {
         Ok(result)
     }
 }
-"#, include_str!("java_stream_traversal.rs")].concat(),
+"#, include_str!("java_stream_traversal.rs"), include_str!("java_spliterator_managed.rs")].concat(),
     )
 }
 
@@ -36468,6 +36508,28 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     } else {
         ("", "", "")
     };
+    // Native Consumer adaptations retain the complete original canonical
+    // callback header. The factory is authored pure header copying, not a
+    // user callback, and never captures the newly constructed view itself.
+    let native_consumer = canonical_external_receiver_type_key(ty.strip_prefix("__JavaSync").unwrap_or(ty)) == "Consumer"
+        && arity == 1 && shape.method() == "accept"
+        && shape.inputs() == [FunctionalTypeSource::TypeArgument(0)] && shape.returns().is_none();
+    let (original_reference_field, original_reference_clone, original_reference_default, original_reference_methods) = if native_consumer {
+        let pointer = if synchronized { "std::sync::Arc" } else { "std::rc::Rc" };
+        let send = if synchronized { " + Send + Sync" } else { "" };
+        let field = format!("original_reference: Option<{pointer}<dyn Fn() -> Box<dyn std::any::Any>{send}>>,");
+        let methods = r#"
+    pub fn with_java_original_reference<F>(mut self, factory:F)->Self
+    where F:Fn()->Box<dyn std::any::Any>__CAP_SEND__+'static {
+        if self.original_reference.is_none(){self.original_reference=Some(__CAP_PTR__::new(factory));}
+        self
+    }
+    pub fn java_original_reference(&self)->Box<dyn std::any::Any> where T0:'static {
+        match &self.original_reference {Some(factory)=>factory(),None=>Box::new(self.clone())}
+    }
+"#.replace("__CAP_PTR__", pointer).replace("__CAP_SEND__", send);
+        (field, ", original_reference: self.original_reference.clone()", ", original_reference: None", methods)
+    } else { (String::new(), "", "", String::new()) };
     let support = format!(
         r#"pub struct {ty}{decl_generics} {{
     callback: {callback_storage},
@@ -36475,12 +36537,13 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     // genuine lambda owns the callback allocation itself. Neither token is
     // the address of a movable Rust facade slot.
     reference_identity: Option<usize>,
+    {original_reference_field}
     {composition_fields}
     {collection_field}
 }}
 
 impl{impl_generics} std::clone::Clone for {ty_with_impl_generics} {{
-    fn clone(&self) -> Self {{ Self {{ callback: self.callback.clone(), reference_identity: self.reference_identity{collection_clone}{composition_clone} }} }}
+    fn clone(&self) -> Self {{ Self {{ callback: self.callback.clone(), reference_identity: self.reference_identity{original_reference_clone}{collection_clone}{composition_clone} }} }}
 }}
 
 impl{impl_generics} std::fmt::Debug for {ty_with_impl_generics} {{
@@ -36505,7 +36568,7 @@ impl{impl_generics} {ty_with_impl_generics} {{
     pub fn from_fallible_fn<F>({callback_mut}callback: F) -> Self
     where F: {callback_trait}({input_types}) -> {result_type}{callback_bounds} + 'static,
     {{
-        Self {{ callback: {callback_construction}, reference_identity: None{collection_default}{composition_default} }}
+        Self {{ callback: {callback_construction}, reference_identity: None{original_reference_default}{collection_default}{composition_default} }}
     }}
 
     pub fn from_shared_fn<F>(callback: F) -> Self
@@ -36517,13 +36580,15 @@ impl{impl_generics} {ty_with_impl_generics} {{
     pub fn from_shared_fallible_fn<F>(callback: F) -> Self
     where F: Fn({input_types}) -> {result_type}{callback_bounds} + 'static,
     {{
-        Self {{ callback: {shared_callback_construction}, reference_identity: None{collection_default}{composition_default} }}
+        Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{collection_default}{composition_default} }}
     }}
 
     pub fn with_java_reference_identity(mut self, identity: *const ()) -> Self {{
         self.reference_identity = Some(identity as usize);
         self
     }}
+
+{original_reference_methods}
 
     pub fn {result_method}({method_params}) -> {result_type} {{ {callback_dispatch} }}
 

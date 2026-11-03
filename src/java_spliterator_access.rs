@@ -52,6 +52,9 @@ pub trait JavaSpliteratorAccess<Item, SplitCarrier, Action, Comparator = Box<dyn
 /// not the facade, owns cursor state, split construction and action adaptation.
 /// No mutable borrow of the provider is held while Java callbacks execute.
 pub struct JavaLocalSpliterator<Item, Action, Comparator = Box<dyn std::any::Any>> {
+    // Optional positive transport, created only from an actual managed
+    // provider. Ordinary providers never acquire it by matching Item alone.
+    managed_projection: Option<std::rc::Rc<dyn std::any::Any>>,
     source: std::rc::Rc<
         dyn JavaSpliteratorAccess<
                 Item,
@@ -66,6 +69,7 @@ impl<Item, Action, Comparator> Clone for JavaLocalSpliterator<Item, Action, Comp
     fn clone(&self) -> Self {
         Self {
             source: self.source.clone(),
+            managed_projection: self.managed_projection.clone(),
         }
     }
 }
@@ -79,13 +83,14 @@ impl<Item: 'static, Action: 'static, Comparator: 'static>
     {
         Self {
             source: std::rc::Rc::new(provider),
+            managed_projection: None,
         }
     }
 
     pub fn from_shared_provider(
         provider: std::rc::Rc<dyn JavaSpliteratorAccess<Item, Self, Action, Comparator>>,
     ) -> Self {
-        Self { source: provider }
+        Self { source: provider, managed_projection: None }
     }
 
     pub fn try_advance_result(&self, action: Option<Action>) -> Result<bool, JavaException> {

@@ -1,14 +1,29 @@
 // Owned native stream foundation. No compiler factory admission or legacy API replacement.
 
+/// Complete original Java head Action transport. It is separate from the
+/// internal sink identity used by stage caches; new stage sinks have no head.
+#[derive(Clone)]
+pub struct JavaLocalStreamHeadAction {
+    identity: usize,
+    reference: std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>>,
+}
+impl JavaLocalStreamHeadAction {
+    pub fn java_reference_identity(&self) -> *const () { self.identity as *const () }
+    /// Pure owning-header copy supplied by compiler-owned native adapters.
+    pub fn original_reference(&self) -> Box<dyn std::any::Any> { (self.reference)() }
+}
+
 pub struct JavaLocalStreamSink<T> {
     callback: std::rc::Rc<dyn Fn(T) -> Result<(), JavaException> + 'static>,
     identity: std::rc::Rc<()>,
+    head: Option<JavaLocalStreamHeadAction>,
 }
 impl<T> Clone for JavaLocalStreamSink<T> {
     fn clone(&self) -> Self {
         Self {
             callback: self.callback.clone(),
             identity: self.identity.clone(),
+            head: self.head.clone(),
         }
     }
 }
@@ -20,8 +35,17 @@ impl<T: 'static> JavaLocalStreamSink<T> {
         Self {
             callback: <std::rc::Rc<_>>::new(callback),
             identity: <std::rc::Rc<_>>::new(()),
+            head: None,
         }
     }
+    /// Only a direct Java head terminal installs the original Action. This
+    /// never relabels the sink's internal identity or makes an erased callback.
+    pub fn with_java_head_action<F>(mut self, identity: *const (), reference: F) -> Self
+    where F: Fn() -> Box<dyn std::any::Any> + 'static {
+        if self.head.is_none() { self.head=Some(JavaLocalStreamHeadAction{identity:identity as usize,reference:std::rc::Rc::new(reference)}); }
+        self
+    }
+    pub fn java_head_action(&self) -> Option<JavaLocalStreamHeadAction> { self.head.clone() }
     pub fn accept_result(&self, value: T) -> Result<(), JavaException> {
         (self.callback)(value)
     }
@@ -305,12 +329,6 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
             return Ok(None);
         }
         (self.operations.exact_size)().map(|size| size.filter(|size| *size >= 0))
-    }
-    pub fn try_advance_owned_result(
-        &self,
-        sink: JavaLocalStreamSink<T>,
-    ) -> Result<bool, JavaException> {
-        (self.operations.advance)(sink)
     }
     pub fn for_each_owned_result(&self, sink: JavaLocalStreamSink<T>) -> Result<(), JavaException> {
         if !self.source_head {
@@ -799,4 +817,155 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         }
         Ok(false)
     }
+}
+
+impl<T> JavaLocalStreamTraversal<T> {
+    pub fn try_advance_owned_result(
+        &self,
+        sink: JavaLocalStreamSink<T>,
+    ) -> Result<bool, JavaException> {
+        (self.operations.advance)(sink)
+    }
+}
+
+/// Owned FIFO adapter for the legacy Rust Iterator convenience boundary.
+/// The internal sink is stable even when callers consume successive values.
+pub struct JavaOwnedStreamIterator<T> {
+    traversal: JavaLocalStreamTraversal<T>,
+    buffer: std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<T>>>,
+    sink: JavaLocalStreamSink<T>,
+    finished: bool,
+}
+impl<T: 'static> JavaOwnedStreamIterator<T> {
+    pub fn new(traversal: JavaLocalStreamTraversal<T>) -> Self {
+        let buffer = std::rc::Rc::new(std::cell::RefCell::new(std::collections::VecDeque::new()));
+        let output = buffer.clone();
+        let sink = JavaLocalStreamSink::new(move |value| {
+            output.borrow_mut().push_back(value);
+            Ok(())
+        });
+        Self {
+            traversal,
+            buffer,
+            sink,
+            finished: false,
+        }
+    }
+}
+impl<T> JavaOwnedStreamIterator<T> {
+    pub fn into_traversal(self) -> JavaLocalStreamTraversal<T> {
+        self.traversal
+    }
+}
+impl<T> Iterator for JavaOwnedStreamIterator<T> {
+    type Item = Result<T, JavaException>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished {
+            return None;
+        }
+        loop {
+            if let Some(value) = self.buffer.borrow_mut().pop_front() {
+                return Some(Ok(value));
+            }
+            match self.traversal.try_advance_owned_result(self.sink.clone()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.finished = true;
+                    return None;
+                }
+                Err(error) => {
+                    self.finished = true;
+                    return Some(Err(error));
+                }
+            }
+        }
+    }
+}
+
+// Compatibility only: opaque Rust Iterator/FnMut factories are not native Java
+// source protocol proofs. Move their state out before invoking any user code.
+enum JavaOwnedLegacyIteratorState<T> {
+    Pending(
+        Option<
+            Box<
+                dyn FnOnce() -> Result<
+                    Box<dyn Iterator<Item = Result<T, JavaException>>>,
+                    JavaException,
+                >,
+            >,
+        >,
+    ),
+    Ready(Box<dyn Iterator<Item = Result<T, JavaException>>>),
+    Active,
+    Finished,
+}
+fn java_owned_legacy_iterator_next<T>(
+    state: &std::rc::Rc<std::cell::RefCell<JavaOwnedLegacyIteratorState<T>>>,
+) -> Option<Result<T, JavaException>> {
+    let current = std::mem::replace(
+        &mut *state.borrow_mut(),
+        JavaOwnedLegacyIteratorState::Active,
+    );
+    let mut iterator = match current {
+        JavaOwnedLegacyIteratorState::Pending(mut factory) => {
+            match factory.take().expect("pending Rust iterator factory")() {
+                Ok(iterator) => iterator,
+                Err(error) => {
+                    *state.borrow_mut() = JavaOwnedLegacyIteratorState::Finished;
+                    return Some(Err(error));
+                }
+            }
+        }
+        JavaOwnedLegacyIteratorState::Ready(iterator) => iterator,
+        JavaOwnedLegacyIteratorState::Finished => {
+            *state.borrow_mut() = JavaOwnedLegacyIteratorState::Finished;
+            return None;
+        }
+        JavaOwnedLegacyIteratorState::Active => {
+            return Some(Err(JavaException::new(
+                "IllegalStateException",
+                "reentrant legacy Rust iterator".to_string(),
+            )));
+        }
+    };
+    let value = iterator.next();
+    *state.borrow_mut() = if value.is_none() {
+        JavaOwnedLegacyIteratorState::Finished
+    } else {
+        JavaOwnedLegacyIteratorState::Ready(iterator)
+    };
+    value
+}
+pub fn java_owned_traversal_from_legacy_factory<T: 'static, F, I>(
+    factory: F,
+) -> JavaLocalStreamTraversal<T>
+where
+    F: FnOnce() -> Result<I, JavaException> + 'static,
+    I: Iterator<Item = Result<T, JavaException>> + 'static,
+{
+    let state = std::rc::Rc::new(std::cell::RefCell::new(
+        JavaOwnedLegacyIteratorState::Pending(Some(Box::new(move || {
+            factory().map(|it| Box::new(it) as Box<dyn Iterator<Item = Result<T, JavaException>>>)
+        }))),
+    ));
+    let advance = state.clone();
+    let bulk = state;
+    JavaLocalStreamTraversal::from_operations(
+        0,
+        || Ok(None),
+        move |sink| match java_owned_legacy_iterator_next(&advance) {
+            Some(Ok(value)) => {
+                sink.accept_result(value)?;
+                Ok(true)
+            }
+            Some(Err(error)) => Err(error),
+            None => Ok(false),
+        },
+        move |sink| {
+            while let Some(value) = java_owned_legacy_iterator_next(&bulk) {
+                sink.accept_result(value?)?;
+            }
+            Ok(())
+        },
+    )
 }
