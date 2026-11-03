@@ -54411,6 +54411,15 @@ fn introduce_mutating_self_argument_temporaries(
             if borrowed_string_call {
                 return lower_owned_native_string_reference_value(source, &actual, env, ctx, &ExprRefinements::default()).0;
             }
+            // Java null has no source payload to turn into a facade. Stage
+            // the final nullable carrier before borrowing it, rather than
+            // lowering an untyped owner to Default and wrapping Into in Some.
+            if matches!(source, Expr::Literal(Literal::Null))
+                && staged_shape.optional_element_type().is_some()
+                && let Some(value) = typed_none_for_slot(&Slot::Assignment(staged_shape.clone()), ctx)
+            {
+                return value;
+            }
             if let Some((name, handle_path)) = &same_receiver
                 && matches!(source, Expr::Var(source_name) if source_name == name)
             {

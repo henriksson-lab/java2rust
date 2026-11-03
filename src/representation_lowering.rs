@@ -11,7 +11,7 @@ use crate::java_ir::{
 };
 use crate::java_naming::rust_name_for_java_named_type;
 use crate::representation::{ObjectRepresentation, RepresentationPlan};
-use crate::rust_ir::{RustExpr, RustType};
+use crate::rust_ir::{RustExpr, RustStmt, RustType};
 use crate::signature::{ReceiverPlan, SignaturePlan};
 use crate::slot_render::{
     rust_type_for_java_type_with_facts, rust_type_for_java_type_with_facts_and_representations,
@@ -8887,7 +8887,11 @@ fn trait_impl_method(
         .iter()
         .map(|param| param.ty.clone())
         .collect::<Vec<_>>();
-    let signature = trait_method_signature_with_receiver_and_return_shape_and_params(
+    let trait_param_shapes = final_instantiated_interface_method_param_shapes(
+        interface, declared_interface_method, Some(&specialized_param_types),
+        program, signatures, facts, representations,
+    );
+    let signature = trait_method_signature_with_receiver_and_return_shape_and_param_shapes(
         interface,
         declared_interface_method,
         signatures,
@@ -8896,7 +8900,7 @@ fn trait_impl_method(
         trait_receiver,
         trait_return_shape,
         program,
-        Some(&specialized_param_types),
+        &trait_param_shapes,
         representations,
         Some(owner_substitutions),
     );
@@ -8983,19 +8987,18 @@ fn trait_impl_method(
     if immutable_shared_receiver && implementation_signature.receiver() == ReceiverPlan::Mutable {
         return None;
     }
-    let mut trait_param_shapes =
-        trait_method_param_shape_plan(interface, declared_interface_method, program, signatures);
-    for (index, param) in interface_method.params.iter().enumerate() {
-        if trait_param_shapes
-            .get(index)
-            .is_some_and(|shape| !trait_shape_has_declared_java_type(shape, &param.ty))
-        {
-            trait_param_shapes[index] = crate::shape_projection::specialize_slot_shape_java_type(
-                &trait_param_shapes[index],
-                &param.ty,
-            );
-        }
-    }
+    let mut argument_prelude = Vec::new();
+    let mut argument_names = interface_signature.params().iter()
+        .map(|param| rust_identifier_token(param.name()))
+        .chain(std::iter::once("self".to_string())).collect::<HashSet<_>>();
+    let source_scope = source_parameter_type_scope(program, interface)
+        .zip(source_parameter_type_scope(program, implementing_owner))
+        .map(|(mut declared, implementation)| {
+            declared.extend(implementation);
+            declared.extend(interface_method.type_params.iter().cloned());
+            declared.extend(effective_implementation.type_params.iter().cloned());
+            declared
+        });
     let args = interface_signature
         .params()
         .iter()
@@ -9012,14 +9015,32 @@ fn trait_impl_method(
                 )
             });
             let trait_shape = trait_param_shapes.get(index).unwrap_or(&param.shape());
-            trait_impl_forwarded_arg_with_facts(
+            // The two declarations deliberately have separate solved ABIs.
+            // Adapt only a proven reference header; lending a copied wrapper
+            // must not hold a payload guard across the Java implementation.
+            if implementing_method.body.is_some()
+                && source_scope.as_ref().is_some_and(|scope| {
+                    [&interface_method.params[index].ty, &effective_implementation.params[index].ty]
+                        .iter().all(|ty| !matches!(crate::types::without_nullable(ty),
+                            JavaType::Named { name, .. } if scope.contains(name)))
+                })
+                && let Some(plan) = implementation_shape.as_ref().and_then(|shape|
+                    source_interface_forwarded_argument_plan(
+                        param.name(), index, trait_shape, shape,
+                        facts, representations, &mut argument_names,
+                    ))
+            {
+                argument_prelude.extend(plan.prelude);
+                return Some(crate::emit::emit_expr(&plan.argument));
+            }
+            Some(trait_impl_forwarded_arg_with_facts(
                 param.name(),
                 trait_shape,
                 implementation_shape.as_ref(),
                 facts,
-            )
+            ))
         })
-        .collect::<Vec<_>>()
+        .collect::<Option<Vec<_>>>()?
         .join(", ");
     let body_receiver = if immutable_shared_receiver {
         Some(ReceiverPlan::Shared)
@@ -9110,7 +9131,178 @@ fn trait_impl_method(
     } else {
         format!("{call};")
     };
-    Some(format!("{} {{ {body} }}", signature.trim_end_matches(';')))
+    let prelude = crate::emit::emit_statements(&argument_prelude, 0);
+    Some(format!("{} {{ {prelude}{body} }}", signature.trim_end_matches(';')))
+}
+
+/// A typed copy of the original source reference, followed (when necessary)
+/// by a loan of that *wrapper*. Neither branch clones or lends the payload.
+struct SourceInterfaceForwardedArgumentPlan {
+    prelude: Vec<RustStmt>,
+    argument: RustExpr,
+}
+
+fn source_parameter_type_scope(program: &Program, owner: &TypeDecl) -> Option<HashSet<String>> {
+    fn visit(ty: &TypeDecl, owner: &TypeDecl, inherited: &HashSet<String>, found: &mut Vec<HashSet<String>>) {
+        let mut scope = inherited.clone();
+        scope.extend(ty.type_params.iter().cloned());
+        if ty.name == owner.name && ty.source_names == owner.source_names { found.push(scope.clone()); }
+        for member in &ty.members {
+            if let Member::Type(child) = member {
+                let inherited = if child.has_enclosing_instance_in(ty.kind) { &scope } else { &HashSet::new() };
+                visit(child, owner, inherited, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for ty in &program.types { visit(ty, owner, &HashSet::new(), &mut found); }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+fn source_interface_forwarded_argument_plan(
+    name: &str,
+    index: usize,
+    boundary: &RustSlotShape,
+    implementation: &RustSlotShape,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    names: &mut HashSet<String>,
+) -> Option<SourceInterfaceForwardedArgumentPlan> {
+    use crate::slot_shape::BorrowTarget;
+    if !matches!(boundary.ownership, OwnershipShape::SharedBorrow | OwnershipShape::Owned)
+        || !matches!(implementation.ownership, OwnershipShape::Owned | OwnershipShape::MutableBorrow)
+        || (boundary.ownership == OwnershipShape::Owned
+            && implementation.ownership != OwnershipShape::MutableBorrow)
+        || boundary.java_ty != implementation.java_ty
+        || boundary.native_allocation.sync() != implementation.native_allocation.sync()
+    { return None; }
+    let nullable = boundary.optional_element_type().is_some();
+    if nullable != implementation.optional_element_type().is_some() { return None; }
+    let owned_element = |shape: &RustSlotShape| {
+        let mut owned = if let Some(element) = shape.optional_element_type() {
+            crate::conversion_plan::optional_element_slot_shape(shape, element)
+        } else { shape.clone() };
+        owned.ownership = OwnershipShape::Owned;
+        owned.borrow_target = BorrowTarget::Carrier;
+        if let DispatchShape::DynTrait { trait_name } = &owned.dispatch {
+            owned.dispatch = DispatchShape::BoxedDynTrait { trait_name: trait_name.clone() };
+        }
+        owned
+    };
+    let owned = owned_element(boundary);
+    let destination = owned_element(implementation);
+    if !matches!(owned.dispatch, DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. })
+        || owned.dispatch != destination.dispatch
+    { return None; }
+    // Published canonical-copy evidence comes from actual source headers and
+    // the emitted source-interface ABI. A Clone bound or matching name alone
+    // is not this proof; stale or absent publication declines this bridge.
+    let _lease = crate::source_interface_projection::acquire_catalog_lease(facts, representations)?;
+    let proof = crate::source_interface_projection::selected_capability_plan(&owned, facts)?;
+    proof.canonical_copy_contract.as_ref()?;
+    let owned_rust = rust_type_for_slot_with_facts_and_representations(
+        &owned, facts, representations,
+    );
+    let source_rust = crate::emit::emit_type(&owned_rust);
+    let target_rust = crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &destination, facts, representations,
+    ));
+    if source_rust != target_rust || source_rust != proof.owned_rust_type { return None; }
+    let full_owned_rust = if nullable {
+        RustType::Option(Box::new(owned_rust.clone()))
+    } else { owned_rust.clone() };
+    let render = |ty: &RustType| crate::emit::emit_type(ty);
+    let actual_target = render(&rust_type_for_slot_with_facts_and_representations(
+        implementation, facts, representations,
+    ));
+    let mutable_reference = |ty: RustType| RustType::Ref {
+        mutable: true, lifetime: None, inner: Box::new(ty),
+    };
+    // Normalized owned equality proves the header, but not which layer the
+    // implementation borrows. Match its final emitted ABI before making a loan.
+    #[derive(Clone, Copy)]
+    enum Loan { Move, Carrier, OptionalCarrier, Payload, OptionalPayload }
+    let mutable = implementation.ownership == OwnershipShape::MutableBorrow;
+    let loan = if !mutable {
+        if actual_target != render(&full_owned_rust) { return None; }
+        Loan::Move
+    } else if actual_target == render(&mutable_reference(full_owned_rust.clone())) {
+        Loan::Carrier
+    } else if nullable && actual_target == render(&RustType::Option(Box::new(
+        mutable_reference(owned_rust.clone()),
+    ))) {
+        Loan::OptionalCarrier
+    } else {
+        let RustType::Generic { base, args } = &owned_rust else { return None; };
+        if base != "Box" || args.len() != 1 || !matches!(&args[0], RustType::DynTrait(_)) {
+            return None;
+        }
+        let borrowed_payload = mutable_reference(args[0].clone());
+        if !nullable && actual_target == render(&borrowed_payload) {
+            Loan::Payload
+        } else if nullable && actual_target == render(&RustType::Option(Box::new(borrowed_payload))) {
+            Loan::OptionalPayload
+        } else { return None; }
+    };
+    let name = rust_identifier_token(name);
+    let copy = |value: RustExpr| match &owned.dispatch {
+        DispatchShape::BoxedDynTrait { .. } => RustExpr::MethodCall {
+            receiver: Box::new(value), method: "clone_box".into(), args: vec![],
+        },
+        DispatchShape::ReferenceDynTrait { .. } => RustExpr::Call {
+            function: Box::new(RustExpr::Raw(format!("<{source_rust} as std::clone::Clone>::clone"))),
+            args: vec![value],
+        },
+        _ => unreachable!(),
+    };
+    let value = if boundary.ownership == OwnershipShape::Owned {
+        // Transfer the existing owning header once. Copying the payload or
+        // cloning a header here would invent a different ownership operation.
+        if render(&rust_type_for_slot_with_facts_and_representations(boundary, facts, representations))
+            != render(&full_owned_rust) { return None; }
+        RustExpr::Var(name)
+    } else if nullable {
+        RustExpr::MethodCall {
+            receiver: Box::new(RustExpr::MethodCall {
+                receiver: Box::new(RustExpr::Var(name)), method: "as_deref".into(), args: vec![],
+            }),
+            method: "map".into(), args: vec![RustExpr::Raw(format!(
+                "|__java_source_header| {}", crate::emit::emit_expr(&copy(RustExpr::Var("__java_source_header".into()))),
+            ))],
+        }
+    } else { copy(RustExpr::Var(name)) };
+    let mut temporary = format!("__java_source_argument_{index}");
+    while !names.insert(temporary.clone()) { temporary.push('_'); }
+    let prelude = vec![RustStmt::Let {
+        mutable, name: temporary.clone(), ty: Some(full_owned_rust), value: Some(value),
+    }];
+    let argument = match loan {
+        Loan::Move => RustExpr::Var(temporary),
+        Loan::Carrier => crate::coercion::force_mutable_borrow_projection(RustExpr::Var(temporary)),
+        Loan::OptionalCarrier => RustExpr::MethodCall {
+            receiver: Box::new(RustExpr::Var(temporary)), method: "as_mut".into(), args: vec![],
+        },
+        Loan::OptionalPayload => {
+            let RustType::Generic { args, .. } = &owned_rust else { unreachable!(); };
+            // as_deref_mut fixes the object's bound too early and can require
+            // a loan lasting until the owned Box is dropped. Reborrow each
+            // boxed payload with the already-verified implementation ABI.
+            let payload_loan = render(&mutable_reference(args[0].clone()));
+            RustExpr::MethodCall {
+                receiver: Box::new(RustExpr::MethodCall {
+                    receiver: Box::new(RustExpr::Var(temporary)), method: "as_mut".into(), args: vec![],
+                }),
+                method: "map".into(),
+                args: vec![RustExpr::Raw(format!(
+                    "|__java_source_header| -> {payload_loan} {{ &mut **__java_source_header }}",
+                ))],
+            }
+        },
+        Loan::Payload => crate::coercion::force_mutable_borrow_projection(RustExpr::Unary {
+            op: "*".into(), expr: Box::new(RustExpr::Var(temporary)),
+        }),
+    };
+    Some(SourceInterfaceForwardedArgumentPlan { prelude, argument })
 }
 
 fn java_types_share_named_erasure(left: &JavaType, right: &JavaType) -> bool {
@@ -9884,6 +10076,28 @@ pub(crate) fn trait_method_signature_with_receiver_and_return_shape_and_params(
     representations: &RepresentationPlan,
     owner_substitutions: Option<&HashMap<String, JavaType>>,
 ) -> String {
+    let param_shapes = final_instantiated_interface_method_param_shapes(
+        ty, method, specialized_param_types, program, signatures, facts, representations,
+    );
+    trait_method_signature_with_receiver_and_return_shape_and_param_shapes(
+        ty, method, signatures, facts, exceptions, receiver_override,
+        return_shape_override, program, &param_shapes, representations, owner_substitutions,
+    )
+}
+
+fn trait_method_signature_with_receiver_and_return_shape_and_param_shapes(
+    ty: &TypeDecl,
+    method: &MethodDecl,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: MethodExceptionPlan,
+    receiver_override: Option<ReceiverPlan>,
+    return_shape_override: Option<RustSlotShape>,
+    program: &Program,
+    param_shapes: &[RustSlotShape],
+    representations: &RepresentationPlan,
+    owner_substitutions: Option<&HashMap<String, JavaType>>,
+) -> String {
     let signature = signatures.required_method_signature(ty, method);
     let mut params = Vec::new();
     if !method.modifiers.contains(&Modifier::Static) {
@@ -9892,13 +10106,6 @@ pub(crate) fn trait_method_signature_with_receiver_and_return_shape_and_params(
             ReceiverPlan::Shared | ReceiverPlan::None => "&self".to_string(),
         });
     }
-    let param_shapes = specialized_interface_method_param_shapes(
-        ty,
-        method,
-        specialized_param_types,
-        program,
-        signatures,
-    );
     params.extend(signature.params().iter().enumerate().map(|(index, param)| {
         let shape = param_shapes.get(index).unwrap_or(&param.shape());
         format!(
@@ -10200,6 +10407,67 @@ pub(crate) fn specialized_interface_method_param_shapes(
                 *shape = crate::shape_projection::specialize_slot_shape_java_type(shape, effective);
             }
         }
+    }
+    shapes
+}
+
+/// Final source-interface ABI for an exactly instantiated declaration. Both the
+/// printed trait method and its implementation forwarding consume this plan.
+/// Logical specialization remains separate for callers without final Reps.
+fn final_instantiated_interface_method_param_shapes(
+    interface: &TypeDecl,
+    method: &MethodDecl,
+    effective_params: Option<&[JavaType]>,
+    program: &Program,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Vec<RustSlotShape> {
+    let mut shapes = specialized_interface_method_param_shapes(
+        interface, method, effective_params, program, signatures,
+    );
+    let Some(effective_params) = effective_params else { return shapes; };
+    let Some(owner_scope) = source_parameter_type_scope(program, interface) else { return shapes; };
+    let mut scope = owner_scope.clone();
+    scope.extend(method.type_params.iter().cloned());
+    fn source_interface_matches(ty: &TypeDecl, name: &str, matches: &mut usize) {
+        if ty.kind == TypeKind::Interface
+            && ty.source_names.as_ref().is_some_and(|source| ty.name == name || source.canonical == name)
+        { *matches += 1; }
+        for member in &ty.members {
+            if let Member::Type(child) = member { source_interface_matches(child, name, matches); }
+        }
+    }
+    for ((shape, declared), effective) in shapes.iter_mut().zip(&method.params).zip(effective_params) {
+        // This is an owner-binder substitution, never an unresolved method
+        // binder or an arbitrary Concrete value that happens to share a name.
+        let JavaType::Named { name: binder, args } = crate::types::without_nullable(&declared.ty) else { continue; };
+        if !args.is_empty() || !owner_scope.contains(binder) || method.type_params.contains(binder)
+            || declared.ty == *effective || !matches!(shape.dispatch, DispatchShape::Concrete)
+        { continue; }
+        let JavaType::Named { name, args } = crate::types::without_nullable(effective) else { continue; };
+        if !args.is_empty() || scope.contains(name) { continue; }
+        let mut matches = 0;
+        for ty in &program.types { source_interface_matches(ty, name, &mut matches); }
+        if matches != 1 { continue; }
+        let mut effective_param = declared.clone();
+        effective_param.ty = effective.clone();
+        let projected = crate::lower::emitted_rewritten_source_param_shape(
+            method, declared, &effective_param, &interface.name, shape, representations,
+        );
+        if !matches!(projected.dispatch,
+            DispatchShape::ReferenceDynTrait { .. } | DispatchShape::BoxedDynTrait { .. })
+        { continue; }
+        // The physical projector owns dispatch/view selection. All solved
+        // qualifiers and Java provenance stay on the original instantiated
+        // slot, and its complete emitted ABI must already agree.
+        let mut normalized = shape.clone();
+        normalized.dispatch = projected.dispatch;
+        normalized.view = projected.view;
+        let render = |shape: &RustSlotShape| emit_type(
+            &rust_type_for_slot_with_facts_and_representations(shape, facts, representations),
+        );
+        if render(shape) == render(&normalized) { *shape = normalized; }
     }
     shapes
 }
@@ -14078,4 +14346,334 @@ pub(crate) fn source_interface_canonical_header_impl_policy_with_context(
 
 fn source_interface_canonical_reference_abi_documentation()->&'static str {
     "/// Java source-interface reference ABI.\n/// clone_box must copy an owning canonical Java reference header, preserving\n/// identity and shared mutable state. clone_any must expose the same original\n/// Java object header. Neither operation may clone a source payload or perform\n/// a Java user call. External Rust implementations must honor this contract.\n/// This reference-copy contract does not weaken Java null semantics.\n"
+}
+
+#[cfg(test)]
+mod source_parameter_bridge_contracts {
+    use super::*;
+    const SAM: &str = include_str!("../tests/fixtures/SourceFormalAliasProbe.java");
+    const MUTABLE: &str = include_str!("../tests/fixtures/SourceFormalMutableProbe.java");
+    fn finalized(source: &str) -> (Program, FactSet, RepresentationPlan, SignaturePlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let program = resolved.program;
+        let semantic = crate::semantic_analysis::analyze_program(&program, &resolved.facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program, &semantic.usage, &resolved.facts,
+        );
+        let mut representations = crate::representation::plan_representations(&program, &facts);
+        representations.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures = crate::signature::solve_signatures_and_provider_storage(
+            &program, &mut representations, &semantic.usage, &mut facts, &program, None,
+        ).into_parts().0;
+        representations.source_generic_allocations = signatures.source_generic_allocations.clone();
+        representations.install_hierarchy_products(&program, &signatures);
+        crate::source_interface_projection::publish(&program, &mut facts, &representations);
+        (program, facts, representations, signatures)
+    }
+    fn declaration<'a>(program: &'a Program, canonical: &str) -> &'a TypeDecl {
+        fn visit<'a>(ty: &'a TypeDecl, name: &str) -> Option<&'a TypeDecl> {
+            if ty.source_names.as_ref().is_some_and(|source| source.canonical == name) { return Some(ty); }
+            ty.members.iter().find_map(|member| match member {
+                Member::Type(child) => visit(child, name), _ => None,
+            })
+        }
+        program.types.iter().find_map(|ty| visit(ty, canonical))
+            .unwrap_or_else(|| panic!("missing original declaration {canonical}"))
+    }
+    fn shapes(program: &Program, signatures: &SignaturePlan, owner: &str) -> (RustSlotShape, RustSlotShape) {
+        let interface = declaration(program, &format!("{owner}.Factory"));
+        let counter = declaration(program, &format!("{owner}.Counter"));
+        let method = |ty: &TypeDecl| ty.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "make" => Some(method), _ => None,
+        }).unwrap().clone();
+        let declaration = method(interface);
+        let implementation = method(counter);
+        (trait_method_param_shape_plan(interface, &declaration, program, signatures)[0].clone(),
+            signatures.required_method_signature(counter, &implementation).params()[0].shape().clone())
+    }
+    #[test]
+    fn parsed_nested_sam_bridge_copies_only_the_canonical_source_header() {
+        let (program, facts, representations, signatures) = finalized(SAM);
+        let (boundary, implementation) = shapes(&program, &signatures, "SourceFormalAliasProbe");
+        let plan = source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &facts, &representations, &mut HashSet::new()).expect("actual canonical source-interface copy receipt");
+        let prelude = crate::emit::emit_statements(&plan.prelude, 0);
+        assert!(prelude.contains("clone_box()"), "{prelude}");
+        assert!(prelude.contains("as_deref().map"), "{prelude}");
+        assert_eq!(crate::emit::emit_expr(&plan.argument), "__java_source_argument_0");
+        assert!(!prelude.contains("borrow_mut"));
+    }
+    #[test]
+    fn parsed_nullable_mutable_bridge_lends_a_named_reference_wrapper() {
+        let (program, facts, representations, signatures) = finalized(MUTABLE);
+        let (boundary, implementation) = shapes(&program, &signatures, "SourceFormalMutableProbe");
+        let mut names = HashSet::from(["__java_source_argument_0".to_owned()]);
+        let plan = source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &facts, &representations, &mut names).expect("actual canonical reference-facade copy receipt");
+        let prelude = crate::emit::emit_statements(&plan.prelude, 0);
+        assert!(prelude.contains("let mut __java_source_argument_0_"), "{prelude}");
+        assert!(prelude.contains("as std::clone::Clone>::clone"), "{prelude}");
+        assert_eq!(crate::emit::emit_expr(&plan.argument), "__java_source_argument_0_.as_mut()");
+        assert!(!prelude.contains("borrow_mut"));
+    }
+    #[test]
+    fn source_header_bridge_declines_missing_copy_receipt_and_domain_upgrade() {
+        let (program, mut facts, representations, signatures) = finalized(MUTABLE);
+        let (boundary, implementation) = shapes(&program, &signatures, "SourceFormalMutableProbe");
+        facts.invalidate_source_interface_projection_catalog();
+        assert!(source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &facts, &representations, &mut HashSet::new()).is_none());
+        let (_, facts, _, _) = finalized(MUTABLE);
+        let mut synchronized = implementation.clone();
+        synchronized.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
+        assert!(source_interface_forwarded_argument_plan("value", 0, &boundary, &synchronized,
+            &facts, &representations, &mut HashSet::new()).is_none());
+    }
+    #[test]
+    fn actual_source_null_staging_preserves_absence_before_facade_conversion() {
+        let translated = crate::translate_source(MUTABLE);
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        let body = translated.rust.split("impl SourceFormalMutableProbe {")
+            .skip(1).find(|body| body.contains("pub fn run("))
+            .expect("actual source owner implementation containing run");
+        assert!(!body.contains("Into::<__JavaReferenceSourceFormalMutableProbe_Source>::into(Default::default())"), "{body}");
+        assert!(body.contains("None::<__JavaReferenceSourceFormalMutableProbe_Source>"), "{body}");
+        assert!(translated.rust.contains("value.as_deref(), Some(&__java_self)"));
+    }
+    #[test]
+    fn source_header_bridge_does_not_treat_plain_payload_or_generic_binder_as_interface() {
+        let source = "interface Source { int read(); } interface Factory<Source> { Source make(Source value); } class Impl<Source> implements Factory<Source> { public Source make(Source value) { return value; } } class Payload { int n; }";
+        let (program, facts, representations, signatures) = finalized(source);
+        let factory = declaration(&program, "Factory");
+        let method = factory.members.iter().find_map(|member| if let Member::Method(method) = member { Some(method) } else { None }).unwrap();
+        let shape = signatures.required_method_signature(factory, method).params()[0].shape();
+        let mut target = shape.clone(); target.ownership = OwnershipShape::MutableBorrow;
+        assert!(source_interface_forwarded_argument_plan("value", 0, shape, &target,
+            &facts, &representations, &mut HashSet::new()).is_none());
+        let payload = declaration(&program, "Payload");
+        let mut shape = crate::shape_projection::storage_shape_for_java_type(&representations,
+            JavaType::Named { name: payload.name.clone(), args: vec![] });
+        shape.ownership = OwnershipShape::SharedBorrow;
+        let mut target = shape.clone(); target.ownership = OwnershipShape::Owned;
+        assert!(source_interface_forwarded_argument_plan("value", 0, &shape, &target,
+            &facts, &representations, &mut HashSet::new()).is_none());
+    }
+
+    #[test]
+    fn owned_canonical_headers_move_once_into_exact_mutable_facade_loans() {
+        use crate::slot_shape::BorrowTarget;
+        let (program, facts, representations, signatures) = finalized(MUTABLE);
+        let (boundary, _) = shapes(&program, &signatures, "SourceFormalMutableProbe");
+        for nullable in [true, false] {
+            let mut owned = if nullable { boundary.clone() } else {
+                crate::conversion_plan::optional_element_slot_shape(
+                    &boundary, boundary.optional_element_type().unwrap(),
+                )
+            };
+            owned.ownership = OwnershipShape::Owned;
+            owned.borrow_target = BorrowTarget::Carrier;
+            for target in [BorrowTarget::Carrier, BorrowTarget::Payload] {
+                let mut implementation = owned.clone();
+                implementation.ownership = OwnershipShape::MutableBorrow;
+                implementation.borrow_target = target;
+                let plan = source_interface_forwarded_argument_plan("value", 4, &owned,
+                    &implementation, &facts, &representations, &mut HashSet::new())
+                    .expect("published owned facade header has exact mutable ABI");
+                assert!(matches!(&plan.prelude[..], [RustStmt::Let {
+                    mutable: true, value: Some(RustExpr::Var(name)), ..
+                }] if name == "value"));
+                let prelude = crate::emit::emit_statements(&plan.prelude, 0);
+                assert!(!prelude.contains("clone"), "{prelude}");
+                let argument = crate::emit::emit_expr(&plan.argument);
+                if nullable { assert_eq!(argument, "__java_source_argument_4.as_mut()"); }
+                else { assert_eq!(argument, "&mut __java_source_argument_4"); }
+            }
+        }
+    }
+    #[test]
+    fn owned_boxed_headers_distinguish_payload_and_carrier_mutable_loans() {
+        use crate::slot_shape::BorrowTarget;
+        let (program, facts, representations, signatures) = finalized(SAM);
+        let (boundary, _) = shapes(&program, &signatures, "SourceFormalAliasProbe");
+        for nullable in [true, false] {
+            let mut owned = if nullable { boundary.clone() } else {
+                crate::conversion_plan::optional_element_slot_shape(
+                    &boundary, boundary.optional_element_type().unwrap(),
+                )
+            };
+            owned.ownership = OwnershipShape::Owned;
+            owned.borrow_target = BorrowTarget::Carrier;
+            if let DispatchShape::DynTrait { trait_name } = &owned.dispatch {
+                owned.dispatch = DispatchShape::BoxedDynTrait { trait_name: trait_name.clone() };
+            }
+            for target in [BorrowTarget::Carrier, BorrowTarget::Payload] {
+                let mut implementation = owned.clone();
+                implementation.ownership = OwnershipShape::MutableBorrow;
+                implementation.borrow_target = target;
+                if target == BorrowTarget::Payload {
+                    let DispatchShape::BoxedDynTrait { trait_name } = &owned.dispatch else {
+                        panic!("the parsed SAM owns a boxed source header");
+                    };
+                    implementation.dispatch = DispatchShape::DynTrait { trait_name: trait_name.clone() };
+                }
+                let plan = source_interface_forwarded_argument_plan("value", 2, &owned,
+                    &implementation, &facts, &representations, &mut HashSet::new())
+                    .expect("published boxed header must project the actual implementation loan");
+                assert!(matches!(&plan.prelude[..], [RustStmt::Let {
+                    mutable: true, value: Some(RustExpr::Var(name)), ..
+                }] if name == "value"));
+                let actual = crate::emit::emit_expr(&plan.argument);
+                let target_type = rust_type_for_slot_with_facts_and_representations(
+                    &implementation, &facts, &representations,
+                );
+                let expected = match (nullable, target) {
+                    (true, BorrowTarget::Carrier) => "__java_source_argument_2.as_mut()".to_owned(),
+                    (true, BorrowTarget::Payload) => {
+                        let RustType::Option(payload_loan) = &target_type else {
+                            panic!("nullable payload ABI is an optional reference");
+                        };
+                        format!("__java_source_argument_2.as_mut().map(|__java_source_header| -> {} {{ &mut **__java_source_header }})",
+                            crate::emit::emit_type(payload_loan))
+                    },
+                    (false, BorrowTarget::Carrier) => "&mut __java_source_argument_2".to_owned(),
+                    (false, BorrowTarget::Payload) => "&mut *__java_source_argument_2".to_owned(),
+                };
+                assert_eq!(actual, expected);
+                // The rendered target independently distinguishes Box-carrier
+                // loans from trait-object payload loans.
+                let rendered = crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                    &implementation, &facts, &representations,
+                ));
+                assert_eq!(rendered.contains("Box<"), target == BorrowTarget::Carrier, "{rendered}");
+            }
+        }
+    }
+    #[test]
+    fn shared_boxed_bridge_also_obeys_the_final_carrier_loan_abi() {
+        use crate::slot_shape::BorrowTarget;
+        let (program, facts, representations, signatures) = finalized(SAM);
+        let (boundary, _) = shapes(&program, &signatures, "SourceFormalAliasProbe");
+        let mut implementation = boundary.clone();
+        implementation.ownership = OwnershipShape::MutableBorrow;
+        implementation.borrow_target = BorrowTarget::Carrier;
+        let plan = source_interface_forwarded_argument_plan("value", 1, &boundary, &implementation,
+            &facts, &representations, &mut HashSet::new()).expect("canonical copy then carrier loan");
+        let prelude = crate::emit::emit_statements(&plan.prelude, 0);
+        assert!(prelude.contains("as_deref().map"), "{prelude}");
+        assert!(prelude.contains("clone_box()"), "{prelude}");
+        assert_eq!(crate::emit::emit_expr(&plan.argument), "__java_source_argument_1.as_mut()");
+    }
+    #[test]
+    fn owned_source_bridge_keeps_receipt_domain_and_target_abi_fences() {
+        let (program, facts, representations, signatures) = finalized(MUTABLE);
+        let (mut boundary, mut implementation) = shapes(&program, &signatures, "SourceFormalMutableProbe");
+        boundary.ownership = OwnershipShape::Owned;
+        boundary.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        let mut stale = facts.clone();
+        stale.invalidate_source_interface_projection_catalog();
+        assert!(source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &stale, &representations, &mut HashSet::new()).is_none());
+        implementation.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
+        assert!(source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &facts, &representations, &mut HashSet::new()).is_none());
+        implementation = boundary.clone();
+        implementation.ownership = OwnershipShape::SharedBorrow;
+        assert!(source_interface_forwarded_argument_plan("value", 0, &boundary, &implementation,
+            &facts, &representations, &mut HashSet::new()).is_none());
+    }
+    #[test]
+    fn inherited_instantiated_source_parameter_uses_one_final_signature_contract() {
+        let source = include_str!("../tests/fixtures/SourceFormalInheritedProbe.java");
+        let (program, facts, representations, signatures) = finalized(source);
+        let generic = declaration(&program, "GenericFactory");
+        let counter = declaration(&program, "TopCounter");
+        let make = |ty: &TypeDecl| ty.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "make" => Some(method.clone()), _ => None,
+        }).unwrap();
+        let declared = make(generic);
+        let implementation = make(counter);
+        let effective = implementation.params.iter().map(|param| param.ty.clone()).collect::<Vec<_>>();
+        let logical = specialized_interface_method_param_shapes(
+            generic, &declared, Some(&effective), &program, &signatures,
+        );
+        assert!(matches!(logical[0].dispatch, DispatchShape::Concrete));
+        let final_shapes = final_instantiated_interface_method_param_shapes(
+            generic, &declared, Some(&effective), &program, &signatures, &facts, &representations,
+        );
+        assert!(matches!(final_shapes[0].dispatch, DispatchShape::ReferenceDynTrait { .. }));
+        let mut retained = final_shapes[0].clone();
+        retained.dispatch = logical[0].dispatch.clone();
+        retained.view = logical[0].view.clone();
+        assert_eq!(retained, logical[0], "normalization preserves every solved qualifier");
+        let render = |shape: &RustSlotShape| emit_type(
+            &rust_type_for_slot_with_facts_and_representations(shape, &facts, &representations),
+        );
+        assert_eq!(render(&final_shapes[0]), render(&logical[0]));
+        let signature = trait_method_signature_with_receiver_and_return_shape_and_params(
+            generic, &declared, &signatures, &facts, MethodExceptionPlan::new(true),
+            None, None, &program, Some(&effective), &representations, None,
+        );
+        assert!(signature.contains(&format!("value: {}", render(&final_shapes[0]))), "{signature}");
+        let solved = signatures.required_method_signature(counter, &implementation);
+        let implementation_shape = crate::lower::emitted_rewritten_source_param_shape(
+            &implementation, &implementation.params[0], &implementation.params[0],
+            &counter.name, solved.params()[0].shape(), &representations,
+        );
+        let plan = source_interface_forwarded_argument_plan("value", 0, &final_shapes[0],
+            &implementation_shape, &facts, &representations, &mut HashSet::new())
+            .expect("actual inherited canonical header bridge");
+        assert!(matches!(&plan.prelude[..], [RustStmt::Let {
+            mutable: true, value: Some(RustExpr::Var(name)), ..
+        }] if name == "value"));
+        assert_eq!(crate::emit::emit_expr(&plan.argument), "__java_source_argument_0.as_mut()");
+    }
+    #[test]
+    fn inherited_source_forwarding_emits_the_final_owned_header_move() {
+        let output = crate::translate_source(include_str!("../tests/fixtures/SourceFormalInheritedProbe.java"));
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        let owner = output.rust.split("impl FinalFactory for std::rc::Rc<std::cell::RefCell<TopCounter>> {")
+            .nth(1).expect("actual source TopCounter FinalFactory implementation");
+        let method = owner.split("fn as_any").next().unwrap();
+        assert!(method.contains("value: Option<__JavaReferenceInheritedSource>"), "{method}");
+        assert!(method.contains("let mut __java_source_argument_0: Option<__JavaReferenceInheritedSource> = value;"), "{method}");
+        assert!(method.contains("__java_source_argument_0.as_mut()"), "{method}");
+        assert!(!method.contains("clone_box"), "{method}");
+    }
+    #[test]
+    fn instantiated_interface_parameters_do_not_project_lexical_or_method_binders() {
+        let source = "interface Source { long read(); } interface OtherSource { long read(); } interface Generic<Source> { Source make(Source value); <Source> Source shadow(Source value); }";
+        let (program, facts, representations, signatures) = finalized(source);
+        let generic = declaration(&program, "Generic");
+        let source_decl = declaration(&program, "OtherSource");
+        for member in &generic.members {
+            let Member::Method(method) = member else { continue; };
+            let effective = method.params.iter().map(|param| param.ty.clone()).collect::<Vec<_>>();
+            let logical = specialized_interface_method_param_shapes(
+                generic, method, Some(&effective), &program, &signatures,
+            );
+            let final_shapes = final_instantiated_interface_method_param_shapes(
+                generic, method, Some(&effective), &program, &signatures, &facts, &representations,
+            );
+            assert_eq!(logical, final_shapes, "same spelling is still the scoped binder");
+            let mut implementation = final_shapes[0].clone();
+            implementation.ownership = OwnershipShape::MutableBorrow;
+            assert!(source_interface_forwarded_argument_plan("value", 0, &final_shapes[0],
+                &implementation, &facts, &representations, &mut HashSet::new()).is_none());
+            if method.name == "shadow" {
+                // A bad owner-substitution map must not instantiate a method
+                // binder that shadows it, even to a real source interface.
+                let effective = [JavaType::Named { name: source_decl.name.clone(), args: vec![] }];
+                let logical = specialized_interface_method_param_shapes(
+                    generic, method, Some(&effective), &program, &signatures,
+                );
+                assert_eq!(final_instantiated_interface_method_param_shapes(
+                    generic, method, Some(&effective), &program, &signatures, &facts, &representations,
+                ), logical);
+            }
+        }
+    }
+
 }

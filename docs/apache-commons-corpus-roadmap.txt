@@ -1,8 +1,58 @@
-Apache Commons corpus roadmap — 2026-11-03
+Apache Commons corpus roadmap — 2026-11-04
+
+CURRENT CHECKPOINT — 2026-11-04 RESUMED; SOURCE-PARAMETER BATCH
+Goal ACTIVE; all eight full scopes remain required, acceptance2/8. Base main
+HEAD d101201 (code5f8617f). R35 frozen producer/source and completed full-scope
+results remain unchanged. Entries below this checkpoint are historical.
+
+Private source-parameter batch on exact R35 base passed root65636 cheap-r7:
+12 focused tests; root87399 validation-r8: ALL11 new runtime checks +8 existing
+preservation checks, normal build0/checktests0, all2840 source SHA/rawmode/census
+and frozen binary/test-executable guards. New coverage includes unchanged Java
+aliases/state/nulls, inherited generic interfaces, real4-file assembly, Arc-owned
+implementations with Local interface views, and actual Send+Sync source facades.
+Shared final instantiated parameter plan now feeds signature and forwarding;
+canonical-copy proofs and exact Java/domain/loan ABI gates remain mandatory.
+Null literals stage typed None before facade conversion. No payload cloning.
+Main integration13files verified by root86613 terminal/reaped0: all2838 non-doc
+bytes/rawmodes equal verified private tree;12 focused tests and2 actual main
+production-path checks PASS, normal build0/checktests0, all2840 guarded inputs
+and binaries stable. Main/private normal producers independently hash cbad0e69...
+Private19 runtime checks are separately credited; no corpus acceptance inferred.
+This compiling batch is staged/committed with this checkpoint; temporary outputs,
+pinned corpus inputs and generated diagnostic code are excluded.
+Evidence: source-formal-abi-r35-private/{cheap-r7-root,validation-r8-root};
+source-formal-main-integration under .tmp/commons-sweep/s41.
+
+Two further source-interface probes independently javac/JVM0twice; complete Rust
+and error diagnostics byte-identical R35 vs privateR8: inherited default-call
+owner binding leaks T (4errors), anonymous implementation uses facts-only bare
+trait formals (13errors including other coercion/null gaps). These are verified
+PREEXISTING followup gaps, not regressions or completed fixes. Evidence:
+source-formal-logical-specialization-lookahead/frozen-comparison/final-audit.json.
+
+RNG private HISTORICAL54d-based producer c1972f09... now translates untouched
+full8 API with originaljavac0/gen0/fullcratecheck0;0parse/invalid/unsupported,
+all2705 source/pin/binary guards. Owner84296 terminal/reaped0. This is compilation
+ONLY, not runtime/primitive-stream/parallel/escape acceptance. Sealed26-path
+packet: rng-known-managed-54d-entry/inherited-header-v4-final-packet. A fresh
+isolated current-R35 rebase is authorized; no builds before root review. Review
+found requireNonNull(action) result-use can escape yet satisfy closed-use proof;
+bounded discarded-expression-only repair is authorized in that private rebase.
+Other terminal gap: forEach currently uses tryAdvance instead of source bulk;
+new unchanged JVM oracle proves bulk/throw commit behavior. Existing extended9
+alias/reentry oracle remains required. No main RNG patch is applied.
+
+IO read-only audit separates3 verified boundaries: RAW native/source IOUtils
+duplication suppresses root export; source ByteArrayOutputStream globally
+suppresses platform support; inherited native field in can become unchecked
+Unknown nominal downcast candidate. Historical C1 producer/source guards pass.
+Evidence: io-r34-type-inventory-review/{audit.json,README.txt,provenance.json}.
+
 
 Current checked state
 
-CURRENT CHECKPOINT — R35 COMPLETE; PRIVATE FIXES STILL UNVERIFIED
+HISTORICAL CHECKPOINT — R35 COMPLETE; INITIAL PRIVATE FIXES UNVERIFIED
 Goal ACTIVE, acceptance2/8. Main code remains5f8617f (documentation checkpoint
 a3b6a27); only .tmp was untracked before this update. Frozen R35 c069/source2829
 remains immutable. The parallel agents subsequently errored on a reported usage
