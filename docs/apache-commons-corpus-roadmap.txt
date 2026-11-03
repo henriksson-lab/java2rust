@@ -49,13 +49,19 @@ rows by flag alone. No semantic replay fix was integrated. Privatev21 is an OLD
 
 Source-formal ABI work is PRIVATE at /tmp/java2rust-s41-source-formal-abi-r35-private.
 Fresh5f source2831 (base2829+2 immutable Java fixtures); production edits ONLY
-representation_lowering.rs and narrow lower.rs null-staging seam. cheap-r2 build0,
-4/5 focused tests pass; failed null test selected the last owner impl (getClass)
-instead of actual run owner. Current unverified edits correct that test selector
-and add a generic-binder scope guard; they differ from cheap-r2's saved source.
-No runtime/check/normal gate or promotion yet. Restart in a fresh guarded epoch,
-keep both originals/null/alias cases and promised top-level/inherited/generic
-controls. Wholepath plan: source-formal-abi-r35-entry/wholepath-plan.json.
+representation_lowering.rs and narrow lower.rs null-staging seam. Root recovered
+cheap-r3-root81590 terminal/reaped0: build0,5/5 focused tests PASS with all2831
+hash/raw-mode/census guards. This verifies the corrected null-test owner selector
+and generic-binder scope guard; earlier failed epochs remain preserved.
+Root added tests/source_parameter_bridge_runtime.rs, then runtime-r4-root58227
+terminal/reaped0: normal build0 and BOTH unchanged originals through standalone+
+production assembly (4 tests) PASS102.5s, all2832 source/bin/executable guards.
+No main promotion yet. Top-level/multifile/Sync/inheritedgeneric controls remain;
+a new inherited generic original JVM0twice exposes4 owned-trait-header to mutable-
+wrapper companion errors onR35. Test same original against frozen private r4
+before extending the bridge. Current main source is unchanged. Wholepath plan:
+source-formal-abi-r35-entry/wholepath-plan.json. Parallel reviews have resumed;
+ROOT-RESUMED-STATE.json under S41 records latest ownership/active handles.
 
 Root CLI comparator-stream audit establishes another shared gap: reference
 Stream.max(Comparator) is absent from StreamTerminal; only primitive zero-arg
