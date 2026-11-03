@@ -1,6 +1,38 @@
 Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
+RESUMED REVIEW CHECKPOINT — 2026-11-03
+Goal remains ACTIVE, acceptance2/8; production HEAD remains source-equivalent32c.
+Three private batches are in flight; do not confuse their checks with main or
+corpus acceptance. Ask each owning agent for authoritative live/reaped status.
+- A: managed public ordinary-view receipt/current getter checks. V9 getter1 and
+  runtime4 PASS, including actual production-library assembly. Final check/guard
+  seal and current-main dependency rebase remain required. Root reviewed exact
+  frozen runtime hashes: root-managed-public-receipt-review/review.json under S41.
+  Runtime schema strings are metadata, not owned source authority; external Plain
+  providers stay Unknown and factory/default activation remains closed.
+- B: original anonymous-site metadata and honest unsupported construction gates,
+  not full anonymous lifting. Earlier stage1r3 is superseded: root review found
+  body-free constructor bypasses and lexical scope extending into constructor
+  arguments. New stage4 fixes/tests are preparing compilation; do not integrate
+  the earlier33-check seal. Root's exact unchanged QueueLambda JVM prints77;
+  frozen d799 generated owner instead constructs Default queue and prints len.
+  This is preexisting generated-body evidence, not a new Rust runtime pass.
+  Evidence: root-anonymous-{stage1,queue}-review under S41. New guards cover
+  outer queue lambda/anonymous-comparator helpers while preserving modeled inner
+  comparators. Original-site attribution does not authenticate a rewritten body.
+- C: root-only array query ABI plus fresh reference-array birth. R15 original
+  query16 standalone/production PASS; birth14 compiles but both runtime paths FAIL
+  because negative-size allocation escapes Java catch through Rust panic. R15
+  remains unaccepted. Frozen R32 primitive reduction/Java twice confirms the old
+  emitted method lacks Result; no Rust execution claimed for that reduction.
+  Investigate missing sized-array intrinsic effect and transitive caller ABI;
+  preserve negative-size, initializer side effects, exception order and aliases.
+  No IO253 regeneration/acceptance yet. Evidence: io-array-root-query-3eb.
+All paths above are below .tmp/commons-sweep/s41. Main source has not been changed
+by these private batches. Integrate narrow coherent patches after guarded compile
+and runtime seals, then verify current main and commit authorized deliverables.
+
 CURRENT RESUMED STATE — CANONICAL OBJECT EQUALITY PREREQUISITE
 The all-eight goal is ACTIVE, acceptance2/8. Continue parallel semantic review,
 coherent verified compiling commits, exact source/pin/oracle guards and all gates.
@@ -766,8 +798,10 @@ OPERATIONS / RESUME
 Central scratch pointers: checkpoint.json and CURRENT-2026-11-02.txt, but prefer
 this root document and latest agent handovers over older appended epochs.
 Do not poll historical/reaped tool IDs; child exec handles are agent-scoped.
-All source guards are released at final pause. Main is committed; only .tmp is
-untracked. No push/publish. /tmp last14GiB free, workspace528GiB; avoid blanket
+The earlier final-pause guards were released; resumed private agents now own new
+guards/runs. Consult their latest epoch before editing or cleaning those trees.
+Main is committed; only .tmp is untracked before this checkpoint documentation
+update. No push/publish. /tmp last14GiB free, workspace528GiB; avoid blanket
 cleanup. Never delete pins, frozen producers, source archives or claimed evidence.
 Move new large targets to workspace .tmp. The frozen normal main producer is
-preserved outside its mutable Cargo target. No other work should remain running.
+preserved outside its mutable Cargo target. Reap all owned runs before a pause.
