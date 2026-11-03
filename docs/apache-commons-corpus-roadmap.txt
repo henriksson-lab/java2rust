@@ -2,6 +2,25 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+The canonical Object.equals prerequisite is verified on the field/callback batch.
+Original owned Javac override selection and the actual emitted companion ABI
+supply a separate equals capability; owning header identity alone does not.
+Complete canonical operands survive source/Map boundaries, same-identity/null
+calls still enter source overrides, and Pending does not fall through to another
+operation. Exact Enumeration core/extension dependencies are preserved.
+Fresh private33 distinct checks plus main22 checks/checktests pass (37 unique
+current positives, overlap reconciled; old39 lineage separate). Main/private
+normal binaries are byte-identical, SHA256:
+d799504bab7fa1039f3593fd74ec12104553f2a2ea3b4fb38906ce15549a290b.
+All2797 file hashes/modes/census held through verification. Evidence under S41:
+equality-prerequisite-main-integration/final-main-audit.json.
+ArrayList activation remains private pending erased shared backing and consumer-
+specific casts;19 new independent JVM/Javap contexts document those requirements.
+IO's actual first-enqueue audit proves typed-child backflow from a synchronized
+Object[] length formal; a bounded source-body-proven query ABI is in private work.
+Acceptance stays2/8. R32 broad results below predate these source changes; a fresh
+frozen optimized first-five/all12 preservation measurement is next.
+
 The value-field/callback batch fixes nested-type selectors hiding actual instance
 field mutations, preserves emitted static/native-SAM accessor boundaries, and
 copies native callback field headers from owned containing payloads. Exact source

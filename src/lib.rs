@@ -513,6 +513,11 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
         return Translation{rust:String::new(),diagnostics};
     }
+    if let Some(context)=&external_facts.original_object_equals_context
+        && let Err(reason)=context.validate_original_sources(&[source]) {
+        let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
+        return Translation{rust:String::new(),diagnostics};
+    }
     let mut parsed = parser::parse_java_source(source);
     prepare_program_after_parse(&mut parsed.program, source);
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
@@ -588,6 +593,10 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     external_facts: &FactSet,
 ) -> Translation {
     if let Some(context)=&external_facts.original_raw_collection_context {
+        let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
+    }
+    if let Some(context)=&external_facts.original_object_equals_context {
         let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
     }
@@ -732,6 +741,13 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     options: &BatchTranslationOptions,
 ) -> BatchTranslationReport {
     if let Some(context)=&external_facts.original_raw_collection_context {
+        let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_original_sources(&sources){
+            let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
+            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+        }
+    }
+    if let Some(context)=&external_facts.original_object_equals_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();

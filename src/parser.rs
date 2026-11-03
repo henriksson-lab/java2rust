@@ -35,10 +35,10 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
 
     let imports = parse_imports(root, source);
     let mut types = parse_top_level_types(root, source, &mut diagnostics);
-    original_syntax.attach_members(&mut types);
     qualify_java_sql_imported_types(&mut types, &imports);
     let package = parse_package(root, source);
     crate::java_naming::record_source_type_names(package.as_deref(), &mut types);
+    original_syntax.attach_members(&mut types);
 
     ParsedProgram {
         program: Program {

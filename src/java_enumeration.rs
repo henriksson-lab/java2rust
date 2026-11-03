@@ -1,6 +1,6 @@
 /// One Java Enumeration reference. Copies share progress, while an Iterator
 /// adapter has its own identity and delegates to that same checked cursor.
-pub struct Enumeration<T = ZipEntry> {
+pub struct Enumeration<T = Box<dyn std::any::Any>> {
     cursor: JavaIterator<T>,
     identity: std::rc::Rc<()>,
 }

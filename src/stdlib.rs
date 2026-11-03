@@ -10469,6 +10469,16 @@ fn java_iterator_methods_runtime_support() -> &'static str {
 pub(crate) fn java_enumeration_runtime_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(include_str!("java_enumeration.rs").into())
 }
+pub(crate) fn java_enumeration_collection_runtime_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_enumeration_collection.rs").into())
+}
+/// This is an executable runtime-asset witness, not the inventory of names
+/// eligible for generated external facades (which deliberately excludes core
+/// builtins). The platform group can already embed this exact core body.
+pub(crate) fn java_enumeration_core_is_present(items:&[crate::rust_ir::RustItem])->bool{
+    items.iter().any(|item|matches!(item,crate::rust_ir::RustItem::Raw(raw)
+        if raw.contains(include_str!("java_enumeration.rs").trim())))
+}
 
 pub(crate) fn java_iterator_runtime_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(
@@ -10486,7 +10496,6 @@ pub(crate) fn java_iterator_runtime_support_item() -> crate::rust_ir::RustItem {
 pub(crate) fn java_native_collection_display_adapter_support() -> &'static str {
     concat!(
         include_str!("java_map_runtime.rs"),
-        include_str!("java_enumeration_collection.rs"),
         r#"fn java_cursor_to_string_result<T: 'static>(
     mut cursor: JavaIterator<T>,
     mut display: impl FnMut(T) -> Result<JavaLogicalString, JavaException>,
@@ -17521,9 +17530,9 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
         source_optional_identity_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(value.java_reference_identity()); }}"));
         source_class_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(value.number_class()); }}"));
         if numeric_types.contains(&ty) {
-            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ return Some(Ok(value.java_equals_object(right))); }}"));
+            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ return JavaObjectEqualsDispatch::Ready(Ok(value.java_equals_object(right.map(java_erased_equals_native_payload)))); }}"));
         } else {
-            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return Some(java_erased_any_equals_result(original.as_ref(), right)); }}"));
+            source_equals_downcasts.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return java_try_erased_any_equals_result(original.as_ref(), right); }}"));
         }
     }
     let java_string_class_downcast = if facts.java_string_identity_representation {
@@ -17580,10 +17589,27 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
         "String"
     };
     let object_string_result_protocol = java_object_string_result_protocol_support_text(facts);
+    let native_string_pending_equals = if facts.java_string_identity_representation {
+        "if header.as_any().is::<JavaString>() { return JavaObjectEqualsDispatch::Ready(Ok(java_erased_any_native_equals(header.as_any(),Some(java_erased_equals_native_payload(value))))); }"
+    } else { "" };
+    let object_string_equals_factory = if facts.java_string_identity_representation { r#"
+impl JavaErasedValue {
+    pub fn from_java_string_with_object_equals(original: JavaString) -> Self {
+        let operation_original = std::clone::Clone::clone(&original);
+        Self::from_native_reference(original)
+            .with_synchronized_java_canonical_object_equals_projection(move || {
+                let original = std::clone::Clone::clone(&operation_original);
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any)))) as Box<dyn JavaCanonicalObjectEquals>
+            })
+    }
+}
+"# } else { "" };
     let reference_array_support = concat!(
         include_str!("java_erased_storage.rs"),
         "\n",
         include_str!("java_source_interface_projection.rs"),
+        "\n",
+        include_str!("java_object_equals_capability.rs"),
         "\n",
         include_str!("java_sync_erased_reference.rs"),
         "\n",
@@ -18120,6 +18146,7 @@ pub fn java_retarget_erased_generic_value<
 }}
 
 {object_string_result_protocol}
+{object_string_equals_factory}
 
 pub fn java_erased_object_to_string_result<T: std::any::Any>(value: &T) -> Result<{object_string_value_type}, JavaException> {{
     java_erased_any_to_string_result(value)
@@ -18205,6 +18232,14 @@ impl JavaMapKey for Box<dyn std::any::Any> {{
 
 pub trait JavaObjectEquals {{
     fn java_object_equals_result(&self, other: Option<&dyn std::any::Any>) -> Result<bool, JavaException>;
+    fn java_object_equals_dispatch(&self, other: Option<&dyn std::any::Any>) -> JavaObjectEqualsDispatch {{
+        JavaObjectEqualsDispatch::Ready(self.java_object_equals_result(other))
+    }}
+}}
+pub enum JavaObjectEqualsDispatch {{
+    NotApplicable,
+    PendingArgumentHeader,
+    Ready(Result<bool, JavaException>),
 }}
 
 pub fn java_erased_any_class_known(value: &dyn std::any::Any) -> Option<JavaClass<()>> {{
@@ -18302,51 +18337,75 @@ pub fn java_erased_reference_identity(value: &dyn std::any::Any) -> Option<*cons
     None
 }}
 
-pub fn java_source_object_equals_result(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> Option<Result<bool, JavaException>> {{
+pub fn java_source_object_equals_dispatch(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> JavaObjectEqualsDispatch {{
     // java2rust: additive-registry-begin object_equals
 {source_equals_downcasts}
     // java2rust: additive-registry-end object_equals
-    None
+    JavaObjectEqualsDispatch::NotApplicable
 }}
-
-pub fn java_erased_any_equals_result(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> Result<bool, JavaException> {{
-    if let Some(left) = left.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_equals_result(&left.local_view(), right); }}
-    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaSyncErasedReference>()) {{ return java_erased_any_equals_result(left, Some(&right.local_view())); }}
-    if let Some(left) = left.downcast_ref::<JavaErasedValue>() {{
-        if left.as_any().is::<JavaPlainObject>() || left.reference_identity.and_then(java_array_runtime_class).is_some() {{
-            return Ok(right.and_then(java_erased_reference_identity)
-                .is_some_and(|right| left.java_reference_identity() == right));
+pub fn java_source_object_equals_result(left: &dyn std::any::Any, right: Option<&dyn std::any::Any>) -> Option<Result<bool, JavaException>> {{
+    match java_source_object_equals_dispatch(left,right) {{
+        JavaObjectEqualsDispatch::NotApplicable=>None,
+        JavaObjectEqualsDispatch::Ready(result)=>Some(result),
+        JavaObjectEqualsDispatch::PendingArgumentHeader=>panic!("unsupported legacy equals ABI: argument has no canonical reference receipt"),
+    }}
+}}
+// Only intrinsic final/native operations use this payload projection. Source
+// dispatch receives the complete owning header, preserving retained capabilities.
+fn java_erased_equals_native_payload(mut value:&dyn std::any::Any)->&dyn std::any::Any {{
+    loop {{
+        if let Some(header)=value.downcast_ref::<JavaErasedValue>() {{value=header.as_any();continue;}}
+        if let Some(header)=value.downcast_ref::<JavaSyncErasedReference>() {{value=header.as_any();continue;}}
+        if let Some(inner)=java_erased_reference_transport_inner(value) {{value=inner;continue;}}
+        return value;
+    }}
+}}
+pub fn java_try_erased_any_equals_result(left:&dyn std::any::Any,right:Option<&dyn std::any::Any>)->JavaObjectEqualsDispatch {{
+    if let Some(header)=java_erased_reference_header_from_transport(left) {{
+        if let Some(query)=JavaObjectEqualsQuery::try_from_erased(Some(&header)) {{
+            let other=match right {{
+                None=>None,
+                Some(value)=>match java_erased_reference_header_from_transport(value) {{
+                    Some(header)=>Some(header),
+                    None=>{{
+                        // A positively emitted legacy-formal/default-Object
+                        // adapter may serve this old ABI. Canonical-formal
+                        // adapters explicitly return Pending; do not replace
+                        // that state with native identity or rhs dispatch.
+                        match java_source_object_equals_dispatch(header.as_any(),right) {{
+                            JavaObjectEqualsDispatch::NotApplicable=>{{}},
+                            selected=>return selected,
+                        }}
+                        {native_string_pending_equals}
+                        return JavaObjectEqualsDispatch::PendingArgumentHeader;
+                    }},
+                }},
+            }};
+            return JavaObjectEqualsDispatch::Ready(query.matches_result(other.as_ref()));
         }}
-        return java_erased_any_equals_result(left.as_any(), right);
+        if header.as_any().is::<JavaPlainObject>() || header.reference_identity.and_then(java_array_runtime_class).is_some() {{
+            return JavaObjectEqualsDispatch::Ready(Ok(right.and_then(java_erased_reference_identity).is_some_and(|other|header.java_reference_identity()==other)));
+        }}
+        return java_try_erased_any_equals_result(header.as_any(),right);
     }}
-    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaErasedValue>()) {{
-        return java_erased_any_equals_result(left, Some(right.as_any()));
+    if let Some(left)=left.downcast_ref::<JavaLocalNumber>() {{return java_try_erased_any_equals_result(left.number_original_reference().as_ref(),right);}}
+    if let Some(left)=left.downcast_ref::<JavaSyncNumber>() {{return java_try_erased_any_equals_result(left.number_original_reference().as_ref(),right);}}
+    if let Some(inner)=java_erased_reference_transport_inner(left) {{return java_try_erased_any_equals_result(inner,right);}}
+    match java_source_object_equals_dispatch(left,right) {{
+        JavaObjectEqualsDispatch::NotApplicable=>{{}},
+        selected=>return selected,
     }}
-    if let Some(left) = left.downcast_ref::<JavaLocalNumber>() {{ return java_erased_any_equals_result(left.number_original_reference().as_ref(), right); }}
-    if let Some(left) = left.downcast_ref::<JavaSyncNumber>() {{ return java_erased_any_equals_result(left.number_original_reference().as_ref(), right); }}
-    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaLocalNumber>()) {{ return java_erased_any_equals_result(left, Some(right.number_original_reference().as_ref())); }}
-    if let Some(right) = right.and_then(|right| right.downcast_ref::<JavaSyncNumber>()) {{ return java_erased_any_equals_result(left, Some(right.number_original_reference().as_ref())); }}
-    if let Some(left) = left.downcast_ref::<Box<dyn std::any::Any>>() {{
-        return java_erased_any_equals_result(left.as_ref(), right);
+    let right=right.map(java_erased_equals_native_payload);
+    if let Some(value)=right.and_then(|value|value.downcast_ref::<JavaLocalNumber>()) {{return JavaObjectEqualsDispatch::Ready(Ok(java_erased_any_native_equals(left,Some(value.number_original_reference().as_ref()))));}}
+    if let Some(value)=right.and_then(|value|value.downcast_ref::<JavaSyncNumber>()) {{return JavaObjectEqualsDispatch::Ready(Ok(java_erased_any_native_equals(left,Some(value.number_original_reference().as_ref()))));}}
+    JavaObjectEqualsDispatch::Ready(Ok(java_erased_any_native_equals(left,right)))
+}}
+pub fn java_erased_any_equals_result(left:&dyn std::any::Any,right:Option<&dyn std::any::Any>)->Result<bool,JavaException> {{
+    match java_try_erased_any_equals_result(left,right) {{
+        JavaObjectEqualsDispatch::Ready(result)=>result,
+        JavaObjectEqualsDispatch::PendingArgumentHeader=>panic!("unsupported legacy equals ABI: argument has no canonical reference receipt"),
+        JavaObjectEqualsDispatch::NotApplicable=>unreachable!("native equality terminates dispatch"),
     }}
-    if let Some(left) = left.downcast_ref::<std::rc::Rc<Box<dyn std::any::Any>>>() {{
-        return java_erased_any_equals_result(left.as_ref().as_ref(), right);
-    }}
-    if let Some(left) = left.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>() {{
-        return java_erased_any_equals_result(left.as_ref().as_ref(), right);
-    }}
-    if let Some(right_box) = right.and_then(|right| right.downcast_ref::<Box<dyn std::any::Any>>()) {{
-        return java_erased_any_equals_result(left, Some(right_box.as_ref()));
-    }}
-    if let Some(right_box) = right.and_then(|right| right.downcast_ref::<std::rc::Rc<Box<dyn std::any::Any>>>()) {{
-        return java_erased_any_equals_result(left, Some(right_box.as_ref().as_ref()));
-    }}
-    if let Some(right_box) = right.and_then(|right| right.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>()) {{
-        return java_erased_any_equals_result(left, Some(right_box.as_ref().as_ref()));
-    }}
-    // Dispatch before checking null or identity: an override can observe both.
-    if let Some(result) = java_source_object_equals_result(left, right) {{ return result; }}
-    Ok(java_erased_any_native_equals(left, right))
 }}
 
 pub fn java_erased_any_equals(left: &dyn std::any::Any, right: &dyn std::any::Any) -> bool {{
@@ -19001,7 +19060,7 @@ fn source_erased_object_equals_downcasts(
     let mut register = |java_ty: &JavaType, decl: &TypeDecl| {
         if decl.kind == TypeKind::Enum {
             let rust_type = rust_name_for_java_named_type(&decl.name);
-            arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return Some(JavaObjectEquals::java_object_equals_result(value, right)); }}"));
+            arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEqualsDispatch::Ready(JavaObjectEquals::java_object_equals_result(value, right.map(java_erased_equals_native_payload))); }}"));
             return;
         }
         if !matches!(decl.kind, TypeKind::Class | TypeKind::Record)
@@ -19020,7 +19079,7 @@ fn source_erased_object_equals_downcasts(
             return;
         }
         let rust_type = source_object_protocol_storage_rust_type(java_ty, facts, plan);
-        arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return Some(JavaObjectEquals::java_object_equals_result(value, right)); }}"));
+        arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEquals::java_object_equals_dispatch(value, right); }}"));
     };
     fn visit(ty: &TypeDecl, register: &mut impl FnMut(&JavaType, &TypeDecl)) {
         if ty.type_params.is_empty() {
@@ -33126,6 +33185,16 @@ fn main() {
         assert!(support.contains("std::sync::Arc::ptr_eq"));
         assert!(support.contains("pub type JavaString = JavaUtf16String;"));
         assert!(support.contains("impl PartialEq for JavaUtf16String"));
+    }
+
+    #[test]
+    fn enumeration_core_dependency_contract_uses_the_actual_builtin_asset() {
+        let core=java_enumeration_runtime_support_item();
+        assert!(java_enumeration_core_is_present(std::slice::from_ref(&core)));
+        assert!(!support_item_declared_type_names(std::slice::from_ref(&core)).contains("Enumeration"),"external facade names deliberately exclude this builtin");
+        assert!(java_enumeration_core_is_present(&[java_platform_facade_support_item_with_charset_text(true,true)]));
+        assert!(!java_enumeration_core_is_present(&[java_enumeration_collection_runtime_support_item()]));
+        assert!(!java_enumeration_core_is_present(&[crate::rust_ir::RustItem::Raw("pub struct Enumeration<T>{value:T}".into())]));
     }
 
     #[test]

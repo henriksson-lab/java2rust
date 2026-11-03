@@ -38,6 +38,8 @@ pub struct TypeDecl {
 pub struct SourceTypeNames {
     pub canonical: String,
     pub binary: String,
+    /// Exact original named declaration; emitted-name rewrites retain it.
+    pub original_declaration: Option<crate::original_java_authority::OriginalDeclarationId>,
 }
 
 impl TypeDecl {

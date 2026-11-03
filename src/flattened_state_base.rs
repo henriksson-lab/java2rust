@@ -566,6 +566,7 @@ mod flattened_state_base_summary_context_tests {
         crate::java_ir::SourceTypeNames {
             canonical: canonical.into(),
             binary: binary.into(),
+            original_declaration: None,
         }
     }
     fn settled(nested: bool) -> (Program, FactSet, RepresentationPlan) {

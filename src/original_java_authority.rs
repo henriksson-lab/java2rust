@@ -28,6 +28,7 @@ pub struct OriginalSyntaxIndex {
     unit: Arc<str>,
     valid_syntax: bool,
     uses: Vec<OriginalTypeUseId>,
+    named_declarations: Vec<OriginalDeclarationId>,
 }
 impl OriginalSyntaxIndex {
     pub fn type_uses(&self) -> &[OriginalTypeUseId] {
@@ -65,6 +66,12 @@ impl OriginalSyntaxIndex {
     }
     pub(crate) fn attach_members(&self, types: &mut [crate::java_ir::TypeDecl]) {
         fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
+            if let Some(names) = &mut ty.source_names {
+                names.original_declaration = index.named_declarations.iter().find(|d|
+                    d.start == ty.span.start() && d.end == ty.span.end()
+                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration")
+                ).cloned();
+            }
             for member in &mut ty.members {
                 match member {
                     crate::java_ir::Member::Field(field) => {
@@ -92,6 +99,7 @@ impl OriginalSyntaxIndex {
             source: &Arc<str>,
             owners: &mut Vec<String>,
             out: &mut Vec<OriginalTypeUseId>,
+            declarations: &mut Vec<OriginalDeclarationId>,
         ) {
             let name = node
                 .child_by_field_name("name")
@@ -108,6 +116,11 @@ impl OriginalSyntaxIndex {
             );
             if owner {
                 owners.push(format!("{}:{}@{}", node.kind(), name, node.start_byte()));
+                declarations.push(OriginalDeclarationId {
+                    unit: source.clone(), start: node.start_byte(), end: node.end_byte(),
+                    kind: node.kind().into(), raw_name: name.into(),
+                    lexical_owners: owners.clone(), enclosing_callable: None,
+                });
             }
             let mut add = |decl: tree_sitter::Node<'_>,
                            ty: tree_sitter::Node<'_>,
@@ -173,7 +186,7 @@ impl OriginalSyntaxIndex {
             }
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                walk(child, source, owners, out);
+                walk(child, source, owners, out, declarations);
             }
             if owner {
                 owners.pop();
@@ -183,8 +196,9 @@ impl OriginalSyntaxIndex {
             unit: Arc::from(source),
             valid_syntax: !root.has_error(),
             uses: Vec::new(),
+            named_declarations: Vec::new(),
         };
-        walk(root, &Arc::from(source), &mut Vec::new(), &mut result.uses);
+        walk(root, &Arc::from(source), &mut Vec::new(), &mut result.uses, &mut result.named_declarations);
         result
     }
 }
@@ -241,6 +255,31 @@ pub struct VerifiedOriginalEnvironment {
     input_bytes: BTreeMap<PathBuf, Arc<[u8]>>,
     sources: BTreeMap<PathBuf, String>,
     bindings: Vec<OwnedBinding>,
+    object_equals: Vec<OwnedObjectEquals>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedObjectEquals {
+    source: PathBuf,
+    start_utf16: usize,
+    end_utf16: usize,
+    canonical_owner: String,
+    binary_owner: String,
+    outcome: String,
+    method_owner: String,
+    method_source: Option<PathBuf>,
+    method_start_utf16: Option<usize>,
+    method_end_utf16: Option<usize>,
+    descriptor: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifiedObjectEqualsDispatch {
+    ObjectIdentity,
+    Source { declaration: OriginalDeclarationId },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedObjectEqualsContext {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    outcomes: Vec<(OriginalDeclarationId, String, String, VerifiedObjectEqualsDispatch)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OwnedBinding {
@@ -447,6 +486,7 @@ impl VerifiedOriginalEnvironment {
         }
         let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
         let mut bindings = Vec::new();
+        let mut object_equals = Vec::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
@@ -476,6 +516,24 @@ impl VerifiedOriginalEnvironment {
                     binder_kind: fields[7].clone(),
                 });
             }
+            if kind == "OBJECT_EQUALS" && fields.len() == 11 {
+                let path = |uri: &str| -> Result<PathBuf,String> {
+                    let name = uri.strip_prefix("file://").ok_or("owned declaration URI not file")?;
+                    if name.contains('%') { return Err("encoded declaration URI is not yet admitted".into()); }
+                    let result = PathBuf::from(name).canonicalize().map_err(|e|e.to_string())?;
+                    if !sources.contains_key(&result) {return Err("unlisted declaration source".into());}
+                    Ok(result)
+                };
+                object_equals.push(OwnedObjectEquals {
+                    source: path(&fields[0])?, start_utf16: fields[1].parse().map_err(|_|"bad class start")?,
+                    end_utf16: fields[2].parse().map_err(|_|"bad class end")?, canonical_owner:fields[3].clone(),
+                    binary_owner:fields[4].clone(), outcome:fields[5].clone(), method_owner:fields[6].clone(),
+                    method_source:(!fields[7].is_empty()).then(||path(&fields[7])).transpose()?,
+                    method_start_utf16:(!fields[8].is_empty()).then(||fields[8].parse().map_err(|_|"bad method start")).transpose()?,
+                    method_end_utf16:(!fields[9].is_empty()).then(||fields[9].parse().map_err(|_|"bad method end")).transpose()?,
+                    descriptor:fields[10].clone(),
+                });
+            }
         }
         Ok(Self {
             // Only completed, validated actual execution mints this witness.
@@ -485,6 +543,7 @@ impl VerifiedOriginalEnvironment {
             input_bytes: inputs,
             sources,
             bindings,
+            object_equals,
         })
     }
     pub fn validate_unchanged(&self) -> Result<(), String> {
@@ -1106,6 +1165,102 @@ pub struct VerifiedRawCollectionContext {
     environment: Arc<VerifiedOriginalEnvironment>,
     declarations: Vec<crate::erased_reference_storage::VerifiedRawCollectionDeclaration>,
     type_uses: Vec<VerifiedTypeUse>,
+}
+impl VerifiedOriginalEnvironment {
+    pub fn object_equals_context(self: &Arc<Self>, units: &[(PathBuf,&crate::parser::ParsedProgram)]) -> Result<VerifiedObjectEqualsContext,String> {
+        self.validate_unchanged()?;
+        let mut indexes = BTreeMap::new();
+        for (path,unit) in units {
+            let path=path.canonicalize().map_err(|e|e.to_string())?;
+            if !unit.original_syntax.valid_syntax || self.sources.get(&path).map(String::as_str)!=Some(unit.original_syntax.unit.as_ref()) {
+                return Err("equals declaration syntax/source mismatch".into());
+            }
+            if indexes.insert(path,&unit.original_syntax).is_some(){return Err("duplicate original unit".into());}
+        }
+        if indexes.keys().ne(self.sources.keys()){return Err("equals original source census mismatch".into());}
+        let declaration = |path:&PathBuf,start:usize,end:usize,class:bool| -> Option<OriginalDeclarationId> {
+            let index=indexes.get(path)?;
+            let start=utf16_to_original_utf8(index.unit.as_ref(),start)?;
+            let end=utf16_to_original_utf8(index.unit.as_ref(),end)?;
+            let mut matching=index.named_declarations.iter().filter(|d|d.start==start&&d.end==end&&if class {
+                matches!(d.kind.as_str(),"class_declaration"|"record_declaration"|"enum_declaration")
+            }else{d.kind=="method_declaration"});
+            let result=matching.next()?.clone();
+            matching.next().is_none().then_some(result)
+        };
+        let mut outcomes=Vec::new();
+        for selected in &self.object_equals {
+            let Some(class)=declaration(&selected.source,selected.start_utf16,selected.end_utf16,true) else {continue};
+            let outcome=match selected.outcome.as_str(){
+                "OBJECT" if selected.method_owner=="java.lang.Object"&&selected.descriptor=="(java.lang.Object)boolean"=>VerifiedObjectEqualsDispatch::ObjectIdentity,
+                "SOURCE" if selected.descriptor=="(java.lang.Object)boolean"=>{
+                    let Some(method)=selected.method_source.as_ref().zip(selected.method_start_utf16).zip(selected.method_end_utf16)
+                        .and_then(|((path,start),end)|declaration(path,start,end,false)) else {continue};
+                    VerifiedObjectEqualsDispatch::Source{declaration:method}
+                },
+                _=>continue,
+            };
+            // Duplicated or conflicting observations never acquire authority.
+            if outcomes.iter().any(|(old,_,_,_)|old==&class){return Err("duplicate equals class observation".into());}
+            outcomes.push((class,selected.canonical_owner.clone(),selected.binary_owner.clone(),outcome));
+        }
+        self.validate_unchanged()?;
+        Ok(VerifiedObjectEqualsContext{environment:self.clone(),outcomes})
+    }
+}
+impl VerifiedObjectEqualsContext {
+    pub(crate) fn dispatch_for_type(&self,ty:&crate::java_ir::TypeDecl)->Option<&VerifiedObjectEqualsDispatch>{
+        let names=ty.source_names.as_ref()?;let origin=names.original_declaration.as_ref()?;
+        if origin.start!=ty.span.start()||origin.end!=ty.span.end(){return None;}
+        let matching_kind=matches!((ty.kind,origin.kind.as_str()),
+            (crate::java_ir::TypeKind::Class,"class_declaration")
+            |(crate::java_ir::TypeKind::Record,"record_declaration")
+            |(crate::java_ir::TypeKind::Enum,"enum_declaration"));
+        matching_kind.then(||self.dispatch_for(names)).flatten()
+    }
+    pub fn validate_original_sources(&self,sources:&[&str])->Result<(),String>{
+        self.environment.validate_unchanged()?;
+        let mut actual=sources.to_vec();actual.sort_unstable();
+        let mut expected=self.environment.sources.values().map(String::as_str).collect::<Vec<_>>();expected.sort_unstable();
+        if actual!=expected{return Err("equals original compilation source census/content mismatch".into());}Ok(())
+    }
+    pub(crate) fn dispatch_for(&self, names:&crate::java_ir::SourceTypeNames) -> Option<&VerifiedObjectEqualsDispatch> {
+        let origin=names.original_declaration.as_ref()?;
+        self.outcomes.iter().find(|(id,canonical,binary,_)|id==origin&&canonical==&names.canonical&&binary==&names.binary).map(|(_,_,_,outcome)|outcome)
+    }
+    pub(crate) fn same_universe(&self,other:&Self)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn source_method_matches(declaration:&OriginalDeclarationId,method:&crate::java_ir::MethodDecl)->bool{
+        method.original_type_context.as_ref().is_some_and(|index|index.named_declarations.iter().any(|d|d==declaration&&d.start==method.span.start()&&d.end==method.span.end()))
+    }
+}
+#[cfg(test)]
+mod owned_object_equals_tests {
+    use super::*;
+    #[test]
+    fn owned_object_equals_dispatch_distinguishes_foreign_overload_inheritance_and_identity(){
+        let root=std::env::temp_dir().join(format!("java2rust-owned-equals-proof-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("ext")).unwrap();
+        let marker=root.join("ext/Marker.java");let file=root.join("Probe.java");
+        std::fs::write(&marker,"package ext; public interface Marker { class Object {} }").unwrap();
+        let source="import ext.Marker; class Probe { static class Cell implements Marker { public boolean equals(Object other){return true;} } static class Base { public boolean equals(java.lang.Object other){return false;} } static class Child extends Base {} static class Plain {} static class Dollar$Name {} }";
+        std::fs::write(&file,source).unwrap();
+        let parsed=crate::parser::parse_java_source(source);let marker_parsed=crate::parser::parse_java_source(&std::fs::read_to_string(&marker).unwrap());
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone(),marker.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("analysis")}).unwrap());
+        let context=environment.object_equals_context(&[(file.clone(),&parsed),(marker,&marker_parsed)]).unwrap();
+        let nested=|name:&str|parsed.program.types[0].members.iter().find_map(|member|match member{crate::java_ir::Member::Type(ty)if ty.name==name=>Some(ty),_=>None}).unwrap();
+        let cell=nested("Cell");
+        assert_eq!(context.dispatch_for(cell.source_names.as_ref().unwrap()),Some(&VerifiedObjectEqualsDispatch::ObjectIdentity),"foreign inherited Object parameter is an overload, not Object.equals");
+        let child=nested("Child");let Some(VerifiedObjectEqualsDispatch::Source{declaration})=context.dispatch_for(child.source_names.as_ref().unwrap())else{panic!("actual inherited source override receipt missing: {:?}",context)};
+        let base=nested("Base");let method=base.members.iter().find_map(|member|if let crate::java_ir::Member::Method(method)=member{Some(method)}else{None}).unwrap();
+        assert!(VerifiedObjectEqualsContext::source_method_matches(declaration,method));
+        for name in ["Plain","Dollar$Name"]{assert_eq!(context.dispatch_for(nested(name).source_names.as_ref().unwrap()),Some(&VerifiedObjectEqualsDispatch::ObjectIdentity));}
+        let mut renamed=cell.source_names.as_ref().unwrap().clone();renamed.canonical="Probe.Plain".into();assert!(context.dispatch_for(&renamed).is_none(),"class name alone cannot retarget a declaration receipt");
+        let mut moved=cell.clone();moved.span=base.span;assert!(context.dispatch_for_type(&moved).is_none(),"a copied source name cannot authorize a different current declaration");
+        moved=cell.clone();moved.kind=crate::java_ir::TypeKind::Record;assert!(context.dispatch_for_type(&moved).is_none());
+        moved=cell.clone();moved.name="__emitted_renamed_Cell".into();assert_eq!(context.dispatch_for_type(&moved),context.dispatch_for_type(cell),"emitted-name changes preserve the original class");
+        let mut tampered=environment.observations().to_owned();tampered.push_str("tampered");assert!(!environment.matches_untrusted_observations(&tampered));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 impl VerifiedOriginalEnvironment {
     pub fn raw_collection_context(

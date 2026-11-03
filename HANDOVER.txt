@@ -1,7 +1,72 @@
 Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
-CURRENT RESUMED STATE — VALUE FIELDS AND CALLBACK HEADER COPIES
+CURRENT RESUMED STATE — CANONICAL OBJECT EQUALITY PREREQUISITE
+The all-eight goal is ACTIVE, acceptance2/8. Continue parallel semantic review,
+coherent verified compiling commits, exact source/pin/oracle guards and all gates.
+Stage only deliverables; scratch/pins/builds remain outside commits.
+
+This batch gives completed erased source/String headers a separately selected
+virtual Object.equals operation. Original owned Javac class/method declarations
+and actual override selection distinguish Object.equals from same-named foreign
+Object overloads. Source factory admission also requires the current exact emitted
+companion ABI/body, not only a source spelling or same Rust type. Same-reference
+and null operands still enter a selected override; query direction is lhs.
+Canonical-formal calls retain complete headers through the parameter boundary.
+Missing canonical argument evidence stays Pending and cannot fall through to
+identity/native/rhs dispatch. Positive legacy formal/default Object adapters retain
+their actual earlier ABI; legacy Any ingress does not mint canonical capability.
+Map and source arguments share one canonical-owned argument recipe, preserving
+already-completed source erasure before target conversion. Existing namespace/
+static accessor/nativeSAM field-copy code is preserved exactly. Enumeration
+collection support now requires its actual core asset, independently of facade
+name inventory; both standalone and assembled dependency cases are tested.
+
+Fresh exact3eb private rebase:33 distinct checks/34 executions PASS, checktests0;
+all15 actual equality/namespace/SAM/Local+SyncMap runtime checks use the exact final
+normal producer. Main22 focused checks PASS and checktests0;37 distinct current
+positive checks across private/main (overlap reconciled). Earlier39-check lineage
+is retained separately, not added. All2797 full-repository file hashes/modes/census
+stable during verification and independently rechecked. Main/private normal
+opt0/debug0/testfalse bytes IDENTICAL; frozen main producer:
+.tmp/commons-sweep/s41/equality-prerequisite-main-integration/frozen/translator-equality-main
+SHA256 d799504bab7fa1039f3593fd74ec12104553f2a2ea3b4fb38906ce15549a290b.
+Audit: equality-prerequisite-main-integration/final-main-audit.json under S41.
+Private24466 and main1725 are terminal/reaped0. Twenty narrow patches apply
+zero-fuzz; lower.rs equality and namespace deltas commute byte-for-byte. No
+whole-file overlay or original Java fixture body edit. Documentation updates
+follow the released full-repository guard; executable source proofs remain exact.
+
+ArrayList backing/constructor/query activation stays private. It still requires
+one ERASED shared backing across raw/typed aliases and checks at each consumer.
+New independent original JVM/Javap controls verify19 cast contexts twice: Object/
+discard reads succeed, Base assignment may accept a Sibling even for List<Cell>,
+while inherited Object-method receiver calls still checkcast Cell and throw.
+instanceof/reference comparisons do not add a preliminary Cell cast. Therefore
+neither eager T decoding nor resolved method-owner heuristics are sound. These
+new controls are Java/bytecode architecture evidence only, not translator passes.
+Evidence/wholepath plan: array-list-erasure-{consumer,widening}-audit under S41.
+Generic source classes, Sync canonical-equals formal/provider completion, raw
+unknown ingress, subList/cursors/virtual toArray/array-store/reentry remain required.
+
+IO's instrumented exact-R32 single253-source stage is terminal/reaped0: all253
+raw payloads byte-identical to frozenR32 and2425 guards stable. Actual first chain:
+BOMInputStream Sync boms[] ->IOUtils.length(Object[]) root; Sync formal child[0]
+then backflows via call constraints to File[]/URL[]/DeleteOption[] typed payloads.
+C is implementing a source-body-proven root-only query view privately from exact
+3eb, with no fake element factories/validator waiver. Its signature/caller/body
+contract must preserve array root, nulls/domain/eval order and forbid element
+get/set/escape/unknown uses. Audit/query plan: later-three-r32-generation-review.
+A managed publicAction READ/WRITE work remains private; root read-review found
+fallible operand normalization and genuine Optional/nominal-carrier guards to
+check before its first expensive compile. No factory/default seeds activated.
+
+R32 remains the latest BROAD measurement, code01e5; it predates both subsequent
+source batches. Next use one freshly frozen optimized current producer for first
+five and all12 preservation. CSV remains mandatory with its known baseline fail.
+No corpus acceptance or compiler-count improvement is inferred from these probes.
+
+PRECEDING VERIFIED VALUE FIELDS AND CALLBACK HEADER COPIES
 The all-eight goal remains ACTIVE; acceptance2/8. User authorization permits
 parallel reasoning and coherent verified compiling stage/commits. Do not stage
 scratch/pins/builds. Older PAUSED/STOP instructions below are historical.

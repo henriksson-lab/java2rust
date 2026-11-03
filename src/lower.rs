@@ -1131,6 +1131,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         ));
     }
     if uses_retained_collections {
+        if !crate::stdlib::java_enumeration_core_is_present(&facade_support_items)
+            && !crate::stdlib::java_enumeration_core_is_present(&file.items)
+        {
+            file.items.push(crate::stdlib::java_enumeration_runtime_support_item());
+        }
+        file.items.push(crate::stdlib::java_enumeration_collection_runtime_support_item());
         file.items.push(RustItem::Raw(
             crate::stdlib::java_native_collection_display_adapter_support().into(),
         ));
@@ -3439,8 +3445,11 @@ fn lower_type(
             .abstract_owner_uses_runtime_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
-    let mut protocol_callables = ctx.signatures.native_contract_inventory()
+    let mut protocol_callables = (ctx.signatures.native_contract_inventory()
         .source_spliterator_plans.iter().any(|plan| plan.owner == ty.name)
+        || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+            ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
+        ).is_some())
         .then(|| ctx.source_emission.callable_inventory_for_type(
             ty, shared_storage_handle_rust_type(ty, ctx),
         )).flatten();
@@ -3612,6 +3621,9 @@ fn lower_type(
     if let Some(item) = source_java_object_equals_impl_item_for_type(ty, ctx) {
         file.items.push(RustItem::Raw(item));
     }
+    if let Some(inventory)=protocol_callables.as_ref()
+        && let Some(factory)=source_java_object_equals_erasure_factory(ty,ctx,inventory)
+    { file.items.push(RustItem::Raw(factory)); }
     if let Some(item) = source_java_hash_impl_item_for_type(ty, ctx) {
         file.items.push(RustItem::Raw(item));
     }
@@ -4572,11 +4584,16 @@ fn source_java_object_equals_impl_item_for_type(
     } else {
         format!("impl<{}>", params.join(", "))
     };
-    let selected = crate::representation_lowering::source_hierarchy_equals_method(
-        ty,
-        ctx.support_local_type_program,
-        ctx.facts,
-    );
+    let selected = source_object_equals_operation(ty,ctx)?;
+    if let Some((owner,method))=selected
+        && !matches!(source_object_equals_formal(owner,method,ctx),Some(SourceObjectEqualsFormal::LegacyErased|SourceObjectEqualsFormal::CanonicalLocal))
+    {return None;}
+    if let Some((owner,method))=selected
+        && source_object_equals_formal(owner,method,ctx)==Some(SourceObjectEqualsFormal::CanonicalLocal)
+    {
+        if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
+        return Some(format!("{prefix} JavaObjectEquals for {target} {{\n    fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException>{{match self.java_object_equals_dispatch(other){{JavaObjectEqualsDispatch::Ready(value)=>value,_=>panic!(\"unsupported legacy equals ABI: argument has no canonical reference receipt\")}}}}\n    fn java_object_equals_dispatch(&self,other:Option<&dyn std::any::Any>)->JavaObjectEqualsDispatch{{let other=match other{{None=>None,Some(value)=>match java_erased_reference_header_from_transport(value){{Some(header)=>Some(header),None=>return JavaObjectEqualsDispatch::PendingArgumentHeader}}}};JavaObjectEqualsDispatch::Ready(JavaCanonicalObjectEquals::java_canonical_object_equals_result(self,other.as_ref()))}}\n}}"));
+    }
     let (body, mut bounds) = if let Some((owner, method)) = selected {
         // The declaration ABI admits null; do not turn it into an early false,
         // or downcast the heterogeneous argument to the receiver's Rust type.
@@ -4603,8 +4620,6 @@ fn source_java_object_equals_impl_item_for_type(
             )],
             ctx,
         )?
-    } else if ctx.facts.source_equals_override_for(&ty.name).is_some() {
-        return None;
     } else {
         ("Ok(other.is_some_and(|value| java_erased_reference_identity(value) == Some(JavaReferenceIdentity::java_reference_identity(self))))".into(), vec![])
     };
@@ -4622,6 +4637,213 @@ fn source_java_object_equals_impl_item_for_type(
     Some(format!(
         "{prefix} JavaObjectEquals for {target}{clause} {{\n    fn java_object_equals_result(&self, other: Option<&dyn std::any::Any>) -> Result<bool, JavaException> {{ {body} }}\n}}"
     ))
+}
+
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum SourceObjectEqualsFormal{LegacyErased,LegacyRequired,CanonicalLocal}
+fn source_object_equals_formal(owner:&TypeDecl,method:&MethodDecl,ctx:LowerCtx<'_>)->Option<SourceObjectEqualsFormal>{
+    let shape=ctx.signatures.method_signature(owner,method)?.params().first()?.shape();
+    match emit::emit_type(&rust_type_for_slot_with_facts_and_representations(shape,ctx.facts,ctx.representations)).as_str(){
+        "Option<Box<dyn std::any::Any>>"=>Some(SourceObjectEqualsFormal::LegacyErased),
+        "Box<dyn std::any::Any>"=>Some(SourceObjectEqualsFormal::LegacyRequired),
+        "Option<JavaErasedValue>"=>Some(SourceObjectEqualsFormal::CanonicalLocal),
+        _=>None,
+    }
+}
+fn source_object_equals_operation<'a>(ty:&'a TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
+    if ctx.facts.original_object_equals_context.is_some(){return source_java_canonical_equals_selected(ty,ctx);}
+    match crate::representation_lowering::source_hierarchy_equals_method(ty,ctx.support_local_type_program,ctx.facts){
+        Some(operation)=>Some(Some(operation)),
+        None if ctx.facts.source_equals_override_for(&ty.name).is_none()=>Some(None),
+        None=>None,
+    }
+}
+
+/// Only the post-emission owner inventory can publish this factory. A source
+/// declaration/summary alone does not prove its selected virtual operation is
+/// executable. The call site has an ordinary hard Rust associated-function and
+/// JavaCanonicalObjectEquals trait witness, never a synthetic identity fallback.
+fn source_java_canonical_equals_factory_name(ty:&TypeDecl,program:&Program)->String{
+    let mut used=std::collections::HashSet::new();
+    for member in &ty.members{match member{
+        Member::Method(method)=>{let name=crate::java_signature::source_method_rust_name(method);used.insert(crate::java_naming::outer_handle_companion_name(&name));used.insert(name);},
+        Member::Field(field)=>{used.insert(field.name.clone());used.insert(crate::parser::to_snake_case(&field.name));},
+        _=>{},
+    }}
+    for inherited in crate::inherited_members::inherited_instance_method_refs_for_type(ty,program){let name=inherited.rust_name().to_owned();used.insert(crate::java_naming::outer_handle_companion_name(&name));used.insert(name);}
+    let base="__java_erased_reference_with_object_equals";let mut name=base.to_owned();let mut n=2;
+    while used.contains(&name){name=format!("{base}_{n}");n+=1;}name
+}
+fn source_java_canonical_equals_factory_eligible(ty:&TypeDecl,ctx:LowerCtx<'_>)->bool{
+    if !ctx.source_emission.contains_declaration(ty) || !ty.type_params.is_empty(){return false;}
+    let Some(selected)=source_java_canonical_equals_selected(ty,ctx)else{return false};
+    if let Some((owner,method))=selected{
+        matches!(source_object_equals_formal(owner,method,ctx),Some(SourceObjectEqualsFormal::LegacyErased|SourceObjectEqualsFormal::CanonicalLocal))
+    }else{true}
+}
+fn source_java_canonical_equals_selected<'a>(ty:&TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
+    use crate::original_java_authority::{VerifiedObjectEqualsContext,VerifiedObjectEqualsDispatch};
+    let selected=ctx.facts.original_object_equals_context.as_ref()?.dispatch_for_type(ty)?;
+    match selected {
+        VerifiedObjectEqualsDispatch::ObjectIdentity=>Some(None),
+        VerifiedObjectEqualsDispatch::Source{declaration}=>{
+            fn find<'a>(types:&'a [TypeDecl],declaration:&crate::original_java_authority::OriginalDeclarationId)->Option<(&'a TypeDecl,&'a MethodDecl)>{
+                for owner in types {for member in &owner.members {match member {
+                    Member::Method(method) if VerifiedObjectEqualsContext::source_method_matches(declaration,method)=>return Some((owner,method)),
+                    Member::Type(child)=>if let Some(found)=find(std::slice::from_ref(child),declaration){return Some(found)},
+                    _=>{},
+                }}}None
+            }
+            find(&ctx.support_local_type_program.types,declaration).map(Some)
+        },
+    }
+}
+fn source_java_object_equals_erasure_factory(
+    ty:&TypeDecl,ctx:LowerCtx<'_>,inventory:&crate::source_emission::SourceCallableEmissionInventory,
+)->Option<String>{
+    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        ty,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
+    )?;
+    if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
+    let body=if let Some((owner,method))=source_java_canonical_equals_selected(ty,ctx)?{
+        let signature=ctx.signatures.method_signature(owner,method)?;
+        let parameter=signature.params().first()?.shape();
+        let argument=rust_type_for_slot_with_facts_and_representations(parameter,ctx.facts,ctx.representations);
+        let argument_value=match source_object_equals_formal(owner,method,ctx)?{
+            SourceObjectEqualsFormal::LegacyErased=>"other.map(|value| Box::new(std::clone::Clone::clone(value)) as Box<dyn std::any::Any>)",
+            SourceObjectEqualsFormal::CanonicalLocal=>"other.cloned()",
+            // A Local canonical header is never upgraded to a Sync operand.
+            _=>return None,
+        };
+        let key=crate::java_signature::JavaCallableKey::source_method_for_type(owner,method);
+        let actual=inventory.exact_companion(&key,&[argument])?;
+        let (ok,result)=match actual.return_type.as_ref(){
+            Some(RustType::Generic{base,args})if base=="Result"&&args.len()==2&&args[1]==RustType::Named("JavaException".into())=>(&args[0],true),
+            Some(value)=>(value,false),_=>return None,
+        };
+        if emit::emit_type(ok)!="bool"{return None;}
+        let call=format!("{}::{}(std::clone::Clone::clone(self), {argument_value})",actual.rust_owner,actual.rust_name);
+        if result {call}else{format!("Ok({call})")}
+    }else{
+        "Ok(other.is_some_and(|value| JavaReferenceIdentity::java_reference_identity(self) == value.java_reference_identity()))".into()
+    };
+    let owner=rust_use_name_for_source_type(ty);
+    let factory=source_java_canonical_equals_factory_name(ty,ctx.support_local_type_program);
+    let create=if header.placement.sync(){"JavaSyncErasedReference::from_native_reference(original).with_java_canonical_object_equals_projection(move || Box::new(std::clone::Clone::clone(&operation_original)) as Box<dyn JavaCanonicalObjectEquals>).local_view()"}else{"JavaErasedValue::from_native_reference(original).with_java_canonical_object_equals_projection(move || Box::new(std::clone::Clone::clone(&operation_original)) as Box<dyn JavaCanonicalObjectEquals>)"};
+    Some(format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {create} }}\n}}",header.physical_header,header.physical_header))
+}
+
+#[cfg(test)]mod object_equals_capability_contracts {
+    const ADMISSION_SOURCE:&str="class EqualityAdmissionProbe {static class Key{int calls;public boolean equals(Object other){calls++;return this==other;}}static Object expose(Key key){return key;}static Key create(){return new Key();}}";
+    fn admission_environment(source:&str,suffix:&str)->(std::path::PathBuf,crate::facts::FactSet){
+        let root=std::env::temp_dir().join(format!("java2rust-equals-admission-{suffix}-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&root).unwrap();let file=root.join("EqualityAdmissionProbe.java");std::fs::write(&file,source).unwrap();let parsed=crate::parser::parse_java_source(source);
+        let environment=std::sync::Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:crate::original_java_authority::OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        let mut facts=crate::facts::FactSet::default();facts.java_string_identity_representation=true;facts.original_object_equals_context=Some(environment.object_equals_context(&[(file,&parsed)]).unwrap());(root,facts)
+    }
+    #[test]fn object_equals_capability_no_owned_dispatch_never_publishes_factory(){
+        let mut facts=crate::facts::FactSet::default();facts.java_string_identity_representation=true;
+        let output=crate::translate_source_with_facts(ADMISSION_SOURCE,&facts);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        assert!(!output.rust.contains("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<EqualityAdmissionProbe_Key>>"));
+        assert!(!output.rust.contains("EqualityAdmissionProbe_Key::__java_erased_reference_with_object_equals("));
+    }
+    #[test]fn object_equals_capability_wrong_current_source_and_independent_universes_decline(){
+        let (a,mut left)=admission_environment(ADMISSION_SOURCE,"a");let(b,right)=admission_environment(ADMISSION_SOURCE,"b");
+        let changed=ADMISSION_SOURCE.replace("calls++;","calls+=2;");let invalid=crate::translate_source_with_facts(&changed,&left);assert!(invalid.diagnostics.has_errors());assert!(invalid.rust.is_empty());
+        left.extend_from(right);assert!(left.original_object_equals_context.is_none(),"equal source bytes cannot merge independent execution authority");
+        let output=crate::translate_source_with_facts(ADMISSION_SOURCE,&left);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);assert!(!output.rust.contains("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<EqualityAdmissionProbe_Key>>"));
+        std::fs::remove_dir_all(a).unwrap();std::fs::remove_dir_all(b).unwrap();
+    }
+    #[test]fn object_equals_capability_incomplete_owned_universe_is_not_factory_authority(){
+        let root=std::env::temp_dir().join(format!("java2rust-equals-incomplete-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&root).unwrap();let file=root.join("EqualityAdmissionProbe.java");let context=root.join("Context.java");std::fs::write(&file,ADMISSION_SOURCE).unwrap();std::fs::write(&context,"class Context {}").unwrap();
+        let parsed=crate::parser::parse_java_source(ADMISSION_SOURCE);let other=crate::parser::parse_java_source("class Context {}");let environment=std::sync::Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone(),context.clone()],encoding:crate::original_java_authority::OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        assert!(environment.object_equals_context(&[(file.clone(),&parsed)]).is_err());let mut facts=crate::facts::FactSet::default();facts.original_object_equals_context=Some(environment.object_equals_context(&[(file,&parsed),(context,&other)]).unwrap());let output=crate::translate_source_with_facts(ADMISSION_SOURCE,&facts);assert!(output.diagnostics.has_errors());assert!(output.rust.is_empty());std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn object_equals_capability_source_object_overload_uses_verified_identity(){
+        let source="class SourceObjectOverloadProbe {interface Marker{class Object{}}static class Key implements Marker{int calls;public boolean equals(Object other){calls++;return true;}}static java.lang.Object expose(Key key){return key;}static Key create(){return new Key();}}";
+        let output=owned_translation(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        let start=output.rust.find("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<SourceObjectOverloadProbe_Key>>").expect("actual class identity operation");let body=&output.rust[start..];let body=&body[..body.find("\nimpl ").unwrap()];assert!(body.contains("java_reference_identity"),"{body}");assert!(!body.contains("equals_with_outer"),"source Object overload is not Object.equals: {body}");
+    }
+    fn owned_translation(source:&str)->crate::Translation{
+        let root=std::env::temp_dir().join(format!("java2rust-owned-equals-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();let original=crate::parser::parse_java_source(source);
+        let file=root.join(format!("{}.java",original.program.types.first().unwrap().name));std::fs::write(&file,source).unwrap();
+        let parsed=crate::parser::parse_java_source(source);
+        let environment=std::sync::Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:crate::original_java_authority::OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        let mut facts=crate::facts::FactSet::default();facts.java_string_identity_representation=true;
+        facts.original_object_equals_context=Some(environment.object_equals_context(&[(file.clone(),&parsed)]).unwrap());
+        facts.original_raw_collection_context=Some(environment.raw_collection_context(&[(file,&parsed)]).unwrap());
+        let translation=crate::translate_source_with_facts(source,&facts);std::fs::remove_dir_all(root).unwrap();translation
+    }
+    #[test]fn object_equals_capability_directional_canonical_formal_keeps_dispatch_ready(){
+        let source=include_str!("../tests/fixtures/directional_canonical_equals_probe.java");
+        let output=owned_translation(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        let start=output.rust.find("impl JavaObjectEquals for std::rc::Rc<std::cell::RefCell<DirectionalCanonicalEqualsProbe_Key>>").unwrap();let body=&output.rust[start..];let body=&body[..body.find("\nimpl ").unwrap()];assert!(body.contains("PendingArgumentHeader"));assert!(body.contains("JavaCanonicalObjectEquals::java_canonical_object_equals_result"));
+        if let Some(root)=std::env::var_os("JAVA2RUST_EQUALS_GATE_OUTPUT"){let root=std::path::PathBuf::from(root).join("directional-positive");std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join("DirectionalCanonicalEqualsProbe.java"),source).unwrap();std::fs::write(root.join("generated-original.rs"),output.rust).unwrap();}
+    }
+    #[test]fn object_equals_capability_source_argument_boundary_preserves_checked_order(){
+        let source=include_str!("../tests/fixtures/canonical_equals_argument_order_probe.java");let output=owned_translation(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        if let Some(root)=std::env::var_os("JAVA2RUST_EQUALS_GATE_OUTPUT"){let root=std::path::PathBuf::from(root).join("argument-order-positive");std::fs::create_dir_all(&root).unwrap();std::fs::write(root.join("CanonicalEqualsArgumentOrderProbe.java"),source).unwrap();std::fs::write(root.join("generated-original.rs"),output.rust).unwrap();}
+    }
+    #[test]fn enumeration_core_dependency_contract_retained_platform_group_is_not_duplicated(){
+        let source="class EnumerationRuntimeInventory { java.util.Enumeration<String> cursor; java.util.Iterator<String> adapter; java.lang.Iterable<String> source; static final java.util.List<String> values = new java.util.ArrayList<String>(); static java.util.Iterator<String> retained() { return values.iterator(); } }";
+        let output=crate::translate_source(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);assert_eq!(output.rust.matches("pub struct Enumeration<").count(),1);assert_eq!(output.rust.matches("pub fn from_collection_result<B, H>").count(),1);
+    }
+    #[test]fn object_equals_capability_inherited_operation_uses_actual_child_companion(){
+        let source=include_str!("../tests/fixtures/inherited_equals_capability_probe.java");
+        let translation=owned_translation(source);assert!(!translation.diagnostics.has_errors(),"{:?}",translation.diagnostics);
+        let start=translation.rust.find("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<InheritedEqualsCapabilityProbe_Child>>").expect("certified actual inherited source operation");let body=&translation.rust[start..];let body=&body[..body.find("\nimpl ").unwrap()];assert!(body.contains("InheritedEqualsCapabilityProbe_Child::equals_with_outer("),"{body}");assert!(!body.contains("borrow_mut()"),"{body}");
+        if let Some(output)=std::env::var_os("JAVA2RUST_EQUALS_GATE_OUTPUT"){let output=std::path::PathBuf::from(output).join("inherited-positive");std::fs::create_dir_all(&output).unwrap();std::fs::write(output.join("InheritedEqualsCapabilityProbe.java"),source).unwrap();std::fs::write(output.join("generated-original.rs"),&translation.rust).unwrap();}
+    }
+    #[test]fn object_equals_capability_factory_name_preserves_user_and_inherited_members(){
+        let parsed=crate::parser::parse_java_source("class Base{int __java_erased_reference_with_object_equals(){return 1;}}class Child extends Base{static int __java_erased_reference_with_object_equals_2(){return 2;}}");
+        let child=&parsed.program.types[1];assert_eq!(super::source_java_canonical_equals_factory_name(child,&parsed.program),"__java_erased_reference_with_object_equals_3");
+    }
+    #[test]fn object_equals_capability_actual_legacy_factory_keeps_header_transport(){
+        let source=r#"import java.util.function.Consumer;
+class EqualityLegacyFactoryProbe {
+ static class Key {int mode;int calls;Object retained;Consumer<Object> hook;Key(int mode){this.mode=mode;}
+ public boolean equals(Object other){calls++;if(hook!=null)hook.accept(null);retained=other;if(mode==1)throw new IllegalStateException("query");return other!=null&&other.getClass()==Key.class&&other instanceof Key&&this==(Key)other;}}
+ static class Plain {int value=7;}
+ static Key key(int mode){return new Key(mode);}static Plain plain(){return new Plain();}
+ static Object legacy(Key key){return key;}static Object legacyPlain(Plain value){return value;}
+ public static void main(String[] args){Key key=key(0);if(!key.equals(key)||key.equals(null))throw new AssertionError();key.mode=1;try{key.equals(key);throw new AssertionError();}catch(IllegalStateException expected){}if(key.calls!=3)throw new AssertionError();if(legacyPlain(plain())==legacyPlain(plain()))throw new AssertionError();}
+}"#;
+        let translation=owned_translation(source);assert!(!translation.diagnostics.has_errors(),"{:?}",translation.diagnostics);
+        assert!(translation.rust.contains("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<EqualityLegacyFactoryProbe_Key>>"));
+        assert!(translation.rust.contains("impl JavaCanonicalObjectEquals for std::rc::Rc<EqualityLegacyFactoryProbe_Plain>"));
+        if let Some(output)=std::env::var_os("JAVA2RUST_EQUALS_GATE_OUTPUT"){let output=std::path::PathBuf::from(output).join("legacy-positive");std::fs::create_dir_all(&output).unwrap();std::fs::write(output.join("EqualityLegacyFactoryProbe.java"),source).unwrap();std::fs::write(output.join("generated-original.rs"),&translation.rust).unwrap();}
+    }
+    #[test]fn object_equals_capability_owned_birth_uses_actual_source_factory_and_native_string_operation(){
+        let source=r#"import java.util.List;import java.util.ArrayList;
+class ObjectEqualsBirthProbe {
+ static class Key {int mode;int calls;Key(int mode){this.mode=mode;}public boolean equals(Object other){calls++;if(mode==1)throw new IllegalStateException("query");return other!=null&&this==other;}}
+ static class Plain {int value=7;}
+ static Key key(int mode){return new Key(mode);}static Plain plain(){return new Plain();}
+ static Object expose(Key key){return key;}static Object exposePlain(Plain value){return value;}static Object exposeString(String value){return value;}
+ static List capture(Key key){List out=new ArrayList();out.add(expose(key));return out;}
+ static List capturePlain(Plain value){List out=new ArrayList();out.add(exposePlain(value));return out;}
+ static List captureString(String value){List out=new ArrayList();out.add(exposeString(value));return out;}
+ static boolean nullable(Key key){return key.equals(null);}
+ public static void main(String[] args){Key key=key(0);if(!key.equals(expose(key)))throw new AssertionError();if(nullable(key))throw new AssertionError();Plain a=plain(),b=plain();if(exposePlain(a)==exposePlain(b))throw new AssertionError();if(capture(key).size()!=1)throw new AssertionError();}
+}"#;
+        let root=std::env::temp_dir().join(format!("java2rust-object-equals-birth-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&root).unwrap();let file=root.join("ObjectEqualsBirthProbe.java");std::fs::write(&file,source).unwrap();
+        let parsed=crate::parser::parse_java_source(source);let environment=std::sync::Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:crate::original_java_authority::OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());let mut facts=crate::facts::FactSet::default();facts.original_object_equals_context=Some(environment.object_equals_context(&[(file.clone(),&parsed)]).unwrap());facts.original_raw_collection_context=Some(environment.raw_collection_context(&[(file.clone(),&parsed)]).unwrap());
+        let translation=crate::translate_source_with_facts(source,&facts);assert!(!translation.diagnostics.has_errors(),"{:?}",translation.diagnostics);
+        assert!(translation.rust.contains("ObjectEqualsBirthProbe_Key::__java_erased_reference_with_object_equals("),"actual source erasure must call emitted factory");
+        assert!(translation.rust.contains("impl JavaCanonicalObjectEquals for std::rc::Rc<std::cell::RefCell<ObjectEqualsBirthProbe_Key>>"),"canonical-input implementation requires actual emitted companion");
+        assert!(translation.rust.contains("ObjectEqualsBirthProbe_Plain::__java_erased_reference_with_object_equals("),"default Object identity uses actual emitted source protocol");
+        assert!(translation.rust.contains("JavaErasedValue::from_java_string_with_object_equals("),"native String has its own checked content operation");
+        let begin=translation.rust.find("impl JavaObjectEquals for std::rc::Rc<std::cell::RefCell<ObjectEqualsBirthProbe_Key>>").unwrap();let adapter=&translation.rust[begin..];let adapter=&adapter[..adapter.find("\nimpl ").unwrap()];assert!(adapter.contains("JavaObjectEqualsDispatch::PendingArgumentHeader"));assert!(adapter.contains("JavaCanonicalObjectEquals::java_canonical_object_equals_result"));
+        let begin=translation.rust.find("impl JavaMapKey for std::rc::Rc<std::cell::RefCell<ObjectEqualsBirthProbe_Key>>").unwrap();let adapter=&translation.rust[begin..];let adapter=&adapter[..adapter.find("\nimpl ").unwrap()];assert!(adapter.contains("ObjectEqualsBirthProbe_Key::__java_erased_reference_with_object_equals"));assert!(!adapter.contains("as Box<dyn std::any::Any>"));
+        let enumeration_cores=translation.rust.matches("pub struct Enumeration<").count();
+        assert!(enumeration_cores<=1,"the real cursor core must not be duplicated");
+        if translation.rust.contains("impl<T: 'static> Enumeration<T>") {
+            assert_eq!(enumeration_cores,1,"retained collection cursor extensions own their real core dependency");
+            assert!(translation.rust.contains("pub struct Enumeration<T = Box<dyn std::any::Any>>"));
+        }
+        if let Some(output)=std::env::var_os("JAVA2RUST_EQUALS_GATE_OUTPUT"){let output=std::path::PathBuf::from(output);std::fs::create_dir_all(&output).unwrap();std::fs::write(output.join("ObjectEqualsBirthProbe.java"),source).unwrap();std::fs::write(output.join("generated-original.rs"),&translation.rust).unwrap();}
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn source_java_map_key_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<String> {
@@ -4644,17 +4866,21 @@ fn source_java_map_key_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> O
     } else {
         format!("impl<{}>", params.join(", "))
     };
-    let selected = crate::representation_lowering::source_hierarchy_equals_method(
-        ty,
-        ctx.support_local_type_program,
-        ctx.facts,
-    );
+    let selected = source_object_equals_operation(ty,ctx)?;
+    if let Some((owner,method))=selected && source_object_equals_formal(owner,method,ctx).is_none(){return None;}
     let (body, bounds) = if let Some((declaring_ty, method)) = selected {
+        let argument = if source_object_equals_formal(declaring_ty,method,ctx)==Some(SourceObjectEqualsFormal::CanonicalLocal){
+            if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
+            function_call_projection(RustExpr::path(["Some"]),vec![function_call_projection(
+                owner_associated_path_projection(&rust_use_name_for_source_type(ty),&source_java_canonical_equals_factory_name(ty,ctx.support_local_type_program)),
+                vec![apply_clone_projection(RustExpr::Var("other".into()))],
+            )])
+        }else{
         let argument = crate::coercion::erased_object_box_projection(function_call_projection(
             RustExpr::raw_leaf(format!("{handle}::clone")),
             vec![RustExpr::Var("other".into())],
         ));
-        let argument = if ctx
+        if ctx
             .signatures
             .method_signature(declaring_ty, method)
             .and_then(|signature| signature.params().first())
@@ -4663,6 +4889,7 @@ fn source_java_map_key_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> O
             function_call_projection(RustExpr::path(["Some"]), vec![argument])
         } else {
             argument
+        }
         };
         let (body, mut bounds) = source_object_protocol_method_call(
             ty,
@@ -4682,8 +4909,6 @@ fn source_java_map_key_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> O
             }
         }
         (body, bounds)
-    } else if ctx.facts.source_equals_override_for(&ty.name).is_some() {
-        return None; // An unresolved override is not evidence for identity equality.
     } else {
         (format!("Ok({handle}::ptr_eq(self, other))"), vec![])
     };
@@ -51598,7 +51823,7 @@ fn lower_args_with_plan_and_source_callbacks(
                     }
                     let actual_shape = creation_actual_shape.as_ref()
                         .unwrap_or(&actual_shapes[index]);
-                    if let Some(value)=lower_canonical_erased_reference_for_slot(arg,env,&argument_slot(shape.clone()),ctx,&ExprRefinements::default()){return value;}
+                    if let Some(value)=lower_canonical_owned_argument_boundary(arg,shape,env,ctx){return value;}
                     if let Some(value) = lower_managed_self_erasure_for_slot(
                         arg,
                         &argument_slot(shape.clone()),
@@ -67575,30 +67800,7 @@ fn lower_map_insert_args(
             .iter()
             .zip(shapes)
             .map(|(source, shape)| {
-                // Typed canonical erasure already copies any reusable source
-                // header before constructing the Object carrier. The legacy
-                // reuse adapter below reconstructs a nominal Any conversion
-                // and would discard that completed reference recipe.
-                if let Some(value) = lower_canonical_erased_reference_for_slot(
-                    source, env, &argument_slot(shape.clone()), ctx, &ExprRefinements::default(),
-                ) {
-                    return value;
-                }
-                if crate::erased_reference_storage::canonical_header_slot(&shape, ctx.facts) {
-                    let actual = physical_call_value_shape(source, env, ctx);
-                    if crate::erased_reference_storage::canonical_header_slot(&actual, ctx.facts) {
-                        // An existing Object parameter already carries the
-                        // complete header. Recover that header before any
-                        // nullable/role conversion; legacy Any recovery is a
-                        // different physical ABI.
-                        let mut owned = actual.clone();
-                        owned.ownership = OwnershipShape::Owned;
-                        let value = lower_expr_for_slot(source, env, argument_slot(owned.clone()), ctx);
-                        let value = apply_clone_recovery_decision(value,
-                            clone_recovery_decision_for_argument(source, &owned, Some(&actual), env, ctx));
-                        return apply_expr_to_slot_via_plan(value, owned, &argument_slot(shape.clone()), ctx.facts);
-                    }
-                }
+                if let Some(value)=lower_canonical_owned_argument_boundary(source,&shape,env,ctx){return value;}
                 if let Some(value) = lower_native_sam_value_argument(source, env, &shape, ctx) {
                     return value;
                 }
@@ -140412,6 +140614,23 @@ mod boxed_boolean_unboxing_source_storage_tests {
 
 /// Typed original-reference erasure. This is deliberately before generic Any
 /// conversion: an unknown Box<dyn Any> cannot acquire a canonical copy receipt.
+/// Complete a positively selected owning Object argument before legacy reuse
+/// recovery can reinterpret it as Box<dyn Any>. Header copies precede nullable
+/// or domain conversion; fresh source erasure keeps its existing checked recipe.
+fn lower_canonical_owned_argument_boundary(
+    source:&Expr,target:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,
+)->Option<RustExpr>{
+    if target.ownership!=OwnershipShape::Owned
+        || !crate::erased_reference_storage::canonical_header_slot(target,ctx.facts){return None;}
+    if let Some(value)=lower_canonical_erased_reference_for_slot(source,env,&argument_slot(target.clone()),ctx,&ExprRefinements::default()){return Some(value);}
+    let actual=physical_call_value_shape(source,env,ctx);
+    if !crate::erased_reference_storage::canonical_header_slot(&actual,ctx.facts){return None;}
+    let mut owned=actual.clone();owned.ownership=OwnershipShape::Owned;
+    let value=lower_expr_for_slot(source,env,argument_slot(owned.clone()),ctx);
+    let value=apply_clone_recovery_decision(value,clone_recovery_decision_for_argument(source,&owned,Some(&actual),env,ctx));
+    Some(apply_expr_to_slot_via_plan(value,owned,&argument_slot(target.clone()),ctx.facts))
+}
+
 fn lower_canonical_erased_reference_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -140439,9 +140658,11 @@ fn lower_canonical_erased_reference_for_slot(
     let mut owned = actual.clone();
     owned.ownership = OwnershipShape::Owned;
     owned.view = ViewShape::Native;
-    let native_string = base == JavaType::String && ctx.facts.java_string_identity_representation;
+    let native_string = base == JavaType::String && ctx.facts.java_string_identity_representation
+        && !crate::effective_facts::EffectiveFacts::new(ctx.facts).parsed_source_controls_native_carrier(&base);
     let mut expected = None;
     let mut synchronized = false;
+    let mut object_equals_owner = None;
     if !native_string {
         let JavaType::Named { name, args } = &base else {
             return None;
@@ -140473,6 +140694,9 @@ fn lower_canonical_erased_reference_for_slot(
         }
         expected = Some(rendered);
         synchronized = header.placement.sync();
+        if source_java_canonical_equals_factory_eligible(source,ctx) {
+            object_equals_owner=Some((rust_use_name_for_source_type(source),source_java_canonical_equals_factory_name(source,ctx.support_local_type_program)));
+        }
     }
     let value = lower_argument_for_explicit_slot(expr, env, Slot::Argument(owned), ctx);
     let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
@@ -140487,12 +140711,11 @@ fn lower_canonical_erased_reference_for_slot(
     let convert = |source: RustExpr| {
         if native_string {
             function_call_projection(
-                RustExpr::path(["JavaErasedValue", "from_boxed_object"]),
-                vec![function_call_projection(
-                    RustExpr::path(["java_erase_local_native_sequence"]),
-                    vec![source],
-                )],
+                RustExpr::path(["JavaErasedValue", "from_java_string_with_object_equals"]),
+                vec![source],
             )
+        } else if let Some((owner,factory))=&object_equals_owner {
+            function_call_projection(owner_associated_path_projection(owner,factory),vec![source])
         } else if synchronized {
             receiver_method_call_projection_exact(
                 function_call_projection(

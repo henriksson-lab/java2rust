@@ -45,7 +45,7 @@ pub(crate) fn record_source_type_names(package: Option<&str>, types: &mut [TypeD
         };
         let names = ty
             .source_names
-            .get_or_insert(crate::java_ir::SourceTypeNames { canonical, binary });
+            .get_or_insert(crate::java_ir::SourceTypeNames { canonical, binary, original_declaration: None });
         let canonical = names.canonical.clone();
         let binary = names.binary.clone();
         for member in &mut ty.members {
