@@ -2,6 +2,71 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+CURRENT CHECKPOINT — R35 COMPLETE; PRIVATE FIXES STILL UNVERIFIED
+Goal ACTIVE, acceptance2/8. Main code remains5f8617f (documentation checkpoint
+a3b6a27); only .tmp was untracked before this update. Frozen R35 c069/source2829
+remains immutable. The parallel agents subsequently errored on a reported usage
+limit; root recovered completed controller evidence. Child session handles are
+agent-scoped/inaccessible to root, so no owner-reap claim or restart is inferred.
+
+Full first-five R35 controller91915 is terminal/reaped1: CLI26 has75 primary
+compiler errors, RNG8 has3, Gamma47 and Combinatorics57 compile0, Codec80 has379.
+All source/pin/producer/POM/resource and staged-provenance guards pass, including
+Codec128 resources. CLI removes exactly2 nullable-map-query error headers versus
+R33 and adds none; other remaining API families are still required. Final report:
+first-five-r35-prepared/results.json; root-cli-r33-header-comparison.json.
+
+Mandatory ALL12 R35 preservation completed:11 PASS, CSVonlyFAIL15 primary errors,
+ZERO skipped steps/dependency failures. All final source2829, original322 helper/
+caller,899 pin,producer/metadata/link guards pass. CSV removes exactly the2
+Option-question-mark E0277 headers versusR34 and adds none. Gamma333 and
+Combinatorics1837 full Java/Rust observations were independently byte-equal.
+Field/Core/Fraction/BigFraction and native/source64 RNG gates also pass; these
+are preservation gates, not RNG1.6 acceptance. Independent root audit:
+r35-preservation-control/root-final-results-audit.json. Sealed original result:
+r35-preservation/results.json. Controller96756 result is terminal; its owner
+handle cannot be reaped from root after agent failure. Do not restart it.
+
+C1 FULL253 IO also completed on historical00b6/c59, original javac0, declared
+ISO8859-1 and clean pin290d72..., all protected inputs stable. It is NOT accepted:
+19 source files have error diagnostics (38 ambiguous-call +9 ambiguous-constructor
+occurrences),6 generated-Rust syntax failures, unsupported statements4/members12/
+expressions1, stubbed constants9, invalid-pattern files121. cargo_type_errors_valid0:
+downstream missing-type counts are cascades, not a reliable isolated type count.
+Entry audit must begin at missing native java.net/java.time return signatures and
+CopyOption vararg hierarchy/assignability, then inspect actual syntax failures.
+Evidence: io-array-root-query-io-c1/{results,root-completed-entry-audit}.json.
+Its sealed scope text still says C0-stays-alive: stale copied wording. C0 was
+already deliberately superseded; preserve both historical records unchanged.
+
+RNG private replay tracev24 confirms global emission ownership/provider readiness
+and equal original context/span, then same_source_header fails because replay
+adds the owned Uniform.nextLong Abstract+InheritedContract row absent in the
+per-file caller. Actual full8 logging output remains8/8 byte-identical to v21.
+Next: validate exact owned inherited-contract derivation; never drop synthetic
+rows by flag alone. No semantic replay fix was integrated. Privatev21 is an OLD
+54d base, not currentR35; eventual narrow rebase must retain current facades.
+
+Source-formal ABI work is PRIVATE at /tmp/java2rust-s41-source-formal-abi-r35-private.
+Fresh5f source2831 (base2829+2 immutable Java fixtures); production edits ONLY
+representation_lowering.rs and narrow lower.rs null-staging seam. cheap-r2 build0,
+4/5 focused tests pass; failed null test selected the last owner impl (getClass)
+instead of actual run owner. Current unverified edits correct that test selector
+and add a generic-binder scope guard; they differ from cheap-r2's saved source.
+No runtime/check/normal gate or promotion yet. Restart in a fresh guarded epoch,
+keep both originals/null/alias cases and promised top-level/inherited/generic
+controls. Wholepath plan: source-formal-abi-r35-entry/wholepath-plan.json.
+
+Root CLI comparator-stream audit establishes another shared gap: reference
+Stream.max(Comparator) is absent from StreamTerminal; only primitive zero-arg
+min/max are recognized. Entire chain then falls through to raw .stream/max and
+Integer::compare_to. Independent original5cases JVM0 twice; minimal Rust also
+exposes missing Spliterator support dependencies. Do not add a standalone Integer
+shim and claim the pipeline fixed. Full producer/callback/checked terminal/genuine
+Optional/null/header-copy rewrite plan: root-cli-comparator-stream-baseline/
+wholepath-audit.json. This is diagnostic only; no implementation or scope waiver.
+All paths above are under .tmp/commons-sweep/s41 unless absolute.
+
 CURRENT MAIN — CHECKED ERASURE CARRIERS AND PURE LOOKUP REUSE
 Goal ACTIVE, acceptance2/8. Code commit5f8617f3ddf8c539aa81c8b3e5b0d9c77d2ed7e6
 preserves an already-consumed exception Result through synchronized erased-header
