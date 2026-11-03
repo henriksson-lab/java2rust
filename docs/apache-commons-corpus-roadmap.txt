@@ -2,6 +2,24 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+Anonymous construction original-site identity and honest admission are integrated.
+Original owned Javac observations remain distinct from actual current-body/lifted
+carrier/emitted-method authority. Lexical body scope excludes constructor args;
+origin survives body removal. Body-free shortcuts reject unsupported anonymous
+bodies; the erased-facade default seam now rejects too. Object::new/ordinary Plain
+construction still runs correctly. Full anonymous class execution/captures/
+native-superstate remains required, with a concrete stage2 wholepath plan.
+Main verification has explicit epochs:51focused/check0, then isolated guard1/check0;
+both actual production PlainCtorRef runtime0, complete emitted Rust bytes identical.
+Final2806 hash/mode/census guard holds. Normal opt0/debug0/testfalse producer:
+5eaa0ba9e4aee2b106d83e32c8dbd7339ac87a67f3efb1444c9d8fc4b0efecf5
+at anonymous-erased-facade-main-integration/frozen/translator-anonymous-main in S41.
+Fresh complete RNG8 baseline with that producer:javac0, same3 factory mismatches;
+scope/bytes/provenance intact. Next actual factory path has a finite exact source
+producer set; arbitrary Plain recovery is a separate shared cast requirement.
+No new corpus acceptance;2/8 remains. Evidence: anonymous-erased-facade-main-integration/
+final-main-audit.json and rng-known-producer-ab-baseline-control/results.json.
+
 The owning Local Spliterator runtime prerequisite is integrated: real public
 Action projections, original callback headers, an ordinary public view with an
 optional positive managed receipt, actual split-child transport and checked owned
@@ -14,8 +32,7 @@ Evidence: managed-public-runtime-main-integration/final-main-audit.json under S4
 Compiler mode/publication, checked erased-to-Item fallback and all source factory/
 default activation remain required. No normal main executable was rebuilt for
 this runtime batch; the producer hashes below are historical frozen artifacts.
-B's anonymous stage1 metadata/admission51/check0 is sealed but not integrated;
-full lifting and runtime parity remain required. C's private query16/birth14
+C's private query16/birth14
 standalone+production runtime4 and pure/emission15 pass; message/kernel checks,
 additional negatives/preservation and current-main rebase remain before promotion.
 Acceptance2/8; no new corpus or complete RNG/IO acceptance follows from these tests.

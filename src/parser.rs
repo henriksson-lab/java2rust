@@ -1077,7 +1077,7 @@ fn parse_enum_constant_decl(
         .into_iter()
         .find(|child| child.kind() == "class_body")
         .map(|body| parse_anonymous_class_body(body, source));
-    let initializer = Some(Expr::New {
+    let initializer = Some(Expr::New { origin: Default::default(),
         infer_type_arguments: false,
         ty: JavaType::Named {
             name: enum_name.to_string(),
@@ -1565,7 +1565,7 @@ fn parse_assert_node(node: tree_sitter::Node, source: &str) -> Stmt {
             expr: Box::new(condition),
         },
         then_block: Block {
-            statements: vec![Stmt::Throw(Expr::New {
+            statements: vec![Stmt::Throw(Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "AssertionError".to_string(),
@@ -2371,7 +2371,7 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
             let ty = parse_object_creation_type_node(node, source)
                 .unwrap_or_else(|| JavaType::Unknown("new".to_string()));
             let qualifier = parse_object_creation_qualifier_node(node, source).map(Box::new);
-            Expr::New {
+            Expr::New { origin: crate::original_java_authority::NewExprOrigin::parsed(span(node)),
                 ty,
                 infer_type_arguments: node.child_by_field_name("type").is_some_and(|ty| {
                     named_children(ty).into_iter().any(|child| {

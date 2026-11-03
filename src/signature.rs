@@ -30191,7 +30191,7 @@ class SourceEnhancedForNullableLocalOnly {
                     initializer: None,
                     binding: None,
                 },
-                Stmt::Expr(Expr::New {
+                Stmt::Expr(Expr::New { origin: Default::default(),
                     infer_type_arguments: false,
                     ty: JavaType::Named {
                         name: "Inner".to_string(),
@@ -30231,7 +30231,7 @@ class SourceEnhancedForNullableLocalOnly {
                     initializer: None,
                     binding: None,
                 },
-                Stmt::Expr(Expr::New {
+                Stmt::Expr(Expr::New { origin: Default::default(),
                     infer_type_arguments: false,
                     ty: JavaType::Named {
                         name: "Local".to_string(),
@@ -31739,7 +31739,7 @@ class GuardFlow {
                         },
                         else_block: None,
                     },
-                    Stmt::Return(Some(Expr::New {
+                    Stmt::Return(Some(Expr::New { origin: Default::default(),
                         infer_type_arguments: false,
                         qualifier: None,
                         ty: JavaType::Unknown("Object".to_string()),
@@ -32583,7 +32583,7 @@ class GuardFlow {
         let local_types = HashMap::from([("self".to_string(), buffer_facade_type())]);
         let mut mutated = HashSet::new();
         collect_facade_mut_borrow_argument_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),
@@ -32650,7 +32650,7 @@ class GuardFlow {
     fn input_stream_read_scan_inspects_qualified_new_receiver() {
         let mut names = HashSet::new();
         collect_input_stream_read_buffer_argument_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),
@@ -32741,7 +32741,7 @@ class GuardFlow {
     fn mutated_local_scan_inspects_qualified_new_receiver() {
         let mut mutated = HashSet::new();
         collect_mutated_local_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),
@@ -32769,7 +32769,7 @@ class GuardFlow {
     fn mutated_local_scan_inspects_anonymous_field_initializer() {
         let mut mutated = HashSet::new();
         collect_mutated_local_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Runnable".to_string(),
@@ -32806,7 +32806,7 @@ class GuardFlow {
     fn mutated_local_scan_inspects_anonymous_constructor_body() {
         let mut mutated = HashSet::new();
         collect_mutated_local_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Local".to_string(),
@@ -32848,7 +32848,7 @@ class GuardFlow {
     fn field_receiver_read_scan_inspects_anonymous_field_initializer() {
         let mut read = HashSet::new();
         collect_field_receiver_read_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Runnable".to_string(),
@@ -32942,7 +32942,7 @@ class GuardFlow {
     fn field_receiver_mutated_scan_inspects_qualified_new_receiver() {
         let mut mutated = HashSet::new();
         collect_field_receiver_mutated_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),
@@ -32973,7 +32973,7 @@ class GuardFlow {
     fn field_receiver_mutated_scan_inspects_anonymous_field_initializer() {
         let mut mutated = HashSet::new();
         collect_field_receiver_mutated_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Runnable".to_string(),
@@ -33070,7 +33070,7 @@ class GuardFlow {
     fn array_element_mutated_scan_inspects_qualified_new_receiver() {
         let mut mutated = HashSet::new();
         collect_array_element_mutated_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),
@@ -33101,7 +33101,7 @@ class GuardFlow {
     fn array_element_mutated_scan_inspects_anonymous_constructor_body() {
         let mut mutated = HashSet::new();
         collect_array_element_mutated_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Local".to_string(),
@@ -33175,7 +33175,7 @@ class GuardFlow {
     fn map_view_mutated_scan_inspects_anonymous_constructor_body() {
         let mut mutated = HashSet::new();
         collect_map_view_backing_receiver_mutated_names_from_expr(
-            &Expr::New {
+            &Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Local".to_string(),

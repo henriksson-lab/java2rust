@@ -8024,7 +8024,7 @@ mod tests {
     }
 
     fn qualified_new_expr(qualifier: Expr, args: Vec<Expr>) -> Expr {
-        Expr::New {
+        Expr::New { origin: Default::default(),
             ty: JavaType::Unknown("Inner".to_string()),
             infer_type_arguments: false,
             qualifier: Some(Box::new(qualifier)),
@@ -8076,7 +8076,7 @@ mod tests {
     #[test]
     fn thrown_exception_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::New {
+            Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "URI".to_string(),

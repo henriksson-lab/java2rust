@@ -3581,6 +3581,9 @@ fn apply_new_target_with_optional_representations(
     facts: &FactSet,
     representations: Option<&RepresentationPlan>,
 ) -> RustExpr {
+    if matches!(target.construction_kind(),crate::call_plan::NewConstructionKind::Anonymous(_)){
+        return crate::unsupported::compile_error_expr("unsupported Java expression: anonymous construction requires a ready lifted provider, not a body-free constructor");
+    }
     if let Some(external_crate) = target.external_crate() {
         return function_call_projection(
             external_crate_associated_path_projection(
@@ -3619,6 +3622,9 @@ fn apply_new_target_with_optional_representations(
     ) && !crate::effective_facts::EffectiveFacts::new(facts)
         .parsed_source_controls_native_carrier(&target.owner_shape().java_ty)
     {
+        if !matches!(target.construction_kind(),crate::call_plan::NewConstructionKind::Plain){
+            return crate::unsupported::compile_error_expr("unsupported Java expression: Object construction has no body-free construction proof");
+        }
         return java_plain_object_constructor_projection();
     }
     if shape_is_erased_object_boundary(target.owner_shape()) {

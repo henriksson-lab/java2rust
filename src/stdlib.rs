@@ -48900,7 +48900,7 @@ fn main() {
     fn opaque_external_generic_arity_is_inferred_from_constructor_expression() {
         let mut support = ExternalApiFacadeSupport::default();
         support.add_declared_external_types_from_stmt(
-            &Stmt::Expr(Expr::New {
+            &Stmt::Expr(Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Parser".to_string(),
@@ -48959,7 +48959,7 @@ mod qualified_new_support_detection_tests {
     use super::*;
 
     fn qualified_new_expr(qualifier: Expr, args: Vec<Expr>) -> Expr {
-        Expr::New {
+        Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(qualifier)),
@@ -48972,7 +48972,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn constructor_arity_scan_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::New {
+            Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Unknown("ExternalThing".to_string()),
                 qualifier: None,
@@ -49086,7 +49086,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn platform_facade_detection_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::New {
+            Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Unknown("URI".to_string()),
                 qualifier: None,
@@ -49103,7 +49103,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn erased_object_runtime_detection_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::New {
+            Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Unknown("Object".to_string()),
                 qualifier: None,
@@ -49120,7 +49120,7 @@ mod qualified_new_support_detection_tests {
     #[test]
     fn string_runtime_helper_detection_sees_qualified_new_receiver() {
         let expr = qualified_new_expr(
-            Expr::New {
+            Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Unknown("Integer".to_string()),
                 qualifier: None,

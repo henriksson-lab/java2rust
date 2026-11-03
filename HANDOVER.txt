@@ -1,7 +1,50 @@
 Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
-CURRENT MAIN — MANAGED SPLITERATOR RUNTIME PREREQUISITE
+CURRENT MAIN — ANONYMOUS CONSTRUCTION ORIGINS AND ADMISSION
+Goal ACTIVE, acceptance2/8. Anonymous New expressions now carry original-site
+identity separately from named class declarations; original owned Javac records
+actual binary/base/expression/constructor observations. Anonymous members retain
+their original method/type-use context. Constructor arguments/qualifier remain
+outside the new class's lexical frame; body/lambda/nested scopes stay distinct.
+An attached anonymous origin remains Anonymous after body removal/substitution.
+Type/argument-only construction APIs stay Unknown; actual Object::new and compiler
+body-free New retain their positive Plain path. Original-site attribution alone
+does NOT authorize a changed body/base, lifted type or emitted capability.
+
+Body-free constructor/collection/entry/source-erasure shortcuts now decline
+anonymous bodies. Unsupported ordinary anonymous construction emits diagnostics
+instead of JavaPlainObject/default/bodyless anonymous panic. The additional erased
+facade helper also rejects matched bodies (including empty bodies) instead of
+Default; the explicit-model baseline had other unsupported diagnostics, so no
+clean formerly-supported pipeline is claimed for that extra seam. Existing modeled
+anonymous paths remain separate and still need complete-body/identity audits.
+Full anonymous lifting/captures/native-superstate and the original2 runtime0
+obligations remain REQUIRED; this batch does not execute those anonymous classes.
+Stage2 wholepath plan: anonymous-stage2-rewrite-plan/{PLAN.md,HANDOVER.json} in S41.
+
+Verification is TWO explicit main epochs:51 focused checks/check--tests0, followed
+by one isolated erased-facade guard +its direct test/check--tests0. Do not claim
+all52 tests ran against the final binary. Both epochs compile/run the unchanged
+PlainObjectConstructorReferenceProbe through actual production assembly, stdout0
+matching the independently run original. Complete generated .rs bytes for that
+probe are identical across epochs. Final2806 full hash/filesystem-mode/census
+guard independently PASS; controllers56325/84889 terminal/reaped0. A/B stdlib
+patches commute byte-for-byte;23 narrow B paths (18src+5immutable originals), no
+whole-file overlays. Final frozen NORMAL opt0/debug0/testfalse producer:
+.tmp/commons-sweep/s41/anonymous-erased-facade-main-integration/frozen/translator-anonymous-main
+SHA256 5eaa0ba9e4aee2b106d83e32c8dbd7339ac87a67f3efb1444c9d8fc4b0efecf5.
+Audit: anonymous-erased-facade-main-integration/final-main-audit.json under S41;
+initial51 epoch: anonymous-stage1-main-integration/pre-additive-final-audit.json.
+Documentation changes follow released guards. R33 remains the latest broad sweep
+of historical source32, not this current source. Fresh full untouched RNG8 baseline
+on this final5eaa producer has javac0 and still3 factory E0308; all scopes/guards
+hold (rng-known-producer-ab-baseline-control/results.json). All3 are one direct
+ProviderSplits source site repeated in default bodies; exact known producer/split
+children permit the next coherent managed WRITE/closed per-site factory batch.
+Primitive/jump/stream escapes still need the complete original8 behavior audit.
+
+PREVIOUS BATCH — MANAGED SPLITERATOR RUNTIME PREREQUISITE
 Goal ACTIVE, acceptance2/8. Seven narrow runtime/test paths are now integrated:
 real owning Local Spliterator protocol, total Action projections and an ordinary
 public view with an optional positive managed receipt. Ordinary providers keep

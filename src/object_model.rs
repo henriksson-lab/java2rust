@@ -2531,7 +2531,7 @@ mod tests {
     use crate::usage::{MethodUsageFacts, UsageMethodKey};
 
     fn qualified_new_expr(qualifier: Expr, args: Vec<Expr>) -> Expr {
-        Expr::New {
+        Expr::New { origin: Default::default(),
             ty: JavaType::Unknown("Inner".to_string()),
             infer_type_arguments: false,
             qualifier: Some(Box::new(qualifier)),

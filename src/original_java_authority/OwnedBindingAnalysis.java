@@ -133,7 +133,7 @@ public final class OwnedBindingAnalysis {
         }
         void emitObjectEqualsDispatch(ClassTree node, TypeElement target) {
             long start=positions.getStartPosition(unit,node),end=positions.getEndPosition(unit,node);
-            if(start<0||end<0||target.getSimpleName().length()==0)return;
+            if(start<0||end<0)return;
             TypeElement object=elements.getTypeElement("java.lang.Object");
             if(object==null||!elements.getModuleOf(object).getQualifiedName().contentEquals("java.base"))return;
             ExecutableElement root=null;
@@ -166,6 +166,19 @@ public final class OwnedBindingAnalysis {
         }
         @Override public Void visitNewClass(NewClassTree node, Void value) {
             emit("NEW_INFERRED",node,trees.getTypeMirror(getCurrentPath()),trees.getElement(getCurrentPath()));
+            if(node.getClassBody()!=null) {
+                long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+                long c=positions.getStartPosition(unit,node.getClassBody()),d=positions.getEndPosition(unit,node.getClassBody());
+                TypeMirror actual=trees.getTypeMirror(getCurrentPath());
+                if(a>=0&&b>=0&&c>=0&&d>=0&&actual instanceof DeclaredType
+                    &&((DeclaredType)actual).asElement() instanceof TypeElement) {
+                    TypeElement target=(TypeElement)((DeclaredType)actual).asElement();
+                    record("ANONYMOUS_CLASS",unit.getSourceFile().toUri().toString(),Long.toString(a),Long.toString(b),
+                        Long.toString(c),Long.toString(d),elements.getBinaryName(target).toString(),
+                        describe(trees.getTypeMirror(new TreePath(getCurrentPath(),node.getIdentifier()))),
+                        describe(actual),owner(trees.getElement(getCurrentPath())));
+                }
+            }
             return super.visitNewClass(node,value);
         }
     }

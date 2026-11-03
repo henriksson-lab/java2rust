@@ -15359,13 +15359,14 @@ fn substitute_source_constructor_param_expr_vars_by_name_compat(
             resolved: resolved.clone(),
         },
         Expr::New {
+            origin,
             ty,
             qualifier,
             args,
             body,
             resolved,
             infer_type_arguments,
-        } => Expr::New {
+        } => Expr::New { origin: origin.clone(),
             ty: ty.clone(),
             infer_type_arguments: *infer_type_arguments,
             qualifier: qualifier.as_ref().map(|qualifier| {
@@ -39680,7 +39681,8 @@ fn lower_new_expr_variant_with_refinements(
                     return value;
                 }
             }
-            if let Some(lowered) = lower_priority_queue_anonymous_comparator_constructor_expr(
+            if crate::call_plan::new_expression_is_plain(expr)
+                && let Some(lowered) = lower_priority_queue_anonymous_comparator_constructor_expr(
                 ty,
                 args,
                 body.as_ref(),
@@ -39688,7 +39690,8 @@ fn lower_new_expr_variant_with_refinements(
             ) {
                 return lowered;
             }
-            if let Some(lowered) =
+            if crate::call_plan::new_expression_is_plain(expr)
+                && let Some(lowered) =
                 lower_priority_queue_lambda_comparator_constructor_expr(ty, args, env, ctx)
             {
                 return lowered;
@@ -39702,6 +39705,9 @@ fn lower_new_expr_variant_with_refinements(
                 ctx,
             ) {
                 return anonymous;
+            }
+            if !crate::call_plan::new_expression_is_plain(expr){
+                return crate::unsupported::compile_error_expr("unsupported Java expression: anonymous class body requires a lifted object and emitted method inventory");
             }
             if let Some(lowered) =
                 lower_java_string_constructor_expr(ty, args, env, ctx, refinements)
@@ -39839,6 +39845,7 @@ fn lower_new_expr_variant_with_refinements(
                 args,
                 env.type_env(),
             );
+            target.record_construction(expr);
             refine_source_constructor_target(&mut target, ty, args, resolved.as_ref(), env, ctx);
             refine_priority_queue_source_comparator_constructor_target(&mut target, args, env, ctx);
             let constructor_arg_plan = if let Some(shapes) =
@@ -62205,7 +62212,7 @@ fn lower_functional_callback_with_contract_impl(
             env.type_env(),
             ctx.facts,
         );
-        let constructor = Expr::New {
+        let constructor = Expr::New { origin: Default::default(),
             ty: resolved
                 .as_ref()
                 .map(|call| call.constructed_type.clone())
@@ -63301,6 +63308,8 @@ fn lower_tuple2_constructor_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, .. } = expr else {
         return None;
     };
@@ -63924,6 +63933,8 @@ fn lower_boxed_numeric_parse_result(
 fn lower_native_numeric_constructor(
     expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, resolved, body: None, .. } = expr else { return None; };
     let plan = crate::call_plan::plan_native_numeric_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts)?;
     let wrapper = crate::java_number_plan::numeric_wrapper_rust_name(plan.primitive).unwrap();
@@ -78860,8 +78871,10 @@ fn lower_anonymous_erased_facade_new_for_concrete_slot(
     ) {
         return None;
     }
-    Some(crate::slot_render::default_expr_for_slot_with_facts(
-        target, ctx.facts,
+    // An erased facade describes a boundary ABI, not an implementation of
+    // the anonymous body (nor the distinct class identity of an empty body).
+    Some(crate::unsupported::compile_error_expr(
+        "unsupported Java expression: anonymous class body for erased facade requires a lifted object and emitted method inventory",
     ))
 }
 
@@ -78897,12 +78910,12 @@ fn lower_anonymous_interface_new_expr(
         && resolved.rust_name == "anonymous"
     {
         let trait_name = anonymous_resolved_trait_name(&resolved.declaring_type, env, ctx);
-        return Some(anonymous_dyn_trait_projection(&trait_name));
+        return Some(crate::unsupported::compile_error_expr(&format!("unsupported Java expression: anonymous class body for {trait_name} requires a lifted object and emitted method inventory")));
     }
     body?;
     let constructed_name = concrete_java_type_name(ty)?;
     let trait_name = anonymous_class_trait_name(constructed_name, ctx)?;
-    Some(anonymous_dyn_trait_projection(&trait_name))
+    Some(crate::unsupported::compile_error_expr(&format!("unsupported Java expression: anonymous class body for {trait_name} requires a lifted object and emitted method inventory")))
 }
 
 fn lower_anonymous_source_class_object_expr(
@@ -84838,13 +84851,14 @@ fn bind_anonymous_counter_field_reads(expr: &Expr, field: &str) -> Option<Expr> 
             binding: binding.clone(),
         }),
         Expr::New {
+            origin,
             ty,
             qualifier,
             args,
             body: None,
             resolved,
             infer_type_arguments,
-        } => Some(Expr::New {
+        } => Some(Expr::New { origin: origin.clone(),
             ty: ty.clone(),
             infer_type_arguments: *infer_type_arguments,
             qualifier: match qualifier {
@@ -86655,6 +86669,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Expr::New { ty, args, body: None, qualifier: None, .. } = expr
+        && crate::call_plan::new_expression_is_plain(expr)
         && args.is_empty()
         && crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(ty)
         && let Some(target) = slot_target_shape(&slot)
@@ -86812,6 +86827,7 @@ fn lower_expr_for_slot_with_refinements_impl(
         body: None,
         ..
     } = expr
+        && crate::call_plan::new_expression_is_plain(expr)
         && args.is_empty()
         && matches!(ty, JavaType::Named { name, .. } | JavaType::Unknown(name)
             if matches!(name.as_str(), "Object" | "java.lang.Object"))
@@ -90785,6 +90801,8 @@ fn lower_empty_native_collection_constructor_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New {
         ty,
         args,
@@ -90840,6 +90858,8 @@ fn lower_native_collection_capacity_constructor_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, body, .. } = expr else {
         return None;
     };
@@ -90971,6 +90991,8 @@ fn lower_source_constructor_expr_for_concrete_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     if slot_targets_erased_object(slot) {
         return None;
     }
@@ -91166,6 +91188,8 @@ fn lower_external_crate_constructor_expr_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New {
         ty, args, resolved, ..
     } = expr
@@ -93919,7 +93943,8 @@ fn lower_static_initialized_singleton_field_for_slot(
     else {
         return None;
     };
-    if !args.is_empty()
+    if !crate::call_plan::new_expression_is_plain(field.initializer.as_ref()?)
+        || !args.is_empty()
         || body.as_ref().is_some_and(|members| !members.is_empty())
         || !same_concrete_java_type(initializer_ty, &target.java_ty)
         || !same_concrete_java_type(&field.ty, &target.java_ty)
@@ -94926,6 +94951,8 @@ fn lower_retained_collection_construction(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let target = slot_target_shape(slot)?;
     if !target.native_allocation.shared() {
         return None;
@@ -95161,6 +95188,8 @@ fn lower_retained_map_construction(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let target = slot_target_shape(slot)?;
     let Expr::New {
         ty,
@@ -96303,6 +96332,8 @@ fn lower_owned_collection_as_iterable(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let target = slot_target_shape(slot)?;
     let facts = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     let element = facts.native_iterable_element_type(&target.java_ty)?;
@@ -102138,6 +102169,8 @@ fn lower_external_constructor_expr_for_concrete_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New {
         ty,
         args,
@@ -113291,6 +113324,8 @@ fn lower_simple_map_entry_new_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let target_shape = slot_target_shape(slot)?;
     let Expr::New { ty, args, .. } = expr else {
         return None;
@@ -113342,6 +113377,8 @@ fn simple_map_entry_type_args_from_java_type(ty: &JavaType) -> Option<(JavaType,
 }
 
 fn simple_map_entry_constructor_args(expr: &Expr) -> Option<(&Expr, &Expr)> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, .. } = expr else {
         return None;
     };
@@ -113401,6 +113438,8 @@ fn java_type_is_simple_map_entry(ty: &JavaType) -> bool {
 }
 
 fn simple_map_entry_constructor_is_immutable(expr: &Expr) -> bool {
+    if !crate::call_plan::new_expression_is_plain(expr){return false;}
+
     let Expr::New { ty, args, .. } = expr else {
         return false;
     };
@@ -114171,6 +114210,8 @@ fn lower_native_collection_constructor_from_map_view_for_set_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, .. } = expr else {
         return None;
     };
@@ -114232,6 +114273,8 @@ fn lower_native_collection_constructor_for_abstract_collection_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, body: None, .. } = expr else {
         return None;
     };
@@ -114331,6 +114374,8 @@ fn lower_native_collection_constructor_from_arrays_as_list_for_set_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let Expr::New { ty, args, .. } = expr else {
         return None;
     };
@@ -124481,7 +124526,7 @@ class Child extends Base {}
 
     #[test]
     fn hierarchy_carrier_payload_try_satisfies_constructor_return_propagation() {
-        let source = Expr::New {
+        let source = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Named {
                 name: "Child".to_string(),
@@ -124887,6 +124932,38 @@ class Child extends Base {}
             let ty = JavaType::Named { name: "IntConsumer".into(), args: vec![] };
             assert!(native_sam_field_copy_probe(crate::types::nullable_java_type(ty), ctx).is_none());
         }
+    }
+
+    #[test]
+    fn anonymous_construction_erased_facade_body_requires_lifted_provider() {
+        let (facts, diagnostics) = crate::external_facts::parse_external_facts(
+            "erased-object java.io.Serializable\n",
+        ).into_parts();
+        assert!(!diagnostics.has_errors());
+        let ctx = lower_test_ctx_with_facts(facts);
+        let target = RustSlotShape::for_storage(
+            crate::parser::parse_hierarchy_type("java.io.Serializable"),
+        );
+        assert!(matches!(target.dispatch, DispatchShape::Concrete));
+        assert_eq!(target.view, ViewShape::Native);
+        let slot = Slot::Return(target);
+        for source in [
+            "new java.io.Serializable(){public boolean equals(Object other){return other==null;}}",
+            "new java.io.Serializable(){}",
+        ] {
+            let expr = crate::parser::parse_expr(source);
+            let output = lower_anonymous_erased_facade_new_for_concrete_slot(&expr, &slot, ctx)
+                .expect("exact erased facade target matches this helper");
+            let output = emit_expr(&output);
+            assert!(output.contains("compile_error!(\"unsupported Java expression: anonymous class body"), "{output}");
+            assert!(!output.contains("Default::default()"), "{output}");
+            assert!(lower_anonymous_erased_facade_new_for_concrete_slot(
+                &expr, &slot, lower_test_ctx(),
+            ).is_none(), "no erased representation means this specialized helper declines");
+        }
+        assert!(lower_anonymous_erased_facade_new_for_concrete_slot(
+            &crate::parser::parse_expr("new Object()"), &slot, ctx,
+        ).is_none(), "ordinary body-free construction keeps its normal route");
     }
 
     fn lower_test_ctx() -> LowerCtx<'static> {
@@ -127563,7 +127640,7 @@ class Path {
             name: "INSTANCE".to_string(),
             ty: config_ty.clone(),
             modifiers: vec![Modifier::Static],
-            initializer: Some(Expr::New {
+            initializer: Some(Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: config_ty.clone(),
                 qualifier: None,
@@ -127683,7 +127760,7 @@ class Path {
             name: "Item".to_string(),
             args: Vec::new(),
         };
-        let ambiguous_expr = Expr::New {
+        let ambiguous_expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: ambiguous_ty.clone(),
             qualifier: None,
@@ -127708,7 +127785,7 @@ class Path {
             name: "a.Item".to_string(),
             args: Vec::new(),
         };
-        let exact_expr = Expr::New {
+        let exact_expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: exact_ty.clone(),
             qualifier: None,
@@ -130899,7 +130976,7 @@ class ResourceInitializerLiveness {
     }
 
     fn qualified_new_expr(qualifier: Expr, args: Vec<Expr>) -> Expr {
-        Expr::New {
+        Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(qualifier)),
@@ -139980,7 +140057,10 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
         )
         .expect("anonymous constructor");
 
-        assert_eq!(emit_expr(&lowered), "<dyn AI>::anonymous()");
+        let emitted=emit_expr(&lowered);
+        assert!(emitted.contains("anonymous class body for AI"));
+        assert!(emitted.contains("compile_error!"));
+        assert!(!emitted.contains("::anonymous()"));
     }
 
     #[test]
@@ -140638,6 +140718,8 @@ fn lower_canonical_erased_reference_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_is_plain(expr){return None;}
+
     let target = slot_target_shape(slot)?;
     if target.ownership != OwnershipShape::Owned
         || !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
@@ -140768,4 +140850,15 @@ fn lower_canonical_erased_reference_for_slot(
     let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value);
     let result = apply_expr_to_slot_via_plan(value, produced.clone(), slot, ctx.facts);
     Some(result)
+}
+
+#[cfg(test)]mod anonymous_origin_transport_contracts {
+ use super::*;
+ #[test]fn anonymous_origin_constructor_substitution_preserves_original_class_identity(){
+  let parsed=crate::parser::parse_java_source("class A {Object make(){return new Object(){public boolean equals(Object other){return other==null;}};}}");
+  let original=parsed.program.types[0].members.iter().find_map(|m|{let Member::Method(m)=m else{return None};m.body.as_ref()?.statements.iter().find_map(|s|if let Stmt::Return(Some(v@Expr::New{..}))=s{Some(v)}else{None})}).unwrap();
+  let rewritten=substitute_source_constructor_param_expr_vars_by_name_compat(original,&[]);
+  let Expr::New{origin,..}=original else{unreachable!()};assert!(origin.anonymous_class().is_some());
+  let Expr::New{origin:after,..}=&rewritten else{unreachable!()};assert_eq!(origin,after);
+ }
 }

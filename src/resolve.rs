@@ -5737,7 +5737,7 @@ fn resolve_expr_calls(
                 });
             }
         }
-        Expr::New {
+        Expr::New { origin: _,
             ty,
             infer_type_arguments,
             qualifier,
@@ -8178,7 +8178,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         )?;
         return Some(Expr::Lambda {
             params,
-            body: LambdaBody::Expr(Box::new(Expr::New {
+            body: LambdaBody::Expr(Box::new(Expr::New { origin: Default::default(),
                 ty: target_type,
                 infer_type_arguments: false,
                 qualifier: None,
@@ -14672,7 +14672,7 @@ class Path {}
 
     #[test]
     fn mutated_name_scan_sees_qualified_new_receiver() {
-        let expr = Expr::New {
+        let expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(Expr::Unary {

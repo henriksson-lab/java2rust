@@ -6027,7 +6027,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     }
 
     fn qualified_new_expr(qualifier: Expr) -> Expr {
-        Expr::New {
+        Expr::New { origin: Default::default(),
             ty: JavaType::Unknown("Inner".to_string()),
             infer_type_arguments: false,
             qualifier: Some(Box::new(qualifier)),
@@ -6988,7 +6988,7 @@ class Use {
 
     #[test]
     fn throw_expr_plan_preserves_new_existing_and_cause_or_self_shapes() {
-        let thrown_new = Expr::New {
+        let thrown_new = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Named {
                 name: "IllegalArgumentException".to_string(),

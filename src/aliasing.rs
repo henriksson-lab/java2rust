@@ -1816,7 +1816,7 @@ mod tests {
 
     #[test]
     fn subexpression_visitor_sees_qualified_new_receiver() {
-        let expr = Expr::New {
+        let expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(Expr::Var("outer".to_string()))),

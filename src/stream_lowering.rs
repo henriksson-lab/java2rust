@@ -6189,7 +6189,7 @@ mod tests {
 
     #[test]
     fn stream_mutated_local_scan_sees_qualified_new_receiver() {
-        let expr = Expr::New {
+        let expr = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Unknown("Inner".to_string()),
             qualifier: Some(Box::new(Expr::Unary {

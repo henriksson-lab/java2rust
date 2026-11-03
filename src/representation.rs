@@ -6549,7 +6549,7 @@ class PlainFieldMap {
 
     #[test]
     fn anonymous_zero_arg_interface_support_refuses_ambiguous_simple_owner() {
-        let anonymous = Expr::New {
+        let anonymous = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Named {
                 name: "Task".to_string(),
@@ -6613,7 +6613,7 @@ class PlainFieldMap {
 
     #[test]
     fn anonymous_zero_arg_interface_body_using_this_still_reports_unsupported() {
-        let anonymous = Expr::New {
+        let anonymous = Expr::New { origin: Default::default(),
             infer_type_arguments: false,
             ty: JavaType::Named {
                 name: "Task".to_string(),

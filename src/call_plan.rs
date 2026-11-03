@@ -2609,7 +2609,25 @@ fn external_return_borrows_receiver(role: ExternalApiRole, return_ty: &JavaType)
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum NewConstructionKind {
+    /// Type/argument-only APIs do not establish whether a body exists.
+    Unknown,
+    Plain,
+    Anonymous(Option<crate::original_java_authority::OriginalAnonymousClassId>),
+}
+impl NewConstructionKind {
+    pub fn for_expression(expr:&Expr)->Self{match expr{
+        Expr::New{origin,..}if origin.anonymous_class().is_some()=>Self::Anonymous(origin.anonymous_class().cloned()),
+        Expr::New{body:None,..}=>Self::Plain,
+        Expr::New{body:Some(_),..}=>Self::Anonymous(None),
+        _=>Self::Unknown,
+    }}
+}
+pub(crate) fn new_expression_is_plain(expr:&Expr)->bool{matches!(NewConstructionKind::for_expression(expr),NewConstructionKind::Plain)}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct NewTargetPlan {
+    construction: NewConstructionKind,
     owner_shape: RustSlotShape,
     rust_name: String,
     external_crate: Option<ExternalCrateNewTarget>,
@@ -2626,12 +2644,18 @@ impl NewTargetPlan {
         native_string: Option<NativeStringNewTarget>,
     ) -> Self {
         Self {
+            construction: NewConstructionKind::Unknown,
             owner_shape,
             rust_name,
             external_crate,
             native_collection,
             native_string,
         }
+    }
+
+    pub fn construction_kind(&self)->&NewConstructionKind{&self.construction}
+    pub fn record_construction(&mut self,expr:&Expr){
+        self.construction=NewConstructionKind::for_expression(expr);
     }
 
     pub fn owner_shape(&self) -> &RustSlotShape {
@@ -12745,4 +12769,62 @@ mod canonical_nullable_cursor_contracts {
             assert_eq!(native_cursor_returned_child(&ty,method,arity,&types,&facts).is_some(),admitted,"{ty:?}/{method}/{arity}");
         }
     }
+}
+
+#[cfg(test)]mod anonymous_construction_contracts {
+ use super::*;
+ #[test]fn anonymous_construction_type_only_is_unknown_and_only_body_none_is_plain(){
+  let ty=JavaType::Named{name:"java.lang.Object".into(),args:vec![]};let mut target=NewTargetPlan::new(RustSlotShape::for_storage(ty),"new".into(),None,None,None);let facts=FactSet::default();
+  assert!(matches!(target.construction_kind(),NewConstructionKind::Unknown));assert!(crate::emit::emit_expr(&crate::call_lowering::apply_new_target_with_facts(&target,vec![],&facts)).contains("compile_error!"));
+  target.record_construction(&crate::parser::parse_expr("new Object()"));assert!(matches!(target.construction_kind(),NewConstructionKind::Plain));assert!(crate::emit::emit_expr(&crate::call_lowering::apply_new_target_with_facts(&target,vec![],&facts)).contains("JavaPlainObject::new"));
+  target.record_construction(&crate::parser::parse_expr("new Object(){}"));assert!(matches!(target.construction_kind(),NewConstructionKind::Anonymous(_)));assert!(crate::emit::emit_expr(&crate::call_lowering::apply_new_target_with_facts(&target,vec![],&facts)).contains("compile_error!"));
+ }
+ #[test]fn anonymous_construction_lifted_body_keeps_kind_and_compiler_plain_is_explicit(){
+  let parsed=crate::parser::parse_java_source("class A {Object make(){return new Object(){};}}");
+  let original=parsed.program.types[0].members.iter().find_map(|m|{let crate::java_ir::Member::Method(m)=m else{return None};m.body.as_ref()?.statements.iter().find_map(|s|if let crate::java_ir::Stmt::Return(Some(v@Expr::New{..}))=s{Some(v)}else{None})}).unwrap();
+  let mut lifted=original.clone();if let Expr::New{body,..}=&mut lifted{*body=None;}
+  let mut target=NewTargetPlan::new(RustSlotShape::for_storage(JavaType::Named{name:"java.lang.Object".into(),args:vec![]}),"new".into(),None,None,None);target.record_construction(&lifted);
+  assert!(matches!(target.construction_kind(),NewConstructionKind::Anonymous(Some(_))));assert!(crate::emit::emit_expr(&crate::call_lowering::apply_new_target_with_facts(&target,vec![],&FactSet::default())).contains("compile_error!"));
+  let generated=Expr::New{origin:Default::default(),ty:JavaType::Named{name:"java.lang.Object".into(),args:vec![]},infer_type_arguments:false,qualifier:None,args:vec![],body:None,resolved:None};target.record_construction(&generated);assert!(matches!(target.construction_kind(),NewConstructionKind::Plain));assert!(crate::emit::emit_expr(&crate::call_lowering::apply_new_target_with_facts(&target,vec![],&FactSet::default())).contains("JavaPlainObject::new"));
+ }
+ #[test]fn anonymous_construction_native_collection_shortcuts_do_not_erase_bodies(){
+  let source=include_str!("../tests/fixtures/NativeAnonymousConstructorGuardProbe.java");let output=crate::translate_source(source);
+  let owner=&output.rust[output.rust.find("impl NativeAnonymousConstructorGuardProbe {").unwrap()..];
+  for method in ["__static_values", "__static_mapping", "__static_entry"] {
+   let start=owner.find(&format!("pub fn {method}(")).unwrap();let section=&owner[start..];let end=section.find("\n    pub fn ").unwrap_or(section.len());let body=&section[..end];
+   assert!(body.contains("compile_error!("),"{method} must reject the unsupported construction: {body}");
+   assert!(!body.contains("Default::default()"),"{method} must not silently construct a default value");
+  }
+ }
+ #[test]fn anonymous_construction_ordinary_native_returns_reject_each_body(){
+  // Static collection fields may encounter an independent allocation-adapter
+  // gate first. Ordinary returns exercise each anonymous-body gate directly.
+  let output=crate::translate_source(r#"import java.util.*;
+public class OrdinaryNativeAnonymousProbe {
+ static List<String> values(){return new ArrayList<String>(){@Override public boolean isEmpty(){return false;}};}
+ static Map<String,String> mapping(){return new HashMap<String,String>(){@Override public boolean isEmpty(){return false;}};}
+ static Map.Entry<String,String> entry(){return new AbstractMap.SimpleEntry<String,String>("key","value"){@Override public String getKey(){return "override";}};}
+ public static void main(String[] args){System.out.println(!values().isEmpty()&&!mapping().isEmpty()&&entry().getKey().equals("override")?0:1);}
+}
+"#);
+  let owner=&output.rust[output.rust.find("impl OrdinaryNativeAnonymousProbe {").unwrap()..];
+  for method in ["values", "mapping", "entry"] {
+   let start=owner.find(&format!("pub fn {method}(")).unwrap();let section=&owner[start..];let end=section.find("\n    pub fn ").unwrap_or(section.len());let body=&section[..end];
+   assert!(body.contains("compile_error!(\"unsupported Java expression: anonymous class body"),"{method} needs its own anonymous-body diagnostic: {body}");
+   assert!(!body.contains("Default::default()"));
+  }
+ }
+ #[test]fn anonymous_construction_outer_queue_body_is_not_an_inner_comparator(){
+  let output=crate::translate_source(include_str!("../tests/fixtures/AnonymousQueueLambdaProbe.java"));let owner=output.rust.find("impl AnonymousQueueLambdaProbe {").unwrap();let body=&output.rust[owner..];let main=body.find("pub fn main(").unwrap();let body=&body[main..];assert!(body.contains("compile_error!(\"unsupported Java expression: anonymous class body"));
+ }
+ #[test]fn anonymous_construction_constructor_reference_is_body_free(){
+  let output=crate::translate_source(include_str!("../tests/fixtures/PlainObjectConstructorReferenceProbe.java"));assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);assert!(!output.rust.contains("Object construction has no body-free construction proof"));assert!(!output.rust.contains("anonymous construction requires"));
+ }
+ #[test]fn anonymous_construction_plain_source_Object_shadow_keeps_source_constructor(){
+  let source="class Object {int value=11;}class SourceObjectConstructionProbe {static Object make(){return new Object();}static int run(){return make().value;}}";
+  let output=crate::translate_source(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);let owner=output.rust.find("impl SourceObjectConstructionProbe {").unwrap();let section=&output.rust[owner..];let make=section.find("pub fn make()").unwrap();let section=&section[make..];let section=&section[..section.find("pub fn run()").unwrap()];assert!(!section.contains("JavaPlainObject::new"));assert!(!section.contains("compile_error!"));
+ }
+ #[test]fn anonymous_construction_unsupported_bodies_do_not_emit_plain_or_runtime_anonymous_fallback(){
+  for (name,source) in [("AnonymousObjectEqualsProbe",include_str!("../tests/fixtures/AnonymousObjectEqualsProbe.java")),("AnonymousInterfaceEqualsProbe",include_str!("../tests/fixtures/AnonymousInterfaceEqualsProbe.java"))]{let output=crate::translate_source(source);assert!(output.rust.contains("compile_error!(\"unsupported Java expression: anonymous class body"));let owner=output.rust.find(&format!("impl {name} {{")).unwrap();let section=&output.rust[owner..];let make=section.find("pub fn make()").unwrap();let section=&section[make..];let section=&section[..section.find("pub fn run()").unwrap()];assert!(!section.contains("JavaPlainObject::new"));assert!(!section.contains("::anonymous()"));}
+ }
 }

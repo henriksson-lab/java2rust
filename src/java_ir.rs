@@ -392,6 +392,9 @@ pub enum Expr {
         resolved: Option<ResolvedCall>,
     },
     New {
+        /// Original syntax provenance, independent of constructor resolution.
+        /// A synthetic expression does not acquire original Java authority.
+        origin: crate::original_java_authority::NewExprOrigin,
         ty: JavaType,
         /// True for Java diamond syntax (`new Type<>(...)`), distinct from
         /// constructing a raw generic type (`new Type(...)`).
@@ -749,7 +752,7 @@ mod tests {
     #[test]
     fn qualified_new_receiver_mentions_this() {
         let block = Block {
-            statements: vec![Stmt::Expr(Expr::New {
+            statements: vec![Stmt::Expr(Expr::New { origin: Default::default(),
                 infer_type_arguments: false,
                 ty: JavaType::Named {
                     name: "Inner".to_string(),

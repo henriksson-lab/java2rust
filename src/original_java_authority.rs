@@ -23,17 +23,59 @@ pub struct OriginalTypeUseId {
     end: usize,
     role: String,
 }
+
+/// An anonymous class has no named source declaration. Its original creation
+/// and body ranges, not a fabricated Java name, identify its lexical owner.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OriginalAnonymousClassId {
+    unit: Arc<str>,
+    construction_start: usize,
+    construction_end: usize,
+    body_start: usize,
+    body_end: usize,
+    lexical_owners: Vec<String>,
+    enclosing_callable: Option<(usize, usize)>,
+}
+impl std::fmt::Debug for OriginalAnonymousClassId {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("OriginalAnonymousClassId")
+            .field("construction",&self.construction_byte_range())
+            .field("body",&self.body_byte_range())
+            .field("owners",&self.lexical_owners).finish()
+    }
+}
+impl OriginalAnonymousClassId {
+    pub fn construction_byte_range(&self)->std::ops::Range<usize>{self.construction_start..self.construction_end}
+    pub fn body_byte_range(&self)->std::ops::Range<usize>{self.body_start..self.body_end}
+    pub fn original_construction(&self)->&str{&self.unit[self.construction_byte_range()]}
+    /// Nearest lexical source callable (including lambdas), potentially across
+    /// a class-body boundary. This is NOT JVM getEnclosingMethod/Constructor:
+    /// field initialization has its own execution frame despite lexical scope.
+    pub fn enclosing_callable(&self)->Option<(usize,usize)>{self.enclosing_callable}
+}
+#[derive(Debug,Clone,Default,PartialEq,Eq)]
+pub struct NewExprOrigin {
+    source_span: Option<crate::diagnostics::Span>,
+    anonymous: Option<OriginalAnonymousClassId>,
+}
+impl NewExprOrigin {
+    pub(crate) fn parsed(span:crate::diagnostics::Span)->Self{Self{source_span:Some(span),anonymous:None}}
+    pub fn anonymous_class(&self)->Option<&OriginalAnonymousClassId>{self.anonymous.as_ref()}
+    pub fn source_span(&self)->Option<crate::diagnostics::Span>{self.source_span}
+}
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct OriginalSyntaxIndex {
     unit: Arc<str>,
     valid_syntax: bool,
     uses: Vec<OriginalTypeUseId>,
     named_declarations: Vec<OriginalDeclarationId>,
+    anonymous_classes: Vec<OriginalAnonymousClassId>,
 }
 impl OriginalSyntaxIndex {
     pub fn type_uses(&self) -> &[OriginalTypeUseId] {
         &self.uses
     }
+    pub fn anonymous_classes(&self)->&[OriginalAnonymousClassId]{&self.anonymous_classes}
     pub(crate) fn declaration_at(
         &self,
         span: crate::diagnostics::Span,
@@ -65,6 +107,50 @@ impl OriginalSyntaxIndex {
             .nth(index)
     }
     pub(crate) fn attach_members(&self, types: &mut [crate::java_ir::TypeDecl]) {
+        use crate::java_ir::{Block,Expr,LambdaBody,Member,Stmt,SwitchLabel};
+        fn expr(value:&mut Expr,index:&Arc<OriginalSyntaxIndex>){
+            match value {
+                Expr::FieldAccess(v,_)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
+                Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
+                Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
+                Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
+                Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
+                Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
+                Expr::Call{receiver,args,..}=>{if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
+                Expr::New{origin,qualifier,args,body,..}=>{
+                    origin.anonymous=if body.is_some(){origin.source_span.and_then(|span|index.anonymous_classes.iter().find(|id|id.construction_start==span.start()&&id.construction_end==span.end()).cloned())}else{None};
+                    if let Some(v)=qualifier{expr(v,index);}for v in args{expr(v,index);}
+                    if let Some(body)=body{for value in body{member(value,index);}}
+                },
+                Expr::Lambda{body,..}=>match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)},
+                Expr::MethodReference{receiver,..}=>if let Some(v)=receiver{expr(v,index);},
+                Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+            }
+        }
+        fn stmt(value:&mut Stmt,index:&Arc<OriginalSyntaxIndex>){
+            match value{
+                Stmt::VarDecl{initializer,..}|Stmt::Return(initializer)=>if let Some(v)=initializer{expr(v,index);},
+                Stmt::Assign{target,value}=>{expr(target,index);expr(value,index);},
+                Stmt::Expr(v)|Stmt::Throw(v)=>expr(v,index),
+                Stmt::If{condition,then_block,else_block}=>{expr(condition,index);block(then_block,index);if let Some(b)=else_block{block(b,index);}},
+                Stmt::While{condition,body,..}|Stmt::DoWhile{condition,body,..}=>{expr(condition,index);block(body,index);},
+                Stmt::For{init,condition,update,body,..}=>{for v in init{stmt(v,index);}if let Some(v)=condition{expr(v,index);}for v in update{expr(v,index);}block(body,index);},
+                Stmt::EnhancedFor{iterable,body,..}=>{expr(iterable,index);block(body,index);},
+                Stmt::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}for v in &mut case.statements{stmt(v,index);}}},
+                Stmt::Try{resources,body,catches,finally_block}=>{for v in resources{stmt(v,index);}block(body,index);for c in catches{block(&mut c.body,index);}if let Some(b)=finally_block{block(b,index);}},
+                Stmt::LocalType(t)=>walk(t,index),
+                Stmt::ConstructorInvocation{args,..}=>for v in args{expr(v,index);},
+                Stmt::Block(b)|Stmt::LabeledBlock{body:b,..}=>block(b,index),
+                Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
+            }
+        }
+        fn block(value:&mut Block,index:&Arc<OriginalSyntaxIndex>){for v in &mut value.statements{stmt(v,index);}}
+        fn member(value:&mut Member,index:&Arc<OriginalSyntaxIndex>){match value{
+            Member::Field(field)=>{field.original_type_use=index.declaration_at(field.span).cloned();if let Some(v)=&mut field.initializer{expr(v,index);}},
+            Member::Method(method)=>{method.original_type_context=Some(index.clone());if let Some(b)=&mut method.body{block(b,index);}},
+            Member::Constructor(ctor)=>{ctor.original_type_context=Some(index.clone());if let Some(b)=&mut ctor.body{block(b,index);}},
+            Member::Type(t)=>walk(t,index),Member::Unsupported{..}=>{},
+        }}
         fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
             if let Some(names) = &mut ty.source_names {
                 names.original_declaration = index.named_declarations.iter().find(|d|
@@ -72,21 +158,8 @@ impl OriginalSyntaxIndex {
                     && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration")
                 ).cloned();
             }
-            for member in &mut ty.members {
-                match member {
-                    crate::java_ir::Member::Field(field) => {
-                        field.original_type_use = index.declaration_at(field.span).cloned()
-                    }
-                    crate::java_ir::Member::Method(method) => {
-                        method.original_type_context = Some(index.clone())
-                    }
-                    crate::java_ir::Member::Constructor(ctor) => {
-                        ctor.original_type_context = Some(index.clone())
-                    }
-                    crate::java_ir::Member::Type(child) => walk(child, index),
-                    _ => {}
-                }
-            }
+            for value in &mut ty.members{member(value,index);}
+            for init in &mut ty.static_init_blocks{block(&mut init.block,index);}
         }
         let shared = Arc::new(self.clone());
         for ty in types {
@@ -100,7 +173,28 @@ impl OriginalSyntaxIndex {
             owners: &mut Vec<String>,
             out: &mut Vec<OriginalTypeUseId>,
             declarations: &mut Vec<OriginalDeclarationId>,
+            anonymous: &mut Vec<OriginalAnonymousClassId>,
         ) {
+            let lambda_frame=node.kind()=="lambda_expression";
+            if lambda_frame{owners.push(format!("lambda_expression@{}",node.start_byte()));}
+            let anonymous_body = (node.kind()=="object_creation_expression").then(|| {
+                let mut cursor=node.walk();
+                node.named_children(&mut cursor).find(|child|child.kind()=="class_body")
+            }).flatten();
+            if let Some(body)=anonymous_body {
+                let mut at=node.parent();let mut callable=None;
+                while let Some(parent)=at {
+                    if matches!(parent.kind(),"method_declaration"|"constructor_declaration"|"lambda_expression") {
+                        callable=Some((parent.start_byte(),parent.end_byte()));break;
+                    }
+                    at=parent.parent();
+                }
+                anonymous.push(OriginalAnonymousClassId {
+                    unit:source.clone(),construction_start:node.start_byte(),construction_end:node.end_byte(),
+                    body_start:body.start_byte(),body_end:body.end_byte(),
+                    lexical_owners:owners.clone(),enclosing_callable:callable,
+                });
+            }
             let name = node
                 .child_by_field_name("name")
                 .and_then(|n| source.get(n.byte_range()))
@@ -186,19 +280,24 @@ impl OriginalSyntaxIndex {
             }
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
-                walk(child, source, owners, out, declarations);
+                let enters_anonymous_body=anonymous_body.is_some_and(|body|body==child);
+                if enters_anonymous_body{owners.push(format!("anonymous_class@{}",node.start_byte()));}
+                walk(child, source, owners, out, declarations, anonymous);
+                if enters_anonymous_body{owners.pop();}
             }
             if owner {
                 owners.pop();
             }
+            if lambda_frame{owners.pop();}
         }
         let mut result = Self {
             unit: Arc::from(source),
             valid_syntax: !root.has_error(),
             uses: Vec::new(),
             named_declarations: Vec::new(),
+            anonymous_classes: Vec::new(),
         };
-        walk(root, &Arc::from(source), &mut Vec::new(), &mut result.uses, &mut result.named_declarations);
+        walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes);
         result
     }
 }
@@ -256,6 +355,49 @@ pub struct VerifiedOriginalEnvironment {
     sources: BTreeMap<PathBuf, String>,
     bindings: Vec<OwnedBinding>,
     object_equals: Vec<OwnedObjectEquals>,
+    anonymous_classes: Vec<OwnedAnonymousClass>,
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+struct OwnedAnonymousClass {
+    source:PathBuf,new_start_utf16:usize,new_end_utf16:usize,
+    body_start_utf16:usize,body_end_utf16:usize,binary_owner:String,
+    base_descriptor:String,expression_descriptor:String,constructor:String,
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct VerifiedAnonymousClass {
+    original:OriginalAnonymousClassId,
+    binary_owner:String,
+    base_descriptor:String,
+    expression_descriptor:String,
+    constructor:String,
+    equals_dispatch:Option<VerifiedObjectEqualsDispatch>,
+}
+impl VerifiedAnonymousClass {
+    pub fn original(&self)->&OriginalAnonymousClassId{&self.original}
+    pub fn binary_owner(&self)->&str{&self.binary_owner}
+    pub fn base_descriptor(&self)->&str{&self.base_descriptor}
+    pub fn expression_descriptor(&self)->&str{&self.expression_descriptor}
+    pub fn constructor(&self)->&str{&self.constructor}
+    pub fn equals_dispatch(&self)->Option<&VerifiedObjectEqualsDispatch>{self.equals_dispatch.as_ref()}
+}
+/// Attribution only. This does not prove a lifted carrier or emitted method.
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub struct VerifiedAnonymousClassContext {
+    environment:Arc<VerifiedOriginalEnvironment>,
+    classes:Vec<VerifiedAnonymousClass>,
+}
+impl VerifiedAnonymousClassContext {
+    pub fn classes(&self)->&[VerifiedAnonymousClass]{&self.classes}
+    pub fn same_universe(&self,other:&Self)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    /// Original-site attribution only. Retaining/cloning an origin does not
+    /// authenticate a rewritten base/body, lifted carrier or emitted method.
+    /// Those require a separate current-body/construction/emission receipt.
+    pub fn class_for_new(&self,expr:&crate::java_ir::Expr)->Option<&VerifiedAnonymousClass>{
+        let crate::java_ir::Expr::New{origin,body:Some(_),..}=expr else{return None};
+        let id=origin.anonymous_class()?;let span=origin.source_span()?;
+        if id.construction_start!=span.start()||id.construction_end!=span.end(){return None;}
+        self.classes.iter().find(|value|value.original==*id)
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OwnedObjectEquals {
@@ -487,6 +629,7 @@ impl VerifiedOriginalEnvironment {
         let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
         let mut bindings = Vec::new();
         let mut object_equals = Vec::new();
+        let mut anonymous_classes = Vec::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
@@ -534,6 +677,16 @@ impl VerifiedOriginalEnvironment {
                     descriptor:fields[10].clone(),
                 });
             }
+            if kind=="ANONYMOUS_CLASS"&&fields.len()==9 {
+                let name=fields[0].strip_prefix("file://").ok_or("anonymous source URI not file")?;
+                if name.contains('%'){return Err("encoded anonymous source URI not admitted".into());}
+                let source=PathBuf::from(name).canonicalize().map_err(|e|e.to_string())?;
+                if !sources.contains_key(&source){return Err("unlisted anonymous source".into());}
+                let position=|n:usize|fields[n].parse().map_err(|_|"bad anonymous position");
+                anonymous_classes.push(OwnedAnonymousClass{source,new_start_utf16:position(1)?,new_end_utf16:position(2)?,
+                    body_start_utf16:position(3)?,body_end_utf16:position(4)?,binary_owner:fields[5].clone(),
+                    base_descriptor:fields[6].clone(),expression_descriptor:fields[7].clone(),constructor:fields[8].clone()});
+            }
         }
         Ok(Self {
             // Only completed, validated actual execution mints this witness.
@@ -544,6 +697,7 @@ impl VerifiedOriginalEnvironment {
             sources,
             bindings,
             object_equals,
+            anonymous_classes,
         })
     }
     pub fn validate_unchanged(&self) -> Result<(), String> {
@@ -1167,6 +1321,44 @@ pub struct VerifiedRawCollectionContext {
     type_uses: Vec<VerifiedTypeUse>,
 }
 impl VerifiedOriginalEnvironment {
+    pub fn anonymous_class_context(self:&Arc<Self>,units:&[(PathBuf,&crate::parser::ParsedProgram)]) -> Result<VerifiedAnonymousClassContext,String>{
+        // Reuse complete original-source, syntax and execution validation.
+        let _=self.object_equals_context(units)?;
+        let mut indexes=BTreeMap::new();
+        for (path,unit) in units{indexes.insert(path.canonicalize().map_err(|e|e.to_string())?,&unit.original_syntax);}
+        let mut classes=Vec::new();
+        for observation in &self.anonymous_classes{
+            let index=indexes.get(&observation.source).ok_or("anonymous source missing")?;
+            let range=|a,b|Some((utf16_to_original_utf8(&index.unit,a)?,utf16_to_original_utf8(&index.unit,b)?));
+            let Some((start,end))=range(observation.new_start_utf16,observation.new_end_utf16)else{return Err("anonymous construction range invalid".into())};
+            let Some((body_start,body_end))=range(observation.body_start_utf16,observation.body_end_utf16)else{return Err("anonymous body range invalid".into())};
+            let Some(original)=index.anonymous_classes.iter().find(|id|id.construction_start==start&&id.construction_end==end&&id.body_start==body_start&&id.body_end==body_end).cloned()else{
+                // For example, enum constant bodies have a different original
+                // syntax contract. They do not become named/anonymous-new proof.
+                continue;
+            };
+            if classes.iter().any(|v:&VerifiedAnonymousClass|v.original==original){return Err("duplicate anonymous class observation".into());}
+            let mut matching=self.object_equals.iter().filter(|v|v.source==observation.source&&v.binary_owner==observation.binary_owner
+                &&v.start_utf16==observation.body_start_utf16&&v.end_utf16==observation.body_end_utf16);
+            let selected=matching.next();if matching.next().is_some(){return Err("duplicate anonymous equals observation".into());}
+            let equals_dispatch=selected.and_then(|v|match v.outcome.as_str(){
+                "OBJECT" if v.method_owner=="java.lang.Object"&&v.descriptor=="(java.lang.Object)boolean"=>Some(VerifiedObjectEqualsDispatch::ObjectIdentity),
+                "SOURCE" if v.descriptor=="(java.lang.Object)boolean"=>{
+                    let source=v.method_source.as_ref()?;let method_index=indexes.get(source)?;
+                    let a=utf16_to_original_utf8(&method_index.unit,v.method_start_utf16?)?;
+                    let b=utf16_to_original_utf8(&method_index.unit,v.method_end_utf16?)?;
+                    let mut methods=method_index.named_declarations.iter().filter(|d|d.kind=="method_declaration"&&d.start==a&&d.end==b);
+                    let method=methods.next()?.clone();if methods.next().is_some(){return None;}
+                    Some(VerifiedObjectEqualsDispatch::Source{declaration:method})
+                },_=>None,
+            });
+            classes.push(VerifiedAnonymousClass{original,binary_owner:observation.binary_owner.clone(),
+                base_descriptor:observation.base_descriptor.clone(),expression_descriptor:observation.expression_descriptor.clone(),
+                constructor:observation.constructor.clone(),equals_dispatch});
+        }
+        self.validate_unchanged()?;
+        Ok(VerifiedAnonymousClassContext{environment:self.clone(),classes})
+    }
     pub fn object_equals_context(self: &Arc<Self>, units: &[(PathBuf,&crate::parser::ParsedProgram)]) -> Result<VerifiedObjectEqualsContext,String> {
         self.validate_unchanged()?;
         let mut indexes = BTreeMap::new();
@@ -1619,6 +1811,91 @@ mod execution_witness_tests {
             ..Default::default()
         });
         assert!(facts.original_raw_collection_context.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod anonymous_origin_contracts {
+    use super::*;
+    use crate::java_ir::{Expr,Member,Stmt};
+    fn creation(parsed:&crate::parser::ParsedProgram)->&Expr {
+        parsed.program.types.iter().flat_map(|t|&t.members).find_map(|m|{
+            let Member::Method(method)=m else{return None};if method.name!="make"{return None;}
+            method.body.as_ref()?.statements.iter().find_map(|s|match s{Stmt::Return(Some(v@Expr::New{..}))=>Some(v),_=>None})
+        }).unwrap()
+    }
+    fn owned(source:&str,encoding:OriginalEncoding)->(PathBuf,Arc<VerifiedOriginalEnvironment>,crate::parser::ParsedProgram){
+        let root=std::env::temp_dir().join(format!("java2rust-anonymous-origin-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));std::fs::create_dir(&root).unwrap();let file=root.join("A.java");
+        let bytes=match encoding{OriginalEncoding::Utf8=>source.as_bytes().to_vec(),OriginalEncoding::Iso8859_1=>source.chars().map(|c|u8::try_from(c as u32).unwrap()).collect()};std::fs::write(&file,bytes).unwrap();
+        let env=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file],encoding,workspace:root.join("owned")}).unwrap());(root,env,crate::parser::parse_java_source(source))
+    }
+    #[test]fn anonymous_origin_empty_and_repeated_sites_are_distinct(){
+        let parsed=crate::parser::parse_java_source("class A {Object make(){return new Object(){};}Object second(){return new Object(){};}}");
+        assert!(!parsed.diagnostics.has_errors());let ids=parsed.original_syntax.anonymous_classes();assert_eq!(ids.len(),2);assert_ne!(ids[0],ids[1]);assert_eq!(ids[0].original_construction(),"new Object(){}");assert!(ids.iter().all(|id|id.enclosing_callable.is_some()));
+        let Expr::New{origin,body,..}=creation(&parsed)else{unreachable!()};assert!(body.as_ref().unwrap().is_empty());assert_eq!(origin.anonymous_class(),Some(&ids[0]));assert!(Arc::ptr_eq(&ids[0].unit,&parsed.original_syntax.unit));
+    }
+    #[test]fn anonymous_origin_nested_methods_share_original_index_and_own_lexical_frame(){
+        let source="class A {Object make(){return new Object(){public boolean equals(Object other){return other==null;}Object inner(){return new Object(){};}};}}";
+        let parsed=crate::parser::parse_java_source(source);let Expr::New{body:Some(body),..}=creation(&parsed)else{unreachable!()};let outer=parsed.program.types[0].members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let eq=body.iter().find_map(|m|if let Member::Method(m)=m{(m.name=="equals").then_some(m)}else{None}).unwrap();assert!(Arc::ptr_eq(outer.original_type_context.as_ref().unwrap(),eq.original_type_context.as_ref().unwrap()));
+        assert_eq!(parsed.original_syntax.anonymous_classes.len(),2);assert!(parsed.original_syntax.named_declarations.iter().filter(|d|d.raw_name=="equals").all(|d|d.lexical_owners.iter().any(|o|o.starts_with("anonymous_class@"))));
+    }
+    #[test]fn anonymous_origin_lambda_frame_is_distinct_from_enclosing_method(){
+        let source="class A {java.util.function.Supplier<Object> make(){return ()->new Object(){};}}";
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let id=&parsed.original_syntax.anonymous_classes()[0];assert!(id.lexical_owners.iter().any(|o|o.starts_with("lambda_expression@")));
+        let (start,end)=id.enclosing_callable().unwrap();assert_eq!(&source[start..end],"()->new Object(){}");
+    }
+    #[test]fn anonymous_origin_owned_binary_and_true_override_are_observed(){
+        let source="class A {static Object make(){return new Object(){public boolean equals(Object other){return other==null;}};}}";
+        let (root,env,parsed)=owned(source,OriginalEncoding::Utf8);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();let value=context.class_for_new(creation(&parsed)).unwrap();assert_eq!(value.binary_owner(),"A$1");assert!(matches!(value.equals_dispatch(),Some(VerifiedObjectEqualsDispatch::Source{..})));assert!(value.base_descriptor().contains("java.lang.Object"));assert_ne!(value.base_descriptor(),value.expression_descriptor());
+        let independent=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![root.join("A.java")],encoding:OriginalEncoding::Utf8,workspace:root.join("independent")}).unwrap()).anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();assert!(!context.same_universe(&independent));assert!(context.same_universe(&context.clone()));std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn anonymous_origin_source_Object_overload_and_source_base_are_not_native_aliases(){
+        let source="class A {static class Object{} static java.lang.Object make(){return new java.lang.Object(){public boolean equals(Object other){return true;}};}}";
+        let (root,env,parsed)=owned(source,OriginalEncoding::Utf8);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();assert!(matches!(context.class_for_new(creation(&parsed)).unwrap().equals_dispatch(),Some(VerifiedObjectEqualsDispatch::ObjectIdentity)));std::fs::remove_dir_all(root).unwrap();
+        let source="class A {static class Object{} static Object make(){return new Object(){};}}";let(root,env,parsed)=owned(source,OriginalEncoding::Utf8);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();assert!(context.class_for_new(creation(&parsed)).unwrap().base_descriptor().contains("SOURCE"));std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn anonymous_origin_raw_unicode_and_Latin1_offsets_survive_owned_mapping(){
+        for(encoding,marker)in[(OriginalEncoding::Utf8,"é😀"),(OriginalEncoding::Iso8859_1,"é")]{let source=format!("class A {{String marker=\"{marker}\\u0061\";Object make(){{return new Object(){{}};}}}}");let(root,env,parsed)=owned(&source,encoding);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();let value=context.class_for_new(creation(&parsed)).unwrap();assert_eq!(value.original().original_construction(),"new Object(){}");assert_eq!(value.original().construction_byte_range().start,source.find("new Object").unwrap());assert!(matches!(value.equals_dispatch(),Some(VerifiedObjectEqualsDispatch::ObjectIdentity)));std::fs::remove_dir_all(root).unwrap();}
+    }
+    // This original is valid Java, but keyword Unicode preprocessing is an
+    // existing parser gap. Keep it Pending, never mint original authority.
+    #[test]fn anonymous_origin_escaped_keyword_remains_pending_lexical_gap(){
+        let source="class A {String marker=\"é😀\";Object make(){return n\\u0065w Object(){};}}";
+        let(root,env,parsed)=owned(source,OriginalEncoding::Utf8);assert!(parsed.diagnostics.has_errors());
+        assert!(env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).is_err());std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn anonymous_origin_unknown_wrong_span_and_stale_source_do_not_gain_observations(){
+        let source="class A {Object make(){return new Object(){};}Object second(){return new Object(){};}}";let(root,env,parsed)=owned(source,OriginalEncoding::Utf8);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();let mut expr=creation(&parsed).clone();if let Expr::New{origin,..}=&mut expr{origin.anonymous=Some(parsed.original_syntax.anonymous_classes[1].clone());}assert!(context.class_for_new(&expr).is_none());if let Expr::New{origin,..}=&mut expr{*origin=Default::default();}assert!(context.class_for_new(&expr).is_none());std::fs::write(root.join("A.java"),source.replace("second","renamed")).unwrap();assert!(env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).is_err());std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn anonymous_origin_argument_scope_is_outside_body_scope_and_lexical_is_not_reflection(){
+        let source="import java.util.List;class A {static class Base {static class List<T>{}Base(java.util.function.Supplier<Object> value){}}Object make(){return new Base(()->new Object(){List<String> argumentValue;}){List<String> bodyValue;Object field=new Object(){};Object inside(){return new Object(){};}};}}";
+        let(root,env,parsed)=owned(source,OriginalEncoding::Utf8);assert!(!parsed.diagnostics.has_errors());
+        let ids=parsed.original_syntax.anonymous_classes();assert_eq!(ids.len(),4);
+        let outer=ids.iter().find(|id|source[id.body_byte_range()].contains("bodyValue")).unwrap();
+        let argument=ids.iter().find(|id|source[id.body_byte_range()].contains("argumentValue")).unwrap();
+        let marker=format!("anonymous_class@{}",outer.construction_start);
+        assert!(!argument.lexical_owners.contains(&marker));assert!(argument.lexical_owners.iter().any(|o|o.starts_with("lambda_expression@")));
+        let uses=env.bind_index(&root.join("A.java"),&parsed.original_syntax).unwrap();
+        let arg=uses.iter().find(|u|u.original.declaration.raw_name=="argumentValue").unwrap();
+        let body=uses.iter().find(|u|u.original.declaration.raw_name=="bodyValue").unwrap();
+        assert!(!arg.original.declaration.lexical_owners.contains(&marker));assert!(body.original.declaration.lexical_owners.contains(&marker));
+        assert!(arg.selected_type().contains("java.util.List"));assert!(body.selected_type().contains("A$Base$List"));
+        let field_start=source.find("field=new Object").unwrap()+"field=".len();let field=ids.iter().find(|id|id.construction_start==field_start).unwrap();
+        let(a,b)=field.enclosing_callable().unwrap();assert!(source[a..b].starts_with("Object make"),"lexical ancestor only, not JVM execution/enclosing-method claim");
+        let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();assert_eq!(context.classes().len(),4);
+        assert_eq!(context.classes().iter().map(|v|v.binary_owner()).collect::<std::collections::BTreeSet<_>>().len(),4);std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn anonymous_origin_original_site_observation_does_not_authenticate_rewritten_body_or_base(){
+        let source="class A {Object make(){return new Object(){public boolean equals(Object other){return true;}};}}";
+        let(root,env,parsed)=owned(source,OriginalEncoding::Utf8);let context=env.anonymous_class_context(&[(root.join("A.java"),&parsed)]).unwrap();let mut changed=creation(&parsed).clone();
+        if let Expr::New{ty,body,..}=&mut changed{*ty=crate::java_ir::JavaType::Named{name:"java.util.ArrayList".into(),args:vec![]};body.as_mut().unwrap().clear();}
+        let original=context.class_for_new(&changed).unwrap();assert!(original.base_descriptor().contains("java.lang.Object"));
+        assert!(matches!(crate::call_plan::NewConstructionKind::for_expression(&changed),crate::call_plan::NewConstructionKind::Anonymous(Some(_))));
+        // This API reports the original site. It grants no current-body or
+        // constructor/emission permission, and publishes no capability.
         std::fs::remove_dir_all(root).unwrap();
     }
 }
