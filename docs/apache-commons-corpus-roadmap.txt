@@ -2,6 +2,66 @@ Apache Commons corpus roadmap — 2026-11-03
 
 Current checked state
 
+CURRENT MAIN — CHECKED ERASURE CARRIERS AND PURE LOOKUP REUSE
+Goal ACTIVE, acceptance2/8. Code commit5f8617f3ddf8c539aa81c8b3e5b0d9c77d2ed7e6
+preserves an already-consumed exception Result through synchronized erased-header
+construction and Some. A fresh call still needs its own propagation; this does
+not widen storage or invent Sync identity. The unchanged supported Integer parse
+oracle formerly had3 actual Rust errors; both assemblies now pass success,
+NumberFormatException, null/false alternatives, exact evaluation traces and prior
+saved-header identity after failure. The separate Clob/Reader provider/Send+Sync
+gaps remain required; fixing the marker is not CSV acceptance.
+
+Pure modeled external-method projections share a bounded cache under one exact
+immutable FactSet frame, keyed by complete owner/lookup name/arity. Contextual
+source/binder/inventory/instantiation decisions remain outside it. Runtime class
+support reuses one existing local hierarchy index only for its actual named,
+empty-argument declaration queries; this is not a general generic-type cache.
+Original anonymous naming/metadata and prior map/set/array fixes are preserved.
+One historical exact00b6 first-three-output experiment observed593.937s versus
+497.355s (-16.26% wall, -55.35% emit_lower), with complete Rust bytes identical.
+This is one paired prefix measurement, not a full-corpus speed guarantee.
+Current91dc pure-performance controls also compared all6 full standalone outputs
+and the same6 full batch outputs/complete diagnostics exactly (12 logical pairs).
+
+Main41473 terminal/reaped0:23 focused checks PASS (7 performance,3 marker,
+2 actual marker runtime assemblies,11 anonymous preservation), check--tests0,
+normal build0 and opt1 build0. All2829 SHA/raw-mode/census inputs independently
+rechecked unchanged. The normal opt0 producer is406736a2899b5ce654db897ac4f8497fa0e83237b9614ed648fbab0bbe1833db.
+Actual opt1/debug0/testfalse/assertions+overflow producer:
+.tmp/commons-sweep/s41/r35-producer/frozen/translator-r35-opt
+SHA256 c069debedc8658773b3f761e955477c17135d430c4c6d877f226a7e11c9ff529.
+
+R35 freezes ALL2829 tracked files, including compile-time test/helper/doc inputs,
+with exact bytes/raw modes from the verified main build and exact committed Git
+blobs/executable bits. Code commit5f8617f is the literal source-equivalent commit;
+this later documentation checkpoint is separate. Freeze80149 terminal/reaped0.
+Evidence: perf-marker-main-integration/{final-main-audit,committed-source-proof,
+applied-components}.json and r35-producer/{producer,source-context,
+source-equivalent-commit,freeze-result}.json under S41.
+
+Fresh R35 full first-five measurements are LIVE91915, starting with full26 CLI;
+all26/8/47/57/80 source scopes and Codec128 resources remain required. Mandatory
+ALL12 preservation is LIVE96756 on the SAME frozen source/producer, ZERO dependency
+skips and CSV mandatory. Original322 helper/caller files and899 pin files are
+guarded;4 helper scripts changed in the prior committed anonymous batch while
+all original Java/Rust callers remain unchanged. No fresh broad PASS is claimed.
+C1 full253 IO remains LIVE12162 on exact00b6 (last135 complete); timing estimates
+show a restart would now take longer, so it is retained without supersession.
+
+Private RNGv21 full8 still has3 factory errors despite javac0/gen0/parse0/invalid0.
+Logging-only replay emits8/8 Rust files byte-identical to v21; it proves exact
+global emission ownership and ready provider contracts, then rejects an original
+site-replay gate. The per-file emission-scope hypothesis was withdrawn. An actual
+full8+unchanged9-case alias caller has Java0 twice but14 Rust errors across birth,
+mutable formal/identity reborrowing and stream.spliterator/cursor APIs. Actual
+Counter uses safe Rc outer companions; no generic-shim reentry failure is proved.
+A shared settled interface/override/companion argument ABI needs a current minimal
+baseline before implementation. Primitive stream factories, full stream cursor/
+parallel/lifecycle behavior and full original oracles remain required, not waived.
+Evidence: rng-known-managed-v21-production-control/classified-results.json and
+rng-source-alias-reentry-production/wholepath-audit.json. All under S41.
+
 CURRENT MAIN — ORIGINAL STATELESS ANONYMOUS REFERENCES
 Goal ACTIVE, acceptance2/8. Proven static-context, stateless anonymous Object or
 flat nongeneric source-interface implementations now lift before canonical
