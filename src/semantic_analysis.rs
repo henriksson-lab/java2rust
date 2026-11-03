@@ -7993,6 +7993,7 @@ mod tests {
     fn type_with_bound(name: &str, bound: JavaType) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),
             type_params: vec!["T".to_string()],

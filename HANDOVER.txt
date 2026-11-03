@@ -1,6 +1,50 @@
 Apache Commons translation handover — 2026-11-03
 Workspace: /data/henriksson/github/claude/new_java2rust
 
+CURRENT MAIN — ORIGINAL STATELESS ANONYMOUS REFERENCES
+Goal ACTIVE, acceptance2/8. Proven static-context, stateless anonymous Object or
+flat nongeneric source-interface implementations now lift before canonical
+preparation. The carrier has a Java-unwritable compiler key, exact original-site,
+body/layout/constructor receipts and actual emitted companion/factory inventory.
+No fake Java aliases or guessed class names authorize dispatch. Original reference
+identity, equals override and known anonymous class naming survive header copies,
+interface erasure and transport. Captures/state, generic interfaces, arbitrary
+reference method bodies and general constructors remain required pending work.
+
+Lexical primitive-static field accesses retain exact original declaring/field
+identities. Reads and ordinary/value assignments, compound assignments and pre/
+post updates share the proved storage location; exact Java locals still shadow
+fields. Two independent root counterexamples blocked earlier promotion: nested
+same-leaf owners updated the wrong owner's counter, and CallCount/call_count
+aliasing first wrote a parameter, then assigned a getter. Both are repaired.
+
+Main controller45397 terminal/reaped0: all15 assembly controls,11 focused library
+contracts and2 runtime outer tests PASS; each runtime assembly executes all6
+unchanged originals (12 assembly executions). check--tests0 and normal build0.
+All2827 SHA/filesystem-mode/census inputs independently rechecked unchanged.
+Packet39 preserves prior map/query staging and set-copy/array changes. One raw
+mode difference from private source is explicit: main usage.rs0644 is retained
+(private0664); Git executable bits agree. No byte/binary equivalence is inferred
+from that private run. Actual main normal opt0/debug0/testfalse producer:
+.tmp/commons-sweep/s41/anonymous-stage2-repaired-main-integration/frozen/translator-anonymous-stage2-main
+SHA256 8b4fec6e2cf20bb777d7177c3f04f75cb3d4bb51193094d830a915a7689a375c.
+Evidence: anonymous-stage2-repaired-main-integration/{applied-packet,results,
+final-main-audit}.json; private sealed-repaired-r4/HANDOVER.json. All under S41.
+This is framework progress, not full CLI/RNG or other corpus acceptance. R34
+preservation below predates this batch; fresh broad preservation remains required.
+
+Parallel next batches: current91dc private performance changes pass7 focused
+checks/check--tests/opt1 build; complete output comparisons are still separate.
+A supported native Sync-erasure conditional reduction has a sealed marker repair
+with3 focused and2 actual runtime checks; it is not yet integrated. CSV still
+requires native Clob/Reader domain/provider and array-backed Iterable rewrites.
+A fresh exact8 RNG private-v21 measurement has javac0/gen0/parse0/invalid0 but the
+same3 factory E0308. Managed provider/access code exists; exact caller/provider
+proof loss is under diagnostic audit. The global emission plan already includes
+all selected units, so a per-file-only explanation is not established. Original
+sources, frozen producers and full scopes remain unchanged. C1 full253 IO remains
+live on exact00b6; no restart or new corpus acceptance is implied.
+
 CURRENT MAIN — FRESH HASHSET COPY CHILD ABI
 Goal ACTIVE, acceptance2/8. A selected native HashSet(Collection) copy can now
 lift its already-copied nonnull reference elements into the destination's nullable

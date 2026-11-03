@@ -12,6 +12,7 @@ pub(crate) fn outer_handle_companion_name(method: &str) -> String {
 
 /// All runtime class-token producers share original binary source identity.
 pub(crate) fn source_binary_class_name(ty: &TypeDecl, package: Option<&str>) -> String {
+    if let Some(origin)=&ty.compiler_anonymous_origin{return origin.binary_name().into();}
     if let Some(names) = &ty.source_names {
         return names.binary.clone();
     }
@@ -29,6 +30,7 @@ pub(crate) fn source_binary_class_name(ty: &TypeDecl, package: Option<&str>) -> 
 /// a dollar sign inside a source identifier must not be mistaken for nesting.
 pub(crate) fn record_source_type_names(package: Option<&str>, types: &mut [TypeDecl]) {
     fn record(ty: &mut TypeDecl, canonical_owner: &str, binary_owner: &str, nested: bool) {
+        if ty.compiler_anonymous_origin.is_some(){return;}
         let canonical = if canonical_owner.is_empty() {
             ty.name.clone()
         } else {
@@ -63,6 +65,7 @@ pub(crate) fn record_source_type_names(package: Option<&str>, types: &mut [TypeD
 /// Reconcile relative and already-qualified declarations without duplicating
 /// the lexical owner. Shared by emission inventories and declaration lookup.
 pub(crate) fn source_type_name_in_owner(name: &str, enclosing: Option<&str>) -> String {
+    if crate::anonymous_lifting::is_wire_owner(name){return name.into();}
     match enclosing {
         Some(owner) if !name.starts_with(&format!("{owner}.")) => format!("{owner}.{name}"),
         _ => name.to_string(),
@@ -108,6 +111,7 @@ pub(crate) fn java_accessor_method_reference_fallback_name(name: &str) -> bool {
 }
 
 pub(crate) fn rust_name_for_java_named_type(name: &str) -> String {
+    if let Some(name)=crate::anonymous_lifting::rust_owner_for_wire(name){return name;}
     if !name.contains('.') {
         if matches!(name, "Result" | "Option") {
             return format!("Java{name}");
@@ -514,6 +518,7 @@ mod tests {
     fn test_type(members: Vec<Member>) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "NameCollision".to_string(),
             type_params: Vec::new(),

@@ -13,6 +13,7 @@ pub struct FactSet {
     /// Optional actual owned-Java binding universe. Public JSON cannot mint it.
     pub original_raw_collection_context: Option<crate::original_java_authority::VerifiedRawCollectionContext>,
     pub original_object_equals_context: Option<crate::original_java_authority::VerifiedObjectEqualsContext>,
+    pub original_anonymous_class_context: Option<crate::original_java_authority::VerifiedAnonymousClassContext>,
     /// Selects the generated `JavaString` carrier for a translation unit.
     ///
     /// This is deliberately a whole-unit representation choice: a Java String
@@ -97,6 +98,7 @@ impl Default for FactSet {
         Self {
             original_raw_collection_context: None,
             original_object_equals_context: None,
+            original_anonymous_class_context: None,
             java_string_identity_representation: false,
             storage_strategies: crate::storage_strategy::StoragePlan::default(),
             source_hierarchy_carrier_variants: Default::default(),
@@ -2554,6 +2556,11 @@ impl FactSet {
         match (&self.original_object_equals_context,&other.original_object_equals_context) {
             (Some(left),Some(right)) if !left.same_universe(right)=>self.original_object_equals_context=None,
             (None,Some(right))=>self.original_object_equals_context=Some(right.clone()),
+            _=>{},
+        }
+        match (&self.original_anonymous_class_context,&other.original_anonymous_class_context) {
+            (Some(left),Some(right)) if !left.same_universe(right)=>self.original_anonymous_class_context=None,
+            (None,Some(right))=>self.original_anonymous_class_context=Some(right.clone()),
             _=>{},
         }
         // Either fact universe can be partial; no union of published proofs.

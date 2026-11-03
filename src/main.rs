@@ -3548,6 +3548,9 @@ fn install_owned_original_analysis(
             },
         )?,
     );
+    facts.original_anonymous_class_context = Some(environment.anonymous_class_context(
+        &parsed.iter().map(|(path,unit)|(path.clone(),unit)).collect::<Vec<_>>()
+    )?);
     facts.original_object_equals_context = Some(environment.object_equals_context(
         &parsed.iter().map(|(path,unit)|(path.clone(),unit)).collect::<Vec<_>>()
     )?);

@@ -141,6 +141,7 @@ impl<T> JavaClass<T> {
     pub fn retarget<U>(&self) -> JavaClass<U> {
         JavaClass {
             name: self.name.clone(),
+            naming: self.naming.clone(),
             __enum_constants: self.__enum_constants,
             _marker: std::marker::PhantomData,
         }

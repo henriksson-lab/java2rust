@@ -35,6 +35,10 @@ impl SourceEmissionPlan {
     }
 
     fn add_type(&mut self, ty: &TypeDecl, package: Option<&str>, enclosing: Option<&str>) {
+        if let Some(origin)=&ty.compiler_anonymous_origin {
+            self.owners.insert(origin.wire_owner().into(),origin.rust_owner().into());
+            return; // no Java spelling, qualified alias or binary-name alias
+        }
         let declared = crate::java_naming::source_type_name_in_owner(&ty.name, enclosing);
         let owner = match package.filter(|package| !package.is_empty()) {
             Some(package) if !declared.starts_with(&format!("{package}.")) => {
@@ -86,6 +90,7 @@ impl SourceEmissionPlan {
     }
 
     pub(crate) fn contains_declaration(&self, ty: &TypeDecl) -> bool {
+        if let Some(origin)=&ty.compiler_anonymous_origin{return self.owners.get(origin.wire_owner()).is_some_and(|name|name==origin.rust_owner());}
         match &ty.source_names {
             Some(names) => {
                 self.rust_owner(&names.canonical).is_some()

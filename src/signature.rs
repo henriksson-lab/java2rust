@@ -29147,6 +29147,7 @@ class TrackingStream extends InputStream {
     fn test_owner_type() -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "Owner".to_string(),
             type_params: Vec::new(),
@@ -31275,6 +31276,7 @@ class PublicMapLookup {
                 },
                 Stmt::LocalType(TypeDecl {
                     source_names: None,
+                    compiler_anonymous_origin: None,
                     kind: TypeKind::Class,
                     name: "Local".to_string(),
                     type_params: Vec::new(),
@@ -31604,6 +31606,7 @@ class GuardFlow {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "FieldShadowReturnNullability".to_string(),
             type_params: Vec::new(),
@@ -31677,6 +31680,7 @@ class GuardFlow {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "FieldReturnAlias".to_string(),
             type_params: Vec::new(),
@@ -31747,6 +31751,7 @@ class GuardFlow {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "InScopeFieldShadowReturnNullability".to_string(),
             type_params: Vec::new(),
@@ -31832,6 +31837,7 @@ class GuardFlow {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "PatternFieldShadowReturnNullability".to_string(),
             type_params: Vec::new(),
@@ -31961,6 +31967,7 @@ class GuardFlow {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "TernaryPatternFieldShadowReturnNullability".to_string(),
             type_params: Vec::new(),

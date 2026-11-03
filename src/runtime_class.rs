@@ -71,7 +71,8 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
     let mut source_aliases = BTreeMap::<String, BTreeSet<String>>::new();
     for (ty, program) in &declarations {
         let binary = crate::java_naming::source_binary_class_name(ty, program.package.as_deref());
-        let mut names = vec![ty.name.clone(), binary.clone()];
+        let mut names = vec![binary.clone()];
+        if ty.compiler_anonymous_origin.is_none(){names.push(ty.name.clone());}
         if let Some(original) = &ty.source_names {
             names.push(original.canonical.clone());
         }
@@ -204,7 +205,7 @@ pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
         enum_kinds.insert(name.to_string(), false);
     }
     for (ty, program, actual, edges) in declarations {
-        if ty.modifiers.contains(&Modifier::Final) || ty.kind == TypeKind::Record {
+        if ty.compiler_anonymous_origin.is_none() && (ty.modifiers.contains(&Modifier::Final) || ty.kind == TypeKind::Record) {
             final_classes.insert(crate::java_naming::source_binary_class_name(
                 ty,
                 program.package.as_deref(),

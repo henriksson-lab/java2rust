@@ -9018,8 +9018,14 @@ impl ClassLoader {
     } else {
         ""
     };
-    let mut support = r#"pub struct JavaClass<T> {
+    let mut support = r#"#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JavaClassNamingDescriptor {
+    Unknown,
+    Known { simple: String, canonical: Option<String> },
+}
+pub struct JavaClass<T> {
     name: String,
+    naming: JavaClassNamingDescriptor,
     __enum_constants: Option<fn() -> Option<Vec<JavaEnumReference>>>,
     // A class token names T without owning a T or borrowing any instance.
     _marker: std::marker::PhantomData<fn() -> T>,
@@ -9031,7 +9037,7 @@ impl<T> std::fmt::Debug for JavaClass<T> {
     }
 }
 impl<T> Clone for JavaClass<T> {
-    fn clone(&self)->Self {Self {name:self.name.clone(),__enum_constants:self.__enum_constants,_marker:std::marker::PhantomData}}
+    fn clone(&self)->Self {Self {name:self.name.clone(),naming:self.naming.clone(),__enum_constants:self.__enum_constants,_marker:std::marker::PhantomData}}
 }
 impl<T, U> PartialEq<JavaClass<U>> for JavaClass<T> {
     fn eq(&self, other: &JavaClass<U>) -> bool {
@@ -9054,22 +9060,22 @@ impl<T> JavaMapKey for JavaClass<T> {
 
 impl<T> Default for JavaClass<T> {
     fn default() -> Self {
-        Self { name: String::new(), __enum_constants: None, _marker: std::marker::PhantomData }
+        Self { name: String::new(), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 }
 
 impl<T> JavaClass<T> {
     pub fn from_token<U>(token: &JavaClass<U>) -> Self {
-        Self { name: token.name.clone(), __enum_constants: token.__enum_constants, _marker: std::marker::PhantomData }
+        Self { name: token.name.clone(), naming: token.naming.clone(), __enum_constants: token.__enum_constants, _marker: std::marker::PhantomData }
     }
 
     pub fn literal(name: &'static str) -> JavaClass<T> {
-        JavaClass { name: java_runtime_class_canonical_name(name), __enum_constants: None, _marker: std::marker::PhantomData }
+        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 
     pub fn for_name<S: Into<String>>(name: S) -> JavaClass<T> {
         let name:String=name.into();
-        JavaClass { name: java_runtime_class_canonical_name(&name), __enum_constants: None, _marker: std::marker::PhantomData }
+        JavaClass { name: java_runtime_class_canonical_name(&name), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 
     pub fn for_name_result<S: Into<String>>(name: S) -> Result<JavaClass<T>, JavaException> {
@@ -9082,6 +9088,7 @@ impl<T> JavaClass<T> {
         } else {
             Ok(JavaClass {
                 name: java_runtime_class_canonical_name(&name),
+                naming: JavaClassNamingDescriptor::Unknown,
                 __enum_constants: None,
                 _marker: std::marker::PhantomData,
             })
@@ -9097,8 +9104,23 @@ impl<T> JavaClass<T> {
         self.name.clone()
     }
 
+    /// Used only by an actual compiler-owned anonymous getClass producer.
+    pub fn anonymous_literal(name: &'static str) -> JavaClass<T> {
+        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Known { simple: String::new(), canonical: None }, __enum_constants: None, _marker: std::marker::PhantomData }
+    }
+
+    pub fn naming_if_known(&self) -> Option<(&str, Option<&str>)> {
+        match &self.naming { JavaClassNamingDescriptor::Unknown => None, JavaClassNamingDescriptor::Known { simple, canonical } => Some((simple.as_str(), canonical.as_deref())) }
+    }
+
     pub fn get_simple_name(&self) -> String {
+        if let Some((simple,_))=self.naming_if_known(){return simple.to_string();}
         self.name.rsplit('.').next().unwrap_or(&self.name).to_string()
+    }
+
+    /// Outer None is missing knowledge; inner None is genuine Java null.
+    pub fn get_known_java_canonical_name(&self) -> Option<Option<__JAVA_CLASS_TEXT__>> {
+        self.naming_if_known().map(|(_,canonical)|canonical.map(|value|value.to_string().into()))
     }
 
     pub fn get_java_name(&self) -> __JAVA_CLASS_TEXT__ { self.get_name().into() }
@@ -17590,6 +17612,7 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
     } else {
         ""
     };
+    let (anonymous_local_headers,anonymous_sync_headers)=source_anonymous_original_header_downcasts(source_downcast_programs,facts,representations);
     let platform_to_string_downcasts = platform_erased_object_to_string_downcasts(programs);
     let platform_checked_object_string_downcasts = if programs.iter().any(|program| program_mentions_java_type(program, "Appendable")) {
         ["Appendable", "__JavaSyncAppendable"].into_iter().flat_map(|carrier| {
@@ -17970,10 +17993,12 @@ impl JavaPlainObject {{
 /// when a method consumes the wildcard value.
 pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
 {local_sequence_headers}
+{anonymous_local_headers}
     None
 }}
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
 {sync_sequence_headers}
+{anonymous_sync_headers}
     None
 }}
 
@@ -18071,6 +18096,16 @@ impl JavaErasedValue {{
     /// A local operation view of an already synchronized typed payload.
     /// Domain-specific array/iterable projections are supplied separately by
     /// their producers; this constructor never invokes source operations.
+    /// Base for a compiler-owned SOURCE-header factory. Complete transports
+    /// are preserved first; source projection lookup is intentionally skipped
+    /// so the actual factory can attach capabilities exactly once.
+    pub fn from_unprojected_source_reference<T: JavaReferenceIdentity + std::any::Any>(value: T) -> Self {{
+        if let Some(header) = java_erased_reference_header_from_transport(&value as &dyn std::any::Any) {{ return header; }}
+        if let Some(header) = Self::array_view_reference_header(&value) {{ return header; }}
+        let reference_identity = Some(value.java_reference_identity() as usize);
+        Self {{ value: JavaErasedStorage::local(value), reference_identity, reference_array: JavaReferenceArrayProjection::Unknown, iterable: JavaErasedIterableProjection::Unknown, sequence: JavaErasedSequenceProjection::Unknown, source_interfaces: JavaSourceInterfaceProjections::default() }}
+    }}
+
     pub fn from_synchronized_storage(value: JavaSyncErasedStorage) -> Self {{
         if let Some(header) = java_erased_reference_header_from_transport(value.as_any()) {{ return header; }}
         if let Some(existing) = value.as_any().downcast_ref::<JavaSyncErasedReference>() {{ return existing.local_view(); }}
@@ -19062,9 +19097,10 @@ fn source_erased_object_class_downcasts(
                 ));
                 for rust_type in rust_types {
                     arms.insert(if ty.kind == TypeKind::Enum {
-                        format!("    if let Some(value) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaClass::<()>::for_name(value.get_class().get_name())); }}")
+                        format!("    if let Some(value) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaClass::<()>::from_token(&value.get_class())); }}")
                     } else {
-                        format!("    if let Some(_value) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaClass::<()>::literal({java_name:?})); }}")
+                        let constructor=if ty.compiler_anonymous_origin.is_some(){"anonymous_literal"}else{"literal"};
+                        format!("    if let Some(_value) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaClass::<()>::{constructor}({java_name:?})); }}")
                     });
                 }
             }
@@ -19089,6 +19125,24 @@ fn source_erased_object_class_downcasts(
         }
     });
     arms.into_iter().collect::<Vec<_>>().join("\n")
+}
+
+fn source_anonymous_original_header_downcasts(programs:&[&Program],facts:&FactSet,plan:Option<&RepresentationPlan>)->(String,String){
+    let mut local=BTreeSet::new();let mut sync=BTreeSet::new();
+    fn visit(ty:&TypeDecl,facts:&FactSet,plan:Option<&RepresentationPlan>,local:&mut BTreeSet<String>,sync:&mut BTreeSet<String>){
+        if let Some(origin)=&ty.compiler_anonymous_origin
+            &&origin.current_type_matches(ty) {
+            let placement=crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&ty.name),plan.map(|p|p.storage_placement_for(&ty.name)).unwrap_or_else(||facts.storage_placement_for(&ty.name)));
+            if placement.shared()&&placement.is_implemented(){
+                let java_ty=JavaType::Named{name:ty.name.clone(),args:Vec::new()};let header=source_object_protocol_storage_rust_type(&java_ty,facts,plan);
+                local.insert(format!("    if let Some(original) = value.downcast_ref::<{header}>() {{ return Some(JavaAnonymousOriginalReference::java_anonymous_original_reference(original)); }}"));
+                if placement.sync(){sync.insert(format!("    if let Some(original) = value.downcast_ref::<{header}>() {{ return Some(JavaSyncAnonymousOriginalReference::java_sync_anonymous_original_reference(original)); }}"));}
+            }
+        }
+        for m in &ty.members{if let Member::Type(child)=m{visit(child,facts,plan,local,sync);}}
+    }
+    for program in programs{for ty in &program.types{visit(ty,facts,plan,&mut local,&mut sync);}}
+    (local.into_iter().collect::<Vec<_>>().join("\n"),sync.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
 fn source_erased_object_equals_downcasts(

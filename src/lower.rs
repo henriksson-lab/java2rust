@@ -1305,6 +1305,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         facts.java_string_identity_representation,
         uses_java_platform_facades,
     );
+    for name in crate::anonymous_lifting::emitted_namespace_conflicts(&file,program){
+        diagnostics.error("anonymous_emitted_namespace_conflict",format!("anonymous carrier {name} has a missing or conflicting actual emitted definition"));
+    }
     LoweredProgram::new(file, diagnostics)
 }
 
@@ -2063,6 +2066,7 @@ fn collect_source_object_to_string_fallback_items(
             methods.push(source_object_get_class_fallback_function(
                 &rust_use_name,
                 &java_name,
+                ty.compiler_anonymous_origin.is_some(),
             ));
         }
         if !methods.is_empty() {
@@ -2349,7 +2353,7 @@ fn source_object_to_string_fallback_function() -> RustFunction {
     }
 }
 
-fn source_object_get_class_fallback_function(rust_use_name: &str, java_name: &str) -> RustFunction {
+fn source_object_get_class_fallback_function(rust_use_name: &str, java_name: &str, anonymous:bool) -> RustFunction {
     let class_type = RustType::Generic {
         base: "JavaClass".to_string(),
         args: vec![RustType::Named(rust_use_name.to_string())],
@@ -2361,7 +2365,8 @@ fn source_object_get_class_fallback_function(rust_use_name: &str, java_name: &st
         return_type: Some(class_type),
         where_bounds: Vec::new(),
         body: vec![RustStmt::Return(Some(function_call_projection(
-            java_class_literal_path_projection(RustType::Named(rust_use_name.to_string())),
+            if anonymous {RustExpr::generic_path(["JavaClass"],vec![RustType::Named(rust_use_name.to_string())],Some("anonymous_literal"))}
+            else {java_class_literal_path_projection(RustType::Named(rust_use_name.to_string()))},
             vec![rust_string_literal_projection(java_name)],
         )))],
         is_pub: true,
@@ -2870,6 +2875,7 @@ fn seed_primary_type_fields(env: &mut ShapeEnv, program: &Program, signatures: &
 /// `NestedIn::__static_n()` for a field the enclosing class owns
 /// ([0037](../claude_audits/done/0037-nested-class-outer-static-read-is-capture.md)).
 fn static_storage_accessor_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> RustExpr {
+    if let Some(place)=anonymous_static_storage_place(name,env,ctx){return place.getter;}
     let access_name =
         static_storage_access_name_for_name(name, env, ctx).unwrap_or_else(|| name.to_string());
     match static_storage_owner_qualifier(name, env, ctx) {
@@ -2879,6 +2885,7 @@ fn static_storage_accessor_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -
 }
 
 fn static_storage_setter_for_name(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> RustExpr {
+    if let Some(place)=anonymous_static_storage_place(name,env,ctx){return place.setter;}
     let access_name =
         static_storage_access_name_for_name(name, env, ctx).unwrap_or_else(|| name.to_string());
     match static_storage_owner_qualifier(name, env, ctx) {
@@ -2892,6 +2899,9 @@ fn static_storage_access_name_for_name(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
+    if let Some((owner,field))=current_anonymous_lexical_static_field(name,ctx) {
+        return Some(static_storage_rust_field_name_for_owner(owner,&field.name));
+    }
     let semantic_name = env.static_storage_field_semantic_name(name).unwrap_or(name);
     if let Some((owner_ty, field, _)) = lexical_source_field_decl(semantic_name, ctx)
         && field.modifiers.contains(&Modifier::Static)
@@ -2931,6 +2941,9 @@ fn static_storage_access_name_for_name(
 
 /// The Rust type name to qualify with, or `None` to use `Self`.
 fn static_storage_owner_qualifier(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
+    if let Some((owner,_))=current_anonymous_lexical_static_field(name,ctx) {
+        return Some(source_static_owner_use_name(owner,ctx));
+    }
     let current = ctx.current_type?;
     let semantic_name = env.static_storage_field_semantic_name(name).unwrap_or(name);
     if let Some((owner_ty, field, declared_on_current)) =
@@ -3214,6 +3227,15 @@ fn lower_type(
     ctx: LowerCtx,
     suppressed_nested_type_simple_aliases: &HashSet<String>,
 ) {
+    if ty.compiler_anonymous_origin.is_some()
+        && !anonymous_current_body_and_static_bindings_match(ty,ctx) {
+        diagnostics.error("anonymous_current_body_mismatch","lifted anonymous declaration or lexical static binding no longer matches its complete owned derivation");
+        file.items.push(RustItem::Raw("compile_error!(\"unsupported lifted anonymous current body\");".into()));
+        return;
+    }
+    if let Some(origin)=&ty.compiler_anonymous_origin {
+        file.items.push(RustItem::Comment(format!("java2rust-source-owned-type: {}",origin.rust_owner())));
+    }
     let profile_lowering = std::env::var_os("NEW_JAVA2RUST_PROFILE_LOWERING").is_some();
     let mut profile_phase_start = std::time::Instant::now();
     for member in &ty.members {
@@ -3567,6 +3589,7 @@ fn lower_type(
             functions.push(source_object_get_class_fallback_function(
                 &rust_use_name_for_source_type(ty),
                 &source_object_java_class_name(ty, ctx),
+                ty.compiler_anonymous_origin.is_some(),
             ));
         }
         if !functions
@@ -4653,7 +4676,7 @@ fn source_object_equals_formal(owner:&TypeDecl,method:&MethodDecl,ctx:LowerCtx<'
     }
 }
 fn source_object_equals_operation<'a>(ty:&'a TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
-    if ctx.facts.original_object_equals_context.is_some(){return source_java_canonical_equals_selected(ty,ctx);}
+    if ty.compiler_anonymous_origin.is_some()||ctx.facts.original_object_equals_context.is_some(){return source_java_canonical_equals_selected(ty,ctx);}
     match crate::representation_lowering::source_hierarchy_equals_method(ty,ctx.support_local_type_program,ctx.facts){
         Some(operation)=>Some(Some(operation)),
         None if ctx.facts.source_equals_override_for(&ty.name).is_none()=>Some(None),
@@ -4685,7 +4708,10 @@ fn source_java_canonical_equals_factory_eligible(ty:&TypeDecl,ctx:LowerCtx<'_>)-
 }
 fn source_java_canonical_equals_selected<'a>(ty:&TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
     use crate::original_java_authority::{VerifiedObjectEqualsContext,VerifiedObjectEqualsDispatch};
-    let selected=ctx.facts.original_object_equals_context.as_ref()?.dispatch_for_type(ty)?;
+    let selected=if let Some(origin)=&ty.compiler_anonymous_origin {
+        if !anonymous_current_body_and_static_bindings_match(ty,ctx){return None;}
+        origin.equals_dispatch()?
+    }else{ctx.facts.original_object_equals_context.as_ref()?.dispatch_for_type(ty)?};
     match selected {
         VerifiedObjectEqualsDispatch::ObjectIdentity=>Some(None),
         VerifiedObjectEqualsDispatch::Source{declaration}=>{
@@ -4732,7 +4758,18 @@ fn source_java_object_equals_erasure_factory(
     let owner=rust_use_name_for_source_type(ty);
     let factory=source_java_canonical_equals_factory_name(ty,ctx.support_local_type_program);
     let create=if header.placement.sync(){"JavaSyncErasedReference::from_native_reference(original).with_java_canonical_object_equals_projection(move || Box::new(std::clone::Clone::clone(&operation_original)) as Box<dyn JavaCanonicalObjectEquals>).local_view()"}else{"JavaErasedValue::from_native_reference(original).with_java_canonical_object_equals_projection(move || Box::new(std::clone::Clone::clone(&operation_original)) as Box<dyn JavaCanonicalObjectEquals>)"};
-    Some(format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {create} }}\n}}",header.physical_header,header.physical_header))
+    // A registered source factory must not re-enter its own known-header arm.
+    // Named factories retain their previous constructor/emission verbatim.
+    let create=if ty.compiler_anonymous_origin.is_some(){create.replace("::from_native_reference(","::from_unprojected_source_reference(")}else{create.into()};
+    let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {create} }}\n}}",header.physical_header,header.physical_header);
+    if ty.compiler_anonymous_origin.is_some(){
+        item.push_str(&format!("\nimpl JavaAnonymousOriginalReference for {} {{ fn java_anonymous_original_reference(&self)->JavaErasedValue {{ {owner}::{factory}(std::clone::Clone::clone(self)) }} }}",header.physical_header));
+        if header.placement.sync(){
+            let sync_create=create.strip_suffix(".local_view()").unwrap();
+            item.push_str(&format!("\nimpl JavaSyncAnonymousOriginalReference for {} {{ fn java_sync_anonymous_original_reference(&self)->JavaSyncErasedReference {{ let original=std::clone::Clone::clone(self); let operation_original=std::clone::Clone::clone(&original); {sync_create} }} }}",header.physical_header));
+        }
+    }
+    Some(item)
 }
 
 #[cfg(test)]mod object_equals_capability_contracts {
@@ -8535,6 +8572,7 @@ fn collect_nested_type_simple_alias_counts(ty: &TypeDecl, counts: &mut HashMap<S
 }
 
 fn nested_type_simple_alias_name(nested: &TypeDecl) -> Option<String> {
+    if nested.compiler_anonymous_origin.is_some(){return None;}
     let simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
     let alias = crate::java_naming::rust_name_for_java_named_type(
         &upper_camel_type_name_from_static_receiver(simple),
@@ -17291,6 +17329,7 @@ fn lower_method_with_exception_owner(
     );
     seed_inherited_method_declaring_fields(&mut env, ty, method_ctx);
     seed_external_inherited_instance_fields(&mut env, ty, method_ctx.signatures, method_ctx.facts);
+    seed_anonymous_lexical_static_fields(&mut env,ty,method_ctx);
     record_lowering_profile_detail(
         profile_lowering,
         &mut profile_phase_start,
@@ -39729,7 +39768,7 @@ fn lower_new_expr_variant_with_refinements(
             ) {
                 return anonymous;
             }
-            if !crate::call_plan::new_expression_is_plain(expr){
+            if !crate::call_plan::new_expression_has_source_constructor_proof(expr){
                 return crate::unsupported::compile_error_expr("unsupported Java expression: anonymous class body requires a lifted object and emitted method inventory");
             }
             if let Some(lowered) =
@@ -40576,10 +40615,68 @@ fn lower_source_string_constant_value(
 /// denotes exactly one field across the whole hierarchy.  Considering static
 /// and instance fields in the same ambiguity set prevents aliases such as
 /// `x`/`X` from changing Java's case-sensitive meaning.
+fn resolved_anonymous_lexical_static_field<'a>(
+    ty:&TypeDecl,query:&str,ctx:LowerCtx<'a>,
+)->Option<(&'a TypeDecl,&'a FieldDecl)>{
+    let receipt=ty.compiler_anonymous_origin.as_ref()?.lexical_static_field(query)?;
+    let(owner,name,java_ty)=ctx.source_symbols.source_exact_lexical_field_identity(&ty.name,query)?;
+    if name!=receipt.name()||java_ty!=*receipt.java_type(){return None;}
+    let parent=find_preferred_emitted_context_type_by_key(ctx,&owner)?;
+    if !ctx.source_emission.contains_declaration(parent){return None;}
+    let mut fields=parent.members.iter().filter_map(|member|if let Member::Field(field)=member{Some(field)}else{None}).filter(|field|field.name==name);
+    let field=fields.next()?;
+    if fields.next().is_some()||!receipt.matches_current_declaration(parent,field)
+        ||ctx.signatures.field_shape(&parent.name,&field.name).is_none(){return None;}
+    Some((parent,field))
+}
+
+fn anonymous_current_body_and_static_bindings_match(ty:&TypeDecl,ctx:LowerCtx<'_>)->bool{
+    ty.compiler_anonymous_origin.as_ref().is_some_and(|origin|origin.current_type_matches(ty)
+        &&origin.lexical_static_fields().iter().all(|field|resolved_anonymous_lexical_static_field(ty,field.name(),ctx).is_some()))
+}
+
+fn current_anonymous_lexical_static_field<'a>(query:&str,ctx:LowerCtx<'a>)->Option<(&'a TypeDecl,&'a FieldDecl)>{
+    let ty=find_preferred_emitted_context_type_by_key(ctx,ctx.current_type?)?;
+    resolved_anonymous_lexical_static_field(ty,query,ctx)
+}
+
+/// A proved Java field location outranks only compatibility aliases. An exact
+/// Java local/parameter/block binding still has the ordinary lexical priority.
+fn anonymous_static_storage_place(name:&str,env:&ShapeEnv,ctx:LowerCtx<'_>)->Option<StaticStorageUpdatePlan>{
+    if env.local_type(name).is_some()||env.local_shape(name).is_some(){return None;}
+    let(owner,field)=current_anonymous_lexical_static_field(name,ctx)?;
+    if crate::item_assembly::static_final_field_has_associated_const(owner,field){return None;}
+    let rust_owner=source_static_owner_use_name(owner,ctx);
+    let access=static_storage_rust_field_name_for_owner(owner,&field.name);
+    Some(StaticStorageUpdatePlan{
+        getter:qualified_static_storage_accessor_projection(&rust_owner,&access),
+        setter:qualified_static_storage_setter_path_projection(&rust_owner,&access),
+        shape:ctx.signatures.field_shape(&owner.name,&field.name)?.clone(),
+    })
+}
+
+fn seed_anonymous_lexical_static_fields(env:&mut ShapeEnv,ty:&TypeDecl,ctx:LowerCtx<'_>){
+    let Some(origin)=&ty.compiler_anonymous_origin else{return};
+    for receipt in origin.lexical_static_fields(){
+        if env.local_type(receipt.name()).is_some()||env.local_shape(receipt.name()).is_some(){continue;}
+        let Some((owner,field))=resolved_anonymous_lexical_static_field(ty,receipt.name(),ctx)else{continue};
+        let shape=ctx.signatures.field_shape(&owner.name,&field.name).unwrap().clone();
+        let access=static_storage_rust_field_name_for_owner(owner,&field.name);
+        env.insert_type_field_shape(&owner.name,field.name.clone(),shape.clone());
+        if crate::item_assembly::static_final_field_has_associated_const(owner,field){
+            env.insert_preferred_static_field_shape_for_owner_with_access_name(&owner.name,field.name.clone(),access,shape);
+        }else{
+            env.insert_type_static_storage_field_shape_with_access_name(&owner.name,field.name.clone(),access.clone(),shape.clone());
+            env.insert_preferred_static_storage_field_shape_owned_by_with_access_name(&owner.name,field.name.clone(),access,shape);
+        }
+    }
+}
+
 fn lexical_source_field_decl<'a>(
     query: &str,
     ctx: LowerCtx<'a>,
 ) -> Option<(&'a TypeDecl, &'a FieldDecl, bool)> {
+    if let Some((owner,field))=current_anonymous_lexical_static_field(query,ctx){return Some((owner,field,false));}
     let current_type = ctx
         .inherited_method_declaring_type
         .map(|ty| ty.name.as_str())
@@ -48058,8 +48155,11 @@ fn lower_static_storage_assignment_stmt(
     {
         return None;
     }
-    let static_name = env.static_storage_field_access_name(name)?;
-    let assignment_slot = static_storage_field_shape(name, env, ctx).map(Slot::Assignment)?;
+    let exact=anonymous_static_storage_place(name,env,ctx);
+    let (setter,assignment_slot)=if let Some(place)=exact{(place.setter,Slot::Assignment(place.shape))}else{
+        let static_name=env.static_storage_field_access_name(name)?;
+        (static_storage_setter_for_name(static_name,env,ctx),static_storage_field_shape(name,env,ctx).map(Slot::Assignment)?)
+    };
     let lowered_value =
         lower_assignment_value_for_slot(target, value, env, &assignment_slot, ctx, refinements);
     let lowered_value =
@@ -48067,7 +48167,7 @@ fn lower_static_storage_assignment_stmt(
     let assigned_value =
         wrap_optional_assignment_value_if_needed(value, env, assignment_slot, lowered_value, ctx);
     Some(expr_stmt(function_call_projection(
-        static_storage_setter_for_name(static_name, env, ctx),
+        setter,
         vec![assigned_value],
     )))
 }
@@ -48231,17 +48331,19 @@ fn lower_static_storage_assignment_value_expr(
     {
         return None;
     }
-    let static_name = env.static_storage_field_access_name(name)?;
-    let assignment_slot = static_storage_field_shape(name, env, ctx).map(Slot::Assignment)?;
+    let exact=anonymous_static_storage_place(name,env,ctx);
+    let (getter,setter,assignment_slot)=if let Some(place)=exact{(place.getter,place.setter,Slot::Assignment(place.shape))}else{
+        let static_name=env.static_storage_field_access_name(name)?;
+        (static_storage_accessor_for_name(static_name,env,ctx),static_storage_setter_for_name(static_name,env,ctx),static_storage_field_shape(name,env,ctx).map(Slot::Assignment)?)
+    };
     let lowered_value =
         lower_assignment_value_for_slot(target, value, env, &assignment_slot, ctx, refinements);
     let lowered_value =
         adapt_reused_owned_value_for_slot(lowered_value, value, &assignment_slot, env, ctx);
     let assigned_value =
         wrap_optional_assignment_value_if_needed(value, env, assignment_slot, lowered_value, ctx);
-    let getter = static_storage_accessor_for_name(static_name, env, ctx);
     Some(static_storage_assignment_value_projection(
-        static_storage_setter_for_name(static_name, env, ctx),
+        setter,
         assigned_value,
         getter,
     ))
@@ -49067,6 +49169,7 @@ fn static_storage_update_plan(
 ) -> Option<StaticStorageUpdatePlan> {
     match expr {
         Expr::Var(name) => {
+            if let Some(place)=anonymous_static_storage_place(name,env,ctx){return Some(place);}
             let static_name = env.static_storage_field_access_name(name)?;
             Some(StaticStorageUpdatePlan {
                 getter: static_storage_accessor_for_name(static_name, env, ctx),
@@ -82933,6 +83036,7 @@ fn lower_object_backed_anonymous_interface_expr(
             kind: TypeKind::Interface,
             name: constructed_name.into(),
             source_names: None,
+            compiler_anonymous_origin: None,
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
             modifiers: Vec::new(),
@@ -86930,6 +87034,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value)=lower_lifted_anonymous_construction_for_slot(expr,env,&slot,ctx){return value;}
     if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
     if let Some((value, actual)) = lower_native_string_regex(expr, env, ctx) {
         if matches!(actual.java_ty, JavaType::Array(_)) && slot_target_shape(&slot).is_some_and(|target| target.native_allocation.shared()) {
@@ -91263,13 +91368,49 @@ fn lower_empty_native_collection_static_for_slot(
     Some(function_call_projection(constructor, Vec::new()))
 }
 
+/// A Ready lifted allocation is born in the same canonical source header
+/// used by its emitted companions and virtual-operation factories. Erased or
+/// interface destinations must not first box the bare constructor payload.
+fn lower_lifted_anonymous_construction_for_slot(
+    expr:&Expr,env:&ShapeEnv,slot:&Slot,ctx:LowerCtx,
+)->Option<RustExpr>{
+    let crate::call_plan::NewConstructionKind::Lifted{owner}=crate::call_plan::NewConstructionKind::for_expression(expr)else{return None};
+    let attempted=(||{
+    let source=find_preferred_emitted_context_type_by_key(ctx,&owner)?;
+    source.compiler_anonymous_origin.as_ref()?;
+    if !anonymous_current_body_and_static_bindings_match(source,ctx)||!ctx.source_emission.contains_declaration(source){return None;}
+    let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        source,ctx.support_local_type_program,ctx.source_summary_type_program,ctx.facts,ctx.representations,
+    )?;
+    let mut actual=value_shape_for_java_type(ctx.representations,JavaType::Named{name:owner,args:Vec::new()});
+    actual.ownership=OwnershipShape::Owned;actual.view=ViewShape::Native;actual.native_allocation=header.placement;
+    let rendered=rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations);
+    if emit::emit_type(&rendered)!=header.physical_header{return None;}
+    let value=lower_source_constructor_expr_for_concrete_slot(expr,env,&argument_slot(actual.clone()),ctx)?;
+    let target=slot_target_shape(slot)?;
+    let payload=target.optional_element_type().unwrap_or_else(||target.java_ty.clone());
+    if java_type_is_erased_object_name(&payload)
+        && !crate::effective_facts::EffectiveFacts::new(ctx.facts).parsed_source_controls_native_carrier(&payload) {
+        if target.native_allocation.sync()||!source_java_canonical_equals_factory_eligible(source,ctx){return None;}
+        let factory=source_java_canonical_equals_factory_name(source,ctx.support_local_type_program);
+        let value=function_call_projection(owner_associated_path_projection(&rust_use_name_for_source_type(source),&factory),vec![value]);
+        let mut produced=target.clone();produced.java_ty=JavaType::Named{name:"java.lang.Object".into(),args:Vec::new()};produced.ownership=OwnershipShape::Owned;
+        produced.erased_reference_storage.require_canonical_at(&[]);
+        return Some(apply_expr_to_slot_via_plan(value,produced,slot,ctx.facts));
+    }
+    if let Some(value)=lower_source_subtype_to_supertype_slot(&value,&actual,slot,env,ctx){return Some(value);}
+    Some(apply_expr_to_slot_via_plan(value,actual,slot,ctx.facts))
+    })();
+    Some(attempted.unwrap_or_else(||crate::unsupported::compile_error_expr("unsupported Java expression: lifted anonymous construction requires a complete current canonical allocation and emitted operation inventory")))
+}
+
 fn lower_source_constructor_expr_for_concrete_slot(
     expr: &Expr,
     env: &ShapeEnv,
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
-    if !crate::call_plan::new_expression_is_plain(expr){return None;}
+    if !crate::call_plan::new_expression_has_source_constructor_proof(expr){return None;}
 
     if slot_targets_erased_object(slot) {
         return None;
@@ -91425,7 +91566,14 @@ fn lower_source_constructor_expr_for_concrete_slot(
         // This fresh source object is constructed in its proven canonical
         // class allocation. Publish that physical qualifier before generic
         // slot conversion; this is allocation, not migration of an alias.
-        lowered = wrap_bare_constructor_for_storage_placement(lowered, placement);
+        lowered = if source_ty.compiler_anonymous_origin.is_some()&&anonymous_current_body_and_static_bindings_match(source_ty,ctx) {
+            // This exact compiler-owned empty constructor was selected above.
+            // Its encoded Rust owner is not a Java type spelling; the legacy
+            // uppercase-name heuristic cannot certify (or recognize) it.
+            crate::slot_render::storage_placement_construction_expr(placement,lowered)
+        } else {
+            wrap_bare_constructor_for_storage_placement(lowered, placement)
+        };
         actual.native_allocation = target_shape.native_allocation;
     }
     if let Some(upcast) = lower_source_subtype_to_supertype_slot(&lowered, &actual, slot, env, ctx)
@@ -125707,6 +125855,7 @@ class Child extends Base {}
     fn empty_type_decl(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),
             type_params: Vec::new(),
@@ -141007,7 +141156,7 @@ fn lower_canonical_erased_reference_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
-    if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_is_plain(expr){return None;}
+    if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_has_source_constructor_proof(expr){return None;}
 
     let target = slot_target_shape(slot)?;
     if target.ownership != OwnershipShape::Owned

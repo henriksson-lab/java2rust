@@ -72,6 +72,14 @@ impl JavaSyncErasedReference {
         }
         Self::from_storage(JavaSyncErasedStorage::new(value))
     }
+    /// Compiler-owned source factory base; never re-enter the source factory
+    /// registry. Existing complete synchronized transports retain all facets.
+    pub fn from_unprojected_source_reference<T: JavaReferenceIdentity + std::any::Any + Send + Sync>(value:T)->Self {
+        if let Some(header)=java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any){return header;}
+        if let Some(view)=(&value as &dyn std::any::Any).downcast_ref::<JavaSyncReferenceArrayView>(){return view.original_reference();}
+        let reference_identity=Some(value.java_reference_identity() as usize);
+        Self {storage:JavaSyncErasedStorage::new(value),reference_identity,reference_array:JavaSyncErasedProjection::Unknown,iterable:JavaSyncErasedProjection::Unknown,sequence:JavaSyncErasedProjection::Unknown,source_interfaces:JavaSyncSourceInterfaceProjections::default()}
+    }
     pub fn from_storage(storage: JavaSyncErasedStorage) -> Self {
         if let Some(header) = java_sync_erased_reference_header_from_transport(storage.as_any()) { return header; }
         if let Some(existing) = storage.as_any().downcast_ref::<Self>() {

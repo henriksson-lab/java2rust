@@ -255,3 +255,12 @@ impl JavaErasedObjectBorrow for std::sync::Arc<Box<dyn std::any::Any + Send + Sy
         self
     }
 }
+
+/// Implemented only by an actual emitted anonymous header factory. The
+/// operation inventory, not a nominal type spelling, supplies this witness.
+pub trait JavaAnonymousOriginalReference {
+    fn java_anonymous_original_reference(&self) -> JavaErasedValue;
+}
+pub trait JavaSyncAnonymousOriginalReference: Send + Sync {
+    fn java_sync_anonymous_original_reference(&self) -> JavaSyncErasedReference;
+}

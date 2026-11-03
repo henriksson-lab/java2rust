@@ -23,6 +23,8 @@ pub struct TypeDecl {
     /// Original Java runtime identity, preserved across emitted-name and
     /// compilation-unit merge rewrites. Synthetic/non-named types may lack it.
     pub source_names: Option<SourceTypeNames>,
+    /// Compiler-owned anonymous declaration; never a parsed named Java alias.
+    pub compiler_anonymous_origin: Option<std::sync::Arc<crate::anonymous_lifting::AnonymousTypeOrigin>>,
     pub type_params: Vec<String>,
     pub type_param_bounds: Vec<Option<JavaType>>,
     pub modifiers: Vec<Modifier>,

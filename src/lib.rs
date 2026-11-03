@@ -144,6 +144,7 @@ pub mod slot_policy;
 pub mod slot_render;
 pub mod slot_shape;
 pub mod original_java_authority;
+pub mod anonymous_lifting;
 pub mod erased_reference_storage;
 mod source_callbacks;
 mod source_callback_erasure;
@@ -514,12 +515,18 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
         return Translation{rust:String::new(),diagnostics};
     }
+    if let Some(context)=&external_facts.original_anonymous_class_context
+        && let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&[source])) {
+        let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
+        return Translation{rust:String::new(),diagnostics};
+    }
     if let Some(context)=&external_facts.original_object_equals_context
         && let Err(reason)=context.validate_original_sources(&[source]) {
         let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
         return Translation{rust:String::new(),diagnostics};
     }
     let mut parsed = parser::parse_java_source(source);
+    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
     prepare_program_after_parse(&mut parsed.program, source);
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
     let mut effective_external_facts = effective_external_facts_with_stdlib(external_facts, None);
@@ -544,6 +551,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
     {
         effective_external_facts.java_string_identity_representation = true;
         let mut parsed = parser::parse_java_source(source);
+        anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut parsed.program, source);
         qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
         return translate_parsed_source_with_context(
@@ -599,11 +607,16 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
     }
+    if let Some(context)=&external_facts.original_anonymous_class_context {
+        let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
+    }
     if let Some(context)=&external_facts.original_object_equals_context {
         let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
     }
     let mut parsed = parser::parse_java_source(source);
+    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
     prepare_program_after_parse(&mut parsed.program, source);
     let mut summary_program = Program::default();
     let mut summary_facts = FactSet::default();
@@ -611,6 +624,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     let mut parsed_context = Vec::with_capacity(context_sources.len());
     for context_source in context_sources {
         let mut context_parsed = parser::parse_java_source(context_source);
+        anonymous_lifting::lift_stateless_anonymous(&mut context_parsed.program,external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut context_parsed.program, context_source);
         context_diagnostics.extend(context_parsed.diagnostics.clone());
         parsed_context.push(context_parsed);
@@ -752,6 +766,13 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
             return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
     }
+    if let Some(context)=&external_facts.original_anonymous_class_context {
+        let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){
+            let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
+            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+        }
+    }
     if let Some(context)=&external_facts.original_object_equals_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
@@ -777,6 +798,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     let primary_parse_start = Instant::now();
     for source in primary_sources {
         let mut parsed = parser::parse_java_source(source.source());
+        anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut parsed.program, source.source());
         // A *primary* file's parse diagnostics belong to that file, and already
         // reach it through `parsed.diagnostics` in
@@ -809,6 +831,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     let context_parse_start = Instant::now();
     for context_source in context_sources {
         let mut context_parsed = parser::parse_java_source(context_source);
+        anonymous_lifting::lift_stateless_anonymous(&mut context_parsed.program,external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut context_parsed.program, context_source);
         context_diagnostics.extend(context_parsed.diagnostics.clone());
         parsed_context.push(context_parsed);

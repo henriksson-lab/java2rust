@@ -424,3 +424,80 @@ def rust_structural_brace_lines(lines):
 
 def rust_structural_brace_counts(line: str) -> tuple[int, int]:
     return _rust_structural_brace_line(line, ("code", 0))[0]
+
+
+def compiler_owned_source_types(text: str) -> set[str]:
+    """Read emitted ownership markers attached to unique top-level structs.
+
+    This is assembly ownership, not Java declaration/execution authority. The
+    compiler has already checked the current anonymous declaration. Never
+    recognize marker-looking text inside strings, raw strings, nested bodies,
+    or block comments, and require the actual adjacent nominal declaration.
+    """
+    masked = list(text)
+    markers = []
+    index, brace = 0, 0
+    raw_open = re.compile(r'(?:br|r)(#*)"')
+    char_literal = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'")
+    while index < len(text):
+        start = index
+        if text.startswith('//', index):
+            end = text.find('\n', index)
+            if end < 0:
+                end = len(text)
+            match = re.fullmatch(r'// java2rust-source-owned-type: ([A-Za-z_][A-Za-z0-9_]*)\s*', text[index:end])
+            if brace == 0 and match:
+                markers.append((end, match.group(1)))
+            index = end
+        elif text.startswith('/*', index):
+            index += 2
+            depth = 1
+            while index < len(text) and depth:
+                if text.startswith('/*', index):
+                    depth += 1
+                    index += 2
+                elif text.startswith('*/', index):
+                    depth -= 1
+                    index += 2
+                else:
+                    index += 1
+        else:
+            raw = raw_open.match(text, index)
+            if raw:
+                close = '"' + raw.group(1)
+                end = text.find(close, raw.end())
+                index = len(text) if end < 0 else end + len(close)
+            elif text[index] == '"':
+                index += 1
+                while index < len(text):
+                    if text[index] == '\\':
+                        index += 2
+                    elif text[index] == '"':
+                        index += 1
+                        break
+                    else:
+                        index += 1
+            elif text[index] == "'" and (char := char_literal.match(text, index)):
+                index = char.end()
+            else:
+                if text[index] == '{':
+                    brace += 1
+                elif text[index] == '}':
+                    brace -= 1
+                index += 1
+                continue
+        for offset in range(start, min(index, len(text))):
+            if masked[offset] != '\n':
+                masked[offset] = ' '
+    code = ''.join(masked)
+    declaration = re.compile(r'\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\b')
+    # Count actual top-level struct declarations independently of attributes.
+    counts = {}
+    depth = 0
+    for line in code.splitlines():
+        if depth == 0 and (match := re.match(r'^\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\b', line)):
+            counts[match.group(1)] = counts.get(match.group(1), 0) + 1
+        depth += line.count('{') - line.count('}')
+    return {name for end, name in markers
+            if (match := declaration.match(code, end)) and match.group(1) == name
+            and counts.get(name) == 1}

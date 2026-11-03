@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-from rust_item_utils import attached_outer_item_start, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
+from rust_item_utils import attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
 
 
 # Private helper types can be representation dependencies of a public support
@@ -321,6 +321,7 @@ def prelude_source_owned_nested_types(path: Path) -> set[str]:
     # concrete declaration before their enclosing primary type, which gives us
     # a structural signal instead of relying on a name prefix alone.
     nested = set(duplicate_source_owned_nested_last_decl_starts(path))
+    nested.update(compiler_owned_source_types(path.read_text()))
     source_type = source_type_for(path)
     lines = path.read_text().splitlines(keepends=True)
     declared = set()

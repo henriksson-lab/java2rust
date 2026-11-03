@@ -17337,6 +17337,7 @@ class TernaryPatternUsageScope {
         };
         let ty = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "SwitchExpressionPatternUsageScope".to_string(),
             type_params: Vec::new(),

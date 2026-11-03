@@ -1854,7 +1854,7 @@ from pathlib import Path
 if not sys.argv[5]:
     raise SystemExit("restore_missing_source_type_items requires the shared Rust item utility directory")
 sys.path.insert(0, sys.argv[5])
-from rust_item_utils import impl_header_parts, impl_target_name, inherent_impl_target_name, retained_carrier_target_name as source_carrier_target_name
+from rust_item_utils import compiler_owned_source_types, impl_header_parts, impl_target_name, inherent_impl_target_name, retained_carrier_target_name as source_carrier_target_name
 
 rust_path = Path(sys.argv[1])
 raw_path = Path(sys.argv[2])
@@ -2025,6 +2025,7 @@ source_owned_names = {
         or match.group(2) in post_primary_names
     )
 }
+source_owned_names.update(compiler_owned_source_types(raw_path.read_text()))
 shared_names = set()
 if shared_types_path and shared_types_path.exists():
     shared_names = {

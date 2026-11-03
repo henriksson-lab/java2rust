@@ -57,12 +57,13 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         map.entry(alias).and_modify(|old| { if *old != target { *old = None; } }).or_insert(target);
     }
     fn collect(ty: &TypeDecl, outer: &[String], package: &str, implicit_public: bool, descriptor_rewrite_safe: bool, decls: &mut Vec<Decl>, aliases: &mut BTreeMap<String, Option<String>>) {
+        if ty.compiler_anonymous_origin.is_some(){return;}
         let mut own = vec![ty.name.clone()];
         if let Some(names) = &ty.source_names { own.extend([names.canonical.clone(), names.binary.clone()]); }
         for prefix in outer { own.push(format!("{prefix}.{}", ty.name.rsplit('.').next().unwrap_or(&ty.name))); }
         own.sort(); own.dedup();
         for alias in &own { add(aliases, alias.clone(), Some(ty.name.clone())); }
-        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) => Some((t.name.rsplit('.').next().unwrap_or(&t.name).to_string(),t.name.clone())), _=>None }).collect();
+        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => Some((t.name.rsplit('.').next().unwrap_or(&t.name).to_string(),t.name.clone())), _=>None }).collect();
         decls.push(Decl {lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
         for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),decls,aliases);}}
     }
@@ -336,6 +337,22 @@ impl SourceSymbols {
                 return Some((field.declaring_type, field.java_name, field.ty));
             }
             static_context |= self.symbols.type_is_static(&scope);
+        }
+        None
+    }
+
+    /// Exact declaration keys for compiler-owned lexical capture receipts.
+    /// The legacy compatibility-name lookup above remains a separate API.
+    pub(crate) fn source_exact_lexical_field_identity(
+        &self,owner:&str,name:&str,
+    )->Option<(String,String,JavaType)>{
+        let mut static_context=false;
+        for scope in self.symbols.lexical_type_scope(owner){
+            if let Some(field)=self.symbols.fields_for_hierarchy(&scope).into_iter()
+                .find(|field|field.java_name==name&&(!static_context||field.is_static)) {
+                return Some((field.declaring_type,field.java_name,field.ty));
+            }
+            static_context|=self.symbols.type_is_static(&scope);
         }
         None
     }
@@ -1672,6 +1689,7 @@ fn collect_compilation_unit_nested_type_aliases(
         let Member::Type(nested) = member else {
             continue;
         };
+        if nested.compiler_anonymous_origin.is_some() { continue; }
         let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
         let qualified = format!("{}.{}", ty.name, nested_simple);
         aliases.insert(format!("{owner_simple}.{nested_simple}"), qualified.clone());
@@ -1693,6 +1711,7 @@ fn qualify_nested_type_names_for_type(
     let mut direct_nested = HashMap::new();
     for member in &ty.members {
         if let Member::Type(nested) = member {
+            if nested.compiler_anonymous_origin.is_some() { continue; }
             let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
             let nested_qualified = format!("{}.{}", ty.name, nested_simple);
             direct_nested.insert(nested.name.clone(), nested_qualified.clone());
@@ -1732,6 +1751,7 @@ fn collect_nested_type_path_aliases(
 ) {
     for member in &ty.members {
         if let Member::Type(nested) = member {
+            if nested.compiler_anonymous_origin.is_some() { continue; }
             let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
             let reference_name = format!("{reference_prefix}.{nested_simple}");
             let qualified_name = format!("{qualified_prefix}.{nested_simple}");
@@ -2994,6 +3014,7 @@ impl ProgramSymbols {
                 })
                 .collect::<Vec<_>>();
             for outer_alias in outer_aliases {
+                if ty.compiler_anonymous_origin.is_some(){continue;}
                 self.canonical_type_names.insert(
                     format!("{outer_alias}.{}", nested_simple_type_name(&ty.name)),
                     ty.name.clone(),
@@ -11440,6 +11461,7 @@ fn package_qualified_source_type_name(
     package: Option<&str>,
     outer_name: Option<&str>,
 ) -> String {
+    if ty.compiler_anonymous_origin.is_some() { return ty.name.clone(); }
     if ty.name.contains('.') {
         return ty.name.clone();
     }
@@ -12439,6 +12461,7 @@ impl CaptureAnalyzer<'_> {
     fn analyze_anonymous_class(&mut self, ty: &JavaType, members: &[Member], ctx: &CaptureContext) {
         let synthetic = TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             static_init_blocks: Vec::new(),
             kind: crate::java_ir::TypeKind::Class,
             name: "Anonymous".to_string(),

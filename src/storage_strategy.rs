@@ -895,6 +895,16 @@ fn plan_storage_strategies_with_provider_requirements(
     for name in &declared {
         types.insert(name.clone(), TypeStorageFacts::default());
     }
+    fn seed_anonymous_headers(ty:&TypeDecl,types:&mut BTreeMap<String,TypeStorageFacts>){
+        if ty.compiler_anonymous_origin.is_some(){
+            // Every lifted anonymous construction has stable reference/class
+            // identity. This is source-header placement demand, not a native
+            // erased-object copy receipt or a synchronized-domain upgrade.
+            if let Some(storage)=types.get_mut(&ty.name){storage.locally_aliased=true;}
+        }
+        for member in &ty.members{if let Member::Type(child)=member{seed_anonymous_headers(child,types);}}
+    }
+    for ty in &program.types{seed_anonymous_headers(ty,&mut types);}
     for (name, requirement) in requirements {
         if let Some(source) = types.get_mut(name) {
             source.borrowed_object_dispatch |= requirement.shared();
@@ -4783,6 +4793,7 @@ mod tests {
                 empty_class("b.Item"),
                 TypeDecl {
                     source_names: None,
+                    compiler_anonymous_origin: None,
                     kind: TypeKind::Class,
                     name: "b.Holder".to_string(),
                     type_params: Vec::new(),
@@ -4833,6 +4844,7 @@ mod tests {
                 empty_class("b.Base"),
                 TypeDecl {
                     source_names: None,
+                    compiler_anonymous_origin: None,
                     kind: TypeKind::Class,
                     name: "b.Child".to_string(),
                     type_params: Vec::new(),
@@ -4858,6 +4870,7 @@ mod tests {
     fn empty_class(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),
             type_params: Vec::new(),

@@ -474,6 +474,7 @@ mod tests {
         assert_eq!(
             plan_unsupported_member(&Member::Type(TypeDecl {
                 source_names: None,
+                compiler_anonymous_origin: None,
                 static_init_blocks: Vec::new(),
                 kind: TypeKind::Class,
                 name: "Nested".to_string(),

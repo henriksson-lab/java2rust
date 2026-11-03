@@ -8160,7 +8160,7 @@ fn trait_impl_for_type(
         } else {
             "std::rc::Rc"
         };
-        let forwarded = methods
+        let mut forwarded = methods
             .iter()
             .filter_map(|method| concrete_trait_impl_method_signature(method))
             .map(|signature| {
@@ -8178,6 +8178,13 @@ fn trait_impl_for_type(
                 forwarded.extend(trait_object_support_impl_methods(&trait_name, true));
                 forwarded
             });
+        if ty.compiler_anonymous_origin.as_ref().is_some_and(|origin|origin.current_type_matches(ty)) {
+            for method in &mut forwarded {
+                if method.trim_start().starts_with("fn clone_any(") {
+                    *method="    fn clone_any(&self) -> std::boxed::Box<dyn std::any::Any> { std::boxed::Box::new(JavaAnonymousOriginalReference::java_anonymous_original_reference(self)) }".into();
+                }
+            }
+        }
         let reference_conversion = source_interface_reference_from_impl(
             &interface.name,
             &trait_name,
@@ -13584,6 +13591,7 @@ mod type_lookup_tests {
     fn empty_type(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),
             type_params: Vec::new(),

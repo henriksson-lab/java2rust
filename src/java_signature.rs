@@ -119,6 +119,7 @@ impl JavaOwnerKey {
     /// callers that have both must use this constructor rather than silently
     /// collapsing `a.Item` and `b.Item` to the same simple name.
     pub(crate) fn source_type_in_program(program: &Program, ty: &TypeDecl) -> Self {
+        if let Some(origin)=&ty.compiler_anonymous_origin{return Self(origin.wire_owner().into());}
         // Batch construction qualifies colliding peers in `TypeDecl::name`
         // before merging their compilation units.  That spelling is already
         // canonical and must not acquire the package of the first merged unit

@@ -6027,6 +6027,7 @@ class CopySource { static byte[] run(byte[] input) { return Arrays.copyOf(input,
     fn test_type(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),
             type_params: Vec::new(),

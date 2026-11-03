@@ -2614,9 +2614,12 @@ pub enum NewConstructionKind {
     Unknown,
     Plain,
     Anonymous(Option<crate::original_java_authority::OriginalAnonymousClassId>),
+    /// Minted only by complete-current-body anonymous lifting.
+    Lifted { owner: String },
 }
 impl NewConstructionKind {
     pub fn for_expression(expr:&Expr)->Self{match expr{
+        Expr::New{origin,..}if origin.ready_lifted(expr).is_some()=>Self::Lifted{owner:origin.ready_lifted(expr).unwrap().wire_owner().into()},
         Expr::New{origin,..}if origin.anonymous_class().is_some()=>Self::Anonymous(origin.anonymous_class().cloned()),
         Expr::New{body:None,..}=>Self::Plain,
         Expr::New{body:Some(_),..}=>Self::Anonymous(None),
@@ -2624,6 +2627,8 @@ impl NewConstructionKind {
     }}
 }
 pub(crate) fn new_expression_is_plain(expr:&Expr)->bool{matches!(NewConstructionKind::for_expression(expr),NewConstructionKind::Plain)}
+pub(crate) fn new_expression_has_source_constructor_proof(expr:&Expr)->bool{matches!(NewConstructionKind::for_expression(expr),NewConstructionKind::Plain|NewConstructionKind::Lifted{..})}
+
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewTargetPlan {

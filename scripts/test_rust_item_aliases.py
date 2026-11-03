@@ -7,10 +7,33 @@ import sys
 import tempfile
 import unittest
 
-from rust_item_utils import attached_outer_item_start, expand_inherent_impl_alias, has_associated_definitions, impl_header_parts, impl_target_name, retained_carrier_target_name
+from rust_item_utils import attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_header_parts, impl_target_name, retained_carrier_target_name
 
 
 class AliasImplTests(unittest.TestCase):
+    def test_compiler_owned_marker_requires_actual_unique_adjacent_struct(self):
+        marker = '// java2rust-source-owned-type: Opaque\n'
+        self.assertEqual(compiler_owned_source_types(marker + '#[derive(Clone)]\npub struct Opaque {}\n'), {'Opaque'})
+        for suffix in ['pub struct Other {}\n', 'fn unrelated() {}\npub struct Opaque {}\n', 'pub struct Opaque {}\npub struct Opaque {}\n', '']:
+            self.assertEqual(compiler_owned_source_types(marker + suffix), set())
+
+    def test_compiler_owned_marker_text_in_literals_comments_or_nested_bodies_is_not_ownership(self):
+        marker = '// java2rust-source-owned-type: Opaque\npub struct Opaque {}\n'
+        for text in ['const TEXT:&str="' + marker + '";', 'const TEXT:&str=r##"' + marker + '"##;', '/* ' + marker + ' */', 'fn f(){\n' + marker + '}']:
+            self.assertEqual(compiler_owned_source_types(text), set())
+
+    def test_compiler_owned_marker_restores_actual_secondary_header_impl(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ownership_merge', Path(__file__).with_name('merge-shared-support-facades.py'))
+        merger = importlib.util.module_from_spec(spec); spec.loader.exec_module(merger)
+        with tempfile.TemporaryDirectory(prefix='new-java2rust-opaque-owner-') as directory:
+            root = Path(directory); raw = root/'raw'/'00001_First.rs'; raw.parent.mkdir()
+            raw.write_text('// java2rust-source-owned-type: Opaque\npub struct Opaque {}\nimpl Proof for std::rc::Rc<Opaque> {}\npub struct First {}\n')
+            generated = root/'00001_First.rs'; generated.write_text('pub struct First {}\n')
+            self.assertIn('Opaque', merger.prelude_source_owned_nested_types(raw))
+            merger.restore_source_owned_wrapper_impls(generated, raw)
+            self.assertIn('impl Proof for std::rc::Rc<Opaque>', generated.read_text())
+
     def test_manifest_only_conversion_target_restores_its_declaration(self):
         with tempfile.TemporaryDirectory(prefix='new-java2rust-conversion-manifest-', dir=os.environ.get('TMPDIR')) as directory:
             root = Path(directory)

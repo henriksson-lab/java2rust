@@ -53,15 +53,48 @@ impl OriginalAnonymousClassId {
     /// field initialization has its own execution frame despite lexical scope.
     pub fn enclosing_callable(&self)->Option<(usize,usize)>{self.enclosing_callable}
 }
-#[derive(Debug,Clone,Default,PartialEq,Eq)]
+#[derive(Clone,Default,PartialEq)]
 pub struct NewExprOrigin {
     source_span: Option<crate::diagnostics::Span>,
     anonymous: Option<OriginalAnonymousClassId>,
+    original_structure: Option<Arc<ParsedAnonymousConstruction>>,
+    lifted: Option<Arc<crate::anonymous_lifting::AnonymousTypeOrigin>>,
+}
+#[derive(Clone,Debug,PartialEq)]
+struct ParsedAnonymousConstruction {
+    ty: crate::java_ir::JavaType,
+    qualifier: Option<Box<crate::java_ir::Expr>>,
+    args: Vec<crate::java_ir::Expr>,
+    members: Arc<Vec<crate::java_ir::Member>>,
+}
+impl std::fmt::Debug for NewExprOrigin {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("NewExprOrigin").field("span",&self.source_span)
+            .field("anonymous",&self.anonymous).field("original_structure",&self.original_structure.is_some())
+            .field("lifted",&self.lifted.as_ref().map(|value|value.wire_owner())).finish()
+    }
 }
 impl NewExprOrigin {
-    pub(crate) fn parsed(span:crate::diagnostics::Span)->Self{Self{source_span:Some(span),anonymous:None}}
+    pub(crate) fn parsed(span:crate::diagnostics::Span)->Self{Self{source_span:Some(span),..Self::default()}}
     pub fn anonymous_class(&self)->Option<&OriginalAnonymousClassId>{self.anonymous.as_ref()}
     pub fn source_span(&self)->Option<crate::diagnostics::Span>{self.source_span}
+    /// A separate complete-current-structure check. Site attribution alone
+    /// deliberately does not endorse any body/base/argument substitution.
+    pub(crate) fn matches_parsed_structure(&self,expr:&crate::java_ir::Expr)->bool {
+        let crate::java_ir::Expr::New{ty,qualifier,args,body:Some(body),..}=expr else{return false};
+        self.original_structure.as_ref().is_some_and(|original|
+            original.ty==*ty&&original.qualifier==*qualifier&&original.args==*args&&original.members.as_ref()==body)
+    }
+    pub(crate) fn original_members(&self)->Option<Arc<Vec<crate::java_ir::Member>>>{self.original_structure.as_ref().map(|value|value.members.clone())}
+    pub(crate) fn mark_lifted(&mut self,origin:Arc<crate::anonymous_lifting::AnonymousTypeOrigin>){self.lifted=Some(origin);}
+    pub(crate) fn ready_lifted<'a>(&'a self,expr:&crate::java_ir::Expr)->Option<&'a crate::anonymous_lifting::AnonymousTypeOrigin>{
+        let crate::java_ir::Expr::New{ty,infer_type_arguments:false,qualifier:None,args,body:None,..}=expr else{return None};
+        let origin=self.lifted.as_deref()?;
+        let span=self.source_span?;let original=self.anonymous.as_ref()?;
+        (args.is_empty()&&original==origin.original()&&span.start()==original.construction_start
+            &&span.end()==original.construction_end&&matches!(ty,crate::java_ir::JavaType::Named{name,args}if name==origin.wire_owner()&&args.is_empty()))
+            .then_some(origin)
+    }
 }
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct OriginalSyntaxIndex {
@@ -85,6 +118,10 @@ impl OriginalSyntaxIndex {
         self.uses
             .iter()
             .find(|u| u.declaration.start == span.start() && u.declaration.end == span.end())
+    }
+    pub(crate) fn named_declaration_at(&self,span:crate::diagnostics::Span,kind:&str)->Option<&OriginalDeclarationId>{
+        let mut matches=self.named_declarations.iter().filter(|value|value.start==span.start()&&value.end==span.end()&&value.kind==kind);
+        let value=matches.next()?;matches.next().is_none().then_some(value)
     }
     pub(crate) fn return_at(&self, span: crate::diagnostics::Span) -> Option<&OriginalTypeUseId> {
         self.uses.iter().find(|u| {
@@ -119,10 +156,15 @@ impl OriginalSyntaxIndex {
                 Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
                 Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
                 Expr::Call{receiver,args,..}=>{if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
-                Expr::New{origin,qualifier,args,body,..}=>{
+                Expr::New{origin,ty,qualifier,args,body,..}=>{
                     origin.anonymous=if body.is_some(){origin.source_span.and_then(|span|index.anonymous_classes.iter().find(|id|id.construction_start==span.start()&&id.construction_end==span.end()).cloned())}else{None};
-                    if let Some(v)=qualifier{expr(v,index);}for v in args{expr(v,index);}
-                    if let Some(body)=body{for value in body{member(value,index);}}
+                    if let Some(v)=qualifier.as_mut(){expr(v,index);}for v in args.iter_mut(){expr(v,index);}
+                    if let Some(body)=body {for value in body.iter_mut(){member(value,index);}
+                        if origin.anonymous.is_some()&&qualifier.is_none()&&args.is_empty()
+                            &&crate::anonymous_lifting::scope_a_snapshot_shape(body){origin.original_structure=Some(Arc::new(ParsedAnonymousConstruction{
+                            ty:ty.clone(),qualifier:qualifier.clone(),args:args.clone(),members:Arc::new(body.clone()),
+                        }));}
+                    }
                 },
                 Expr::Lambda{body,..}=>match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)},
                 Expr::MethodReference{receiver,..}=>if let Some(v)=receiver{expr(v,index);},
@@ -387,9 +429,27 @@ impl VerifiedAnonymousClass {
 pub struct VerifiedAnonymousClassContext {
     environment:Arc<VerifiedOriginalEnvironment>,
     classes:Vec<VerifiedAnonymousClass>,
+    reserved_rust_names:std::collections::BTreeSet<String>,
 }
 impl VerifiedAnonymousClassContext {
     pub fn classes(&self)->&[VerifiedAnonymousClass]{&self.classes}
+    pub(crate) fn reserved_rust_names(&self)->&std::collections::BTreeSet<String>{&self.reserved_rust_names}
+    pub(crate) fn compatible_named(&self,other:&VerifiedObjectEqualsContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn compatible_raw(&self,other:&VerifiedRawCollectionContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn validate_companion_contexts(&self,facts:&crate::facts::FactSet)->Result<(),String>{
+        if facts.original_object_equals_context.as_ref().is_some_and(|other|!self.compatible_named(other))
+            ||facts.original_raw_collection_context.as_ref().is_some_and(|other|!self.compatible_raw(other)){
+            return Err("anonymous authority cannot combine independently analyzed original universes".into());
+        }Ok(())
+    }
+
+    pub fn validate_original_sources(&self,sources:&[&str])->Result<(),String>{
+        self.environment.validate_unchanged()?;
+        let mut actual=sources.to_vec();actual.sort_unstable();
+        let mut expected=self.environment.sources.values().map(String::as_str).collect::<Vec<_>>();expected.sort_unstable();
+        if actual!=expected{return Err("anonymous original compilation source census/content mismatch".into());}Ok(())
+    }
+
     pub fn same_universe(&self,other:&Self)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     /// Original-site attribution only. Retaining/cloning an origin does not
     /// authenticate a rewritten base/body, lifted carrier or emitted method.
@@ -1359,7 +1419,22 @@ impl VerifiedOriginalEnvironment {
                 constructor:observation.constructor.clone(),equals_dispatch});
         }
         self.validate_unchanged()?;
-        Ok(VerifiedAnonymousClassContext{environment:self.clone(),classes})
+        let mut reserved_rust_names=std::collections::BTreeSet::new();
+        fn reserve_type(ty:&crate::java_ir::TypeDecl,enclosing:Option<&str>,out:&mut std::collections::BTreeSet<String>){
+            let path=crate::java_naming::source_type_name_in_owner(&ty.name,enclosing);
+            for name in [&ty.name,&path]{out.insert(crate::java_naming::rust_name_for_java_named_type(name));}
+            if let Some(names)=&ty.source_names{for name in [&names.canonical,&names.binary]{out.insert(crate::java_naming::rust_name_for_java_named_type(name));}}
+            for m in &ty.members{if let crate::java_ir::Member::Type(child)=m{reserve_type(child,Some(&path),out);}}
+        }
+        for (_,unit) in units{for ty in &unit.program.types{reserve_type(ty,None,&mut reserved_rust_names);}}
+        // Over-reserving lexical spellings is safe and includes local class
+        // declarations as well as exact externally bound descriptor names.
+        for text in self.sources.values().map(String::as_str).chain(self.bindings.iter().map(|b|b.selected_type.as_str())){
+            for name in text.split(|c:char|!(c.is_alphanumeric()||matches!(c,'_'|'$'|'.'))).filter(|s|!s.is_empty()){
+                reserved_rust_names.insert(name.into());reserved_rust_names.insert(crate::java_naming::rust_name_for_java_named_type(name));
+            }
+        }
+        Ok(VerifiedAnonymousClassContext{environment:self.clone(),classes,reserved_rust_names})
     }
     pub fn object_equals_context(self: &Arc<Self>, units: &[(PathBuf,&crate::parser::ParsedProgram)]) -> Result<VerifiedObjectEqualsContext,String> {
         self.validate_unchanged()?;
