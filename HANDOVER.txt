@@ -47,10 +47,31 @@ Untracked return-value producers, generic/aliased wrapper transport, Map.Entry,
 queries/virtual equality/callback mutation and Sync ListIterator remain required
 outside this slice. Sources/pins/oracle algorithms remain byte-untouched.
 
-R31 is still the latest BROAD measurement, predating both the cursor and Map
-source batches. Next measurement should use one freshly frozen optimized current
-producer across first-five and all12 preservation gates, retaining CSV's failure
-without waiver. No new broad measurements are claimed here.
+R32 is now the latest independently audited BROAD measurement, built from
+commit01e5b4f555784cbbcf45229d143d3bec92ca240f with all2166 protected
+input hashes/modes/census stable. Actual opt1/debug0 normal frozen producer:
+.tmp/commons-sweep/s41/r32-producer/frozen/translator-r32-opt
+SHA256 63d9f82d83c7a0c589d0a150692baae7c684480294e3161179bf7974b4608c94.
+First-five CLI/RNG/Gamma/Combinatorics/Codec errors:78/3/0/0/379, unchanged
+primary diagnostic multisets from R31. All12 preservation:11PASS, CSVonlyFAIL
+with17 errors and2 invalid-pattern files; zero skips, no waiver. Controllers
+51762/24685 terminal/reaped1; independent audits terminal/reaped0.
+Evidence under S41: first-five-r32-prepared/final-audit.json and
+r32-preservation-control/final-audit.json.
+
+Later-three full pinned baselines also completed and were independently audited:
+Lang249 Java units, IO253, Text353 including declared Lang3.14 dependency;
+original encodings, pins, resources and staged bytes verified. All stop at
+native_contract_non_native_position before real Rust bodies are available.
+The repeated payload has109 Lang diagnostics,3 IO diagnostics and149 Text
+diagnostics; compile-error artifacts repeat the same payload per source unit,
+so249/253/353 failures are not distinct ordinary Rust failures. Representative
+positions: Lang Class<?> local, IO File[] child, Text retained Path method-ref
+receiver. These require producer/storage/renderer/checker audits; never waive
+checks or add value-copy backend types to an identity-carrier whitelist.
+Controller66518 terminal/reaped1; independent audit67423 terminal/reaped0.
+Evidence: later-three-r32-prepared/final-audit.json and
+later-three-r32-generation-review/payload-audit.json. Acceptance remains2/8.
 
 Parallel private work (no activation or whole-file overlays in this commit):
 A has sealed managed Spliterator runtime9/check-tests0; actual compiler birth,

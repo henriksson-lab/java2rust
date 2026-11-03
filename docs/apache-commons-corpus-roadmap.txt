@@ -19,11 +19,21 @@ The unchanged full RawCursorRoutesProbe now compiles and returns0 like Java;
 its two remaining Map value-copy errors are resolved. This validates the probe,
 not full Map support. No corpus scope or correctness gate has been reduced.
 
-R31 below remains the latest broad measurement and predates the cursor/Map
-batches. A fresh optimized current-producer first-five/all12 preservation cycle
-is next; CSV stays mandatory. Source-stream factory integration, checked
-ArrayList/equality migration and final-frame generic initializer candidates
-remain private; root HANDOVER.txt records their concrete proof gates.
+R32 is the latest independently audited broad measurement from commit01e5b4f:
+first-five CLI/RNG/Gamma/Combinatorics/Codec errors78/3/0/0/379, unchanged
+primary diagnostic multisets from R31. All12 preservation:11PASS, CSVonlyFAIL
+with17 errors and2 invalid-pattern files, zero skips. CSV stays mandatory.
+Optimized normal frozen producer SHA256:
+63d9f82d83c7a0c589d0a150692baae7c684480294e3161179bf7974b4608c94.
+Full pinned later baselines cover Lang249/IO253/Text353 Java units, including
+Text's declared Lang3.14 dependency. All fail generation on shared allocation
+contracts, before actual Rust bodies:109/3/149 diagnostics repeated per unit.
+These are generation boundaries, not249/253/353 independent ordinary Rust bugs.
+Evidence under S41: first-five-r32-prepared/final-audit.json,
+r32-preservation-control/final-audit.json, later-three-r32-prepared/final-audit.json.
+Source-stream factory integration, checked ArrayList/equality migration and
+final-frame generic initializer candidates remain private; root HANDOVER.txt
+records their concrete proof gates. Acceptance remains2/8.
 
 The preceding checked-in batch adds owned original-Java binding analysis and a
 separate canonical erased-reference storage axis. Actual original declaration
