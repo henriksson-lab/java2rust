@@ -61,10 +61,50 @@ A managed publicAction READ/WRITE work remains private; root read-review found
 fallible operand normalization and genuine Optional/nominal-carrier guards to
 check before its first expensive compile. No factory/default seeds activated.
 
-R32 remains the latest BROAD measurement, code01e5; it predates both subsequent
-source batches. Next use one freshly frozen optimized current producer for first
-five and all12 preservation. CSV remains mandatory with its known baseline fail.
-No corpus acceptance or compiler-count improvement is inferred from these probes.
+R33 is now the latest independently audited BROAD first-five/all12 measurement,
+source-equivalent32c0832. Actual opt1/debug0/testfalse frozen producer:
+.tmp/commons-sweep/s41/r33-producer/frozen/translator-r33-opt
+SHA256 346c39b998aabe90d93f8c2d80d839dc11f8dd11814e38a0f50db2a1373c2487.
+All2180 executable input hashes/modes/census,10 narrow pin links and full
+production/resource/dependency staging hold. First-five errors77/3/0/0/379 for
+CLI/RNG/Gamma/Combinatorics/Codec. Only CLI's E0594 option_comparator mutation
+error disappears from R32; other primary error-header multisets unchanged.
+All generation/parse failures0. CLI2invalid/3noop and Codec2unsupportedmembers/
+18invalid/9noop remain. Codec's128 resources were included, not waived.
+All12 preservation:11PASS, CSVonlyFAIL17errors+2invalid; zero skips. CSV primary
+header multiset identical to R32. Gamma333/Combinatorics1837/Field121 independent
+JVM observations match exactly; other accepted module/runtime policies retained.
+RNG behavior was independently recompared under its unchanged exact-bit policy.
+Controllers41198/65868 terminal/reaped1; independent auditors71928/4259 reaped0.
+Evidence: first-five-r33-prepared/final-audit.json +r32-comparison.json and
+r33-preservation-control/final-audit.json +r32-csv-comparison.json. Acceptance2/8;
+no API acceptance inferred from counts. Later3 latest baseline remains R32;
+repeat generated-body audit when the private query ABI permits actual IO output.
+
+New CLI entry audits (no source fixes or generated-body patches):
+- properties-cli-contract-audit:16 independent exact JVM observations twice,
+frozenR33 generation0 but17Rusterrors/1invalid in full original. Actual production
+properties APIs need live defaults/raw entries/UTF16 identity/null and enumeration
+semantics. Current HashMap<String,String> and UTF8lossy load cannot supply these;
+requires native reference/backend +signature/storage/consumer redesign, not
+put->insert orAsRef unwrap. Two helper String/Any families remain separate.
+- throwable-source-roundtrip-audit:10 source exception selfchecks/JVM0 twice,
+full original fails4Rusterrors including nonexistentJavaExceptionpayloadfactory.
+ParseException.wrap(Throwable) must return the SAME subtype/source fields; current
+JavaException retains class/message/cause/suppressed values but no source owning
+payload/header. Native cause/suppressed identity and source erasure/recovery need
+one coherent reference/state contract including Local/Sync; a renamed factory or
+reconstructed root exception would be wrong. Both wholepath plans are under S41.
+
+Private progress: query catalog/runtime/signature/renderer9PASS; actual emitter
+staging/body activation is in development (unique argument temporaries corrected,
+static Object[] birth diagnostic being baselined rather than called preexisting).
+RNG managed-mode4+priorbirth6 PASS in V4; executable falliblegetter/relay/field gate
+next, no default/factory seeds. Anonymous stage1 adds real origin/construction-kind
+metadata and honest unsupported-body diagnostics; full lifting+runtime0 still
+required. Valid escaped-keyword input stays a measured Pending parser lexical
+gap; a read-only1369 pinned Java-file scan found no escaped-keyword candidates,
+not proof that all lexical Unicode behavior is supported. Original cases retained.
 
 PRECEDING VERIFIED VALUE FIELDS AND CALLBACK HEADER COPIES
 The all-eight goal remains ACTIVE; acceptance2/8. User authorization permits

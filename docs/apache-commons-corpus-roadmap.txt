@@ -18,8 +18,21 @@ ArrayList activation remains private pending erased shared backing and consumer-
 specific casts;19 new independent JVM/Javap contexts document those requirements.
 IO's actual first-enqueue audit proves typed-child backflow from a synchronized
 Object[] length formal; a bounded source-body-proven query ABI is in private work.
-Acceptance stays2/8. R32 broad results below predate these source changes; a fresh
-frozen optimized first-five/all12 preservation measurement is next.
+Acceptance stays2/8. R33 is now the latest independently audited first-five/all12
+measurement of source32c0832, produceropt1/debug0/testfalse:
+346c39b998aabe90d93f8c2d80d839dc11f8dd11814e38a0f50db2a1373c2487.
+First-five errors77/3/0/0/379: one CLI receiver-mutation error removed; all other
+primary header multisets unchanged from R32. Generation/parse0, full scopes and
+Codec128 resources verified. CLI2invalid/3noop; Codec2unsupportedmembers/
+18invalid/9noop remain. All12 preservation11PASS, CSVonlyFAIL17errors+2invalid,
+zero skips and identical CSV primary headers. Gamma333/Combinatorics1837/Field121
+JVM observations match exactly. Evidence: first-five-r33-prepared/final-audit.json
+and r33-preservation-control/final-audit.json under S41. Older R32 results below
+are historical; later-three most recent generation baseline remains R32.
+CLI Properties and source Throwable erasure audits now document additional native
+backend/reference contract gaps with immutable independent originals. Anonymous
+Object body loss/source-interface panic occur even with all counters0 on both old
+and current producers; full source-body/parity coverage remains mandatory.
 
 The value-field/callback batch fixes nested-type selectors hiding actual instance
 field mutations, preserves emitted static/native-SAM accessor boundaries, and
