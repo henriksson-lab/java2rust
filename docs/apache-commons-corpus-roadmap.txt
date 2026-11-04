@@ -1,9 +1,12 @@
 Apache Commons corpus roadmap — 2026-11-04
 
 CURRENT CHECKPOINT — RNG FULL API COMPILES ON CURRENT CODE (2026-11-04)
-Goal ACTIVE; exact eight full scopes remain required, acceptance2/8. This batch
-starts from b34cfbc source-parameter commit; private current-code rebase26paths
-is now applied to main with verification pending. No corpus source exclusions.
+Goal ACTIVE; exact eight full scopes remain required, acceptance2/8. Verified
+CODE commit dd0d12e928bb831f2b9ba316061dd973d2e81a92 includes the26-path RNG
+batch after b34cfbc. No corpus source exclusions; main has no active source guard.
+For LIVE private work, read current_authoritative_checkpoint in
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json and revalidate actual handles;
+older JSON fields and checkpoint sections are retained historical evidence.
 
 Private source2849-v2/owner85927:20 original-source/factory/header contracts,
 12 existing source-parameter and3 array-query signature contracts ALL PASS35.
@@ -40,8 +43,9 @@ This is a COMPILATION milestone, not RNG behavioral acceptance. Primitive
 StreamSupport int/long/double remain real unmodelled operations. Parallel,
 iterator/spliterator escapes, complete stages/terminals, open SPI/Counter
 inherited-default factory provenance, root and Sync providers remain required.
-New full8+scalar ninth-source diagnostic is pending: original Java186rows+summary
-covers15 scalar overloads/36errors/draws/state/bytealiases/rawbits (JVM0twice).
+Full8+scalar ninth-source compile/runtime diagnostic is recorded below. Original
+Java186rows+summary covers15 scalar overloads/36errors/draws/state/bytealiases/
+rawbits (JVM0twice); runtime acceptance is still incomplete.
 Unchanged alias9 and original retained-action oracles remain required. Current
 bulk probes stop before terminal runtime: static probe8errors (native constants,
 static default,Sync); distinct Local probe1 legacyfactory error. Code audit
@@ -70,8 +74,13 @@ Firstmain40686 failed producer equality BEFORE tests: preserved source mtimes
 let Cargo incorrectly reuse old cbad binary as fresh. Allsourcebytes/modes stayed
 correct. Failure is retained; force package fingerprint refresh before retry,
 and never infer producer identity from source path/profile/Cargo fresh status.
-Separate default-method batch remains private/unbuilt: independent reviews
-caught receiver-copy/order and nongeneric-array interception issues beforebuild.
+Separate defaultR3 batch remains private:17 focused PASS, original default probe
+standalone+production runtime PASS, then1E0277 in override/Interface.super probe.
+Payload pass(&mut self) cannot supply the Rc canonical trait receiver; owner43430
+terminal/reaped101, all2846/source/metadata/924a-producer guards stable. Author
+and independent reviewer are tracing carrier-aware emission/call routing before
+further edits. Earlier copy/order/array interception findings were repaired.
+No default-method batch is integrated; anonymous13 remains a separate family.
 IO reductions reproduce phantom in nominal arm through typed argument coercion;
 a separate parent-constructor state loss remains. Existing audits are preserved.
 
