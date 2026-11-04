@@ -1,5 +1,59 @@
 Apache Commons translation handover — 2026-11-04
 
+LATEST VERIFIED CHECKPOINT — TYPED NULL BULK SOURCE
+Goal ACTIVE. All eight exact scopes remain required; acceptance stays2/8
+(Numbers Gamma and Combinatorics). Earlier checkpoints below are historical.
+
+Integrated bounded B R7: the generic unshared native addAll route now uses its
+existing null-source receipt to emit the actual destination child carrier.
+This removes the sole E0271 in the unchanged historical six-case original;
+receiver/argument capture and receiver-before-source null-check order remain.
+No new policy state, source/owner permission or reference-copy fallback added.
+
+ALL46 unique focused outer checks PASS:24pure +22runtime-oriented; innerNoClone
+is nonadditive. All prior43 remain. Required cargo check --tests0. The exact
+NativeBulkPolicyProbe.java (aaa7f5e434132be9d35109326b6843edff6f8283b2a283a2a98e242d7d945087)
+compiles in isolation, runs twice on JVM, and matches all6rows byte-for-byte
+through standalone AND production translation. Leaf18row, CSV text, policy,
+receiver/source effects, alias, field/getter and BatchSource cases preserved.
+
+Actual PRIVATE NORMAL producer (Cargo opt0/debug0/testfalse, assertions+overflowtrue):
+f04429fecb6cfdc2a09d5bd333d87de1da343dc8e74eefb35dcb678ce62eeab2
+.tmp/commons-sweep/s41/native-bulk-runtime-route-r7-entry/
+  VERIFIED-HANDOVER.json (SHA8644785f21316aee94d6fcf041d3f23d72106bbe79c4e881d08b90ef556db74d)
+  validation-r2/{results.json,final-audit.json,passed-preserved/}
+Final audit SHAe124c1ed56c624e6fa835a92663026dce43c4702bb1007d9244d79e722bd885f.
+Manifest2864:0fba5f9910e2cce50eb4be12d8d93368c92605ebbccec732c8aae921fec8925f.
+Owner45697 terminal/reaped0; seal36210 reaped0. Final/post-reap source SHA,
+rawmodes/census, all actual executables, original Java and TSV guards PASS.
+First compilation succeeded; its scratch controller had stale43-vs46 assertions
+and ran no tests. Preserved failure-classification records that separately.
+Continuation reused those exact6 test executables and normal producer, no rebuild.
+Root independently verified evidence and all2864 source inputs, then integrated
+only3 code/test/fixture paths. Committed source matches tested source except the
+2checkpoint docs. No main binary rebuild or binary-equality claim.
+Root integration evidence: native-bulk-null-source-main-integration/.
+
+A19 String TYPE/backend repair remains unbuilt, reviewed and frozen2881. Root
+caught sequential textual header recapture; one-pass original-token fix preserves
+native java.lang.String versus source java$lang$String (JVM oracle31110e4...).
+A20 is a fresh narrow rebase onto verified main, preserving leaf factories/bulk
+fixes and requiring the union of A91 plus B46 before future acceptance.
+C6 checked Object-array display/identity/storage source is sealed2884 UNBUILT
+(manifest145800f151fc497c629c142fbf6c56963b77b7e8b0208d6de6f14ff389f70e66).
+It needs common A TYPE/default-backend integration AND the complete private C
+foundation dd0→R4d before R4d→R6, not just the newest patch. C maps that read-only.
+Root also caught/reviewed the post-inherit SAM/stored-child view correction;
+full-shape equality regression is added but unrun. Shared source recipe85a1 and
+array runtime d87 are root-owned/exact. No frozen source may be edited.
+
+Remaining explicit boundaries: unshared Vec policy lacks runtime state; direct
+Arrays.toString(new String[0]) has measured E0282; Object[] copied-child operation
+view coverage is cheap-only. General erased-Object identity and strong-to-weak
+retaining conversions remain unadmitted. Last full CLI73-error result is from
+historical6f15; no fresh full CLI run under f044. No new full-corpus acceptance.
+Live work: current_authoritative_checkpoint in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json.
+
 LATEST VERIFIED CHECKPOINT — COLLECTION POLICY AND ARRAY STRING HEADERS
 Goal ACTIVE after user resume. Exact eight scopes remain required; acceptance
 is still2/8 (Numbers Gamma and Combinatorics). Earlier checkpoints are history.

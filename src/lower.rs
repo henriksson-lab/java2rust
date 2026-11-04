@@ -116316,7 +116316,17 @@ fn lower_native_collection_bulk_call_target(
     // carriers here so the check can be deferred until after the argument.
     let mut raw_receiver =
         lower_expr_with_refinements(receiver, env, ctx, &ExprRefinements::default());
-    let raw_source = lower_expr_with_refinements(source, env, ctx, &ExprRefinements::default());
+    // A witnessed null source has no elements, but its recovery carrier must
+    // still match the actual destination child schema in this unshared path.
+    // Preserve the nominal Java source separately in the existing receipt.
+    let raw_source = if let Some(plan) = &null_source {
+        lower_expr_for_slot_with_refinements(
+            source, env, Slot::Assignment(plan.source_carrier.clone()), ctx,
+            &ExprRefinements::default(),
+        )
+    } else {
+        lower_expr_with_refinements(source, env, ctx, &ExprRefinements::default())
+    };
     let same_place = *receiver == source && expr_is_stable_place_projection(source);
     let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     if receiver_shape.ownership == OwnershipShape::MutableBorrow {
@@ -126416,6 +126426,25 @@ class Child extends Base {}
         let main = owner.split("pub fn main(").nth(1).expect("actual main").split("\n}\n").next().unwrap();
         assert_eq!(main.matches("::throwing_argument()?").count(), 2, "source error remains evaluated before policy: {main}");
         assert!(main.contains("std::clone::Clone::clone(__java_bulk_element"), "actual borrowed successful ABI must still typecheck: {main}");
+    }
+
+    #[test]
+    fn native_bulk_unshared_null_source_uses_actual_child_schema_and_check_order() {
+        let result = crate::translate_source(include_str!("../tests/fixtures/NativeBulkPolicyProbe.java"));
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let owner = result.rust.split("impl NativeBulkPolicyProbe {").nth(1).expect("actual owner");
+        let main = owner.split("pub fn main(").nth(1).expect("actual original main").split("\n}\n").next().unwrap();
+        let absent = main.split("let mut absent:").nth(1).expect("actual unshared nullable receiver");
+        let call = absent.split("Self::__set_static_trace(0);").next().unwrap();
+        assert!(call.contains("Option<Vec<Option<JavaString>>>") && call.contains("&None::<Vec<Option<JavaString>>>"), "no-value carrier retains actual nullable child: {call}");
+        assert!(!call.contains("&None::<Vec<JavaString>>"), "nominal source child is not physical recovery ABI: {call}");
+        let receiver = call.find("__java_call_receiver.as_mut().ok_or_else").expect("receiver NPE check");
+        let source = call.find("__java_call_argument_0.as_ref().ok_or_else").expect("source NPE check");
+        let extend = call.find(".extend(").expect("unshared mutator remains typechecked");
+        assert!(receiver < source && source < extend, "all VALUEs captured before receiver check, then source check before mutator: {call}");
+        assert!(call.contains("(&mut absent, &None::<Vec<Option<JavaString>>>)"), "existing ordered argument capture retained: {call}");
+        assert_eq!(main.matches("NativeBulkPolicyProbe::receiver(None").count(), 1, "effectful null receiver expression evaluated once");
+        assert_eq!(main.matches("NativeBulkPolicyProbe::argument(None").count(), 3, "each original source expression evaluated once");
     }
 
     #[test]

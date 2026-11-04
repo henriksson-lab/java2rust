@@ -119,3 +119,32 @@ mod pure_policy_probe {
 "#,
     }]);
 }
+
+// This exact historical six-row original remains independent from the two-row
+// retained-policy reduction. Both routes compare every output byte with JVM.
+const FULL_SIX: &str = include_str!("fixtures/NativeBulkPolicyProbe.java");
+
+#[test]
+fn full_six_standalone() {
+    use std::{fs, process::Command, time::{SystemTime, UNIX_EPOCH}};
+    let expected = original("NativeBulkPolicyProbe", FULL_SIX);
+    let translation = new_java2rust::translate_source(FULL_SIX);
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    let root = std::env::temp_dir().join(format!("java2rust-native-bulk-full-six-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("generated.rs"), translation.rust).unwrap();
+    fs::write(root.join("observer.rs"), r#"
+#![allow(warnings)]
+mod translated { include!("generated.rs"); }
+fn main() { translated::NativeBulkPolicyProbe::main(&[]).unwrap(); }
+"#).unwrap();
+    let executable = root.join("observer");
+    let compiled = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .args(["--edition=2024", "--crate-name", "native_bulk_full_six_observer"])
+        .arg(root.join("observer.rs")).arg("-o").arg(&executable).output().unwrap();
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let output = Command::new(executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+#[test] fn full_six_production() { production("NativeBulkPolicyProbe", FULL_SIX); }
