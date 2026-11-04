@@ -95,9 +95,26 @@ impl<T> JavaArraysToStringInput<T> for std::sync::Arc<std::sync::Mutex<Vec<T>>> 
 pub fn java_arrays_to_text<T: JavaArraysToStringElement + Clone, V: JavaArrayReadInput<T>>(
     values: V,
 ) -> JavaUtf16 {
+    java_arrays_to_text_with_factories(values, JavaUtf16::from_scalar, |text| text)
+}
+
+/// Keep the JDK's literal null/empty results distinct from a fresh nonempty
+/// result. Factories materialize text only; element traversal stays leaf-only.
+pub fn java_arrays_to_text_with_factories<
+    T: JavaArraysToStringElement + Clone,
+    V: JavaArrayReadInput<T>,
+    R,
+>(
+    values: V,
+    literal: impl FnOnce(&'static str) -> R,
+    fresh: impl FnOnce(JavaUtf16) -> R,
+) -> R {
     let Some(length) = values.java_arrays_length() else {
-        return JavaUtf16::from_scalar("null");
+        return literal("null");
     };
+    if length == 0 {
+        return literal("[]");
+    }
     let mut text = JavaUtf16::from_scalar("[");
     for index in 0..length {
         if index != 0 {
@@ -107,7 +124,7 @@ pub fn java_arrays_to_text<T: JavaArraysToStringElement + Clone, V: JavaArrayRea
         text.push_text(&value.java_arrays_to_text_element());
     }
     text.push_text(&JavaUtf16::from_scalar("]"));
-    text
+    fresh(text)
 }
 
 pub fn java_arrays_to_string<T: JavaArraysToStringElement, V: JavaArraysToStringInput<T>>(

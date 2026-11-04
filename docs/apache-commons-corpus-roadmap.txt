@@ -1,5 +1,41 @@
 Apache Commons corpus roadmap — 2026-11-04
 
+LATEST VERIFIED CHECKPOINT — COLLECTION POLICY / ARRAY STRING HEADERS
+Goal ACTIVE. Acceptance remains2/8 exact scopes: Numbers Gamma and Combinatorics.
+Older "current" sections below are historical. All eight scopes remain required.
+
+Coherent B R6/root batch integrated: native retained addAll source/receiver staging,
+pure Unmodifiable preflight, full-source route around incorrect fixed-size static
+rejection, and required-to-nullable child header copies. Fixed null/empty/nonempty
+policy and alias/state behavior match Java. Leaf Arrays.toString null/empty result
+headers are interned, nonempty results remain fresh, UTF16 payloads are preserved.
+
+ALL43 focused outer checks PASS (23pure/20runtime-oriented), check --tests0,
+owner69153 terminal/reaped0. Original isolated javac/JVM twice and both translation
+routes pass, including policy/getter/field cases, all18 leaf overload header rows,
+CSV text and earlier bulk/Set preservation. Actual6 test executables plus normal,
+2863 source SHA/rawmodes/census,6 historical checkpoints/oracles/TSVs all guarded.
+Actual NORMAL private producer706873aedf6b7cc9e04957acf63b2398583f4ec709937280d9765a1c67e9b287
+ (opt0/debug0/testfalse/assertions+overflowtrue).
+Evidence: .tmp/commons-sweep/s41/native-bulk-runtime-route-r6-entry/validation-r1/
+ {results.json,producer.json,final-audit.json,passed-preserved/}.
+Main integrated code/tests/fixtures/rawmodes equal the verified source exactly;
+only2checkpointdocs differ. native-bulk-runtime-main-integration/integration-proof.json.
+No main producer rebuild/binary equality claim. No new full-corpus acceptance.
+
+Remaining explicit boundaries: unshared Vec policy lacks runtime state; direct
+Arrays.toString(new String[0]) has separate E0282; Object[] operation-view copied
+child proof has cheap-only coverage. Old full-six diagnostic remeasurement with
+706873 completed at native-bulk-full-six-r6-diagnostic/ (B88594 reaped0): original
+JVM twice passes, sole E0271 at generic unshared typed-null source; prior3getter
+E0308 absent. No Rust runtime. B R7 bounded existing-carrier fix authorized/private.
+Last full CLI73-error measurement belongs to6f15, not this new producer.
+
+Parallel A18 source/JDK String binding/backend/namespace work and C6 typed checked
+Object-array display/identity/storage work remain unbuilt/private. See latest
+HANDOVER.txt and current_authoritative_checkpoint in ROOT-RESUMED-STATE.json.
+Batch further corpus/preservation measurements after their coherent integration.
+
 CURRENT CHECKPOINT — VERIFIED NATIVE BULK CHILD TRANSFERS (2026-11-04)
 Goal ACTIVE. Acceptance remains 2/8 exact scopes: Numbers Gamma and Combinatorics.
 This is the newest checkpoint; earlier sections below are historical.

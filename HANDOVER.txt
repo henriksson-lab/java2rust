@@ -1,5 +1,97 @@
 Apache Commons translation handover — 2026-11-04
 
+LATEST VERIFIED CHECKPOINT — COLLECTION POLICY AND ARRAY STRING HEADERS
+Goal ACTIVE after user resume. Exact eight scopes remain required; acceptance
+is still2/8 (Numbers Gamma and Combinatorics). Earlier checkpoints are history.
+
+Integrated coherent B R6 +root leaf batch: actual retained native addAll state
+checks Unmodifiable policy after evaluated receiver/argument values and receiver
+null check, before source inspection. A complete source/copy route bypasses the
+old static fixed-size rejection; the receiver's pure policy proof is separate.
+Fixed-size null/empty/nonempty now follow actual runtime NPE/false/UOE behavior.
+Header snapshots preserve source/target child schemas and aliases, including
+required-to-nullable String/source/mutable collection/array reference copies.
+Receiver/source owning captures finish before source inspection; policy guards
+are released. Unknown/unshared/legacy Any inputs acquire no fabricated backend.
+
+Leaf Arrays.toString now distinguishes interned null/empty results from fresh
+nonempty results through separate materialization factories. All8 primitive
+overloads plus String[] null/empty match original Java:18rows through BOTH
+standalone and production. Nonempty fresh identity, lossless UTF16, Sync guard
+release and the existing payload helper are preserved. Direct uncontextualized
+Arrays.toString(new String[0]) still has a separate measured E0282; it is not
+claimed fixed by the typed-local18row fixture.
+
+ALL43 unique focused outer checks PASS (23pure/20runtime-oriented), plus
+cargo check --tests0. No skips. Actual original Java compiled in isolation and
+ran twice; required stdout/alias/state comparisons pass. Includes unchanged
+policy2row/14row/Sync3row/getter5row/field4row cases, root leaf18row, CSV text,
+old bulk-child transfer and both Set field/local-return preservation checks.
+NoClone inner runtime check is nonadditive. Owner69153 terminal/reaped0.
+All2863 source SHA/rawmodes/census,6 historical source checkpoints, actual6 test
+executables plus normal producer, original oracles and producer TSV guards PASS.
+
+ACTUAL NORMAL producer (private source, opt0/debug0/testfalse/assertions+overflowtrue):
+706873aedf6b7cc9e04957acf63b2398583f4ec709937280d9765a1c67e9b287
+.tmp/commons-sweep/s41/native-bulk-runtime-route-r6-entry/validation-r1/
+  producer.json, results.json, final-audit.json, passed-preserved/
+Sealed handoff: native-bulk-runtime-route-r6-entry/VERIFIED-HANDOVER.json.
+Manifest2863:93f79beb0634d8c759a7673835f5d9a34999ec6cd45e15ea70aa12a4a62f81ca.
+Root independently integrated the exact tested code/tests/fixtures/rawmodes;
+ONLY HANDOVER.txt and docs/apache-commons-corpus-roadmap.txt differ from that
+verified source. Evidence: native-bulk-runtime-main-integration/integration-proof.json.
+No main binary was rebuilt or asserted equal to the actual private producer.
+
+B R5 failed E0425 before tests (unqualified existing call_plan helper); archived
+unchanged. R6 is precisely that module qualification over frozen R5. All earlier
+failures/producers remain preserved. Unshared Vec policy state remains a separate
+explicit representation gap. Object[] ReferenceArray child-copy coverage is
+cheap-only; int[] runtime cases do not establish that distinct view's parity.
+Current producer remeasurement of unchanged old full-six is terminal/reaped0
+(controllerB88594): original JVM twice passes; Rust compile has sole E0271,
+absent.addAll((List<String>)null), where the generic unshared branch ignores the
+already-proved typed no-value source carrier. The prior3getter E0308 are absent.
+No Rust runtime verdict. All guards PASS. native-bulk-full-six-r6-diagnostic/
+wholepath-audit.json records the exact seam; a fresh B R7 narrow fix is authorized,
+unbuilt, with old43 retained and original six-row parity added before new build.
+No full corpus remeasurement/acceptance is implied. Last full CLI measurement
+remains73 errors under historical frozen6f15, not a measurement of706873.
+
+Next work remains PRIVATE, UNBUILT and unintegrated:
+A formatter-index-r18-private: source String TYPE binding before symbols,
+positive common JDK String/backend contract, QName preservation, source/binder
+identity and exact binary-vs-canonical platform collision. Existing raw overload
+keys were wrong; corrected current descriptors must differ while original source
+and declaration IDs remain stable. Known JDK member-TYPE inventory is naming
+only, not layout/header authority. Public/replay/supplied-plan Pending gates and
+original Java overload/namespace/scope oracles are prepared; proposed91 checks
+retain all historical69. Current symbol-key continuation is authorized/unsealed.
+C native-reference-array-display-r6-private: mandatory owning Local/actualSync
+checked-display reference and typed array accessor, path-indexed physical ABI
+through storage/writers/aliases; exact source operations and invocation scopes.
+Typed T[] retains T storage; actual heterogeneous Object[] needs strong cells.
+Unknown erased ingress, weak retaining adaptation and missing operations stay
+Pending. Source/dynamic equals may retain its argument; do not call it read-only.
+New field/reentry tests use existing VerifiedOriginalEnvironment authority with
+the unchanged Java, standalone-with-facts and production original-analysis env.
+Old91 plain tests remain required. Plain API missing owned field authority has
+a separate Pending control. Current native System identity route also needs
+canonical owners and null0; old6f15 tiny originals compile then panic in opaque
+unimplemented facades, not a measured address-helper result. Lang29ccc ObjectUtils
+uses identityHashCodeHex; arbitrary Object formal identity remains unadmitted.
+
+ROOT-OWNED shared artifacts, use SAME bytes in A/C; never fork them:
+shared-reference-array-element-v3/source_reference_array_element.rs
+ SHA85a1f89fb6662e59c5bf54d206080e136393e5eb337b88d68e1993fdc12223a1
+ Fresh current receipt exposes the owning typed header before erasure; planner
+ unchanged, no display authority. Exact old materializer body extracted.
+shared-java-array-runtime-v1/java_array_runtime.rs
+ SHAd87ea3307cfa103a6c867a8e93566902b8740e2292a6fe2cca8414bb58c14819
+ Exact historicalR17/currentA18 file; Local Arc is not Sync. Independent actual
+ runtime probe passes nonSend LocalArc/thread-local/weak-drop and Sync handoff.
+No whole A/C gate has run. Read current_authoritative_checkpoint in
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json for current owners/handles.
+
 RESUMED CHECKPOINT — PRIVATE BATCHES, NOT YET INTEGRATED
 Goal ACTIVE after user resume. Acceptance remains 2/8. Main HEAD3b896bf is the
 verified 19-check native bulk batch below; private results do not supersede it.

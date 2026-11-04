@@ -60119,8 +60119,10 @@ class JavaArraysToStringUse {
 "#,
     );
 
+    let owner = translation.rust.split("impl JavaArraysToStringUse {")
+        .nth(1).expect("source owner implementation").split("\n}\n").next().unwrap();
     assert!(
-        translation.rust.contains("java_arrays_to_text(values)")
+        owner.contains("java_arrays_to_text_with_factories(values, JavaString::intern_literal, JavaString::from_payload)")
             && !translation.rust.contains("Arrays::to_string")
             && !translation.rust.contains("JavaUtilArrays::to_string"),
         "{}",

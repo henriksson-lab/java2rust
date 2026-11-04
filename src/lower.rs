@@ -64441,12 +64441,11 @@ fn apply_call_target_with_lower_context(
         )
         && args.len() == 1
     {
+        let mut arguments = args;
+        arguments.push(RustExpr::path(["JavaString", "intern_literal"]));
+        arguments.push(RustExpr::path(["JavaString", "from_payload"]));
         return function_call_projection(
-            RustExpr::path(["JavaString", "from_payload"]),
-            vec![function_call_projection(
-                RustExpr::path(["java_arrays_to_text"]),
-                args,
-            )],
+            RustExpr::path(["java_arrays_to_text_with_factories"]), arguments,
         );
     }
     // Receiver staging and explicit-slot lowering also arrive here. Reuse
@@ -115525,6 +115524,7 @@ fn lower_native_collection_membership_bulk_call(
 /// A null source has no element values or allocation to convert. This receipt
 /// gives its impossible successful read the selected bulk operation's actual
 /// child ABI, while keeping the original Java descriptor for authority.
+#[derive(Clone)]
 struct NativeBulkNullSourcePlan {
     source_carrier: RustSlotShape,
     copied_child: RustSlotShape,
@@ -115590,6 +115590,466 @@ fn native_bulk_null_source_plan(
     Some(NativeBulkNullSourcePlan { source_carrier, copied_child })
 }
 
+/// The policy and final mutator are methods of this exact runtime state,
+/// accessed through a short RefCell/Mutex loan. This does not certify source
+/// iteration or the copied element operation.
+struct NativeAddAllRuntimeReceiver {
+    shape: RustSlotShape,
+}
+
+fn native_add_all_runtime_receiver(
+    method: NativeCollectionMethod, shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeAddAllRuntimeReceiver> {
+    if method != NativeCollectionMethod::AddAll
+        || !shape.native_allocation.shared() || !shape.native_allocation.interior_mutable()
+        || shape.dispatch != DispatchShape::Concrete
+        || !matches!(shape.view, ViewShape::Native | ViewShape::JavaSemanticHash)
+        || !matches!(shape.ownership, OwnershipShape::Owned | OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        || !native_bulk_copy_owner(&shape.java_ty, env, ctx)
+        || !native_bulk_copy_owner(shape.nominal_java_type(), env, ctx)
+    { return None; }
+    native_bulk_current_collection_header(shape, env, ctx)?;
+    Some(NativeAddAllRuntimeReceiver { shape: shape.clone() })
+}
+
+/// Validate the renderer's complete header, including its exact nullable and
+/// borrowed shell. Never promote a payload loan or an operation view to Rc.
+fn native_bulk_current_collection_header(
+    shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<()> {
+    if !shape.native_allocation.shared() || shape.dispatch != DispatchShape::Concrete
+        || !matches!(shape.view, ViewShape::Native | ViewShape::JavaSemanticHash)
+        || !matches!(shape.ownership, OwnershipShape::Owned | OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        || !native_bulk_copy_owner(&shape.java_ty, env, ctx)
+        || !native_bulk_copy_owner(shape.nominal_java_type(), env, ctx)
+    { return None; }
+    let mut required = shape.clone();
+    let nullable = match &required.java_ty {
+        JavaType::Nullable(inner) if !matches!(inner.as_ref(), JavaType::Nullable(_)) => {
+            required.java_ty = inner.as_ref().clone(); true
+        }
+        JavaType::Nullable(_) => return None,
+        _ => false,
+    };
+    required.ownership = OwnershipShape::Owned;
+    let child = native_collection_child_result_shape(&required, 0, ctx)?;
+    let child = rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations);
+    let runtime = crate::slot_render::retained_native_collection_runtime_name(shape.native_allocation);
+    if ctx.source_emission.java_owners().any(|owner| ctx.source_emission.rust_owner(owner) == Some(runtime)) {
+        return None;
+    }
+    let expected = native_bulk_header_type(shape.native_allocation,
+        crate::slot_render::rust_generic_type(runtime, vec![child]))?;
+    if rust_type_for_slot_with_facts_and_representations(&required, ctx.facts, ctx.representations) != expected {
+        return None;
+    }
+    let mut expected = match shape.ownership {
+        OwnershipShape::Owned => expected,
+        OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow => RustType::Ref {
+            mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(expected),
+        },
+        _ => return None,
+    };
+    if nullable { expected = RustType::Option(Box::new(expected)); }
+    (rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations) == expected).then_some(())
+}
+
+fn native_add_all_has_policy_receiver(
+    method: NativeCollectionMethod, shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    native_add_all_runtime_receiver(method, shape, env, ctx).is_some()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeBulkRuntimeSourceCapture {
+    NoValue,
+    SharedHeader,
+    BorrowedOwnedSequence,
+}
+
+/// A complete route is stronger than the receiver's pure policy proof. The
+/// early syntactic rejection can yield only when this same receipt can drive
+/// the common emitter, including the actual source and element-copy protocol.
+struct NativeAddAllRuntimeRoute {
+    receiver: NativeAddAllRuntimeReceiver,
+    source_shape: RustSlotShape,
+    null_source: Option<NativeBulkNullSourcePlan>,
+    element_shape: RustSlotShape,
+    copied_child: Option<NativeBulkCopiedChildPlan>,
+    capture: NativeBulkRuntimeSourceCapture,
+}
+
+fn native_bulk_nullable_header_copy(
+    shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeBulkPureHeaderCopy> {
+    if let JavaType::Nullable(inner) = &shape.java_ty {
+        if matches!(inner.as_ref(), JavaType::Nullable(_)) { return None; }
+        let mut required = shape.clone(); required.java_ty = inner.as_ref().clone();
+        let required_rust = rust_type_for_slot_with_facts_and_representations(&required, ctx.facts, ctx.representations);
+        if rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations)
+            != RustType::Option(Box::new(required_rust)) { return None; }
+        native_bulk_pure_header_copy(&required, env, ctx)
+    } else { native_bulk_pure_header_copy(shape, env, ctx) }
+}
+
+fn native_bulk_same_copied_child(
+    source: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+) -> bool {
+    if crate::types::without_nullable(source.nominal_java_type())
+        != crate::types::without_nullable(target.nominal_java_type()) { return false; }
+    let mut source_physical = source.clone(); source_physical.nominal_java_ty = None;
+    let mut target_physical = target.clone(); target_physical.nominal_java_ty = None;
+    source_physical == target_physical
+        && rust_type_for_slot_with_facts_and_representations(source, ctx.facts, ctx.representations)
+            == rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations)
+}
+
+fn native_add_all_runtime_route(
+    receiver: &Expr, method: NativeCollectionMethod, args: &[Expr], env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeAddAllRuntimeRoute> {
+    if method != NativeCollectionMethod::AddAll || args.len() != 1
+        || static_storage_field_decl_for_expr(receiver, env, ctx).is_some()
+    { return None; }
+    let receiver = native_add_all_runtime_receiver(method,
+        &physical_call_value_shape(receiver, env, ctx), env, ctx)?;
+    let source = &args[0];
+    let mut source_shape = physical_call_value_shape(source, env, ctx);
+    let null_source = native_bulk_null_source_plan(method, source, &receiver.shape, &source_shape, env, ctx);
+    let element_shape = native_collection_child_result_shape(&receiver.shape, 0, ctx)?;
+    if let Some(plan) = &null_source {
+        source_shape = plan.source_carrier.clone();
+        // The existing typed no-value protocol contains an impossible read;
+        // retain a real copy ABI rather than newly requiring legacy Any:Clone.
+        native_bulk_nullable_header_copy(&element_shape, env, ctx)?;
+        return Some(NativeAddAllRuntimeRoute { receiver, source_shape, null_source,
+            element_shape, copied_child: None, capture: NativeBulkRuntimeSourceCapture::NoValue });
+    }
+    if let Expr::Call { receiver: owner, name, args, resolved, .. } = source
+        && args.is_empty()
+        && let CallExprPlan::Target(CallTargetPlan::NativeCollectionStatic { method: factory }) =
+            plan_call_expr_with_lower_context(owner.as_deref(), name, args, resolved.as_ref(), ctx, env)
+        && let Some(owner) = match factory {
+            crate::call_plan::NativeCollectionStaticMethod::CollectionsEmptyList => Some("java.util.List"),
+            crate::call_plan::NativeCollectionStaticMethod::CollectionsEmptySet => Some("java.util.Set"),
+            _ => None,
+        }
+    {
+        // The existing generic factory has no stored elements. Its actual
+        // native declaration, not a spelling or a throwing body, supplies
+        // this call's contextual child type.
+        source_shape.java_ty = JavaType::Named { name: owner.into(), args: vec![element_shape.java_ty.clone()] };
+    }
+    if !native_bulk_copy_owner(&source_shape.java_ty, env, ctx)
+        || !native_bulk_copy_owner(source_shape.nominal_java_type(), env, ctx)
+        || source_shape.dispatch != DispatchShape::Concrete
+        || !matches!(source_shape.view, ViewShape::Native | ViewShape::JavaSemanticHash)
+    { return None; }
+    let capture = if source_shape.native_allocation.shared() {
+        native_bulk_current_collection_header(&source_shape, env, ctx)?;
+        NativeBulkRuntimeSourceCapture::SharedHeader
+    } else {
+        if source_shape.ownership != OwnershipShape::Owned
+            || static_storage_field_decl_for_expr(source, env, ctx).is_some()
+        { return None; }
+        let supported_value = match source {
+            Expr::Var(name) => env.local_shape(name).is_some() && !env.is_instance_field(name),
+            Expr::Call { .. } => true,
+            Expr::New { .. } => crate::call_plan::new_expression_is_plain(source),
+            _ => false,
+        };
+        if !supported_value { return None; }
+        let child = native_collection_child_result_shape(&source_shape, 0, ctx)?;
+        let mut expected = RustType::Vec(Box::new(rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations)));
+        if matches!(source_shape.java_ty, JavaType::Nullable(_)) { expected = RustType::Option(Box::new(expected)); }
+        if rust_type_for_slot_with_facts_and_representations(&source_shape, ctx.facts, ctx.representations) != expected {
+            return None;
+        }
+        NativeBulkRuntimeSourceCapture::BorrowedOwnedSequence
+    };
+    let source_child = native_collection_child_result_shape(&source_shape, 0, ctx)?;
+    let copied_child = if native_bulk_same_copied_child(&source_child, &element_shape, ctx) {
+        native_bulk_nullable_header_copy(&source_child, env, ctx)?; None
+    } else {
+        Some(native_bulk_copied_child_plan(method, &source_shape, &receiver.shape,
+            if source_shape.native_allocation.shared() { NativeBulkSnapshotTransport::OwnedNativeSnapshot }
+            else { NativeBulkSnapshotTransport::BorrowedSequence }, env, ctx)?)
+    };
+    // This is the exact existing structural source protocol. Do not bypass
+    // early rejection if its ordinary argument planner would decline.
+    let mut borrowed = source_shape.clone(); borrowed.ownership = OwnershipShape::SharedBorrow;
+    if !matches!(plan_native_collection_extend_arg(&receiver.shape.java_ty, &receiver.shape, &borrowed),
+        Some(NativeCollectionExtendArgPlan::BorrowedSequenceSource { .. })) { return None; }
+    Some(NativeAddAllRuntimeRoute { receiver, source_shape, null_source, element_shape,
+        copied_child, capture })
+}
+
+fn native_add_all_runtime_route_for_call(
+    receiver: &Expr, name: &str, args: &[Expr], resolved: Option<&ResolvedCall>, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeAddAllRuntimeRoute> {
+    if args.len() != 1 || NativeCollectionMethod::for_bulk_collection_name(name) != Some(NativeCollectionMethod::AddAll) {
+        return None;
+    }
+    let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { receiver, method, .. }) =
+        plan_call_expr_with_lower_context(Some(receiver), name, args, resolved, ctx, env)
+    else { return None; };
+    native_add_all_runtime_route(receiver, method, args, env, ctx)
+}
+
+fn native_bulk_completed_header_value(value: RustExpr, env: &ShapeEnv) -> RustExpr {
+    let name = env.fresh_local_name("__java_bulk_captured_header");
+    RustExpr::Block { stmts: vec![RustStmt::Let { mutable: false, name: name.clone(), ty: None,
+        value: Some(value) }], tail: Some(Box::new(RustExpr::Var(name))) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeBulkSnapshotTransport {
+    BorrowedSequence,
+    OwnedNativeSnapshot,
+}
+
+/// Minted only after proving the current physical value is a Java reference
+/// header whose Rust Clone copies identity without invoking Java callbacks.
+#[derive(Clone, Copy)]
+struct NativeBulkPureHeaderCopy;
+
+#[derive(Clone)]
+struct NativeBulkCopiedChildPlan {
+    source_child: RustSlotShape,
+    target_child: RustSlotShape,
+    copy: NativeBulkPureHeaderCopy,
+    transport: NativeBulkSnapshotTransport,
+}
+
+fn native_bulk_copy_type_is_parameter(ty: &JavaType, ctx: LowerCtx) -> bool {
+    match crate::types::without_nullable(ty) {
+        JavaType::Named { name, .. } | JavaType::Unknown(name)
+            if !name.contains('.') && !name.contains('$') => java_type_is_in_scope_type_parameter(
+                &JavaType::Named { name: name.clone(), args: vec![] }, ctx,
+            ),
+        _ => false,
+    }
+}
+
+fn native_bulk_copy_owner(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return false; };
+    if native_bulk_copy_type_is_parameter(ty, ctx) { return false; }
+    let name = env.type_env().static_type_alias(name).unwrap_or(name);
+    let facts = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if name.contains('.') && !name.strip_prefix("java.util.").is_some_and(|tail| !tail.contains('.'))
+        || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+        || !facts.allows_platform_hierarchy_fallback(name)
+    { return false; }
+    let ty = JavaType::Named { name: name.into(), args: args.clone() };
+    facts.retained_native_collection_kind(&ty).is_some()
+        && crate::stdlib::is_known_java_platform_subtype(name, "Collection")
+}
+
+fn native_bulk_header_type(
+    placement: crate::storage_strategy::StoragePlacement, payload: RustType,
+) -> Option<RustType> {
+    if !placement.shared() || !placement.is_implemented() { return None; }
+    let payload = match placement.cell_path() {
+        Some(cell) => crate::slot_render::rust_generic_type(cell, vec![payload]),
+        None => payload,
+    };
+    Some(crate::slot_render::rust_generic_type(placement.handle_path()?, vec![payload]))
+}
+
+// The parser can currently collapse a shadowed String TypeUse to the
+// intrinsic variant. A rendered JavaString is therefore insufficient in a
+// colliding scope. Keep this new copy lane closed until an original-TypeUse
+// native-owner receipt can distinguish that case.
+fn native_bulk_string_header_scope_is_unambiguous(env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let raw = JavaType::Named { name: "String".into(), args: vec![] };
+    if java_type_is_in_scope_type_parameter(&raw, ctx)
+        || env.type_env().static_type_alias("String")
+            .is_some_and(|name| !matches!(name, "String" | "java.lang.String"))
+    { return false; }
+    fn contains_source_string(ty: &TypeDecl) -> bool {
+        let name = ty.source_names.as_ref().map_or(ty.name.as_str(), |names| names.canonical.as_str());
+        name.rsplit(['.', '$']).next() == Some("String")
+            || ty.members.iter().any(|member| match member {
+                Member::Type(nested) => contains_source_string(nested), _ => false,
+            })
+    }
+    ![ctx.program, ctx.support_local_type_program, ctx.source_summary_type_program]
+        .into_iter().any(|program| program.types.iter().any(contains_source_string))
+}
+
+/// An operation view clones its original owner and compiler-owned operation
+/// table, not the array payload. Re-run the existing Object[] view admission;
+/// the Rust runtime name alone cannot certify a user-defined carrier.
+fn native_bulk_reference_array_header_copy(
+    child: &RustSlotShape, actual: &RustType, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    if child.view != ViewShape::ReferenceArray || child.dispatch != DispatchShape::Concrete {
+        return false;
+    }
+    let JavaType::Array(component) = &child.java_ty else { return false; };
+    let component = crate::types::without_nullable(component);
+    let JavaType::Named { name, args } = component else { return false; };
+    if !args.is_empty() || !matches!(name.as_str(), "Object" | "java.lang.Object")
+        || native_bulk_copy_type_is_parameter(component, ctx)
+        || env.type_env().static_type_alias(name)
+            .is_some_and(|alias| !matches!(alias, "Object" | "java.lang.Object"))
+        || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    { return false; }
+    fn contains_runtime_name(ty: &TypeDecl, raw_object: bool) -> bool {
+        let name = ty.source_names.as_ref().map_or(ty.name.as_str(), |names| names.canonical.as_str());
+        let leaf = name.rsplit(['.', '$']).next();
+        matches!(leaf, Some("JavaReferenceArrayView" | "JavaSyncReferenceArrayView"))
+            || raw_object && leaf == Some("Object")
+            || ty.members.iter().any(|member| match member {
+                Member::Type(nested) => contains_runtime_name(nested, raw_object), _ => false,
+            })
+    }
+    if [ctx.program, ctx.support_local_type_program, ctx.source_summary_type_program]
+        .into_iter().any(|program| program.types.iter().any(|ty| contains_runtime_name(ty, name == "Object")))
+    { return false; }
+    let mut admitted = child.clone(); admitted.view = ViewShape::Native;
+    crate::java_reference_array_plan::select_stored_view(&mut admitted, ctx.facts, &[]);
+    admitted == *child && actual == &RustType::Named(if child.native_allocation.sync() {
+        "JavaSyncReferenceArrayView"
+    } else { "JavaReferenceArrayView" }.into())
+}
+
+fn native_bulk_pure_header_copy(
+    child: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeBulkPureHeaderCopy> {
+    if child.ownership != OwnershipShape::Owned || child.optional_element_type().is_some()
+        || native_bulk_copy_type_is_parameter(&child.java_ty, ctx)
+    { return None; }
+    let actual = rust_type_for_slot_with_facts_and_representations(child, ctx.facts, ctx.representations);
+    let facts = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    // JavaString is an immutable owning reference header; Rust String is not.
+    if child.java_ty == JavaType::String && ctx.facts.java_string_identity_representation
+        && native_bulk_string_header_scope_is_unambiguous(env, ctx)
+        && facts.allows_platform_hierarchy_fallback("String")
+        && facts.allows_platform_hierarchy_fallback("java.lang.String")
+        && !crate::call_plan::java_type_owner_is_parsed_source("String", env.type_env(), ctx.facts)
+        && !facts.type_capability_overrides_for(&child.java_ty)
+            .any(|fact| fact.provenance == crate::facts::FactProvenance::UserOverride)
+        && !facts.parsed_source_controls_native_carrier(&child.java_ty)
+        && child.dispatch == DispatchShape::Concrete && child.view == ViewShape::Native
+        && actual == RustType::Named("JavaString".into())
+    { return Some(NativeBulkPureHeaderCopy); }
+    // Canonical erased values clone their complete COW capability/header map.
+    // A legacy Box<dyn Any>, even with a shared demand, cannot satisfy this.
+    if facts.native_erased_object_carrier(&child.java_ty)
+        && crate::erased_reference_storage::canonical_header_slot(child, ctx.facts)
+        && actual == RustType::Named(if child.native_allocation.sync() {
+            "JavaSyncErasedReference".into()
+        } else { "JavaErasedValue".into() })
+    { return Some(NativeBulkPureHeaderCopy); }
+    if native_bulk_reference_array_header_copy(child, &actual, env, ctx) {
+        return Some(NativeBulkPureHeaderCopy);
+    }
+    if child.dispatch != DispatchShape::Concrete { return None; }
+    if matches!(child.java_ty, JavaType::Array(_)) && child.view == ViewShape::Native {
+        let mut payload = child.clone(); payload.native_allocation = Default::default();
+        let payload = rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations);
+        if matches!(payload, RustType::Vec(_))
+            && native_bulk_header_type(child.native_allocation, payload).as_ref() == Some(&actual)
+        { return Some(NativeBulkPureHeaderCopy); }
+    }
+    if native_bulk_copy_owner(&child.java_ty, env, ctx)
+        && native_bulk_copy_owner(child.nominal_java_type(), env, ctx)
+        && matches!(child.view, ViewShape::Native | ViewShape::JavaSemanticHash)
+    {
+        let element = native_collection_child_result_shape(child, 0, ctx)?;
+        let element = rust_type_for_slot_with_facts_and_representations(&element, ctx.facts, ctx.representations);
+        let payload = crate::slot_render::rust_generic_type(
+            crate::slot_render::retained_native_collection_runtime_name(child.native_allocation), vec![element],
+        );
+        if native_bulk_header_type(child.native_allocation, payload).as_ref() == Some(&actual) {
+            return Some(NativeBulkPureHeaderCopy);
+        }
+    }
+    let JavaType::Named { name, args } = &child.java_ty else { return None; };
+    if !args.is_empty() || child.view != ViewShape::Native { return None; }
+    let source = find_source_conversion_context_type_by_key(ctx, name, true, ctx.context_sources_are_emitted)?;
+    if source.kind != TypeKind::Class || !source.type_params.is_empty()
+        || source.compiler_anonymous_origin.is_some()
+        || !ctx.source_emission.contains_declaration(source)
+    { return None; }
+    let representation = ctx.representations.type_representation(name)?;
+    if representation.provenance() != crate::representation::RepresentationProvenance::ParsedSource
+        || !matches!(representation.representation(), crate::representation::ObjectRepresentation::ConcreteStruct)
+    { return None; }
+    let placement = crate::storage_strategy::effective_storage_placement(
+        ctx.facts.storage_placement_for(name), ctx.representations.storage_placement_for(name),
+    );
+    let emitted_owner = match &source.source_names {
+        Some(names) => ctx.source_emission.rust_owner(&names.canonical)
+            .or_else(|| ctx.source_emission.rust_owner(&names.binary)),
+        None => ctx.source_emission.rust_owner(&source.name),
+    }?;
+    let payload = RustType::Named(emitted_owner.into());
+    (native_bulk_header_type(placement, payload).as_ref() == Some(&actual)).then_some(NativeBulkPureHeaderCopy)
+}
+
+/// Convert a copied reference, never the source allocation's stored element
+/// ABI. All qualifiers other than the one target null shell must agree.
+fn native_bulk_copied_child_plan(
+    method: NativeCollectionMethod, source: &RustSlotShape, target: &RustSlotShape,
+    transport: NativeBulkSnapshotTransport, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<NativeBulkCopiedChildPlan> {
+    if method != NativeCollectionMethod::AddAll
+        || !native_bulk_copy_owner(&source.java_ty, env, ctx)
+        || !native_bulk_copy_owner(source.nominal_java_type(), env, ctx)
+        || !native_bulk_copy_owner(&target.java_ty, env, ctx)
+        || !native_bulk_copy_owner(target.nominal_java_type(), env, ctx)
+    { return None; }
+    if (transport == NativeBulkSnapshotTransport::OwnedNativeSnapshot) != source.native_allocation.shared() {
+        return None;
+    }
+    let source_child = native_collection_child_result_shape(source, 0, ctx)?;
+    let target_child = native_collection_child_result_shape(target, 0, ctx)?;
+    if source_child.optional_element_type().is_some() { return None; }
+    let JavaType::Nullable(inner) = &target_child.java_ty else { return None; };
+    if matches!(inner.as_ref(), JavaType::Nullable(_)) { return None; }
+    let mut target_element = target_child.clone(); target_element.java_ty = inner.as_ref().clone();
+    if native_bulk_copy_type_is_parameter(&source_child.java_ty, ctx)
+        || native_bulk_copy_type_is_parameter(&target_element.java_ty, ctx)
+        || crate::types::without_nullable(source_child.nominal_java_type())
+            != crate::types::without_nullable(target_child.nominal_java_type())
+    { return None; }
+    let mut source_physical = source_child.clone(); source_physical.nominal_java_ty = None;
+    target_element.nominal_java_ty = None;
+    if source_physical != target_element { return None; }
+    let source_rust = rust_type_for_slot_with_facts_and_representations(&source_child, ctx.facts, ctx.representations);
+    let target_rust = rust_type_for_slot_with_facts_and_representations(&target_child, ctx.facts, ctx.representations);
+    if target_rust != RustType::Option(Box::new(source_rust)) { return None; }
+    let copy = native_bulk_pure_header_copy(&source_child, env, ctx)?;
+    Some(NativeBulkCopiedChildPlan { source_child, target_child, copy, transport })
+}
+
+fn native_bulk_copied_child_snapshot(
+    source: RustExpr, plan: &NativeBulkCopiedChildPlan, env: &ShapeEnv, ctx: LowerCtx,
+) -> RustExpr {
+    let NativeBulkPureHeaderCopy = plan.copy;
+    let item = env.fresh_local_name("__java_bulk_element");
+    let source_type = rust_type_for_slot_with_facts_and_representations(&plan.source_child, ctx.facts, ctx.representations);
+    let (iterator, parameter_type, value) = match plan.transport {
+        NativeBulkSnapshotTransport::OwnedNativeSnapshot => (
+            receiver_method_call_projection_exact(source, "into_iter", vec![]),
+            source_type,
+            RustExpr::Var(item.clone()),
+        ),
+        NativeBulkSnapshotTransport::BorrowedSequence => (
+            receiver_method_call_projection_exact(source, "iter", vec![]),
+            RustType::Ref { mutable: false, lifetime: None, inner: Box::new(source_type) },
+            function_call_projection(RustExpr::path(["std", "clone", "Clone", "clone"]), vec![RustExpr::Var(item.clone())]),
+        ),
+    };
+    let iterator = receiver_method_call_projection_exact(iterator, "map", vec![RustExpr::Closure {
+        is_move: false, params: vec![RustClosureParam { pattern: item, ty: Some(emit::emit_type(&parameter_type)) }], return_type: None,
+        body: RustClosureBody::Expr(Box::new(option_some_projection(value))),
+    }]);
+    let target = rust_type_for_slot_with_facts_and_representations(&plan.target_child, ctx.facts, ctx.representations);
+    crate::coercion::typed_collect_projection(iterator, &format!("Vec<{}>", emit::emit_type(&target)))
+}
+
 fn lower_native_collection_bulk_call_target(
     target: &CallTargetPlan<'_>,
     args: &[Expr],
@@ -115611,9 +116071,10 @@ fn lower_native_collection_bulk_call_target(
     {
         return Some(value);
     }
+    let runtime_route = native_add_all_runtime_route(receiver, *method, args, env, ctx);
     if !method.is_bulk_collection_operation()
-        || receiver_is_direct_unmodifiable_collection_view(receiver, env, ctx)
-        || static_storage_value_shape(receiver, env, ctx).is_some()
+        || receiver_is_direct_unmodifiable_collection_view(receiver, env, ctx) && runtime_route.is_none()
+        || static_storage_field_decl_for_expr(receiver, env, ctx).is_some()
     {
         // Static mutations retain the storage-lock/initialization boundary.
         return None;
@@ -115632,11 +116093,13 @@ fn lower_native_collection_bulk_call_target(
             source,
             env,
         );
-    let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
-    let mut source_shape = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
-    let null_source = native_bulk_null_source_plan(
-        *method, source, &receiver_shape, &source_shape, env, ctx,
-    );
+    let receiver_shape = runtime_route.as_ref().map(|plan| plan.receiver.shape.clone())
+        .unwrap_or_else(|| infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()));
+    let mut source_shape = runtime_route.as_ref().map(|plan| plan.source_shape.clone())
+        .unwrap_or_else(|| infer_expr_shape_with_context(source, env, ctx.expr_shape_context()));
+    let null_source = if let Some(plan) = &runtime_route { plan.null_source.clone() } else {
+        native_bulk_null_source_plan(*method, source, &receiver_shape, &source_shape, env, ctx)
+    };
     if let Some(plan) = &null_source {
         source_shape = plan.source_carrier.clone();
     }
@@ -115677,7 +116140,9 @@ fn lower_native_collection_bulk_call_target(
             args: vec![child.java_ty],
         };
     }
-    let extend_element = if let Some(plan) = &null_source {
+    let extend_element = if let Some(plan) = &runtime_route {
+        Some(plan.element_shape.clone())
+    } else if let Some(plan) = &null_source {
         Some(plan.copied_child.clone())
     } else if *method == NativeCollectionMethod::AddAll {
         let receiver_ty = crate::types::infer_expr_type(receiver, env.type_env());
@@ -115699,6 +116164,13 @@ fn lower_native_collection_bulk_call_target(
             .is_some()
     {
         let element_shape = extend_element.as_ref()?;
+        let copied_child = if let Some(plan) = &runtime_route {
+            plan.copied_child.clone()
+        } else if null_source.is_none() {
+            native_bulk_copied_child_plan(*method, &source_shape, &receiver_shape,
+                if source_shape.native_allocation.shared() { NativeBulkSnapshotTransport::OwnedNativeSnapshot }
+                else { NativeBulkSnapshotTransport::BorrowedSequence }, env, ctx)
+        } else { None };
         // Stage Java expressions before either null check. Do not hold a
         // receiver cell guard while reading the source: distinct expressions
         // can denote the same allocation.
@@ -115707,18 +116179,29 @@ fn lower_native_collection_bulk_call_target(
                 let handle = lower_expr(receiver, env, ctx);
                 // Capture the Java reference, not a borrow of its variable:
                 // evaluating the source may replace the receiver field.
-                clone_native_allocation_reference_for_evaluation(handle, &receiver_shape)
+                let handle = clone_native_allocation_reference_for_evaluation(handle, &receiver_shape);
+                if runtime_route.is_some() { native_bulk_completed_header_value(handle, env) } else { handle }
             } else {
                 crate::coercion::force_mutable_borrow_projection(lower_expr(receiver, env, ctx))
             },
-            vec![force_shared_borrow_projection(if let Some(plan) = &null_source {
+            vec![if let Some(plan) = &runtime_route {
+                match plan.capture {
+                    NativeBulkRuntimeSourceCapture::NoValue => lower_expr_for_slot_with_refinements(
+                        source, env, Slot::Assignment(plan.source_shape.clone()), ctx, &ExprRefinements::default(),
+                    ),
+                    NativeBulkRuntimeSourceCapture::SharedHeader => native_bulk_completed_header_value(
+                        clone_native_allocation_reference_for_evaluation(lower_expr(source, env, ctx), &plan.source_shape), env,
+                    ),
+                    NativeBulkRuntimeSourceCapture::BorrowedOwnedSequence => force_shared_borrow_projection(lower_expr(source, env, ctx)),
+                }
+            } else { force_shared_borrow_projection(if let Some(plan) = &null_source {
                 lower_expr_for_slot_with_refinements(
                     source, env, Slot::Assignment(plan.source_carrier.clone()),
                     ctx, &ExprRefinements::default(),
                 )
             } else {
                 lower_expr(source, env, ctx)
-            })],
+            }) }],
             |mut receiver_value, mut arguments| {
                 if !receiver_shape.native_allocation.shared() {
                     receiver_value = adapt_native_collection_receiver(
@@ -115736,6 +116219,31 @@ fn lower_native_collection_bulk_call_target(
                         ),
                         ctx,
                     );
+                }
+                // Execute the receiver null check after all Java argument
+                // values, before source inspection or invocation policy.
+                let receiver_name = env.fresh_local_name("__java_bulk_checked_receiver");
+                let mut prelude = vec![RustStmt::Let {
+                    mutable: false, name: receiver_name.clone(), ty: None,
+                    value: Some(receiver_value),
+                }];
+                receiver_value = RustExpr::Var(receiver_name);
+                if native_add_all_has_policy_receiver(*method, &receiver_shape, env, ctx) {
+                    // Return an owned Result from a scope containing only a
+                    // pure policy read. Any RefCell/Mutex temporary is dropped
+                    // before source projection/snapshot can invoke Java code.
+                    let policy_name = env.fresh_local_name("__java_bulk_policy");
+                    let policy = RustExpr::Block {
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(receiver_method_call_projection_exact(
+                            shared_storage_receiver_projection(receiver_value.clone(), receiver_shape.native_allocation, false),
+                            "preflight_add_all_result", Vec::new(),
+                        ))),
+                    };
+                    prelude.push(RustStmt::Let {
+                        mutable: false, name: policy_name.clone(), ty: None, value: Some(policy),
+                    });
+                    prelude.push(RustStmt::Expr(apply_result_value_policy_from_ctx(RustExpr::Var(policy_name), ctx)));
                 }
                 let mut source_value = arguments.remove(0);
                 if let Some(plan) = &null_source {
@@ -115765,10 +116273,13 @@ fn lower_native_collection_bulk_call_target(
                         ctx,
                     );
                 }
-                let snapshot = crate::coercion::typed_collect_projection(
-                    borrowed_sequence_extend_arg(source_value, element_shape, ctx.facts),
-                    "Vec<_>",
-                );
+                let snapshot = if let Some(plan) = &copied_child {
+                    native_bulk_copied_child_snapshot(source_value, plan, env, ctx)
+                } else {
+                    crate::coercion::typed_collect_projection(
+                        borrowed_sequence_extend_arg(source_value, element_shape, ctx.facts), "Vec<_>",
+                    )
+                };
                 let result = if receiver_shape.native_allocation.shared() {
                     let result = receiver_method_call_projection_exact(
                         shared_storage_receiver_projection(
@@ -115789,13 +116300,12 @@ fn lower_native_collection_bulk_call_target(
                         ctx,
                     )
                 };
+                prelude.push(RustStmt::Let {
+                    mutable: false, name: "__java_bulk_snapshot".into(), ty: None,
+                    value: Some(snapshot),
+                });
                 crate::coercion::staged_owned_result_block_projection(
-                    vec![RustStmt::Let {
-                        mutable: false,
-                        name: "__java_bulk_snapshot".into(),
-                        ty: None,
-                        value: Some(snapshot),
-                    }],
+                    prelude,
                     env.fresh_local_name("__java_bulk_result"),
                     result,
                 )
@@ -116168,6 +116678,7 @@ fn lower_native_collection_call_expr_for_slot(
     };
     if method.mutates_receiver()
         && receiver_is_direct_unmodifiable_collection_view(receiver, env, ctx)
+        && native_add_all_runtime_route(receiver, method, args, env, ctx).is_none()
     {
         return Some(crate::coercion::LoweredExpr::new(
             unsupported_operation_exception_result_expr(
@@ -116253,6 +116764,9 @@ fn lower_direct_unmodifiable_collection_mutation_call(
     refinements: &ExprRefinements,
 ) -> Option<crate::coercion::LoweredExpr> {
     let receiver = receiver?;
+    if native_add_all_runtime_route_for_call(receiver, name, args, resolved, env, ctx).is_some() {
+        return None;
+    }
     if let Some(wrapped_receiver) = direct_unmodifiable_collection_view_source(receiver, env, ctx) {
         let plan = plan_call_expr_with_lower_context(
             Some(wrapped_receiver),
@@ -125705,6 +126219,335 @@ class Child extends Base {}
             ty: declared.clone(), expr: Box::new(Expr::Literal(Literal::Null)),
         };
         (source, receiver, RustSlotShape::for_storage(declared))
+    }
+
+    fn bulk_copied_child_roots(child: JavaType, child_domain: Option<crate::storage_strategy::StoragePlacement>, owned_snapshot: bool)
+        -> (RustSlotShape, RustSlotShape)
+    {
+        let mut source = RustSlotShape::for_storage(JavaType::Named { name: "java.util.List".into(), args: vec![child.clone()] });
+        source.native_allocation = crate::storage_strategy::StoragePlacement::new(owned_snapshot, owned_snapshot, false);
+        let mut target = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.List".into(), args: vec![crate::types::nullable_java_type(child.clone())],
+        });
+        target.nominal_java_ty = Some(source.java_ty.clone());
+        target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
+        if let Some(domain) = child_domain {
+            source.require_native_allocation_at(&[0], domain); target.require_native_allocation_at(&[0], domain);
+        }
+        (source, target)
+    }
+    fn bulk_copied_child_ctx() -> LowerCtx<'static> {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = true;
+        lower_test_ctx_with_facts(facts)
+    }
+
+    #[test]
+    fn native_bulk_copied_child_lifts_exact_header_after_actual_projection() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        for owned in [false, true] {
+            let (source, target) = bulk_copied_child_roots(JavaType::String, None, owned);
+            let transport = if owned { NativeBulkSnapshotTransport::OwnedNativeSnapshot } else { NativeBulkSnapshotTransport::BorrowedSequence };
+            let plan = native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, transport, &env, ctx).expect("actual same native String header plus target null shell");
+            assert_eq!(plan.source_child.java_ty, JavaType::String);
+            assert_eq!(plan.target_child.java_ty, crate::types::nullable_java_type(JavaType::String));
+            assert_eq!(plan.source_child.nominal_java_type(), plan.target_child.nominal_java_type());
+            let text = emit_expr(&native_bulk_copied_child_snapshot(RustExpr::Var("source".into()), &plan, &env, ctx));
+            assert!(text.contains("Some("), "{text}");
+            assert_eq!(text.contains("Clone::clone"), !owned, "only a borrowed item needs a header copy: {text}");
+            assert_eq!(text.contains("into_iter"), owned, "owning native snapshot moves its copied headers: {text}");
+            assert!(text.contains("Vec<Option<JavaString>>"), "exact destination ABI: {text}");
+        }
+    }
+
+    #[test]
+    fn native_bulk_copied_child_preserves_mutable_native_header_domains() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        for sync in [false, true] {
+            let domain = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+            for child in [crate::parser::parse_hierarchy_type("java.util.List<String>"), JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)))] {
+                for owned in [false, true] {
+                    let (source, target) = bulk_copied_child_roots(child.clone(), Some(domain), owned);
+                    let transport = if owned { NativeBulkSnapshotTransport::OwnedNativeSnapshot } else { NativeBulkSnapshotTransport::BorrowedSequence };
+                    let plan = native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, transport, &env, ctx).expect("same proven mutable child header");
+                    assert_eq!(plan.source_child.native_allocation, domain);
+                    assert_eq!(plan.target_child.native_allocation, domain);
+                    let text = emit_expr(&native_bulk_copied_child_snapshot(RustExpr::Var("snapshot".into()), &plan, &env, ctx));
+                    assert!(text.contains(if sync { "std::sync::Arc" } else { "std::rc::Rc" }), "{text}");
+                    assert!(!text.contains("::new("), "copy header rather than clone/create payload: {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_bulk_copied_child_preserves_actual_reference_array_view_headers() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        let array = crate::parser::parse_hierarchy_type("java.lang.Object[]");
+        for sync in [false, true] {
+            let domain = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+            for owned in [false, true] {
+                let (mut source, mut target) = bulk_copied_child_roots(array.clone(), Some(domain), owned);
+                source.nested_collection_views.push((array.clone(), ViewShape::ReferenceArray));
+                target.nested_collection_views.push((array.clone(), ViewShape::ReferenceArray));
+                let transport = if owned { NativeBulkSnapshotTransport::OwnedNativeSnapshot } else { NativeBulkSnapshotTransport::BorrowedSequence };
+                let child = native_collection_child_result_shape(&source, 0, ctx).unwrap();
+                assert_eq!(child.view, ViewShape::ReferenceArray, "real stored-child projection");
+                let name = if sync { "JavaSyncReferenceArrayView" } else { "JavaReferenceArrayView" };
+                assert_eq!(rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations), RustType::Named(name.into()));
+                let plan = native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, transport, &env, ctx).expect("actual owning operation header copy");
+                let text = emit_expr(&native_bulk_copied_child_snapshot(RustExpr::Var("source".into()), &plan, &env, ctx));
+                let expected = format!("Vec<Option<{name}>>");
+                assert!(text.contains(expected.as_str()), "{text}");
+                assert_eq!(text.contains("Clone::clone"), !owned, "{text}");
+                assert!(!text.contains("::new(") && !text.contains("get_result") && !text.contains("from_original"), "no new array/cast or element access: {text}");
+                let mut wrong = target.clone();
+                // This is a hostile alternative schema, not a monotone demand:
+                // require_native_allocation_at would retain an existing Sync.
+                wrong.nested_native_allocations.iter_mut().find(|(path, _)| path.as_slice() == [0])
+                    .expect("actual stored child placement").1 = crate::storage_strategy::StoragePlacement::new(true, true, !sync);
+                let wrong_child = native_collection_child_result_shape(&wrong, 0, ctx).unwrap();
+                assert_ne!(child.native_allocation, wrong_child.native_allocation, "negative must really change the projected domain");
+                let mut wrong_required = wrong_child.clone();
+                wrong_required.java_ty = wrong_child.optional_element_type().expect("target null shell");
+                let wrong_rust = rust_type_for_slot_with_facts_and_representations(&wrong_required, ctx.facts, ctx.representations);
+                let source_rust = rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations);
+                assert_eq!(wrong_rust, RustType::Named(if sync { "JavaReferenceArrayView" } else { "JavaSyncReferenceArrayView" }.into()));
+                assert_ne!(source_rust, wrong_rust, "negative changes the actual required view ABI");
+                assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &wrong, transport, &env, ctx).is_none(), "domain must be preserved");
+                let parsed = crate::parser::parse_java_source("class JavaReferenceArrayView {}");
+                let collision = LowerCtx { program: &parsed.program, ..ctx };
+                assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, transport, &env, collision).is_none(), "no arbitrary source runtime-name carrier");
+                let mut forged = child.clone(); forged.java_ty = crate::parser::parse_hierarchy_type("foreign.Object[]");
+                let actual = rust_type_for_slot_with_facts_and_representations(&forged, ctx.facts, ctx.representations);
+                assert!(!native_bulk_reference_array_header_copy(&forged, &actual, &env, ctx));
+            }
+        }
+        let parsed = crate::parser::parse_java_source("class Frame<Object> { void f(){} }");
+        let binder_ctx = LowerCtx { program: &parsed.program, current_type: Some("Frame"), ..ctx };
+        let mut raw = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("Object[]"));
+        raw.view = ViewShape::ReferenceArray;
+        assert!(!native_bulk_reference_array_header_copy(&raw, &RustType::Named("JavaReferenceArrayView".into()), &env, binder_ctx));
+        raw.java_ty = array;
+        assert!(native_bulk_reference_array_header_copy(&raw, &RustType::Named("JavaReferenceArrayView".into()), &env, binder_ctx), "qualified platform Object is not raw binder");
+        let parsed = crate::parser::parse_java_source("class Object {}");
+        let source_ctx = LowerCtx { program: &parsed.program, ..ctx };
+        raw.java_ty = crate::parser::parse_hierarchy_type("Object[]");
+        assert!(!native_bulk_reference_array_header_copy(&raw, &RustType::Named("JavaReferenceArrayView".into()), &env, source_ctx));
+        raw.java_ty = crate::parser::parse_hierarchy_type("java.lang.Object[]");
+        assert!(native_bulk_reference_array_header_copy(&raw, &RustType::Named("JavaReferenceArrayView".into()), &env, source_ctx));
+    }
+
+    #[test]
+    fn native_bulk_copied_child_rejects_unproved_nullable_schema_and_owner_changes() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        let (source, target) = bulk_copied_child_roots(JavaType::String, None, false);
+        let plan = |a: &RustSlotShape, b: &RustSlotShape| native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, a, b, NativeBulkSnapshotTransport::BorrowedSequence, &env, ctx);
+        assert!(plan(&target, &source).is_none(), "nullable source is not unwrapped");
+        assert!(plan(&source, &source).is_none(), "identity lane needs no lift");
+        for method in [NativeCollectionMethod::ContainsAll, NativeCollectionMethod::RemoveAll, NativeCollectionMethod::RetainAll] {
+            assert!(native_bulk_copied_child_plan(method, &source, &target, NativeBulkSnapshotTransport::BorrowedSequence, &env, ctx).is_none());
+        }
+        let mut wrong = target.clone(); wrong.require_native_allocation_at(&[0], crate::storage_strategy::StoragePlacement::new(true, true, true));
+        assert!(plan(&source, &wrong).is_none(), "child domain cannot be upgraded");
+        let mut wrong = target.clone(); wrong.nested_collection_views.push((JavaType::String, ViewShape::Str));
+        assert!(plan(&source, &wrong).is_none(), "physical view must agree");
+        let mut wrong = target.clone(); wrong.erased_reference_storage.require_canonical_at(&[0]);
+        assert!(plan(&source, &wrong).is_none(), "erased layout cannot be invented");
+        let mut wrong = target.clone(); wrong.java_ty = crate::parser::parse_hierarchy_type("java.util.List<java.lang.Object>");
+        assert!(plan(&source, &wrong).is_none(), "class/erasure conversion needs separate proof");
+        for name in ["foreign.List", "java.fake.List"] {
+            let mut wrong = source.clone(); wrong.java_ty = JavaType::Named { name: name.into(), args: vec![JavaType::String] };
+            assert!(plan(&wrong, &target).is_none());
+        }
+        let (opaque_source, opaque_target) = bulk_copied_child_roots(crate::parser::parse_hierarchy_type("java.lang.Object"), None, false);
+        assert!(plan(&opaque_source, &opaque_target).is_none(), "legacy Any has no pure header-copy receipt");
+        let false_ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        assert!(!false_ctx.facts.java_string_identity_representation);
+        assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, NativeBulkSnapshotTransport::BorrowedSequence, &env, false_ctx).is_none(), "Rust String payload is not a Java header");
+        let parsed = crate::parser::parse_java_source("class Frame<List> { <String> void f(){} }");
+        let method = parsed.program.types[0].members.iter().find_map(|m| match m {Member::Method(m) => Some(m), _ => None}).unwrap();
+        let binder_ctx = LowerCtx { program: &parsed.program, current_type: Some("Frame"), current_method_decl: Some(method), ..ctx };
+        let mut wrong = source.clone(); wrong.java_ty = crate::parser::parse_hierarchy_type("List<String>");
+        assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &wrong, &target, NativeBulkSnapshotTransport::BorrowedSequence, &env, binder_ctx).is_none());
+        let parsed = crate::parser::parse_java_source("class List<T> {}");
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(crate::resolve::declaration_facts_from_program(&parsed.program));
+        facts.java_string_identity_representation = true;
+        let source_ctx = LowerCtx { program: &parsed.program, ..lower_test_ctx_with_facts(facts) };
+        assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &wrong, &target, NativeBulkSnapshotTransport::BorrowedSequence, &env, source_ctx).is_none());
+        // Hostile current IR: parser-collapsed String must not gain JDK copy
+        // authority from its physical JavaString renderer in any binder kind.
+        for text in [
+            "class Frame<String> { void f(){} }",
+            "class Frame { <String> void f(){} }",
+            "class Frame { <String> Frame(){} }",
+            "class Frame { static class String {} void f(){} }",
+        ] {
+            let parsed = crate::parser::parse_java_source(text);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let owner = &parsed.program.types[0];
+            let method = owner.members.iter().find_map(|member| match member { Member::Method(method) => Some(method), _ => None });
+            let constructor = owner.members.iter().find_map(|member| match member { Member::Constructor(ctor) => Some(ctor), _ => None });
+            let shadow_ctx = LowerCtx {
+                program: &parsed.program, current_type: Some(&owner.name),
+                current_method_decl: method, current_constructor_decl: constructor, ..ctx
+            };
+            assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, NativeBulkSnapshotTransport::BorrowedSequence, &env, shadow_ctx).is_none(), "no JDK String receipt in {text}");
+        }
+        let mut foreign = ShapeEnv::new(); foreign.insert_static_type_alias("String", "foreign.String");
+        assert!(native_bulk_copied_child_plan(NativeCollectionMethod::AddAll, &source, &target, NativeBulkSnapshotTransport::BorrowedSequence, &foreign, ctx).is_none());
+    }
+
+    #[test]
+    fn native_bulk_copied_child_actual_getter_and_throwing_producer_use_owning_headers() {
+        let result = crate::translate_source(include_str!("../tests/fixtures/RequiredToNullableBulkCopyProbe.java"));
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let owner = result.rust.split("impl RequiredToNullableBulkCopyProbe {").nth(1).expect("actual source owner");
+        let main = owner.split("pub fn main(").nth(1).expect("actual original main").split("\n}\n").next().unwrap();
+        assert_eq!(main.matches(".into_iter().map(").count(), 4, "four actual source header snapshot lanes: {main}");
+        for getter in ["strings", "nested", "arrays", "cells"] {
+            let call = format!("::{getter}(");
+            assert_eq!(main.matches(call.as_str()).count(), 1, "original getter must evaluate once: {getter}: {main}");
+        }
+        assert!(main.contains("Vec<Option<JavaString>>") && main.contains("Vec<Option<std::rc::Rc"), "actual scalar and mutable/source header collectors: {main}");
+        let effects = crate::translate_source(include_str!("../tests/fixtures/NativeBulkPolicyEffectsProbe.java"));
+        assert!(!effects.diagnostics.has_errors(), "{:?}", effects.diagnostics);
+        let owner = effects.rust.split("impl NativeBulkPolicyEffectsProbe {").nth(1).expect("actual effects owner");
+        let main = owner.split("pub fn main(").nth(1).expect("actual main").split("\n}\n").next().unwrap();
+        assert_eq!(main.matches("::throwing_argument()?").count(), 2, "source error remains evaluated before policy: {main}");
+        assert!(main.contains("std::clone::Clone::clone(__java_bulk_element"), "actual borrowed successful ABI must still typecheck: {main}");
+    }
+
+    #[test]
+    fn native_add_all_runtime_receiver_requires_exact_mutator_header_abi() {
+        let ctx = bulk_copied_child_ctx(); let env = ShapeEnv::new();
+        for sync in [false, true] {
+            for nullable in [false, true] {
+                for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+                    let mut shape = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.List<String>"));
+                    shape.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+                    shape.ownership = ownership;
+                    shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                    if nullable { shape.java_ty = crate::types::nullable_java_type(shape.java_ty); }
+                    let proof = native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &shape, &env, ctx).expect("exact current cell/lock native header");
+                    assert_eq!(proof.shape, shape, "proof preserves every qualifier");
+                    let actual = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&shape, ctx.facts, ctx.representations));
+                    assert!(actual.contains(if sync { "Arc<std::sync::Mutex<JavaSyncNativeCollection" } else { "Rc<std::cell::RefCell<JavaNativeCollection" }), "{actual}");
+                    let mut wrong = shape.clone(); wrong.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, sync);
+                    assert!(native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx).is_none(), "Rc payload has no mutation cell");
+                    let mut wrong = shape.clone(); wrong.view = ViewShape::ListInterface;
+                    assert!(native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx).is_none(), "operation facade is not the state header");
+                    let mut wrong = shape.clone(); wrong.ownership = OwnershipShape::CopyValue;
+                    assert!(native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx).is_none());
+                    let mut wrong = shape.clone();
+                    wrong.java_ty = JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type("java.util.List<String>")))));
+                    assert!(matches!(&wrong.java_ty, JavaType::Nullable(inner) if matches!(inner.as_ref(), JavaType::Nullable(_))), "negative must really contain two shells");
+                    assert!(native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_add_all_runtime_route_requires_complete_source_protocol() {
+        let ctx = bulk_copied_child_ctx();
+        let (_, target) = bulk_copied_child_roots(JavaType::String, None, true);
+        let receiver = Expr::Var("destination".into()); let source = Expr::Var("source".into());
+        let mut env = ShapeEnv::new(); env.insert_local_shape("destination", target.clone());
+        let mut input = target.clone(); input.java_ty = crate::parser::parse_hierarchy_type("java.util.List<String>"); input.nominal_java_ty = None;
+        env.insert_local_shape("source", input.clone());
+        let plan = native_add_all_runtime_route(&receiver, NativeCollectionMethod::AddAll, &[source.clone()], &env, ctx).expect("required to nullable canonical String header");
+        assert!(plan.copied_child.is_some()); assert!(plan.capture == NativeBulkRuntimeSourceCapture::SharedHeader);
+        assert!(native_add_all_runtime_route_for_call(&receiver, "addAll", &[source.clone()], None, &env, ctx).is_some());
+        assert!(native_add_all_runtime_route_for_call(&receiver, "removeAll", &[source.clone()], None, &env, ctx).is_none());
+        let mut wrong = input.clone(); wrong.java_ty = crate::parser::parse_hierarchy_type("java.util.List<int[]>");
+        env.insert_local_shape("source", wrong);
+        assert!(native_add_all_runtime_route(&receiver, NativeCollectionMethod::AddAll, &[source.clone()], &env, ctx).is_none(), "separate source schema requires a conversion receipt");
+        let mut wrong = input.clone(); wrong.java_ty = crate::parser::parse_hierarchy_type("foreign.List<String>");
+        env.insert_local_shape("source", wrong);
+        assert!(native_add_all_runtime_route(&receiver, NativeCollectionMethod::AddAll, &[source.clone()], &env, ctx).is_none());
+        let (mut opaque_source, mut opaque_target) = bulk_copied_child_roots(crate::parser::parse_hierarchy_type("java.lang.Object"), None, true);
+        opaque_source.java_ty = opaque_target.java_ty.clone(); opaque_source.nominal_java_ty = opaque_target.nominal_java_ty.clone();
+        // Make both children identical legacy BoxAny, so rejection tests the
+        // missing copy protocol rather than a source/target type mismatch.
+        opaque_target.nominal_java_ty = None; opaque_source.nominal_java_ty = None;
+        env.insert_local_shape("destination", opaque_target.clone()); env.insert_local_shape("source", opaque_source);
+        assert!(native_add_all_runtime_receiver(NativeCollectionMethod::AddAll, &opaque_target, &env, ctx).is_some());
+        assert!(native_add_all_runtime_route(&receiver, NativeCollectionMethod::AddAll, &[source.clone()], &env, ctx).is_none(), "no newly imposed Any:Clone on a static throw-only path");
+        let parsed = crate::parser::parse_java_source("class Frame { static java.util.List<String> values; void f(){} }");
+        let static_ctx = LowerCtx { program: &parsed.program, current_type: Some("Frame"), ..ctx };
+        assert!(static_storage_field_decl_for_expr(&Expr::Var("values".into()), &ShapeEnv::new(), static_ctx).is_some());
+        assert!(native_add_all_runtime_route(&Expr::Var("values".into()), NativeCollectionMethod::AddAll, &[source], &ShapeEnv::new(), static_ctx).is_none(), "declared static initialization/lock boundary remains separate");
+    }
+
+    #[test]
+    fn native_add_all_runtime_route_actual_fixed_policy_and_unshared_boundary() {
+        let result = crate::translate_source(include_str!("../tests/fixtures/NativeBulkPolicyEffectsProbe.java"));
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let owner = result.rust.split("impl NativeBulkPolicyEffectsProbe {").nth(1).expect("actual source owner");
+        let main = owner.split("pub fn main(").nth(1).expect("original main").split("\n}\n").next().unwrap();
+        assert!(!main.contains("_java_unsupported_collection_mutation_arg"), "all actual retained AddAlls must use runtime policy, including fixed null/empty/nonempty: {main}");
+        assert!(main.contains("__java_bulk_captured_header") && main.contains("preflight_add_all_result") && main.contains("add_all_result"), "actual scoped VALUE capture and policy/mutator ABI: {main}");
+        let ctx = bulk_copied_child_ctx(); let mut env = ShapeEnv::new();
+        let list = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.List<String>"));
+        env.insert_local_shape("fixed", list.clone()); env.insert_local_shape("source", list);
+        env.insert_fixed_size_list_view_args("fixed", vec![crate::parser::parse_expr("\"x\"")]);
+        let receiver = Expr::Var("fixed".into()); let source = Expr::Var("source".into());
+        assert!(native_add_all_runtime_route_for_call(&receiver, "addAll", &[source.clone()], None, &env, ctx).is_none(), "unshared Vec does not acquire a native state header");
+        assert!(lower_direct_unmodifiable_collection_mutation_call(Some(&receiver), "addAll", &[source], None, &env, ctx, &ExprRefinements::default()).is_some(), "legacy nonadmission path preserved; this is not a semantic acceptance assertion");
+    }
+
+    #[test]
+    fn native_bulk_add_all_preflight_requires_actual_native_shared_owner() {
+        let parsed = crate::parser::parse_java_source("class Frame<List> { <Collection> void method() {} }");
+        let method = parsed.program.types[0].members.iter().find_map(|m| match m { Member::Method(m) => Some(m), _ => None }).unwrap();
+        let base = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let ctx = LowerCtx { program: &parsed.program, current_type: Some("Frame"), current_method_decl: Some(method), ..base };
+        let env = ShapeEnv::new();
+        let mut shape = RustSlotShape::for_storage(crate::parser::parse_hierarchy_type("java.util.List<String>"));
+        for sync in [false, true] {
+            shape.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+            assert!(native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &env, ctx));
+            for method in [NativeCollectionMethod::ContainsAll, NativeCollectionMethod::RemoveAll, NativeCollectionMethod::RetainAll] {
+                assert!(!native_add_all_has_policy_receiver(method, &shape, &env, ctx));
+            }
+            for owner in ["List", "Collection", "foreign.List", "java.fake.List"] {
+                let mut wrong = shape.clone(); wrong.java_ty = JavaType::Named { name: owner.into(), args: vec![] };
+                assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx), "{owner}");
+                wrong.java_ty = shape.java_ty.clone(); wrong.nominal_java_ty = Some(JavaType::Named { name: owner.into(), args: vec![] });
+                assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &wrong, &env, ctx), "nominal {owner}");
+            }
+        }
+        let mut unshared = shape.clone(); unshared.native_allocation = Default::default();
+        assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &unshared, &env, ctx));
+        let mut foreign = ShapeEnv::new(); foreign.insert_static_type_alias("ImportedList", "foreign.List");
+        shape.java_ty = JavaType::Named { name: "ImportedList".into(), args: vec![] };
+        assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &foreign, ctx));
+        let parsed = crate::parser::parse_java_source("class List<T> {}");
+        let facts = crate::resolve::declaration_facts_from_program(&parsed.program);
+        let source_ctx = lower_test_ctx_with_facts(facts);
+        shape.java_ty = crate::parser::parse_hierarchy_type("List<String>");
+        assert!(!native_add_all_has_policy_receiver(NativeCollectionMethod::AddAll, &shape, &env, source_ctx));
+    }
+
+    #[test]
+    fn native_bulk_add_all_alias_emits_receiver_policy_before_source_access() {
+        let output = crate::translate_source(include_str!("../tests/fixtures/NativeBulkPolicyMinimalProbe.java"));
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        let owner = output.rust.split("impl NativeBulkPolicyMinimalProbe {").nth(1).expect("actual source owner");
+        let main = owner.split("pub fn main(").nth(1).expect("actual original main").split("\n}\n").next().unwrap();
+        let checked = main.find("let __java_bulk_checked_receiver").expect("named checked receiver");
+        let policy = main[checked..].find("preflight_add_all_result").unwrap() + checked;
+        let source = main[policy..].find("let __java_bulk_snapshot").unwrap() + policy;
+        let final_call = main[source..].find("add_all_result(__java_bulk_snapshot)").unwrap() + source;
+        assert!(checked < policy && policy < source && source < final_call, "{main}");
+        assert!(main[checked..policy].contains("let __java_bulk_policy"), "owned policy result leaves guard scope: {main}");
+        assert!(!main[checked..source].contains("borrow_mut"), "pure preflight must not acquire mutation guard: {main}");
+        let sync = crate::translate_source(include_str!("../tests/fixtures/NativeBulkSyncPolicyProbe.java"));
+        assert!(!sync.diagnostics.has_errors(), "{:?}", sync.diagnostics);
+        let owner = sync.rust.split("impl NativeBulkSyncPolicyProbe {").nth(1).expect("actual Sync source owner");
+        let main = owner.split("pub fn main(").nth(1).expect("actual Sync main").split("\n}\n").next().unwrap();
+        assert!(main.contains("preflight_add_all_result") && main.contains("lock()"), "must exercise actual Sync policy header: {main}");
     }
 
     #[test]

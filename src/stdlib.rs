@@ -37215,6 +37215,13 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
         if self.is_sequence() {{ self.queue_insert_result(value, false) }} else {{ self.insert_result(value) }}
     }}
 
+    /// Pure invocation policy: an unmodifiable wrapper rejects addAll before
+    /// inspecting its source, including null/empty sources. Other policies
+    /// retain their source-dependent behavior in add_all_result.
+    pub fn preflight_add_all_result(&self) -> Result<(), JavaException> {{
+        self.require_not_unmodifiable()
+    }}
+
     /// The caller snapshots native collection sources before taking this
     /// allocation's mutable guard, including when source and receiver alias.
     pub fn add_all_result(&mut self, values: Vec<T>) -> Result<bool, JavaException> {{
