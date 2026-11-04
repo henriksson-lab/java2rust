@@ -586,11 +586,14 @@ pub(crate) fn plan_lowering_callable_context(
         context_sources_are_emitted,
     );
     let source_symbols = crate::resolve::source_symbols_from_program(&context_program);
-    let call_graph = crate::usage::build_call_graph_with_source_callback_symbols(
+    let mut call_graph = crate::usage::build_call_graph_with_source_callback_symbols(
         &context_program,
         facts,
         Some(signatures.source_callback_plan()),
         &source_symbols,
+    );
+    crate::java_source_stream_factory::install_eager_birth_effects(
+        &context_program,facts,signatures,representations,&mut call_graph,
     );
     let fallibility = crate::exception_plan::plan_program_fallibility_with_cast_context(
         &context_program,
@@ -5057,6 +5060,7 @@ struct SourceNativeSpliteratorViewContract {
     action: RustSlotShape,
     comparator: RustSlotShape,
     view: RustType,
+    managed:bool,
 }
 
 /// Eligibility only. The generated from_provider call also has a hard Access
@@ -5065,6 +5069,7 @@ fn source_native_spliterator_view_contract(
     ty: &TypeDecl, ctx: LowerCtx<'_>,
 ) -> Option<SourceNativeSpliteratorViewContract> {
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    if !ctx.source_emission.contains_declaration(ty){return None;}
     let plan = ctx.signatures.native_contract_inventory().source_spliterator_plans
         .iter().find(|plan| plan.owner == ty.name)?;
     let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
@@ -5077,9 +5082,15 @@ fn source_native_spliterator_view_contract(
     for op in [Op::Advance, Op::Bulk, Op::Split, Op::EstimateSize, Op::Characteristics] {
         source_spliterator_operation_decl(ty, plan.selected_operation(op)?, ctx)?;
     }
+    let (split_owner,split_method)=source_spliterator_operation_decl(ty,plan.selected_operation(Op::Split)?,ctx)?;
+    let split_signature=source_implementation_signature_in_frame(ty,split_owner,split_method,ctx)?;
+    let split=split_signature.return_shape()?;
+    let managed=matches!(split.view,ViewShape::SourceSpliteratorWrite(_));
+    if managed&&!crate::java_consumer_write::source_view_matches_selected_provider(
+        split,plan,ctx.support_local_type_program,ctx.facts){return None;}
     let kind = crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(plan.native_split.as_ref()?)?;
-    let shapes = crate::java_spliterator_shape::native_view_protocol_shapes(
-        kind, plan.native_item_slot.as_ref()?, ctx.facts, ctx.representations,
+    let shapes = crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
+        kind, plan.native_item_slot.as_ref()?, split, ctx.facts, ctx.representations,
     )?;
     let mut item = shapes.item;
     let mut action = shapes.action;
@@ -5097,15 +5108,16 @@ fn source_native_spliterator_view_contract(
         let mut payload = crate::conversion_plan::optional_element_slot_shape(parameter, payload);
         payload.ownership = OwnershipShape::Owned;
         payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-        if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
+        if !crate::java_spliterator_shape::source_protocol_action_write_transport_matches(&payload,&action,ctx.facts,ctx.representations)
+            ||emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
             != emit::emit_type(&action_rust) { return None; }
     }
     let view = crate::slot_render::rust_generic_type(
-        if placement.sync() { "JavaSyncSpliterator" } else { "JavaLocalSpliterator" },
+        crate::java_spliterator_shape::native_view_carrier_name(split)?,
         [&item, &action, &comparator].into_iter().map(|shape|
             rust_type_for_slot_with_facts_and_representations(shape, ctx.facts, ctx.representations)).collect(),
     );
-    Some(SourceNativeSpliteratorViewContract { header, item, action, comparator, view })
+    Some(SourceNativeSpliteratorViewContract { header, item, action, comparator, view, managed })
 }
 fn source_native_spliterator_view_rust_type(ty: &TypeDecl, ctx: LowerCtx<'_>) -> Option<RustType> {
     source_native_spliterator_view_contract(ty, ctx).map(|contract| contract.view)
@@ -5127,6 +5139,7 @@ fn source_native_spliterator_impl_item(
     let item_rust = rust_type_for_slot_with_facts_and_representations(&contract.item, ctx.facts, ctx.representations);
     let action_rust = rust_type_for_slot_with_facts_and_representations(&contract.action, ctx.facts, ctx.representations);
     let comparator_rust = rust_type_for_slot_with_facts_and_representations(&contract.comparator, ctx.facts, ctx.representations);
+    let protocol_action=contract.action.clone();
     let mut nullable_action = contract.action;
     nullable_action.java_ty = crate::types::nullable_java_type(nullable_action.java_ty);
     let mut methods = Vec::new();
@@ -5158,7 +5171,8 @@ fn source_native_spliterator_impl_item(
                 let mut payload = crate::conversion_plan::optional_element_slot_shape(&target, payload);
                 payload.ownership = OwnershipShape::Owned;
                 payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-                if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
+                if !crate::java_spliterator_shape::source_protocol_action_write_transport_matches(&payload,&protocol_action,ctx.facts,ctx.representations)
+                    ||emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&payload, ctx.facts, ctx.representations))
                     != emit::emit_type(&action_rust) { return None; }
             }
             let actual_rust = rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations);
@@ -5193,11 +5207,22 @@ fn source_native_spliterator_impl_item(
     // No complete previous Object header is stored in Rc/Arc<Source>; leave
     // erased_reference at its explicit Unknown default rather than invent one.
     let clause = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
-    Some(format!("impl JavaSpliteratorAccess<{}, {}, {}, {}> for {}{clause} {{\n{}\n}}",
+    let mut emitted=format!("impl JavaSpliteratorAccess<{}, {}, {}, {}> for {}{clause} {{\n{}\n}}",
         emit::emit_type(&item_rust), emit::emit_type(&view), emit::emit_type(&action_rust),
-        emit::emit_type(&comparator_rust), header.physical_header, methods.join("\n")))
+        emit::emit_type(&comparator_rust), header.physical_header, methods.join("\n"));
+    if contract.managed {
+        // Only the final opaque WRITE input receipt permits this total typed
+        // bridge. An ordinary erased Consumer never gains an Any -> Item stub.
+        let input=crate::java_consumer_write::checked_input_contract(&protocol_action,ctx.facts,ctx.representations)?;
+        if rust_type_for_slot_with_facts_and_representations(&input.item,ctx.facts,ctx.representations)!=item_rust {return None;}
+        let protocol=format!("JavaSpliteratorAccess<{}, {}, {}, {}>",emit::emit_type(&item_rust),emit::emit_type(&view),emit::emit_type(&action_rust),emit::emit_type(&comparator_rust));
+        let methods=[("try_advance_owned_result","try_advance_result","bool"),("for_each_remaining_owned_result","for_each_remaining_result","()")].into_iter().map(|(owned,ordinary,result)|format!(
+            "fn {owned}(&self, sink: Option<JavaLocalStreamSink<{item}>>) -> Result<{result}, JavaException> {{ let action=sink.map(|sink| {{ let head=sink.java_head_action(); let identity=head.as_ref().map(|head|head.java_reference_identity()).unwrap_or_else(||sink.java_reference_identity()); let action=Consumer::from_shared_fallible_fn(move |value: {item}| sink.accept_result(value)).with_java_reference_identity(identity); if let Some(head)=head {{ action.with_java_original_reference(move ||head.original_reference()) }} else {{ action }} }}); <Self as {protocol}>::{ordinary}(self,action) }}",
+            item=emit::emit_type(&item_rust))).collect::<Vec<_>>().join("\n");
+        emitted.push_str(&format!("\nimpl JavaLocalManagedSpliteratorAccess<{}, {}, {}> for {}{clause} {{\n{methods}\n}}",emit::emit_type(&item_rust),emit::emit_type(&action_rust),emit::emit_type(&comparator_rust),header.physical_header));
+    }
+    Some(emitted)
 }
-
 fn source_spliterator_operation_decl<'a>(
     ty: &'a TypeDecl,
     candidate: &crate::java_spliterator_plan::SourceSpliteratorOperationCandidate,
@@ -37626,6 +37651,7 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value,_))=lower_known_source_stream_factory(expr,env,ctx,refinements){return value;}
     if let Some((value, _)) = lower_native_string_regex(expr, env, ctx) { return value; }
     if let Some(value) = lower_materialized_stream_list_get(expr, env, ctx, refinements) {
         return value;
@@ -87053,6 +87079,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Some(value)=lower_lifted_anonymous_construction_for_slot(expr,env,&slot,ctx){return value;}
+    if let Some((value,actual))=lower_known_source_stream_factory(expr,env,ctx,refinements){return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);}
     if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
     if let Some((value, actual)) = lower_native_string_regex(expr, env, ctx) {
         if matches!(actual.java_ty, JavaType::Array(_)) && slot_target_shape(&slot).is_some_and(|target| target.native_allocation.shared()) {
@@ -92159,7 +92186,12 @@ fn lower_source_spliterator_implementor_adapter(
         || crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(&target.java_ty).is_none()
     { return None; }
     let source = find_context_type_decl_by_erased_name(ctx, actual_name)?;
-    let expected = source_native_spliterator_view_rust_type(source, ctx)?;
+    let contract=source_native_spliterator_view_contract(source,ctx)?;
+    if contract.managed {
+        let plan=ctx.signatures.native_contract_inventory().source_spliterator_plans.iter().find(|plan|plan.owner==source.name)?;
+        if !crate::java_consumer_write::source_view_matches_selected_provider(target,plan,ctx.support_local_type_program,ctx.facts){return None;}
+    }else if matches!(target.view,ViewShape::SourceSpliteratorWrite(_)){return None;}
+    let expected=contract.view;
     let target_rust = rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations);
     if target_rust != expected { return None; }
     let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
@@ -116866,6 +116898,91 @@ fn lower_native_string_comparison(
     // block yields bool/int, including in an infallible initializer; it never
     // exposes a new Result for a consumer to unwrap again.
     Some((RustExpr::shaped_as(RustExprShape::PlainValue, Some(actual.clone()), result), actual))
+}
+
+/// Exact original known-source StreamSupport object birth. Unknown/Plain
+/// operands retain their existing route; no absence-based runtime cast exists.
+fn lower_known_source_stream_factory(
+    expr:&Expr,env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
+)->Option<(RustExpr,RustSlotShape)> {
+    let Expr::Call{name,args,..}=expr else{return None;};
+    if name!="stream"||args.len()!=2{return None;}
+    let method=ctx.current_method_decl?;
+    let owner=find_context_type_decl_by_erased_name(ctx,ctx.current_type?)?;
+    let original=&owner.source_names.as_ref()?.canonical;
+    let ancestry=&ctx.facts.source_spliterator_ancestry;
+    if ancestry.blocked_owners.contains(original)||ancestry.blocked_original_owners.contains(original){return None;}
+    let declaration=ancestry.declarations.get(original)?;
+    let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|site.replay(expr,owner,method,ctx.support_local_type_program,ctx.facts));
+    let selected=candidates.next()?;if candidates.next().is_some(){return None;}
+    if selected.site.factory_method!="stream"{return None;}
+    let contract=source_native_spliterator_view_contract(selected.provider,ctx)?;
+    if !contract.managed{return None;}
+    let checked=crate::java_consumer_write::checked_input_contract(&contract.action,ctx.facts,ctx.representations)?;
+    let read=crate::java_spliterator_shape::native_view_protocol_shapes(
+        crate::java_spliterator_shape::NativeSpliteratorKind::Object,&checked.item,ctx.facts,ctx.representations)?;
+    let inputs=crate::shape_projection::retained_native_functional_input_shapes(&read.action,ctx.facts,ctx.representations)?;
+    let [input]=inputs.as_slice()else{return None;};
+    let mut target=input.clone();target.ownership=OwnershipShape::Owned;target.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    // Only a strict Java-null shell is mapped; genuine Optional remains a
+    // payload. Both public READ input and source WRITE Item must agree on it.
+    let (erasure_source,erasure_target,nullable)=match (
+        checked.item.optional_element_type(),target.optional_element_type(),
+    ) {
+        (Some(source),Some(target_payload))=>(
+            crate::conversion_plan::optional_element_slot_shape(&checked.item,source),
+            crate::conversion_plan::optional_element_slot_shape(&target,target_payload),true),
+        (None,None)=>(checked.item.clone(),target.clone(),false),
+        _=>return None,
+    };
+    let crate::source_interface_erasure::TypedInterfaceErasure::Admitted(erasure)=
+        crate::source_interface_erasure::plan(&erasure_source,&erasure_target,ctx.facts)else{return None;};
+    let erased=if nullable {
+        receiver_method_call_projection_exact(RustExpr::Var("__java_source_item".into()),"map",
+            vec![single_untyped_closure_expr("__java_source_present",
+                crate::source_interface_erasure::emit(RustExpr::Var("__java_source_present".into()),&erasure))])
+    }else{
+        crate::source_interface_erasure::emit(RustExpr::Var("__java_source_item".into()),&erasure)
+    };
+    let item=rust_type_for_slot_with_facts_and_representations(&checked.item,ctx.facts,ctx.representations);
+    let read_action=rust_type_for_slot_with_facts_and_representations(&read.action,ctx.facts,ctx.representations);
+    let write_action=rust_type_for_slot_with_facts_and_representations(&contract.action,ctx.facts,ctx.representations);
+    let source=lower_expr_with_refinements(selected.construction,env,ctx,refinements);
+    // Constructor/header value is evaluated once. Projection captures only
+    // the original Action header; it never captures the source/view itself.
+    let projection = RustExpr::raw_leaf(format!("move |__java_source_action: {}| {{ let __java_source_original = std::clone::Clone::clone(&__java_source_action); let __java_source_identity = JavaReferenceIdentity::java_reference_identity(&__java_source_original); <{}>::from_shared_fallible_fn(move |__java_source_item: {}| __java_source_action.accept_result({})).with_java_reference_identity(__java_source_identity).with_java_original_reference(move || __java_source_original.java_original_reference()) }}",
+        emit::emit_type(&read_action), emit::emit_type(&write_action),
+        emit::emit_type(&item), emit::emit_expr(&erased)));
+    let bind = |name: &str, value| RustStmt::Let {
+        mutable: false, name: name.into(), ty: None, value: Some(value),
+    };
+    let managed = function_call_projection(
+        RustExpr::raw_leaf(format!("<{}>::from_provider", emit::emit_type(&contract.view))),
+        vec![RustExpr::Var("__java_source_owner".into())],
+    );
+    let read_source = receiver_method_call_projection_exact(
+        RustExpr::Var("__java_managed_source".into()), "project_action", vec![projection],
+    );
+    // Discharge this known Result-producing operation before the infallible
+    // stream header constructor. Prelude/source effects do not prove its tail.
+    let traversal = apply_result_value_policy_from_ctx(
+        receiver_method_call_projection_exact(
+            RustExpr::Var("__java_read_source".into()),
+            "into_owned_traversal_result", vec![],
+        ), ctx,
+    );
+    let value = RustExpr::Block {
+        stmts: vec![bind("__java_source_owner", source),
+            bind("__java_managed_source", managed),
+            bind("__java_read_source", read_source)],
+        tail: Some(Box::new(function_call_projection(
+            RustExpr::raw_leaf("JavaStream::from_owned_traversal"), vec![traversal],
+        ))),
+    };
+    let mut actual=crate::expr_shape::native_cursor_shape_with_element("java.util.stream.Stream",checked.item);
+    actual.ownership=OwnershipShape::Owned;actual.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    let value=RustExpr::shaped_as(RustExprShape::ResultPropagated,Some(actual.clone()),value);
+    Some((value,actual))
 }
 
 fn lower_native_string_regex(

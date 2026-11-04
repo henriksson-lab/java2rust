@@ -17236,7 +17236,13 @@ impl<T> JavaStream<T> {
     }
 
     pub fn count_result(&self) -> Result<i64, JavaException> {
-        self.into_iter_once_result()?.try_fold(0_i64, |count, item| item.map(|_| count.wrapping_add(1)))
+        // A native source carries its captured characteristics and actual
+        // exact-size operation. Taking the source consumes this stream once
+        // and releases the state-cell guard before querying Java code.
+        match self.take_source()? {
+            JavaStreamSource::Traversal(cursor) => cursor.into_traversal().count_owned_result(),
+            source => source.start()?.try_fold(0_i64, |count, item| item.map(|_| count.wrapping_add(1))),
+        }
     }
 
     pub fn any_match_result<F>(&self, mut predicate: F) -> Result<bool, JavaException>

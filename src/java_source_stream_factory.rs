@@ -1,0 +1,1606 @@
+//! Original syntax receipts for a bounded, closed source-factory producer.
+//!
+//! These records prove only the selected original expression and type scope.
+//! They do NOT authorize a runtime adapter: final constructor selection,
+//! source protocol/body/copy/Item/Action and current representation checks are
+//! separate obligations before an executable factory can be emitted.
+use crate::{
+    instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType},
+    java_ir::{Expr, JavaType, Literal, Member, MethodDecl, Program, Stmt, TypeDecl},
+    java_signature::JavaCallableKey,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KnownSourceFactorySite {
+    pub callable: JavaCallableKey,
+    native_stream_item: Option<BoundType>,
+    original_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
+    caller_start: usize,
+    caller_end: usize,
+    static_receiver: String,
+    constructor_start: usize,
+    constructor_end: usize,
+    replay_arguments: Option<Vec<StableArgument>>,
+    pub factory_method: String,
+    pub provider_owner: String,
+    pub new_start: usize,
+    pub new_end: usize,
+    pub constructor_arity: usize,
+}
+
+impl KnownSourceFactorySite {
+    pub(crate) fn declared_stream_item_owner(&self)->Option<&str>{
+        match self.native_stream_item.as_ref()? {
+            BoundType::Named{owner:BoundOwner::Source(owner),args} if args.is_empty()=>Some(owner),
+            _=>None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StableArgument {
+    This,
+    Variable(String),
+    Int(i32),
+    Long(i64),
+    Bool(bool),
+    Null,
+}
+fn stable_argument(expr: &Expr) -> Option<StableArgument> {
+    Some(match expr {
+        Expr::This => StableArgument::This,
+        Expr::Var(name) => StableArgument::Variable(name.clone()),
+        Expr::Literal(Literal::Int(value)) => StableArgument::Int(*value),
+        Expr::Literal(Literal::Long(value)) => StableArgument::Long(*value),
+        Expr::Literal(Literal::Bool(value)) => StableArgument::Bool(*value),
+        Expr::Literal(Literal::Null) => StableArgument::Null,
+        _ => return None,
+    })
+}
+
+// A conservative collision veto, never a name-binding certificate. Parser
+// normalization must not turn a Java value shadow into platform type evidence.
+fn collision_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn all_types<'a>(unit: &'a Program) -> Vec<(&'a TypeDecl, String)> {
+    fn visit<'a>(ty: &'a TypeDecl, parent: &str, out: &mut Vec<(&'a TypeDecl, String)>) {
+        let key = ty
+            .source_names
+            .as_ref()
+            .map(|n| n.canonical.clone())
+            .unwrap_or_else(|| {
+                if parent.is_empty() {
+                    ty.name.clone()
+                } else {
+                    format!("{parent}.{}", ty.name)
+                }
+            });
+        out.push((ty, key.clone()));
+        for member in &ty.members {
+            if let Member::Type(child) = member {
+                visit(child, &key, out)
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for ty in &unit.types {
+        visit(ty, unit.package.as_deref().unwrap_or(""), &mut out)
+    }
+    out
+}
+
+pub(crate) fn collect_for_owner(
+    units: &[&Program],
+    unit: &Program,
+    owner: &TypeDecl,
+    original_owner: &str,
+    hierarchy: &mut BoundHierarchy,
+) -> Vec<KnownSourceFactorySite> {
+    // Avoid rebuilding a declaration inventory for unrelated source classes.
+    if !owner.members.iter().any(|member|matches!(member,Member::Method(method)
+        if method.body.as_ref().and_then(|body|body.statements.last()).is_some_and(|stmt|
+            matches!(stmt,Stmt::Return(Some(Expr::Call{name,..})) if matches!(name.as_str(),"stream"|"intStream"|"longStream"|"doubleStream"))))) {return vec![];}
+    if unit
+        .imports
+        .iter()
+        .any(|import| import.is_static && import.is_wildcard)
+        || !hierarchy.original_member_type_scope_complete(unit, original_owner)
+    {
+        return vec![];
+    }
+    let declarations: Vec<_> = units.iter().flat_map(|unit| all_types(unit)).collect();
+    owner
+        .members
+        .iter()
+        .filter_map(|member| {
+            let Member::Method(method) = member else {
+                return None;
+            };
+            collect_method(
+                unit,
+                owner,
+                original_owner,
+                method,
+                hierarchy,
+                &declarations,
+            )
+        })
+        .collect()
+}
+
+fn collect_method(
+    unit: &Program,
+    owner: &TypeDecl,
+    original_owner: &str,
+    method: &MethodDecl,
+    hierarchy: &mut BoundHierarchy,
+    declarations: &[(&TypeDecl, String)],
+) -> Option<KnownSourceFactorySite> {
+    let body = method.body.as_ref()?;
+    let (last, prefix) = body.statements.split_last()?;
+    // A simple terminal return has no intervening declaration scope. More
+    // complex control flow must supply an exact original expression origin.
+    if !prefix.iter().all(|stmt| matches!(stmt, Stmt::Expr(_))) {
+        return None;
+    }
+    let Stmt::Return(Some(Expr::Call {
+        receiver: Some(receiver),
+        name,
+        args,
+        type_args,
+        ..
+    })) = last
+    else {
+        return None;
+    };
+    if !matches!(
+        name.as_str(),
+        "stream" | "intStream" | "longStream" | "doubleStream"
+    ) || args.len() != 2
+        || !type_args.is_empty()
+        || args[1] != Expr::Literal(Literal::Bool(false))
+    {
+        return None;
+    }
+    let Expr::Var(written) = receiver.as_ref() else {
+        return None;
+    };
+    let key = collision_key(written);
+    if method
+        .params
+        .iter()
+        .any(|p| collision_key(&p.source_name) == key)
+        || declarations.iter().any(|(ty, _)| {
+            ty.members.iter().any(
+                |member| matches!(member,Member::Field(field) if collision_key(&field.name)==key),
+            )
+        })
+    {
+        return None;
+    }
+    let platform = hierarchy
+        .bind_original_method_type(
+            unit,
+            original_owner,
+            method,
+            &JavaType::Named {
+                name: written.clone(),
+                args: vec![],
+            },
+        )
+        .ok()?;
+    if platform
+        != (BoundType::Named {
+            owner: BoundOwner::External("java.util.stream.StreamSupport".into()),
+            args: vec![],
+        })
+    {
+        return None;
+    }
+    let Expr::New {
+        origin,
+        ty,
+        args: constructor_args,
+        body: None,
+        qualifier: None,
+        infer_type_arguments: false,
+        ..
+    } = &args[0]
+    else {
+        return None;
+    };
+    let span = origin.source_span()?;
+    let BoundType::Named {
+        owner: BoundOwner::Source(provider_owner),
+        args: provider_args,
+    } = hierarchy
+        .bind_original_method_type(unit, original_owner, method, ty)
+        .ok()?
+    else {
+        return None;
+    };
+    if !provider_args.is_empty() {
+        return None;
+    }
+    let mut providers = declarations
+        .iter()
+        .filter(|(_, key)| key == &provider_owner);
+    let (provider, _) = providers.next()?;
+    if providers.next().is_some() || !provider.type_params.is_empty() {
+        return None;
+    }
+    let mut constructors = provider.members.iter().filter_map(|member| match member {
+        Member::Constructor(ctor) if ctor.params.len() == constructor_args.len() => Some(ctor),
+        _ => None,
+    });
+    let ctor = constructors.next()?;
+    if constructors.next().is_some()
+        || ctor.params.iter().any(|p| p.is_varargs)
+        || !ctor.type_params.is_empty()
+    {
+        return None;
+    }
+    Some(KnownSourceFactorySite {
+        native_stream_item: match hierarchy.bind_original_method_type(unit, original_owner, method, &method.return_type).ok() {
+            Some(BoundType::Named { owner: BoundOwner::External(owner), mut args })
+                if owner=="java.util.stream.Stream" && args.len()==1 => Some(args.remove(0)),
+            _=>None,
+        },
+        callable: JavaCallableKey::source_method_in_program(unit, owner, method),
+        original_context: method.original_type_context.clone(),
+        caller_start: method.span.start(),
+        caller_end: method.span.end(),
+        static_receiver: written.clone(),
+        constructor_start: ctor.span.start(),
+        constructor_end: ctor.span.end(),
+        replay_arguments: constructor_args.iter().map(stable_argument).collect(),
+        factory_method: name.clone(),
+        provider_owner,
+        new_start: span.start(),
+        new_end: span.end(),
+        constructor_arity: constructor_args.len(),
+    })
+}
+
+/// Closed direct uses of the selected source Action. This is deliberately a
+/// WRITE-transport proof, not a claim that arbitrary aliases/forwarders retain
+/// the same schema. Those paths need their own graph receipts.
+pub(crate) fn closed_action_uses(
+    units: &[&Program],
+    unit: &Program,
+    owner: &str,
+    method: &MethodDecl,
+    hierarchy: &mut BoundHierarchy,
+) -> bool {
+    let Some(action) = method.params.first() else {
+        return false;
+    };
+    let Some(body) = &method.body else {
+        return false;
+    };
+    if method.params.len() != 1
+        || unit.imports.iter().any(|i| i.is_static && i.is_wildcard)
+        || !hierarchy.original_member_type_scope_complete(unit, owner)
+    {
+        return false;
+    }
+    let Ok(BoundType::Named {
+        owner: BoundOwner::External(native),
+        args,
+    }) = hierarchy.bind_original_method_type(unit, owner, method, &action.ty)
+    else {
+        return false;
+    };
+    if native != "java.util.function.Consumer" || args.len() != 1 {
+        return false;
+    }
+    let all: Vec<_> = units.iter().flat_map(|unit| all_types(unit)).collect();
+    let mut local_names = std::collections::HashSet::new();
+    let mut discarded_expressions = std::collections::HashSet::new();
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+        Stmt::Expr(expr) => {
+            discarded_expressions.insert(expr as *const Expr);
+        }
+        Stmt::VarDecl { source_name, .. } => {
+            local_names.insert(collision_key(source_name));
+        }
+        Stmt::EnhancedFor {
+            source_var_name, ..
+        } => {
+            local_names.insert(collision_key(source_var_name));
+        }
+        Stmt::Try { catches, .. } => {
+            for catch in catches {
+                local_names.insert(collision_key(&catch.source_name));
+            }
+        }
+        _ => {}
+    });
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        if let Expr::InstanceOf {
+            binding: Some(name),
+            ..
+        } = expr
+        {
+            local_names.insert(collision_key(name));
+        }
+    });
+    let mut allowed = std::collections::HashSet::new();
+    let mut unsupported = false;
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| match expr {
+        Expr::Lambda { .. } | Expr::New { body: Some(_), .. } => unsupported = true,
+        Expr::Call {
+            receiver: Some(receiver),
+            name,
+            args,
+            ..
+        } => {
+            if matches!(receiver.as_ref(),Expr::Var(name)if name==&action.name)
+                && name == "accept"
+                && args.len() == 1
+            {
+                allowed.insert(receiver.as_ref() as *const Expr);
+            }
+            if name == "requireNonNull"
+                // A checked value used by an assignment/argument/condition
+                // introduces an alias whose later uses are not proved here.
+                && discarded_expressions.contains(&(expr as *const Expr))
+                && !args.is_empty()
+                && args.len() <= 2
+                && matches!(&args[0],Expr::Var(name)if name==&action.name)
+            {
+                if let Expr::Var(written) = receiver.as_ref() {
+                    let collision = collision_key(written);
+                    let hidden=local_names.contains(&collision)||method.params.iter().any(|p|collision_key(&p.source_name)==collision)
+                        ||all.iter().any(|(ty,_)|ty.members.iter().any(|m|matches!(m,Member::Field(f)if collision_key(&f.name)==collision)));
+                    if !hidden
+                        && hierarchy
+                            .bind_original_method_type(
+                                unit,
+                                owner,
+                                method,
+                                &JavaType::Named {
+                                    name: written.clone(),
+                                    args: vec![],
+                                },
+                            )
+                            .ok()
+                            == Some(BoundType::Named {
+                                owner: BoundOwner::External("java.util.Objects".into()),
+                                args: vec![],
+                            })
+                    {
+                        allowed.insert(&args[0] as *const Expr);
+                    }
+                }
+            }
+        }
+        _ => {}
+    });
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        if matches!(stmt, Stmt::LocalType(_)) {
+            unsupported = true;
+        }
+    });
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        if matches!(expr,Expr::Var(name)if name==&action.name)
+            && !allowed.contains(&(expr as *const Expr))
+        {
+            unsupported = true;
+        }
+    });
+    !unsupported
+}
+
+/// A recursive Split cannot silently introduce a sibling provider with a
+/// different operation/header ABI. The emitted constructor is checked again.
+pub(crate) fn closed_split_births(
+    unit: &Program,
+    owner: &str,
+    method: &MethodDecl,
+    hierarchy: &mut BoundHierarchy,
+) -> bool {
+    let Some(body) = &method.body else {
+        return false;
+    };
+    if !method.params.is_empty() || !hierarchy.original_member_type_scope_complete(unit, owner) {
+        return false;
+    }
+    let mut valid = true;
+    let mut returns = 0;
+    crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+        if matches!(expr, Expr::Lambda { .. } | Expr::New { body: Some(_), .. }) {
+            valid = false;
+        }
+    });
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+        Stmt::LocalType(_) => valid = false,
+        Stmt::Return(value) => {
+            returns += 1;
+            match value {
+                Some(Expr::Literal(Literal::Null)) => {}
+                Some(Expr::New {
+                    origin,
+                    ty,
+                    qualifier: None,
+                    body: None,
+                    infer_type_arguments: false,
+                    ..
+                }) if origin.source_span().is_some() => {
+                    if hierarchy
+                        .bind_original_method_type(unit, owner, method, ty)
+                        .ok()
+                        != Some(BoundType::Named {
+                            owner: BoundOwner::Source(owner.into()),
+                            args: vec![],
+                        })
+                    {
+                        valid = false;
+                    }
+                }
+                _ => valid = false,
+            }
+        }
+        _ => {}
+    });
+    valid && returns > 0
+}
+
+fn source_header_rows(ty: &TypeDecl) -> Vec<String> {
+    let mut rows = ty
+        .members
+        .iter()
+        .filter_map(|member| match member {
+            Member::Field(field) => Some(format!(
+                "field:{:?}:{:?}:{:?}:{:?}:{:?}",
+                field.span, field.name, field.ty, field.modifiers, field.original_type_use
+            )),
+            Member::Method(method) => Some(format!(
+                "method:{:?}:{}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}",
+                method.span,
+                method.name,
+                method
+                    .params
+                    .iter()
+                    .map(|p| (&p.source_name, &p.ty, p.is_varargs))
+                    .collect::<Vec<_>>(),
+                method.return_type,
+                method.modifiers,
+                method.type_params,
+                method.type_param_bounds,
+                method.throws
+            )),
+            Member::Constructor(ctor) => Some(format!(
+                "constructor:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}",
+                ctor.span,
+                ctor.params
+                    .iter()
+                    .map(|p| (&p.source_name, &p.ty, p.is_varargs))
+                    .collect::<Vec<_>>(),
+                ctor.modifiers,
+                ctor.type_params,
+                ctor.type_param_bounds,
+                ctor.throws
+            )),
+            Member::Type(child) => Some(format!(
+                "type:{:?}:{:?}:{:?}",
+                child.span,
+                child.kind,
+                child
+                    .source_names
+                    .as_ref()
+                    .map(|n| (&n.canonical, &n.binary))
+            )),
+            Member::Unsupported { reason, span } => Some(format!("unsupported:{span:?}:{reason}")),
+        })
+        .collect::<Vec<_>>();
+    rows.sort();
+    rows
+}
+fn same_source_header(actual: &TypeDecl, expected: &TypeDecl) -> bool {
+    actual.span == expected.span
+        && actual.kind == expected.kind
+        && actual.modifiers == expected.modifiers
+        && actual.type_params == expected.type_params
+        && actual.type_param_bounds == expected.type_param_bounds
+        && actual.extends == expected.extends
+        && actual.implements == expected.implements
+        && actual.permits == expected.permits
+        && source_header_rows(actual) == source_header_rows(expected)
+}
+
+// Owned original source ancestry for the bounded header replay fallback.
+// This data is derived while the original units still have distinct imports.
+struct OriginalHeaderContext {
+    program: Program,
+    source_parents: std::collections::BTreeMap<String, Option<Vec<String>>>,
+}
+
+fn same_header_core(a:&TypeDecl,b:&TypeDecl)->bool {
+    let mut a=a.clone();let mut b=b.clone();a.members.clear();b.members.clear();
+    same_source_header(&a,&b)
+}
+fn derived_method_header_eq(a:&MethodDecl,b:&MethodDecl)->bool {
+    a.name==b.name && a.span==b.span && a.return_type==b.return_type
+        &&a.modifiers==b.modifiers &&a.type_params==b.type_params
+        &&a.type_param_bounds==b.type_param_bounds &&a.throws==b.throws
+        &&a.params.len()==b.params.len()
+        &&a.params.iter().zip(&b.params).all(|(a,b)|a.source_name==b.source_name&&a.ty==b.ty&&a.is_varargs==b.is_varargs)
+        &&a.body.is_none() &&b.body.is_none()
+        &&a.original_type_context==b.original_type_context
+}
+
+/// This fallback validates source-derived abstract contract products, not a
+/// flag-based exemption from declaration checking. Exact headers keep their
+/// established path and need no new source/native parent proof.
+fn same_source_header_with_owned_derivation(
+    actual:&TypeDecl,expected:&TypeDecl,current:&Program,
+    owned:&OriginalHeaderContext,facts:&crate::facts::FactSet,
+)->bool {
+    if [actual,expected].iter().any(|ty|ty.members.iter().any(|member|matches!(member,Member::Method(method)
+        if method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)&&method.body.is_some()))){return false;}
+    if same_source_header(actual,expected){
+        let derived=|ty:&TypeDecl|ty.members.iter().filter_map(|member|match member{Member::Method(method)if method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)=>Some(method.clone()),_=>None}).collect::<Vec<_>>();
+        let actual=derived(actual);let expected=derived(expected);
+        if actual.len()!=expected.len()||actual.iter().any(|method|expected.iter().filter(|other|derived_method_header_eq(method,other)).count()!=1){return false;}
+        // The independently reconstructed ORIGINAL rows retain their source
+        // declaration context through source derivation. Those rows must
+        // replay their parent even when a cached leaf header is unchanged.
+        // Context-free native-generated products keep the established exact
+        // header path; this branch grants no new native binding permission.
+        if expected.iter().all(|method|method.original_type_context.is_none()){return true;}
+    }
+    let Some(identity)=actual.source_names.as_ref()else{return false;};
+    if identity.original_declaration.is_none()||actual.source_names!=expected.source_names
+        ||actual.kind!=crate::java_ir::TypeKind::Interface{return false;}
+    let imports=|program:&Program|{let mut v=program.imports.iter().map(|i|(i.path.clone(),i.is_static,i.is_wildcard)).collect::<Vec<_>>();v.sort();v};
+    if imports(current)!=imports(&owned.program){return false;}
+    let current_types=all_types(current);let original_types=all_types(&owned.program);
+    fn unique<'a>(types:&[(&'a TypeDecl,String)],name:&str)->Option<&'a TypeDecl>{
+        let mut found=types.iter().filter(|(ty,_)|ty.source_names.as_ref().is_some_and(|n|n.canonical==name));
+        let first=found.next().map(|(ty,_)|*ty);if found.next().is_some(){None}else{first}
+    }
+    let mut closure=std::collections::BTreeSet::new();let mut todo=vec![identity.canonical.clone()];
+    while let Some(owner)=todo.pop(){
+        if !closure.insert(owner.clone()){continue;}
+        if facts.source_spliterator_ancestry.blocked_owners.contains(&owner)
+            ||facts.source_spliterator_ancestry.blocked_original_owners.contains(&owner){return false;}
+        let Some(Some(parents))=owned.source_parents.get(&owner)else{return false;};
+        todo.extend(parents.iter().cloned());
+    }
+    // A receipt carries the real original parent callable. The existing
+    // resolver contract selector supplies hierarchy/default/override priority.
+    let recipes=|program:&Program,ty:&TypeDecl|->Option<Vec<(JavaCallableKey,MethodDecl)>>{
+        let mut out=vec![];
+        for contract in crate::representation_lowering::specialized_interface_abstract_contracts(program,ty){
+            if contract.owner.source_names==ty.source_names {continue;}
+            let parent=contract.owner.source_names.as_ref()?;
+            if !closure.contains(&parent.canonical)||parent.original_declaration.is_none()
+                ||!contract.owner.type_params.is_empty()||!contract.method.type_params.is_empty()
+                ||!contract.owner_substitutions.is_empty()||contract.method.body.is_some()
+                ||contract.method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)
+                ||contract.method.original_type_context.is_none(){return None;}
+            let mut method=crate::representation_lowering::specialized_interface_contract_method(&contract);
+            method.rust_name=None;
+            if !method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract){method.modifiers.push(crate::java_ir::Modifier::InheritedContract);}
+            out.push((JavaCallableKey::source_method_for_type(contract.owner,contract.method),method));
+        }
+        Some(out)
+    };
+    for owner in &closure {
+        let Some(original)=unique(&original_types,owner)else{return false;};
+        let actual=if owner==&identity.canonical{actual}else{let Some(ty)=unique(&current_types,owner)else{return false;};ty};
+        if actual.source_names!=original.source_names||!same_header_core(actual,original)
+            ||!actual.type_params.is_empty(){return false;}
+        let Some(expected_recipes)=recipes(&owned.program,original)else{return false;};
+        let Some(actual_recipes)=recipes(current,actual)else{return false;};
+        if expected_recipes.len()!=actual_recipes.len()||expected_recipes.iter().any(|(key,method)|
+            actual_recipes.iter().filter(|(other,derived)|other==key&&derived_method_header_eq(method,derived)).count()!=1){return false;}
+        let declared=|ty:&TypeDecl|->Option<TypeDecl>{
+            let mut result=ty.clone();result.members.clear();
+            let mut consumed=std::collections::BTreeSet::new();
+            for member in &ty.members {
+                if let Member::Method(method)=member
+                    &&method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract) {
+                    let mut matches=expected_recipes.iter().enumerate().filter(|(_,(_,recipe))|derived_method_header_eq(method,recipe));
+                    let(index,_)=matches.next()?;
+                    if matches.next().is_some()||!consumed.insert(index){return None;}
+                }else{result.members.push(member.clone());}
+            }
+            Some(result)
+        };
+        let(Some(actual_declared),Some(original_declared))=(declared(actual),declared(original))else{return false;};
+        if !same_source_header(&actual_declared,&original_declared){return false;}
+        // Parent bodies and override availability cannot be laundered by an
+        // inherited signature. The current leaf body is replayed separately.
+        if owner!=&identity.canonical {
+            for member in &original_declared.members {
+                if let Member::Method(method)=member {
+                    let key=JavaCallableKey::source_method_for_type(original,method);
+                    let mut found=actual_declared.members.iter().filter_map(|m|match m{Member::Method(m)if JavaCallableKey::source_method_for_type(actual,m)==key=>Some(m),_=>None});
+                    let Some(current)=found.next()else{return false;};
+                    if found.next().is_some()||current.body!=method.body||current.original_type_context!=method.original_type_context{return false;}
+                }
+            }
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+fn derive_original_unit(
+    context: &crate::original_java_authority::OriginalSyntaxIndex,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+) -> Option<Program> {
+    let source = context.original_source_text();
+    let mut parsed = crate::parser::parse_java_source(source);
+    if parsed.diagnostics.has_errors() {
+        return None;
+    }
+    crate::java_naming::record_source_type_names(
+        parsed.program.package.as_deref(),
+        &mut parsed.program.types,
+    );
+    crate::prepare_program_after_parse(&mut parsed.program, source);
+    let resolved = crate::resolve::resolve_program_with_source_program_and_facts(
+        &parsed.program,
+        parsed.diagnostics,
+        program,
+        facts,
+    );
+    (!resolved.diagnostics.has_errors()).then_some(resolved.program)
+}
+
+/// Rebuild the owned ORIGINAL source context through the same canonical
+/// preparation boundary. Symbols come from those original units, never the
+/// changed current declaration graph being checked against them.
+fn derive_original_context(facts: &crate::facts::FactSet) -> Option<Program> {
+    derive_original_header_context(facts,false).map(|owned|owned.program)
+}
+fn derive_original_header_context(facts: &crate::facts::FactSet,want_headers:bool)->Option<OriginalHeaderContext> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut parsed = Vec::new();
+    for declaration in facts.source_spliterator_ancestry.declarations.values() {
+        let source = declaration.original_unit_source.as_ref()?;
+        if seen.insert(source.to_string()) {
+            let mut unit = crate::parser::parse_java_source(source);
+            if unit.diagnostics.has_errors() {
+                return None;
+            }
+            crate::prepare_program_after_parse(&mut unit.program, source);
+            parsed.push(unit);
+        }
+    }
+    {
+        let mut programs = parsed
+            .iter_mut()
+            .map(|p| &mut p.program)
+            .collect::<Vec<_>>();
+        crate::qualify_duplicate_program_type_names(&mut programs);
+        let binders = crate::scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
+        for program in &mut programs {
+            binders.normalize(program);
+        }
+        crate::resolve::normalize_native_optional_units(&mut programs);
+    }
+    let mut source_parents=std::collections::BTreeMap::new();
+    if want_headers {
+        let refs=parsed.iter().map(|p|&p.program).collect::<Vec<_>>();
+        let(hierarchy,_)=BoundHierarchy::bind_original_units_partial(&refs);
+        for unit in &parsed {for(ty,owner)in all_types(&unit.program){
+            let parents=if ty.kind==crate::java_ir::TypeKind::Interface&&ty.type_params.is_empty()
+                &&hierarchy.original_member_type_scope_complete(&unit.program,&owner){
+                ty.extends.iter().chain(&ty.implements).map(|edge|match hierarchy.bind_original_type(&unit.program,&owner,&crate::parser::parse_hierarchy_type(edge)).ok()?{
+                    BoundType::Named{owner:BoundOwner::Source(parent),args}if args.is_empty()=>Some(parent),_=>None,
+                }).collect::<Option<Vec<_>>>()
+            }else{None};source_parents.insert(owner,parents);
+        }}
+    }
+    let mut original = Program::default();
+    for unit in parsed {
+        crate::merge_program_context(&mut original, unit.program);
+    }
+    let symbols = crate::resolve::source_symbols_from_canonical_program(&original);
+    let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+        &original,
+        Default::default(),
+        &symbols,
+        facts,
+    );
+    if resolved.diagnostics.has_errors() {
+        return None;
+    }
+    Some(OriginalHeaderContext{program:crate::program_with_synthetic_local_capture_types(
+        resolved.program,&resolved.facts,
+    ),source_parents})
+}
+#[cfg(test)]
+pub(crate) fn unit_only_header_delta(
+    item_owner: &str,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+) -> Option<Vec<String>> {
+    let declaration = facts
+        .source_spliterator_ancestry
+        .declarations
+        .get(item_owner)?;
+    let expected = derive_original_unit(declaration.original_context.as_ref()?, program, facts)?;
+    let actual = all_types(program);
+    let expected = all_types(&expected);
+    let actual = actual
+        .iter()
+        .find(|(ty, _)| {
+            ty.source_names
+                .as_ref()
+                .is_some_and(|n| n.canonical == item_owner)
+        })?
+        .0;
+    let expected = expected
+        .iter()
+        .find(|(ty, _)| {
+            ty.source_names
+                .as_ref()
+                .is_some_and(|n| n.canonical == item_owner)
+        })?
+        .0;
+    let actual = source_header_rows(actual)
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let expected = source_header_rows(expected)
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    Some(
+        actual
+            .difference(&expected)
+            .map(|row| format!("only-current:{row}"))
+            .chain(
+                expected
+                    .difference(&actual)
+                    .map(|row| format!("only-unit:{row}")),
+            )
+            .collect(),
+    )
+}
+
+/// Derive expected current method bodies from parser-owned original bytes,
+/// using the actual current canonical symbol universe. This is intentionally
+/// frame-local, not a persisted span/context or stale body-summary cache.
+pub(crate) fn selected_bodies_match_original(
+    plan: &crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+) -> bool {
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    let Some(BoundType::Named {
+        owner: BoundOwner::Source(item_owner),
+        args,
+    }) = plan
+        .ancestry
+        .native_parents
+        .iter()
+        .find(|parent| parent.facet == crate::instantiated_native_ancestry::NativeFacet::Object)
+        .and_then(|parent| parent.item.as_ref())
+    else {
+        return false;
+    };
+    if !args.is_empty() {
+        return false;
+    }
+    let Some(keys) = [Op::Advance, Op::Bulk, Op::Split]
+        .iter()
+        .map(|op| {
+            plan.selected_operation(*op)
+                .map(|operation| operation.declaration.clone())
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    selected_original_bodies_match(&keys, item_owner, program, facts)
+}
+/// Current body/header replay only. Callers must separately retain the opaque
+/// original native/source owner authority; strings/keys do not mint that proof.
+pub(crate) fn selected_original_bodies_match(
+    keys: &[JavaCallableKey],
+    item_owner: &str,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+) -> bool {
+    macro_rules! decline {
+        () => {{
+            #[cfg(test)]
+            eprintln!("BODY_REPLAY_DECLINE:{}", line!());
+            return false;
+        }};
+    }
+    if program.imports.iter().any(|import| {
+        import.is_wildcard
+            || import
+                .path
+                .rsplit('.')
+                .next()
+                .is_some_and(|head| match head {
+                    "Objects" => import.path != "java.util.Objects",
+                    "Consumer" => import.path != "java.util.function.Consumer",
+                    "StreamSupport" => import.path != "java.util.stream.StreamSupport",
+                    _ => false,
+                })
+    }) {
+        decline!();
+    }
+    let current = all_types(program);
+    let ancestry = &facts.source_spliterator_ancestry;
+    // Do not let re-resolution in a changed current symbol universe replace
+    // the independent original binding proof. This first slice declines
+    // namespace changes rather than guessing whether a new shadow is benign.
+    let mut seen = std::collections::BTreeSet::new();
+    for (ty, _) in &current {
+        let Some(names) = ty.source_names.as_ref() else {
+            decline!();
+        };
+        if !seen.insert(names.canonical.clone())
+            || !ancestry.declarations.contains_key(&names.canonical)
+            || ancestry.blocked_owners.contains(&names.canonical)
+            || ancestry.blocked_original_owners.contains(&names.canonical)
+            || matches!(
+                ty.name.rsplit('.').next(),
+                Some("Objects" | "StreamSupport" | "Consumer")
+            )
+        {
+            decline!();
+        }
+        if ty.members.iter().any(|member| {
+            matches!(member,Member::Field(field)
+            if matches!(collision_key(&field.name).as_str(),"objects"|"streamsupport"))
+        }) {
+            decline!();
+        }
+        let mut fields = std::collections::BTreeSet::new();
+        if ty.members.iter().any(|member|matches!(member,Member::Field(field)if !fields.insert(collision_key(&field.name)))){decline!();}
+    }
+    // Item identity/header is independently tied to its original source
+    // declaration, not inferred from re-resolution or a rendered Rust name.
+    let mut items = current.iter().filter(|(ty, _)| {
+        ty.source_names
+            .as_ref()
+            .is_some_and(|n| n.canonical == *item_owner)
+    });
+    let Some((item, _)) = items.next() else {
+        decline!();
+    };
+    if items.next().is_some() {
+        decline!();
+    }
+    let Some(expected_context) = derive_original_context(facts) else {
+        decline!();
+    };
+    let expected_items = all_types(&expected_context);
+    let mut expected_items = expected_items.iter().filter(|(ty, _)| {
+        ty.source_names
+            .as_ref()
+            .is_some_and(|n| n.canonical == *item_owner)
+    });
+    let Some((expected_item, _)) = expected_items.next() else {
+        decline!();
+    };
+    if expected_items.next().is_some() || !same_source_header(item, expected_item) {
+        decline!();
+    }
+    for candidate in keys {
+        let mut methods = current.iter().flat_map(|(owner, _)| {
+            owner.members.iter().filter_map(move |member| match member {
+                Member::Method(method)
+                    if JavaCallableKey::source_method_for_type(owner, method) == *candidate =>
+                {
+                    Some((*owner, method))
+                }
+                _ => None,
+            })
+        });
+        let Some((owner, method)) = methods.next() else {
+            decline!();
+        };
+        if methods.next().is_some() {
+            decline!();
+        }
+        let Some(names) = owner.source_names.as_ref() else {
+            decline!();
+        };
+        let Some(declaration) = facts
+            .source_spliterator_ancestry
+            .declarations
+            .get(&names.canonical)
+        else {
+            decline!();
+        };
+        let mut records = declaration.method_types.iter().filter(|record| {
+            record.declaration.slot() == candidate.slot()
+                && record.start == method.span.start()
+                && record.end == method.span.end()
+        });
+        let Some(record) = records.next() else {
+            decline!();
+        };
+        if records.next().is_some()
+            || record.original_context.is_none()
+            || record.original_context != method.original_type_context
+        {
+            decline!();
+        }
+        let expected = all_types(&expected_context);
+        let mut expected_owner = expected.iter().filter(|(expected, _)| {
+            expected
+                .source_names
+                .as_ref()
+                .is_some_and(|n| n.canonical == names.canonical)
+        });
+        let Some((expected_type, _)) = expected_owner.next() else {
+            decline!();
+        };
+        if expected_owner.next().is_some() || !same_source_header(owner, expected_type) {
+            decline!();
+        }
+        let mut expected = expected
+            .iter()
+            .filter(|(owner, _)| {
+                owner
+                    .source_names
+                    .as_ref()
+                    .is_some_and(|n| n.canonical == names.canonical)
+            })
+            .flat_map(|(owner, _)| {
+                owner.members.iter().filter_map(|member| match member {
+                    Member::Method(expected) if expected.span == method.span => Some(expected),
+                    _ => None,
+                })
+            });
+        let Some(expected_method) = expected.next() else {
+            decline!();
+        };
+        if expected.next().is_some()
+            || expected_method.body != method.body
+            || expected_method.params != method.params
+            || expected_method.return_type != method.return_type
+        {
+            decline!();
+        }
+    }
+    true
+}
+
+/// A current selected constructor receipt. It is still not an Item/Action or
+/// body/copy certificate: lowering must obtain those independently in the same
+/// final immutable frame before constructing a Managed provider.
+pub(crate) struct ReplayedKnownFactory<'a> {
+    pub provider: &'a TypeDecl,
+    pub constructor: &'a crate::java_ir::ConstructorDecl,
+    pub construction: &'a Expr,
+    pub site: &'a KnownSourceFactorySite,
+}
+impl KnownSourceFactorySite {
+    pub(crate) fn replay<'a>(
+        &'a self,
+        expression: &'a Expr,
+        current_owner: &TypeDecl,
+        method: &MethodDecl,
+        program: &'a Program,
+        facts: &crate::facts::FactSet,
+    ) -> Option<ReplayedKnownFactory<'a>> {
+        let caller = &current_owner.source_names.as_ref()?.canonical;
+        let ancestry = &facts.source_spliterator_ancestry;
+        if ancestry.blocked_owners.contains(caller)
+            || ancestry.blocked_original_owners.contains(caller)
+            || ancestry.blocked_owners.contains(&self.provider_owner)
+            || ancestry
+                .blocked_original_owners
+                .contains(&self.provider_owner)
+        {
+            return None;
+        }
+        let declaration = ancestry.declarations.get(caller)?;
+        if declaration
+            .known_factory_sites
+            .iter()
+            .filter(|site| *site == self)
+            .count()
+            != 1
+            || self.original_context.is_none()
+            || self.original_context != method.original_type_context
+            || self.caller_start != method.span.start()
+            || self.caller_end != method.span.end()
+        {
+            return None;
+        }
+        // A copied span/context cannot authorize a changed caller scope.
+        let owned_context=derive_original_header_context(facts,true)?;
+        let expected_context=&owned_context.program;
+        let expected_owners = all_types(&expected_context);
+        let mut expected_owners = expected_owners.iter().filter(|(owner, _)| {
+            owner
+                .source_names
+                .as_ref()
+                .is_some_and(|names| &names.canonical == caller)
+        });
+        let (expected_owner, _) = expected_owners.next()?;
+        if expected_owners.next().is_some() || !same_source_header_with_owned_derivation(current_owner, expected_owner,program,&owned_context,facts) {
+            return None;
+        }
+        let mut expected_methods =
+            expected_owner
+                .members
+                .iter()
+                .filter_map(|member| match member {
+                    Member::Method(expected) if expected.span == method.span => Some(expected),
+                    _ => None,
+                });
+        let expected = expected_methods.next()?;
+        if expected_methods.next().is_some()
+            || expected.body != method.body
+            || expected.params != method.params
+            || expected.return_type != method.return_type
+        {
+            return None;
+        }
+        let Expr::Call {
+            receiver: Some(receiver),
+            name,
+            args,
+            type_args,
+            ..
+        } = expression
+        else {
+            return None;
+        };
+        if receiver.as_ref() != &Expr::Var(self.static_receiver.clone())
+            || name != &self.factory_method
+            || !type_args.is_empty()
+            || args.len() != 2
+            || args[1] != Expr::Literal(Literal::Bool(false))
+        {
+            return None;
+        }
+        let Expr::New {
+            origin,
+            args: actual_args,
+            body: None,
+            qualifier: None,
+            infer_type_arguments: false,
+            resolved: Some(selected),
+            ..
+        } = &args[0]
+        else {
+            return None;
+        };
+        let span = origin.source_span()?;
+        if (span.start(), span.end()) != (self.new_start, self.new_end)
+            || actual_args
+                .iter()
+                .map(stable_argument)
+                .collect::<Option<Vec<_>>>()
+                .as_ref()
+                != Some(self.replay_arguments.as_ref()?)
+        {
+            return None;
+        }
+        let types = all_types(program);
+        let mut candidates = types.iter().filter(|(ty, canonical)| {
+            ty.source_names
+                .as_ref()
+                .is_some_and(|names| names.canonical == self.provider_owner)
+                && canonical == &self.provider_owner
+        });
+        let (provider, _) = candidates.next()?;
+        if candidates.next().is_some()
+            || selected.declaring_type != provider.name
+            || selected.params.len() != self.constructor_arity
+        {
+            return None;
+        }
+        let JavaType::Named {
+            name,
+            args: applied,
+        } = &selected.constructed_type
+        else {
+            return None;
+        };
+        if name != &provider.name || !applied.is_empty() {
+            return None;
+        }
+        let mut constructors = provider.members.iter().filter_map(|member| match member {
+            Member::Constructor(ctor)
+                if ctor.span.start() == self.constructor_start
+                    && ctor.span.end() == self.constructor_end =>
+            {
+                Some(ctor)
+            }
+            _ => None,
+        });
+        let constructor = constructors.next()?;
+        if constructors.next().is_some()
+            || constructor.params.len() != self.constructor_arity
+            || crate::java_signature::source_constructor_rust_name(provider, constructor)
+                != selected.rust_name
+        {
+            return None;
+        }
+        let expected_providers = all_types(&expected_context);
+        let mut expected_providers = expected_providers.iter().filter(|(owner, _)| {
+            owner
+                .source_names
+                .as_ref()
+                .is_some_and(|names| names.canonical == self.provider_owner)
+        });
+        let (expected_provider, _) = expected_providers.next()?;
+        if expected_providers.next().is_some() || !same_source_header(provider, expected_provider) {
+            return None;
+        }
+        let mut expected_ctors =
+            expected_provider
+                .members
+                .iter()
+                .filter_map(|member| match member {
+                    Member::Constructor(expected) if expected.span == constructor.span => {
+                        Some(expected)
+                    }
+                    _ => None,
+                });
+        let expected_ctor = expected_ctors.next()?;
+        if expected_ctors.next().is_some()
+            || expected_ctor.body != constructor.body
+            || expected_ctor.params != constructor.params
+            || constructor.original_type_context.is_none()
+            || expected_ctor.original_type_context != constructor.original_type_context
+        {
+            return None;
+        }
+        Some(ReplayedKnownFactory {
+            provider,
+            constructor,
+            construction: &args[0],
+            site: self,
+        })
+    }
+}
+
+/// Implicit eager calls of the *two-argument* native stream birth. This is
+/// semantic exception-graph metadata, never permission to emit a factory.
+/// Supplier overloads, ordinary public ingress and pending WRITE frames do
+/// not appear. Revalidate the current original/body and final Item receipt.
+pub(crate) fn install_eager_birth_effects(
+    program:&Program,facts:&crate::facts::FactSet,signatures:&crate::signature::SignaturePlan,
+    representations:&crate::representation::RepresentationPlan,graph:&mut crate::usage::CallGraph,
+){
+    use crate::java_spliterator_plan::SpliteratorOperation as Op;
+    let declarations=all_types(program);
+    let sites=facts.source_spliterator_ancestry.declarations.values()
+        .flat_map(|decl|decl.known_factory_sites.iter()).filter(|site|site.factory_method=="stream").collect::<Vec<_>>();
+    for (owner,_) in &declarations {
+        for member in &owner.members {
+            let Member::Method(method)=member else{continue;};
+            let Some(Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
+            let mut selected=sites.iter().filter_map(|site|site.replay(expr,owner,method,program,facts));
+            let Some(birth)=selected.next()else{continue;};if selected.next().is_some(){continue;}
+            let mut plans=signatures.native_contract_inventory().source_spliterator_plans.iter().filter(|plan|plan.owner==birth.provider.name);
+            let Some(plan)=plans.next()else{continue;};if plans.next().is_some(){continue;}
+            let Some(split)=plan.selected_operation(Op::Split)else{continue;};
+            let mut split_methods=declarations.iter().flat_map(|(ty,_)|ty.members.iter().filter_map(move|member|match member{
+                Member::Method(method) if JavaCallableKey::source_method_for_type(ty,method)==split.declaration=>Some((*ty,method)),_=>None,
+            }));
+            let Some((split_owner,split_method))=split_methods.next()else{continue;};if split_methods.next().is_some(){continue;}
+            let Some(split_slot)=signatures.method_signature(split_owner,split_method).and_then(|signature|signature.return_shape())else{continue;};
+            if !crate::java_consumer_write::source_view_matches_selected_provider(split_slot,plan,program,facts){continue;}
+            let Some(item)=plan.native_item_slot.as_ref()else{continue;};
+            let Some(shapes)=crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
+                crate::java_spliterator_shape::NativeSpliteratorKind::Object,item,split_slot,facts,representations,
+            )else{continue;};
+            if crate::java_consumer_write::checked_input_contract(&shapes.action,facts,representations).is_none(){continue;}
+            let Some(characteristics)=plan.selected_operation(Op::Characteristics)else{continue;};
+            let mut methods=declarations.iter().flat_map(|(ty,_)|ty.members.iter().filter_map(move|member|match member{
+                Member::Method(method) if JavaCallableKey::source_method_for_type(ty,method)==characteristics.declaration=>Some((*ty,method)),_=>None,
+            }));
+            let Some((declaring,characteristics))=methods.next()else{continue;};if methods.next().is_some(){continue;}
+            graph.record_native_stream_birth(
+                crate::usage::CallableKey::source_method_for_type(owner,method),
+                crate::usage::CallableKey::source_method_for_type(declaring,characteristics),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sites(source: &str) -> Vec<KnownSourceFactorySite> {
+        let unit = crate::parser::parse_java_source(source).program;
+        let facts = crate::java_spliterator_plan::collect_original_units(&[&unit]);
+        facts
+            .declarations
+            .values()
+            .flat_map(|d| d.known_factory_sites.clone())
+            .collect()
+    }
+    #[test]
+    fn known_source_factory_result_schema_requires_original_native_stream_item(){
+        let body="interface Item {} class Api { RESULT make(){return StreamSupport.stream(new Cursor(1),false);} }";
+        let native_prefix=PREFIX.replacen("import java.util.stream.StreamSupport;", "import java.util.stream.StreamSupport; import java.util.stream.Stream;",1);
+        let source=format!("{native_prefix} {}",body.replace("RESULT","Stream<Item>"));
+        let selected=sites(&source);assert_eq!(selected.len(),1);
+        assert_eq!(selected[0].declared_stream_item_owner(),Some("Item"));
+        for source in [format!("{PREFIX} {}",body.replace("RESULT","Object")),
+            format!("{} {}",PREFIX.replacen("import java.util.stream.StreamSupport;", "import java.util.stream.StreamSupport; import q.Stream;",1),body.replace("RESULT","Stream<Item>"))] {
+            let selected=sites(&source);assert_eq!(selected.len(),1);
+            assert_eq!(selected[0].declared_stream_item_owner(),None);
+        }
+    }
+    fn inherited_header_fixture(base_extra:bool)->(OriginalHeaderContext,crate::facts::FactSet,TypeDecl){
+        let base=include_str!("../tests/fixtures/inherited_factory_header/Base.java");
+        let base=if base_extra{base.replace("long nextLong();","long nextLong(); default long stable(){return 1;}")}else{base.into()};
+        let mut units=[base,include_str!("../tests/fixtures/inherited_factory_header/Item.java").into(),include_str!("../tests/fixtures/inherited_factory_header/Support.java").into()].iter().map(|source|{
+            let mut parsed=crate::parser::parse_java_source(source);crate::prepare_program_after_parse(&mut parsed.program,source);parsed.program
+        }).collect::<Vec<_>>();
+        let mut facts=crate::facts::FactSet::default();facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&units.iter().collect::<Vec<_>>());
+        let owned=derive_original_header_context(&facts,true).unwrap();
+        let symbols=crate::resolve::source_symbols_from_canonical_program(&owned.program);
+        let parsed=units.remove(1);let resolved=crate::resolve::resolve_program_with_source_symbols_and_facts(&parsed,Default::default(),&symbols,&facts);
+        assert!(!resolved.diagnostics.has_errors());let actual=resolved.program.types.into_iter().find(|ty|ty.name=="Item").unwrap();
+        (owned,facts,actual)
+    }
+    fn header_item(owned:&OriginalHeaderContext)->&TypeDecl{all_types(&owned.program).into_iter().find(|(_,owner)|owner=="p.Item").unwrap().0}
+    #[test]
+    fn known_source_inherited_header_accepts_only_owned_source_derivation(){
+        let(owned,facts,actual)=inherited_header_fixture(false);let expected=header_item(&owned);
+        assert!(!same_source_header(&actual,expected),"real per-file header omits a global derived row");
+        assert!(same_source_header_with_owned_derivation(&actual,expected,&owned.program,&owned,&facts));
+        let mut missing=actual.clone();missing.source_names.as_mut().unwrap().original_declaration=None;
+        assert!(!same_source_header_with_owned_derivation(&missing,expected,&owned.program,&owned,&facts));
+        let mut forged=actual.clone();let method=forged.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="stream"=>Some(m),_=>None}).unwrap();method.modifiers.push(crate::java_ir::Modifier::InheritedContract);
+        assert!(!same_source_header_with_owned_derivation(&forged,expected,&owned.program,&owned,&facts));
+        let mut altered=expected.clone();let method=altered.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)=>Some(m),_=>None}).unwrap();method.return_type=JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        assert!(!same_source_header_with_owned_derivation(&altered,expected,&owned.program,&owned,&facts));
+        let mut forged_abstract=actual.clone();let own=forged_abstract.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="split"=>Some(m),_=>None}).unwrap();own.modifiers.push(crate::java_ir::Modifier::InheritedContract);
+        assert!(!same_source_header_with_owned_derivation(&forged_abstract,expected,&owned.program,&owned,&facts),"bodyless own declaration is not a derived parent contract");
+        let mut wrong_parent_context=expected.clone();let inherited=wrong_parent_context.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)=>Some(m),_=>None}).unwrap();inherited.original_type_context=actual.members.iter().find_map(|member|match member{Member::Method(m)=>m.original_type_context.clone(),_=>None});
+        assert!(!same_source_header_with_owned_derivation(&wrong_parent_context,expected,&owned.program,&owned,&facts));
+        let inherited=expected.members.iter().find_map(|member|match member{Member::Method(method)if method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)=>Some(method.clone()),_=>None}).unwrap();
+        let mut duplicate=actual.clone();duplicate.members.push(Member::Method(inherited.clone()));duplicate.members.push(Member::Method(inherited));
+        assert!(!same_source_header_with_owned_derivation(&duplicate,expected,&owned.program,&owned,&facts),"each valid derived callable may appear only once");
+        let mut blocked=facts.clone();blocked.source_spliterator_ancestry.blocked_original_owners.insert("p.Base".into());
+        assert!(!same_source_header_with_owned_derivation(&actual,expected,&owned.program,&owned,&blocked));
+    }
+    #[test]
+    fn known_source_inherited_header_rejects_parent_body_edge_and_origin_changes(){
+        let(owned,facts,actual)=inherited_header_fixture(true);let expected=header_item(&owned);
+        assert!(same_source_header_with_owned_derivation(&actual,expected,&owned.program,&owned,&facts));
+        assert!(same_source_header_with_owned_derivation(expected,expected,&owned.program,&owned,&facts),"unchanged full source header still validates its parent derivation");
+        for mode in 0..4 {
+            let mut changed=owned.program.clone();let parent=changed.types.iter_mut().find(|ty|ty.name=="Base").unwrap();
+            match mode {
+                0=>{let method=parent.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="stable"=>Some(m),_=>None}).unwrap();method.body.as_mut().unwrap().statements.clear();},
+                1=>parent.extends=Some("Foreign".into()),
+                2=>parent.source_names.as_mut().unwrap().original_declaration=None,
+                _=>{let body=parent.members.iter().find_map(|member|match member{Member::Method(m)if m.name=="stable"=>m.body.clone(),_=>None}).unwrap();let method=parent.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="nextLong"=>Some(m),_=>None}).unwrap();method.modifiers.retain(|m|m!=&crate::java_ir::Modifier::Abstract);method.body=Some(body);},
+            }
+            assert!(!same_source_header_with_owned_derivation(&actual,expected,&changed,&owned,&facts),"parent mutation {mode}");
+            assert!(!same_source_header_with_owned_derivation(expected,expected,&changed,&owned,&facts),"cached full leaf must replay parent mutation {mode}");
+        }
+    }
+    #[test]
+    fn known_source_inherited_header_keeps_exact_native_only_contract_path(){
+        let source="interface Task extends Runnable {}";
+        let mut parsed=crate::parser::parse_java_source(source);crate::prepare_program_after_parse(&mut parsed.program,source);
+        let mut facts=crate::facts::FactSet::default();facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&[&parsed.program]);
+        let owned=derive_original_header_context(&facts,true).unwrap();let task=&owned.program.types[0];
+        let derived=task.members.iter().filter_map(|member|match member{Member::Method(method)if method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract)=>Some(method),_=>None}).collect::<Vec<_>>();
+        assert_eq!(derived.len(),1);assert!(derived[0].original_type_context.is_none());
+        assert!(same_source_header_with_owned_derivation(task,task,&owned.program,&owned,&facts),"exact native product does not require an owned JDK source parent");
+    }
+    const PREFIX: &str =
+        "import java.util.stream.StreamSupport; class Cursor { Cursor(long n) {} } ";
+    #[test]
+    fn known_source_factory_site_records_exact_original_birth() {
+        let source = format!(
+            "{PREFIX} class Api {{ Object make(long n) {{ return StreamSupport.stream(new Cursor(n), false); }} }}"
+        );
+        let found = sites(&source);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].provider_owner, "Cursor");
+        assert_eq!(
+            &source[found[0].new_start..found[0].new_end],
+            "new Cursor(n)"
+        );
+        assert_eq!(found[0].factory_method, "stream");
+    }
+    #[test]
+    fn known_source_factory_site_rejects_foreign_source_and_value_owners() {
+        for source in [
+            "import foreign.StreamSupport; class Cursor {Cursor(long n){}} class Api {Object f(long n){return StreamSupport.stream(new Cursor(n),false);}}".to_string(),
+            format!("{PREFIX} class Api {{static class StreamSupport {{}} Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"),
+            format!("{PREFIX} class Api {{Object f(Object StreamSupport,long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"),
+            format!("{PREFIX} class Api {{Object stream_support; Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"),
+            format!("{PREFIX} class Api<StreamSupport> {{Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"),
+        ] {assert!(sites(&source).is_empty(),"{source}");}
+    }
+    #[test]
+    fn known_source_factory_site_rejects_unknown_inherited_scope_and_method_binder() {
+        for owner in ["class Api extends foreign.Parent", "class Api"] {
+            let binder = if owner == "class Api" {
+                "<StreamSupport> "
+            } else {
+                ""
+            };
+            let source = format!(
+                "{PREFIX}{owner} {{{binder}Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"
+            );
+            assert!(sites(&source).is_empty());
+        }
+    }
+    #[test]
+    fn known_source_factory_site_keeps_unknown_producer_parallel_and_overloads_closed() {
+        for source in [
+            format!("{PREFIX}class Api {{Object f(Cursor c){{return StreamSupport.stream(c,false);}}}}"),
+            format!("{PREFIX}class Api {{Object f(long n){{return StreamSupport.stream(new Cursor(n),true);}}}}"),
+            format!("{PREFIX}class Api {{Object f(long n,boolean p){{return StreamSupport.stream(new Cursor(n),p);}}}}"),
+            "import java.util.stream.StreamSupport; class Cursor {Cursor(long n){} Cursor(int n){}} class Api {Object f(long n){return StreamSupport.stream(new Cursor(n),false);}}".to_string(),
+        ] {assert!(sites(&source).is_empty(),"{source}");}
+    }
+    #[test]
+    fn known_source_factory_site_never_replays_synthetic_new_or_changed_declaration() {
+        let source = format!(
+            "{PREFIX}class Api {{Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"
+        );
+        let mut unit = crate::parser::parse_java_source(&source).program;
+        let original = crate::java_spliterator_plan::collect_original_units(&[&unit]);
+        let Member::Method(method) = &mut unit.types[1].members[0] else {
+            panic!()
+        };
+        let Stmt::Return(Some(Expr::Call { args, .. })) =
+            &mut method.body.as_mut().unwrap().statements[0]
+        else {
+            panic!()
+        };
+        let Expr::New { origin, .. } = &mut args[0] else {
+            panic!()
+        };
+        *origin = Default::default();
+        let changed = crate::java_spliterator_plan::collect_original_units(&[&unit]);
+        assert!(changed.declarations["Api"].known_factory_sites.is_empty());
+        let mut merged = original;
+        merged.extend_from(changed);
+        assert!(merged.blocked_owners.contains("Api"));
+    }
+    #[test]
+    fn known_source_factory_site_replays_current_selected_constructor_and_arguments() {
+        let source = format!(
+            "{PREFIX} class Api {{Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}"
+        );
+        let mut parsed = crate::parser::parse_java_source(&source);
+        crate::java_naming::record_source_type_names(
+            parsed.program.package.as_deref(),
+            &mut parsed.program.types,
+        );
+        let ancestry = crate::java_spliterator_plan::collect_original_units(&[&parsed.program]);
+        let mut facts = crate::facts::FactSet::default();
+        facts.source_spliterator_ancestry = ancestry;
+        let current = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics).program;
+        let owner = &current.types[1];
+        let Member::Method(method) = &owner.members[0] else {
+            panic!()
+        };
+        let Stmt::Return(Some(call)) = &method.body.as_ref().unwrap().statements[0] else {
+            panic!()
+        };
+        let site = &facts.source_spliterator_ancestry.declarations["Api"].known_factory_sites[0];
+        assert!(site.replay(call, owner, method, &current, &facts).is_some());
+        let mut changed = call.clone();
+        let Expr::Call { args, .. } = &mut changed else {
+            panic!()
+        };
+        let Expr::New { args, .. } = &mut args[0] else {
+            panic!()
+        };
+        args[0] = Expr::Literal(Literal::Long(9));
+        assert!(
+            site.replay(&changed, owner, method, &current, &facts)
+                .is_none(),
+            "same source span cannot authorize changed arguments"
+        );
+        let mut missing = method.clone();
+        missing.original_type_context = None;
+        assert!(
+            site.replay(call, owner, &missing, &current, &facts)
+                .is_none()
+        );
+        let mut blocked = facts.clone();
+        blocked
+            .source_spliterator_ancestry
+            .blocked_original_owners
+            .insert("Cursor".into());
+        assert!(
+            site.replay(call, owner, method, &current, &blocked)
+                .is_none()
+        );
+        let mut wrong = call.clone();
+        let Expr::Call { args, .. } = &mut wrong else {
+            panic!()
+        };
+        let Expr::New {
+            resolved: Some(selected),
+            ..
+        } = &mut args[0]
+        else {
+            panic!()
+        };
+        selected.declaring_type = "Other".into();
+        assert!(
+            site.replay(&wrong, owner, method, &current, &facts)
+                .is_none()
+        );
+    }
+
+    /// Private entry diagnostic: the environment points at the separately
+    /// hash-guarded untouched client-api source root. Never silently skip it.
+    #[test]
+    #[ignore = "requires separately verified pinned RNG client-api source root"]
+    fn known_source_factory_site_pinned_rng_capture() {
+        let root = std::path::PathBuf::from(
+            std::env::var("RNG_FACTORY_DIAGNOSTIC_SOURCE_ROOT")
+                .expect("explicit pinned source root"),
+        );
+        let mut paths = Vec::new();
+        fn walk(dir: &std::path::Path, paths: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, paths)
+                } else if path.extension().is_some_and(|e| e == "java") {
+                    paths.push(path)
+                }
+            }
+        }
+        walk(&root, &mut paths);
+        paths.sort();
+        assert_eq!(paths.len(), 8);
+        let parsed: Vec<_> = paths
+            .iter()
+            .map(|p| crate::parser::parse_java_source(&std::fs::read_to_string(p).unwrap()))
+            .collect();
+        let units: Vec<_> = parsed.iter().map(|p| &p.program).collect();
+        let facts = crate::java_spliterator_plan::collect_original_units(&units);
+        let mut found: Vec<_> = facts
+            .declarations
+            .values()
+            .flat_map(|d| d.known_factory_sites.iter())
+            .collect();
+        found.sort_by_key(|s| (&s.factory_method, s.new_start));
+        for site in &found {
+            eprintln!(
+                "FACTORY {} {} {}..{}",
+                site.factory_method, site.provider_owner, site.new_start, site.new_end
+            );
+        }
+        let provider = &facts.declarations["org.apache.commons.rng.UniformRandomProviderSupport.ProviderSplitsSpliterator"];
+        for method in provider.method_types.iter().filter(|m| m.params.len() == 1) {
+            if method.params.first().and_then(Option::as_ref).is_some_and(|bound|matches!(bound,BoundType::Named{owner:BoundOwner::External(owner),..}if owner=="java.util.function.Consumer")) {
+                assert!(method.closed_action_uses,"actual selected object callback has closed WRITE transport: {method:?}");
+            }
+        }
+        assert!(provider.method_types.iter().any(|m| m.closed_split_births));
+        assert_eq!(found.len(), 7);
+        assert_eq!(
+            found
+                .iter()
+                .filter(|s| s.factory_method == "stream")
+                .count(),
+            1
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|s| s.factory_method == "intStream")
+                .count(),
+            2
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|s| s.factory_method == "longStream")
+                .count(),
+            2
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|s| s.factory_method == "doubleStream")
+                .count(),
+            2
+        );
+    }
+    #[test]
+    fn known_source_factory_site_action_transport_rejects_escape_raw_and_static_value_scope() {
+        let prefix =
+            "import java.util.function.Consumer; import java.util.Objects; interface Item {} ";
+        let collect = |source: &str| {
+            let unit = crate::parser::parse_java_source(source).program;
+            let facts = crate::java_spliterator_plan::collect_original_units(&[&unit]);
+            facts.declarations["Cursor"]
+                .method_types
+                .iter()
+                .find(|m| m.params.len() == 1)
+                .unwrap()
+                .closed_action_uses
+        };
+        assert!(collect(&format!(
+            "{prefix}class Cursor {{public boolean tryAdvance(Consumer<? super Item> action){{Objects.requireNonNull(action);action.accept(null);return true;}}}}"
+        )));
+        for body in [
+            "saved=action;return false;",
+            "forward(action);return false;",
+            r#"((Consumer)action).accept("wrong");return true;"#,
+        ] {
+            assert!(!collect(&format!(
+                "{prefix}class Cursor {{Consumer<? super Item> saved; public boolean tryAdvance(Consumer<? super Item> action){{{body}}}}}"
+            )));
+        }
+        assert!(sites(&format!("import static foreign.Values.*; {PREFIX}class Api {{Object f(long n){{return StreamSupport.stream(new Cursor(n),false);}}}}")).is_empty());
+    }
+    #[test]
+    fn known_source_factory_site_null_check_result_cannot_escape_action() {
+        let recorded_closed = |body: &str| {
+            let source = format!(
+                "import java.util.function.Consumer; import java.util.Objects; interface Item {{}} \
+                 class Cursor {{ Consumer<? super Item> saved; \
+                 void retain(Consumer<? super Item> value) {{ saved=value; }} \
+                 public boolean tryAdvance(Consumer<? super Item> action) {{ {body} }} }}"
+            );
+            let mut parsed=crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(),"{body}");
+            crate::prepare_program_after_parse(&mut parsed.program,&source);
+            let facts=crate::java_spliterator_plan::collect_original_units(&[&parsed.program]);
+            let mut records=facts.declarations["Cursor"].method_types.iter()
+                .filter(|record|record.declaration.java_name()=="tryAdvance");
+            let record=records.next().unwrap();assert!(records.next().is_none());
+            assert!(record.original_context.is_some());
+            record.closed_action_uses
+        };
+        for body in [
+            "Objects.requireNonNull(action);action.accept(null);return true;",
+            "{Objects.requireNonNull(action,\"action\");}action.accept(null);return true;",
+            "if(true){Objects.requireNonNull(action);}action.accept(null);return true;",
+        ] {assert!(recorded_closed(body),"discarded check remains closed: {body}");}
+        for body in [
+            "saved=Objects.requireNonNull(action);return false;",
+            "Consumer<? super Item> alias=Objects.requireNonNull(action);alias.accept(null);return true;",
+            "retain(Objects.requireNonNull(action));return false;",
+            "if(Objects.requireNonNull(action)!=null){return true;}return false;",
+            "saved=(Consumer<? super Item>)Objects.requireNonNull(action);return false;",
+            "Objects.requireNonNull(action).accept(null);return true;",
+        ] {assert!(!recorded_closed(body),"used check result is not a closed action proof: {body}");}
+    }
+    #[test]
+    fn known_source_factory_site_original_valid_local_Objects_is_an_action_escape() {
+        let source = include_str!("../tests/fixtures/NativeUtilityLocalShadowProbe.java");
+        let unit = crate::parser::parse_java_source(source).program;
+        let facts = crate::java_spliterator_plan::collect_original_units(&[&unit]);
+        let cursor = &facts.declarations["NativeUtilityLocalShadowProbe.Cursor"];
+        let advance = cursor
+            .method_types
+            .iter()
+            .find(|m| {
+                m.params.len() == 1
+                    && m.return_type
+                        == Some(BoundType::Atom(JavaType::Primitive(
+                            crate::java_ir::PrimitiveType::Boolean,
+                        )))
+            })
+            .expect("actual source tryAdvance descriptor");
+        assert!(
+            !advance.closed_action_uses,
+            "a local value Objects invokes Fake.requireNonNull which retains Action"
+        );
+    }
+}

@@ -594,6 +594,25 @@ impl BoundHierarchy {
     /// Bind a producer's actual type WHILE its original unit is available.
     /// Record the returned tree in producer facts; do not call with a merged
     /// support program. The explicit owner is a canonical declaration key.
+    /// A selected External owner is a name binding, not by itself a platform
+    /// admission. Consumers admitting an imported platform External type must
+    /// additionally know that no unknown ancestor can hide it with a member
+    /// type. Keep this explicit instead of treating External as Native.
+    pub(crate) fn original_member_type_scope_complete(
+        &self, original_unit: &Program, owner: &str,
+    ) -> bool {
+        let mut scopes = Vec::new();
+        for ty in &original_unit.types {
+            inventory(ty, original_unit, original_unit.package.as_deref().unwrap_or(""),
+                &[], &BTreeMap::new(), &mut scopes);
+        }
+        let mut selected = scopes.iter().filter(|scope| scope.key == owner);
+        let Some(scope) = selected.next() else { return false; };
+        if selected.next().is_some() { return false; }
+        std::iter::once(owner).chain(scope.enclosing.iter().map(String::as_str))
+            .all(|key| self.inherited_scopes.get(key).is_some_and(|(_, unknown)| !unknown))
+    }
+
     pub(crate) fn bind_original_type(
         &self,
         original_unit: &Program,

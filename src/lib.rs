@@ -79,6 +79,8 @@ mod java_append_plan;
 mod java_sequence_plan;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
+mod java_source_stream_factory;
+mod java_consumer_write;
 mod java_spliterator_shape;
 mod java_spliterator_item_projection;
 mod flattened_state_base;

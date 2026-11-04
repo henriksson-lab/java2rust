@@ -359,6 +359,8 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     representations: &RepresentationPlan,
 ) -> RustType {
     if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
+    if let Some(rendered)=native_consumer_write_slot_rust_type(shape,facts,representations,|child|
+        rust_type_for_slot_with_effective_facts_and_representations(child,facts,effective_facts,representations)) {return rendered;}
     if let Some(rendered) = source_spliterator_slot_rust_type(
         shape, &effective_facts, representations, |child| {
             rust_type_for_slot_with_effective_facts_and_representations(
@@ -737,6 +739,8 @@ pub fn rust_type_for_slot_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
+    if let Some(rendered)=native_consumer_write_slot_rust_type(shape,facts.base_facts(),&RepresentationPlan::default(),|child|
+        rust_type_for_slot_with_effective_facts(child,facts)) {return rendered;}
     if let Some(rendered) = source_spliterator_slot_rust_type(
         shape, facts, &RepresentationPlan::default(), |child| {
             rust_type_for_slot_with_effective_facts(child, facts)
@@ -847,7 +851,35 @@ pub fn rust_type_for_slot_with_effective_facts(
 /// Source protocol views carry their own owning header. Consume the explicit
 /// shared native view requirement here instead of adding another Rc layer.
 /// Slots without this requirement retain their existing representation.
+fn native_consumer_write_slot_rust_type(
+    shape:&RustSlotShape,facts:&FactSet,representations:&RepresentationPlan,mut render:impl FnMut(&RustSlotShape)->RustType,
+)->Option<RustType>{
+    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)){return None;}
+    let Some(item)=crate::java_consumer_write::input_shape_structural(shape,facts,representations) else {
+        return Some(RustType::Named("compile_error!(\"unproved native Consumer WRITE view\")".into()));
+    };
+    let carrier=rust_generic_type("Consumer",vec![render(&item)]);
+    let carrier=match shape.ownership {
+        OwnershipShape::SharedBorrow=>RustType::Ref{mutable:false,lifetime:None,inner:Box::new(carrier)},
+        OwnershipShape::MutableBorrow=>RustType::Ref{mutable:true,lifetime:None,inner:Box::new(carrier)},
+        _=>carrier,
+    };
+    Some(if shape.optional_element_type().is_some(){RustType::Option(Box::new(carrier))}else{carrier})
+}
+
 fn source_spliterator_slot_rust_type(
+    shape:&RustSlotShape,facts:&EffectiveFacts<'_>,representations:&RepresentationPlan,
+    render:impl FnMut(&RustSlotShape)->RustType,
+)->Option<RustType>{
+    // Let the existing strict-null shell path project this exact marker to
+    // its payload. A genuine Optional is not that shell.
+    if shape.optional_element_type().is_some(){return None;}
+    try_source_spliterator_slot_rust_type(shape,facts,representations,render).or_else(||
+        matches!(shape.view,ViewShape::SourceSpliteratorWrite(_)).then(||
+            RustType::Named("compile_error!(\"unproved selected source Spliterator WRITE schema\")".into())))
+}
+
+fn try_source_spliterator_slot_rust_type(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
@@ -869,11 +901,13 @@ fn source_spliterator_slot_rust_type(
         Kind::Long => RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long)),
         Kind::Double => RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Double)),
     };
-    let protocol = crate::java_spliterator_shape::native_view_protocol_shapes(
-        kind, &item, facts.base_facts(), representations,
+    let protocol = crate::java_spliterator_shape::native_view_protocol_shapes_for_slot(
+        kind, &item, shape, facts.base_facts(), representations,
     )?;
     let view = rust_generic_type(
-        if shape.native_allocation.sync() { "JavaSyncSpliterator" } else { "JavaLocalSpliterator" },
+        if matches!(shape.view,ViewShape::SourceSpliteratorWrite(_)) {
+            if shape.native_allocation.sync(){return None;} "JavaLocalManagedSpliterator"
+        } else if shape.native_allocation.sync() { "JavaSyncSpliterator" } else { "JavaLocalSpliterator" },
         vec![render(&protocol.item), render(&protocol.action), render(&protocol.comparator)],
     );
     Some(match shape.ownership {

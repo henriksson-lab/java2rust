@@ -160,6 +160,111 @@ pub(crate) fn native_view_protocol_shapes(
     Some(shapes)
 }
 
+pub(crate) fn native_view_carrier_name(slot: &RustSlotShape) -> Option<&'static str> {
+    if matches!(slot.view, ViewShape::SourceSpliteratorWrite(_)) {
+        (!slot.native_allocation.sync()).then_some("JavaLocalManagedSpliterator")
+    } else {
+        Some(if slot.native_allocation.sync() {
+            "JavaSyncSpliterator"
+        } else {
+            "JavaLocalSpliterator"
+        })
+    }
+}
+
+/// The opaque selected source return, rather than Item's Rust spelling,
+/// chooses the managed Action channel. Ordinary providers keep READ Action.
+pub(crate) fn native_view_protocol_shapes_for_slot(
+    kind: NativeSpliteratorKind,
+    item: &RustSlotShape,
+    slot: &RustSlotShape,
+    facts: &FactSet,
+    reps: &RepresentationPlan,
+) -> Option<NativeSpliteratorProtocolShapes> {
+    let mut protocol = native_view_protocol_shapes(kind, item, facts, reps)?;
+    if matches!(slot.view, ViewShape::SourceSpliteratorWrite(_)) {
+        if kind != NativeSpliteratorKind::Object {
+            return None;
+        }
+        protocol.action = crate::java_consumer_write::action_for_source_view(
+            slot,
+            item,
+            &protocol.action,
+            facts,
+            reps,
+        )?;
+    }
+    Some(protocol)
+}
+pub(crate) fn source_protocol_action_write_transport_matches(
+    actual: &RustSlotShape,
+    expected: &RustSlotShape,
+    facts: &FactSet,
+    reps: &RepresentationPlan,
+) -> bool {
+    match (&actual.view, &expected.view) {
+        (ViewShape::NativeConsumerWrite(_), ViewShape::NativeConsumerWrite(_)) => {
+            let Some(actual) =
+                crate::java_consumer_write::checked_input_contract(actual, facts, reps)
+            else {
+                return false;
+            };
+            let Some(expected) =
+                crate::java_consumer_write::checked_input_contract(expected, facts, reps)
+            else {
+                return false;
+            };
+            let normalize = |mut item: RustSlotShape| {
+                item.ownership = OwnershipShape::Owned;
+                item.borrow_target = BorrowTarget::Carrier;
+                item.mutability = crate::slot_shape::MutabilityShape::Mutable;
+                item
+            };
+            normalize(actual.item) == normalize(expected.item)
+        }
+        (ViewShape::NativeConsumerWrite(_), _) | (_, ViewShape::NativeConsumerWrite(_)) => false,
+        _ => true,
+    }
+}
+
+/// Provider ABI consumes the selected solved Split slot, just as its renderer
+/// does. A plan's logical Item is a consistency check, never a replacement.
+pub(crate) fn native_view_protocol_shapes_for_source_split(
+    kind: NativeSpliteratorKind,
+    expected_item: &RustSlotShape,
+    split: &RustSlotShape,
+    facts: &FactSet,
+    reps: &RepresentationPlan,
+) -> Option<NativeSpliteratorProtocolShapes> {
+    if split.ownership != OwnershipShape::Owned
+        || !split.native_allocation.shared()
+        || split.native_allocation.interior_mutable()
+    {
+        return None;
+    }
+    let payload = split.optional_element_type()?;
+    let payload = crate::conversion_plan::optional_element_slot_shape(split, payload);
+    if NativeSpliteratorKind::for_java_type(&payload.java_ty) != Some(kind) {
+        return None;
+    }
+    let item = match kind {
+        NativeSpliteratorKind::Object => {
+            crate::shape_projection::native_collection_stored_child_shape(&payload, 0, facts, reps)?
+        }
+        _ => expected_item.clone(),
+    };
+    let normalize = |mut shape: RustSlotShape| {
+        shape.ownership = OwnershipShape::Owned;
+        shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        shape.mutability = crate::slot_shape::MutabilityShape::Mutable;
+        shape
+    };
+    if normalize(item.clone()) != normalize(expected_item.clone()) {
+        return None;
+    }
+    native_view_protocol_shapes_for_slot(kind, &item, &payload, facts, reps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

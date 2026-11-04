@@ -27,7 +27,7 @@ impl<T> Clone for JavaLocalStreamSink<T> {
         }
     }
 }
-impl<T: 'static> JavaLocalStreamSink<T> {
+impl<T> JavaLocalStreamSink<T> {
     pub fn new<F>(callback: F) -> Self
     where
         F: Fn(T) -> Result<(), JavaException> + 'static,
@@ -315,21 +315,6 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
             source_head: false,
         }
     }
-    fn prepare_terminal(&self) -> Result<(), JavaException> {
-        (self.operations.prepare)()
-    }
-    fn bulk_unprepared(&self, sink: JavaLocalStreamSink<T>) -> Result<(), JavaException> {
-        (self.operations.bulk)(sink)
-    }
-    pub fn characteristics(&self) -> i32 {
-        self.characteristics
-    }
-    pub fn exact_size_if_known_result(&self) -> Result<Option<i64>, JavaException> {
-        if self.characteristics & 0x0040 == 0 {
-            return Ok(None);
-        }
-        (self.operations.exact_size)().map(|size| size.filter(|size| *size >= 0))
-    }
     pub fn for_each_owned_result(&self, sink: JavaLocalStreamSink<T>) -> Result<(), JavaException> {
         if !self.source_head {
             self.prepare_terminal()?;
@@ -351,19 +336,6 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
         self.prepare_terminal()?;
         self.bulk_unprepared(sink)?;
         Ok(accumulator)
-    }
-    pub fn count_owned_result(&self) -> Result<i64, JavaException> {
-        if let Some(size) = self.exact_size_if_known_result()? {
-            return Ok(size);
-        }
-        let count = JavaLocalStreamCounter::new(0);
-        let output = count.clone();
-        self.prepare_terminal()?;
-        self.bulk_unprepared(JavaLocalStreamSink::new(move |_| {
-            output.increment();
-            Ok(())
-        }))?;
-        Ok(count.get())
     }
     pub fn map_owned<U: 'static, F>(&self, mapper: F) -> JavaLocalStreamTraversal<U>
     where
@@ -820,6 +792,34 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
 }
 
 impl<T> JavaLocalStreamTraversal<T> {
+    fn prepare_terminal(&self) -> Result<(), JavaException> {
+        (self.operations.prepare)()
+    }
+    fn bulk_unprepared(&self, sink: JavaLocalStreamSink<T>) -> Result<(), JavaException> {
+        (self.operations.bulk)(sink)
+    }
+    pub fn characteristics(&self) -> i32 {
+        self.characteristics
+    }
+    pub fn exact_size_if_known_result(&self) -> Result<Option<i64>, JavaException> {
+        if self.characteristics & 0x0040 == 0 {
+            return Ok(None);
+        }
+        (self.operations.exact_size)().map(|size| size.filter(|size| *size >= 0))
+    }
+    pub fn count_owned_result(&self) -> Result<i64, JavaException> {
+        if let Some(size) = self.exact_size_if_known_result()? {
+            return Ok(size);
+        }
+        let count = JavaLocalStreamCounter::new(0);
+        let output = count.clone();
+        self.prepare_terminal()?;
+        self.bulk_unprepared(JavaLocalStreamSink::new(move |_| {
+            output.increment();
+            Ok(())
+        }))?;
+        Ok(count.get())
+    }
     pub fn try_advance_owned_result(
         &self,
         sink: JavaLocalStreamSink<T>,

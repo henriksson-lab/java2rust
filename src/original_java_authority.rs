@@ -16,6 +16,10 @@ pub struct OriginalDeclarationId {
     lexical_owners: Vec<String>,
     enclosing_callable: Option<(usize, usize)>,
 }
+impl OriginalDeclarationId {
+    /// Immutable parser-owned unit bytes; not an analysis/owner certificate.
+    pub(crate) fn original_source_arc(&self)->Arc<str> { self.unit.clone() }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginalTypeUseId {
     declaration: OriginalDeclarationId,

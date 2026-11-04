@@ -94,9 +94,21 @@ pub struct CallGraph {
     anonymous_methods: HashMap<CallableKey, crate::java_ir::MethodDecl>,
     callback_bodies: HashMap<CallableKey, (Vec<Param>, Block)>,
     callback_adapter_throws: HashSet<CallableKey>,
+    native_stream_births: HashSet<CallableKey>,
 }
 
 impl CallGraph {
+    /// Selected native StreamSupport( Spliterator, boolean ) has an eager
+    /// source operation and native checked failures. Keep this distinct from
+    /// a lazy Supplier overload and preserve all existing callback metadata.
+    pub(crate) fn record_native_stream_birth(&mut self,caller:CallableKey,characteristics:CallableKey){
+        self.native_stream_births.insert(caller.clone());
+        self.nodes.insert(caller.clone());self.nodes.insert(characteristics.clone());
+        let edge=CallGraphEdge{caller,callee:characteristics,kind:CallGraphEdgeKind::DirectMethodCall};
+        if !self.edges.contains(&edge){self.edges.push(edge);}
+    }
+    pub(crate) fn native_stream_births(&self)->&HashSet<CallableKey>{&self.native_stream_births}
+
     pub fn nodes(&self) -> &HashSet<CallableKey> {
         &self.nodes
     }
@@ -144,6 +156,7 @@ impl CallGraph {
             anonymous_methods: HashMap::new(),
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
+            native_stream_births: HashSet::new(),
         }
     }
 
@@ -154,6 +167,7 @@ impl CallGraph {
             anonymous_methods: HashMap::new(),
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
+            native_stream_births: HashSet::new(),
         }
     }
 }

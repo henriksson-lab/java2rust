@@ -32,16 +32,24 @@ pub(crate) enum DeclaredNativeOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceSpliteratorMethodTypes {
     pub declaration:JavaCallableKey,
+    pub original_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
+    pub start: usize,
+    pub end: usize,
+    pub closed_action_uses: bool,
+    pub closed_split_births: bool,
     pub return_type:Option<BoundType>,
     pub params:Vec<Option<BoundType>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceSpliteratorDeclaration {
+    pub original_unit_source: Option<std::sync::Arc<str>>,
+    pub original_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
     pub original_owner: String,
     pub original_unit_digest: u64,
     pub declaration_digest: u64,
     pub outcome: DeclaredNativeOutcome,
     pub method_types:Vec<SourceSpliteratorMethodTypes>,
+    pub known_factory_sites: Vec<crate::java_source_stream_factory::KnownSourceFactorySite>,
     pub interfaces:Vec<Option<BoundType>>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,6 +137,16 @@ fn original_owner(ty: &TypeDecl, parent: &str) -> String {
 /// Called only while ALL original Programs still have their separate imports.
 /// This copies witnesses, never changes a MethodDecl/JavaCallableKey or AST.
 pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAncestryFacts {
+    fn unit_context(unit:&Program)->Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>> {
+        fn visit(ty:&TypeDecl)->Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>> {
+            ty.members.iter().find_map(|member|match member {
+                Member::Method(method)=>method.original_type_context.clone(),
+                Member::Constructor(ctor)=>ctor.original_type_context.clone(),
+                Member::Type(child)=>visit(child),_=>None,
+            })
+        }
+        unit.types.iter().find_map(visit)
+    }
     let mut output = SourceSpliteratorAncestryFacts::default();
     let (mut hierarchy, rejected_owners) = BoundHierarchy::bind_original_units_partial(units);
     for (owner, reason) in rejected_owners {
@@ -143,6 +161,7 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
         unit_digest: u64,
         hierarchy: &mut BoundHierarchy,
         original_unit:&Program,
+        original_units: &[&Program],
         output: &mut SourceSpliteratorAncestryFacts,
     ) {
         let key = original_owner(ty, parent);
@@ -183,16 +202,25 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
             Member::Method(method) if matches!((method.name.as_str(),method.params.len()),
                 ("tryAdvance",1)|("forEachRemaining",1)|("trySplit",0)|("estimateSize",0)|("characteristics",0)|("getExactSizeIfKnown",0)|("hasCharacteristics",1)|("getComparator",0))=>Some(SourceSpliteratorMethodTypes {
                 declaration:JavaCallableKey::source_method_in_program(original_unit,ty,method),
+                original_context:method.original_type_context.clone(),start:method.span.start(),end:method.span.end(),
+                closed_action_uses:matches!(method.name.as_str(),"tryAdvance"|"forEachRemaining")
+                    &&crate::java_source_stream_factory::closed_action_uses(original_units,original_unit,&key,method,hierarchy),
+                closed_split_births:method.name=="trySplit"&&crate::java_source_stream_factory::closed_split_births(original_unit,&key,method,hierarchy),
                 return_type:hierarchy.bind_original_method_type(original_unit,&key,method,&method.return_type).ok(),
                 params:method.params.iter().map(|param|hierarchy.bind_original_method_type(original_unit,&key,method,&param.ty).ok()).collect(),
             }), _=>None,
         }).collect();
         let declaration = SourceSpliteratorDeclaration {
+            original_unit_source: ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
+                .map(|original|original.original_source_arc()),
+            original_context: unit_context(original_unit),
             original_owner: key.clone(),
             original_unit_digest: unit_digest,
             declaration_digest,
             outcome,
             method_types,
+            known_factory_sites: crate::java_source_stream_factory::collect_for_owner(
+                original_units, original_unit, ty, &key, hierarchy),
             interfaces:ty.implements.iter().map(|interface|hierarchy.bind_original_type(original_unit,&key,&crate::parser::parse_hierarchy_type(interface)).ok()).collect(),
         };
         if let Some(previous) = output.declarations.insert(key.clone(), declaration.clone())
@@ -206,7 +234,7 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
         }
         for member in &ty.members {
             if let Member::Type(nested) = member {
-                visit(nested, &key, unit_digest, hierarchy, original_unit, output)
+                visit(nested, &key, unit_digest, hierarchy, original_unit, original_units, output)
             }
         }
     }
@@ -219,6 +247,7 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
                 unit_digest,
                 &mut hierarchy,
                 unit,
+                units,
                 &mut output,
             )
         }

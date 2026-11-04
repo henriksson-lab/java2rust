@@ -53,6 +53,8 @@ pub struct CallableFallibility {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FallibilityReason {
+    /// Exact two-argument native stream birth eagerly queries its source.
+    NativeStreamBirthThrow,
     NativeNumericTextThrow,
     /// Compiler-provided enum lookup rejects unknown names and null inputs.
     EnumLookupThrow,
@@ -742,6 +744,11 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             (key, fallibility)
         })
         .collect::<HashMap<_, _>>();
+    for key in call_graph.native_stream_births() {
+        let entry=callables.entry(key.clone()).or_default();
+        entry.returns_result=true;
+        entry.reasons.push(FallibilityReason::NativeStreamBirthThrow);
+    }
     let callback_plan;
     let callbacks = if let Some(signatures) = signatures {
         signatures.source_callback_plan()

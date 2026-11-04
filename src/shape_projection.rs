@@ -220,6 +220,9 @@ pub(crate) fn retained_native_functional_input_shapes(
     facts: &FactSet,
     representations: &RepresentationPlan,
 ) -> Option<Vec<RustSlotShape>> {
+    if matches!(parent.view,crate::slot_shape::ViewShape::NativeConsumerWrite(_)) {
+        return Some(vec![crate::java_consumer_write::input_shape_structural(parent,facts,representations)?]);
+    }
     let effective=EffectiveFacts::new(facts);
     let ty=crate::types::without_nullable(&parent.java_ty);
     let sam=effective.native_functional_carrier(ty)?;
@@ -1583,6 +1586,12 @@ pub fn apply_required_ownership(shape: &mut RustSlotShape, ownership: OwnershipS
 }
 
 pub fn apply_required_view(shape: &mut RustSlotShape, view: ViewShape) {
+    if let ViewShape::SourceSpliteratorWrite(witness)=&view {
+        if let Some(physical)=crate::java_consumer_write::materialize_source_split_requirement(shape,witness){*shape=physical;return;}
+    }
+    if let ViewShape::NativeConsumerWrite(witness)=&view {
+        if let Some(physical)=crate::java_consumer_write::materialize_requirement(shape,witness){*shape=physical;return;}
+    }
     if matches!(view,ViewShape::ArrayRootQuery(_)) {
         shape.ownership=OwnershipShape::SharedBorrow;
         shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;

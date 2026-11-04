@@ -1,6 +1,82 @@
 Apache Commons corpus roadmap — 2026-11-04
 
-CURRENT CHECKPOINT — 2026-11-04 RESUMED; SOURCE-PARAMETER BATCH
+CURRENT CHECKPOINT — RNG FULL API COMPILES ON CURRENT CODE (2026-11-04)
+Goal ACTIVE; exact eight full scopes remain required, acceptance2/8. This batch
+starts from b34cfbc source-parameter commit; private current-code rebase26paths
+is now applied to main with verification pending. No corpus source exclusions.
+
+Private source2849-v2/owner85927:20 original-source/factory/header contracts,
+12 existing source-parameter and3 array-query signature contracts ALL PASS35.
+Owner93045 NORMAL opt0/debug0/testfalse/assertions+overflowtrue frozen producer:
+86981a10ea3ec8cab8f322f5e715dc023ec23b1a087494a8042f33ab836e368c.
+Owner13863 ALL12 runtime/preservation PASS/checktests0:factory2, managed modes4,
+stream lifecycle2, inheritedgeneric/FullSync/rebound/headerprojection4. All2849
+hash/rawmode/census,original8,and actualCargoBIN_EXE/frozenSHA guards PASS.
+Seven retained pipelineTSVs match; lifecycle helper intentionally deletes its
+fixture after PASS, so no claim of8 retainedTSVs. Evidence under S41:
+rng-known-managed-r35-rebase/{initial-focused-v2,normal-v1,runtime-v1}.
+
+CURRENT-code FULL8 owner91942 terminal/reaped0: originaljavac0, generation0,
+fullgeneratedcratecheck0;0 parse/invalid/unsupported/stubbedconstants/errors.
+All8 exact Gitblobs/staged UTF8 inclpackage-info/POM and both complete2849
+snapshot/private trees guarded. Original3 factory ABI errors are removed on
+current b34-derived code, not merely historical54d private. Root independently
+rechecked allfiles/rawmodes/Gitblobs/summary before main integration ticket.
+Results: rng-known-managed-r35-rebase/full8-control-v2/results.json and
+full8-production/translation/summary.tsv. Failed71879 controller excluded110
+docs from a2849 ALL-file manifest; it failed BEFORE any translator launch.
+That preflight-only failure is preserved; corrected controller includesdocs.
+
+The finite source-factory implementation binds original known direct-new sites
+to exact source/provider headers, real co-emitted storage and final WRITE/copy
+ABIs. Header replay validates actual owned inherited abstract derivations and
+parent body/override/origin receipts; forged/duplicate/changed rows decline.
+Consumer WRITE is a separate positive transport from erased READ. No Any-to-Item
+guess, source payload cloning or borrowed header lifetime extension. A review
+found requireNonNull(action) result-use could escape its closed-use certificate;
+repair permits only discarded direct checks with exact native/shadow binding.
+
+This is a COMPILATION milestone, not RNG behavioral acceptance. Primitive
+StreamSupport int/long/double remain real unmodelled operations. Parallel,
+iterator/spliterator escapes, complete stages/terminals, open SPI/Counter
+inherited-default factory provenance, root and Sync providers remain required.
+New full8+scalar ninth-source diagnostic is pending: original Java186rows+summary
+covers15 scalar overloads/36errors/draws/state/bytealiases/rawbits (JVM0twice).
+Unchanged alias9 and original retained-action oracles remain required. Current
+bulk probes stop before terminal runtime: static probe8errors (native constants,
+static default,Sync); distinct Local probe1 legacyfactory error. Code audit
+identifies missing ROOT construction/body receipt alongside flattened-parent
+receipt, not proof that later Item/replay gates pass. No bulk runtime claim.
+
+Main v2 owner36656 terminal/reaped0: all2847 files except the2checkpoint docs
+match private SHA/rawmodes; actual fresh main NORMAL binary independently equals
+86981a10...;3 production-path checks PASS/checktests0, all2849 guarded inputs,
+binary and test-executable guards stable. Main firstepoch cache failure is
+preserved below. This compiling batch is staged/committed with this checkpoint;
+all scratch/pinned inputs/generated diagnostic code are excluded from commit.
+Main evidence: rng-source-factory-main-integration/{v2,private-gates-reviewed.json}.
+
+Scalar9 originaljavac0/JVM0twice/full9generation0/check0, but actual Rust runtime
+fails at errorCase2. First152 output rows exactly match Java187 (150valid scalar
+observations +2NPE cases, including draw/state/bytealias/integer/float rawbits).
+Next invalid-byte-range call reaches productionSupport.validateFromIndexSize;
+String.format Range uses relative %<d. Runtime kernel ignores '<' and advances
+ordinary index on every directive, exhausting3args at the4th directive and
+throwing MissingFormatArgumentException (caught as IllegalArgumentException)
+before intended IndexOutOfBoundsException is constructed. General formatter
+argument-selection fix is next; no algorithm rewrite or numerical tolerance.
+ALL scalar/runtime API acceptance remains unproven; original caller unchanged.
+Firstmain40686 failed producer equality BEFORE tests: preserved source mtimes
+let Cargo incorrectly reuse old cbad binary as fresh. Allsourcebytes/modes stayed
+correct. Failure is retained; force package fingerprint refresh before retry,
+and never infer producer identity from source path/profile/Cargo fresh status.
+Separate default-method batch remains private/unbuilt: independent reviews
+caught receiver-copy/order and nongeneric-array interception issues beforebuild.
+IO reductions reproduce phantom in nominal arm through typed argument coercion;
+a separate parent-constructor state loss remains. Existing audits are preserved.
+
+
+HISTORICAL CHECKPOINT — 2026-11-04 SOURCE-PARAMETER BATCH
 Goal ACTIVE; all eight full scopes remain required, acceptance2/8. Base main
 HEAD d101201 (code5f8617f). R35 frozen producer/source and completed full-scope
 results remain unchanged. Entries below this checkpoint are historical.

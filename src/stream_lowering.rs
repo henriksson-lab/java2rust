@@ -1735,6 +1735,17 @@ fn render_stream_plan_structured(
         } else {
             source
         };
+        // A retained native Stream owns its terminal strategy. Converting
+        // to an Iterator first loses SIZED count and the source bulk channel.
+        // Operations with their own stage schema keep the existing path here.
+        if plan.ops().is_empty() && matches!(plan.terminal(), StreamTerminal::Count) {
+            return Some(LoweredExpr::new(
+                stream_result_boundary(receiver_method_call_projection_exact(
+                    source, "count_result", Vec::new(),
+                ), ctx),
+                LoweredType::from_java(JavaType::Primitive(crate::java_ir::PrimitiveType::Long)),
+            ));
+        }
         stream_result_boundary(
             receiver_method_call_projection_exact(source, "into_iter_once_result", Vec::new()),
             ctx,

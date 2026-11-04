@@ -2439,8 +2439,8 @@ fn solve_signatures_and_provider_storage_impl(
     facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     loop {
-        let solved = solve_signatures_with_emission_context(
-            program, representations, usage, facts, support_program, progress_sink, emission,
+        let solved = solve_signatures_with_source_protocol_context(
+            program, representations, usage, facts, support_program, progress_sink, summaries, emission,
         );
         let inventory = &solved.plan.native_contracts;
         let mut grew = false;
@@ -2527,25 +2527,37 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
     support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
  ) -> ProfiledSignaturePlan {
-    solve_signatures_with_emission_context(program, representations, usage, facts,
-        support_program, progress_sink, None)
+    solve_signatures_with_source_protocol_context(program, representations, usage, facts,
+        support_program, progress_sink, None, None)
 }
 
-fn solve_signatures_with_emission_context(
+fn solve_signatures_with_source_protocol_context(
     program: &Program, representations: &RepresentationPlan, usage: &UsageFacts,
     facts: &FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    summaries: Option<&Program>,
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> ProfiledSignaturePlan {
     let mut nullable_returns = HashSet::new();
+    let mut write_requirements=Vec::<crate::java_consumer_write::SelectedSourceWriteRequirement>::new();
     let mut previous: Option<SignatureSolverProfile> = None;
     loop {
         let mut solved = solve_signature_round_with_protocol_items(
-            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, emission,
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, emission,
         );
-        let discovered = nullable_source_protocol_item_returns(&solved.plan, facts);
+        let discovered = nullable_source_protocol_item_returns(&solved.plan, facts, representations);
         let mut grew = false;
         for key in discovered { grew |= nullable_returns.insert(key); }
+        for provider in &solved.plan.native_contracts.source_spliterator_plans {
+            if !provider.current_storage.shared()||!provider.current_storage.is_implemented()
+                ||!summaries.is_some_and(|summary|provider.flattened_state_base.as_ref().is_some_and(|certificate|
+                    crate::flattened_state_base::replay_owners_have_body_context(certificate,support_program,summary))){continue;}
+            if let Some(item)=provider.native_item_slot.as_ref()
+                &&let Some(required)=crate::java_consumer_write::selected_source_write_requirement(provider,item,support_program,facts)
+                &&!write_requirements.contains(&required) {
+                write_requirements.push(required);grew=true;
+            }
+        }
         if let Some(old) = previous.take() {
             macro_rules! add {($($field:ident),*) => {$(solved.profile.$field = solved.profile.$field.saturating_add(old.$field);)*};}
             add!(collect_constraints_ms,dependency_graph_ms,scc_analysis_ms,pass_plan_ms,fixpoint_ms,plan_build_ms,
@@ -2563,6 +2575,7 @@ fn solve_signature_round_with_protocol_items(
     facts: &FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
     nullable_returns: &HashSet<JavaCallableKey>,
+    write_requirements:&[crate::java_consumer_write::SelectedSourceWriteRequirement],
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) -> ProfiledSignaturePlan {
     emit_signature_solver_progress(
@@ -2587,6 +2600,7 @@ fn solve_signature_round_with_protocol_items(
     if !std::ptr::eq(program,support_program) {
         seed_source_protocol_item_returns(support_program, nullable_returns, &mut constraints);
     }
+    seed_selected_source_write_requirements(support_program,write_requirements,facts,&mut constraints);
     let override_topology =
         build_source_override_constraint_topology(&constraints, support_program, facts);
     equalize_source_override_nullability_constraints_with_topology(
@@ -2901,8 +2915,11 @@ fn collect_signature_constraints_with_optional_representations(
 /// Object read. Only root synthetic Nullable may be joined; genuine Optional
 /// and every existing Item domain/view remain part of the exact descriptor.
 fn source_protocol_action_item_witness(
-    action: &RustSlotShape, item: &RustSlotShape, facts: &FactSet,
+    action: &RustSlotShape, item: &RustSlotShape, facts: &FactSet, reps:&RepresentationPlan,
 ) -> Option<RustSlotShape> {
+    if matches!(action.view,ViewShape::NativeConsumerWrite(_)){
+        return crate::java_consumer_write::source_action_item_witness(action,item,facts,reps);
+    }
     let effective=crate::effective_facts::EffectiveFacts::new(facts);
     effective.native_functional_carrier(crate::types::without_nullable(&action.java_ty))?;
     let JavaType::Named{name,args}=crate::types::without_nullable(&action.java_ty) else{return None};
@@ -2929,7 +2946,7 @@ fn source_protocol_action_item_witness(
     Some(projected)
 }
 
-fn nullable_source_protocol_item_returns(plan:&SignaturePlan,facts:&FactSet)->HashSet<JavaCallableKey> {
+fn nullable_source_protocol_item_returns(plan:&SignaturePlan,facts:&FactSet,reps:&RepresentationPlan)->HashSet<JavaCallableKey> {
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
     let mut required=HashSet::new();
     for provider in &plan.native_contracts.source_spliterator_plans {
@@ -2940,7 +2957,7 @@ fn nullable_source_protocol_item_returns(plan:&SignaturePlan,facts:&FactSet)->Ha
             let selected=provider.selected_operation(op)?;
             let signature=plan.methods_by_java_key.get(&selected.declaration)?;
             let action=signature.params().first()?.shape();
-            source_protocol_action_item_witness(action,item,facts)
+            source_protocol_action_item_witness(action,item,facts,reps)
         };
         let (Some(advance),Some(bulk))=(input(Op::Advance),input(Op::Bulk)) else {continue};
         // Inconsistent solved Action families need a separate adapter proof,
@@ -2963,6 +2980,38 @@ fn seed_source_protocol_item_returns(program:&Program,required:&HashSet<JavaCall
         }}
     }
     for ty in &program.types {visit(ty,required,constraints);}
+}
+
+fn seed_selected_source_write_requirements(
+    program:&Program, required:&[crate::java_consumer_write::SelectedSourceWriteRequirement],
+    facts:&FactSet,
+    constraints:&mut SignatureConstraintState,
+) {
+    let required=required.iter().filter(|requirement|requirement.current(program,facts)).cloned().collect::<Vec<_>>();
+    let required=required.as_slice();if required.is_empty(){return;}
+    let factory_returns=required.iter().flat_map(|requirement|requirement.nullable_factory_returns(program,facts)).collect::<HashSet<_>>();
+    seed_source_protocol_item_returns(program,&factory_returns,constraints);
+    fn visit(ty:&TypeDecl,required:&[crate::java_consumer_write::SelectedSourceWriteRequirement],facts:&FactSet,state:&mut SignatureConstraintState){
+        for member in &ty.members {match member {
+            Member::Type(child)=>visit(child,required,facts,state),
+            Member::Method(method) if method.body.is_some()=>{
+                let key=JavaCallableKey::source_method_for_type(ty,method);
+                let rust_key=MethodKey::source_method(ty,method);
+                for requirement in required {
+                    if requirement.split()==&key {
+                        add_method_return_constraint(state,&rust_key,SignatureConstraint::RequiredView(requirement.split_view()));
+                    }
+                    if let Some(view)=requirement.action_view(&key) {
+                        let Some(param)=method.params.first()else{continue;};
+                        if add_method_param_constraint(state,&rust_key,&param.name,SignatureConstraint::RequiredView(view)) && requirement.item_nullable() {
+                            add_method_param_constraint(state,&rust_key,&param.name,SignatureConstraint::NullableValueAtPath(vec![0]));
+                        }
+                    }
+                }
+            },_=>{},
+        }}
+    }
+    for owner in &program.types{visit(owner,required,facts,constraints);}
 }
 
 fn seed_native_spliterator_overrides(program:&Program,facts:&FactSet,usage:&UsageFacts,constraints:&mut SignatureConstraintState) {
@@ -12462,12 +12511,25 @@ fn method_key_for_call_site_in_caller(
     method_key_for_call_site(constraints, call_site)
 }
 
+// WRITE requirements may enter only their independently indexed selected
+// original declaration nodes. Other callers use a real total value adapter.
+fn native_write_requirement_allows_node(state:&SignatureConstraintState,requirement:&SignatureConstraint,selected:impl Fn(&SignatureDependencyNode)->bool)->bool{
+    if !matches!(requirement,SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_))){return true;}
+    let mut origins=state.original_storage_origins.iter().filter(|(node,_)|selected(node));
+    let Some((_,origin))=origins.next()else{return false;};if origins.next().is_some(){return false;}
+    match requirement {
+        SignatureConstraint::RequiredView(ViewShape::NativeConsumerWrite(witness))=>witness.permits_original_origin(Some(origin)),
+        SignatureConstraint::RequiredView(ViewShape::SourceSpliteratorWrite(witness))=>witness.permits_original_origin(Some(origin)),_=>unreachable!(),
+    }
+}
+
 fn add_field_constraint(
     constraints: &mut SignatureConstraintState,
     type_name: &str,
     field_name: &str,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::Field{field}if field==&FieldKey::rust_identity(type_name,field_name))){return false;}
     let Some(field_constraints) = constraints
         .fields
         .get_mut(&FieldKey::rust_identity(type_name, field_name))
@@ -12506,6 +12568,7 @@ fn add_method_param_constraint(
     param_name: &str,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::MethodParam{method,name,..}if method==method_key&&name==param_name)){return false;}
     let Some(method_constraints) = constraints.methods.get_mut(method_key) else {
         return false;
     };
@@ -12535,6 +12598,7 @@ fn add_method_param_index_constraint(
     param_index: usize,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::MethodParam{method,index,..}if method==method_key&&*index==param_index)){return false;}
     let Some(method_constraints) = constraints.methods.get_mut(method_key) else {
         return false;
     };
@@ -12759,6 +12823,7 @@ fn add_method_return_constraint(
     method_key: &MethodKey,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::MethodReturn{method}if method==method_key)){return false;}
     let Some(method_constraints) = constraints.methods.get_mut(method_key) else {
         return false;
     };
@@ -12867,6 +12932,7 @@ fn add_method_local_constraint(
     local_name: &str,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::MethodLocal{method,name,..}if method==method_key&&name==local_name)){return false;}
     let Some(method_constraints) = constraints.methods.get_mut(method_key) else {
         return false;
     };
@@ -12888,6 +12954,7 @@ fn add_method_local_constraint_by_binding(
     binding: &BindingId,
     constraint: SignatureConstraint,
 ) -> bool {
+    if !native_write_requirement_allows_node(constraints,&constraint,|node|matches!(node,SignatureDependencyNode::MethodLocal{method,binding:Some(id),..}if method==method_key&&id==binding)){return false;}
     let Some(method_constraints) = constraints.methods.get_mut(method_key) else {
         return false;
     };
@@ -18553,7 +18620,7 @@ fn solve_signature_shape_with_extra_constraints(
             // Lending an owned parameter's Rc/Arc would invent a lifetime
             // tied to that local, even when an earlier slice policy borrowed.
             apply_required_ownership(&mut shape, OwnershipShape::Owned);
-            apply_required_view(&mut shape, ViewShape::Native);
+            preserve_native_reference_protocol_view(&mut shape);
         }
         crate::java_reference_array_plan::select_stored_view(&mut shape, facts, &type_params);
         shape
@@ -19005,6 +19072,8 @@ pub fn signature_constraint_provenance(
         }
         SignatureConstraint::RequiredView(
             ViewShape::Native
+            | ViewShape::NativeConsumerWrite(_)
+            | ViewShape::SourceSpliteratorWrite(_)
             | ViewShape::JavaSemanticHash
             | ViewShape::ListInterface
             | ViewShape::ReferenceArray | ViewShape::ArrayRootQuery(_),
@@ -20151,7 +20220,7 @@ fn constrained_field_shape(
             apply_required_ownership(&mut shape, OwnershipShape::Owned);
         }
         if matches!(shape.dispatch, DispatchShape::Concrete) {
-            apply_required_view(&mut shape, ViewShape::Native);
+            preserve_native_reference_protocol_view(&mut shape);
         }
     }
     project_declared_semantic_hash_collection_view(
@@ -36943,7 +37012,7 @@ fn local_plan(
         let mut shape =
             apply_signature_constraints(RustSlotShape::conservative(java_ty.clone()), &constraints);
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
-        apply_required_view(&mut shape, ViewShape::Native);
+        preserve_native_reference_protocol_view(&mut shape);
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
         shape
     } else {
@@ -41293,7 +41362,7 @@ fn constrained_return_shape(
             &constraints,
         );
         apply_required_dispatch(&mut shape, DispatchShape::Concrete);
-        apply_required_view(&mut shape, ViewShape::Native);
+        preserve_native_reference_protocol_view(&mut shape);
         apply_required_ownership(&mut shape, OwnershipShape::Owned);
         project_semantic_hash_collection_view(&mut shape, type_param_scope, facts, representations);
         shape.retain_nominal_java_type(declared_return_type);
@@ -41329,7 +41398,7 @@ fn constrained_return_shape(
         if !EffectiveFacts::new(facts).native_erased_object_carrier(&return_type) {
             apply_required_dispatch(&mut shape, DispatchShape::Concrete);
         }
-        apply_required_view(&mut shape, ViewShape::Native);
+        preserve_native_reference_protocol_view(&mut shape);
     } else if source_method_return_should_borrow_object(ty, method, facts) {
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
     }
@@ -41346,6 +41415,12 @@ fn constrained_return_shape(
     materialize_shared_receiver_return_shape(ty, method, representations, &mut shape);
     shape.retain_nominal_java_type(declared_return_type);
     Some(shape)
+}
+
+fn preserve_native_reference_protocol_view(shape:&mut RustSlotShape){
+    if !matches!(shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_)) {
+        apply_required_view(shape,ViewShape::Native);
+    }
 }
 
 fn materialize_shared_receiver_return_shape(
@@ -41365,7 +41440,7 @@ fn materialize_shared_receiver_return_shape(
         // for RefCell/Mutex receivers. Callers and companions then share one
         // authoritative return ABI.
         apply_required_ownership(shape, OwnershipShape::Owned);
-        apply_required_view(shape, ViewShape::Native);
+        preserve_native_reference_protocol_view(shape);
     }
 }
 
@@ -42604,12 +42679,12 @@ mod source_protocol_item_schema_contracts {
         let facts=FactSet::default();let parse=crate::parser::parse_type;
         let item=RustSlotShape::for_storage(parse("java.util.Optional<Value>"));
         let action=RustSlotShape::for_storage(parse("java.util.function.Consumer<? super java.util.Optional<Value>>"));
-        let projected=source_protocol_action_item_witness(&action,&item,&facts).unwrap();
+        let projected=source_protocol_action_item_witness(&action,&item,&facts,&RepresentationPlan::default()).unwrap();
         assert_eq!(projected.java_ty,item.java_ty);assert!(projected.optional_element_type().is_none(),"genuine Optional is not Java null storage");
         let wrong=RustSlotShape::for_storage(parse("java.util.function.Consumer<? super Other>"));
-        assert!(source_protocol_action_item_witness(&wrong,&item,&facts).is_none());
+        assert!(source_protocol_action_item_witness(&wrong,&item,&facts,&RepresentationPlan::default()).is_none());
         let mut sync=action.clone();sync.require_native_allocation_at(&[0],crate::storage_strategy::StoragePlacement::new(true,false,true));
-        assert!(source_protocol_action_item_witness(&sync,&item,&facts).is_none(),"erased callback child domain cannot silently upgrade original Item");
+        assert!(source_protocol_action_item_witness(&sync,&item,&facts,&RepresentationPlan::default()).is_none(),"erased callback child domain cannot silently upgrade original Item");
     }
 }
 

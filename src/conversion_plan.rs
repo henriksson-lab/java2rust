@@ -2260,9 +2260,12 @@ pub(crate) fn optional_element_slot_shape_with_facts(
         // generic facade payload has become a dynamically erased object.  A
         // nullable `Future<T>` (and analogous facade carriers) must unwrap to
         // the same concrete/native `Future<T>` ABI as a non-null declaration.
+        let exact_nullable_payload=option_shape.optional_element_type().as_ref()==Some(&element_ty);
         element_shape.java_ty = element_ty;
         element_shape.dispatch = DispatchShape::Concrete;
-        element_shape.view = ViewShape::Native;
+        if !(exact_nullable_payload&&matches!(option_shape.view,ViewShape::NativeConsumerWrite(_)|ViewShape::SourceSpliteratorWrite(_))) {
+            element_shape.view = ViewShape::Native;
+        }
     } else if matches!(
         element_shape.dispatch,
         DispatchShape::DynTrait { .. }
