@@ -1,5 +1,52 @@
 Apache Commons translation handover — 2026-11-04
 
+RESUMED CHECKPOINT — PRIVATE BATCHES, NOT YET INTEGRATED
+Goal ACTIVE after user resume. Acceptance remains 2/8. Main HEAD3b896bf is the
+verified 19-check native bulk batch below; private results do not supersede it.
+Read current_authoritative_checkpoint in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
+for precise paths and subsequent live-handle changes. Earlier parallel-status
+paragraphs below are historical.
+
+B copied-child R4: run4272 terminal/reaped1, source2860 and actual normal
+producer ce91dea7ade6bd88585da7be0b01e07a7f9435695fd2bbda49d22d40d0567847
+archived with executable/source guards PASS. Eleven checks PASS, including both
+getter routes matching the unchanged original Java five-row oracle. Effects
+standalone then fails2E0382; remaining23 checks unrun. Generated-code audit also
+proves the old fixed-size shortcut gives unconditional UOE for null/empty addAll
+inputs, where Java gives NPE/false. R5 private repair authorized: positively
+selected native AddAll with actual runtime collection header bypasses that
+shortcut and uses staged policy/runtime handling. Audit unshared cases separately;
+a liveness-only clone would leave the wrong Java behavior. No R5 build yet.
+
+A R17:35/69 checks PASS before qualified native String array failure; frozen
+producer f4c83869b5cc2e8cd562fd5ac35dcfbd0cddabea36264db3c9c9a757854f8ae0.
+R18 private editing repairs original String TYPE binding before symbol creation
+and supplies a common positive JDK String physical contract. Same-program Java
+baseline proves both source String incorrectly becoming native and explicit
+java.lang.String incorrectly becoming the opaque JavaLangString facade.
+Separate name-only original scopes are authorized; they grant no generic-layout
+or native-operation authority. Unknown scope must not acquire native capability.
+R18 is unbuilt; keep the original Java inputs and old mandatory gates.
+
+C R4d:60 cheap+15 runtime PASS, then SourceDefaultDisplayProbe production fails
+2E0277 for erased Object-array display. R5 draft is SEALED, UNBUILT, incomplete:
+2877 files, manifest90b73329d9224405f29a1b14c64d884feb26313566ac0e98908c269891f32d53.
+Packaging48853/postaudit63781 terminal/reaped0; archive/census/rawmode guards PASS.
+Checkpoint: native-functional-support-key-entry/array-display-r5-plan/total-operation-cut/.
+The checked cursor needs a mandatory checked display operation per owning element;
+Any reads and the existing partial registry cannot provide it. A purpose-specific
+Local/actualSync owning checked-display reference is the design direction.
+Read-only whole-path review must cover producers, physical child storage, every
+write/alias/erased transport and public ingress before broader implementation.
+Unknown operations cannot become Java-null returns, fake exceptions or formatting
+fallbacks. All91 mandatory C checks remain unrun on R5.
+
+Shared source-array producer recipe v2 remains root-owned and byte-identical in
+A/C: SHAa3709f81fcc6f103f38d0a8986ebbf8e04c9b5b19e157ee7588c663e1f417ea0.
+A17 generation of the unchanged C display fixture confirms this birth recipe
+alone does not repair the consumer. Keep occurrence identity, Java/native owner
+authority, physical header/copy and virtual-operation capability proofs separate.
+
 CURRENT CHECKPOINT — VERIFIED NATIVE BULK CHILD TRANSFERS (2026-11-04)
 Goal ACTIVE. Acceptance remains 2/8 exact scopes: Numbers Gamma and Combinatorics.
 This is the newest checkpoint; earlier sections below are historical.
