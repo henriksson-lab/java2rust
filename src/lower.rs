@@ -91823,7 +91823,15 @@ fn lower_source_subtype_to_supertype_slot(
             env,
             ctx,
         )
-        .map(option_some_projection);
+        .map(|converted| {
+            let completed = converted.recorded_slot_shape() == slot_target_shape(&element_slot);
+            let value = option_some_projection(converted);
+            if completed {
+                RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), value)
+            } else {
+                value
+            }
+        });
     }
     if actual.optional_element_type().is_some() {
         return None;
@@ -92139,7 +92147,13 @@ fn lower_source_subtype_to_supertype_slot(
         )
     {
         let plan = plan_slot_conversion(actual.clone(), slot.clone(), ctx.facts);
-        return Some(apply_slot_expr_conversion(owned_source, &plan));
+        let supported = plan.unsupported_diagnostics().is_empty();
+        let converted = apply_slot_expr_conversion(owned_source, &plan);
+        return Some(if supported && slot_target_shape(slot) == Some(target) {
+            record_completed_source_closed_carrier(converted, actual, target, env, ctx)
+        } else {
+            converted
+        });
     }
     let converted = into_projection(owned_source);
     let JavaType::Named { name, .. } = &target.java_ty else {
@@ -92155,7 +92169,61 @@ fn lower_source_subtype_to_supertype_slot(
             placement, converted,
         ));
     }
-    Some(converted)
+    Some(record_completed_source_closed_carrier(converted, actual, target, env, ctx))
+}
+
+/// Called only after the source hierarchy conversion has actually been emitted.
+/// The receipt names that conversion's selected full target, never the requested
+/// slot of an unrelated adapter or a source declaration's nominal type alone.
+fn record_completed_source_closed_carrier(
+    converted: RustExpr,
+    actual: &RustSlotShape,
+    target: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> RustExpr {
+    let admitted = || {
+        let JavaType::Named { name: actual_name, args: actual_args } = &actual.java_ty else { return false; };
+        let JavaType::Named { name: target_name, args: target_args } = &target.java_ty else { return false; };
+        if !actual_args.is_empty() || !target_args.is_empty()
+            || actual.ownership != OwnershipShape::Owned
+            || target.ownership != OwnershipShape::Owned
+            || !matches!(actual.dispatch, DispatchShape::Concrete)
+            || !matches!(target.dispatch, DispatchShape::ClosedEnum { .. })
+            || java_type_is_in_scope_type_parameter(&actual.java_ty, ctx)
+            || java_type_is_in_scope_type_parameter(&target.java_ty, ctx)
+            || env.type_env().type_param_bound(actual_name).is_some()
+            || env.type_env().type_param_bound(target_name).is_some()
+            || target.erased_reference_storage != Default::default()
+        { return false; }
+        let Some(actual_decl) = find_source_conversion_context_type_by_key(ctx, actual_name, true, true) else { return false; };
+        let Some(target_decl) = find_source_conversion_context_type_by_key(ctx, target_name, true, ctx.context_sources_are_emitted) else { return false; };
+        if actual_decl.kind != TypeKind::Class || target_decl.kind != TypeKind::Class
+            || !actual_decl.type_params.is_empty() || !target_decl.type_params.is_empty()
+            || !source_subtype_conversion_available(actual_name, target_name, ctx)
+        { return false; }
+        let mut current = projected_storage_shape_for_java_type(ctx.representations, target.java_ty.clone());
+        // Binding mutability and original descriptor attribution do not change
+        // the produced owned carrier. Every physical qualifier must agree.
+        current.mutability = target.mutability;
+        current.nominal_java_ty = target.nominal_java_ty.clone();
+        if target.view == ViewShape::Native && current.view == ViewShape::EnumView {
+            // Native collection storage retains Native view on this source
+            // closed carrier (native_collection_storage_value_shape). The
+            // ClosedEnum dispatch renders the same exact enum under either
+            // view. Preserve the actual target view, not a projected retag.
+            if rust_type_for_slot_with_facts_and_representations(&current, ctx.facts, ctx.representations)
+                != rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations)
+            { return false; }
+            current.view = ViewShape::Native;
+        }
+        current == *target
+    };
+    if admitted() {
+        RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.clone()), converted)
+    } else {
+        converted
+    }
 }
 
 fn rust_expr_is_reflective_new_instance_value(expr: &RustExpr) -> bool {
@@ -92596,6 +92664,7 @@ fn map_source_subtype_value_to_supertype_slot(
         env,
         ctx,
     )?;
+    let completed_element = converted.recorded_slot_shape().cloned();
     let mapped = receiver_method_call_projection_exact(
         lowered_expr.clone(),
         "map",
@@ -92609,13 +92678,19 @@ fn map_source_subtype_value_to_supertype_slot(
             body: RustClosureBody::Expr(Box::new(converted)),
         }],
     );
-    Some(
-        if crate::coercion::expr_is_result_propagated(lowered_expr) {
-            RustExpr::shaped(RustExprShape::ResultPropagated, mapped)
-        } else {
-            mapped
-        },
-    )
+    let mapped = if crate::coercion::expr_is_result_propagated(lowered_expr) {
+        RustExpr::shaped(RustExprShape::ResultPropagated, mapped)
+    } else {
+        mapped
+    };
+    Some(if let Some(mut produced) = completed_element
+        && Some(&produced) == slot_target_shape(slot)
+    {
+        produced.java_ty = crate::types::optional_java_type(produced.java_ty);
+        RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(produced), mapped)
+    } else {
+        mapped
+    })
 }
 
 fn lower_dependent_type_parameter_widening(
@@ -115447,6 +115522,74 @@ fn lower_native_collection_membership_bulk_call(
 /// Keep intact nullable carriers through that boundary, then project each once
 /// outside implementation callbacks. The source is borrowed, not converted to
 /// the receiver's owned collection carrier (which also need not be its kind).
+/// A null source has no element values or allocation to convert. This receipt
+/// gives its impossible successful read the selected bulk operation's actual
+/// child ABI, while keeping the original Java descriptor for authority.
+struct NativeBulkNullSourcePlan {
+    source_carrier: RustSlotShape,
+    copied_child: RustSlotShape,
+}
+
+fn native_bulk_null_source_plan(
+    method: NativeCollectionMethod,
+    source: &Expr,
+    receiver_shape: &RustSlotShape,
+    source_shape: &RustSlotShape,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<NativeBulkNullSourcePlan> {
+    if method != NativeCollectionMethod::AddAll {
+        return None;
+    }
+    reference_cast_null_literal(source)?;
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let native_owner = |ty: &JavaType| -> Option<()> {
+        let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return None; };
+        if !name.contains('.') && java_type_is_in_scope_type_parameter(
+            &JavaType::Named { name: name.clone(), args: Vec::new() }, ctx,
+        ) { return None; }
+        let owner = env.type_env().static_type_alias(name).unwrap_or(name);
+        // Qualified foreign names and source aliases do not become JDK
+        // collection owners merely because their last segment is List.
+        if owner.contains('.') && !owner.strip_prefix("java.util.")
+            .is_some_and(|simple| !simple.contains('.'))
+            || crate::call_plan::java_type_owner_is_parsed_source(owner, env.type_env(), ctx.facts)
+            || !effective.allows_platform_hierarchy_fallback(owner)
+            || !crate::stdlib::is_known_java_platform_subtype(owner, "Collection")
+        {
+            return None;
+        }
+        effective.retained_native_collection_kind(&JavaType::Named {
+            name: owner.into(), args: args.clone(),
+        })?;
+        Some(())
+    };
+    native_owner(receiver_shape.nominal_java_type())?;
+    let nominal = source_shape.nominal_java_type().clone();
+    if !expr_is_null_literal(source) {
+        native_owner(&nominal)?;
+    }
+    let copied_child = native_collection_child_result_shape(receiver_shape, 0, ctx)?;
+    // This existing schema constructor prefixes all child allocation, view
+    // and erased-header qualifiers. List is only the absent recovery Vec;
+    // it is never constructed or substituted for an actual source value.
+    let mut source_carrier = crate::shape_projection::native_cursor_shape_with_element(
+        "List", copied_child.clone(),
+    );
+    source_carrier.java_ty = crate::types::optional_java_type(source_carrier.java_ty);
+    source_carrier.retain_nominal_java_type(&nominal);
+    source_carrier.ownership = OwnershipShape::Owned;
+    source_carrier.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    // The source declaration can differ nominally from the destination, but
+    // this receipt cannot change any actual copied child's storage schema.
+    let mut recovered = native_collection_child_result_shape(&source_carrier, 0, ctx)?;
+    recovered.nominal_java_ty = copied_child.nominal_java_ty.clone();
+    if recovered != copied_child {
+        return None;
+    }
+    Some(NativeBulkNullSourcePlan { source_carrier, copied_child })
+}
+
 fn lower_native_collection_bulk_call_target(
     target: &CallTargetPlan<'_>,
     args: &[Expr],
@@ -115491,6 +115634,12 @@ fn lower_native_collection_bulk_call_target(
         );
     let receiver_shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
     let mut source_shape = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
+    let null_source = native_bulk_null_source_plan(
+        *method, source, &receiver_shape, &source_shape, env, ctx,
+    );
+    if let Some(plan) = &null_source {
+        source_shape = plan.source_carrier.clone();
+    }
     if *method == NativeCollectionMethod::AddAll
         && receiver_shape.native_allocation.shared()
         && let Expr::Call {
@@ -115528,7 +115677,9 @@ fn lower_native_collection_bulk_call_target(
             args: vec![child.java_ty],
         };
     }
-    let extend_element = if *method == NativeCollectionMethod::AddAll {
+    let extend_element = if let Some(plan) = &null_source {
+        Some(plan.copied_child.clone())
+    } else if *method == NativeCollectionMethod::AddAll {
         let receiver_ty = crate::types::infer_expr_type(receiver, env.type_env());
         let mut borrowed_source = source_shape.clone();
         borrowed_source.ownership = OwnershipShape::SharedBorrow;
@@ -115560,7 +115711,14 @@ fn lower_native_collection_bulk_call_target(
             } else {
                 crate::coercion::force_mutable_borrow_projection(lower_expr(receiver, env, ctx))
             },
-            vec![force_shared_borrow_projection(lower_expr(source, env, ctx))],
+            vec![force_shared_borrow_projection(if let Some(plan) = &null_source {
+                lower_expr_for_slot_with_refinements(
+                    source, env, Slot::Assignment(plan.source_carrier.clone()),
+                    ctx, &ExprRefinements::default(),
+                )
+            } else {
+                lower_expr(source, env, ctx)
+            })],
             |mut receiver_value, mut arguments| {
                 if !receiver_shape.native_allocation.shared() {
                     receiver_value = adapt_native_collection_receiver(
@@ -115580,7 +115738,16 @@ fn lower_native_collection_bulk_call_target(
                     );
                 }
                 let mut source_value = arguments.remove(0);
-                if source_shape.native_allocation.shared() {
+                if let Some(plan) = &null_source {
+                    // Use the same physical no-value receipt for the check;
+                    // re-inferring the original cast here would discard the
+                    // contextual copied-child schema again.
+                    source_value = apply_known_optional_receiver_with_slot_plan(
+                        source_value, plan.source_carrier.clone(),
+                        plan.source_carrier.optional_element_type().expect("null source carrier is optional"),
+                        false, true, ctx,
+                    );
+                } else if source_shape.native_allocation.shared() {
                     source_value = native_allocation_sequence_receiver(
                         source_value,
                         &source_shape,
@@ -125519,6 +125686,122 @@ class Child extends Base {}
 
     fn lower_test_ctx() -> LowerCtx<'static> {
         lower_test_ctx_with_facts(FactSet::default())
+    }
+
+    fn bulk_null_source_case(sync: bool) -> (Expr, RustSlotShape, RustSlotShape) {
+        let declared = crate::parser::parse_hierarchy_type("java.util.List<java.util.List<Object>>");
+        let mut receiver = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.util.List".into(),
+            args: vec![crate::types::optional_java_type(JavaType::Named {
+                name: "java.util.List".into(),
+                args: vec![crate::types::optional_java_type(crate::parser::parse_hierarchy_type("Object"))],
+            })],
+        });
+        receiver.retain_nominal_java_type(&declared);
+        receiver.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+        receiver.require_native_allocation_at(&[0], receiver.native_allocation);
+        receiver.erased_reference_storage.require_canonical_at(&[0, 0]);
+        let source = Expr::Cast {
+            ty: declared.clone(), expr: Box::new(Expr::Literal(Literal::Null)),
+        };
+        (source, receiver, RustSlotShape::for_storage(declared))
+    }
+
+    #[test]
+    fn native_bulk_null_source_keeps_complete_local_and_sync_child_schema() {
+        let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let env = ShapeEnv::new();
+        for sync in [false, true] {
+            let (source, receiver, nominal_source) = bulk_null_source_case(sync);
+            let child = native_collection_child_result_shape(&receiver, 0, ctx).unwrap();
+            let plan = native_bulk_null_source_plan(
+                NativeCollectionMethod::AddAll, &source, &receiver, &nominal_source, &env, ctx,
+            ).expect("exact null source has no payload or allocation to adapt");
+            assert_eq!(plan.copied_child, child);
+            assert!(plan.source_carrier.optional_element_type().is_some());
+            assert!(!plan.source_carrier.native_allocation.shared(), "null does not allocate a root");
+            assert_eq!(plan.source_carrier.nominal_java_type(), nominal_source.nominal_java_type());
+            let mut recovered = native_collection_child_result_shape(&plan.source_carrier, 0, ctx).unwrap();
+            recovered.nominal_java_ty = child.nominal_java_ty.clone();
+            assert_eq!(recovered, child, "no nullable/domain/view/erased-child information may be lost");
+            let value = lower_expr_for_slot_with_refinements(
+                &source, &env, Slot::Assignment(plan.source_carrier), ctx, &ExprRefinements::default(),
+            );
+            let value = emit_expr(&value);
+            assert!(value.contains("None"), "{value}");
+            assert!(!value.contains("compile_error!") && !value.contains("::new("), "null has no birth: {value}");
+        }
+    }
+
+    #[test]
+    fn native_bulk_null_source_declines_actual_values_and_query_operations() {
+        let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let env = ShapeEnv::new();
+        let (source, receiver, nominal_source) = bulk_null_source_case(false);
+        for actual in [Expr::Var("source".into()), crate::parser::parse_expr("getValues()") ] {
+            assert!(native_bulk_null_source_plan(
+                NativeCollectionMethod::AddAll, &actual, &receiver, &nominal_source, &env, ctx,
+            ).is_none(), "a no-value recipe cannot be replayed for {actual:?}");
+        }
+        for method in [NativeCollectionMethod::ContainsAll, NativeCollectionMethod::RemoveAll, NativeCollectionMethod::RetainAll] {
+            assert!(native_bulk_null_source_plan(method, &source, &receiver, &nominal_source, &env, ctx).is_none());
+        }
+    }
+
+    #[test]
+    fn native_bulk_null_source_requires_native_owner_and_full_binder_scope() {
+        let parsed = crate::parser::parse_java_source("class Frame<List> { void method() {} }");
+        let owner = &parsed.program.types[0];
+        let base = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let ctx = LowerCtx { program: &parsed.program, current_type: Some(&owner.name), ..base };
+        let env = ShapeEnv::new();
+        let (source, receiver, nominal_source) = bulk_null_source_case(false);
+        assert!(native_bulk_null_source_plan(
+            NativeCollectionMethod::AddAll, &source, &receiver, &nominal_source, &env, ctx,
+        ).is_some(), "fully qualified native owner is not the raw List binder");
+        for name in ["List", "foreign.List", "java.fake.List"] {
+            let ty = JavaType::Named { name: name.into(), args: Vec::new() };
+            let cast = Expr::Cast { ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
+            assert!(native_bulk_null_source_plan(
+                NativeCollectionMethod::AddAll, &cast, &receiver, &RustSlotShape::for_storage(ty), &env, ctx,
+            ).is_none(), "no native authority from {name}");
+            let mut hostile_receiver = receiver.clone();
+            let JavaType::Named { name: owner, .. } = &mut hostile_receiver.java_ty else { unreachable!() };
+            *owner = name.into();
+            hostile_receiver.nominal_java_ty = None;
+            assert!(native_bulk_null_source_plan(
+                NativeCollectionMethod::AddAll, &source, &hostile_receiver, &nominal_source, &env, ctx,
+            ).is_none(), "actual child metadata cannot certify receiver owner {name}");
+        }
+        let mut foreign_env = ShapeEnv::new();
+        foreign_env.insert_static_type_alias("ImportedList", "foreign.List");
+        let mut foreign_receiver = receiver.clone();
+        let JavaType::Named { name, .. } = &mut foreign_receiver.java_ty else { unreachable!() };
+        *name = "ImportedList".into();
+        foreign_receiver.nominal_java_ty = None;
+        assert!(native_bulk_null_source_plan(
+            NativeCollectionMethod::AddAll, &source, &foreign_receiver, &nominal_source, &foreign_env, ctx,
+        ).is_none(), "a foreign import alias cannot certify a native receiver");
+        let source = crate::parser::parse_java_source("class List<T> {} ");
+        let resolved = crate::resolve::resolve_program(&source.program, source.diagnostics);
+        let source_ctx = lower_test_ctx_with_facts(resolved.facts);
+        let ty = crate::parser::parse_hierarchy_type("List<Object>");
+        let cast = Expr::Cast { ty: ty.clone(), expr: Box::new(Expr::Literal(Literal::Null)) };
+        assert!(native_bulk_null_source_plan(
+            NativeCollectionMethod::AddAll, &cast, &receiver, &RustSlotShape::for_storage(ty), &env, source_ctx,
+        ).is_none(), "source List is not a native null-source contract");
+    }
+
+    #[test]
+    fn native_bulk_null_source_preserves_staging_and_existing_npe_path() {
+        let output = crate::translate_source(include_str!("../tests/fixtures/TypedBulkReferenceAliasingProbe.java"));
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        let owner = output.rust.split("impl TypedBulkReferenceAliasingProbe {").nth(1).expect("actual source owner");
+        let body = owner.split("pub fn run").nth(1).expect("actual original method").split("pub fn main").next().unwrap();
+        assert!(body.contains("__java_bulk_snapshot"));
+        assert!(!body.contains("None::<Vec<Vec<JavaString>>>"), "null must use the actual copied-child ABI: {body}");
+        assert!(body.contains("ok_or_else(|| JavaException::new(\"NullPointerException\""), "keep existing Java null operation: {body}");
+        assert!(body.contains("add_all_result(__java_bulk_snapshot)"), "do not replace the native method policy with early throw: {body}");
     }
 
     fn checked_split_fresh_completion_case(effect: Option<RustExprShape>) {
@@ -140265,6 +140548,140 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
             !translation.contains("unsupported Java class upcast: OptionalSourceSupertypeField.Child to OptionalSourceSupertypeField.Base requires class hierarchy lowering"),
             "{translation}"
         );
+    }
+
+    fn completed_closed_upcast_test_context() -> (LowerCtx<'static>, RustSlotShape, RustSlotShape) {
+        let program = Box::leak(Box::new(Program {
+            types: vec![empty_type_decl("ReceiptBase"), type_decl_extending("ReceiptChild", "ReceiptBase")],
+            ..Program::default()
+        }));
+        let mut representations = RepresentationPlan::default();
+        representations.insert_test_type_representation(crate::representation::TypeRepresentation::new(
+            "ReceiptBase",
+            crate::representation::ObjectRepresentation::ClosedEnum {
+                enum_name: "ReceiptBaseValue".into(), variants: vec!["ReceiptChild".into()],
+            },
+            crate::representation::RepresentationProvenance::ParsedSource,
+            vec!["ReceiptChild".into()],
+        ));
+        let representations = Box::leak(Box::new(representations));
+        let actual = projected_storage_shape_for_java_type(representations, crate::parser::parse_type("ReceiptChild"));
+        // Use the real native stored-child projector: its source carrier
+        // deliberately has Native view, unlike a plain source storage slot.
+        let parent = RustSlotShape::for_storage(crate::parser::parse_type("java.util.Set<ReceiptBase>"));
+        let target = crate::shape_projection::native_collection_stored_child_shape(
+            &parent, 0, lower_test_ctx().facts, representations).expect("actual native child");
+        assert_eq!(target.view, ViewShape::Native);
+        let ctx = LowerCtx {
+            program, representations,
+            source_symbols: Box::leak(Box::new(crate::resolve::source_symbols_from_program(program))),
+            ..lower_test_ctx()
+        };
+        (ctx, actual, target)
+    }
+
+    #[test]
+    fn completed_nullable_source_upcast_retains_full_produced_shape_and_result_status() {
+        let (ctx, actual, mut target) = completed_closed_upcast_test_context();
+        target.java_ty = crate::types::optional_java_type(target.java_ty);
+        let env = ShapeEnv::default();
+        let input = RustExpr::shaped(RustExprShape::ResultPropagated, RustExpr::Var("child".into()));
+        let converted = lower_source_subtype_to_supertype_slot(&input, &actual,
+            &Slot::Assignment(target.clone()), &env, ctx).expect("actual source upcast");
+        assert_eq!(converted.recorded_slot_shape(), Some(&target));
+        assert!(crate::coercion::expr_is_result_propagated(&converted));
+        assert!(recorded_argument_shape_matches_target(&converted, &target, ctx.facts));
+        let emitted = emit::emit_expr(&converted);
+        assert!(emitted.starts_with("Some("), "{emitted}");
+        assert!(!emitted.contains("Clone::clone"), "fresh conversion must not invent reuse: {emitted}");
+
+        let mut nullable_actual = actual;
+        nullable_actual.java_ty = crate::types::optional_java_type(nullable_actual.java_ty);
+        let mapped = lower_source_subtype_to_supertype_slot(&input, &nullable_actual,
+            &Slot::Assignment(target.clone()), &env, ctx).expect("nullable source upcast");
+        assert_eq!(mapped.recorded_slot_shape(), Some(&target));
+        assert!(crate::coercion::expr_is_result_propagated(&mapped));
+        assert!(emit::emit_expr(&mapped).contains(".map("));
+    }
+
+    #[test]
+    fn completed_nullable_source_upcast_actual_bulk_field_emits_one_conversion() {
+        // Byte-identical Java to the existing field preservation fixture.
+        // Keep its real semantic/representation/signature pipeline intact.
+        let source = r#"
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+class BulkEntry {
+    public boolean equals(Object other) { return other instanceof BulkEntry; }
+}
+
+final class BulkChild extends BulkEntry {}
+
+class NullableBulkSet {
+    final Set<BulkEntry> values = new LinkedHashSet<BulkEntry>();
+
+    NullableBulkSet(Set<BulkEntry> incoming) {
+        values.addAll(incoming);
+    }
+
+    static NullableBulkSet make() {
+        Set<BulkEntry> incoming = new LinkedHashSet<BulkEntry>();
+        incoming.add(null);
+        incoming.add(new BulkChild());
+        return new NullableBulkSet(incoming);
+    }
+}
+"#;
+        let translations = crate::translate_batch_sources_with_context_sources_and_summary_sources(
+            &[crate::BatchSource::new("NullableBulkSet.java", source)],
+            &[], &[], true, &FactSet::default(),
+        );
+        let rust = translations[0].rust();
+        let implementation = rust.split("impl NullableBulkSet {").nth(1)
+            .expect("actual source owner's implementation")
+            .split("\n}\n").next().unwrap();
+        let make = implementation.split("pub fn make(").nth(1)
+            .expect("actual source owner's make method");
+        assert!(make.contains("JavaSemanticHashSet<Option<BulkEntryValue>>"), "{make}");
+        assert_eq!(make.matches("BulkChild::new()").count(), 1,
+            "the child constructor must evaluate once: {make}");
+        assert!(!make.contains("Clone::clone(&Some("),
+            "a completed nullable upcast must not be reinterpreted as a Child payload: {make}");
+        assert!(!make.contains("compile_error!"), "{make}");
+    }
+
+    #[test]
+    fn completed_source_upcast_receipt_rejects_unproved_physical_and_nominal_targets() {
+        let (ctx, actual, target) = completed_closed_upcast_test_context();
+        let env = ShapeEnv::default();
+        let value = RustExpr::Var("completed".into());
+        let mut invalid = Vec::new();
+        let mut wrong = target.clone(); wrong.view = ViewShape::Str; invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.dispatch = DispatchShape::Concrete; invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.ownership = OwnershipShape::SharedBorrow; invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.borrow_target = crate::slot_shape::BorrowTarget::Carrier; invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.dispatch = DispatchShape::ErasedObject; wrong.view = ViewShape::ErasedObjectView; invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.java_ty = crate::parser::parse_type("ReceiptBase<String>"); invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.java_ty = crate::parser::parse_type("MissingBase"); invalid.push(wrong);
+        let mut wrong = target.clone(); wrong.java_ty = crate::parser::parse_type("ReceiptChild"); invalid.push(wrong);
+        for wrong in invalid {
+            assert_eq!(record_completed_source_closed_carrier(value.clone(), &actual, &wrong, &env, ctx).recorded_slot_shape(), None, "{wrong:?}");
+        }
+        let mut borrowed = actual.clone(); borrowed.ownership = OwnershipShape::SharedBorrow;
+        assert_eq!(record_completed_source_closed_carrier(value.clone(), &borrowed, &target, &env, ctx).recorded_slot_shape(), None);
+        let stale_ctx = LowerCtx { representations: lower_test_ctx().representations, ..ctx };
+        assert_eq!(record_completed_source_closed_carrier(value.clone(), &actual, &target, &env, stale_ctx).recorded_slot_shape(), None);
+        let mut changed_program = ctx.program.clone();
+        changed_program.types[0].kind = TypeKind::Interface;
+        let changed_program = Box::leak(Box::new(changed_program));
+        let interface_ctx = LowerCtx { program: changed_program, ..ctx };
+        assert_eq!(record_completed_source_closed_carrier(value.clone(), &actual, &target, &env, interface_ctx).recorded_slot_shape(), None);
+        let mut binder_program = ctx.program.clone();
+        let mut host = empty_type_decl("BinderHost"); host.type_params.push("ReceiptBase".into());
+        binder_program.types.push(host);
+        let binder_ctx = LowerCtx { program: Box::leak(Box::new(binder_program)), current_type: Some("BinderHost"), ..ctx };
+        assert_eq!(record_completed_source_closed_carrier(value, &actual, &target, &env, binder_ctx).recorded_slot_shape(), None);
     }
 
     #[test]

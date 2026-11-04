@@ -1,5 +1,65 @@
 Apache Commons corpus roadmap — 2026-11-04
 
+CURRENT CHECKPOINT — VERIFIED NATIVE BULK CHILD TRANSFERS (2026-11-04)
+Goal ACTIVE. Acceptance remains 2/8 exact scopes: Numbers Gamma and Combinatorics.
+This is the newest checkpoint; earlier sections below are historical.
+
+Main coherent batch: native addAll source child-domain transfer, typed absent
+source child schemas, and completed nullable source closed-carrier receipts.
+Nullable and mutable reference children keep their headers; destination/source
+outer collection roots stay distinct. Original Java inputs remain untouched.
+Existing Set field/local preservation observers now use the actual emitted ABI.
+
+ALL 19 checks PASS: 13 focused contracts, both original fixtures through standalone
+and production translation (4 checks), and 2 existing Set runtime preservation
+checks. Independent isolated javac/JVM twice per original; production stdout
+matches Java. Source2855 SHA/rawmodes/census and all4 actual Cargo executable
+guards PASS. NORMAL opt0/debug0/testfalse/assertions+overflowtrue producer:
+6f15b70b4c456f6260bdf7e017660a10246f9ba8655ace7951df02a7f84cf84a.
+Archived source/producer: .tmp/commons-sweep/s41/cli-typed-bulk-main-v4/frozen/
+Verification: cli-typed-bulk-main-v4/results.json (19 PASS, all guards PASS).
+The archived source is the verified pre-checkpoint-document tree.
+
+Fresh full CLI1.9.0: all26 exact original files at698b238276c0e22e97e4aec703a0b00201d29666;
+original javac and census/POM/Gitblob guards PASS. Full generation completed.
+Fresh compiler diagnostics: 73; invalid-pattern files: 2;
+parse failures: 0; unsupported constructs: 0; stubbed constants: 0.
+This is not CLI acceptance. Historical R7 baseline had75 compiler errors.
+Diagnostic-category/source-owner comparison removes2 CommandLine E0308 errors
+and addsnone; this compares two explicitly different frozen producer snapshots.
+Reachable noop call count remains3.
+Full evidence: .tmp/commons-sweep/s41/cli-typed-bulk-full-control-v1/results.json
+and cli-typed-bulk-full-production-v1/translation/summary.tsv.
+
+Pending parallel work is PRIVATE and unintegrated. Read current_authoritative_checkpoint
+in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json, then revalidate live handles:
+A: formatter/typed-array R15 frozen after R14 authority failure; R16 combines
+the independently reviewed strict shared String helper and6 portable tests.
+R16 edits are authorized; next combined build awaits review. R14 actual
+normal32cd51... built, first3cheap PASS then FQ platform-vs-binder test failed;
+all2874 source inputs and9 executables archived. No R15 runtime claim.
+C: native functional key/default batch R3c passed53cheap+13runtime then borrowed
+String conditional E0308; all2870 inputs and4exes archived. R4b corrected shared
+helper draft rejects Rust text String and requires exact JavaString header/loan;
+its91-check gate is ACTIVE (owner16917), not yet a passing result.
+Actual review: native-string-conditional-independent-review/frozen-r4b-review.json;
+root-review-native-string-r4b.json under native-functional-support-key-entry.
+Properties follow-on audit: properties-cli-r7-refreshed-lookahead/PLAN.txt.
+Historical17/75 errors share the HashMap<String,String> alias. A correct public
+Properties contract needs canonical Object keys/values, aliases and defaults,
+not missing-method shims. Representation change is planned, not implemented.
+B: dynamic unmodifiable addAll(null) policy preflight in private6f15-derived copy;
+read-only plan proves source snapshot happens before policy/receiver-null checks.
+Implement operation-specific policy entry after evaluated args+receiver check;
+short guard must drop before source callbacks. Keep fixed-size/empty policies
+separate. Historical7d34 minimal2row Rust ran101 with wrong NPE vs JVM UOE;
+full6row probe still had4 compile errors, so no runtime claim for it.
+
+Stage/commit only coherent verified source/docs; exclude .tmp, pinned corpus
+inputs and generated experiments. Continue parallel semantic reviews before
+expensive rebuilds. Plan one optimized frozen producer after integrating the
+related private batches, then amortize corpus/preservation measurements across it.
+
 PRIVATE RNG SCALAR MILESTONE — 2026-11-04
 Goal ACTIVE; acceptance remains2/8 exact scopes. Main Rust implementation remains
 at dd0d12e; formatter/array/default-method fixes continue in private snapshots.

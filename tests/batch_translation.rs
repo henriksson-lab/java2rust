@@ -1111,18 +1111,30 @@ class NullableBulkSet {
             &new_java2rust::facts::FactSet::default(),
         );
     let rust = translations[0].rust();
+    let owner = rust.split("pub struct NullableBulkSet {").nth(1)
+        .expect("actual source owner").split("\n}").next().unwrap();
+    let constructor = rust.split("impl NullableBulkSet {").nth(1)
+        .expect("actual source implementation").split("pub fn new").nth(1)
+        .expect("actual constructor").split("pub fn make").next().unwrap();
     assert!(
-        rust.contains("values: JavaSemanticHashSet<Option<BulkEntryValue>>")
-            && rust.contains("incoming: JavaSemanticHashSet<Option<BulkEntryValue>>")
-            && rust.contains("values.extend(incoming)"),
+        owner.contains("values:") && owner.contains("Option<BulkEntryValue>")
+            && constructor.contains("incoming: JavaSemanticHashSet<Option<BulkEntryValue>>"),
         "bulk mutation must give the receiver field and source parameter one element shape:\n{rust}"
     );
-    cargo_check_generated_modules(
+    cargo_test_generated_modules(
         "batch_bulk_collection_nullable_element_shape",
         vec![GeneratedCrateModule {
             name: "fixture",
             rust: rust.to_string(),
-            tests: "",
+            tests: r#"
+#[test]
+fn bulk_constructor_copies_null_and_the_source_element() {
+    let made = NullableBulkSet::make().unwrap();
+    let values = made.values.borrow();
+    assert_eq!(values.len(), 2);
+    assert!(values.cloned_items().into_iter().any(|value| value.is_none()));
+}
+"#,
         }],
     );
 }
@@ -1175,7 +1187,7 @@ class BulkLocalCopy {
             tests: r#"
 #[test]
 fn bulk_copy_keeps_the_null_element() {
-    let copied = BulkLocalCopy::copy();
+    let copied = BulkLocalCopy::copy().unwrap();
     assert_eq!(copied.len(), 1);
     assert!(copied.contains(&None));
 }

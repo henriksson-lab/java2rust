@@ -14,6 +14,10 @@ use crate::nullability_plan::{TernaryNullRefinementPlan, plan_ternary_null_refin
 use crate::stdlib::is_content_read_method;
 use crate::types::TypeEnv;
 
+#[cfg(test)]
+#[path = "usage_native_bulk_contracts.rs"]
+mod native_bulk_child_transfer_contracts;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageFacts {
     methods: HashMap<UsageMethodKey, MethodUsageFacts>,
@@ -6530,6 +6534,34 @@ fn native_storage_value_type(
             }))
 }
 
+fn native_bulk_collection_type(
+    ty: &JavaType,
+    facts: &MethodUsageFacts,
+    types: &TypeEnv,
+    context: &UsageAnalysisContext<'_>,
+) -> Option<JavaType> {
+    let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+    let JavaType::Named { name, args } = &ty else {
+        return None;
+    };
+    // An unbounded declaration is absent from some lightweight TypeEnvs.
+    // Its spelling is not evidence of a platform collection. Bound receivers
+    // must first have a real projected storage endpoint, rather than inventing
+    // child[0] under the nominal type parameter.
+    if !name.contains('.') && facts.type_params_in_scope.contains(name) {
+        return None;
+    }
+    let selected = JavaType::Named {
+        name: types.static_type_alias(name).unwrap_or(name).to_string(),
+        args: args.clone(),
+    };
+    (native_storage_value_type(&selected, types, context)
+        && crate::effective_facts::EffectiveFacts::new(context.facts)
+            .retained_native_collection_kind(&selected)
+            .is_some())
+    .then_some(selected)
+}
+
 fn record_native_call_input_domains(
     expr: &Expr,
     facts: &mut MethodUsageFacts,
@@ -6771,6 +6803,39 @@ fn record_native_call_input_domains(
                         .native_collection_reference_transfers
                         .push((source, destination));
                 }
+            }
+        }
+    }
+    // addAll copies element references, independently of the two collection
+    // roots. Resolve its source as a storage expression: a selected getter's
+    // return is just as real an endpoint as a local variable or field.
+    if crate::call_plan::NativeCollectionMethod::for_bulk_collection_name(name)
+        == Some(crate::call_plan::NativeCollectionMethod::AddAll)
+        && let [argument] = args.as_slice()
+    {
+        let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+        let target_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+        let source_ty = native_storage_expr_type(argument, facts, owner, &storage_types, context);
+        if let Some(target_ty) = native_bulk_collection_type(&target_ty, facts, &storage_types, context)
+            && native_bulk_collection_type(&source_ty, facts, &storage_types, context).is_some()
+            && native_storage_method_for_type(receiver, name, args, &target_ty, &storage_types, context)
+                == Some(crate::call_plan::NativeCollectionMethod::AddAll)
+            && let Some(source) = native_collection_storage_slot(argument, facts, owner, &storage_types, context)
+                .and_then(|slot| slot.child(&[0]))
+            && let Some(target) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
+                .and_then(|slot| slot.child(&[0]))
+        {
+            let scoped_child = |ty: &JavaType| {
+                let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+                matches!(ty, JavaType::Named { ref name, .. } | JavaType::Unknown(ref name)
+                    if !name.contains('.') && facts.type_params_in_scope.contains(name))
+            };
+            if scoped_child(&source.ty) || scoped_child(&target.ty) {
+                // Nullable generic values still flow forward; their spelling
+                // cannot grant a native allocation or callback carrier.
+                facts.nullable_collection_storage_flows.push((source, target));
+            } else {
+                record_functional_value_domain_transfer(source, target, facts, &storage_types, context);
             }
         }
     }
