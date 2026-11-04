@@ -1,5 +1,40 @@
 Apache Commons corpus roadmap — 2026-11-04
 
+PRIVATE RNG SCALAR MILESTONE — 2026-11-04
+Goal ACTIVE; acceptance remains2/8 exact scopes. Main Rust implementation remains
+at dd0d12e; formatter/array/default-method fixes continue in private snapshots.
+
+Archived private formatter R7 NORMAL opt0/debug0/testfalse/asserts+overflowtrue:
+19bb9f7be4bd9fea01e414cc1f76291a84511ff021ae6e987f91bef126d3ce95.
+Root97804 terminal/reaped0: ALL8 original RNG1.6 files at618490cf... plus unchanged
+RngScalarDefaultsProbe.java; isolated javac0/JVM0twice; standard generation/check0,
+selected parse/unsupported/stubbed/invalid/error counters0; Rust187rows BYTE-EQUAL Java.
+Reachable noop calls0/type-error scan valid1; inventory still reports238unmodelled
+types/31unmodelled call sites/5noop-facade methods, outside scalar verification.
+Coverage:15scalar overloads,36error cases, draw/state/byte-alias checks and rawbits.
+Thin Rust observer calls only translated Java main. All2863 archived tool-source
+hashes/modes/census,2849 execution inputs,caller/pin/POM/producer guards PASS.
+Evidence: .tmp/commons-sweep/s41/rng-scalar-r7-diagnostic-v1/results.json.
+Producer/source: formatter-index-dd0-entry/r7-preserved/{producer.json,source}.
+
+Repeatable deliverables: scripts/run-commons-rng-1.6-scalar.py and
+ tests/corpus/rng16/RngScalarDefaultsProbe.java (SHA8187395a0309a24839f0298e3a57bee710cb789a2f432c091d308889472be040).
+Run: python3 scripts/run-commons-rng-1.6-scalar.py --producer-metadata PATH.json
+ --out .tmp/NEW-scalar-evidence [--cargo-home PATH] [--jobs 2]
+The metadata binds an actual normal producer path/SHA/Cargo profile; supplied
+source-root/manifest pairs are guarded along with the actual execution tree.
+RNG component acceptance still requires complete stream/state/jump/split/SPI
+coverage and the remaining full-scope gates. R7 has a separate shorthand array
+birth defect; newer private R8 repairs are unverified by this archived milestone.
+
+Inherited-default private R4c:32 focused checks PASS;8 runtime paths PASS including
+original/override/owned-array/direct false-legacy constructor cases through both
+routes. Runtime95470 stopped at3 missing IntSupplier declarations in ctor/capture;
+all2862/producer35f2e8... guards PASS,13 remaining checks NOTRUN. Native carrier
+selection and declared-type ingestion use different keys; audit/repair pending.
+Read current_authoritative_checkpoint in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
+for live private work and precise evidence; retain earlier sections as history.
+
 CURRENT CHECKPOINT — RNG FULL API COMPILES ON CURRENT CODE (2026-11-04)
 Goal ACTIVE; exact eight full scopes remain required, acceptance2/8. Verified
 CODE commit dd0d12e928bb831f2b9ba316061dd973d2e81a92 includes the26-path RNG
