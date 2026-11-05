@@ -24376,6 +24376,10 @@ impl NativeFunctionalDefinitionRecipe {
 
 impl NativeDefinitionContext<'_> {
     fn functional_definition(&self, java_type: &JavaType) -> Option<NativeFunctionalDefinitionRecipe> {
+        self.functional_definition_with_physical(java_type).map(|(recipe, _)| recipe)
+    }
+
+    fn functional_definition_with_physical(&self, java_type: &JavaType) -> Option<(NativeFunctionalDefinitionRecipe, String)> {
         let JavaType::Named { name, args } = java_type else { return None; };
         if !name.contains('.') && self.lexical_type_parameters.contains(name) { return None; }
         let canonical = canonical_external_receiver_type_key(name);
@@ -24425,10 +24429,37 @@ impl NativeDefinitionContext<'_> {
         if physical_name != &rust_name
             && physical_name != &synchronized_functional_carrier_name(&rust_name)
         { return None; }
-        Some(NativeFunctionalDefinitionRecipe {
+        let physical_name = physical_name.clone();
+        Some((NativeFunctionalDefinitionRecipe {
             rust_name, descriptor, arity, retained_collection: owner == "Iterable",
-        })
+        }, physical_name))
     }
+}
+
+/// Support-only proof for a conversion declaration endpoint. This records
+/// definition/layout availability, never callable Java conversion semantics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NativeConversionEndpoint {
+    physical_name: String,
+    definition: NativeFunctionalDefinitionRecipe,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NativeConversionEndpoints {
+    source: Option<NativeConversionEndpoint>,
+    target: Option<NativeConversionEndpoint>,
+}
+
+fn native_conversion_endpoint_is_emitted(
+    endpoint: &NativeConversionEndpoint, physical_name: &str,
+    definitions: &BTreeMap<String, NativeFunctionalDefinitionRecipe>,
+    emitted: &BTreeSet<String>,
+) -> bool {
+    let recipe = &endpoint.definition;
+    endpoint.physical_name == physical_name
+        && definitions.get(&recipe.rust_name) == Some(recipe)
+        && emitted.contains(&recipe.rust_name)
+        && (physical_name == recipe.rust_name
+            || physical_name == synchronized_functional_carrier_name(&recipe.rust_name))
 }
 
 /// The namespace checked by native definition discovery follows the ABI
@@ -24471,6 +24502,7 @@ struct ExternalApiFacadeSupport<'a> {
     fields: BTreeMap<String, BTreeMap<String, String>>,
     impls: BTreeMap<String, BTreeSet<String>>,
     from_impls: BTreeSet<(String, String)>,
+    native_conversion_endpoints: BTreeMap<(String, String), NativeConversionEndpoints>,
     source_summary_from_impls: BTreeSet<(String, String)>,
     erased_object_methods: BTreeMap<(String, usize), ExternalErasedObjectMethod>,
     erased_object_method_conflicts: BTreeSet<(String, usize)>,
@@ -29499,28 +29531,26 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         }
     }
 
-    fn add_opaque_type(&mut self, name: String) {
-        if is_awt_platform_facade_owner(&name) || is_awt_platform_facade_rust_ident(&name) {
-            return;
-        }
-        if self.native_definition_universe.is_some()
-            && external_facade_type_is_functional_closure_carrier(&name)
-            && !self.native_definitions.contains_key(&name)
-            && !self.source_declared_facade_shadows.contains(&name)
-        { return; }
-        let canonical = canonical_external_receiver_type_key(&name);
+    fn opaque_definition_namespace_available(&self, name: &str) -> bool {
+        if is_awt_platform_facade_owner(name) || is_awt_platform_facade_rust_ident(name) { return false; }
+        let canonical = canonical_external_receiver_type_key(name);
         let rust_name = rust_name_for_java_named_type(&canonical);
-        if self.local_representation_type_exclusions.contains(&name)
-            || self
-                .local_representation_type_exclusions
-                .contains(&canonical)
-            || self
-                .local_representation_type_exclusions
-                .contains(&rust_name)
-        {
-            return;
-        }
-        if valid_external_facade_type_ident(&name) {
+        !self.local_representation_type_exclusions.contains(name)
+            && !self.local_representation_type_exclusions.contains(&canonical)
+            && !self.local_representation_type_exclusions.contains(&rust_name)
+    }
+
+    fn opaque_type_can_be_added(&self, name: &str) -> bool {
+        if self.native_definition_universe.is_some()
+            && external_facade_type_is_functional_closure_carrier(name)
+            && !self.native_definitions.contains_key(name)
+            && !self.source_declared_facade_shadows.contains(name)
+        { return false; }
+        self.opaque_definition_namespace_available(name) && valid_external_facade_type_ident(name)
+    }
+
+    fn add_opaque_type(&mut self, name: String) {
+        if self.opaque_type_can_be_added(&name) {
             self.add_functional_interface_method_for_opaque_type(&name);
             self.opaque_types.insert(name);
         }
@@ -30366,6 +30396,56 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         }
     }
 
+    fn plan_conversion_definition_endpoint(
+        &self, java_name: &str, canonical: &str,
+    ) -> Option<(String, Option<NativeConversionEndpoint>)> {
+        let legacy_name = external_conversion_adapter_endpoint_rust_name(java_name, canonical);
+        if let Some((facts, representations)) = self.native_definition_universe {
+            let owner = native_functional_owner(canonical);
+            if !owner.contains('.') && functional_interface_shape(owner).is_some() {
+                if self.declared_external_type_exclusions.contains(java_name)
+                    || self.declared_external_type_exclusions.contains(canonical)
+                { return None; }
+                let java_type = JavaType::Named { name: java_name.into(), args: Vec::new() };
+                let context = NativeDefinitionContext {
+                    facts, representations,
+                    lexical_type_parameters: &self.native_definition_scope,
+                    emitted_type_parameters: &self.native_definition_rust_scope,
+                };
+                let (recipe, physical_name) = context.functional_definition_with_physical(&java_type)?;
+                // An unrelated global compatibility adapter is not a source
+                // request to reserve a native name in this compilation unit.
+                if !self.opaque_definition_namespace_available(&recipe.rust_name)
+                    || !self.opaque_definition_namespace_available(&synchronized_functional_carrier_name(&recipe.rust_name))
+                    || !valid_external_facade_type_ident(&recipe.rust_name)
+                    || self.source_definition_rust_names.contains(&recipe.rust_name)
+                    || self.source_definition_rust_names.contains(&synchronized_functional_carrier_name(&recipe.rust_name))
+                    || self.native_definitions.get(&recipe.rust_name).is_some_and(|old| old != &recipe)
+                { return None; }
+                return Some((physical_name.clone(), Some(NativeConversionEndpoint {
+                    physical_name, definition: recipe,
+                })));
+            }
+        }
+        (is_builtin_external_facade_type(&legacy_name) || self.has_surface_type(&legacy_name)
+            || self.opaque_type_can_be_added(&legacy_name)).then_some((legacy_name, None))
+    }
+
+    fn conversion_definition_endpoint(
+        &mut self, java_name: &str, canonical: &str,
+    ) -> Option<(String, Option<NativeConversionEndpoint>)> {
+        let endpoint = self.plan_conversion_definition_endpoint(java_name, canonical)?;
+        if let Some(native) = &endpoint.1 {
+            self.add_native_functional_definition(&JavaType::Named { name: java_name.into(), args: Vec::new() });
+            assert_eq!(self.native_definitions.get(&native.definition.rust_name), Some(&native.definition));
+            assert!(self.opaque_types.contains(&native.definition.rust_name));
+        } else {
+            self.add_opaque_type(endpoint.0.clone());
+            assert!(is_builtin_external_facade_type(&endpoint.0) || self.has_surface_type(&endpoint.0));
+        }
+        Some(endpoint)
+    }
+
     fn add_external_conversion_surfaces(
         &mut self,
         facts: &FactSet,
@@ -30470,11 +30550,23 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             {
                 continue;
             }
-            self.add_opaque_type(from.clone());
-            if !is_builtin_external_facade_type(&to) {
-                self.add_opaque_type(to.clone());
+            // Resolve both original Java endpoints before publishing the edge.
+            // A native definition must come from the same current descriptor
+            // recipe as ordinary slots, not a mangled compatibility name.
+            if self.plan_conversion_definition_endpoint(&adapter.from_type, &from_key).is_none()
+                || self.plan_conversion_definition_endpoint(&adapter.to_type, &to_key).is_none()
+            { continue; }
+            let Some((from, source)) = self.conversion_definition_endpoint(&adapter.from_type, &from_key) else { continue; };
+            let Some((to, target)) = self.conversion_definition_endpoint(&adapter.to_type, &to_key) else { continue; };
+            if from == to { continue; }
+            let pair = (from, to);
+            if source.is_some() || target.is_some() {
+                let receipt = NativeConversionEndpoints { source, target };
+                if let Some(previous) = self.native_conversion_endpoints.get(&pair) {
+                    assert_eq!(previous, &receipt, "conversion endpoint definition changed in current universe");
+                } else { self.native_conversion_endpoints.insert(pair.clone(), receipt); }
             }
-            self.from_impls.insert((from, to));
+            self.from_impls.insert(pair);
         }
         self.add_jdk_input_stream_conversion_surfaces(local_types);
         self.add_jdk_exact_stream_conversion_surfaces(local_types);
@@ -30949,6 +31041,19 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             .map(|(from, _)| from.clone())
             .collect::<BTreeSet<_>>();
         for (from, to) in self.from_impls {
+            let endpoints = self.native_conversion_endpoints.get(&(from.clone(), to.clone()));
+            if let Some(endpoints) = endpoints {
+                let available = endpoints.source.as_ref().is_none_or(|endpoint|
+                    native_conversion_endpoint_is_emitted(endpoint, &from, &self.native_definitions, &emitted_support_type_names))
+                    && endpoints.target.as_ref().is_none_or(|endpoint|
+                    native_conversion_endpoint_is_emitted(endpoint, &to, &self.native_definitions, &emitted_support_type_names));
+                if !available {
+                    lines.push("compile_error!(\"native conversion endpoint definition changed before emission\");".into());
+                    continue;
+                }
+            }
+            let native_source_is_emitted = endpoints.and_then(|receipt| receipt.source.as_ref()).is_some_and(|endpoint|
+                native_conversion_endpoint_is_emitted(endpoint, &from, &self.native_definitions, &emitted_support_type_names));
             let source_summary_upcast = self
                 .source_summary_from_impls
                 .contains(&(from.clone(), to.clone()));
@@ -30962,7 +31067,8 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 || alias_names.contains(&from)
                 || alias_names.contains(&to)
                 || (!is_builtin_external_facade_type(&from)
-                    && !external_from_impl_source_is_emitted(&from, &emitted_support_type_names))
+                    && !external_from_impl_source_is_emitted(&from, &emitted_support_type_names)
+                    && !native_source_is_emitted)
                 || (is_builtin_external_facade_type(&from)
                     && !source_summary_upcast
                     && !is_allowed_builtin_external_from_impl(&from, &to))
@@ -30974,10 +31080,8 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 continue;
             }
             let (impl_generics, source_type, target_type) =
-                external_facade_generic_conversion_types(
-                    &from,
-                    &to,
-                    &external_generic_type_arities,
+                external_facade_generic_conversion_types_with_native_endpoints(
+                    &from, &to, &external_generic_type_arities, endpoints,
                 );
             lines.push(format!(
                 // A Java upcast must preserve the object. These facade types
@@ -38261,16 +38365,23 @@ fn external_facade_generic_conversion_types(
     to: &str,
     inferred_arities: &BTreeMap<String, usize>,
 ) -> (String, String, String) {
-    let source_params = external_facade_generic_carrier_with_inferred_arity(from, inferred_arities)
-        .map(|carrier| carrier.arity)
+    external_facade_generic_conversion_types_with_native_endpoints(from, to, inferred_arities, None)
+}
+
+fn external_facade_generic_conversion_types_with_native_endpoints(
+    from: &str, to: &str, inferred_arities: &BTreeMap<String, usize>,
+    endpoints: Option<&NativeConversionEndpoints>,
+) -> (String, String, String) {
+    let source_params = endpoints.and_then(|receipt| receipt.source.as_ref()).map(|endpoint| endpoint.definition.arity)
+        .or_else(|| external_facade_generic_carrier_with_inferred_arity(from, inferred_arities).map(|carrier| carrier.arity))
         .map(|arity| {
             (0..arity)
                 .map(|index| format!("S{index}"))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let target_params = external_facade_generic_carrier_with_inferred_arity(to, inferred_arities)
-        .map(|carrier| carrier.arity)
+    let target_params = endpoints.and_then(|receipt| receipt.target.as_ref()).map(|endpoint| endpoint.definition.arity)
+        .or_else(|| external_facade_generic_carrier_with_inferred_arity(to, inferred_arities).map(|carrier| carrier.arity))
         .map(|arity| {
             (0..arity)
                 .map(|index| format!("T{index}"))
@@ -50505,6 +50616,7 @@ mod current_source_alias_discovery_completion_contracts {
         assert!(summary.opaque_types.contains(&rust_name_for_java_named_type(canonical)));
         assert!(!summary.opaque_types.contains("DiscoveryOwnerInner"));
         current_source_method_receivers_preserve_alias_roles_binders_and_external_routes();
+        current_native_conversion_endpoints_keep_definitions_physical_names_and_scopes();
     }
 
     // Exercise the actual external-effect receiver ingress, rather than only
@@ -50576,5 +50688,158 @@ mod current_source_alias_discovery_completion_contracts {
                 &empty, &empty, &owner, &BTreeSet::from([binder.into()]));
             assert!(bound.0.is_empty() && bound.1.is_empty(), "original/canonical binder {binder} cannot become an owner");
         }
+    }
+
+    fn current_native_conversion_endpoints_keep_definitions_physical_names_and_scopes() {
+        let java = "class NoComparatorSource { static int run(){return 7;} }";
+        let (_program, facts, _symbols, reps) = planned(java);
+        let empty = BTreeSet::new();
+        let mut support = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &reps)), ..Default::default()
+        };
+        support.add_external_conversion_surfaces(&facts, &empty);
+        let recipe = support.native_definitions.get("Comparator").expect("actual global adapter requires its native target definition").clone();
+        assert_eq!(recipe.arity, 1, "raw Java Comparator retains descriptor default arity");
+        for source in ["HeaderlessSAMRecordCoordinateComparator", "OrgBroadinstituteHellbenderUtilsReadHeaderlessSAMRecordCoordinateComparator"] {
+            let pair = (source.to_owned(), "Comparator".to_owned());
+            assert!(support.from_impls.contains(&pair), "actual original global adapter {pair:?}");
+            let endpoint = support.native_conversion_endpoints[&pair].target.as_ref().unwrap();
+            assert_eq!(endpoint.physical_name, "Comparator");
+            assert_eq!(endpoint.definition, recipe);
+        }
+        assert!(!support.opaque_types.contains("JavaUtilComparator"), "qualified and short native targets are one physical family");
+        let items = support.into_items(&facts);
+        assert!(items.requires_native_functional_runtime, "publish definitions before dependency flags are snapshotted");
+        let text = crate::emit::emit_file(&crate::rust_ir::RustFile { items: items.items });
+        assert!(text.contains("pub struct Comparator<") && text.contains("pub struct __JavaSyncComparator<"));
+        assert!(text.contains("for Comparator<T0>"));
+        assert!(!text.contains("pub struct JavaUtilComparator"));
+        let mut support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        let short = support.conversion_definition_endpoint("Comparator", "Comparator").unwrap();
+        let qualified_key = canonical_external_receiver_type_key("java.util.Comparator");
+        let qualified = support.conversion_definition_endpoint("java.util.Comparator", &qualified_key).unwrap();
+        assert_eq!(short, qualified);
+        // Current raw declaration projection begins with for_storage and no
+        // native allocation, so its physical choice is Local. The family
+        // recipe emits both domains; the From formatter must honor a carried
+        // Sync name/arity too, without consulting the legacy name arity table.
+        let raw_shape = crate::shape_projection::storage_shape_for_java_type(&reps,
+            JavaType::Named { name: "java.util.Comparator".into(), args: Vec::new() });
+        assert!(!raw_shape.native_allocation.sync());
+        let sync = NativeConversionEndpoints { source: None, target: Some(NativeConversionEndpoint {
+            physical_name: "__JavaSyncComparator".into(), definition: recipe.clone(),
+        }) };
+        let (binders, _, target) = external_facade_generic_conversion_types_with_native_endpoints(
+            "ExternalSource", "__JavaSyncComparator", &BTreeMap::from([("__JavaSyncComparator".into(), 9)]), Some(&sync));
+        assert_eq!((binders.as_str(), target.as_str()), ("<T0>", "__JavaSyncComparator<T0>"));
+        for binder in ["Comparator", "java.util.Comparator"] {
+            let mut scoped = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+            scoped.native_definition_scope.insert(binder.into());
+            if binder == "Comparator" {
+                assert!(scoped.conversion_definition_endpoint(binder, binder).is_none());
+            } else {
+                scoped.native_definition_rust_scope.insert("Comparator".into());
+                assert!(scoped.conversion_definition_endpoint(binder, &qualified_key).is_none());
+            }
+        }
+        let mut mapped = facts.clone();
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.util.Comparator".into(), rust_type_name: "MappedComparator".into(),
+            reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        let mut overridden = ExternalApiFacadeSupport { native_definition_universe: Some((&mapped, &reps)), ..Default::default() };
+        assert!(overridden.conversion_definition_endpoint("java.util.Comparator", &qualified_key).is_none());
+        assert!(overridden.native_definitions.is_empty());
+        let mut source_reps = reps.clone();
+        source_reps.insert_test_type_representation(crate::representation::TypeRepresentation::new(
+            "Comparator", ObjectRepresentation::ConcreteStruct, RepresentationProvenance::ParsedSource, Vec::new()));
+        let mut source = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &source_reps)), ..Default::default() };
+        assert!(source.conversion_definition_endpoint("Comparator", "Comparator").is_none());
+        let mut foreign = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        let foreign_key = canonical_external_receiver_type_key("foreign.Comparator");
+        let foreign_endpoint = foreign.conversion_definition_endpoint("foreign.Comparator", &foreign_key).unwrap();
+        assert!(foreign_endpoint.1.is_none() && foreign.native_definitions.is_empty(), "foreign owner retains ordinary external route, never native permission");
+        let mut legacy = ExternalApiFacadeSupport::default();
+        let legacy_endpoint = legacy.conversion_definition_endpoint("java.util.Comparator", &qualified_key).unwrap();
+        assert_eq!(legacy_endpoint.0, external_conversion_adapter_endpoint_rust_name("java.util.Comparator", &qualified_key));
+        assert!(legacy_endpoint.1.is_none(), "no current universe preserves compatibility behavior");
+        // Both endpoints use the same typed protocol; a native FROM cannot
+        // silently retain its qualified compatibility spelling either.
+        let mut source_facts = facts.clone();
+        source_facts.external_conversion_adapter_facts.push(crate::facts::ExternalConversionAdapterFact {
+            from_type: "java.util.function.IntSupplier".into(), to_type: "ExternalNativeReceiver".into(),
+            kind: crate::facts::ExternalConversionAdapterKind::Into,
+            provenance: crate::facts::FactProvenance::ExternalLibraryPack,
+        });
+        let mut native_source = ExternalApiFacadeSupport { native_definition_universe: Some((&source_facts, &reps)), ..Default::default() };
+        native_source.add_external_conversion_surfaces(&source_facts, &empty);
+        let pair = ("IntSupplier".into(), "ExternalNativeReceiver".into());
+        assert!(native_source.from_impls.contains(&pair));
+        assert_eq!(native_source.native_conversion_endpoints[&pair].source.as_ref().unwrap().definition.arity, 0);
+        // Planning a rejected target must not publish the source or force a
+        // native namespace collision from an unrelated global adapter.
+        let mut collision = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &reps)),
+            source_definition_rust_names: BTreeSet::from(["Comparator".into()]), ..Default::default()
+        };
+        collision.add_external_conversion_surfaces(&facts, &empty);
+        assert!(!collision.native_definitions.contains_key("Comparator"));
+        assert!(!collision.opaque_types.contains("HeaderlessSAMRecordCoordinateComparator"));
+        assert!(!collision.from_impls.iter().any(|(_, to)| to == "Comparator" || to == "JavaUtilComparator"));
+        assert!(collision.native_definition_namespace_conflicts.is_empty(), "unrelated global facts cannot reserve a source Rust name");
+        // Pure planning mirrors actual publication exclusions at either
+        // endpoint. A decline cannot publish even the first definition.
+        for excluded in ["Comparator", "__JavaSyncComparator"] {
+            let mut denied = ExternalApiFacadeSupport {
+                native_definition_universe: Some((&facts, &reps)),
+                local_representation_type_exclusions: BTreeSet::from([excluded.into()]), ..Default::default()
+            };
+            assert!(denied.plan_conversion_definition_endpoint("java.util.Comparator", &qualified_key).is_none());
+            assert!(denied.conversion_definition_endpoint("java.util.Comparator", &qualified_key).is_none());
+            assert!(denied.native_definitions.is_empty() && denied.opaque_types.is_empty()
+                && denied.from_impls.is_empty() && denied.native_conversion_endpoints.is_empty());
+        }
+        for excluded in ["Comparator", "java.util.Comparator"] {
+            let mut denied = ExternalApiFacadeSupport {
+                native_definition_universe: Some((&facts, &reps)),
+                declared_external_type_exclusions: BTreeSet::from([excluded.into()]), ..Default::default()
+            };
+            let key = canonical_external_receiver_type_key(excluded);
+            assert!(denied.conversion_definition_endpoint(excluded, &key).is_none());
+            assert!(denied.native_definitions.is_empty() && denied.opaque_types.is_empty());
+        }
+        let mut denied_source = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&source_facts, &reps)),
+            local_representation_type_exclusions: BTreeSet::from(["IntSupplier".into()]), ..Default::default()
+        };
+        denied_source.add_external_conversion_surfaces(&source_facts, &empty);
+        assert!(!denied_source.opaque_types.contains("ExternalNativeReceiver"));
+        assert!(!denied_source.from_impls.iter().any(|(from, to)| from == "IntSupplier" || to == "ExternalNativeReceiver"));
+        let sync_endpoint = sync.target.as_ref().unwrap();
+        let definitions = BTreeMap::from([("Comparator".into(), recipe.clone())]);
+        let emitted_family = BTreeSet::from(["Comparator".into()]);
+        assert!(native_conversion_endpoint_is_emitted(sync_endpoint, "__JavaSyncComparator", &definitions, &emitted_family));
+        assert!(!external_from_impl_source_is_emitted("__JavaSyncComparator", &emitted_family), "the receipt bridges the existing Local-only source-name inventory");
+        assert!(!native_conversion_endpoint_is_emitted(sync_endpoint, "Comparator", &definitions, &emitted_family), "physical pair name must agree with receipt");
+        assert!(!native_conversion_endpoint_is_emitted(sync_endpoint, "__JavaSyncComparator", &BTreeMap::new(), &emitted_family));
+        // The full original pipeline, with no Comparator in Java at all,
+        // must compile unchanged generated Rust and its native Result/runtime
+        // dependencies. This probe performs no user conversion and adds no
+        // Java algorithm or replacement generated body.
+        let output = crate::translate_source(java);
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        for source in ["HeaderlessSAMRecordCoordinateComparator", "OrgBroadinstituteHellbenderUtilsReadHeaderlessSAMRecordCoordinateComparator"] {
+            assert!(output.rust.contains(&format!("impl<T0> From<{source}> for Comparator<T0>")),
+                "the full pipeline smoke must contain each actual global adapter: {source}");
+        }
+        assert!(output.rust.contains("pub struct Comparator<") && output.rust.contains("pub struct __JavaSyncComparator<"));
+        let dir = std::env::temp_dir().join(format!("java2rust-native-conversion-definition-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("generated.rs");
+        std::fs::write(&input, output.rust).unwrap();
+        let compiled = std::process::Command::new("rustc").args(["--edition=2024", "--crate-type=lib", "--emit=metadata"])
+            .arg(&input).arg("-o").arg(dir.join("generated.rmeta")).output().unwrap();
+        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

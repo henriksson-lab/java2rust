@@ -1,3 +1,51 @@
+LATEST CHECKPOINT — 2026-11-06, A67 native conversion endpoint fix
+
+Goal remains ACTIVE; historical accepted scopes remain2/8. No new corpus
+acceptance is claimed. Start with .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+
+A66 batch was committed as c0bb503676b19656a56210d7e72b0c2e4ff0b2cd.
+Its complete guarded optimized sweep finished:180 library PASS,119 runtime FAIL.
+Fresh Numbers7 finished: Gamma/Combinatorics/Core/Fraction translation failed
+with the real global missing-Comparator compile blocker; Field also retains its
+original TYPE binding boundary. The2 behavior checks were blocked by dependency.
+All observations/archives/producer95cc were preserved. These are NOT new PASSes.
+
+A67 fixes the actual global adapter definition mismatch in src/stdlib.rs:
+- Plan both Java endpoints before publication; native endpoints carry their
+  admitted current definition plus selected Local/Sync physical name and arity.
+- Preserve authority/exclusion checks and recheck matching definitions at From
+  emission. Do not restore bare-name native fallback or invent conversion bodies.
+- Existing unsupported conversion bodies remain unsupported; Gamma never called
+  these unrelated third-party adapters, but their dangling declarations broke it.
+
+A67 frozen source: .tmp/commons-sweep/s41/a67-native-conversion-batch-root-draft/source
+Manifest16d876ee0d47cbab0495bb5dcd7c00261e8a26179b07c0cd402f408e2f16e0de,
+2954files/1765Java, onlystdlib changed from verifiedA66; allJava/pins untouched.
+Full cargo check --tests PASS408, root94113 reaped0, independent seal7cc685c0...
+DEV3 actual complete contracts PASS3/3,21.16s, root44260 reaped0, allguards clean.
+Includes tinyJava with both actual global adapters/LocalSync definitions and
+UNCHANGED generatedRust metadata compilation. CurrentDEVlibtest d039dd51...
+is NOT a normalCLI. Independent DEV3 postseal Cowner62051 was running at update.
+No A67 optimized normal producer exists yet. Prepare fresh actual23Cargo
+normal+matchinglibrary build after DEV3seal; preserve all frozen old producers.
+Mainstdlib is integrated with this handover for the next authorized local commit.
+
+Current root execution handles were all terminal/reaped at this update.
+Read canonical checkpoint and liveagent status before continuing; do not
+relaunch old runs. A prepares finalDEV3-bound A67optimized180+119 proposal;
+B/C peers remain independent. Current95cc RNG proposal was never executed;
+future A67RNG R4 (35165...) uses frozen/private scripts/runtime and full future
+artifact-row binding; bind only an actual new normalCLI after compilation.
+
+Separate tooling issue: Numbers validator totaldiagnostics incorrectly rejected
+warnings. Future correction8cadaa52... (peer6dffd279...) joins exact status/batch
+rows and keeps zeroERROR/nonempty/module/parity gates; do not edit old results.
+Actual A66 script1 compile failures cannot be recovered as warning-only passes.
+Repeat current producer preservation with corrected verified harness after fix.
+
+OLDER CHECKPOINTS (historical):
+
 LATEST CHECKPOINT — 2026-11-05, A66 compiling batch integrated
 
 The all-eight Apache Commons goal is ACTIVE. Accepted corpus scopes remain
