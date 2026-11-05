@@ -1,0 +1,3 @@
+field-value-static-byte:true
+field-narrowed-store:true
+floating-zero-int-conversion:true

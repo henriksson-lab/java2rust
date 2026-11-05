@@ -99,6 +99,10 @@ impl Declarations for Collector<'_> {
             .insert(ty.name.rsplit('.').next().unwrap_or(&ty.name).into());
         if let Some(names) = &ty.source_names {
             self.0.nominal.insert(names.canonical.clone());
+            // A binary source alias is just as capable of colliding with a
+            // legal Java binder (for example <Outer$Inner>) as its canonical
+            // spelling. Keep that binder distinct before source alias use.
+            self.0.nominal.insert(names.binary.clone());
             self.0.nominal.insert(
                 names
                     .canonical

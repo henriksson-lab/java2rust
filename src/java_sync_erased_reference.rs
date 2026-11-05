@@ -4,7 +4,7 @@
 pub enum JavaSyncErasedProjection<T> {
     Unknown,
     Absent,
-    Present(std::sync::Arc<dyn Fn() -> Result<T, JavaException> + Send + Sync>),
+    Present(std::sync::Arc<dyn Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync>),
 }
 impl<T> Clone for JavaSyncErasedProjection<T> {
     fn clone(&self) -> Self {
@@ -27,7 +27,7 @@ impl<T> std::fmt::Debug for JavaSyncErasedProjection<T> {
 impl<T> JavaSyncErasedProjection<T> {
     pub fn from_factory<F>(factory: F) -> Self
     where
-        F: Fn() -> Result<T, JavaException> + Send + Sync + 'static,
+        F: Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self::Present(std::sync::Arc::new(factory))
     }
@@ -62,7 +62,7 @@ pub struct JavaSyncErasedReference {
     source_interfaces: JavaSyncSourceInterfaceProjections,
 }
 impl JavaSyncErasedReference {
-    pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
+    pub fn new<T: std::any::Any + ::std::marker::Send + ::std::marker::Sync>(value: T) -> Self {
         if let Some(header) = java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any) { return header; }
         if let Some(existing) = (&value as &dyn std::any::Any).downcast_ref::<Self>() {
             return existing.clone();
@@ -74,7 +74,7 @@ impl JavaSyncErasedReference {
     }
     /// Compiler-owned source factory base; never re-enter the source factory
     /// registry. Existing complete synchronized transports retain all facets.
-    pub fn from_unprojected_source_reference<T: JavaReferenceIdentity + std::any::Any + Send + Sync>(value:T)->Self {
+    pub fn from_unprojected_source_reference<T: JavaReferenceIdentity + std::any::Any + ::std::marker::Send + ::std::marker::Sync>(value:T)->Self {
         if let Some(header)=java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any){return header;}
         if let Some(view)=(&value as &dyn std::any::Any).downcast_ref::<JavaSyncReferenceArrayView>(){return view.original_reference();}
         let reference_identity=Some(value.java_reference_identity() as usize);
@@ -100,7 +100,7 @@ impl JavaSyncErasedReference {
             source_interfaces: JavaSyncSourceInterfaceProjections::default(),
         }
     }
-    pub fn from_native_reference<T: JavaReferenceIdentity + std::any::Any + Send + Sync>(
+    pub fn from_native_reference<T: JavaReferenceIdentity + std::any::Any + ::std::marker::Send + ::std::marker::Sync>(
         value: T,
     ) -> Self {
         if let Some(header) = java_sync_erased_reference_header_from_transport(&value as &dyn std::any::Any) {

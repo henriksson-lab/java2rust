@@ -8,7 +8,7 @@ where T: JavaSequenceProvider<JavaLocalCharSequence> + Clone {
             Ok(Box::new(JavaLocalCharSequence::from_provider(factory_owner.clone()))))))
 }
 pub fn java_erase_sync_sequence_provider<T>(owner: T) -> JavaSyncErasedReference
-where T: JavaSequenceProvider<JavaSyncCharSequence> + Clone + Send + Sync {
+where T: JavaSequenceProvider<JavaSyncCharSequence> + Clone + ::std::marker::Send + ::std::marker::Sync {
     let factory_owner = owner.clone();
     JavaSyncErasedReference::from_native_reference(owner).with_sequence_projection(
         JavaSyncErasedProjection::from_factory(move ||
@@ -22,7 +22,7 @@ where T: JavaReferenceIdentity + Into<CharSequence> + Clone + std::any::Any {
             Ok(Box::new(JavaLocalCharSequence::from_native(factory_owner.clone()))))))
 }
 pub fn java_erase_sync_native_sequence<T>(owner: T) -> JavaSyncErasedReference
-where T: JavaReferenceIdentity + Into<CharSequence> + Clone + std::any::Any + Send + Sync {
+where T: JavaReferenceIdentity + Into<CharSequence> + Clone + std::any::Any + ::std::marker::Send + ::std::marker::Sync {
     let factory_owner = owner.clone();
     JavaSyncErasedReference::from_native_reference(owner).with_sequence_projection(
         JavaSyncErasedProjection::from_factory(move ||

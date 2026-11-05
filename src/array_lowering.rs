@@ -449,7 +449,7 @@ fn array2_initializer_projection(children: &[RustExpr]) -> Option<RustExpr> {
 fn array2_initializer_row_items(row: &RustExpr) -> Option<Vec<RustExpr>> {
     match row {
         RustExpr::VecLiteral(items) | RustExpr::ArrayLiteral(items) => Some(items.clone()),
-        RustExpr::Shaped { expr, .. } => array2_initializer_row_items(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => array2_initializer_row_items(expr),
         // Slot-aware array lowering gives each nested row an explicit local
         // type so empty and generic Java initializers do not depend on Rust
         // inference.  That annotation is representation-neutral, but it used

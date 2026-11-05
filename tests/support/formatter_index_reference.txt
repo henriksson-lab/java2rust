@@ -1,0 +1,16 @@
+mixed|ok=62,7c,61,7c,61,7c,62|trace=
+nonarguments|ok=62,25,3a,62,a,61,3a,61|trace=
+explicit-relative|ok=61,7c,61|trace=
+relative-first|error=MissingFormatArgumentException|trace=
+relative-empty|error=MissingFormatArgumentException|trace=
+relative-null|error=MissingFormatArgumentException|trace=
+explicit-missing|error=MissingFormatArgumentException|trace=
+explicit-null|ok=6e,75,6c,6c|trace=
+explicit-zero|error=IllegalFormatArgumentIndexException|trace=
+explicit-overflow|error=IllegalFormatArgumentIndexException|trace=
+range|ok=52,61,6e,67,65,20,5b,2d,31,2c,20,2d,31,20,2b,20,31,29,20,6f,75,74,20,6f,66,20,62,6f,75,6e,64,73,20,66,6f,72,20,6c,65,6e,67,74,68,20,33|trace=
+live-rerender|ok=41,31,7c,41,32,7c,43,31,7c,43,32|trace=A1;A2;C1;C2;
+surrogate|ok=d800,7c,d800|trace=
+value-eval-first|error=MissingFormatArgumentException|trace=ab
+null-template-throwing-value|error=IllegalStateException|trace=ab
+null-template-value|error=NullPointerException|trace=a

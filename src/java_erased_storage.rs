@@ -8,16 +8,16 @@ pub enum JavaErasedStorage {
 
 #[derive(Clone)]
 pub struct JavaSyncErasedStorage {
-    value: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    value: std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
 }
 
 impl JavaSyncErasedStorage {
-    pub fn new<T: std::any::Any + Send + Sync>(value: T) -> Self {
+    pub fn new<T: std::any::Any + ::std::marker::Send + ::std::marker::Sync>(value: T) -> Self {
         Self {
             value: std::sync::Arc::new(value),
         }
     }
-    pub fn from_boxed(value: Box<dyn std::any::Any + Send + Sync>) -> Self {
+    pub fn from_boxed(value: Box<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>) -> Self {
         Self {
             value: std::sync::Arc::from(value),
         }

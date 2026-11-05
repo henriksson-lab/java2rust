@@ -714,6 +714,9 @@ impl Literal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
     Assign,
+    /// Original Java compound assignment. Left is the location expression and
+    /// right is the original RHS, each occurring exactly once in the IR.
+    CompoundAssign(CompoundAssignmentOp),
     Add,
     Sub,
     Mul,
@@ -733,6 +736,25 @@ pub enum BinaryOp {
     Ge,
     And,
     Or,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompoundAssignmentOp { Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, UShr }
+impl CompoundAssignmentOp {
+    pub fn underlying_binary_op(self) -> BinaryOp {
+        match self {
+            Self::Add=>BinaryOp::Add,Self::Sub=>BinaryOp::Sub,Self::Mul=>BinaryOp::Mul,
+            Self::Div=>BinaryOp::Div,Self::Rem=>BinaryOp::Rem,Self::BitAnd=>BinaryOp::BitAnd,
+            Self::BitOr=>BinaryOp::BitOr,Self::BitXor=>BinaryOp::BitXor,Self::Shl=>BinaryOp::Shl,
+            Self::Shr=>BinaryOp::Shr,Self::UShr=>BinaryOp::UShr,
+        }
+    }
+}
+impl BinaryOp {
+    pub fn is_assignment(self) -> bool { matches!(self,Self::Assign|Self::CompoundAssign(_)) }
+    pub fn arithmetic_operator(self) -> Self {
+        if let Self::CompoundAssign(op)=self {op.underlying_binary_op()} else {self}
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

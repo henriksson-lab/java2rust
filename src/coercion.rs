@@ -1334,6 +1334,7 @@ fn optional_erased_object_array_clone_projection(
             actual,
             expr: Box::new(optional_erased_object_array_clone_projection(*expr, target)),
         },
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(optional_erased_object_array_clone_projection(*expr, target)),
         RustExpr::PostfixComment { expr, comment } => {
             let projected = optional_erased_object_array_clone_projection(*expr, target);
             if projected.recorded_shape() == Some(RustExprShape::OwnedRecovery) {
@@ -1800,6 +1801,7 @@ fn optional_element_projection(
 fn strip_optional_map_value_borrow(expr: RustExpr) -> RustExpr {
     match expr {
         RustExpr::Shaped { expr, .. } => strip_optional_map_value_borrow(*expr),
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(strip_optional_map_value_borrow(*expr)), 
         RustExpr::Cast { expr, ty } => match *expr {
             RustExpr::Unary { op, expr }
                 if op == "&" && matches!(expr.as_ref(), RustExpr::Var(name) if name == "value") =>
@@ -1918,6 +1920,7 @@ pub(crate) fn normalize_borrowed_optional_erased_clone_map(expr: RustExpr) -> Ru
             actual,
             expr: Box::new(normalize_borrowed_optional_erased_clone_map(*expr)),
         },
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(normalize_borrowed_optional_erased_clone_map(*expr)),
         RustExpr::PostfixComment { expr, comment } => RustExpr::PostfixComment {
             expr: Box::new(normalize_borrowed_optional_erased_clone_map(*expr)),
             comment,
@@ -2123,13 +2126,22 @@ pub fn apply_syntax_coercion_plan(expr: RustExpr, plan: &SyntaxCoercionPlan) -> 
 }
 
 pub fn apply_slot_conversion_plan(expr: RustExpr, plan: &SlotConversionPlan) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(apply_slot_conversion_plan(*expr, plan)); }
+    // A selected conversion consumes this one Java value. Preserve its support
+    // through context-free textual carrier adapters, without recording plans.
+    let inherited = crate::runtime_support::RuntimeNeeds::of_expr(&expr);
+    inherited.preserve(apply_slot_conversion_plan_inner(expr, plan))
+}
+
+fn apply_slot_conversion_plan_inner(expr: RustExpr, plan: &SlotConversionPlan) -> RustExpr {
     match plan {
         SlotConversionPlan::NativeSequenceReturn { carrier, optional, followup } => {
             let factory = RustExpr::raw_leaf(format!("{carrier}::from_native"));
             let value = if *optional {
                 receiver_method_call_projection_exact(expr, "map", vec![factory])
             } else { function_call_projection(factory, vec![expr]) };
-            RustExpr::shaped(RustExprShape::ResultPropagated, apply_slot_conversion_plan(value, followup))
+            crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeTextFacades)
+                .preserve(RustExpr::shaped(RustExprShape::ResultPropagated, apply_slot_conversion_plan(value, followup)))
         }
         SlotConversionPlan::Shape(plan) => apply_shape_coercion_plan(expr, plan),
         SlotConversionPlan::Syntax(plan) => apply_syntax_coercion_plan(expr, plan),
@@ -2227,6 +2239,8 @@ fn rendered_string_literal_to_string_as_str_projection(rendered: &str) -> Option
 }
 
 pub(crate) fn normalize_optional_constructed_string_view_expr(expr: RustExpr) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(normalize_optional_constructed_string_view_expr(*expr)); }
+
     if let RustExpr::Shaped {
         shape,
         actual,
@@ -2498,7 +2512,7 @@ pub(crate) fn expr_is_result_propagated(expr: &RustExpr) -> bool {
         | RustExpr::Unary { expr, .. }
         | RustExpr::PostfixComment { expr, .. }
         | RustExpr::MarkedBlock { expr, .. } => expr_is_result_propagated(expr),
-        RustExpr::Shaped { expr, .. } => expr_is_result_propagated(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => expr_is_result_propagated(expr),
         // Java operators consume their operands' values; they do not produce
         // a fresh Result ABI. In particular, `flag | call()?` and `!call()?`
         // must not acquire another try operator at an enclosing value slot.
@@ -3512,11 +3526,13 @@ pub(crate) fn checked_identity_argument_is_nullable(
 }
 
 pub(crate) fn rust_expr_may_be_java_null_value(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_expr_may_be_java_null_value(runtime_inner); }
+
     if expr.recorded_shape() == Some(RustExprShape::NullableCarrier) {
         return true;
     }
     match expr {
-        RustExpr::Shaped { expr, .. }
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. }
         | RustExpr::Grouped(expr)
         | RustExpr::PostfixComment { expr, .. }
         | RustExpr::MarkedBlock { expr, .. } => rust_expr_may_be_java_null_value(expr),
@@ -3555,8 +3571,10 @@ fn optional_owned_clone_map_projection(receiver: RustExpr) -> RustExpr {
 }
 
 pub(crate) fn rust_expr_mentions_constructor_self_temporary(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_expr_mentions_constructor_self_temporary(runtime_inner); }
+
     match expr {
-        RustExpr::Shaped { expr, .. } => rust_expr_mentions_constructor_self_temporary(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => rust_expr_mentions_constructor_self_temporary(expr),
         RustExpr::MarkedBlock { expr, .. } => rust_expr_mentions_constructor_self_temporary(expr),
         RustExpr::PostfixComment { expr, .. } => {
             rust_expr_mentions_constructor_self_temporary(expr)
@@ -4029,6 +4047,8 @@ pub(crate) fn normalize_map_key_borrow_projection(
 /// whose value is `&&K`. At a map boundary consume the copyable `Option<&K>`
 /// directly so the query remains `&K`.
 fn collapse_redundant_optional_borrowed_local_as_ref(expr: RustExpr, name: &str) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(collapse_redundant_optional_borrowed_local_as_ref(*expr, name)); }
+
     match expr {
         RustExpr::Shaped {
             shape,
@@ -4276,7 +4296,7 @@ fn rust_expr_receiver_starts_with_base(expr: &RustExpr, base: &str) -> bool {
         RustExpr::MethodCall { receiver, .. } => {
             rust_expr_receiver_starts_with_base(receiver, base)
         }
-        RustExpr::Shaped { .. } => unreachable!("unshaped removes shape tags"),
+        RustExpr::Shaped { .. } | RustExpr::WithRuntime { .. } => unreachable!("unshaped removes transparent tags"),
         _ => false,
     }
 }
@@ -4355,6 +4375,8 @@ fn replace_direct_clone_with_erased_object_map_clone_inner(
     expr: RustExpr,
     helper: &str,
 ) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(replace_direct_clone_with_erased_object_map_clone_inner(*expr, helper)); }
+
     match expr {
         RustExpr::Shaped { expr, .. } => {
             replace_direct_clone_with_erased_object_map_clone_inner(*expr, helper)
@@ -4894,6 +4916,8 @@ fn optional_projection_source_receiver(expr: &RustExpr) -> Option<RustExpr> {
 }
 
 fn optional_string_parse_source_receiver(expr: &RustExpr) -> Option<RustExpr> {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return optional_string_parse_source_receiver(expr).map(|value| needs.clone().preserve(value)); }
+
     if expr.recorded_slot_shape().is_some_and(|shape| {
         shape.optional_element_type() == Some(crate::java_ir::JavaType::String)
     }) {
@@ -5027,6 +5051,7 @@ pub(crate) fn java_integral_parse_null_argument_as_number_format(arg: RustExpr) 
             nullable_string_parse_display_projection(*receiver)
         }
         RustExpr::Shaped { expr, .. } => java_integral_parse_null_argument_as_number_format(*expr),
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(java_integral_parse_null_argument_as_number_format(*expr)), 
         RustExpr::Raw(rendered) => {
             java_integral_parse_raw_null_argument_as_number_format(&rendered)
                 .unwrap_or_else(|| RustExpr::raw_leaf(rendered))
@@ -5088,6 +5113,7 @@ fn strip_terminal_as_ref_projection(expr: RustExpr) -> RustExpr {
             args,
         } if method == "as_ref" && args.is_empty() => *receiver,
         RustExpr::Shaped { expr, .. } => strip_terminal_as_ref_projection(*expr),
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(strip_terminal_as_ref_projection(*expr)), 
         RustExpr::Grouped(expr) => strip_terminal_as_ref_projection(*expr),
         other => other,
     }
@@ -5509,6 +5535,7 @@ fn terminal_to_string_receiver_is_structured(receiver: &RustExpr) -> bool {
         | RustExpr::Block { .. }
         | RustExpr::UnsupportedJavaArrayCreation { .. }
         | RustExpr::Shaped { .. }
+        | RustExpr::WithRuntime { .. }
         | RustExpr::PostfixComment { .. }
         | RustExpr::MarkedBlock { .. }
         | RustExpr::Pattern(..) => false,
@@ -6091,13 +6118,16 @@ fn grouped_raw_leaf(raw: String) -> RustExpr {
 }
 
 fn grouped_stable_rendered_raw_leaf(raw: String) -> RustExpr {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let trimmed = raw.trim();
     let recovered = rendered_plus_expr_projection_or_raw_leaf(trimmed);
-    if !recovered.is_raw_leaf() && emit::emit_expr(&recovered) == trimmed {
+    if !recovered.is_raw_leaf() && crate::emit::emit_expr(&recovered) == trimmed {
         RustExpr::Grouped(Box::new(recovered))
     } else {
         RustExpr::Grouped(Box::new(RustExpr::raw_leaf(trimmed)))
     }
+
 }
 
 fn raw_leaf_or_grouped(expr: RustExpr, should_group: impl FnOnce(&str) -> bool) -> RustExpr {
@@ -7331,6 +7361,7 @@ fn method_expect_projection(expr: RustExpr, message: &str) -> RustExpr {
 fn strip_terminal_unwrap_projection(expr: RustExpr) -> RustExpr {
     match expr {
         RustExpr::Shaped { expr, .. } => strip_terminal_unwrap_projection(*expr),
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(strip_terminal_unwrap_projection(*expr)), 
         RustExpr::MethodCall {
             receiver,
             method,
@@ -7359,6 +7390,7 @@ pub(crate) fn strip_redundant_java_null_expect_after_unwrap(expr: RustExpr) -> R
             actual,
             expr: Box::new(strip_redundant_java_null_expect_after_unwrap(*expr)),
         },
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(strip_redundant_java_null_expect_after_unwrap(*expr)),
         RustExpr::Field(receiver, field) => RustExpr::Field(
             Box::new(strip_redundant_java_null_expect_after_unwrap(*receiver)),
             field,
@@ -11023,6 +11055,8 @@ fn rewrite_downcast_expect_message_projection(
     expr: &RustExpr,
     replacement_message: &'static str,
 ) -> Option<RustExpr> {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return rewrite_downcast_expect_message_projection(expr, replacement_message).map(|value| needs.clone().preserve(value)); }
+
     match expr.unshaped() {
         RustExpr::MethodCall {
             receiver,
@@ -11145,6 +11179,8 @@ fn rewrite_downcast_expect_message_projection(
 }
 
 fn rust_expr_contains_downcast_call(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_expr_contains_downcast_call(runtime_inner); }
+
     match expr.unshaped() {
         RustExpr::MethodCall {
             receiver,
@@ -11185,6 +11221,8 @@ fn rewrite_optional_erased_borrowed_string_view_call_args_projection(
     optional_string_locals: &[String],
     erased_string_cast_locals: &[String],
 ) -> Option<RustExpr> {
+    if let RustExpr::WithRuntime { expr, needs } = lowered { return rewrite_optional_erased_borrowed_string_view_call_args_projection(expr, optional_string_locals, erased_string_cast_locals).map(|value| needs.clone().preserve(value)); }
+
     if let RustExpr::Shaped {
         shape,
         actual,
@@ -11383,11 +11421,13 @@ fn rewrite_optional_erased_borrowed_string_view_raw_compatibility(
     optional_string_locals: &[String],
     erased_string_cast_locals: &[String],
 ) -> Option<RustExpr> {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let mut rendered = rendered.to_string();
     let mut changed = false;
     for name in optional_string_locals {
-        let erased_string_box = emit::emit_expr(&optional_string_erased_box_projection(name));
-        let borrowed_string_view = emit::emit_expr(&optional_string_borrowed_view_projection(name));
+        let erased_string_box = crate::emit::emit_expr(&optional_string_erased_box_projection(name));
+        let borrowed_string_view = crate::emit::emit_expr(&optional_string_borrowed_view_projection(name));
         if let Some(rewritten) = raw_replace_all_outside_literals_and_comments(
             &rendered,
             &erased_string_box,
@@ -11402,7 +11442,7 @@ fn rewrite_optional_erased_borrowed_string_view_raw_compatibility(
             "{name}.unwrap().downcast::<String>(){}.as_str()",
             crate::output_markers::invalid_java_cast_expect()
         );
-        let borrowed_view = emit::emit_expr(&optional_erased_string_borrowed_view_projection(name));
+        let borrowed_view = crate::emit::emit_expr(&optional_erased_string_borrowed_view_projection(name));
         if let Some(rewritten) = raw_replace_all_outside_literals_and_comments(
             &rendered,
             &consuming_view,
@@ -11413,6 +11453,7 @@ fn rewrite_optional_erased_borrowed_string_view_raw_compatibility(
         }
     }
     changed.then(|| rendered_projection_or_raw_leaf(&rendered))
+
 }
 
 fn optional_string_erased_box_map_string_view_projection(
@@ -11720,7 +11761,29 @@ pub(crate) fn unwrap_result_or_panic_uncaught_java_exception(expr: RustExpr) -> 
     }
 }
 
+// This entry is reserved for selected adapters whose root call itself returns
+// a fresh Result. Operand completion is independent of that root obligation.
+// Generic recovery above also accepts infallible expressions containing `?`;
+// changing that API to always unwrap the rewritten root would be incorrect.
+fn recover_fresh_result_or_panic_uncaught_java_exception(mut expr: RustExpr) -> RustExpr {
+    debug_assert!(matches!(expr.unshaped(), RustExpr::Call { .. } | RustExpr::MethodCall { .. }));
+    let actual = expr.recorded_slot_shape().cloned();
+    let recovery = ".unwrap_or_else(|ex| panic!(\"uncaught Java exception: {:?}\", ex))";
+    while let Some(rewritten) = recover_nested_result_try_operator(expr.clone(), recovery) {
+        expr = rewritten;
+    }
+    RustExpr::shaped_as(
+        RustExprShape::ResultPanicRecovered,
+        actual,
+        method_call_projection(expr, "unwrap_or_else", vec![panic_uncaught_java_exception_closure_expr()]),
+    )
+}
+
 fn unwrap_result_or_panic_uncaught_java_exception_inner(expr: RustExpr) -> RustExpr {
+    let runtime_builder = crate::runtime_support::FragmentBuilder::new(None);
+    let runtime_fragments = &runtime_builder;
+    let runtime_value = (|| {
+
     if expr.is_plain_value() {
         return expr;
     }
@@ -11747,7 +11810,7 @@ fn unwrap_result_or_panic_uncaught_java_exception_inner(expr: RustExpr) -> RustE
     }
     let recovered = rendered_plus_expr_projection_or_raw_leaf(&rendered);
     if !recovered.is_raw_leaf() {
-        if emit::emit_expr(&recovered) == rendered.trim() {
+        if runtime_fragments.render_expr(&recovered) == rendered.trim() {
             return unwrap_result_or_panic_uncaught_java_exception(recovered);
         }
         return method_call_projection(
@@ -11765,18 +11828,24 @@ fn unwrap_result_or_panic_uncaught_java_exception_inner(expr: RustExpr) -> RustE
         "unwrap_or_else",
         vec![panic_uncaught_java_exception_closure_expr()],
     )
+
+    })();
+    runtime_builder.finish(runtime_value)
 }
 
 fn panic_recovered_result_expr_or_raw_leaf(rendered: &str) -> Option<RustExpr> {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let trimmed = rendered.trim();
     let recovered = rendered_projection_or_raw_leaf(trimmed);
     if recovered.is_raw_leaf() {
         return None;
     }
-    (emit::emit_expr(&recovered) == trimmed
+    (crate::emit::emit_expr(&recovered) == trimmed
         && rust_expr_is_result_panic_recovered(&recovered)
         && !rust_expr_contains_raw_leaf(&recovered))
     .then_some(recovered)
+
 }
 
 pub(crate) fn rust_expr_is_result_panic_recovered(expr: &RustExpr) -> bool {
@@ -11784,7 +11853,7 @@ pub(crate) fn rust_expr_is_result_panic_recovered(expr: &RustExpr) -> bool {
         return true;
     }
     match expr {
-        RustExpr::Shaped { expr, .. }
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. }
         | RustExpr::Grouped(expr)
         | RustExpr::Cast { expr, .. }
         | RustExpr::PostfixComment { expr, .. }
@@ -11828,6 +11897,7 @@ fn recover_nested_result_try_operator(expr: RustExpr, recovery: &str) -> Option<
         // Rewriting the inside cannot preserve what the tag asserted, so the
         // rewritten expression comes back untagged rather than mislabelled.
         RustExpr::Shaped { expr, .. } => recover_nested_result_try_operator(*expr, recovery),
+        RustExpr::WithRuntime { expr, needs } => recover_nested_result_try_operator(*expr, recovery).map(|expr| needs.preserve(expr)), 
         RustExpr::Raw(raw) => {
             let recovered = rendered_plus_expr_projection_or_raw_leaf(&raw);
             (!recovered.is_raw_leaf())
@@ -13304,12 +13374,15 @@ pub(crate) fn rust_expr_has_direct_clone_recovery(expr: &RustExpr) -> bool {
 }
 
 fn recover_rendered_direct_clone_recovery_projection(rendered: &str) -> Option<RustExpr> {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let trimmed = rendered.trim();
     let recovered = rendered_projection_or_raw_leaf(trimmed);
     (!recovered.is_raw_leaf()
-        && emit::emit_expr(&recovered) == trimmed
+        && crate::emit::emit_expr(&recovered) == trimmed
         && rust_expr_has_direct_clone_recovery_projection(&recovered))
     .then_some(recovered)
+
 }
 
 fn rust_expr_has_direct_clone_recovery_projection(expr: &RustExpr) -> bool {
@@ -13601,6 +13674,9 @@ fn clone_trait_projection_within_temporary_scope(expr: RustExpr) -> RustExpr {
 /// `{ guard; value.as_ref()? }` so a subsequent clone still runs while the
 /// guard is alive.
 fn temporary_scope_with_rebuilt_tail(expr: RustExpr) -> Option<(Vec<RustStmt>, RustExpr)> {
+    if let RustExpr::WithRuntime { expr, needs } = expr {
+        return temporary_scope_with_rebuilt_tail(*expr).map(|(stmts, tail)| (stmts, needs.preserve(tail)));
+    }
     match expr {
         RustExpr::Block {
             stmts,
@@ -14243,6 +14319,10 @@ fn expr_is_associated_path_without_call(expr: &RustExpr) -> bool {
 }
 
 fn associated_path_view_projection(expr: RustExpr) -> RustExpr {
+    let expr = expr.into_unshaped();
+    if let RustExpr::WithRuntime { expr, needs } = expr {
+        return needs.preserve(associated_path_view_projection(*expr));
+    }
     match expr.into_unshaped() {
         path @ RustExpr::Path(..) => path,
         RustExpr::Raw(rendered) => rendered_projection_or_raw_leaf(&rendered),
@@ -14334,7 +14414,10 @@ fn rust_expr_is_structural_zero_arg_method_call(expr: &RustExpr, expected_method
 }
 
 pub(crate) fn rust_expr_contains_raw_leaf(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_expr_contains_raw_leaf(runtime_inner); }
+
     match expr {
+        RustExpr::WithRuntime { expr, .. } => rust_expr_contains_raw_leaf(expr),
         RustExpr::Raw(..) => true,
         RustExpr::Literal(..)
         | RustExpr::Var(..)
@@ -14464,10 +14547,12 @@ fn rendered_expr_is_already_string_view(rendered: &str) -> bool {
 }
 
 fn recover_rendered_string_view_projection(rendered: &str) -> Option<RustExpr> {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let trimmed = rendered.trim();
     let recovered = rendered_projection_or_raw_leaf(trimmed);
     if recovered.is_raw_leaf()
-        || emit::emit_expr(&recovered) != trimmed
+        || crate::emit::emit_expr(&recovered) != trimmed
         || rust_expr_contains_raw_leaf(&recovered)
     {
         return None;
@@ -14475,15 +14560,19 @@ fn recover_rendered_string_view_projection(rendered: &str) -> Option<RustExpr> {
     (rust_expr_is_string_view_projection(&recovered)
         || rust_expr_is_deref_string_view_projection(&recovered))
     .then_some(recovered)
+
 }
 
 fn rendered_expr_is_already_owned_string_recovery(rendered: &str) -> bool {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let trimmed = rendered.trim();
     let recovered = rendered_projection_or_raw_leaf(trimmed);
     !recovered.is_raw_leaf()
-        && emit::emit_expr(&recovered) == trimmed
+        && crate::emit::emit_expr(&recovered) == trimmed
         && !rust_expr_contains_raw_leaf(&recovered)
         && rust_expr_is_zero_arg_method_call(&recovered, "to_string")
+
 }
 
 /// A String view produced by an adapter, tagged so the next consumer does not
@@ -15495,6 +15584,8 @@ fn concrete_facade_value_block_expr(expr: RustExpr, target_type: &str) -> RustEx
 }
 
 fn concrete_facade_borrow_block_to_value_expr(expr: RustExpr) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(concrete_facade_borrow_block_to_value_expr(*expr)); }
+
     match expr {
         RustExpr::Shaped {
             shape: RustExprShape::Borrowed,
@@ -15657,6 +15748,7 @@ fn strip_terminal_optional_mut_borrow_projection(expr: RustExpr) -> RustExpr {
             args,
         } if method == "as_mut" && args.is_empty() => *receiver,
         RustExpr::Shaped { expr, .. } => strip_terminal_optional_mut_borrow_projection(*expr),
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(strip_terminal_optional_mut_borrow_projection(*expr)), 
         RustExpr::Grouped(expr) => strip_terminal_optional_mut_borrow_projection(*expr),
         other => other,
     }
@@ -15675,6 +15767,8 @@ fn slot_shapes_match_ignoring_identity(actual: &RustSlotShape, target: &RustSlot
 /// Remove a stale required-value borrow applied after an optional payload was
 /// already projected to `Option<&dyn Trait>`.
 pub(crate) fn strip_redundant_optional_projected_dyn_borrow(expr: RustExpr) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(strip_redundant_optional_projected_dyn_borrow(*expr)); }
+
     match expr {
         RustExpr::Shaped {
             shape,
@@ -15952,8 +16046,11 @@ fn opaque_raw_method_receiver(expr: RustExpr) -> RustExpr {
 }
 
 fn recover_rendered_method_receiver_expr(rendered: &str) -> Option<RustExpr> {
+    // Pure plaintext recovery: its parser cannot create selected runtime annotations.
+
     let recovered = rendered_projection_or_raw_leaf(rendered);
-    (!recovered.is_raw_leaf() && emit::emit_expr(&recovered) == rendered).then_some(recovered)
+    (!recovered.is_raw_leaf() && crate::emit::emit_expr(&recovered) == rendered).then_some(recovered)
+
 }
 
 fn rendered_projection_or_raw_leaf(rendered: &str) -> RustExpr {
@@ -16712,7 +16809,10 @@ fn rendered_field_place_projection(rendered: &str) -> Option<RustExpr> {
 }
 
 fn rust_expr_is_assignment_place_projection(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_expr_is_assignment_place_projection(runtime_inner); }
+
     match expr.unshaped() {
+        RustExpr::WithRuntime { expr, .. } => rust_expr_is_assignment_place_projection(expr),
         RustExpr::Var(..)
         | RustExpr::Path(..)
         | RustExpr::GenericPath { .. }
@@ -17057,10 +17157,14 @@ fn borrowed_collect_clone_compat_projection(
     collect_method: &str,
     policy: &CloneRecoveryPolicy,
 ) -> Option<RustExpr> {
+    let runtime_builder = crate::runtime_support::FragmentBuilder::new(None);
+    let runtime_fragments = &runtime_builder;
+    let runtime_value = (|| {
+
     let recovered = match expr.unshaped() {
         RustExpr::Raw(rendered) => {
             let recovered = rendered_projection_or_raw_leaf(rendered);
-            if recovered.is_raw_leaf() || emit::emit_expr(&recovered) != rendered.trim() {
+            if recovered.is_raw_leaf() || runtime_fragments.render_expr(&recovered) != rendered.trim() {
                 return None;
             }
             recovered
@@ -17072,6 +17176,9 @@ fn borrowed_collect_clone_compat_projection(
     }
     rust_expr_collect_call_receiver(&recovered, collect_method)
         .map(|iterator| borrowed_collect_clone_projection(iterator, collect_method, policy))
+
+    })();
+    runtime_builder.finish(runtime_value)
 }
 
 fn rust_expr_is_cloned_collect_call(expr: &RustExpr, collect_method: &str) -> bool {
@@ -17220,6 +17327,14 @@ fn recover_as_str_receiver_projection(expr: RustExpr) -> RustExpr {
 }
 
 fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
+    if let RustExpr::WithRuntime { expr, needs } = expr { return needs.preserve(apply_one(*expr, coercion)); }
+    // Conversion construction is pure. Preserve only the actual operand of
+    // this selected conversion; no planning alternative touches a frame sink.
+    let inherited = crate::runtime_support::RuntimeNeeds::of_expr(&expr);
+    inherited.preserve(apply_one_inner(expr, coercion))
+}
+
+fn apply_one_inner(expr: RustExpr, coercion: &Coercion) -> RustExpr {
     match coercion {
         Coercion::Identity => expr,
         Coercion::UnsupportedNativeAllocation { message } => {
@@ -17462,15 +17577,18 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
                 (SyncView, true) => "java_erase_sync_sequence_view",
                 (LocalView, true) => return crate::unsupported::compile_error_expr("local CharSequence cannot acquire a synchronized owner after erasure"),
             };
-            function_call_projection(RustExpr::path([function]), vec![expr])
+            crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedSequenceFactories)
+                .preserve(function_call_projection(RustExpr::path([function]), vec![expr]))
         }
-        Coercion::CheckedSequenceCast { synchronized } => RustExpr::shaped(
+        Coercion::CheckedSequenceCast { synchronized } => crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::ErasedSequenceFactories,
+        ).preserve(RustExpr::shaped(
             RustExprShape::CheckedErasedSequenceView,
-            unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+            recover_fresh_result_or_panic_uncaught_java_exception(function_call_projection(
                 RustExpr::path([if *synchronized { "java_sync_erased_sequence_non_null_cast_result" } else { "java_erased_sequence_non_null_cast_result" }]),
                 vec![zero_arg_method_projection(expr, "as_ref")],
             )),
-        ),
+        )),
         Coercion::BoxCanonicalErasedHeader=>erased_object_box_projection(expr),
         Coercion::LocalizeCanonicalErasedHeader=>zero_arg_method_projection(expr,"local_view"),
         Coercion::EraseSynchronizedObject => {
@@ -17496,7 +17614,7 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
                     zero_arg_method_projection(view, "original_reference")
                 } else {
                     RustExpr::shaped(RustExprShape::CheckedReferenceArrayView,
-                        unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+                        recover_fresh_result_or_panic_uncaught_java_exception(function_call_projection(
                             RustExpr::path(["java_erase_sync_reference_array_view"]), vec![view],
                         )))
                 };
@@ -17514,7 +17632,7 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
         Coercion::LocalizeSynchronizedObject => erased_object_box_projection(expr),
         Coercion::ReferenceArrayDomainView { sync } => RustExpr::shaped(
             RustExprShape::CheckedReferenceArrayView,
-            unwrap_result_or_panic_uncaught_java_exception(function_call_projection(
+            recover_fresh_result_or_panic_uncaught_java_exception(function_call_projection(
                 RustExpr::path([if *sync { "java_reference_array_sync_view_result" } else { "java_reference_array_local_view_result" }]),
                 vec![force_shared_borrow_projection(expr)],
             )),
@@ -18468,8 +18586,10 @@ fn to_owned_sequence_method_receiver(expr: RustExpr) -> RustExpr {
 }
 
 fn rust_owned_sequence_receiver_needs_parentheses(expr: &RustExpr) -> bool {
+    if let RustExpr::WithRuntime { expr: runtime_inner, .. } = expr { return rust_owned_sequence_receiver_needs_parentheses(runtime_inner); }
+
     match expr {
-        RustExpr::Shaped { expr, .. } => rust_owned_sequence_receiver_needs_parentheses(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => rust_owned_sequence_receiver_needs_parentheses(expr),
         RustExpr::Raw(..) => false,
         RustExpr::Field(_, _)
         | RustExpr::Call { .. }
@@ -31932,6 +32052,45 @@ mod tests {
             let rendered = emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(fresh));
             assert_eq!(rendered.matches("unwrap_or_else").count(), 2, "each distinct Result is discharged once: {rendered}");
         }
+    }
+
+    #[test]
+    fn selected_fresh_result_recovers_live_operands_then_its_own_boundary() {
+        let inner = || function_call_projection(RustExpr::path(["read"]), Vec::new());
+        for argument in [false, true] {
+            for decorated in [false, true] {
+                let operand = RustExpr::Try(Box::new(inner()));
+                let operand = if decorated {
+                    crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedSequenceFactories).preserve(operand)
+                } else { operand };
+                let fresh = if argument {
+                    function_call_projection(RustExpr::path(["fresh"]), vec![operand])
+                } else { method_call_projection(operand, "fresh", Vec::new()) };
+                let recovered = recover_fresh_result_or_panic_uncaught_java_exception(fresh);
+                let text = emit::emit_expr(&recovered);
+                assert_eq!(text.matches("unwrap_or_else").count(), 2, "{text}");
+                assert!(!recovered.has_unbound_try(), "{text}");
+                assert!(rust_expr_is_result_panic_recovered(&recovered));
+                assert_eq!(crate::runtime_support::RuntimeNeeds::of_expr(&recovered).is_empty(), !decorated);
+                assert_eq!(emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(recovered)), text);
+            }
+        }
+        for ordering in 0..3 {
+            let path = RustExpr::Raw("Owner::member".into());
+            let needs = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedSequenceFactories);
+            let decorated = match ordering {
+                0 => RustExpr::shaped(RustExprShape::Borrowed, needs.preserve(path)),
+                1 => needs.preserve(RustExpr::shaped(RustExprShape::Borrowed, path)),
+                _ => RustExpr::shaped(RustExprShape::Borrowed, needs.preserve(RustExpr::shaped(RustExprShape::Borrowed, path))),
+            };
+            let projected = associated_path_view_projection(decorated);
+            assert!(matches!(projected.unshaped(), RustExpr::Path(segments) if segments == &["Owner", "member"]));
+            assert!(crate::runtime_support::RuntimeNeeds::of_expr(&projected).contains(crate::runtime_support::RuntimeNeed::ErasedSequenceFactories));
+        }
+        // The generic helper still only recovers operands of an infallible
+        // value expression. A deferred closure keeps its own boundary.
+        let value = RustExpr::Binary { op: "+".into(), left: Box::new(RustExpr::Literal("1".into())), right: Box::new(RustExpr::Try(Box::new(inner()))) };
+        assert_eq!(emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(value)).matches("unwrap_or_else").count(), 1);
     }
 
     #[test]

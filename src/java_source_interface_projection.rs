@@ -4,7 +4,7 @@
 #[derive(Clone, Default)]
 pub struct JavaSyncSourceInterfaceProjections {
     factories:
-        std::sync::Arc<std::collections::HashMap<std::any::TypeId, std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + Send + Sync>>>,
+        std::sync::Arc<std::collections::HashMap<std::any::TypeId, std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync>>>,
 }
 impl std::fmt::Debug for JavaSyncSourceInterfaceProjections {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -20,13 +20,13 @@ impl JavaSyncSourceInterfaceProjections {
     pub fn with_factory<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + Send + Sync + 'static,
+        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let key = std::any::TypeId::of::<T>();
         if !self.factories.contains_key(&key) {
             // Only the captured factory is transferable. Its ephemeral output
             // may be a local Box<dyn Trait>/Rc view created on the querying thread.
-            let erased: std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + Send + Sync> =
+            let erased: std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync> =
                 std::sync::Arc::new(move || Box::new(factory()));
             std::sync::Arc::make_mut(&mut self.factories).insert(key, erased);
         }
@@ -87,7 +87,7 @@ impl JavaSourceInterfaceProjections {
     pub fn with_synchronized_factory<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + Send + Sync + 'static,
+        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if !self.contains::<T>() {
             self.synchronized = self.synchronized.with_factory(factory);
@@ -110,14 +110,14 @@ impl JavaSourceInterfaceProjections {
 fn java_erased_reference_transport_inner(value: &dyn std::any::Any) -> Option<&dyn std::any::Any> {
     if let Some(boxed) = value.downcast_ref::<Box<dyn std::any::Any>>() {
         Some(boxed.as_ref())
-    } else if let Some(boxed) = value.downcast_ref::<Box<dyn std::any::Any + Send + Sync>>() {
+    } else if let Some(boxed) = value.downcast_ref::<Box<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>>() {
         Some(boxed.as_ref())
     } else if let Some(shared) = value.downcast_ref::<std::rc::Rc<Box<dyn std::any::Any>>>() {
         Some(shared.as_ref().as_ref())
     } else if let Some(shared) = value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>() {
         Some(shared.as_ref().as_ref())
     } else if let Some(shared) =
-        value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any + Send + Sync>>>()
+        value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>>>()
     {
         Some(shared.as_ref().as_ref())
     } else {
@@ -213,7 +213,7 @@ impl JavaErasedValue {
     pub fn with_synchronized_source_interface_projection<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + Send + Sync + 'static,
+        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if java_source_interface_projection_type_test::<T, Self>(&self).is_none() {
             self.source_interfaces = self.source_interfaces.with_synchronized_factory(factory);
@@ -231,7 +231,7 @@ impl JavaSyncErasedReference {
     pub fn with_source_interface_projection<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + Send + Sync + 'static,
+        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if java_source_interface_projection_type_test::<T, Self>(&self).is_none() {
             self.source_interfaces = self.source_interfaces.with_factory(factory);
@@ -245,12 +245,12 @@ impl JavaSyncErasedReference {
         java_source_interface_projection_type_test::<T, Self>(self) == Some(true)
     }
 }
-impl JavaErasedObjectBorrow for Box<dyn std::any::Any + Send + Sync> {
+impl JavaErasedObjectBorrow for Box<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync> {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any {
         self
     }
 }
-impl JavaErasedObjectBorrow for std::sync::Arc<Box<dyn std::any::Any + Send + Sync>> {
+impl JavaErasedObjectBorrow for std::sync::Arc<Box<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>> {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any {
         self
     }
@@ -261,6 +261,6 @@ impl JavaErasedObjectBorrow for std::sync::Arc<Box<dyn std::any::Any + Send + Sy
 pub trait JavaAnonymousOriginalReference {
     fn java_anonymous_original_reference(&self) -> JavaErasedValue;
 }
-pub trait JavaSyncAnonymousOriginalReference: Send + Sync {
+pub trait JavaSyncAnonymousOriginalReference: ::std::marker::Send + ::std::marker::Sync {
     fn java_sync_anonymous_original_reference(&self) -> JavaSyncErasedReference;
 }

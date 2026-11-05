@@ -1685,6 +1685,54 @@ impl SignatureReportCount {
     }
 }
 
+/// Collection-epoch layout projection only: no header, copy or emission authority.
+#[derive(Debug, Clone, Default)]
+struct ImmutableStringAllocationProjection {
+    endpoints: HashSet<(SignatureDependencyNode, Vec<usize>)>,
+}
+
+impl ImmutableStringAllocationProjection {
+    fn collect(slots: &[crate::source_generic_allocations::GenericAllocationSlot], facts: &FactSet) -> Self {
+        fn walk(ty: &JavaType, path: &mut Vec<usize>, slot: &crate::source_generic_allocations::GenericAllocationSlot,
+            facts: &EffectiveFacts<'_>, endpoints: &mut HashSet<(SignatureDependencyNode, Vec<usize>)>) {
+            // Validate the raw shell BEFORE read projection: the ordinary
+            // nullable constructor is idempotent and would hide malformed IR.
+            let mut child = ty;
+            let mut nullable = false;
+            loop {
+                match child {
+                    JavaType::Nullable(inner) => {
+                        if nullable { return; }
+                        nullable = true; child = inner;
+                    }
+                    JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner))) => child = inner,
+                    _ => break,
+                }
+            }
+            let scoped = matches!(child, JavaType::Named { name, .. } | JavaType::Unknown(name)
+                if !name.contains('.') && slot.scope.contains(name));
+            if scoped { return; }
+            if crate::native_jdk_string::allocation_owner_at_path(&slot.ty, path, facts).is_some() {
+                endpoints.insert((slot.node.clone(), path.clone()));
+            }
+            match child {
+                JavaType::Array(element) => { path.push(0); walk(element, path, slot, facts, endpoints); path.pop(); }
+                JavaType::Named { args, .. } => for (index, arg) in args.iter().enumerate() {
+                    path.push(index); walk(arg, path, slot, facts, endpoints); path.pop();
+                },
+                _ => {}
+            }
+        }
+        let effective = EffectiveFacts::new(facts);
+        let mut result = Self::default();
+        for slot in slots { walk(&slot.ty, &mut Vec::new(), slot, &effective, &mut result.endpoints); }
+        result
+    }
+    fn contains(&self, node: &SignatureDependencyNode, path: &[usize]) -> bool {
+        self.endpoints.contains(&(node.clone(), path.to_vec()))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SignatureConstraintState {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
@@ -1702,8 +1750,12 @@ pub struct SignatureConstraintState {
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
     intrinsic_reference_storage_endpoints: Arc<HashSet<NativeCollectionStorageEndpoint>>,
     concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    // Current source storage discharges only derived domain transfer. This is
+    // not native payload permission and is replaced at every context install.
+    source_reference_domains: Arc<HashMap<SignatureDependencyNode, crate::storage_strategy::StoragePlacement>>,
     method_allocation_slots: Arc<
         HashMap<SignatureDependencyNode, crate::source_generic_allocations::GenericAllocationSlot>,
     >,
@@ -2531,6 +2583,14 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
         support_program, progress_sink, None, None)
 }
 
+#[cfg(test)]
+pub(crate) fn solve_signatures_with_actual_emission(
+    program:&Program, representations:&RepresentationPlan, usage:&UsageFacts,
+    facts:&FactSet, scope:&crate::source_emission::SourceEmissionPlan,
+)->SignaturePlan {
+    solve_signatures_with_source_protocol_context(program,representations,usage,facts,program,None,None,Some(scope)).plan
+}
+
 fn solve_signatures_with_source_protocol_context(
     program: &Program, representations: &RepresentationPlan, usage: &UsageFacts,
     facts: &FactSet, support_program: &Program,
@@ -2610,7 +2670,7 @@ fn solve_signature_round_with_protocol_items(
     let owner_alias_topology = build_source_owner_alias_receiver_topology(&constraints);
     constraints.rebuild_method_lookup_index();
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
-    install_source_generic_allocation_edges(support_program, usage, facts, &mut constraints);
+    install_source_generic_allocation_edges_with_representations(support_program, usage, facts, Some(representations), &mut constraints);
     let collect_constraints_ms = collect_start.elapsed().as_millis();
     emit_signature_solver_progress(
         progress_sink,
@@ -2903,7 +2963,7 @@ fn collect_signature_constraints_with_optional_representations(
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
     seed_native_list_projection_slots(&mut constraints, usage);
     seed_native_external_returns(program, &mut constraints, usage, facts);
-    install_source_generic_allocation_edges(program, usage, facts, &mut constraints);
+    install_source_generic_allocation_edges_with_representations(program, usage, facts, representations, &mut constraints);
     constraints
 }
 
@@ -3116,7 +3176,41 @@ fn install_source_generic_allocation_edges(
     facts: &FactSet,
     constraints: &mut SignatureConstraintState,
 ) {
+    install_source_generic_allocation_edges_with_representations(program, usage, facts, None, constraints);
+}
+
+fn install_source_generic_allocation_edges_with_representations(
+    program: &Program, usage: &UsageFacts, facts: &FactSet,
+    representations: Option<&RepresentationPlan>, constraints: &mut SignatureConstraintState,
+) {
     let slots = source_generic_allocation_slots(program, constraints);
+    let source_identities = crate::resolve::source_type_identity_aliases(program);
+    constraints.source_reference_domains = Arc::new(slots.iter().filter_map(|slot| {
+        let source_ty = match &slot.ty {
+            JavaType::Nullable(inner) => inner.as_ref(),
+            other => other,
+        };
+        let JavaType::Named { name, .. } = source_ty else { return None; };
+        if slot.scope.iter().any(|binder| binder == name)
+            || !EffectiveFacts::new(facts).has_parsed_source_definition(&slot.ty) { return None; }
+        let owner = crate::resolve::resolve_qualified_source_alias(name, &|key|
+            source_identities.aliases.get(key).and_then(Option::as_deref))?;
+        // A foreign backend cannot borrow canonical source-header authority.
+        let effective = EffectiveFacts::new(facts);
+        if effective.external_crate_rust_type_name_for(name).is_some()
+            || effective.external_crate_rust_type_name_for(owner).is_some() { return None; }
+        // A stale or absent representation cannot discharge a Sync demand.
+        // The shared canonical source ABI must be current in both plans.
+        let physical = representations?.storage_placement_for(owner);
+        let observed = facts.storage_placement_for(owner);
+        (physical == observed && physical.is_implemented() && physical.shared())
+            .then(|| (slot.node.clone(), physical))
+    }).collect());
+    // Replace on every collection/support-universe reinstall. Never propagate
+    // this authority along allocation edges or retain a previous facts epoch.
+    constraints.immutable_string_allocation_projection = Arc::new(
+        ImmutableStringAllocationProjection::collect(&slots, facts),
+    );
     let declared = program_declared_source_type_names(program);
     constraints.concrete_source_reference_slots = Arc::new(slots.iter().filter(|slot| {
         !java_type_name(&slot.ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
@@ -8724,19 +8818,25 @@ fn native_reference_allocation_transfer_allowed(
     target: &SignatureDependencyNode,
     requirement: &SignatureConstraint,
 ) -> bool {
-    if matches!(requirement, SignatureConstraint::RequiredNativeAllocation(placement) if !placement.sync())
+    if let SignatureConstraint::RequiredNativeAllocation(requested) = requirement
         && constraints.concrete_source_reference_slots.contains(target)
     {
-        // A local erased header's retention does not impose a native payload
-        // shell on a narrowed source class/interface. Canonical source owner
-        // placement and retained-provider obligations remain separate.
-        return false;
+        // Root retention addresses the existing canonical source header, not
+        // a native payload shell. Sync can cross this boundary only after the
+        // source-provider joint fixed point has established its real domain.
+        let source_domain_satisfies = constraints.source_reference_domains.get(target)
+            .is_some_and(|physical| (!requested.shared() || physical.shared())
+                && (!requested.sync() || physical.sync()));
+        if !requested.sync() || source_domain_satisfies { return false; }
     }
     let path = match requirement {
         SignatureConstraint::RequiredNativeAllocation(_) => &[][..],
         SignatureConstraint::RequiredNestedNativeAllocation { path, .. } => path.as_slice(),
         _ => return true,
     };
+    if constraints.immutable_string_allocation_projection.contains(target, path) {
+        return false;
+    }
     // Scalar inputs to boxing and immutable String inputs to retained
     // protocols do not acquire the produced reference's allocation layout.
     // Project at the transfer boundary; malformed explicit String allocation
@@ -11576,6 +11676,9 @@ fn propagate_method_field_storage_constraints(
                     {
                         continue;
                     }
+                    if method_binding_fact_dependency_node(constraints, &method_key, binding)
+                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, &constraint))
+                    { continue; }
                     pending.push((method_key.clone(), binding.clone(), constraint.clone()));
                 }
             }
@@ -11621,6 +11724,9 @@ fn propagate_constructor_field_storage_constraints(
                     {
                         continue;
                     }
+                    if constructor_binding_fact_dependency_node(constraints, &key, binding)
+                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, &constraint))
+                    { continue; }
                     pending.push((key.clone(), binding.clone(), constraint.clone()));
                 }
             }
@@ -12664,12 +12770,12 @@ fn normalize_borrowed_slice_param_constraints(constraints: &mut Vec<SignatureCon
 fn normalize_param_borrowed_slice_constraints(
     param: &Param,
     constraints: &mut Vec<SignatureConstraint>,
-    _facts: &FactSet,
+    facts: &FactSet,
 ) {
     if param.is_varargs && java_varargs_erased_object_carrier_type(&param.ty) {
         return;
     }
-    if param.ty == JavaType::String {
+    if EffectiveFacts::new(facts).native_jdk_string_owner(&param.ty).is_some() {
         // String views now retain the selected reference carrier. The old
         // identity-mode workaround forced every parameter owned because a
         // borrowed view otherwise erased the object into &str. Reuse normal
@@ -13974,7 +14080,7 @@ fn native_contract_inventory(
     // root can require a synchronized erased child even without an explicit
     // constraint at child[1]. This demand belongs to a proven source header,
     // never to the native payload of an unrelated typed child.
-    let erased_header_domain = |node: &SignatureDependencyNode, root: &JavaType, path: &[usize]| {
+    let physical_header_root = |node: &SignatureDependencyNode, root: &JavaType| {
         let mut physical = RustSlotShape::for_storage(root.clone());
         for requirement in collection_storage_node_constraints(constraints, node).unwrap_or_default() {
             match requirement {
@@ -13984,7 +14090,10 @@ fn native_contract_inventory(
                 _ => {},
             }
         }
-        crate::shape_projection::native_map_erased_value_header_domain(&physical, path, facts, representations)
+        physical
+    };
+    let erased_header_domain = |node: &SignatureDependencyNode, root: &JavaType, path: &[usize]| {
+        crate::shape_projection::native_map_erased_value_header_domain(&physical_header_root(node, root), path, facts, representations)
     };
     let exact_source = |name: &str, decl: &TypeDecl| {
         crate::resolve::resolve_qualified_source_alias(name, &|key| source_identities.aliases.get(key).and_then(Option::as_deref))
@@ -14068,6 +14177,53 @@ fn native_contract_inventory(
     }
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { map_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
+    }
+    // Array retention is a separate structural premise from selected Map
+    // stores. Source identity always belongs to the producer's scope.
+    let mut array_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
+        for (source_owner, source_ty, source, target) in body.native_array_source_header_retentions() {
+            let Some(target_node) = collection_storage_slot_dependency_node(constraints, body, &caller, target) else { continue; };
+            let Some(target_slot) = slots.iter().find(|slot| slot.node == target_node) else { continue; };
+            // A bound parameter named Object is not java.lang.Object. The
+            // complete declaration scope includes unbounded binders omitted
+            // by the older bound-only expression TypeEnv.
+            let JavaType::Array(component) = crate::types::without_nullable(&target.root_ty) else { continue; };
+            if java_type_name_for_signature_dispatch(component).is_some_and(|name| target_slot.scope.iter().any(|binder| binder == name)) { continue; }
+            let Some(domain) = crate::shape_projection::native_array_erased_element_header_domain(&physical_header_root(&target_node, &target_slot.ty), &target.path, facts, representations) else { continue; };
+            // Never re-resolve a producer's class from the destination owner.
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, "", source_owner) else { continue; };
+            if !exact_source(source_owner, decl)
+                || !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+                || !decl.type_params.is_empty()
+            { continue; }
+            let target_key = NativeSlotKey { node: target_node, path: target.path.clone() };
+            let key = if let Some(source) = source {
+                let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, source) else { continue; };
+                let Some(slot) = slots.iter().find(|slot| slot.node == node) else { continue; };
+                if java_type_name_for_signature_dispatch(source_ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name)) { continue; }
+                let key = NativeSlotKey { node, path: source.path.clone() };
+                key
+            } else { target_key.clone() };
+            inventory.array_source_header_retentions.push((key.clone(), target_key));
+            if !inventory.source_protocol_providers.iter().any(|provider| provider.slot == key && provider.type_name == decl.name) {
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                    slot: key.clone(), type_name: decl.name.clone(),
+                    physical: crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name)),
+                });
+                inventory.source_storage_instances.push((source_owner.clone(), source_ty.clone()));
+            }
+            inventory.requirements.push(NativeRequirement { slot: key, placement: domain });
+        }
+    };
+    for (key, body) in usage.method_entries() {
+        if let Some(key) = method_key_for_usage(constraints, key) { array_header_retention(body, SignatureCallableKey::Method(key)); }
+    }
+    for (key, body) in usage.constructor_entries() {
+        let key = ConstructorKey::from_usage_key(key);
+        if constraints.constructors.contains_key(&key) { array_header_retention(body, SignatureCallableKey::Constructor(key)); }
+    }
+    for (key, body) in usage.field_initializer_entries() {
+        if constraints.fields.contains_key(key) { array_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
     for slot in &slots {
         for requirement in
@@ -19263,6 +19419,21 @@ pub fn field_shape_constraints_with_facts(
             NullabilityState::MaybeNull,
         ));
     }
+    // Enum payloads are allocated with Java defaults before any constructor
+    // or field initializer runs. A completed non-null field fact cannot remove
+    // that physical null value, including for final source-interface fields.
+    // Keep the logical completion facts intact; every getter/setter and the
+    // captured assignment place consume this same solved storage shape.
+    if ty.kind == crate::java_ir::TypeKind::Enum
+        && crate::constructor_plan::enum_requires_instance_initialization(ty)
+        && !field.modifiers.contains(&Modifier::Static)
+        && java_type_can_be_null(&field.ty)
+    {
+        push_unique_signature_constraints(
+            &mut constraints,
+            &[SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)],
+        );
+    }
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     // Stateful enum payloads are process-wide even when the enclosing Java
     // program contains no explicit threads or static field declaration here.
@@ -20168,7 +20339,7 @@ fn constrained_field_shape(
     // otherwise an alias such as `List<T>` can be `Vec<Option<T>>` at the
     // constructor boundary but `Vec<T>` in the field it initializes.
     let mut constraints = constraints.to_vec();
-    if java_ty == &JavaType::String {
+    if EffectiveFacts::new(facts).native_jdk_string_owner(java_ty).is_some() {
         // Object-boundary uses erase the value at that boundary, not the
         // declared String storage. Keep the same carrier as String parameters
         // so nullable field copies retain reference identity and are cloneable.
@@ -20355,7 +20526,7 @@ fn assignment_targets_field(target: &Expr, field_name: &str) -> bool {
 fn expr_assigns_field(expr: &Expr, field_name: &str) -> bool {
     match expr {
         Expr::Binary {
-            op: BinaryOp::Assign,
+            op: BinaryOp::Assign | BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
@@ -22478,6 +22649,7 @@ fn source_return_expr_nullability_state(
     refinements: &HashSet<String>,
 ) -> NullabilityState {
     match expr {
+        Expr::Binary {op:BinaryOp::CompoundAssign(_),..} => NullabilityState::DefinitelyNonNull,
         Expr::Binary {
             op: BinaryOp::Assign,
             right,
@@ -23214,6 +23386,7 @@ fn collect_null_comparison_assignment(
 
 fn source_expr_nullability_state(expr: &Expr) -> Option<NullabilityState> {
     match expr {
+        Expr::Binary {op:BinaryOp::CompoundAssign(_),..} => Some(NullabilityState::DefinitelyNonNull),
         Expr::Binary {
             op: BinaryOp::Assign,
             right,
@@ -25490,6 +25663,67 @@ fn next_local_binding_id(
 
 #[cfg(test)]
 mod tests {
+    mod stored_reference_array_return_contracts {
+        use super::super::*;
+        use crate::slot_shape::ViewShape;
+
+        #[test]
+        fn object_array_getters_finalize_the_same_owned_view_as_fields_and_aliases() {
+            let parsed = crate::parser::parse_java_source(include_str!(
+                "../tests/fixtures/ReferenceArrayShorthandBirthProbe.java"
+            ));
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+            let symbols = crate::resolve::source_symbols_from_program(&parsed.program);
+            let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+                &parsed.program, parsed.diagnostics, &symbols, &facts,
+            );
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            facts.extend_from(resolved.facts);
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program, &facts, &FactSet::default(),
+            );
+            let mut facts = semantic.facts;
+            let mut reps = crate::representation::plan_representations(&resolved.program, &facts);
+            let plan = solve_signatures_and_provider_storage(
+                &resolved.program, &mut reps, &semantic.usage, &mut facts, &resolved.program, None,
+            ).into_parts().0;
+            let owner = resolved.program.types.iter().find(|ty|
+                ty.name == "ReferenceArrayShorthandBirthProbe").unwrap();
+            // Locate getters by their real field-return body, not their Rust spelling.
+            let mut getters = 0;
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                let Some(Stmt::Return(Some(Expr::Var(field_name)))) = method.body.as_ref()
+                    .and_then(|body| body.statements.first()) else { continue; };
+                if !matches!(field_name.as_str(), "values" | "empty") { continue; }
+                let field = owner.members.iter().find_map(|member| match member {
+                    Member::Field(field) if field.name == *field_name => Some(field), _ => None,
+                }).unwrap();
+                let stored = plan.required_declared_field_shape(owner, field);
+                let returned = plan.required_method_signature(owner, method).return_shape().unwrap();
+                assert_eq!(stored.view, ViewShape::ReferenceArray);
+                assert_eq!(returned.view, ViewShape::ReferenceArray, "{field_name}: {returned:?}");
+                assert_eq!(returned.ownership, OwnershipShape::Owned);
+                let render = |shape: &RustSlotShape| crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape, &facts, &reps);
+                assert_eq!(render(returned), render(&stored), "getter must transport the actual stored header");
+                getters += 1;
+            }
+            assert_eq!(getters, 2);
+            // Final view selection remains source- and binder-sensitive.
+            let parsed = crate::parser::parse_java_source("class Object {} class Local { Object[] get(Object[] x){return x;} <Object> Object[] bound(Object[] x){return x;} java.lang.Object[] platform(java.lang.Object[] x){return x;} }");
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &resolved.facts, &crate::stdlib::rust_stdlib_signature_facts());
+            let reps = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+            let plan = solve_signatures_with_facts(&resolved.program, &reps, &semantic.usage, &semantic.facts);
+            let owner = resolved.program.types.iter().find(|ty| ty.name == "Local").unwrap();
+            for member in &owner.members {
+                let Member::Method(method) = member else { continue; };
+                let shape = plan.required_method_signature(owner, method).return_shape().unwrap();
+                assert_eq!(shape.view == ViewShape::ReferenceArray, method.name == "platform", "{}: {shape:?}", method.name);
+            }
+        }
+    }
+
     // Test-only physical-tree notation. Java parser source snippets remain Java.
     pub(super) fn storage_type(text: &str) -> crate::java_ir::JavaType {
         fn project(ty: crate::java_ir::JavaType) -> crate::java_ir::JavaType {
@@ -38863,7 +39097,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_members(
 fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut HashSet<String>) {
     match expr {
         Expr::Binary {
-            op: BinaryOp::Assign,
+            op: BinaryOp::Assign | BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
@@ -39167,7 +39401,7 @@ fn collect_array_element_mutated_names_from_stmts(
 fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut HashSet<String>) {
     match expr {
         Expr::Binary {
-            op: BinaryOp::Assign,
+            op: BinaryOp::Assign | BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
@@ -39737,7 +39971,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
             collect_mutated_local_names_from_expr(expr, mutated);
         }
         Expr::Binary {
-            op: BinaryOp::Assign,
+            op: BinaryOp::Assign | BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
@@ -41257,6 +41491,25 @@ fn java_types_match_with_external_aliases(left: &JavaType, right: &JavaType) -> 
 }
 
 fn constrained_return_shape(
+    ty: &TypeDecl,
+    method: &MethodDecl,
+    representations: &RepresentationPlan,
+    method_constraints: Option<&MethodConstraintSet>,
+    constraints: &[SignatureConstraint],
+    facts: &FactSet,
+    type_param_scope: TypeParamScope<'_>,
+) -> Option<RustSlotShape> {
+    let mut shape = constrained_return_shape_before_stored_view(
+        ty, method, representations, method_constraints, constraints, facts, type_param_scope,
+    )?;
+    // A return transports the same Java array reference as fields and locals.
+    // Ownership/materialization may choose Native internally; apply the actual
+    // platform Object[] operation ABI after every return-shape path settles.
+    crate::java_reference_array_plan::select_stored_view(&mut shape, facts, type_param_scope);
+    Some(shape)
+}
+
+fn constrained_return_shape_before_stored_view(
     ty: &TypeDecl,
     method: &MethodDecl,
     representations: &RepresentationPlan,
@@ -43190,5 +43443,674 @@ mod source_array_query_signature_contracts {
         let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,m).unwrap().params()[0].shape();let element=crate::conversion_plan::optional_element_slot_shape_with_facts(shape,shape.optional_element_type().unwrap(),&f);
         assert!(matches!(element.view,ViewShape::ArrayRootQuery(_)));assert_eq!(element.ownership,OwnershipShape::SharedBorrow);assert_eq!(element.borrow_target,crate::slot_shape::BorrowTarget::Carrier);
         assert_eq!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&element,&f,&r)),"&dyn JavaArrayRootQuery");
+    }
+}
+
+#[cfg(test)]
+mod array_source_header_retention_contracts {
+    use super::*;
+    fn solve(source: &str) -> (Program, SignaturePlan, FactSet, RepresentationPlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts);
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        let mut reps = crate::representation::plan_representations(&resolved.program, &facts);
+        let plan = solve_signatures_and_provider_storage(&resolved.program, &mut reps, &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+        (resolved.program, plan, facts, reps)
+    }
+    fn source_provider<'a>(plan: &'a SignaturePlan, name: &str) -> &'a crate::plan_contracts::SourceProtocolProviderPlacement {
+        plan.native_contracts.source_protocol_providers.iter().find(|p|p.type_name.ends_with(name)).expect("actual source provider")
+    }
+    #[test]
+    fn selected_assignment_rows_use_existing_nullable_nested_header_storage_and_factory() {
+        let source=r#"class SelectedRowStorage {
+            static int[][] cache=new int[2][2];
+            static int compound(int[][] matrix,int i,int j,int value){return matrix[i][j]+=value;}
+            static int plain(int[][] matrix,int i,int j,int value){return matrix[i][j]=value;}
+            static int sync(){return cache[0][0]+=1;}
+        }"#;
+        let (program,plan,facts,reps)=solve(source);
+        let owner=&program.types[0];
+        let expected_row=|sync|crate::rust_ir::RustType::Option(Box::new(crate::rust_ir::RustType::Generic{
+            base:if sync{"std::sync::Arc"}else{"std::rc::Rc"}.into(),
+            args:vec![crate::rust_ir::RustType::Generic{
+                base:if sync{"std::sync::Mutex"}else{"std::cell::RefCell"}.into(),
+                args:vec![crate::rust_ir::RustType::Vec(Box::new(crate::rust_ir::RustType::I32))],
+            }],
+        }));
+        for method in owner.members.iter().filter_map(|member|if let Member::Method(method)=member{Some(method)}else{None}) {
+            if !matches!(method.name.as_str(),"compound"|"plain"){continue;}
+            let root=plan.method_param_plans(owner,method).unwrap()[0].shape();
+            let row=crate::shape_projection::native_collection_stored_child_shape(root,0,&facts,&reps).expect("actual declared array row slot");
+            assert!(matches!(row.optional_element_type(),Some(JavaType::Array(_))),"retained row null shell must replace dense Array2: {root:?} -> {row:?}");
+            assert!(row.native_allocation.shared()&&!row.native_allocation.sync(),"local original row header: {row:?}");
+            let rust=crate::slot_render::rust_type_for_slot_with_facts_and_representations(&row,&facts,&reps);
+            assert_eq!(rust,expected_row(false),"actual nullable Local row header ABI");
+        }
+        let field=owner.members.iter().find_map(|member|if let Member::Field(field)=member{Some(field)}else{None}).unwrap();
+        let root=plan.required_declared_field_shape(owner,field);
+        let row=crate::shape_projection::native_collection_stored_child_shape(&root,0,&facts,&reps).unwrap();
+        assert!(row.native_allocation.shared()&&row.native_allocation.sync(),"actual static sink requires the existing Sync row domain: {row:?}");
+        let rust=crate::slot_render::rust_type_for_slot_with_facts_and_representations(&row,&facts,&reps);
+        assert_eq!(rust,expected_row(true),"actual nullable Sync row header ABI");
+        let translated=crate::translate_source(source);assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+        let owner=translated.rust.split("impl SelectedRowStorage").nth(1).expect("actual source implementation").split("\nimpl ").next().unwrap();
+        assert!(!owner.contains("compile_error!"),"{owner}");
+        assert!(!owner.contains("Array2"),"selected rows require independent row headers, not dense row selectors: {owner}");
+        assert!(owner.contains("repeat_with"),"factory must construct independent row allocations through the actual solved child slot: {owner}");
+    }
+
+    #[test]
+    fn array_source_header_retention_direct_local_birth_demands_header_without_native_object_shell() {
+        let (_,plan,facts,reps) = solve("class Owner { static class Cell { final int value; Cell(int v){value=v;} } Object[] values(){Object[] items={new Cell(1)};return items;} }");
+        let provider=source_provider(&plan,"Cell");
+        assert!(provider.physical.shared()); assert!(!provider.physical.sync());
+        assert!(!provider.physical.interior_mutable());
+        assert!(!plan.native_contracts.array_source_header_retentions.is_empty());
+        let report=plan.resolved_native_contracts(&facts).with_representations(&reps).check();
+        assert!(report.diagnostics.iter().all(|d|d.rule!="source_protocol_provider"),"{:?}",report.diagnostics);
+        let (_,target)=&plan.native_contracts.array_source_header_retentions[0];
+        let crate::plan_contracts::SlotResolution::Resolved(shape)=plan.native_contract_shape(&target.node) else{panic!("target")};
+        let child=crate::shape_projection::native_collection_stored_child_shape(shape,0,&facts,&reps).unwrap();
+        assert!(!child.native_allocation.shared(),"source header demand must not fabricate a Local Object native shell");
+    }
+    #[test]
+    fn array_source_header_retention_static_and_constructor_initializers_share_actual_domain() {
+        for source in [
+            "class Owner { static class Cell { int value; void set(){value++;} } static Object[] items={new Cell()}; }",
+            "class Owner { static class Cell {} static Object[] items=new Object[]{new Cell()}; }",
+            "class Owner { static class Cell {} Object[] items; Owner(){items=new Object[]{new Cell()};} }",
+        ] {
+            let (_,plan,_,_)=solve(source);
+            let provider=source_provider(&plan,"Cell");assert!(provider.physical.shared());
+            if source.contains("static Object[]") {assert!(provider.physical.sync());}
+        }
+    }
+    #[test]
+    fn array_source_header_retention_alias_and_producer_owner_do_not_promote_namesake() {
+        let (program,plan,_,_)=solve("class Producer { static class Cell {} } class Owner { static class Cell {} Object[] items(){Producer.Cell cell=new Producer.Cell();return new Object[]{cell};} }");
+        let producer=program.types.iter().find(|t|t.name=="Producer").unwrap();
+        let original=producer.members.iter().find_map(|m|if let Member::Type(t)=m{Some(t)}else{None}).unwrap();
+        assert!(plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name==original.name&&p.physical.shared()));
+        let owner=program.types.iter().find(|t|t.name=="Owner").unwrap();
+        let wrong=owner.members.iter().find_map(|m|if let Member::Type(t)=m{Some(t)}else{None}).unwrap();
+        assert!(!plan.native_contracts.source_protocol_providers.iter().any(|p|p.type_name==wrong.name));
+    }
+    #[test]
+    fn array_source_header_retention_rejects_binders_source_object_generic_and_unrelated_births() {
+        // Deliberately includes hostile IR parsed from illegal generic array
+        // creation: syntax/name resemblance must never mint native authority.
+        // Valid generic Java controls are separate below.
+        for source in [
+            "class Owner { static class Cell {} <Cell> Object[] values(Cell input){return new Object[]{input};} }",
+            "class Owner<Object> { static class Cell {} Object[] values(){return new Object[]{new Cell()};} }",
+            "class Owner { static class Object {} static class Cell extends Object {} Object[] values(){return new Object[]{new Cell()};} }",
+            "class Owner { static class Cell<T> {} java.lang.Object[] values(){return new java.lang.Object[]{new Cell<String>()};} }",
+            "class Owner { static class Cell {} Cell[] values(){return new Cell[]{new Cell()};} }",
+        ] {
+            let (_,plan,_,_)=solve(source);
+            assert!(plan.native_contracts.array_source_header_retentions.is_empty(),"{source}: {:?}",plan.native_contracts.array_source_header_retentions);
+        }
+    }
+    #[test]
+    fn array_source_header_retention_qualified_object_stays_native_under_unbounded_object_binder() {
+        let (_,plan,_,_)=solve("class Owner<Object> { static class Cell {} java.lang.Object[] values(){return new java.lang.Object[]{new Cell()};} }");
+        assert!(source_provider(&plan,"Cell").physical.shared());
+        assert!(!plan.native_contracts.array_source_header_retentions.is_empty());
+    }
+    #[test]
+    fn array_source_header_retention_generic_parameter_relay_cannot_supply_forged_native_premise() {
+        // Valid Java: the real native birth retains Cell; Object[] parameters
+        // belong to the unbounded class binder, independently of its spelling.
+        let (_,mut plan,facts,reps)=solve("class Owner<Object> { static class Cell {} java.lang.Object[] values(){return new java.lang.Object[]{new Cell()};} Object[] relay(Object[] input){return input;} Object first(Object[] input){return input[0];} }");
+        let target=plan.native_contracts.symbolic_occurrences.iter().find(|slot|
+            slot.path==[0] && matches!(&slot.node,SignatureDependencyNode::MethodParam{name,..}if name=="input")
+        ).expect("actual unbounded binder-array position").clone();
+        assert!(!plan.native_contracts.array_source_header_retentions.is_empty());
+        // A stale/forged target cannot borrow the other native declaration's
+        // authority, even if its physical shape resembles erased Object[].
+        for (_,destination) in &mut plan.native_contracts.array_source_header_retentions { *destination=target.clone(); }
+        let report=plan.resolved_native_contracts(&facts).with_representations(&reps).check();
+        assert!(report.diagnostics.iter().any(|d|d.rule=="source_protocol_provider"),"{:?}",report.diagnostics);
+        let (_,relay,_,_)=solve("class Owner<Object> { Object[] relay(Object[] input){return input;} Object first(Object[] input){return input[0];} }");
+        assert!(relay.native_contracts.array_source_header_retentions.is_empty());
+    }
+    #[test]
+    fn array_source_header_retention_validation_requires_current_array_premise() {
+        let (_,mut plan,facts,reps)=solve("class Owner { static class Cell {} Object[] values(){return new Object[]{new Cell()};} }");
+        assert!(!plan.native_contracts.array_source_header_retentions.is_empty());
+        for (_,target) in &mut plan.native_contracts.array_source_header_retentions {target.path=vec![1];}
+        let report=plan.resolved_native_contracts(&facts).with_representations(&reps).check();
+        assert!(report.diagnostics.iter().any(|d|d.rule=="source_protocol_provider"),"wrong child cannot supply a source header premise: {:?}",report.diagnostics);
+    }
+}
+
+#[cfg(test)]
+mod immutable_string_allocation_projection_contracts {
+    use super::*;
+    fn fq() -> JavaType { JavaType::Named { name: "java.lang.String".into(), args: vec![] } }
+    fn node() -> SignatureDependencyNode { SignatureDependencyNode::Field { field: FieldKey::rust_identity("Owner", "value") } }
+    fn slot(ty: JavaType) -> crate::source_generic_allocations::GenericAllocationSlot {
+        crate::source_generic_allocations::GenericAllocationSlot { node: node(), owner: "Owner".into(), ty, shadows: vec![], scope: vec![], declaration: false }
+    }
+    #[test]
+    fn immutable_string_projection_registers_actual_paths_without_header_permission() {
+        for identity in [false, true] {
+            let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = identity;
+            let ty = JavaType::Named { name: "Box".into(), args: vec![JavaType::Array(Box::new(JavaType::Nullable(Box::new(fq()))))] };
+            let slots = [slot(ty)];
+            let authority = ImmutableStringAllocationProjection::collect(&slots, &facts);
+            assert!(authority.contains(&node(), &[0,0]));
+            assert!(!authority.contains(&node(), &[]));
+            assert!(!authority.contains(&node(), &[0]));
+            assert!(!authority.contains(&node(), &[1]));
+            let mut bound = slot(fq()); bound.scope.push("String".into());
+            assert!(ImmutableStringAllocationProjection::collect(&[bound], &facts).contains(&node(), &[]));
+        }
+    }
+    #[test]
+    fn immutable_string_projection_rejects_unproved_types_and_replaces_stale_facts() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for ty in [JavaType::Named { name:"String".into(),args:vec![] },
+            JavaType::Named { name:"java$lang$String".into(),args:vec![] },
+            JavaType::Named { name:"foreign.String".into(),args:vec![] },
+            JavaType::Named { name:"java.util.Optional".into(),args:vec![fq()] },
+            JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(fq()))))] {
+            assert!(!ImmutableStringAllocationProjection::collect(&[slot(ty)], &facts).contains(&node(), &[]));
+        }
+        let mut scoped = slot(JavaType::Named { name:"String".into(),args:vec![] }); scoped.scope.push("String".into());
+        assert!(!ImmutableStringAllocationProjection::collect(&[scoped], &facts).contains(&node(), &[]));
+        assert!(ImmutableStringAllocationProjection::collect(&[slot(fq())], &facts).contains(&node(), &[]));
+        let mut overridden = facts.clone();
+        overridden.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"java.lang.String".into(),rust_type_name:"JavaString".into(),reference_identity_method:None,provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(!ImmutableStringAllocationProjection::collect(&[slot(fq())], &overridden).contains(&node(), &[]));
+        let parsed=crate::parser::parse_java_source("class Outer<String> { class Inner { String bound; java.lang.String nativeValue; } } class SourceOwner { static class String {} String source; java.lang.String nativeValue; }");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut current=crate::stdlib::rust_stdlib_signature_facts();current.extend_from(resolved.facts);
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&current,&FactSet::default());
+        let state=collect_signature_constraints(&resolved.program,&semantic.usage,&semantic.facts);
+        let slots=source_generic_allocation_slots(&resolved.program,&state);
+        let mut positive=0;let mut negative=0;
+        for actual in slots {
+            let child=crate::types::without_nullable(&actual.ty);
+            if crate::native_jdk_string::owner(child,&EffectiveFacts::new(&semantic.facts)).is_some() {
+                assert!(state.immutable_string_allocation_projection.contains(&actual.node,&[]));positive+=1;
+            } else {assert!(!state.immutable_string_allocation_projection.contains(&actual.node,&[]));negative+=1;}
+        }
+        assert!(positive>=2 && negative>=2,"actual source and enclosing binder alongside qualified JDK fields");
+    }
+    #[test]
+    fn immutable_string_projection_suppresses_only_certified_transfer_endpoints() {
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let mut state = SignatureConstraintState::default();
+        let target = slot(JavaType::Array(Box::new(fq())));
+        state.immutable_string_allocation_projection = Arc::new(ImmutableStringAllocationProjection::collect(&[target.clone()], &facts));
+        state.method_allocation_slots = Arc::new([(node(),target)].into_iter().collect());
+        let placement = crate::storage_strategy::StoragePlacement::new(true,true,true);
+        assert!(!native_reference_allocation_transfer_allowed(&state, &node(), &SignatureConstraint::RequiredNestedNativeAllocation { path:vec![0],placement }));
+        assert!(native_reference_allocation_transfer_allowed(&state, &node(), &SignatureConstraint::RequiredNativeAllocation(placement)));
+        state.immutable_string_allocation_projection = Arc::default();
+        assert!(native_reference_allocation_transfer_allowed(&state, &node(), &SignatureConstraint::RequiredNestedNativeAllocation { path:vec![0],placement }));
+    }
+    #[test]
+    fn immutable_string_projection_actual_collection_and_reinstall_cover_local_endpoints() {
+        let parsed = crate::parser::parse_java_source("class P { interface Init { java.lang.String get(); } Init init=()->{java.lang.String initializerLocal=null;return initializerLocal;}; java.lang.String field; java.lang.String[] array; P(java.lang.String cp){java.lang.String cl=cp;} java.lang.String m(java.lang.String mp){java.lang.String ml=mp;return ml;} }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.extend_from(resolved.facts);
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());
+        let mut state = collect_signature_constraints(&resolved.program,&semantic.usage,&semantic.facts);
+        let slots = source_generic_allocation_slots(&resolved.program,&state);
+        let mut families = HashSet::new();
+        for current in &slots {
+            let path = if matches!(crate::types::without_nullable(&current.ty), JavaType::Array(_)) {vec![0]} else {vec![]};
+            let child = RustSlotShape::native_child_type_at_path(&current.ty,&path).unwrap();
+            if crate::native_jdk_string::owner(crate::types::without_nullable(&child),&EffectiveFacts::new(&semantic.facts)).is_none() {continue;}
+            assert!(state.immutable_string_allocation_projection.contains(&current.node,&path), "{:?} {:?}",current.node,current.ty);
+            families.insert(match &current.node {
+                SignatureDependencyNode::Field {..} => "field",
+                SignatureDependencyNode::MethodParam {..} => "method-param",
+                SignatureDependencyNode::MethodReturn {..} => "return",
+                SignatureDependencyNode::MethodLocal {..} => "method-local",
+                SignatureDependencyNode::ConstructorParam {..} => "ctor-param",
+                SignatureDependencyNode::ConstructorLocal {..} => "ctor-local",
+                SignatureDependencyNode::FieldInitializerLocal {..} => "initializer-local",
+                _ => "other",
+            });
+        }
+        for expected in ["field","method-param","return","method-local","ctor-param","ctor-local","initializer-local"] { assert!(families.contains(expected),"{families:?}"); }
+        let mut changed = semantic.facts.clone();
+        changed.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"java.lang.String".into(),rust_type_name:"JavaString".into(),reference_identity_method:None,provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        let actual_slot=slots.iter().find(|slot|
+            matches!(slot.node,SignatureDependencyNode::Field{..})
+                && crate::native_jdk_string::allocation_owner_at_path(
+                    &slot.ty,&[],&EffectiveFacts::new(&semantic.facts),
+                ).is_some()).expect("actual qualified native String field");
+        assert_eq!(crate::types::without_nullable(&actual_slot.ty),&fq());
+        let SignatureDependencyNode::Field{field:actual_field}=&actual_slot.node else {unreachable!()};
+        let actual_field=actual_field.clone();
+        let explicit=SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true,true,true));
+        state.fields.entry(actual_field.clone()).or_default().push(explicit.clone());
+        install_source_generic_allocation_edges(&resolved.program,&semantic.usage,&changed,&mut state);
+        assert!(state.fields[&actual_field].contains(&explicit),"registration cannot scrub explicit malformed demands");
+        assert!(state.immutable_string_allocation_projection.endpoints.is_empty());
+        install_source_generic_allocation_edges(&resolved.program,&semantic.usage,&semantic.facts,&mut state);
+        assert!(!state.immutable_string_allocation_projection.endpoints.is_empty());
+        let empty = crate::parser::parse_java_source("class Empty {}");
+        install_source_generic_allocation_edges(&empty.program,&semantic.usage,&semantic.facts,&mut state);
+        assert!(state.immutable_string_allocation_projection.endpoints.is_empty());
+    }
+
+    #[test]
+    fn immutable_string_header_validator_requires_identity_and_immutable_selected_domain() {
+        use crate::plan_contracts::{NativeRequirement, NativeSlotKey};
+        use crate::storage_strategy::StoragePlacement;
+        for ty in [JavaType::String, fq(), JavaType::Nullable(Box::new(fq()))] {
+            for sync in [false,true] {
+                for identity in [false,true] {
+                    for interior in [false,true] {
+                        let mut plan = SignaturePlan::default();
+                        let SignatureDependencyNode::Field {field} = node() else {unreachable!()};
+                        let placement = StoragePlacement::new(true,interior,sync);
+                        let mut shape = RustSlotShape::for_storage(ty.clone()); shape.native_allocation = placement;
+                        plan.fields.insert(field,shape);
+                        plan.native_contracts.requirements.push(NativeRequirement { slot:NativeSlotKey {node:node(),path:vec![]},placement });
+                        let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = identity;
+                        let report = plan.resolved_native_contracts(&facts).check();
+                        assert_eq!(report.diagnostics.is_empty(),identity && !interior,"{ty:?} {placement:?}: {report:?}");
+                        if !identity || interior {assert!(report.diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"),"{report:?}");}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn immutable_string_header_validator_preserves_original_schema_and_child_domains() {
+        use crate::plan_contracts::{NativeRequirement,NativeSlotKey};
+        use crate::storage_strategy::StoragePlacement;
+        fn checked(ty:JavaType, nominal:Option<JavaType>, path:Vec<usize>, selected:StoragePlacement, required:StoragePlacement, facts:&FactSet) -> crate::plan_contracts::NativeContractReport {
+            let mut plan = SignaturePlan::default();
+            let SignatureDependencyNode::Field {field} = node() else {unreachable!()};
+            let mut shape=RustSlotShape::for_storage(ty);shape.nominal_java_ty=nominal;
+            shape.require_native_allocation_at(&path,selected);
+            plan.fields.insert(field,shape);
+            plan.native_contracts.requirements.push(NativeRequirement {slot:NativeSlotKey {node:node(),path},placement:required});
+            plan.resolved_native_contracts(facts).check()
+        }
+        let local=StoragePlacement::new(true,false,false);let sync=StoragePlacement::new(true,false,true);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.java_string_identity_representation=true;
+        for (ty,path) in [(JavaType::Array(Box::new(fq())),vec![0]),(JavaType::Named{name:"java.util.List".into(),args:vec![fq()]},vec![0])] {
+            assert!(checked(ty.clone(),None,path.clone(),sync,sync,&facts).diagnostics.is_empty());
+            let report=checked(ty,None,path,local,sync,&facts);
+            assert!(report.diagnostics.iter().any(|d|d.code=="native_contract_missing_requirement"),"{report:?}");
+        }
+        let malformed=JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(fq()))));
+        assert!(matches!(&malformed,JavaType::Nullable(inner) if matches!(inner.as_ref(),JavaType::Nullable(_))));
+        for (ty,nominal,path) in [
+            (malformed.clone(),None,vec![]),
+            (JavaType::Array(Box::new(malformed)),None,vec![0]),
+            (JavaType::Named{name:"java.util.Optional".into(),args:vec![fq()]},None,vec![]),
+            (JavaType::Named{name:"foreign.String".into(),args:vec![]},None,vec![]),
+            (JavaType::String,Some(JavaType::Named{name:"foreign.String".into(),args:vec![]}),vec![]),
+            (JavaType::String,Some(JavaType::Named{name:"java$lang$String".into(),args:vec![]}),vec![]),
+        ] {
+            let report=checked(ty,nominal,path,sync,sync,&facts);
+            assert!(report.diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"),"{report:?}");
+        }
+        let mut overridden=facts.clone();overridden.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {type_name:"java.lang.String".into(),rust_type_name:"JavaString".into(),reference_identity_method:None,provenance:crate::facts::FactProvenance::UserOverride});
+        let report=checked(fq(),None,vec![],sync,sync,&overridden);
+        assert!(report.diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"),"{report:?}");
+    }
+
+    #[test]
+    fn immutable_string_field_writer_backflow_uses_exact_method_and_constructor_bindings() {
+        let parsed=crate::parser::parse_java_source("class Writer { static CharSequence saved; Writer(java.lang.String input){saved=input;} static void keep(java.lang.String input){saved=input;} }");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());
+        let mut state=collect_signature_constraints(&resolved.program,&semantic.usage,&semantic.facts);
+        let saved=state.fields.iter().find(|(key,_)|key.field_name=="saved").map(|(key,_)|key.clone()).expect("actual target field");
+        let native=SignatureConstraint::RequiredNativeAllocation(crate::storage_strategy::StoragePlacement::new(true,true,true));
+        let owned=SignatureConstraint::RequiredOwnership(OwnershipShape::Owned);
+        state.fields.entry(saved.clone()).or_default().extend([native.clone(),owned.clone()]);
+        propagate_method_field_storage_constraints(&mut state,&semantic.usage,None);
+        propagate_constructor_field_storage_constraints(&mut state,&semantic.usage,None);
+        let slots=source_generic_allocation_slots(&resolved.program,&state);let mut method=false;let mut constructor=false;
+        for slot in slots {
+            match &slot.node {
+                SignatureDependencyNode::MethodParam{..} => method=true,
+                SignatureDependencyNode::ConstructorParam{..} => constructor=true,
+                _ => continue,
+            }
+            assert!(state.immutable_string_allocation_projection.contains(&slot.node,&[]));
+            let requirements=collection_storage_node_constraints(&state,&slot.node).unwrap();
+            assert!(!requirements.contains(&native),"field retention cannot impose mutable payload layout on native immutable String: {:?}",slot.node);
+            assert!(requirements.contains(&owned),"nonallocation storage requirement still propagates: {:?}",slot.node);
+        }
+        assert!(method&&constructor);assert!(state.fields[&saved].contains(&native),"actual field seed is not erased");
+    }
+
+}
+
+#[cfg(test)]
+mod compound_write_signature_contracts {
+    use super::*;
+
+    #[test]
+    fn compound_writes_reach_actual_parameter_and_payload_signatures() {
+        let source = "class WriteContracts { static class Cell {int value;} static int step(int value){value+=1;return value;} static int cell(Cell item){return item.value+=1;} static int array(int[] values){return values[0]+=1;} static int read(int[] values){return values[0];} }";
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts.clone());
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());
+        let representations=crate::representation::plan_representations(&resolved.program,&semantic.facts);
+        let plan=solve_signatures_with_facts(&resolved.program,&representations,&semantic.usage,&semantic.facts);
+        let method=|name:&str| plan.methods.iter().find(|(key,_)|key.rust_name==name).unwrap().1;
+        assert!(method("step").params[0].binding_mutable,"compound parameter rebinding requires a mutable Rust binding");
+        let array=&method("array").params[0].shape;
+        assert!(array.ownership==OwnershipShape::MutableBorrow || (array.native_allocation.shared() && array.native_allocation.interior_mutable()),"array must expose writable payload/header: {array:?}");
+        let cell=&method("cell").params[0].shape;
+        if cell.ownership!=OwnershipShape::MutableBorrow {
+            let nominal=crate::types::without_nullable(cell.nominal_java_type());
+            let JavaType::Named{name,..}=nominal else{panic!("actual source owner lost: {cell:?}")};
+            let placement=representations.storage_placement_for(name);
+            let physical=crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(cell,&semantic.facts,&representations));
+            assert!(placement.shared() && placement.interior_mutable(),"current SOURCE provider must expose interior mutation: {placement:?} {cell:?}");
+            assert!(physical.contains(if placement.sync(){"std::sync::Mutex<"}else{"std::cell::RefCell<"}),"actual selected source header ABI: {physical}");
+        }
+        assert_eq!(method("read").params[0].shape.ownership,OwnershipShape::SharedBorrow,"unwritten peer stays read-only");
+        let output=crate::translate_source(source);
+        assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        let owner=output.rust.split("impl WriteContracts {").nth(1).unwrap();
+        let body=owner.split("pub fn array").nth(1).unwrap().split("\n    pub fn ").next().unwrap();
+        assert!(!body.contains("compile_error!"),"actual writable parameter must reach captured-array lowering: {body}");
+    }
+
+    #[test]
+    fn compound_target_effects_and_shadowed_bindings_are_distinct() {
+        let expr=crate::parser::parse_expr("values[(index += 1)] += (cell.value += 1)");
+        let mut locals=HashSet::new();let mut arrays=HashSet::new();let mut fields=HashSet::new();
+        collect_mutated_local_names_from_expr(&expr,&mut locals);
+        collect_array_element_mutated_names_from_expr(&expr,&mut arrays);
+        collect_field_receiver_mutated_names_from_expr(&expr,&mut fields);
+        assert!(locals.contains("index"));assert!(arrays.contains("values"));assert!(fields.contains("cell"));
+        assert!(!arrays.contains("index")&&!fields.contains("values"));
+        let lambda=Expr::Lambda{params:vec![crate::java_ir::LambdaParam{binding:None,name:"values__".into(),source_name:"values".into(),ty:Some(JavaType::Array(Box::new(JavaType::Primitive(crate::java_ir::PrimitiveType::Int))))}],body:crate::java_ir::LambdaBody::Expr(Box::new(crate::parser::parse_expr("values[0] += 1")))};
+        let mut shadowed=HashSet::new();collect_array_element_mutated_names_from_expr(&lambda,&mut shadowed);
+        assert!(shadowed.is_empty(),"deferred lambda parameter cannot mutate the enclosing array binding");
+    }
+}
+
+#[cfg(test)]
+mod enum_payload_default_storage_contracts {
+    use super::*;
+    use crate::java_ir::{PrimitiveType, TypeKind};
+    use crate::rust_ir::RustType;
+
+    const SOURCE: &str = r#"
+        final class EnumDefaultNode {}
+        enum EnumDefaultStorage {
+            VALUE;
+            interface Op { int apply(int x); }
+            final Op op;
+            final java.lang.String label;
+            final EnumDefaultNode node;
+            final int[] numbers;
+            final java.util.Optional<java.lang.String> genuine;
+            int count;
+            static java.lang.String shared = "static";
+            EnumDefaultStorage() {
+                op = x -> x;
+                label = "ready";
+                node = new EnumDefaultNode();
+                numbers = new int[] {7};
+                genuine = java.util.Optional.empty();
+                count = 3;
+            }
+        }
+        final class OrdinaryDefaultStorage { final java.lang.String label = "ready"; }
+        enum StatelessDefaultStorage { VALUE }
+    "#;
+
+    #[test]
+    fn enum_payload_reference_slots_keep_null_defaults_and_completed_facts() {
+        let parsed = crate::parser::parse_java_source(SOURCE);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let external = crate::stdlib::rust_stdlib_signature_facts();
+        let symbols = crate::resolve::source_symbols_from_program(&parsed.program);
+        let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &external,
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &resolved.facts, &external,
+        );
+        semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &resolved.program, &semantic.usage, &resolved.facts,
+        );
+        let before = semantic.facts.clone();
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = solve_signatures_with_facts(
+            &resolved.program, &representations, &semantic.usage, &semantic.facts,
+        );
+        let owner = resolved.program.types.iter().find(|ty| ty.name == "EnumDefaultStorage").unwrap();
+        assert!(crate::constructor_plan::enum_requires_instance_initialization(owner));
+        let mut references = 0;
+        let mut saw_source_sam = false;
+        let mut saw_genuine_optional = false;
+        for member in &owner.members {
+            let Member::Field(field) = member else { continue; };
+            if field.is_enum_constant() || field.modifiers.contains(&Modifier::Static)
+                || matches!(field.ty, JavaType::Primitive(_) | JavaType::Void) { continue; }
+            references += 1;
+            let shape = signatures.required_declared_field_shape(owner, field);
+            assert_eq!(shape.java_ty, crate::types::nullable_java_type(field.ty.clone()), "{field:?}: {shape:?}");
+            assert_eq!(shape.nominal_java_type(), &field.ty, "physical null storage preserves declared identity");
+            let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                &shape, &semantic.facts, &representations,
+            );
+            let RustType::Option(payload) = rendered else { panic!("Java null storage needs one outer Option: {shape:?}"); };
+            assert!(matches!(crate::slot_render::slot_default_policy_with_effective_facts(
+                &shape, &crate::effective_facts::EffectiveFacts::new(&semantic.facts),
+            ), crate::slot_render::SlotDefaultPolicy::Value {
+                policy: crate::slot_render::SlotDefaultValuePolicy::DefaultTrait,
+            }), "no fabricated callback, owner, array or Optional.empty default: {shape:?}");
+            if field.name == "op" {
+                assert!(matches!(*payload, RustType::Generic { ref base, ref args }
+                    if base == "Box" && matches!(args.as_slice(), [RustType::DynTrait(_)])), "actual source SAM payload ABI");
+                saw_source_sam = true;
+            }
+            if field.name == "genuine" {
+                assert!(crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(
+                    &field.ty, &crate::effective_facts::EffectiveFacts::new(&semantic.facts),
+                ).is_some(), "actual declared native Optional owner, distinct from synthetic nullability");
+                let mut required_optional = shape.clone();
+                required_optional.java_ty = field.ty.clone();
+                let declared_payload = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                    &required_optional, &semantic.facts, &representations,
+                );
+                assert_eq!(payload.as_ref(), &declared_payload,
+                    "outer Java-null storage retains the genuine Optional's actual payload ABI");
+                saw_genuine_optional = true;
+            }
+        }
+        assert_eq!(references, 5);
+        assert!(saw_source_sam && saw_genuine_optional);
+        assert_eq!(semantic.facts, before, "physical default planning cannot rewrite completed Java facts");
+        assert_eq!(semantic.facts.field_nullability_for(&owner.name, "label"),
+            Some(NullabilityState::DefinitelyNonNull), "completed label remains logically non-null");
+    }
+
+    #[test]
+    fn enum_payload_null_storage_seed_is_instance_reference_and_phase_specific() {
+        let parsed = crate::parser::parse_java_source(SOURCE);
+        assert!(!parsed.diagnostics.has_errors());
+        let mut facts = FactSet::default();
+        for owner in &parsed.program.types {
+            for member in &owner.members {
+                if let Member::Field(field) = member {
+                    facts.field_nullability_facts.push(crate::facts::FieldNullabilityFact {
+                        field: crate::facts::FieldKey::source_field(owner, field),
+                        state: NullabilityState::DefinitelyNonNull,
+                        provenance: crate::facts::FieldNullabilityProvenance::ConstructorAssignments,
+                    });
+                }
+            }
+        }
+        let before = facts.clone();
+        let mut enum_references = 0;
+        let mut ordinary = 0;
+        let mut static_fields = 0;
+        let mut primitive_fields = 0;
+        for owner in &parsed.program.types {
+            for member in &owner.members {
+                let Member::Field(field) = member else { continue; };
+                if field.is_enum_constant() { continue; }
+                let constraints = field_shape_constraints_with_facts(owner, field, &facts);
+                let nullable = constraints.contains(&SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+                if owner.kind == TypeKind::Enum && !field.modifiers.contains(&Modifier::Static)
+                    && !matches!(field.ty, JavaType::Primitive(_) | JavaType::Void) {
+                    assert!(nullable, "completed required reference still starts as Java null: {field:?}");
+                    enum_references += 1;
+                } else {
+                    assert!(!nullable, "do not widen unrelated ordinary/static/scalar storage: {field:?}");
+                    ordinary += usize::from(owner.kind == TypeKind::Class);
+                    static_fields += usize::from(field.modifiers.contains(&Modifier::Static));
+                    primitive_fields += usize::from(matches!(field.ty, JavaType::Primitive(PrimitiveType::Int)));
+                }
+            }
+        }
+        assert_eq!((enum_references, ordinary, static_fields, primitive_fields), (5, 1, 1, 1));
+        let stateless = parsed.program.types.iter().find(|ty| ty.name == "StatelessDefaultStorage").unwrap();
+        assert!(!crate::constructor_plan::enum_requires_instance_initialization(stateless));
+        assert_eq!(facts, before);
+    }
+}
+
+#[cfg(test)]
+mod derived_source_header_domain_transfer_contracts {
+    use super::*;
+    use crate::storage_strategy::StoragePlacement;
+
+    fn solved(source: &str) -> (Program, SignaturePlan, FactSet, RepresentationPlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts);
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let mut facts = semantic.facts;
+        let mut reps = crate::representation::plan_representations(&resolved.program, &facts);
+        let plan = solve_signatures_and_provider_storage(&resolved.program, &mut reps,
+            &semantic.usage, &mut facts, &resolved.program, None).into_parts().0;
+        (resolved.program, plan, facts, reps)
+    }
+
+    fn local(program: &Program) -> (&TypeDecl, &MethodDecl, SignatureDependencyNode) {
+        let owner = program.types.iter().find(|ty| ty.name == "SourceArrayHeaderSyncProbe").unwrap();
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "run" => Some(method), _ => None,
+        }).unwrap();
+        let node = SignatureDependencyNode::MethodLocal {
+            method: MethodKey::source_method(owner, method), name: "cell".into(),
+            binding: Some(BindingId::new(BindingKind::Local, "cell", 0)),
+        };
+        (owner, method, node)
+    }
+
+    #[test]
+    fn erased_call_cast_source_local_uses_canonical_sync_domain_without_typed_static_seed() {
+        let original = include_str!("../tests/fixtures/SourceArrayHeaderSyncProbe.java");
+        let no_typed_static = original
+            .replace("    static Cell published;\n", "")
+            .replace(" published = this;", "")
+            .replace("        if (published != values[0]) return 1;\n", "")
+            .replace(" || !published.name.equals(\"changed\")", "")
+            .replace(" || !published.name.equals(\"published\")", "");
+        assert_ne!(original, no_typed_static);
+        for source in [original, no_typed_static.as_str()] {
+            let (program, plan, facts, reps) = solved(source);
+            let (owner, method, node) = local(&program);
+            let child = owner.members.iter().find_map(|member| match member {
+                Member::Type(ty) if ty.name.ends_with(".Cell") || ty.name.ends_with("$Cell") => Some(ty), _ => None,
+            }).expect("actual source Cell");
+            let expected = StoragePlacement::new(true, true, true);
+            assert_eq!(facts.storage_placement_for(&child.name), expected);
+            assert_eq!(reps.storage_placement_for(&child.name), expected);
+            if source == no_typed_static {
+                assert!(owner.members.iter().all(|member| !matches!(member,
+                    Member::Field(field) if field.name == "published")), "no independent typed static source header");
+            }
+            let shape = plan.local_shape_by_binding(plan.method_local_shapes_or_empty(owner, method),
+                &BindingId::new(BindingKind::Local, "cell", 0)).expect("actual run/cell0");
+            assert!(matches!(&shape.java_ty, JavaType::Nullable(inner) if matches!(inner.as_ref(), JavaType::Named {name, ..} if name == &child.name)));
+            assert!(!shape.native_allocation.shared(), "source header must not gain a native outer allocation: {shape:?}");
+            let rendered = crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape, &facts, &reps));
+            assert!(rendered.contains("Option<") && rendered.contains("Arc<") && rendered.contains("Mutex<"), "{rendered}");
+            assert!(!plan.native_contracts.requirements.iter().any(|required| required.slot.node == node && required.slot.path.is_empty()), "no derived native payload demand on current source local");
+            assert!(plan.native_contracts.source_protocol_providers.iter().any(|provider|
+                provider.type_name == child.name && provider.physical == expected), "existing provider-domain fixed point remains authoritative");
+            let report = plan.resolved_native_contracts(&facts).with_representations(&reps).check();
+            assert!(!report.diagnostics.iter().any(|d| d.code == "native_contract_non_native_position"), "{report:?}");
+            let mut malformed = plan.clone();
+            malformed.native_contracts.requirements.push(crate::plan_contracts::NativeRequirement {
+                slot: crate::plan_contracts::NativeSlotKey { node, path: vec![] }, placement: expected,
+            });
+            let report = malformed.resolved_native_contracts(&facts).with_representations(&reps).check();
+            assert!(report.diagnostics.iter().any(|d| d.code == "native_contract_non_native_position"), "explicit malformed requirements remain rejected: {report:?}");
+        }
+    }
+
+    #[test]
+    fn source_domain_transfer_requires_current_physical_proof_and_reinstall_clears_it() {
+        let source = include_str!("../tests/fixtures/SourceArrayHeaderSyncProbe.java");
+        let (program, _, facts, reps) = solved(source);
+        let (_, _, node) = local(&program);
+        let usage = crate::semantic_analysis::analyze_program(&program, &facts, &FactSet::default()).usage;
+        let mut state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+        let requested = SignatureConstraint::RequiredNativeAllocation(StoragePlacement::new(true, true, true));
+        assert!(state.concrete_source_reference_slots.contains(&node));
+        assert!(state.source_reference_domains.get(&node).is_some_and(|p| p.shared() && p.sync()));
+        assert!(!native_reference_allocation_transfer_allowed(&state, &node, &requested));
+        state.source_reference_domains = Arc::new([(node.clone(), StoragePlacement::new(true, true, false))].into_iter().collect());
+        assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested), "Local cannot discharge Sync");
+        state.source_reference_domains = Arc::default();
+        assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested), "unknown Sync stays unsupported");
+        let local_request = SignatureConstraint::RequiredNativeAllocation(StoragePlacement::new(true, false, false));
+        assert!(!native_reference_allocation_transfer_allowed(&state, &node, &local_request), "existing Local source-domain projection retained");
+        install_source_generic_allocation_edges_with_representations(&program, &usage, &facts, Some(&reps), &mut state);
+        assert!(state.source_reference_domains.contains_key(&node));
+        install_source_generic_allocation_edges(&program, &usage, &facts, &mut state);
+        assert!(state.source_reference_domains.is_empty(), "compatibility installer has no current physical receipt");
+        assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested));
+        let mut overridden = facts.clone();
+        let ty = state.method_allocation_slots.get(&node).unwrap().ty.clone();
+        let name = java_type_name(crate::types::without_nullable(&ty)).unwrap().to_string();
+        overridden.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: name, rust_type_name: "ForeignCell".into(), reference_identity_method: None,
+            provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        install_source_generic_allocation_edges_with_representations(&program, &usage, &overridden, Some(&reps), &mut state);
+        assert!(!state.source_reference_domains.contains_key(&node), "foreign backend cannot acquire source header proof");
+        assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested));
+        let stale = RepresentationPlan::default();
+        install_source_generic_allocation_edges_with_representations(&program, &usage, &facts, Some(&stale), &mut state);
+        assert!(state.source_reference_domains.is_empty(), "stale/mismatched physical representation is not source domain proof");
+        let empty = crate::parser::parse_java_source("class Unrelated {}").program;
+        install_source_generic_allocation_edges_with_representations(&empty, &usage, &facts, Some(&reps), &mut state);
+        assert!(state.source_reference_domains.is_empty());
+        assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested), "unrelated context cannot retain an old source identity");
     }
 }

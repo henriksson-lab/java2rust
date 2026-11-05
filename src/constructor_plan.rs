@@ -416,6 +416,36 @@ pub(crate) fn instance_field_initializer_statement<'a>(
     }
 }
 
+/// Ordering requirement only, not source/native/copy or null-storage authority.
+/// Deferred lambda and local/anonymous TYPE bodies are not executed here; an
+/// evaluated method-reference receiver and New qualifier/arguments still are.
+pub(crate) fn constructor_requires_ordered_compound_execution(ty: &TypeDecl, body: &Block) -> bool {
+    fn expression(value: &Expr) -> bool {
+        let mut found = false;
+        crate::semantic_analysis::walk_expr_outside_lambdas(value, &mut |expr| {
+            found |= matches!(expr, Expr::Binary { op: crate::java_ir::BinaryOp::CompoundAssign(_), .. });
+        });
+        found
+    }
+    if ty.members.iter().any(|member| matches!(member, Member::Field(field)
+        if !is_static_field(field) && field.initializer.as_ref().is_some_and(expression))) { return true; }
+    let mut found = false;
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| {
+        found |= match stmt {
+            Stmt::VarDecl { initializer, .. } | Stmt::Return(initializer) => initializer.as_ref().is_some_and(expression),
+            Stmt::Assign { target, value } => expression(target) || expression(value),
+            Stmt::Expr(value) | Stmt::Throw(value) => expression(value),
+            Stmt::If {condition,..} | Stmt::While {condition,..} | Stmt::DoWhile {condition,..} => expression(condition),
+            Stmt::For {condition,update,..} => condition.as_ref().is_some_and(expression) || update.iter().any(expression),
+            Stmt::EnhancedFor {iterable,..} => expression(iterable),
+            Stmt::Switch {selector,..} => expression(selector),
+            Stmt::ConstructorInvocation {args,..} => args.iter().any(expression),
+            _ => false,
+        };
+    });
+    found
+}
+
 pub fn plan_constructor_delegation(body: &Block) -> Option<ConstructorDelegationPlan<'_>> {
     plan_constructor_delegation_for_type(None, body)
 }
@@ -533,6 +563,8 @@ fn type_extends_only_object(ty: Option<&TypeDecl>) -> bool {
 }
 
 fn is_constructor_field_assignment_stmt(stmt: &Stmt) -> bool {
+    // Only direct assignment can initialize a field without observing its
+    // previous state. Compound statements stay on ordered body lowering.
     matches!(
         stmt,
         Stmt::Assign {
@@ -598,7 +630,11 @@ fn delegated_constructor_trailing_stmts(
 }
 
 fn constructor_trailing_expr_stmt_is_supported(expr: &Expr) -> bool {
-    matches!(expr, Expr::Call { .. })
+    // A compound operation must execute after the receiver/default fields and
+    // declared initializers exist. Keep its original target and RHS together;
+    // it is never an allocation-time direct field initializer.
+    matches!(expr, Expr::Call { .. }
+        | Expr::Binary { op: crate::java_ir::BinaryOp::CompoundAssign(_), .. })
 }
 
 pub fn plan_constructor_field_values<'a>(
@@ -799,6 +835,12 @@ fn constructor_field_assignments(body: Option<&Block>) -> Vec<(String, &Expr)> {
                     Expr::Var(_) => None,
                     _ => None,
                 },
+                // A compound write reads the field's default/initialized old
+                // value. Its RHS is not the assigned result and must never be
+                // substituted as an allocation-time field initializer.
+                Stmt::Expr(Expr::Binary {
+                    op: crate::java_ir::BinaryOp::CompoundAssign(_), ..
+                }) => None,
                 _ => None,
             })
             .collect()
@@ -1010,5 +1052,61 @@ mod source_constructor_field_identity_tests {
             assert!(assigned.is_empty());
             assert!(matches!(plan_constructor_field_value(field,RustSlotShape::for_storage(field.ty.clone()),&assigned),ConstructorFieldValuePlan::FieldInitializer {value:Expr::Literal(crate::java_ir::Literal::Int(3)),..}));
         }
+    }
+}
+
+#[cfg(test)]
+mod compound_constructor_closure_contracts {
+    use super::*;
+
+    #[test]
+    fn compound_constructor_write_keeps_initializer_and_ordered_operation() {
+        let parsed=crate::parser::parse_java_source("class C {int field=7; C(int delta){this.field += delta;}}");
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let owner=&parsed.program.types[0];
+        let ctor=owner.members.iter().find_map(|m|if let Member::Constructor(c)=m {Some(c)} else {None}).unwrap();
+        let body=ctor.body.as_ref().unwrap();
+        assert!(constructor_field_assignments(Some(body)).is_empty());
+        assert!(!is_constructor_field_assignment_stmt(&body.statements[0]));
+        let trailing=delegated_constructor_trailing_stmts_for_lowering(&body.statements).unwrap();
+        assert!(matches!(&trailing[0],DelegatedConstructorTrailingStmt::ExprStatement {expr:Expr::Binary {op:crate::java_ir::BinaryOp::CompoundAssign(_),..}}));
+        let field=owner.members.iter().find_map(|m|if let Member::Field(f)=m {Some(f)} else {None}).unwrap();
+        let plan=plan_constructor_field_value(field,RustSlotShape::for_storage(field.ty.clone()),&[]);
+        assert!(matches!(plan,ConstructorFieldValuePlan::FieldInitializer {value:Expr::Literal(crate::java_ir::Literal::Int(7)),..}));
+    }
+
+    #[test]
+    fn compound_constructor_has_no_direct_initializer_even_without_declared_value() {
+        let parsed=crate::parser::parse_java_source("class C {int field; C(int delta){this.field += delta;}}");
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let owner=&parsed.program.types[0];
+        let ctor=owner.members.iter().find_map(|m|if let Member::Constructor(c)=m {Some(c)} else {None}).unwrap();
+        assert!(constructor_field_assignments(ctor.body.as_ref()).is_empty());
+        let field=owner.members.iter().find_map(|m|if let Member::Field(f)=m {Some(f)} else {None}).unwrap();
+        assert!(matches!(plan_constructor_field_value(field,RustSlotShape::for_storage(field.ty.clone()),&[]),ConstructorFieldValuePlan::Default {..}));
+    }
+}
+
+#[cfg(test)]
+mod executed_compound_phase_contracts {
+    use super::*;
+    fn requires(source: &str) -> bool {
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let ty=&parsed.program.types[0];
+        let body=ty.members.iter().find_map(|member| if let Member::Constructor(ctor)=member {ctor.body.as_ref()} else {None});
+        constructor_requires_ordered_compound_execution(ty,body.unwrap_or(&Block::default()))
+    }
+    #[test]
+    fn executed_nested_values_and_initializers_require_phase() {
+        assert!(requires("class C {int x=7;int seen;C(){this.seen=(this.x+=1);this.x=5;}}"));
+        assert!(requires("class C {int x=7;int seen=(this.x+=1);}"));
+        assert!(requires("class C {int x;C(){java.util.function.Supplier<String> r=(\"a\"+(x+=1))::toString;}}"));
+    }
+    #[test]
+    fn deferred_lambda_and_type_bodies_do_not_require_phase() {
+        assert!(!requires("class C {int x;C(){Runnable r=()->{x+=1;};}}"));
+        assert!(!requires("class C {int x;C(){class Deferred {int f(){return x+=1;}}}}"));
+        assert!(!requires("class C {int x;C(){Object r=new Object(){int f(){return x+=1;}};}}"));
     }
 }

@@ -6005,7 +6005,7 @@ class StaticAnonymousClass {
     );
     assert!(
         translation.rust.contains(
-            "Anonymous(std::sync::Arc<std::sync::Mutex<dyn StaticBaseAnonymousDispatch + Send>>)"
+            "Anonymous(std::sync::Arc<std::sync::Mutex<dyn StaticBaseAnonymousDispatch + ::std::marker::Send>>)"
         ) && translation
             .rust
             .contains("StaticBaseValue::Anonymous(std::sync::Arc::new(std::sync::Mutex::new("),
@@ -6056,7 +6056,7 @@ class StaticAnonymousInterface {
         translation.diagnostics
     );
     assert!(
-        translation.rust.contains("pub trait StaticCounter: Send")
+        translation.rust.contains("pub trait StaticCounter: ::std::marker::Send")
             && translation
                 .rust
                 .contains("StaticCounter for std::sync::Arc<std::sync::Mutex<__JavaShared>>")
@@ -6271,7 +6271,7 @@ class StaticAnonymousAdder {
         translation.diagnostics
     );
     assert!(
-        translation.rust.contains("pub trait StaticAdder: Send")
+        translation.rust.contains("pub trait StaticAdder: ::std::marker::Send")
             && translation
                 .rust
                 .contains("struct __JavaAnonymousStaticAdder_object")

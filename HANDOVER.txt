@@ -1,3 +1,78 @@
+LATEST CHECKPOINT — 2026-11-05, A66 compiling batch integrated
+
+The all-eight Apache Commons goal is ACTIVE. Accepted corpus scopes remain
+2/8 (Numbers Gamma and Combinatorics); no new corpus acceptance is claimed.
+The older handover below is historical. Start with the current checkpoint:
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume
+
+Current source and verification:
+- A66 frozen source: .tmp/commons-sweep/s41/a66-method-alias-batch-root-draft/source
+- Source manifest SHA256: 8941039ce793229aafe6643091ce3589923997e5ddfa5f2e7617cf4930c576a3
+- 2954 files /1765 Java. All actual pinned corpus inputs remain untouched.
+- Full cargo check --tests: PASS,408 own metadata records, independent preservation
+  seal6850f7bb5773b7347a18317a57d6b8209a15e38f6f78e3d59e20c3c1aa15d1a6.
+- OPT1/debug0/assertions+overflow ON build: PASS,23 own Cargo records,
+  normal CLI+matching normal library+libtest+20 integration executables.
+- Current CLI: .tmp/commons-sweep/s41/a66-broad299-optimized-A-v2-unbound/target/debug/new-java2rust
+  SHA256 95ccf3921b3592da8bae878df12dfdf128ef0523317fc70e22377794562b23b6
+- Matching rlib8035900d8f6d5b39374e5afc2b38e08aa42742064614cab487d0b615b0b97fd5;
+  rmeta faebfa315cece8a1b6cd758a0296c35c4a061ad62f80ef87885e71cb082c4e4a.
+  Actual immutable Cargo receipt and root verification:
+  .tmp/commons-sweep/s41/a66-broad299-root-owner/NORMAL-PRODUCER-VERIFIED.json
+- Both previous failed contracts now PASS against the current OPT1 libtest,
+  exact whole tests,2/2,7.94s,18 source roots/reg762/full artifact guards clean.
+  .tmp/commons-sweep/s41/a66-focused2-root/results.json
+  Root49344 terminal/reaped0. This is NOT a full180/runtime/corpus PASS.
+- Historical A65 DEV30 is preserved truthfully:28PASS2FAIL. Its synthetic alias
+  pipeline passed; original qualified fixture still hit raw method receiver
+  discovery. A66 fixes both actual/builtin method-fact owner ingresses using
+  current source identity before role/mangling and preserves original binder
+  vetoes. The other failure was a malformed negative test built through an
+  idempotent nullable constructor; the corrected test proves two raw shells.
+
+Active work — do not duplicate or overwrite frozen producers/output:
+- ROOT sole live handle80434: A66 optimized broad299 diagnostic run.
+  .tmp/commons-sweep/s41/a66-broad299-optimized-A-v2-unbound
+  External log: .tmp/commons-sweep/s41/a66-broad299-root-owner/controller.log
+  Final config SHA3ed66b05c79ef4781d5e134c58754066135be14b8ab6f6b0019e68f647c537ab.
+  All180 library controls must PASS before119 runtime cases (20early+99rest),
+  max4 isolated workers. All old156 library/113 runtime controls retained.
+  At this handover update compilation passed; executable listings were in
+  progress. No broad test PASS is claimed. Poll/reap80434 and inspect actual
+  ledger. Its guards exclude mutable main; all source/producer inputs are frozen.
+- C prepares separate Numbers7 preservation capsule using exact current95cc
+  producer and original seven commands/counts. B reviews it. Do not launch
+  without actual prepared-census peer and root binding; check agent status.
+  Isolate step outputs, require actual stage evidence for failure continuation,
+  reject empty generated crates, retain authenticated Fraction17 dependency
+  for Fraction1560/BigFraction1318. Known Field TYPE authority failure must
+  not contaminate independent later measurements or become acceptance.
+- A audits exact RNG1.6 client8 historical failures/current framework and
+  prepares a current-producer baseline. Old R21 failures are historical;
+  primitive stream factories require fresh measurement/audit. No pin rewrites.
+
+Main integration and working strategy:
+-147 explicit src/tests paths ported from verified A66, existing main rawmodes
+  preserved. Temporary evidence, build outputs and pinned corpus inputs excluded.
+- This handover is updated with the compiling batch before its authorized local
+  commit. Check git HEAD/status for the resulting commit and later changes.
+- User explicitly authorizes staging/committing coherent compiling verified
+  batches and proactive parallel semantic reviews; tokens are cheap. Keep
+  implementation coordinated centrally and use read-only agents while guards
+  run. Followup_task restarts idle/completed agents; send_message does not.
+- Keep exact producer path/hash before+after emission; do not use historical
+  ceaf A54 CLI or DEV libtest as current normal CLI. Preserve frozen evidence.
+- Next actions: finish broad run and independent postseal; run guarded current
+  Numbers preservation and fresh RNG baseline; audit representative generated
+  failures before further coherent fixes. Goal remains ACTIVE until all8 gates.
+- Deferred boundaries remain honest: Field wildcard original TYPE authority,
+  source-interface checked cast membership/projection, mixed-domain array clone
+  casts and current measured corpus failures. No acceptance from an empty crate,
+  generated-body edits, output filtering, source exclusions or fake facades.
+
+OLDER HANDOVER (historical):
+
 Apache Commons translation handover — 2026-11-04
 
 LATEST VERIFIED CHECKPOINT — TYPED NULL BULK SOURCE

@@ -7,6 +7,7 @@ pub struct RustFile {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RustItem {
+    RuntimeRaw(crate::runtime_support::RenderedFragment),
     Struct(RustStruct),
     Impl(RustImpl),
     Function(RustFunction),
@@ -180,6 +181,7 @@ pub enum RustStmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RustExpr {
+    WithRuntime { expr: Box<RustExpr>, needs: crate::runtime_support::RuntimeNeeds },
     Literal(String),
     Var(String),
     Path(Vec<String>),
@@ -420,6 +422,7 @@ impl RustExpr {
     /// Raw leaves deliberately provide no evidence of structured effects.
     pub(crate) fn has_unbound_try(&self) -> bool {
         match self {
+            Self::WithRuntime { expr, .. } => expr.has_unbound_try(),
             Self::Try(_) => true,
             Self::Closure { .. } => false,
             Self::Field(expr, _)
@@ -525,6 +528,9 @@ impl RustExpr {
         actual: Option<crate::slot_shape::RustSlotShape>,
         expr: RustExpr,
     ) -> RustExpr {
+        if let RustExpr::WithRuntime { expr, needs } = expr {
+            return needs.preserve(RustExpr::shaped_as(shape, actual, *expr));
+        }
         RustExpr::Shaped {
             shape,
             actual: actual.map(Box::new),
@@ -547,6 +553,7 @@ impl RustExpr {
     pub fn recorded_slot_shape(&self) -> Option<&crate::slot_shape::RustSlotShape> {
         match self {
             RustExpr::Shaped { actual, .. } => actual.as_deref(),
+            RustExpr::WithRuntime { expr, .. } => expr.recorded_slot_shape(),
             _ => None,
         }
     }
@@ -559,6 +566,7 @@ impl RustExpr {
     pub fn recorded_shape(&self) -> Option<RustExprShape> {
         match self {
             RustExpr::Shaped { shape, .. } => Some(*shape),
+            RustExpr::WithRuntime { expr, .. } => expr.recorded_shape(),
             _ => None,
         }
     }
@@ -569,7 +577,7 @@ impl RustExpr {
     /// so tagging a producer cannot change what they see.
     pub fn unshaped(&self) -> &RustExpr {
         match self {
-            RustExpr::Shaped { expr, .. } => expr.unshaped(),
+            RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => expr.unshaped(),
             other => other,
         }
     }
@@ -584,6 +592,7 @@ impl RustExpr {
     pub fn into_unshaped(self) -> RustExpr {
         match self {
             RustExpr::Shaped { expr, .. } => expr.into_unshaped(),
+            RustExpr::WithRuntime { expr, needs } => RustExpr::WithRuntime { expr: Box::new(expr.into_unshaped()), needs },
             other => other,
         }
     }

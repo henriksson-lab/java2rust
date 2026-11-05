@@ -1,0 +1,10 @@
+bare:true
+qualified:true
+value:true
+enum-bare:true
+enum-explicit:true
+local-null-store:true
+parameter-shadow:true
+local-shadow:true
+nullable:true
+enum-nullable:true

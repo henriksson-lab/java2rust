@@ -1,0 +1,8 @@
+late-zero|error=IllegalFormatArgumentIndexException|trace=ab
+late-overflow|error=IllegalFormatArgumentIndexException|trace=ab
+relative-before-zero|error=IllegalFormatArgumentIndexException|trace=ab
+late-zero-before-display-throw|error=IllegalFormatArgumentIndexException|trace=ab
+late-missing-argument|error=MissingFormatArgumentException|trace=abA
+missing-relative-runtime|error=MissingFormatArgumentException|trace=ab
+valid-explicit|ok=a b|trace=abAB
+valid-display-throw|error=IllegalStateException|trace=abA

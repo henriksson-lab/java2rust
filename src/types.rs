@@ -1402,6 +1402,11 @@ fn infer_binary_type(op: BinaryOp, left: &Expr, right: &Expr, env: &TypeEnv) -> 
         BinaryOp::Assign => {
             assignment_target_type(left, env).unwrap_or_else(|| infer_expr_type(right, env))
         }
+        BinaryOp::CompoundAssign(_) => {
+            // The converted result has the LHS type, never the RHS promotion
+            // type. An unknown location remains unknown rather than guessing.
+            assignment_target_type(left,env).unwrap_or_else(||infer_expr_type(left,env))
+        }
         BinaryOp::Eq
         | BinaryOp::Ne
         | BinaryOp::Lt
@@ -1439,7 +1444,7 @@ fn assignment_target_type(target: &Expr, env: &TypeEnv) -> Option<JavaType> {
             if matches!(receiver.as_ref(), Expr::This) {
                 env.field_type(field).cloned()
             } else {
-                None
+                infer_member_access_type(receiver,field,env)
             }
         }
         Expr::ArrayAccess(array, _) => {
@@ -1449,8 +1454,17 @@ fn assignment_target_type(target: &Expr, env: &TypeEnv) -> Option<JavaType> {
     }
 }
 
+pub(crate) fn compound_assignment_computation_type(
+    operation:crate::java_ir::CompoundAssignmentOp,left:&Expr,right:&Expr,env:&TypeEnv,
+) -> JavaType {
+    infer_binary_type(operation.underlying_binary_op(),left,right,env)
+}
+
 fn integral_binary_type(left: &JavaType, right: &JavaType) -> JavaType {
     use PrimitiveType::*;
+    if matches!(left,JavaType::Primitive(Boolean)) && matches!(right,JavaType::Primitive(Boolean)) {
+        return JavaType::Primitive(Boolean);
+    }
     if matches!(left, JavaType::Primitive(Long)) || matches!(right, JavaType::Primitive(Long)) {
         JavaType::Primitive(Long)
     } else {

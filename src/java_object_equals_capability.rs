@@ -49,14 +49,14 @@ impl JavaErasedValue {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }
     pub fn with_synchronized_java_canonical_object_equals_projection<F>(self, factory: F) -> Self
-    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + Send + Sync + 'static,
+    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.with_synchronized_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }
 }
 impl JavaSyncErasedReference {
     pub fn with_java_canonical_object_equals_projection<F>(self, factory: F) -> Self
-    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + Send + Sync + 'static,
+    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }

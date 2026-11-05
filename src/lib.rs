@@ -1,3 +1,4 @@
+mod runtime_support;
 mod source_array_query;
 mod abstract_declaration;
 mod access_lowering;
@@ -14,6 +15,8 @@ mod plan_contracts;
 pub mod representation_cost;
 mod representation_solver;
 mod scoped_type_parameters;
+mod original_string_type_binding;
+mod native_jdk_string;
 mod java_charset_assets;
 mod java_text_case_assets;
 mod java_charset_emission;
@@ -528,9 +531,21 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         return Translation{rust:String::new(),diagnostics};
     }
     let mut parsed = parser::parse_java_source(source);
+    let type_census = match original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program, source)]) {
+        Ok(receipt) => receipt,
+        Err(binding_pending) => {
+            for reason in binding_pending { parsed.diagnostics.error("original_string_type_binding_pending",reason); }
+            return Translation{rust:String::new(),diagnostics:parsed.diagnostics};
+        }
+    };
     anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
     prepare_program_after_parse(&mut parsed.program, source);
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+    resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+    let prepared_types = match type_census.seal_prepared(&parsed.program, &[&parsed.program], original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) {
+        Ok(prepared) => prepared,
+        Err(reason) => { parsed.diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:parsed.diagnostics}; }
+    };
     let mut effective_external_facts = effective_external_facts_with_stdlib(external_facts, None);
     let translation = translate_parsed_source_with_context(
         parsed,
@@ -541,6 +556,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         None,
         false,
         &effective_external_facts,
+        prepared_types,
     );
     // Reference equality is discovered while lowering because it depends on
     // solved slot shapes.  Re-run the whole unit with one carrier, rather than
@@ -553,9 +569,21 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
     {
         effective_external_facts.java_string_identity_representation = true;
         let mut parsed = parser::parse_java_source(source);
+    let type_census = match original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program, source)]) {
+        Ok(receipt) => receipt,
+        Err(binding_pending) => {
+            for reason in binding_pending { parsed.diagnostics.error("original_string_type_binding_pending",reason); }
+            return Translation{rust:String::new(),diagnostics:parsed.diagnostics};
+        }
+    };
         anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut parsed.program, source);
         qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+        resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+        let prepared_types = match type_census.seal_prepared(&parsed.program, &[&parsed.program], original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) {
+            Ok(prepared) => prepared,
+            Err(reason) => { parsed.diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:parsed.diagnostics}; }
+        };
         return translate_parsed_source_with_context(
             parsed,
             None,
@@ -565,6 +593,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
             None,
             false,
             &effective_external_facts,
+            prepared_types,
         );
     }
     translation
@@ -618,16 +647,12 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
     }
     let mut parsed = parser::parse_java_source(source);
-    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
-    prepare_program_after_parse(&mut parsed.program, source);
     let mut summary_program = Program::default();
     let mut summary_facts = FactSet::default();
     let mut context_diagnostics = DiagnosticBag::new();
     let mut parsed_context = Vec::with_capacity(context_sources.len());
     for context_source in context_sources {
         let mut context_parsed = parser::parse_java_source(context_source);
-        anonymous_lifting::lift_stateless_anonymous(&mut context_parsed.program,external_facts.original_anonymous_class_context.as_ref());
-        prepare_program_after_parse(&mut context_parsed.program, context_source);
         context_diagnostics.extend(context_parsed.diagnostics.clone());
         parsed_context.push(context_parsed);
     }
@@ -637,6 +662,25 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         .iter()
         .map(|source| parser::parse_java_source(source))
         .collect::<Vec<_>>();
+    let type_census = {
+        let mut units = vec![(&mut parsed.program, source)];
+        units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
+        units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
+        match original_string_type_binding::bind_raw_units_with_receipt(&mut units) {
+            Ok(receipt) => receipt,
+            Err(pending) => {
+                for reason in pending {context_diagnostics.error("original_string_type_binding_pending",reason);}
+                context_diagnostics.extend(parsed.diagnostics);
+                return Translation{rust:String::new(),diagnostics:context_diagnostics};
+            }
+        }
+    };
+    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program, external_facts.original_anonymous_class_context.as_ref());
+    prepare_program_after_parse(&mut parsed.program, source);
+    for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
+        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
+        prepare_program_after_parse(&mut unit.program, text);
+    }
     let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(1 + parsed_context.len());
@@ -673,6 +717,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     // owned by another class in another file. Type names are qualified with
     // each file's own package here; the merged program no longer knows them.
     let mut summary_constant_declarations = Vec::new();
+    let mut prepared_summary_inputs = Vec::new();
     for summary_parsed in parsed_summaries {
         context_diagnostics.extend(summary_parsed.diagnostics);
         summary_facts.extend_from(resolve::declaration_facts_from_program(
@@ -691,12 +736,20 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         ));
         let mut summary_declarations = declaration_only_program(summary_parsed.program);
         resolve::assign_rust_names_to_context_program(&mut summary_declarations);
+        prepared_summary_inputs.push(summary_declarations.clone());
         merge_program_context(&mut summary_program, summary_declarations.clone());
         merge_program_context(&mut source_program, summary_declarations);
     }
     summary_facts.extend_from(resolve::constant_value_facts_from_declarations(
         &summary_constant_declarations,
     ));
+    let prepared_types = {
+        let inputs = std::iter::once(&parsed.program).chain(parsed_context.iter().map(|unit| &unit.program)).chain(prepared_summary_inputs.iter()).collect::<Vec<_>>();
+        match type_census.seal_prepared(&source_program, &inputs, original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) {
+            Ok(prepared) => prepared,
+            Err(reason) => { context_diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:context_diagnostics}; }
+        }
+    };
     let source_program_context =
         (!context_sources.is_empty() || !summary_sources.is_empty()).then_some(source_program);
     let support_program_context = source_program_context.clone();
@@ -715,6 +768,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         Some(source_emission_context),
         context_sources_are_emitted,
         &effective_external_facts,
+        prepared_types,
     );
     translation.diagnostics.extend(context_diagnostics);
     if !external_facts.java_string_identity_representation
@@ -800,8 +854,6 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     let primary_parse_start = Instant::now();
     for source in primary_sources {
         let mut parsed = parser::parse_java_source(source.source());
-        anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
-        prepare_program_after_parse(&mut parsed.program, source.source());
         // A *primary* file's parse diagnostics belong to that file, and already
         // reach it through `parsed.diagnostics` in
         // `translate_parsed_source_with_batch_context`. Adding them to the
@@ -833,8 +885,6 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     let context_parse_start = Instant::now();
     for context_source in context_sources {
         let mut context_parsed = parser::parse_java_source(context_source);
-        anonymous_lifting::lift_stateless_anonymous(&mut context_parsed.program,external_facts.original_anonymous_class_context.as_ref());
-        prepare_program_after_parse(&mut context_parsed.program, context_source);
         context_diagnostics.extend(context_parsed.diagnostics.clone());
         parsed_context.push(context_parsed);
     }
@@ -844,6 +894,30 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         .iter()
         .map(|source| parser::parse_java_source(source))
         .collect::<Vec<_>>();
+    let type_census = {
+        let mut units = parsed_primary.iter_mut().zip(primary_sources).map(|((_, unit), source)| (&mut unit.program, source.source())).collect::<Vec<_>>();
+        units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
+        units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
+        match original_string_type_binding::bind_raw_units_with_receipt(&mut units) {
+            Ok(receipt) => receipt,
+            Err(pending) => {
+                for reason in pending {context_diagnostics.error("original_string_type_binding_pending",reason);}
+                let translations=parsed_primary.into_iter().map(|(path,parsed)|{
+                    let mut diagnostics=parsed.diagnostics;diagnostics.extend(context_diagnostics.clone());
+                    BatchTranslation::new(path,String::new(),diagnostics)
+                }).collect();
+                return BatchTranslationReport{translations,timings,analysis_profile:Default::default(),events:Vec::new()};
+            }
+        }
+    };
+    for ((_, unit), source) in parsed_primary.iter_mut().zip(primary_sources) {
+        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
+        prepare_program_after_parse(&mut unit.program, source.source());
+    }
+    for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
+        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
+        prepare_program_after_parse(&mut unit.program, text);
+    }
     let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(parsed_primary.len() + parsed_context.len());
@@ -899,6 +973,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     // owned by another class in another file. Type names are qualified with
     // each file's own package here; the merged program no longer knows them.
     let mut summary_constant_declarations = Vec::new();
+    let mut prepared_summary_inputs = Vec::new();
     for summary_parsed in parsed_summaries {
         context_diagnostics.extend(summary_parsed.diagnostics);
         summary_facts.extend_from(resolve::declaration_facts_from_program(
@@ -917,6 +992,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         ));
         let mut summary_declarations = declaration_only_program(summary_parsed.program);
         resolve::assign_rust_names_to_context_program(&mut summary_declarations);
+        prepared_summary_inputs.push(summary_declarations.clone());
         merge_program_context(&mut summary_program, summary_declarations.clone());
         merge_program_context(&mut source_program, summary_declarations);
     }
@@ -959,6 +1035,21 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
             source_emission.add_program(&parsed.program);
         }
     }
+    let prepared_types_result = {
+        let inputs = parsed_primary.iter().map(|(_,unit)| &unit.program).chain(parsed_context.iter().map(|unit| &unit.program)).chain(prepared_summary_inputs.iter()).collect::<Vec<_>>();
+        type_census.seal_prepared(&source_program, &inputs, original_string_type_binding::PreparedNamespaceMerge::Empty)
+    };
+    let prepared_types = match prepared_types_result {
+        Ok(prepared) => prepared,
+        Err(reason) => {
+            context_diagnostics.error("original_string_type_preparation_mismatch",reason);
+            let translations = parsed_primary.into_iter().map(|(path,parsed)| {
+                let mut diagnostics=parsed.diagnostics;diagnostics.extend(context_diagnostics.clone());
+                BatchTranslation::new(path,String::new(),diagnostics)
+            }).collect();
+            return BatchTranslationReport{translations,timings,analysis_profile:Default::default(),events:Vec::new()};
+        }
+    };
     let mut context_build = build_batch_translation_context(
         source_program,
         summary_program,
@@ -967,6 +1058,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         &source_emission,
         event_sink,
         batch_start,
+        Some(prepared_types),
     );
     timings.global_analysis_ms = global_analysis_start.elapsed().as_millis();
     timings.global_resolve_ms = context_build.timings.global_resolve_ms;
@@ -1177,6 +1269,7 @@ fn build_batch_translation_context(
     source_emission: &source_emission::SourceEmissionPlan,
     event_sink: Option<&(dyn Fn(BatchTranslationEvent) + Send + Sync)>,
     batch_start: Instant,
+    prepared_types: Option<Arc<original_string_type_binding::PreparedOriginalTypeUnits>>,
 ) -> BatchTranslationContextBuild {
     let mut timings = BatchTranslationTimings::default();
     let mut analysis_profile = BatchAnalysisProfile {
@@ -1195,14 +1288,19 @@ fn build_batch_translation_context(
         "resolve_program_with_source_program_and_facts",
     );
     let resolve_start = Instant::now();
-    let source_symbols = resolve::source_symbols_from_canonical_program(&source_program);
+    let source_symbols = match &prepared_types {
+        Some(prepared) => resolve::source_symbols_from_prepared_original_types(&source_program,Arc::clone(prepared))
+            .expect("compiler-published TYPE namespace is unchanged before symbol construction"),
+        None => resolve::source_symbols_from_canonical_program(&source_program),
+    };
     source_symbols.normalize_type_parameters(&mut summary_program);
-    let resolved_context = resolve::resolve_program_with_source_symbols_and_facts(
-        &source_program,
-        DiagnosticBag::new(),
-        &source_symbols,
-        external_facts,
-    );
+    let resolved_context = if prepared_types.is_some() {
+        resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &source_program,DiagnosticBag::new(),&source_symbols,external_facts)
+    } else {
+        resolve::resolve_program_with_source_symbols_and_facts(
+            &source_program,DiagnosticBag::new(),&source_symbols,external_facts)
+    };
     timings.global_resolve_ms = resolve_start.elapsed().as_millis();
     emit_batch_phase_progress(
         event_sink,
@@ -1257,7 +1355,10 @@ fn build_batch_translation_context(
     );
     let representation_start = Instant::now();
     let mut representations =
-        representation::plan_representations(&support_program, &semantic.facts);
+        representation::plan_representations_with_prepared_source_aliases(
+            &support_program, &semantic.facts,
+            source_symbols.current_prepared_source_aliases(&support_program).as_ref(),
+        );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     timings.global_representation_ms = representation_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -1301,7 +1402,7 @@ fn build_batch_translation_context(
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
     representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
-    source_interface_projection::publish_with_body_context(&support_program, &summary_program, &mut semantic.facts, &representations);
+    source_interface_projection::publish_with_signature_context(&support_program, &summary_program, &mut semantic.facts, &representations, &signature_plan);
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
         event_sink,
@@ -1477,7 +1578,7 @@ fn translate_parsed_source_with_batch_context(
     mut record_phase: impl FnMut(&'static str, u128),
 ) -> Translation {
     let phase_start = Instant::now();
-    let resolved = resolve::resolve_program_with_source_symbols_and_facts(
+    let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
         &parsed.program,
         parsed.diagnostics,
         &context.source_symbols,
@@ -1704,8 +1805,8 @@ fn translate_parsed_source_with_context(
     source_emission_context: Option<source_emission::SourceEmissionPlan>,
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
+    prepared_types: Arc<original_string_type_binding::PreparedOriginalTypeUnits>,
 ) -> Translation {
-    if source_program_context.is_none() { resolve::normalize_native_optional_units(&mut [&mut parsed.program]); }
     let standalone_facts = source_program_context.is_none().then(|| {
         let mut scoped = external_facts.clone();
         scoped.source_spliterator_ancestry = java_spliterator_plan::collect_original_units(&[&parsed.program]);
@@ -1713,11 +1814,14 @@ fn translate_parsed_source_with_context(
     });
     let external_facts = standalone_facts.as_ref().unwrap_or(external_facts);
     let source_program = source_program_context.as_ref().unwrap_or(&parsed.program);
-    let source_symbols = resolve::source_symbols_from_canonical_program(source_program);
+    let source_symbols = match resolve::source_symbols_from_prepared_original_types(source_program,prepared_types) {
+        Ok(symbols) => symbols,
+        Err(reason) => { parsed.diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:parsed.diagnostics}; }
+    };
     if let Some(summary) = &mut summary_program_context {
         source_symbols.normalize_type_parameters(summary);
     }
-    let resolved = resolve::resolve_program_with_source_symbols_and_facts(
+    let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
         &parsed.program,
         parsed.diagnostics,
         &source_symbols,
@@ -1725,7 +1829,7 @@ fn translate_parsed_source_with_context(
     );
     let (semantic_program, semantic_resolved_facts) =
         if let Some(semantic_program_context) = semantic_program_context {
-            let resolved_semantic = resolve::resolve_program_with_source_symbols_and_facts(
+            let resolved_semantic = resolve::resolve_prepared_program_with_source_symbols_and_facts(
                 &semantic_program_context,
                 DiagnosticBag::new(),
                 &source_symbols,
@@ -1754,13 +1858,16 @@ fn translate_parsed_source_with_context(
         &semantic.usage,
         &semantic_resolved_facts,
     );
-    let mut representations = representation::plan_representations(&semantic_program, &semantic.facts);
+    let mut representations = representation::plan_representations_with_prepared_source_aliases(
+        &semantic_program, &semantic.facts,
+        source_symbols.current_prepared_source_aliases(&semantic_program).as_ref(),
+    );
     representations.project_source_hierarchy_carriers_into_facts(&mut semantic.facts);
     let resolved_support_program =
         support_program_context
             .as_ref()
             .map(|support_program_context| {
-                resolve::resolve_program_with_source_symbols_and_facts(
+                resolve::resolve_prepared_program_with_source_symbols_and_facts(
                     support_program_context,
                     DiagnosticBag::new(),
                     &source_symbols,
@@ -1784,7 +1891,7 @@ fn translate_parsed_source_with_context(
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
-    source_interface_projection::publish_with_body_context(support_program, summary_program, &mut semantic.facts, &representations);
+    source_interface_projection::publish_with_signature_context(support_program, summary_program, &mut semantic.facts, &representations, &signatures);
     let mut callable_context=lower::plan_lowering_callable_context(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations);
     callable_context.source_emission=std::sync::Arc::new(source_emission);
     let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(
@@ -3386,6 +3493,7 @@ public class Item {
             source_emission::SourceEmissionPlan::empty(),
             None,
             Instant::now(),
+            None,
         )
         .context;
 
@@ -3770,6 +3878,7 @@ public class HeaderUse {
             source_emission::SourceEmissionPlan::empty(),
             None,
             std::time::Instant::now(),
+            None,
         );
         let header = JavaType::Named {
             name: "HeaderLine".to_string(),
@@ -3899,5 +4008,341 @@ mod source_array_query_single_scope_contracts {
             &["package p;class Summary{static int f(Object[] a){return a.length;}}".to_string()],
             true,&crate::facts::FactSet::default());
         assert!(!translated.rust.contains("JavaArrayRootQuery"),"a bodyless summary is never reanimated as a query definition");
+    }
+}
+
+#[cfg(test)]
+mod prepared_original_type_contracts {
+    use super::*;
+    use crate::java_ir::{JavaType, Member};
+
+    fn prepared(sources: &[&str]) -> (Vec<Program>, Program, resolve::SourceSymbols) {
+        let mut parsed = sources.iter().map(|source| parser::parse_java_source(source)).collect::<Vec<_>>();
+        let receipt = {
+            let mut units = parsed.iter_mut().zip(sources).map(|(unit,text)| (&mut unit.program,*text)).collect::<Vec<_>>();
+            original_string_type_binding::bind_raw_units_with_receipt(&mut units).expect("actual complete raw census")
+        };
+        for (unit,text) in parsed.iter_mut().zip(sources) {
+            prepare_program_after_parse(&mut unit.program,text);
+        }
+        {
+            let mut units = parsed.iter_mut().map(|unit| &mut unit.program).collect::<Vec<_>>();
+            qualify_duplicate_program_type_names(&mut units);
+            let binders = scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+            for unit in &mut units { binders.normalize(unit); }
+            resolve::normalize_native_optional_units(&mut units);
+        }
+        let programs = parsed.into_iter().map(|unit|unit.program).collect::<Vec<_>>();
+        let mut namespace = Program::default();
+        for unit in &programs {merge_program_context(&mut namespace,unit.clone());}
+        let inputs=programs.iter().collect::<Vec<_>>();
+        let catalogue=receipt.seal_prepared(&namespace,&inputs,original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+        let symbols=resolve::source_symbols_from_prepared_original_types(&namespace,catalogue).unwrap();
+        (programs,namespace,symbols)
+    }
+    fn returned(program: &Program) -> &JavaType {
+        program.types.iter().flat_map(|ty|&ty.members).find_map(|member| match member {
+            Member::Method(method) if method.name=="toString" || method.name=="to_string" => Some(&method.return_type),
+            _=>None,
+        }).expect("actual original toString declaration")
+    }
+    #[test]
+    fn whole_census_survives_exact_per_file_resolution() {
+        let source="class PreparedDisplay implements PreparedPeer { String label; public String toString(){ return label; } }";
+        let peer="interface PreparedPeer {}";
+        let (units,namespace,symbols)=prepared(&[source,peer]);
+        assert_eq!(returned(&units[0]),&JavaType::String);
+        let facts=effective_external_facts_with_stdlib(&FactSet::default(),None);
+        let cloned_symbols=symbols.clone();
+        for symbols in [&symbols,&cloned_symbols] {
+            let global=resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,DiagnosticBag::new(),symbols,&facts);
+            assert_eq!(returned(&global.program),&JavaType::String);
+            let per_file=resolve::resolve_prepared_program_with_source_symbols_and_facts(&units[0],DiagnosticBag::new(),symbols,&facts);
+            assert_eq!(returned(&per_file.program),&JavaType::String);
+            let method=per_file.program.types.iter().flat_map(|ty|&ty.members).find_map(|member| match member {
+                Member::Method(method) if stdlib::source_method_is_java_to_string(method)=>Some(method),_=>None,
+            }).expect("real per-file declaration still selects checked Java source toString");
+            assert!(stdlib::source_method_is_java_to_string(method));
+        }
+        let duplicate="import java.util.List; import java.util.List; class DuplicateImports {}";
+        let mut parsed=parser::parse_java_source(duplicate);
+        let receipt=original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program,duplicate)]).unwrap();
+        prepare_program_after_parse(&mut parsed.program,duplicate);
+        assert_eq!(parsed.program.imports.len(),2,"actual parser retains duplicate imports");
+        let catalog=receipt.seal_prepared(&parsed.program,&[&parsed.program],original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+        assert!(resolve::source_symbols_from_prepared_original_types(&parsed.program,catalog).is_ok());
+        let (_,_,_) = prepared(&["class EmptyPeerControl { String value; }","","/* empty context */"]);
+        // A canonical-mode flag alone is not a prepared TYPE receipt.
+        let legacy=resolve::source_symbols_from_canonical_program(&namespace);
+        let rejected=resolve::resolve_prepared_program_with_source_symbols_and_facts(&units[0],DiagnosticBag::new(),&legacy,&facts);
+        assert!(matches!(returned(&rejected.program),JavaType::Unknown(_)));
+    }
+    #[test]
+    fn raw_and_stale_frames_cannot_claim_prepared_type_authority() {
+        let (units,namespace,symbols)=prepared(&["class PreparedFrame { public String toString(){return \"old\";} }"]);
+        let facts=FactSet::default();
+        let mut changed_body=units[0].clone();
+        let changed=parser::parse_java_source("class OtherBody { public String toString(){return \"new\";} }").program;
+        let body=changed.types[0].members.iter().find_map(|m|match m{Member::Method(m)=>m.body.clone(),_=>None}).unwrap();
+        for member in &mut changed_body.types[0].members {if let Member::Method(method)=member {method.body=Some(body.clone());}}
+        let mut changed_package=units[0].clone();changed_package.package=Some("stale".into());
+        let mut changed_namespace=namespace.clone();changed_namespace.types[0].name="ForeignFrame".into();
+        for changed in [&changed_body,&changed_package,&changed_namespace] {
+            let rejected=resolve::resolve_prepared_program_with_source_symbols_and_facts(changed,DiagnosticBag::new(),&symbols,&facts);
+            assert!(matches!(returned(&rejected.program),JavaType::Unknown(_)),"mismatched frame must be tainted before resolver normalization");
+        }
+        // Publication preserves the entire original census, not merely roots
+        // from a convenient subset. These are compiler publication failures,
+        // separate from the post-publication stale-frame checks above.
+        for invalid in 0..3 {
+            let a="class CensusA { String value; }";
+            let b="class CensusB {}";
+            let mut pa=parser::parse_java_source(a).program;
+            let mut pb=parser::parse_java_source(b).program;
+            let receipt=original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut pa,a),(&mut pb,b)]).unwrap();
+            prepare_program_after_parse(&mut pa,a);prepare_program_after_parse(&mut pb,b);
+            let mut merged=Program::default();merge_program_context(&mut merged,pa.clone());merge_program_context(&mut merged,pb.clone());
+            let result=match invalid {
+                0=>receipt.seal_prepared(&merged,&[&pa],original_string_type_binding::PreparedNamespaceMerge::Empty),
+                1=>receipt.seal_prepared(&merged,&[&pa,&pa],original_string_type_binding::PreparedNamespaceMerge::Empty),
+                _=>receipt.seal_prepared(&pa,&[&pa,&pb],original_string_type_binding::PreparedNamespaceMerge::Empty),
+            };
+            assert!(result.is_err(),"omitted/duplicate input or omitted namespace peer must not publish");
+        }
+        let raw=parser::parse_java_source("class RawSource { static class String {} String value; }");
+        let resolved=resolve::resolve_program_with_source_program_and_facts(&raw.program,raw.diagnostics,&raw.program,&facts);
+        let field=resolved.program.types[0].members.iter().find_map(|m|match m{Member::Field(f)=>Some(f),_=>None}).unwrap();
+        assert_ne!(field.ty,JavaType::String,"raw API must still bind source String, not inherit a prepared native interpretation");
+        let (binder,_,_)=prepared(&["class GenericFrame<String> { String value; }"]);
+        let field=binder[0].types[0].members.iter().find_map(|m|match m{Member::Field(f)=>Some(f),_=>None}).unwrap();
+        assert_ne!(field.ty,JavaType::String,"actual BinderCatalog keeps TYPE binder distinct");
+    }
+}
+
+#[cfg(test)]
+mod current_source_alias_contracts {
+    use super::*;
+    use crate::java_ir::{JavaType, Member};
+
+    fn planned(source: &str) -> (Program, FactSet, resolve::SourceSymbols, representation::RepresentationPlan) {
+        let mut parsed = parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let census = original_string_type_binding::bind_raw_units_with_receipt(
+            &mut [(&mut parsed.program, source)],
+        ).expect("exact original TYPE census");
+        prepare_program_after_parse(&mut parsed.program, source);
+        qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+        resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+        let prepared = census.seal_prepared(
+            &parsed.program, &[&parsed.program],
+            original_string_type_binding::PreparedNamespaceMerge::PrimaryInput,
+        ).expect("actual single-source publication");
+        let symbols = resolve::source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+        let external = effective_external_facts_with_stdlib(&FactSet::default(), None);
+        let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &external,
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut semantic = semantic_analysis::analyze_program_with_config(
+            &resolved.program, &resolved.facts, &external,
+            semantic_analysis_config_from_facts(&external),
+        );
+        semantic.facts.storage_strategies = storage_strategy::plan_storage_strategies_from_facts(
+            &resolved.program, &semantic.usage, &resolved.facts,
+        );
+        let receipt = symbols.current_prepared_source_aliases(&resolved.program)
+            .expect("current resolved source and its scoped binder catalogue");
+        let representations = representation::plan_representations_with_prepared_source_aliases(
+            &resolved.program, &semantic.facts, Some(&receipt),
+        );
+        (resolved.program, semantic.facts, symbols, representations)
+    }
+
+    fn owner_method<'a>(rust: &'a str, owner: &str, name: &str) -> &'a str {
+        // Locate the actual source impl first. Both impl and method may carry
+        // generics/lifetimes; do not select a same-named runtime helper.
+        let mut search = 0;
+        while let Some(relative) = rust[search..].find("impl") {
+            let start = search + relative;
+            let Some(open_relative) = rust[start..].find('{') else { break; };
+            let open = start + open_relative;
+            let header = &rust[start..open];
+            let tokens = header.split(|ch: char| !ch.is_alphanumeric() && ch != '_').collect::<Vec<_>>();
+            let mut depth = 1;
+            let mut end = open + 1;
+            for (offset, ch) in rust[open + 1..].char_indices() {
+                if ch == '{' { depth += 1; }
+                if ch == '}' { depth -= 1; if depth == 0 { end = open + 1 + offset; break; } }
+            }
+            if tokens.contains(&owner) && !tokens.contains(&"for") {
+                let body = &rust[open + 1..end];
+                let needle = format!("fn {name}");
+                if let Some(method) = body.match_indices(&needle).find_map(|(index, _)| {
+                    matches!(body.as_bytes().get(index + needle.len()), Some(b'(' | b'<'))
+                        .then_some(index)
+                }) {
+                    let method = &body[method..];
+                    let open = method.find('{').expect("source method body");
+                    let mut depth = 1;
+                    for (offset, ch) in method[open + 1..].char_indices() {
+                        if ch == '{' { depth += 1; }
+                        if ch == '}' { depth -= 1; if depth == 0 { return &method[..open + 2 + offset]; } }
+                    }
+                }
+            }
+            search = end + 1;
+        }
+        panic!("missing actual owner {owner} method {name}");
+    }
+
+    #[test]
+    fn current_source_aliases_preserve_pipeline_storage_casts_and_identity() {
+        let source = r#"class SourceAliasPipeline {
+            static class String { int state; String(int n){state=n;} String touch(){state++;return this;} }
+            String cell;
+            String get(){return cell;}
+            static String pass(String x){return x;}
+            static int run(){
+                SourceAliasPipeline holder=new SourceAliasPipeline();
+                String first=new String(7); String equalPayload=new String(7);
+                holder.cell=first; Object[] values={first};
+                String again=(String)values[0];
+                if(holder.get()!=first || pass(first)!=first || again!=first)return 1;
+                if(equalPayload==first)return 2;
+                if(again.touch()!=first || first.state!=8)return 3;
+                return 0;
+            }
+        }"#;
+        let output = translate_source(source);
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        assert!(!output.rust.contains("SourceAliasPipelineString"), "no external spelling for an actual source alias: {}", output.rust);
+        assert!(output.rust.contains("cell: Option<std::rc::Rc<std::cell::RefCell<SourceAliasPipeline_String>>>"), "{}", output.rust);
+        let get = owner_method(&output.rust, "SourceAliasPipeline", "get");
+        assert!(get.contains("Option<std::rc::Rc<std::cell::RefCell<SourceAliasPipeline_String>>>"), "{get}");
+        assert!(!get.contains("compile_error!"), "same source owner requires no inheritance conversion: {get}");
+        let run = owner_method(&output.rust, "SourceAliasPipeline", "run");
+        assert!(run.contains("java_erased_object_downcast_ref::<std::rc::Rc<std::cell::RefCell<SourceAliasPipeline_String>>>"), "checked cast recovers the owning allocation header: {run}");
+        assert!(run.contains("ptr_eq") || run.contains("java_reference_equals"), "equal source payloads are not Java reference identity: {run}");
+        assert!(!run.contains("compile_error!"), "{run}");
+
+        // The unchanged production regression remains the actual requested
+        // source, including its unrelated native String/getClass operations.
+        let original = include_str!("../tests/fixtures/QualifiedStringBindingProbe.java");
+        let output = translate_source(original);
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        assert!(!output.rust.contains("QualifiedStringBindingProbeString"), "{}", output.rust);
+        assert!(!owner_method(&output.rust, "QualifiedStringBindingProbe", "source_get").contains("compile_error!"));
+        let run = owner_method(&output.rust, "QualifiedStringBindingProbe", "run");
+        assert!(run.contains("java_erased_object_downcast_ref::<std::rc::Rc<std::cell::RefCell<QualifiedStringBindingProbe_String>>>"), "{run}");
+    }
+
+    #[test]
+    fn current_source_alias_receipt_preserves_shapes_and_rejects_raw_stale_shadowed_and_foreign_inputs() {
+        let source = "class AliasOwner { static class Inner<T>{T value;} Inner<Integer> field; static <AliasOwner$Inner> AliasOwner$Inner binder(AliasOwner$Inner input){return input;} }";
+        let (program, facts, symbols, reps) = planned(source);
+        let canonical = "AliasOwner.Inner";
+        let binary = "AliasOwner$Inner";
+        assert_eq!(reps.current_parsed_source_owner(binary), Some(canonical));
+        assert_eq!(reps.current_parsed_source_owner(canonical), Some(canonical));
+        for foreign in ["Inner", "foreign.AliasOwner$Inner", "__JavaAnonymous_Inner"] {
+            assert!(reps.current_parsed_source_owner(foreign).is_none(), "{foreign}");
+        }
+        let raw = representation::plan_representations(&program, &facts);
+        assert!(raw.type_representation(binary).is_some(), "legacy compatibility lookup is a separate route");
+        assert!(raw.current_parsed_source_owner(binary).is_none(), "raw plans cannot mint the prepared alias receipt");
+        let receipt = symbols.current_prepared_source_aliases(&program).unwrap();
+        let cloned = program.clone();
+        assert!(receipt.aliases_for(&cloned).is_none(), "a lease cannot be replayed against a cloned/foreign program");
+        let raw_symbols = resolve::source_symbols_from_program(&program);
+        assert!(raw_symbols.current_prepared_source_aliases(&program).is_none());
+        let mut stale = program.clone();
+        if let Member::Type(inner) = stale.types[0].members.iter_mut().find(|member| matches!(member, Member::Type(_))).unwrap() {
+            inner.source_names.as_mut().unwrap().binary = "foreign.Replaced".into();
+        }
+        assert!(symbols.current_prepared_source_aliases(&stale).is_none());
+        let mut changed_scope = program.clone();
+        changed_scope.package = Some("foreign".into());
+        assert!(symbols.current_prepared_source_aliases(&changed_scope).is_none());
+        let mut incomplete = program.clone();
+        incomplete.types[0].members.retain(|member| !matches!(member, Member::Type(_)));
+        assert!(symbols.current_prepared_source_aliases(&incomplete).is_none(), "omitting a peer declaration cannot recapture namespace authority");
+        let binder = program.types[0].members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "binder" => Some(method), _ => None,
+        }).unwrap();
+        assert!(binder.type_params[0].starts_with("__JavaTypeParam_"), "actual resolver alpha-renames a binary-alias collision: {binder:?}");
+        assert_eq!(binder.return_type, JavaType::Named { name: binder.type_params[0].clone(), args: vec![] });
+        assert!(reps.current_parsed_source_owner(&binder.type_params[0]).is_none());
+        let actual = translate_source(source);
+        assert!(!actual.diagnostics.has_errors(), "{:?}", actual.diagnostics);
+        let body = owner_method(&actual.rust, "AliasOwner", "binder");
+        assert!(body.contains("__JavaTypeParam_"), "actual generic ABI keeps its binder, not the source payload: {body}");
+        assert!(!body.contains("AliasOwner_Inner"), "{body}");
+
+        let (mut unshadowed, _, unshadowed_symbols, _) = planned("class PlainAliasOwner{static class Inner{}}");
+        let foreign_method_source = parser::parse_java_source("class MethodOnly{static <PlainAliasOwner$Inner> PlainAliasOwner$Inner inserted(PlainAliasOwner$Inner input){return input;}}").program;
+        let inserted = foreign_method_source.types[0].members.iter().find(|member| matches!(member,Member::Method(_))).unwrap().clone();
+        unshadowed.types[0].members.push(inserted);
+        assert!(unshadowed_symbols.current_prepared_source_aliases(&unshadowed).is_none(),
+            "an old catalogue cannot certify a newly inserted raw binary-name binder");
+
+        let mut overridden = reps.clone();
+        overridden.insert_test_type_representation(representation::TypeRepresentation::new(
+            canonical, representation::ObjectRepresentation::ConcreteStruct,
+            representation::RepresentationProvenance::UserOverride, vec![],
+        ));
+        assert!(overridden.current_parsed_source_owner(binary).is_none());
+        let mut custom_facts = facts.clone();
+        custom_facts.external_crate_type_mapping_facts.push(facts::ExternalCrateTypeMappingFact {
+            type_name: binary.into(), rust_type_name: "CustomBinaryCarrier".into(),
+            reference_identity_method: None, provenance: facts::FactProvenance::UserOverride,
+        });
+        assert_eq!(custom_facts.external_crate_rust_type_name_for(binary), Some("CustomBinaryCarrier"), "the control actually selects the binary-only mapping");
+        let custom = representation::plan_representations_with_prepared_source_aliases(
+            &program, &custom_facts, Some(&receipt),
+        );
+        assert!(custom.current_parsed_source_owner(binary).is_none(), "an alias-only physical mapping must not be dropped");
+        let legacy_custom = representation::plan_representations(&program, &custom_facts);
+        assert!(reps.current_parsed_source_owner_with_facts(binary, &custom_facts).is_none(), "even an earlier default plan must honor current selected facts");
+        let custom_slot = slot_shape::RustSlotShape::for_storage(JavaType::Named{name:binary.into(),args:vec![]});
+        assert_eq!(slot_render::rust_type_for_slot_with_facts_and_representations(&custom_slot,&custom_facts,&custom),
+            slot_render::rust_type_for_slot_with_facts_and_representations(&custom_slot,&custom_facts,&legacy_custom));
+        assert_eq!(slot_render::rust_type_for_slot_with_facts_and_representations(&custom_slot,&custom_facts,&reps),
+            slot_render::rust_type_for_slot_with_facts_and_representations(&custom_slot,&custom_facts,&legacy_custom),
+            "stale default facts at plan creation cannot erase a newly selected carrier");
+        for ownership in [slot_shape::OwnershipShape::Owned, slot_shape::OwnershipShape::SharedBorrow, slot_shape::OwnershipShape::MutableBorrow] {
+            for sync in [false, true] {
+                let ty = JavaType::Nullable(Box::new(JavaType::Named {name: binary.into(), args: vec![JavaType::Named{name:"Integer".into(),args:vec![]}]}));
+                let mut shape = slot_shape::RustSlotShape::for_storage(ty.clone());
+                shape.nominal_java_ty = Some(ty);
+                shape.ownership = ownership;
+                shape.native_allocation = storage_strategy::StoragePlacement::new(true, true, sync);
+                shape.borrow_target = slot_shape::BorrowTarget::Carrier;
+                shape.require_native_allocation_at(&[0], storage_strategy::StoragePlacement::new(true, false, sync));
+                let view = reps.current_source_slot_view(&shape, &facts).unwrap();
+                let mut expected = shape.clone();
+                expected.java_ty = JavaType::Nullable(Box::new(JavaType::Named{name:canonical.into(),args:vec![JavaType::Named{name:"Integer".into(),args:vec![]}]}));
+                expected.nominal_java_ty = Some(expected.java_ty.clone());
+                assert_eq!(view, expected, "only semantic source aliases change");
+                assert_eq!(slot_render::rust_type_for_slot_with_facts_and_representations(&shape,&facts,&reps), slot_render::rust_type_for_slot_with_facts_and_representations(&view,&facts,&reps));
+            }
+        }
+        let mut emitted = source_emission::SourceEmissionPlan::default();
+        emitted.add_program(&program);
+        assert_eq!(emitted.rust_owner(binary), Some("AliasOwner_Inner"));
+        assert!(source_emission::SourceEmissionPlan::default().rust_owner(binary).is_none(), "context presence does not emit a definition");
+        let foreign = parser::parse_java_source("package foreign;class AliasOwner{static class Inner{}}").program;
+        assert!(!emitted.contains_declaration(&foreign.types[0]));
+        let Member::Type(foreign_inner) = foreign.types[0].members.iter().find(|member|matches!(member,Member::Type(_))).unwrap() else {unreachable!()};
+        let foreign_binary = &foreign_inner.source_names.as_ref().unwrap().binary;
+        assert!(emitted.rust_owner(foreign_binary).is_none());
+        assert!(reps.current_parsed_source_owner(foreign_binary).is_none());
+        let mut collision = source_emission::SourceEmissionPlan::default();
+        collision.add_program(&parser::parse_java_source("package first;class Same{static class Inner{}}").program);
+        collision.add_program(&parser::parse_java_source("package second;class Same{static class Inner{}}").program);
+        assert!(collision.rust_owner("Same_Inner").is_none(), "an emitted compatibility alias must remain unambiguous");
+        assert_eq!(collision.rust_owner("first.Same$Inner"),Some("Same_Inner"));
+        assert_eq!(collision.rust_owner("second.Same$Inner"),Some("Same_Inner"));
+        let unknown = JavaType::Unknown(binary.into());
+        assert!(reps.current_source_java_type(&unknown, &facts).is_none(), "unknown operation descriptors are not source receipts");
     }
 }

@@ -153,6 +153,16 @@ pub fn rust_type_for_java_primitive(primitive: PrimitiveType) -> RustType {
 pub fn binary_op_to_rust(op: BinaryOp) -> &'static str {
     match op {
         BinaryOp::Assign => "=",
+        // Surface spelling only; Java lowering consumes this dedicated place
+        // operation before constructing a Rust binary expression.
+        BinaryOp::CompoundAssign(op) => match op {
+            crate::java_ir::CompoundAssignmentOp::Add=>"+=",crate::java_ir::CompoundAssignmentOp::Sub=>"-=",
+            crate::java_ir::CompoundAssignmentOp::Mul=>"*=",crate::java_ir::CompoundAssignmentOp::Div=>"/=",
+            crate::java_ir::CompoundAssignmentOp::Rem=>"%=",crate::java_ir::CompoundAssignmentOp::BitAnd=>"&=",
+            crate::java_ir::CompoundAssignmentOp::BitOr=>"|=",crate::java_ir::CompoundAssignmentOp::BitXor=>"^=",
+            crate::java_ir::CompoundAssignmentOp::Shl=>"<<=",crate::java_ir::CompoundAssignmentOp::Shr=>">>=",
+            crate::java_ir::CompoundAssignmentOp::UShr=>">>>=",
+        },
         BinaryOp::Add => "+",
         BinaryOp::Sub => "-",
         BinaryOp::Mul => "*",
@@ -666,6 +676,21 @@ pub enum EqualityComparisonSource {
     ReferenceOperator,
     /// `a.equals(b)` or `Objects.equals(a, b)`.
     EqualsCall,
+}
+
+/// Preserve source identity across exact canonical/binary aliases before
+/// asking the existing equality kernel for its nullable/borrowed adapters.
+/// Raw/no-context callers keep their previous conservative planner.
+pub(crate) fn plan_equality_comparison_with_current_source(
+    left: &RustSlotShape, right: &RustSlotShape, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    source: EqualityComparisonSource,
+) -> EqualityComparisonPlan {
+    let left_view = representations.current_source_slot_view(left, facts);
+    let right_view = representations.current_source_slot_view(right, facts);
+    plan_equality_comparison_for_source(
+        left_view.as_ref().unwrap_or(left), right_view.as_ref().unwrap_or(right), facts, source,
+    )
 }
 
 pub fn plan_equality_comparison_with_facts(

@@ -1,0 +1,3 @@
+sync|class=java.lang.Integer|values=-1,1,3|cached=true
+sync-alias|updated=3|saved=1|fresh-distinct=true
+sync-rebind|old=3|new=-128,127|cached=true

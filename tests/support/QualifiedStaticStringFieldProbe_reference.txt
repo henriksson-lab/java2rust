@@ -1,0 +1,4 @@
+initial-literals-interned:true
+initial-fresh-distinct:true
+initial-null:true
+initial-utf16-interned:true

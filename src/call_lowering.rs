@@ -337,6 +337,7 @@ fn strip_terminal_java_null_receiver_expect_chain(expr: RustExpr) -> Option<Rust
             )
         }
         RustExpr::Shaped { expr, .. } => strip_terminal_java_null_receiver_expect_chain(*expr),
+        RustExpr::WithRuntime { expr, needs } => strip_terminal_java_null_receiver_expect_chain(*expr).map(|expr| needs.preserve(expr)), 
         RustExpr::Grouped(expr) => strip_terminal_java_null_receiver_expect_chain(*expr),
         _ => None,
     }
@@ -3513,7 +3514,7 @@ fn collection_bulk_source_aliases_receiver(source: &RustExpr, receiver: &RustExp
         return true;
     }
     match source {
-        RustExpr::Shaped { expr, .. } | RustExpr::PostfixComment { expr, .. } => {
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } | RustExpr::PostfixComment { expr, .. } => {
             collection_bulk_source_aliases_receiver(expr, receiver)
         }
         RustExpr::MethodCall {
@@ -3532,7 +3533,7 @@ fn collection_bulk_receiver_is_stable_place(expr: &RustExpr) -> bool {
     match expr {
         RustExpr::Var(_) => true,
         RustExpr::Field(receiver, _) => collection_bulk_receiver_is_stable_place(receiver),
-        RustExpr::Shaped { expr, .. }
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. }
         | RustExpr::PostfixComment { expr, .. }
         | RustExpr::Grouped(expr) => collection_bulk_receiver_is_stable_place(expr),
         _ => false,

@@ -48,11 +48,17 @@ impl SourceEmissionPlan {
         };
         let rust_name = crate::java_naming::rust_name_for_java_named_type(&declared);
         self.owners.insert(owner.clone(), rust_name.clone());
-        for alias in [
-            declared.clone(),
-            rust_name,
+        let mut declaration_aliases = vec![
+            declared.clone(), rust_name,
             crate::java_naming::rust_name_for_java_named_type(&owner),
-        ] {
+        ];
+        if let Some(names) = &ty.source_names
+            && names.original_declaration.is_some() && names.canonical == owner
+        {
+            // Register actual declaration metadata, not a guessed '$' rewrite.
+            declaration_aliases.push(names.binary.clone());
+        }
+        for alias in declaration_aliases {
             self.aliases.entry(alias).or_default().insert(owner.clone());
         }
         for member in &ty.members {
@@ -63,6 +69,9 @@ impl SourceEmissionPlan {
     }
 
     pub(crate) fn rust_owner(&self, owner: &str) -> Option<&str> {
+        if self.aliases.get(owner).is_some_and(|owners| owners.len() != 1) {
+            return None;
+        }
         if let Some(rust_name) = self.owners.get(owner) {
             return Some(rust_name);
         }

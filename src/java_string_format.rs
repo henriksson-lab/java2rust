@@ -113,7 +113,10 @@ pub fn java_string_format<S: JavaTextView, A: JavaTextView>(
 pub fn java_string_format_with_arguments<S: JavaTextView, A: JavaTextView, E>(
     template: S,
     mut argument: impl FnMut(i32) -> Result<A, E>,
-) -> Result<JavaFormatString, E> {
+) -> Result<JavaFormatString, E>
+where
+    E: From<JavaException>,
+{
     java_string_format_kernel(template, |index, _directive| argument(index))
 }
 
@@ -124,26 +127,135 @@ pub fn java_string_format_with_counted_arguments<S: JavaTextView, A: JavaTextVie
 ) -> Result<JavaFormatString, JavaException> {
     java_string_format_kernel(template, |index, directive| {
         if count.is_some_and(|count| index as usize >= count) {
-            let mut message = JavaUtf16::from_scalar("Format specifier '%");
-            message.push_text(&JavaUtf16::from_units(directive.to_vec()));
-            message.push_text(&JavaUtf16::from_scalar("'"));
-            return Err(JavaException::new(
-                "MissingFormatArgumentException",
-                java_format_finish_text(message),
-            ));
+            return Err(java_format_missing_argument(directive));
         }
         argument(index)
     })
 }
 
+fn java_format_missing_argument(directive: &[u16]) -> JavaException {
+    let mut message = JavaUtf16::from_scalar("Format specifier '%");
+    message.push_text(&JavaUtf16::from_units(directive.to_vec()));
+    message.push_text(&JavaUtf16::from_scalar("'"));
+    JavaException::new(
+        "MissingFormatArgumentException",
+        java_format_finish_text(message),
+    )
+}
+
+// An index is distinct from width: only leading decimal digits followed by
+// '$' select explicitly. '<' reuses the previous selection, including when a
+// valid explicit index is also written. Invalid explicit indices still fail
+// before that relative selection, as Java's parser does.
+fn java_format_explicit_argument(directive: &[u16]) -> Result<Option<i32>, JavaException> {
+    let digits = directive
+        .iter()
+        .take_while(|unit| **unit >= b'0' as u16 && **unit <= b'9' as u16)
+        .count();
+    let indexed = digits > 0 && directive.get(digits) == Some(&(b'$' as u16));
+    Ok(if indexed {
+        let mut value = Some(0i32);
+        for unit in &directive[..digits] {
+            value = value
+                .and_then(|value| value.checked_mul(10))
+                .and_then(|value| value.checked_add((unit - b'0' as u16) as i32));
+        }
+        let Some(value) = value else {
+            return Err(JavaException::new(
+                "java.util.IllegalFormatArgumentIndexException",
+                "Format argument index: (not representable as int)",
+            ));
+        };
+        if value == 0 {
+            return Err(JavaException::new(
+                "java.util.IllegalFormatArgumentIndexException",
+                "Illegal format argument index = 0",
+            ));
+        }
+        Some(value - 1)
+    } else {
+        None
+    })
+}
+
+// Formatter parses the entire template before printing any argument. Keep
+// index syntax errors in that phase, while missing previous/actual arguments
+// remain rendering errors. This pass does not read or display an argument.
+fn java_format_validate_argument_indices(template: &[u16]) -> Result<(), JavaException> {
+    let mut units = template.iter().copied().peekable();
+    while let Some(unit) = units.next() {
+        if unit != b'%' as u16 {
+            continue;
+        }
+        if matches!(units.peek(), Some(unit) if *unit == b'%' as u16 || *unit == b'n' as u16) {
+            units.next();
+            continue;
+        }
+        let mut directive = Vec::new();
+        while let Some(unit) = units.next() {
+            directive.push(unit);
+            if unit <= 0x7f && (unit as u8).is_ascii_alphabetic() {
+                if matches!(
+                    unit as u8 as char,
+                    's' | 'S' | 'd' | 'b' | 'B' | 'c' | 'f' | 'F' | 'e' | 'E' | 'x' | 'X' | 'o'
+                ) {
+                    java_format_explicit_argument(&directive)?;
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn java_format_select_argument(
+    directive: &[u16],
+    ordinary: &mut i32,
+    previous: &mut Option<i32>,
+) -> Result<i32, JavaException> {
+    let explicit = java_format_explicit_argument(directive)?;
+    let digits = directive
+        .iter()
+        .take_while(|unit| **unit >= b'0' as u16 && **unit <= b'9' as u16)
+        .count();
+    let indexed = digits > 0 && directive.get(digits) == Some(&(b'$' as u16));
+    let flags = if indexed {
+        &directive[digits + 1..]
+    } else {
+        directive
+    };
+    let relative = flags
+        .iter()
+        .take_while(|unit| matches!(**unit, 32 | 35 | 40 | 43 | 44 | 45 | 48 | 60))
+        .any(|unit| *unit == b'<' as u16);
+    let selected = if relative {
+        previous.ok_or_else(|| java_format_missing_argument(flags))?
+    } else if let Some(index) = explicit {
+        index
+    } else {
+        let index = *ordinary;
+        *ordinary = ordinary
+            .checked_add(1)
+            .ok_or_else(|| java_format_missing_argument(directive))?;
+        index
+    };
+    *previous = Some(selected);
+    Ok(selected)
+}
+
 fn java_string_format_kernel<S: JavaTextView, A: JavaTextView, E>(
     template: S,
     mut argument: impl FnMut(i32, &[u16]) -> Result<A, E>,
-) -> Result<JavaFormatString, E> {
+) -> Result<JavaFormatString, E>
+where
+    E: From<JavaException>,
+{
     let template = template.java_text_view();
+    java_format_validate_argument_indices(template.units()).map_err(E::from)?;
     let mut units = template.units().iter().copied().peekable();
     let mut out = Vec::with_capacity(template.units().len());
-    let mut arg_index = 0i32;
+    let mut ordinary_index = 0i32;
+    let mut previous_index = None;
     while let Some(unit) = units.next() {
         if unit != b'%' as u16 {
             out.push(unit);
@@ -168,7 +280,15 @@ fn java_string_format_kernel<S: JavaTextView, A: JavaTextView, E>(
                     conversion,
                     's' | 'S' | 'd' | 'b' | 'B' | 'c' | 'f' | 'F' | 'e' | 'E' | 'x' | 'X' | 'o'
                 ) {
-                    let value = argument(arg_index, &directive)?;
+                    let selected = java_format_select_argument(
+                        &directive,
+                        &mut ordinary_index,
+                        &mut previous_index,
+                    )
+                    .map_err(E::from)?;
+                    // Re-read and re-render at every directive. A preceding
+                    // Java toString may have changed this same array alias.
+                    let value = argument(selected, &directive)?;
                     // Only ASCII belongs to the directive grammar. Keep a
                     // sentinel for non-scalar syntax instead of erasing it;
                     // literal spans and argument text retain their raw units.
@@ -180,7 +300,6 @@ fn java_string_format_kernel<S: JavaTextView, A: JavaTextView, E>(
                         java_format_text_argument(&value.java_text_view(), &directive, conversion)
                             .units(),
                     );
-                    arg_index += 1;
                 } else {
                     out.push(b'%' as u16);
                     out.extend(&directive);

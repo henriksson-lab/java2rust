@@ -12,7 +12,7 @@ pub trait JavaErasedObjectBorrow {
 impl JavaErasedObjectBorrow for dyn std::any::Any {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
 }
-impl JavaErasedObjectBorrow for dyn std::any::Any + Send + Sync {
+impl JavaErasedObjectBorrow for dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
 }
 impl JavaErasedObjectBorrow for Box<dyn std::any::Any> {

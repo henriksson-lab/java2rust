@@ -1,5 +1,5 @@
 use crate::call_plan::{
-    native_java_instance_receiver_type_hint, plan_native_java_static_owner_call,
+    native_java_instance_receiver_type_hint, plan_native_java_static_owner_call_with_facts as plan_native_java_static_owner_call,
     resolved_call_arg_target_type,
 };
 use crate::callable_analysis::CallableAnalysis;
@@ -949,6 +949,7 @@ fn emit_stream_lambda_body_with_locals_prec_impl(
                 11,
             )
         }
+        Expr::Binary {op:BinaryOp::CompoundAssign(_),..} => return None,
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => stream_lambda_expr(
@@ -5607,7 +5608,7 @@ fn parenthesize_stream_expr_if_needed(
     let needs_parens = lowered.precedence < parent_prec
         || (right_child
             && lowered.precedence == parent_prec
-            && binary_op.is_some_and(|op| !stream_binary_op_is_associative(op)));
+            && binary_op.is_some_and(|op| !op.is_assignment() && !stream_binary_op_is_associative(op)));
     Some(if needs_parens {
         stream_lambda_expr(RustExpr::Grouped(Box::new(lowered.expr)), 12)
     } else {
@@ -5636,7 +5637,7 @@ fn stream_unary_expr_projection(op: &str, expr: StreamLambdaRenderedExpr) -> Rus
 
 fn stream_binary_precedence(op: BinaryOp) -> u8 {
     match op {
-        BinaryOp::Assign => 1,
+        BinaryOp::Assign | BinaryOp::CompoundAssign(_) => 1,
         BinaryOp::Or => 2,
         BinaryOp::And => 3,
         BinaryOp::BitOr => 4,
@@ -5717,7 +5718,7 @@ fn stream_native_static_owner_call_expr(
     if stream_static_owner_alias_may_be_source(owner, types) {
         return None;
     }
-    let target = plan_native_java_static_owner_call(owner, name, Some(source_args), types)?;
+    let target = plan_native_java_static_owner_call(owner, name, Some(source_args), types, ctx.facts.unwrap_or(&FactSet::default()))?;
     Some(stream_call_target_projection(
         &target,
         None,

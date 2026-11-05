@@ -41,6 +41,9 @@ pub struct RepresentationPlan {
     /// Exact canonical/binary source aliases name the emitted declaration.
     /// Ambiguous aliases never justify a representation or storage choice.
     source_type_aliases: HashMap<String, Option<String>>,
+    /// Scoped original-source aliases published for this resolved plan. This
+    /// is separate from compatibility lookup (which can use simple names).
+    prepared_source_aliases: HashMap<String, Option<String>>,
     /// Non-generic namespaces for statics of actual parsed source interfaces.
     source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
@@ -258,6 +261,36 @@ impl SourceSummarySuperclassBoundaryPolicy {
     pub fn facts(&self) -> &[HierarchyOverride] {
         &self.facts
     }
+}
+
+fn source_alias_has_selected_override(alias: &str, owner: &str, facts: &FactSet) -> bool {
+    let selected = |name: &str| {
+        facts.external_crate_rust_type_name_for(name).is_some()
+            || facts.type_capability_overrides.iter().any(|fact|
+                fact.provenance == FactProvenance::UserOverride && fact.type_name == name)
+            || facts.hierarchy_overrides.iter().any(|fact|
+                fact.provenance == FactProvenance::UserOverride && fact.type_name == name)
+    };
+    selected(alias) || selected(owner)
+}
+
+pub(crate) fn plan_representations_with_prepared_source_aliases(
+    program: &Program, facts: &FactSet,
+    source: Option<&crate::resolve::CurrentPreparedSourceAliases<'_>>,
+) -> RepresentationPlan {
+    let mut plan = plan_representations(program, facts);
+    if let Some(aliases) = source.and_then(|source| source.aliases_for(program)) {
+        plan.prepared_source_aliases = aliases.iter().map(|(alias, owner)| {
+            let owner = owner.as_ref().filter(|owner| {
+                // A semantic alias must not erase an explicitly selected
+                // carrier/capability keyed to just one spelling. Leave those
+                // slots on their prior strict/custom path until paired.
+                !source_alias_has_selected_override(alias, owner, facts)
+            }).cloned();
+            (alias.clone(), owner)
+        }).collect();
+    }
+    plan
 }
 
 pub fn plan_representations(program: &Program, facts: &FactSet) -> RepresentationPlan {
@@ -732,6 +765,8 @@ fn simple_super_copyback_mutation_stmt(stmt: &Stmt, fields: &HashSet<String>) ->
             simple_super_copyback_field_target(target, fields)
                 && simple_super_copyback_value_expr(value, fields)
         }
+        Stmt::Expr(Expr::Binary {op:crate::java_ir::BinaryOp::CompoundAssign(_),left,right}) =>
+            simple_super_copyback_field_target(left,fields) && simple_super_copyback_value_expr(right,fields),
         Stmt::Expr(Expr::Unary { expr, .. }) => simple_super_copyback_field_target(expr, fields),
         _ => false,
     }
@@ -2332,6 +2367,68 @@ impl RepresentationPlan {
                 .source_hierarchy_carrier_variants
                 .insert(carrier.clone(), owners);
         }
+    }
+
+    /// Exact current source identity, never the simple-name compatibility
+    /// fallback of type_representation. A conflict or an overridden owner
+    /// cannot acquire a parsed-source alias operation.
+    pub(crate) fn current_parsed_source_owner(&self, alias: &str) -> Option<&str> {
+        let owner = self.prepared_source_aliases.get(alias)?.as_deref()?;
+        if self.types.get(alias).is_some_and(|entry|
+            entry.provenance() != RepresentationProvenance::ParsedSource)
+        { return None; }
+        let entry = self.types.get(owner)?;
+        (entry.provenance() == RepresentationProvenance::ParsedSource)
+            .then_some(entry.java_name())
+    }
+
+    pub(crate) fn current_parsed_source_owner_with_facts(&self, alias: &str, facts: &FactSet) -> Option<&str> {
+        let owner = self.current_parsed_source_owner(alias)?;
+        (!source_alias_has_selected_override(alias, owner, facts)).then_some(owner)
+    }
+
+    /// A semantic view for existing representation-aware consumers. Only
+    /// proven names change; null shells, generic arguments and all physical
+    /// slot axes remain intact. Unknown descriptors are never source proof.
+    pub(crate) fn current_source_java_type(&self, ty: &JavaType, facts: &FactSet) -> Option<JavaType> {
+        match ty {
+            JavaType::Named { name, args } => {
+                let owner = self.current_parsed_source_owner_with_facts(name, facts).unwrap_or(name);
+                let children = args.iter().map(|arg| self.current_source_java_type(arg, facts))
+                    .collect::<Vec<_>>();
+                if owner == name && children.iter().all(Option::is_none) { return None; }
+                Some(JavaType::Named { name: owner.into(), args: args.iter().zip(children)
+                    .map(|(original, changed)| changed.unwrap_or_else(|| original.clone())).collect() })
+            }
+            JavaType::Nullable(inner) => self.current_source_java_type(inner, facts)
+                .map(|inner| JavaType::Nullable(Box::new(inner))),
+            JavaType::Array(inner) => self.current_source_java_type(inner, facts)
+                .map(|inner| JavaType::Array(Box::new(inner))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner))) =>
+                self.current_source_java_type(inner, facts).map(|inner| JavaType::Wildcard(Some(
+                    crate::java_ir::WildcardBound::Extends(Box::new(inner))))),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(inner))) =>
+                self.current_source_java_type(inner, facts).map(|inner| JavaType::Wildcard(Some(
+                    crate::java_ir::WildcardBound::Super(Box::new(inner))))),
+            JavaType::Intersection(parts) => {
+                let changed = parts.iter().map(|part| self.current_source_java_type(part, facts)).collect::<Vec<_>>();
+                changed.iter().any(Option::is_some).then(|| JavaType::Intersection(
+                    parts.iter().zip(changed).map(|(old,new)|new.unwrap_or_else(||old.clone())).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn current_source_slot_view(&self, shape: &crate::slot_shape::RustSlotShape, facts: &FactSet)
+        -> Option<crate::slot_shape::RustSlotShape>
+    {
+        let java = self.current_source_java_type(&shape.java_ty, facts);
+        let nominal = shape.nominal_java_ty.as_ref().and_then(|ty| self.current_source_java_type(ty, facts));
+        if java.is_none() && nominal.is_none() { return None; }
+        let mut view = shape.clone();
+        if let Some(java) = java { view.java_ty = java; }
+        if let Some(nominal) = nominal { view.nominal_java_ty = Some(nominal); }
+        Some(view)
     }
 
     pub fn type_representation(&self, type_name: &str) -> Option<&TypeRepresentation> {
@@ -3955,7 +4052,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
             expr,
         }) if matches!(expr.as_ref(), Expr::Var(_)) => true,
         Stmt::Expr(Expr::Binary {
-            op: crate::java_ir::BinaryOp::Assign,
+            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             right,
         }) if matches!(left.as_ref(), Expr::Var(_)) => {
@@ -4129,7 +4226,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
                             | crate::java_ir::UnaryOp::PostDec,
                             expr } if matches!(expr.as_ref(), Expr::Var(_)))
                         || matches!(update,
-                            Expr::Binary { op: crate::java_ir::BinaryOp::Assign, left, right }
+                            Expr::Binary { op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_), left, right }
                             if matches!(left.as_ref(), Expr::Var(_))
                                 && anonymous_source_class_super_return_is_supported(right, field_names))
                 })
@@ -4233,7 +4330,7 @@ fn anonymous_source_class_local_statement_body_is_supported(
                     aliases.remove(name);
                 }
                 Stmt::Expr(Expr::Binary {
-                    op: crate::java_ir::BinaryOp::Assign,
+                    op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                     left,
                     ..
                 }) if let Expr::Var(name) = left.as_ref() => {
@@ -4825,6 +4922,10 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
         let mut aliases = inherited_aliases.clone();
         block.statements.iter().all(|stmt| {
             let admitted = match stmt {
+                statement if anonymous_primitive_cell_compound(statement, fields).is_some() => {
+                    *writes += 1;
+                    true
+                }
                 // Java definite assignment can initialize a primitive local
                 // in subsequent branches. The ordinary statement renderer
                 // preserves that declaration; it is not a defaulted field.
@@ -4862,7 +4963,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                     true
                 }
                 Stmt::Expr(Expr::Binary {
-                    op: crate::java_ir::BinaryOp::Assign,
+                    op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                     left,
                     right,
                 }) if matches!(left.as_ref(), Expr::Var(_)) => {
@@ -5055,7 +5156,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                             expr,
                         } => matches!(expr.as_ref(), Expr::Var(_)),
                         Expr::Binary {
-                            op: crate::java_ir::BinaryOp::Assign,
+                            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                             left,
                             right,
                         } => {
@@ -5136,7 +5237,7 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
                         aliases.remove(name);
                     }
                     Stmt::Expr(Expr::Binary {
-                        op: crate::java_ir::BinaryOp::Assign,
+                        op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                         left,
                         ..
                     }) if let Expr::Var(name) = left.as_ref() => {
@@ -5176,6 +5277,127 @@ pub(crate) fn stateful_anonymous_receiver_statement_body_is_supported(
         &HashSet::new(),
         &mut writes,
     ) && writes > 0
+}
+
+/// Allocation-domain receipt for the already selected native anonymous SAM.
+/// This chooses primitive-field storage, never reference/capture Send permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NativeAnonymousPrimitiveStatePlan {
+    pub sync: bool,
+    pub carrier: String,
+}
+
+pub(crate) fn native_anonymous_primitive_state_plan(
+    java_ty: &JavaType,
+    destination: Option<&crate::slot_shape::RustSlotShape>,
+    facts: &FactSet,
+) -> Option<NativeAnonymousPrimitiveStatePlan> {
+    use crate::slot_shape::{OwnershipShape, RustSlotShape, ViewShape};
+    fn named(ty: &JavaType) -> Option<(&str, &[JavaType])> {
+        let ty = match ty { JavaType::Nullable(inner) => inner.as_ref(), _ => ty };
+        match ty { JavaType::Named { name, args } => Some((name, args)), _ => None }
+    }
+    fn native_owner(name: &str) -> Option<(String, String)> {
+        let key = crate::stdlib::canonical_external_receiver_type_key(name);
+        let binary = if key.contains('.') {
+            crate::stdlib::native_functional_runtime_parent_names(&key)?;
+            key
+        } else {
+            crate::stdlib::functional_interface_shape(&key)?;
+            let binary = match key.as_str() {
+                "Comparable" | "Runnable" | "Iterable" => format!("java.lang.{key}"),
+                "Comparator" => "java.util.Comparator".into(),
+                _ => format!("java.util.function.{key}"),
+            };
+            crate::stdlib::native_functional_runtime_parent_names(&binary)?;
+            binary
+        };
+        let simple = binary.rsplit('.').next()?.to_string();
+        Some((simple, binary))
+    }
+    let (owner, args) = named(java_ty)?;
+    let owner_key = native_owner(owner)?;
+    let effective = EffectiveFacts::new(facts);
+    effective.native_functional_carrier(java_ty)?;
+    let fallback = RustSlotShape::for_storage(java_ty.clone());
+    let target = destination.unwrap_or(&fallback);
+    let (target_owner, target_args) = named(&target.java_ty)?;
+    if native_owner(target_owner)? != owner_key
+        || args != target_args
+        || target.view != ViewShape::Native || target.dispatch != DispatchShape::Concrete
+        || !target.nested_native_allocations.is_empty()
+        || !target.nested_collection_views.is_empty()
+        || target.erased_reference_storage != Default::default()
+    { return None; }
+    effective.native_functional_carrier(&target.java_ty)?;
+    if let Some(nominal) = &target.nominal_java_ty {
+        let (nominal_owner, nominal_args) = named(nominal)?;
+        if native_owner(nominal_owner)? != owner_key
+            || nominal_args != args
+        { return None; }
+        effective.native_functional_carrier(nominal)?;
+    }
+    // A custom backend cannot inherit the standard native state's layout.
+    for alias in [&owner_key.0, &owner_key.1] {
+        effective.native_functional_carrier(&JavaType::Named { name: alias.clone(), args: args.to_vec() })?;
+    }
+    if facts.external_crate_type_mapping_facts.iter().any(|mapping|
+        mapping.provenance == FactProvenance::UserOverride
+            && native_owner(&mapping.type_name).is_some_and(|key| key == owner_key))
+    { return None; }
+    let carrier = crate::slot_render::functional_slot_carrier_name(target, &effective)?;
+    let mut owned = target.clone();
+    owned.ownership = OwnershipShape::Owned;
+    let mut canonical = RustSlotShape::for_storage(target.java_ty.clone());
+    canonical.native_allocation = target.native_allocation;
+    if crate::slot_render::rust_type_for_slot_with_facts(&owned, facts)
+        != crate::slot_render::rust_type_for_slot_with_facts(&canonical, facts) {
+        return None;
+    }
+    Some(NativeAnonymousPrimitiveStatePlan { sync: target.native_allocation.sync(), carrier })
+}
+
+/// A source compound operator on an actual primitive Cell field. The
+/// descriptor is shared by admission and rendering; it grants no header,
+/// generic, reference-field or arbitrary receiver capability.
+pub(crate) struct AnonymousPrimitiveCellCompound<'a> {
+    pub field: &'a crate::java_ir::FieldDecl,
+    pub operation: crate::java_ir::CompoundAssignmentOp,
+    pub rhs: &'a Expr,
+}
+
+pub(crate) fn anonymous_primitive_cell_compound<'a>(
+    statement: &'a Stmt,
+    fields: &[&'a crate::java_ir::FieldDecl],
+) -> Option<AnonymousPrimitiveCellCompound<'a>> {
+    let Stmt::Expr(Expr::Binary {
+        op: crate::java_ir::BinaryOp::CompoundAssign(operation), left, right,
+    }) = statement else { return None; };
+    let Expr::FieldAccess(receiver, name) = left.as_ref() else { return None; };
+    if !matches!(receiver.as_ref(), Expr::This) { return None; }
+    let name = crate::parser::to_snake_case_unescaped(name);
+    let field = fields.iter().copied().find(|field| field.name == name)?;
+    if field.modifiers.contains(&Modifier::Static) || field.modifiers.contains(&Modifier::Final)
+        || !matches!(field.ty, JavaType::Primitive(
+            crate::java_ir::PrimitiveType::Byte | crate::java_ir::PrimitiveType::Short
+            | crate::java_ir::PrimitiveType::Char | crate::java_ir::PrimitiveType::Int
+            | crate::java_ir::PrimitiveType::Long | crate::java_ir::PrimitiveType::Float
+            | crate::java_ir::PrimitiveType::Double))
+        || stateful_anonymous_return_expr_has_super(right)
+    { return None; }
+    // Nested writes need their own expression-value Cell protocol. A call can
+    // reenter/mutate this object, but no payload loan is held across the call.
+    let mut nested_write = false;
+    crate::semantic_analysis::walk_expr_outside_lambdas(right, &mut |expr| {
+        nested_write |= matches!(expr,
+            Expr::Binary { op: crate::java_ir::BinaryOp::Assign
+                | crate::java_ir::BinaryOp::CompoundAssign(_), .. }
+            | Expr::Unary { op: crate::java_ir::UnaryOp::PreInc
+                | crate::java_ir::UnaryOp::PostInc | crate::java_ir::UnaryOp::PreDec
+                | crate::java_ir::UnaryOp::PostDec, .. });
+    });
+    if nested_write { return None; }
+    Some(AnonymousPrimitiveCellCompound { field, operation: *operation, rhs: right })
 }
 
 pub(crate) fn stateful_anonymous_incrementable_cell_field(

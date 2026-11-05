@@ -19,6 +19,30 @@ use crate::slot_render::{
 };
 use crate::slot_shape::{DispatchShape, OwnershipShape, RustSlotShape, ViewShape};
 
+/// Render an internal value cell for an already-proved Sync primitive state.
+/// The caller owns Java/native/domain admission and the generated Rust name.
+/// This helper exports no Java API and copies no anonymous object/header.
+pub(crate) fn anonymous_sync_primitive_cell_support(rust_name: &str) -> String {
+    format!(r#"struct {rust_name}<T: Copy> {{
+    value: std::sync::Mutex<T>,
+}}
+impl<T: Copy> {rust_name}<T> {{
+    fn new(value: T) -> Self {{ Self {{ value: std::sync::Mutex::new(value) }} }}
+    fn get(&self) -> T {{
+        let value = {{
+            let guard = self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard
+        }};
+        value
+    }}
+    fn set(&self, value: T) {{
+        let mut guard = self.value.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = value;
+    }}
+}}
+"#)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RepresentationTypeEmission {
     LowerAsConcreteStruct,
@@ -129,7 +153,7 @@ pub(crate) fn type_emission_for_with_facts(
         signatures,
         facts,
         &ProgramExceptionPlan::default(),
-    )
+     &mut crate::runtime_support::FragmentBuilder::new(None))
 }
 
 fn type_emission_for_with_facts_and_exceptions(
@@ -138,7 +162,9 @@ fn type_emission_for_with_facts_and_exceptions(
     signatures: &SignaturePlan,
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
-) -> RepresentationTypeEmission {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> RepresentationTypeEmission {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let Some(representation) = representations.type_representation(&ty.name) else {
         return RepresentationTypeEmission::LowerAsConcreteStruct;
     };
@@ -221,7 +247,7 @@ fn type_emission_for_with_facts_and_exceptions(
                 signatures,
                 facts,
                 representations,
-            );
+             runtime_fragments);
             let checked_value_of = crate::java_naming::ENUM_VALUE_OF_RESULT_METHOD;
             // The source String ABI is unit-based. Keep native scalar callers
             // usable through JavaTextView without projecting Java input to UTF-8.
@@ -420,6 +446,8 @@ impl JavaObjectEquals for {rust_enum_name} {{
             rust_name_for_java_named_type(&ty.name)
         )),
     }
+
+    })
 }
 
 pub(crate) fn source_hierarchy_carrier_item_for_type(
@@ -430,7 +458,9 @@ pub(crate) fn source_hierarchy_carrier_item_for_type(
     exceptions: &ProgramExceptionPlan,
     support_program: &Program,
     analysis: Option<crate::callable_analysis::CallableAnalysis<'_>>,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     let representation = representations.type_representation(&ty.name)?;
     let ObjectRepresentation::SourceHierarchyCarrier {
         carrier_name,
@@ -453,7 +483,9 @@ pub(crate) fn source_hierarchy_carrier_item_for_type(
         support_program,
         virtual_dispatch_trait.as_deref(),
         analysis,
-    ))
+     runtime_fragments))
+
+    })
 }
 
 /// The object-safe surface an anonymous subclass uses when it occupies a
@@ -918,7 +950,9 @@ fn source_hierarchy_carrier_item(
     support_program: &Program,
     virtual_dispatch_trait: Option<&str>,
     analysis: Option<crate::callable_analysis::CallableAnalysis<'_>>,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let anonymous_sync =
         virtual_dispatch_trait.is_some() && representations.storage_placement_for(&ty.name).sync();
     let mut item = source_hierarchy_carrier_enum_item(
@@ -937,7 +971,7 @@ fn source_hierarchy_carrier_item(
         representations,
         ty,
         support_program,
-    ) {
+     runtime_fragments) {
         item.push_str("\n\n");
         item.push_str(&default_impl);
     }
@@ -1009,7 +1043,7 @@ fn source_hierarchy_carrier_item(
         virtual_dispatch_trait,
         anonymous_sync,
         analysis,
-    ));
+     runtime_fragments));
     impl_members.push(source_hierarchy_carrier_identity_method(
         variants,
         representations,
@@ -1131,6 +1165,8 @@ fn source_hierarchy_carrier_item(
         item.push_str(&bound_impl);
     }
     item
+
+    })
 }
 
 fn source_hierarchy_carrier_java_append_value_impls(
@@ -1788,7 +1824,9 @@ fn source_hierarchy_carrier_placeholder_default_impl(
     representations: &RepresentationPlan,
     ty: &TypeDecl,
     support_program: &Program,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     if !crate::item_assembly::program_needs_constructor_placeholder_default_for_type(
         support_program,
         ty,
@@ -1801,7 +1839,7 @@ fn source_hierarchy_carrier_placeholder_default_impl(
     }
     let placement = representations.storage_placement_for(&ty.name);
     let payload = if placement.shared() && placement.is_implemented() {
-        crate::emit::emit_expr(&crate::slot_render::storage_placement_construction_expr(
+        runtime_fragments.render_expr(&crate::slot_render::storage_placement_construction_expr(
             placement,
             RustExpr::raw_leaf("Default::default()"),
         ))
@@ -1824,6 +1862,8 @@ fn source_hierarchy_carrier_placeholder_default_impl(
         "{impl_prefix} Default for {}{default_bound} {{\n    fn default() -> Self {{ Self::{owner_variant}({payload}) }}\n}}",
         source_hierarchy_carrier_use_name(enum_name, ty),
     ))
+
+    })
 }
 
 fn source_hierarchy_carrier_use_name(enum_name: &str, owner: &TypeDecl) -> String {
@@ -2031,7 +2071,7 @@ fn source_hierarchy_carrier_enum_item(
         payloads.push((
             "Anonymous".into(),
             if anonymous_sync {
-                format!("std::sync::Arc<std::sync::Mutex<dyn {trait_name} + Send>>")
+                format!("std::sync::Arc<std::sync::Mutex<dyn {trait_name} + ::std::marker::Send>>")
             } else {
                 format!("std::rc::Rc<dyn {trait_name}>")
             },
@@ -2178,7 +2218,9 @@ fn source_hierarchy_carrier_forwarding_methods(
     virtual_dispatch_trait: Option<&str>,
     anonymous_sync: bool,
     analysis: Option<crate::callable_analysis::CallableAnalysis<'_>>,
-) -> Vec<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     // Signature solving already includes every declaration in the support
     // program (see `build_signature_plan_from_constraints`).  Re-solving the
     // entire support program here once per emitted carrier made batch emission
@@ -2206,7 +2248,7 @@ fn source_hierarchy_carrier_forwarding_methods(
                 virtual_dispatch_trait,
                 anonymous_sync,
                 analysis,
-            )
+             runtime_fragments)
         })
         .chain(
             crate::inherited_members::inherited_instance_method_refs_for_type(ty, support_program)
@@ -2233,10 +2275,12 @@ fn source_hierarchy_carrier_forwarding_methods(
                         virtual_dispatch_trait,
                         anonymous_sync,
                         analysis,
-                    )
+                     runtime_fragments)
                 }),
         )
         .collect()
+
+    })
 }
 
 #[cfg(test)]
@@ -2268,7 +2312,7 @@ fn source_hierarchy_carrier_forwarding_method(
         virtual_dispatch_trait,
         anonymous_sync,
         None,
-    )
+     &mut crate::runtime_support::FragmentBuilder::new(None))
 }
 
 fn source_hierarchy_carrier_forwarding_method_with_analysis(
@@ -2285,7 +2329,9 @@ fn source_hierarchy_carrier_forwarding_method_with_analysis(
     virtual_dispatch_trait: Option<&str>,
     anonymous_sync: bool,
     analysis: Option<crate::callable_analysis::CallableAnalysis<'_>>,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     if method.modifiers.contains(&Modifier::Static) || method.modifiers.contains(&Modifier::Private)
     {
         return None;
@@ -2556,7 +2602,7 @@ fn source_hierarchy_carrier_forwarding_method_with_analysis(
                                 carrier_shape,
                                 payload_shape.as_ref(),
                                 facts,
-                            )
+                             runtime_fragments)
                         },
                     )
                 })
@@ -2653,7 +2699,7 @@ fn source_hierarchy_carrier_forwarding_method_with_analysis(
                 representations,
                 exceptions,
                 signatures,
-            );
+             runtime_fragments);
             format!("            Self::{variant}({carrier_binding}, ..) => {call},")
         })
         .collect::<Vec<_>>();
@@ -2705,6 +2751,8 @@ fn source_hierarchy_carrier_forwarding_method_with_analysis(
     Some(format!(
         "    pub fn {rust_name}{type_params}({self_receiver}{parameter_declarations}) -> {return_ty}{where_clause} {{\n        match self {{\n{arms}\n        }}\n    }}"
     ))
+
+    })
 }
 
 /// Recover a concrete override argument from a generic hierarchy-carrier
@@ -2853,7 +2901,9 @@ fn adapt_source_hierarchy_carrier_covariant_return(
     representations: &RepresentationPlan,
     exceptions: MethodExceptionPlan,
     signatures: &SignaturePlan,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let Some(payload_method) = payload_method else {
         return call;
     };
@@ -2962,7 +3012,7 @@ fn adapt_source_hierarchy_carrier_covariant_return(
             &Some(actual),
             exceptions,
             facts,
-        );
+         runtime_fragments);
     }
     let Some(carrier_return_name) = nominal_java_type_name(&carrier_method.return_type) else {
         return call;
@@ -2997,6 +3047,8 @@ fn adapt_source_hierarchy_carrier_covariant_return(
     } else {
         format!("{constructor}({call})")
     }
+
+    })
 }
 
 fn recover_generic_hierarchy_value(value: &str, target: &str) -> String {
@@ -3676,7 +3728,9 @@ fn java_enum_payload_accessor_methods(
     signatures: &SignaturePlan,
     facts: &FactSet,
     representations: &RepresentationPlan,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     if crate::constructor_plan::enum_requires_instance_initialization(ty) {
         return String::new();
     }
@@ -3720,7 +3774,7 @@ fn java_enum_payload_accessor_methods(
                                 args,
                                 field_ty,
                                 facts,
-                            )
+                             runtime_fragments)
                         });
                     // Source-object payloads represent Java reference identity;
                     // silently substituting `Default::default()` would create a
@@ -3816,12 +3870,18 @@ fn java_enum_payload_accessor_methods(
         .collect::<Vec<_>>()
         .join("");
     immutable_accessors + &evaluated_accessors + &state_accessors
+
+    })
 }
 
 pub(crate) fn source_java_enum_payload_field_emits_accessor(
     ty: &TypeDecl,
     field_name: &str,
 ) -> bool {
+    let runtime_builder = crate::runtime_support::FragmentBuilder::new(None);
+    let runtime_fragments = &runtime_builder;
+    let runtime_value = (|| {
+
     if ty.kind != TypeKind::Enum {
         return false;
     }
@@ -3878,11 +3938,14 @@ pub(crate) fn source_java_enum_payload_field_emits_accessor(
                                 args,
                                 &field.ty,
                                 &FactSet::default(),
-                            )
+                             runtime_fragments)
                             .is_some()
                         })
                 })
         })
+
+    })();
+    runtime_value
 }
 
 pub(crate) fn source_java_enum_field_uses_state(ty: &TypeDecl, field_name: &str) -> bool {
@@ -4438,10 +4501,12 @@ fn java_enum_payload_initializer_value(
     args: &[Expr],
     field_ty: &JavaType,
     facts: &FactSet,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     match initializer {
         JavaEnumPayloadInitializer::DirectParam(index) => {
-            java_enum_payload_arg_value(args.get(*index)?, field_ty, facts)
+            java_enum_payload_arg_value(args.get(*index)?, field_ty, facts, runtime_fragments)
         }
         JavaEnumPayloadInitializer::DirectVarargsParam(index) => {
             java_enum_payload_varargs_value(&args[*index..], field_ty)
@@ -4453,6 +4518,8 @@ fn java_enum_payload_initializer_value(
             Some(format!("Pattern::compile_static({pattern:?})"))
         }
     }
+
+    })
 }
 
 fn java_enum_payload_varargs_value(args: &[Expr], field_ty: &JavaType) -> Option<String> {
@@ -4477,7 +4544,9 @@ fn rust_type_for_primitive(primitive: PrimitiveType) -> RustType {
     crate::operator_lowering::rust_type_for_java_primitive(primitive)
 }
 
-fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet) -> Option<String> {
+fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet, runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     match (field_ty, arg) {
         (JavaType::String, Expr::Literal(Literal::String(value))) => {
             Some(format!("{value:?}.to_string()"))
@@ -4492,7 +4561,7 @@ fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet)
             if crate::stdlib::canonical_external_receiver_type_key(name) == "Class" =>
         {
             let token_ty = java_enum_class_payload_token_type(field_ty, facts);
-            Some(crate::emit::emit_expr(
+            Some(runtime_fragments.render_expr(
                 &crate::call_lowering::apply_class_literal_token_with_rust_type(class_ty, token_ty),
             ))
         }
@@ -4510,6 +4579,8 @@ fn java_enum_payload_arg_value(arg: &Expr, field_ty: &JavaType, facts: &FactSet)
         }
         _ => None,
     }
+
+    })
 }
 
 fn java_enum_class_payload_token_type(field_ty: &JavaType, facts: &FactSet) -> RustType {
@@ -4564,7 +4635,9 @@ pub(crate) fn type_emission_for_program_with_facts_and_exceptions(
     signatures: &SignaturePlan,
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
-) -> RepresentationTypeEmission {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> RepresentationTypeEmission {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let Some(representation) = representations.type_representation(&ty.name) else {
         return RepresentationTypeEmission::LowerAsConcreteStruct;
     };
@@ -4587,7 +4660,7 @@ pub(crate) fn type_emission_for_program_with_facts_and_exceptions(
                 source_interface_requires_send(program, ty, representations, facts),
             );
             let existential_carrier =
-                existential_interface_carrier_item(ty, facts, representations)
+                existential_interface_carrier_item(ty, facts, representations, runtime_fragments)
                     .map(|carrier| format!("\n\n{carrier}"))
                     .unwrap_or_default();
             RepresentationTypeEmission::RawRustItem(format!("{trait_item}{existential_carrier}"))
@@ -4598,15 +4671,19 @@ pub(crate) fn type_emission_for_program_with_facts_and_exceptions(
             signatures,
             facts,
             exceptions,
-        ),
+         runtime_fragments),
     }
+
+    })
 }
 
 fn existential_interface_carrier_item(
     interface: &TypeDecl,
     facts: &FactSet,
     representations: &RepresentationPlan,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     let carrier = representations.existential_interface_carrier_for_interface(&interface.name)?;
     let mut variants = Vec::new();
     let mut conversions = Vec::new();
@@ -4637,7 +4714,7 @@ fn existential_interface_carrier_item(
         );
         if payload != bare && payload == placement.wrap(bare.clone()) {
             let wrapped =
-                crate::emit::emit_expr(&crate::slot_render::storage_placement_construction_expr(
+                runtime_fragments.render_expr(&crate::slot_render::storage_placement_construction_expr(
                     placement,
                     RustExpr::Var("value".into()),
                 ));
@@ -4668,6 +4745,8 @@ fn existential_interface_carrier_item(
         variants = variants.join("\n"),
         conversions = conversions.join("\n"),
     ))
+
+    })
 }
 
 /// Interface objects are normally local `Box<dyn Trait>` values. Any interface
@@ -4764,7 +4843,7 @@ fn raw_type_item_for_with_facts_and_exceptions(
         signatures,
         facts,
         exceptions,
-    ) {
+     &mut crate::runtime_support::FragmentBuilder::new(None)) {
         RepresentationTypeEmission::RawRustItem(item) => Some(item),
         RepresentationTypeEmission::LowerAsConcreteStruct => None,
     }
@@ -4777,7 +4856,9 @@ pub(crate) fn raw_type_item_for_program_with_facts_and_exceptions(
     signatures: &SignaturePlan,
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     match type_emission_for_program_with_facts_and_exceptions(
         representations,
         program,
@@ -4785,10 +4866,12 @@ pub(crate) fn raw_type_item_for_program_with_facts_and_exceptions(
         signatures,
         facts,
         exceptions,
-    ) {
+     runtime_fragments) {
         RepresentationTypeEmission::RawRustItem(item) => Some(item),
         RepresentationTypeEmission::LowerAsConcreteStruct => None,
     }
+
+    })
 }
 
 #[cfg(test)]
@@ -4806,7 +4889,7 @@ pub(crate) fn trait_impl_emissions_for_type_with_facts(
         signatures,
         facts,
         &ProgramExceptionPlan::default(),
-    )
+     &mut crate::runtime_support::FragmentBuilder::new(None))
 }
 
 pub(crate) fn trait_impl_emissions_for_type_with_facts_and_exceptions(
@@ -4816,7 +4899,9 @@ pub(crate) fn trait_impl_emissions_for_type_with_facts_and_exceptions(
     signatures: &SignaturePlan,
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
-) -> Vec<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     trait_impl_emissions_with_emitted_methods(
         representations,
         program,
@@ -4825,7 +4910,9 @@ pub(crate) fn trait_impl_emissions_for_type_with_facts_and_exceptions(
         facts,
         exceptions,
         None,
-    )
+     runtime_fragments)
+
+    })
 }
 
 pub(crate) fn trait_impl_emissions_with_emitted_methods(
@@ -4836,7 +4923,9 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods(
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
     emitted_methods: Option<&HashSet<String>>,
-) -> Vec<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     if representations.abstract_owner_has_no_runtime_instances(&ty.name) {
         return Vec::new();
     }
@@ -4882,9 +4971,11 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods(
                 exceptions,
                 representations,
                 emitted_methods,
-            )
+             runtime_fragments)
         })
         .collect()
+
+    })
 }
 
 pub(crate) fn source_class_bound_trait_item_for_type(
@@ -5625,7 +5716,9 @@ pub(crate) fn source_class_bound_trait_impl_emissions_for_type(
     facts: &FactSet,
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
-) -> Vec<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     if !matches!(ty.kind, TypeKind::Class | TypeKind::Enum) {
         return Vec::new();
     }
@@ -5688,7 +5781,7 @@ pub(crate) fn source_class_bound_trait_impl_emissions_for_type(
                             exceptions.method_plan(bound, method),
                             representations,
                             placement,
-                        ))
+                         runtime_fragments))
                     }
                     _ => None,
                 })
@@ -5710,6 +5803,8 @@ pub(crate) fn source_class_bound_trait_impl_emissions_for_type(
             ))
         })
         .collect()
+
+    })
 }
 
 fn source_class_bound_trait_method_signature_with_return_shape(
@@ -5915,7 +6010,9 @@ fn source_class_bound_trait_impl_method(
     exceptions: MethodExceptionPlan,
     representations: &RepresentationPlan,
     placement: crate::storage_strategy::StoragePlacement,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let owner_bindings =
         crate::inherited_members::source_ancestor_type_arguments(program, ty, bound)
             .unwrap_or_default();
@@ -6023,7 +6120,7 @@ fn source_class_bound_trait_impl_method(
                 &trait_shape,
                 implementation_shape.as_ref(),
                 facts,
-            )
+             runtime_fragments)
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -6065,7 +6162,7 @@ fn source_class_bound_trait_impl_method(
         &implementation_signature.return_shape_cloned(),
         exceptions,
         facts,
-    );
+     runtime_fragments);
     let body = if source_class_bound_trait_method_return_type_with_shape(
         bound_method,
         facts,
@@ -6080,6 +6177,8 @@ fn source_class_bound_trait_impl_method(
         format!("{call};")
     };
     format!("{} {{ {body} }}", signature.trim_end_matches(';'))
+
+    })
 }
 
 fn source_class_bound_trait_method_return_shape_plan(
@@ -6143,14 +6242,18 @@ fn adapt_source_class_bound_trait_impl_return(
     implementation_return_shape: &Option<RustSlotShape>,
     exceptions: MethodExceptionPlan,
     facts: &FactSet,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     adapt_trait_impl_forwarded_return(
         call,
         trait_return_shape,
         implementation_return_shape,
         exceptions,
         facts,
-    )
+     runtime_fragments)
+
+    })
 }
 
 pub(crate) fn implemented_interfaces_for_type(program: &Program, ty: &TypeDecl) -> Vec<String> {
@@ -6278,7 +6381,7 @@ fn trait_item_for_type(
         methods.join("\n"),
         dyn_trait_anonymous_impl(&trait_name),
         boxed_dyn_trait_clone_impl(&trait_name),
-        send_bound = if sync_trait { ": Send" } else { "" },
+        send_bound = if sync_trait { ": ::std::marker::Send" } else { "" },
         reference_abi_doc=source_interface_canonical_reference_abi_documentation(),
     )
 }
@@ -6756,9 +6859,9 @@ pub(crate) fn source_interface_trait_item_with_surface(
         boxed_dyn_trait_clone_impl_with_generics(&trait_path, &ty.type_params),
         reference_abi_doc=source_interface_canonical_reference_abi_documentation(),
         send_bound = if requires_sync {
-            ": Send + Sync"
+            ": ::std::marker::Send + ::std::marker::Sync"
         } else if sync_trait {
-            ": Send"
+            ": ::std::marker::Send"
         } else {
             ""
         },
@@ -7938,7 +8041,9 @@ fn trait_impl_for_type(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
     emitted_methods: Option<&HashSet<String>>,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     let trait_name = rust_name_for_java_named_type(trait_name);
     let impl_type_name = rust_name_for_java_named_type(&ty.name);
     let impl_type = crate::item_assembly::rust_use_name_for_source_type(ty);
@@ -8099,7 +8204,7 @@ fn trait_impl_for_type(
                     shared_adapter,
                     &contract.owner_substitutions,
                     immutable_shared_receiver,
-                )
+                 runtime_fragments)
             })
             .collect::<Vec<_>>()
     };
@@ -8140,7 +8245,7 @@ fn trait_impl_for_type(
             &impl_type,
             placement,
             representations,
-        );
+         runtime_fragments);
         return Some(format!(
             "pub struct {adapter_name}{carrier_generics}(pub {handle});\n\n{clone_impl}\n\nimpl{impl_generics} {trait_name} for {adapter_type} {{\n{}\n}}\n\nimpl{impl_generics} {trait_name} for {handle} {{\n{direct_methods}\n}}\n\nimpl{impl_generics} From<{handle}> for std::boxed::Box<dyn {trait_name}> {{\n    fn from(value: {handle}) -> Self {{ std::boxed::Box::new({adapter_name}(value)) }}\n}}{reference_conversion}",
             methods.join("\n")
@@ -8193,13 +8298,15 @@ fn trait_impl_for_type(
             &impl_type,
             placement,
             representations,
-        );
+         runtime_fragments);
         return Some(format!(
             "{concrete_impl}\n\nimpl{impl_generics} {trait_name} for {handle}<{impl_type}> {{\n{}\n}}\n\nimpl{impl_generics} From<{handle}<{impl_type}>> for std::boxed::Box<dyn {trait_name}> {{\n    fn from(value: {handle}<{impl_type}>) -> Self {{ std::boxed::Box::new(value) }}\n}}{reference_conversion}",
             forwarded.join("\n")
         ));
     }
     Some(concrete_impl)
+
+    })
 }
 
 fn source_interface_reference_from_impl(
@@ -8210,12 +8317,16 @@ fn source_interface_reference_from_impl(
     bare: &str,
     placement: crate::storage_strategy::StoragePlacement,
     representations: &RepresentationPlan,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     representations.source_interface_reference_sync(interface).map(|_| {
         let target = crate::slot_render::reference_trait_type_name(trait_path);
-        let wrapped = crate::emit::emit_expr(&crate::slot_render::storage_placement_construction_expr(placement, RustExpr::Var("value".into())));
+        let wrapped = runtime_fragments.render_expr(&crate::slot_render::storage_placement_construction_expr(placement, RustExpr::Var("value".into())));
         format!("\n\nimpl{generics} From<{source}> for {target} {{ fn from(value: {source}) -> Self {{ Self::new(value) }} }}\n\nimpl{generics} From<{bare}> for {target} {{ fn from(value: {bare}) -> Self {{ Self::new({wrapped}) }} }}")
     }).unwrap_or_default()
+
+    })
 }
 
 fn shared_reference_carrier_clone_impl(generics: &str, carrier: &str) -> String {
@@ -8828,7 +8939,9 @@ fn trait_impl_method(
     shared_adapter: Option<SharedTraitAdapter>,
     owner_substitutions: &HashMap<String, JavaType>,
     immutable_shared_receiver: bool,
-) -> Option<String> {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
+    runtime_fragments.transaction(|runtime_fragments| {
+
     let mut trait_return_shape = specialized_interface_method_return_shape(
         interface,
         declared_interface_method,
@@ -9025,20 +9138,20 @@ fn trait_impl_method(
                             JavaType::Named { name, .. } if scope.contains(name)))
                 })
                 && let Some(plan) = implementation_shape.as_ref().and_then(|shape|
-                    source_interface_forwarded_argument_plan(
+                    source_interface_forwarded_argument_plan_with_signatures(
                         param.name(), index, trait_shape, shape,
-                        facts, representations, &mut argument_names,
+                        facts, representations, &mut argument_names, Some((program,signatures)),
                     ))
             {
                 argument_prelude.extend(plan.prelude);
-                return Some(crate::emit::emit_expr(&plan.argument));
+                return Some(runtime_fragments.render_expr(&plan.argument));
             }
             Some(trait_impl_forwarded_arg_with_facts(
                 param.name(),
                 trait_shape,
                 implementation_shape.as_ref(),
                 facts,
-            ))
+             runtime_fragments))
         })
         .collect::<Option<Vec<_>>>()?
         .join(", ");
@@ -9119,7 +9232,7 @@ fn trait_impl_method(
             &implementation_signature.return_shape_cloned(),
             interface_exceptions,
             facts,
-        )
+         runtime_fragments)
     };
     let body = if interface_exceptions.wrap_returns_in_result()
         || signatures
@@ -9131,8 +9244,10 @@ fn trait_impl_method(
     } else {
         format!("{call};")
     };
-    let prelude = crate::emit::emit_statements(&argument_prelude, 0);
+    let prelude = runtime_fragments.render_statements(&argument_prelude, 0);
     Some(format!("{} {{ {prelude}{body} }}", signature.trim_end_matches(';')))
+
+    })
 }
 
 /// A typed copy of the original source reference, followed (when necessary)
@@ -9168,6 +9283,23 @@ fn source_interface_forwarded_argument_plan(
     representations: &RepresentationPlan,
     names: &mut HashSet<String>,
 ) -> Option<SourceInterfaceForwardedArgumentPlan> {
+    source_interface_forwarded_argument_plan_with_signatures(name,index,boundary,implementation,facts,representations,names,None)
+}
+
+fn source_interface_forwarded_argument_plan_with_signatures(
+    name: &str,
+    index: usize,
+    boundary: &RustSlotShape,
+    implementation: &RustSlotShape,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    names: &mut HashSet<String>,
+    signature_context: Option<(&Program,&SignaturePlan)>,
+) -> Option<SourceInterfaceForwardedArgumentPlan> {
+    let runtime_builder = crate::runtime_support::FragmentBuilder::new(None);
+    let runtime_fragments = &runtime_builder;
+    let runtime_value = (|| {
+
     use crate::slot_shape::BorrowTarget;
     if !matches!(boundary.ownership, OwnershipShape::SharedBorrow | OwnershipShape::Owned)
         || !matches!(implementation.ownership, OwnershipShape::Owned | OwnershipShape::MutableBorrow)
@@ -9199,7 +9331,9 @@ fn source_interface_forwarded_argument_plan(
     // is not this proof; stale or absent publication declines this bridge.
     let _lease = crate::source_interface_projection::acquire_catalog_lease(facts, representations)?;
     let proof = crate::source_interface_projection::selected_capability_plan(&owned, facts)?;
-    proof.canonical_copy_contract.as_ref()?;
+    crate::source_interface_projection::current_header_copy_contract(
+        &owned,signature_context.map(|context|context.0),signature_context.map(|context|context.1),facts,representations,
+    )?;
     let owned_rust = rust_type_for_slot_with_facts_and_representations(
         &owned, facts, representations,
     );
@@ -9267,7 +9401,7 @@ fn source_interface_forwarded_argument_plan(
                 receiver: Box::new(RustExpr::Var(name)), method: "as_deref".into(), args: vec![],
             }),
             method: "map".into(), args: vec![RustExpr::Raw(format!(
-                "|__java_source_header| {}", crate::emit::emit_expr(&copy(RustExpr::Var("__java_source_header".into()))),
+                "|__java_source_header| {}", runtime_fragments.render_expr(&copy(RustExpr::Var("__java_source_header".into()))),
             ))],
         }
     } else { copy(RustExpr::Var(name)) };
@@ -9303,6 +9437,9 @@ fn source_interface_forwarded_argument_plan(
         }),
     };
     Some(SourceInterfaceForwardedArgumentPlan { prelude, argument })
+
+    })();
+    runtime_builder.finish(runtime_value)
 }
 
 fn java_types_share_named_erasure(left: &JavaType, right: &JavaType) -> bool {
@@ -9409,7 +9546,9 @@ fn adapt_trait_impl_forwarded_return(
     implementation_return_shape: &Option<RustSlotShape>,
     interface_exceptions: MethodExceptionPlan,
     facts: &FactSet,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let (Some(target), Some(actual)) = (trait_return_shape, implementation_return_shape) else {
         return call;
     };
@@ -9445,7 +9584,9 @@ fn adapt_trait_impl_forwarded_return(
     } else {
         crate::conversion_lowering::apply_slot_expr_conversion(call_expr, &plan)
     };
-    crate::emit::emit_expr(&converted)
+    runtime_fragments.render_expr(&converted)
+
+    })
 }
 
 fn adapt_covariant_trait_impl_return(
@@ -9665,7 +9806,7 @@ fn trait_impl_forwarded_arg(
         trait_shape,
         implementation_shape,
         &FactSet::default(),
-    )
+     &mut crate::runtime_support::FragmentBuilder::new(None))
 }
 
 fn trait_impl_forwarded_arg_with_facts(
@@ -9673,7 +9814,9 @@ fn trait_impl_forwarded_arg_with_facts(
     trait_shape: &RustSlotShape,
     implementation_shape: Option<&RustSlotShape>,
     facts: &FactSet,
-) -> String {
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> String {
+    runtime_fragments.transaction_value(|runtime_fragments| {
+
     let arg_name = rust_identifier_token(arg_name);
     if let Some(shape) = implementation_shape
         && trait_shape.java_ty == shape.java_ty
@@ -9702,7 +9845,7 @@ fn trait_impl_forwarded_arg_with_facts(
             crate::conversion_plan::Slot::Argument(shape.clone()),
             facts,
         );
-        return crate::emit::emit_expr(&crate::conversion_lowering::apply_slot_expr_conversion(
+        return runtime_fragments.render_expr(&crate::conversion_lowering::apply_slot_expr_conversion(
             RustExpr::Var(arg_name),
             &plan,
         ));
@@ -9785,6 +9928,8 @@ fn trait_impl_forwarded_arg_with_facts(
         return format!("{arg_name}.to_string()");
     }
     arg_name
+
+    })
 }
 
 #[cfg(test)]
@@ -9802,7 +9947,7 @@ mod trait_impl_forwarded_arg_tests {
         borrowed.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
         let facts = FactSet::default();
         let forwarded =
-            trait_impl_forwarded_arg_with_facts("value", &borrowed, Some(&owned), &facts);
+            trait_impl_forwarded_arg_with_facts("value", &borrowed, Some(&owned), &facts, &mut crate::runtime_support::FragmentBuilder::new(None));
         let plan = crate::conversion_plan::plan_slot_conversion(
             borrowed,
             crate::conversion_plan::Slot::Argument(owned),
@@ -11568,7 +11713,7 @@ class Use {
             &ProgramExceptionPlan::default(),
             &resolved.program,
             None,
-        )
+         &mut crate::runtime_support::FragmentBuilder::new(None))
         .expect("serializer hierarchy carrier");
 
         assert!(
@@ -11674,7 +11819,7 @@ class Child extends Base {}
             &ProgramExceptionPlan::default(),
             &resolved.program,
             None,
-        )
+         &mut crate::runtime_support::FragmentBuilder::new(None))
         .expect("base hierarchy carrier");
 
         assert!(rendered.contains("pub fn r#type(&self)"), "{rendered}");
@@ -11735,7 +11880,7 @@ final class Leaf extends Mid {}
             &ProgramExceptionPlan::default(),
             &resolved.program,
             None,
-        )
+         &mut crate::runtime_support::FragmentBuilder::new(None))
         .expect("mid hierarchy carrier");
 
         assert!(
@@ -13056,7 +13201,7 @@ class Use {
                 &signatures,
                 &semantic.facts,
                 &ProgramExceptionPlan::default(),
-            )
+             &mut crate::runtime_support::FragmentBuilder::new(None))
         else {
             panic!("interface should emit a raw trait item");
         };
@@ -13118,7 +13263,7 @@ class Use {
                 &signatures,
                 &semantic.facts,
                 &ProgramExceptionPlan::default(),
-            )
+             &mut crate::runtime_support::FragmentBuilder::new(None))
         else {
             panic!("interface should emit a raw trait item");
         };
@@ -13777,7 +13922,7 @@ interface Mapper {
                 &signatures,
                 &FactSet::default(),
                 &ProgramExceptionPlan::default(),
-            )
+             &mut crate::runtime_support::FragmentBuilder::new(None))
         else {
             panic!("Mapper must lower to a trait item");
         };
@@ -13833,7 +13978,7 @@ interface Mapper {
             &signatures,
             &semantic.facts,
             &ProgramExceptionPlan::default(),
-        );
+         &mut crate::runtime_support::FragmentBuilder::new(None));
 
         assert!(
             matches!(
@@ -14676,4 +14821,114 @@ mod source_parameter_bridge_contracts {
         }
     }
 
+}
+
+#[cfg(test)]
+mod anonymous_sync_primitive_cell_contracts {
+    use super::anonymous_sync_primitive_cell_support;
+
+    fn compile_probe(label: &str, body: &str, executable: bool) -> (std::path::PathBuf, std::process::Output) {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("java2rust_sync_primitive_{label}_{}_{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = format!("mod __primitive_cell_probe {{\n{}\n{body}\n}}\n{}\n",
+            anonymous_sync_primitive_cell_support("__StatePrimitiveCell"),
+            if executable { "fn main() { __primitive_cell_probe::run(); }" } else { "" });
+        std::fs::write(dir.join("probe.rs"), source).unwrap();
+        let mut command = std::process::Command::new("rustc");
+        command.args(["--edition=2024", "--crate-name", "sync_primitive_cell_probe", "-C", "opt-level=0", "-C", "debuginfo=0", "-C", "debug-assertions=yes", "-C", "overflow-checks=yes"])
+            .arg(dir.join("probe.rs"));
+        if executable { command.arg("-o").arg(dir.join("probe")); }
+        else { command.args(["--crate-type=lib", "--emit=metadata"]).arg("-o").arg(dir.join("probe.rmeta")); }
+        let output = command.output().expect("compile private primitive cell API probe");
+        std::fs::write(dir.join("compile.stdout"), &output.stdout).unwrap();
+        std::fs::write(dir.join("compile.stderr"), &output.stderr).unwrap();
+        (dir, output)
+    }
+
+    #[test]
+    fn primitive_cell_value_api_is_send_sync_bit_preserving_and_reentrant() {
+        let body = r#"
+    fn assert_send_sync<T: ::std::marker::Send + ::std::marker::Sync>() {}
+    fn checks() {
+        assert_send_sync::<__StatePrimitiveCell<bool>>();
+        assert_send_sync::<__StatePrimitiveCell<i8>>();
+        assert_send_sync::<__StatePrimitiveCell<i16>>();
+        assert_send_sync::<__StatePrimitiveCell<u16>>();
+        assert_send_sync::<__StatePrimitiveCell<i32>>();
+        assert_send_sync::<__StatePrimitiveCell<i64>>();
+        assert_send_sync::<__StatePrimitiveCell<f32>>();
+        assert_send_sync::<__StatePrimitiveCell<f64>>();
+        let float = __StatePrimitiveCell::new(f64::from_bits(0x8000_0000_0000_0000));
+        assert_eq!(float.get().to_bits(), 0x8000_0000_0000_0000);
+        float.set(f64::from_bits(0x7ff8_1234_5678_9abc));
+        assert_eq!(float.get().to_bits(), 0x7ff8_1234_5678_9abc);
+        let narrow = __StatePrimitiveCell::new(-126_i8);
+        assert_eq!(narrow.get(), -126);
+        narrow.set(120);
+        assert_eq!(narrow.get(), 120);
+        let shared = std::sync::Arc::new(__StatePrimitiveCell::new(2.0_f64));
+        let alias = std::sync::Arc::clone(&shared);
+        let independent = std::sync::Arc::new(__StatePrimitiveCell::new(2.0_f64));
+        assert!(std::sync::Arc::ptr_eq(&shared, &alias));
+        assert!(!std::sync::Arc::ptr_eq(&shared, &independent));
+        let old = shared.get();
+        shared.set({ alias.set(6.0); assert_eq!(alias.get(), 6.0); old * 3.0 });
+        assert_eq!(shared.get(), 6.0);
+        assert_eq!(independent.get(), 2.0);
+        // The caller computes before set. A failed caller computation does
+        // not acquire a write lock or perform an outer write.
+        let failed: Result<f64, &str> = { alias.set(9.0); Err("checked") };
+        if let Ok(value) = failed { shared.set(value); }
+        assert_eq!(shared.get(), 9.0);
+        let thread_alias = std::sync::Arc::clone(&shared);
+        std::thread::spawn(move || { assert_eq!(thread_alias.get(), 9.0); thread_alias.set(12.0); }).join().unwrap();
+        assert_eq!(shared.get(), 12.0);
+        // Poisoning is a Rust mutex condition, not a Java callback/error.
+        // The declared recovery policy retains the actual stored value.
+        let poison_alias = std::sync::Arc::clone(&shared);
+        assert!(std::thread::spawn(move || {
+            let mut guard = poison_alias.value.lock().unwrap();
+            *guard = 15.0;
+            panic!("intentional primitive-cell poison probe");
+        }).join().is_err());
+        assert_eq!(shared.get(), 15.0);
+        shared.set(18.0);
+        assert_eq!(shared.get(), 18.0);
+    }
+    pub fn run() {
+        let (done, wait) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || { checks(); done.send(()).unwrap(); });
+        wait.recv_timeout(std::time::Duration::from_secs(5)).expect("get/set must not retain a reentrant loan");
+        worker.join().unwrap();
+    }
+"#;
+        let (dir, compile) = compile_probe("values", body, true);
+        assert!(compile.status.success(), "{}\nprobe:{}", String::from_utf8_lossy(&compile.stderr), dir.display());
+        let run = std::process::Command::new(dir.join("probe")).output().expect("run private primitive cell API probe");
+        std::fs::write(dir.join("run.stdout"), &run.stdout).unwrap();
+        std::fs::write(dir.join("run.stderr"), &run.stderr).unwrap();
+        assert!(run.status.success(), "{}\nprobe:{}", String::from_utf8_lossy(&run.stderr), dir.display());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn primitive_cell_api_does_not_clone_state_or_accept_noncopy_payloads() {
+        for (label, body, bound) in [
+            ("noncopy", "pub fn deny() { let _ = __StatePrimitiveCell::new(String::from(\"owned reference\")); }", "Copy"),
+            ("clone", "pub fn deny() { let cell = __StatePrimitiveCell::new(1_i32); let _ = std::clone::Clone::clone(&cell); }", "Clone"),
+        ] {
+            let (dir, compile) = compile_probe(label, body, false);
+            assert!(!compile.status.success(), "private value-cell API must reject {label}; probe:{}", dir.display());
+            let error = String::from_utf8_lossy(&compile.stderr);
+            assert!(error.contains(bound), "expected {bound} contract: {error}\nprobe:{}", dir.display());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+impl crate::runtime_support::RuntimeCommit for SourceInterfaceForwardedArgumentPlan {
+    fn with_runtime(mut self, needs: crate::runtime_support::RuntimeNeeds) -> Self {
+        self.argument = needs.preserve(self.argument); self
+    }
 }

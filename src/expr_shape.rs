@@ -959,7 +959,7 @@ impl ShapeEnv {
             .insert_field(alias.clone(), shape.java_ty.clone());
         self.field_shapes.insert(alias.clone(), shape);
         let binding = self.bind_name(BindingKind::StaticField, name.clone());
-        self.binding_ids.insert(alias.clone(), binding);
+        self.publish_binding(alias.clone(), binding);
         self.static_field_names.insert(name.clone(), name.clone());
         self.static_field_names
             .entry(alias.clone())
@@ -1062,7 +1062,7 @@ impl ShapeEnv {
             .insert_field(alias.clone(), shape.java_ty.clone());
         self.field_shapes.insert(alias.clone(), shape);
         let binding = self.bind_name(BindingKind::StaticField, name.clone());
-        self.binding_ids.insert(alias.clone(), binding);
+        self.publish_binding(alias.clone(), binding);
         self.static_storage_field_names
             .insert(name.clone(), name.clone());
         self.static_storage_field_names
@@ -1232,8 +1232,21 @@ impl ShapeEnv {
         let occurrence = self.binding_occurrences.entry(key).or_insert(0);
         let id = BindingId::new(kind, name.clone(), *occurrence);
         *occurrence += 1;
-        self.binding_ids.insert(name, id.clone());
+        self.publish_binding(name, id.clone());
         id
+    }
+
+    /// Field metadata is also seeded after callable parameters and locals.
+    /// Keep those lexical declarations authoritative for a bare Java name;
+    /// the independently stored field/owner maps still serve qualified access.
+    fn publish_binding(&mut self, name: String, binding: BindingId) {
+        if matches!(binding.kind(), BindingKind::Field | BindingKind::StaticField)
+            && self.binding_ids.get(&name).is_some_and(|existing| matches!(existing.kind(),
+                BindingKind::Param | BindingKind::Local | BindingKind::CatchParam | BindingKind::LoopVariable))
+        {
+            return;
+        }
+        self.binding_ids.insert(name, binding);
     }
 
     pub fn local_type(&self, name: &str) -> Option<&JavaType> {
@@ -1862,6 +1875,13 @@ fn infer_expr_shape_with_context_and_external_index(
             .or_else(|| planned_member_access_shape(receiver, field, env, ctx))
             .unwrap_or_else(|| RustSlotShape::conservative(infer_expr_type(expr, env.type_env()))),
         Expr::ArrayAccess(array, _) => infer_indexed_expr_shape(array, env, ctx, external_index),
+        Expr::Binary {op:crate::java_ir::BinaryOp::CompoundAssign(_),left,..} => {
+            let mut actual=infer_assignment_target_shape_with_context(left,env,ctx)
+                .unwrap_or_else(||infer_expr_shape_with_context(left,env,ctx));
+            actual.ownership=if matches!(actual.java_ty,JavaType::Primitive(_)){OwnershipShape::CopyValue}else{OwnershipShape::Owned};
+            actual.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+            actual
+        }
         Expr::Binary {
             op: crate::java_ir::BinaryOp::Assign,
             left,
@@ -5249,4 +5269,61 @@ mod inline_cursor_physical_shape_contracts {
    assert_eq!(inline,bound);assert!(crate::erased_reference_storage::canonical_header_slot(&inline,&facts));
   }
  }
+}
+
+#[cfg(test)]
+mod field_binding_publication_contracts {
+    use super::*;
+    use crate::java_ir::PrimitiveType;
+
+    #[test]
+    fn field_seeding_preserves_lexical_binding_names_and_qualified_fields() {
+        for kind in [BindingKind::Param,BindingKind::Local,BindingKind::CatchParam,BindingKind::LoopVariable] {
+            for api in 0..4 {
+                let mut env=ShapeEnv::new();
+                let binding=BindingId::new(kind,"valueList",3);
+                let java=if kind==BindingKind::CatchParam {JavaType::Named{name:"java.lang.Exception".into(),args:vec![]}}
+                    else {JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)))};
+                let shape=RustSlotShape::for_storage(java.clone());
+                match kind {
+                    BindingKind::Param=>env.insert_param_shape_with_access_name_java_type_and_binding("valueList","value_list",shape,java,Some(binding.clone())),
+                    BindingKind::Local=>env.insert_local_shape_with_access_name_java_type_and_binding("valueList","value_list",shape,java,Some(binding.clone())),
+                    BindingKind::CatchParam=>env.insert_catch_param_with_access_name_and_binding("valueList","value_list",java,Some(binding.clone())),
+                    BindingKind::LoopVariable=>env.insert_loop_variable_shape_with_access_name_and_binding("valueList","value_list",shape,Some(binding.clone())),
+                    _=>unreachable!(),
+                }
+                let lexical=env.local_shape("valueList").unwrap().clone();
+                let declared=env.local_type("valueList").unwrap().clone();
+                let field=RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long));
+                env.insert_type_field_shape("FieldOwner","valueList",field.clone());
+                match api {
+                    0=>env.insert_field("valueList",field.java_ty.clone()),
+                    1=>env.insert_field_shape("valueList",field.clone()),
+                    2=>env.insert_static_field_shape("valueList",field.clone()),
+                    3=>env.insert_preferred_static_storage_field_shape_owned_by_with_access_name("FieldOwner","valueList","value_list",field.clone()),
+                    _=>unreachable!(),
+                }
+                for name in ["valueList","value_list"] {
+                    assert_eq!(env.binding_id(name),Some(&binding),"field API{api} must preserve actual {kind:?} identity and its wire alias");
+                    assert_eq!(env.binding_access_name(name),Some("value_list"));
+                }
+                assert_eq!(env.local_shape("valueList"),Some(&lexical));
+                assert_eq!(env.local_type("valueList"),Some(&declared));
+                assert_eq!(env.field_shape("this.valueList"),Some(&field),"explicit instance-member metadata remains independently available");
+                assert_eq!(env.type_env().type_field_type("FieldOwner","valueList"),Some(&field.java_ty),"qualified type-member metadata survives local shadowing");
+                if api==3 {assert_eq!(env.static_storage_field_owner("valueList"),Some("FieldOwner"));}
+            }
+        }
+        let mut unshadowed=ShapeEnv::new();
+        unshadowed.insert_static_field_shape("valueList",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long)));
+        assert_eq!(unshadowed.binding_id("valueList").unwrap().kind(),BindingKind::StaticField);
+        assert_eq!(unshadowed.binding_id("value_list"),unshadowed.binding_id("valueList"));
+        let output=crate::translate_source("class FieldBindingLookup {static long valueList=9;long instance=7;static long qualified(int[] valueList){valueList[0]+=1;return FieldBindingLookup.valueList;}long read(int instance){return this.instance;}}");
+        assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        let owner=output.rust.split("impl FieldBindingLookup {").nth(1).expect("actual source owner");
+        let method=|name:&str| owner.split(&format!("pub fn {name}")).nth(1).expect("actual source method").split("\n    pub fn ").next().unwrap();
+        let qualified=method("qualified");assert!(!qualified.contains("compile_error!"),"{qualified}");
+        assert!(qualified.contains("__static_value_list"),"a qualified field is independent of the same-named array parameter: {qualified}");
+        assert!(method("read").contains("self.instance"),"explicit this-field must not become the shadowing parameter: {}",method("read"));
+    }
 }

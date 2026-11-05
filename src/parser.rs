@@ -1932,7 +1932,9 @@ fn parse_expr_statement(node: tree_sitter::Node, source: &str) -> Stmt {
             .child_by_field_name("operator")
             .map(|n| text(n, source));
         if let (Some(target), Some(value)) = (target, value) {
-            let value = compound_assignment_value(op, target.clone(), value);
+            if let Some(operation)=parse_compound_assignment_op(op) {
+                return Stmt::Expr(Expr::Binary {op:BinaryOp::CompoundAssign(operation),left:Box::new(target),right:Box::new(value)});
+            }
             return Stmt::Assign { target, value };
         }
     }
@@ -2279,9 +2281,9 @@ fn parse_expr_node(node: tree_sitter::Node, source: &str) -> Expr {
                 .map(|op| text(op, source));
             match (left, right) {
                 (Some(left), Some(right)) => Expr::Binary {
-                    op: BinaryOp::Assign,
-                    left: Box::new(left.clone()),
-                    right: Box::new(compound_assignment_value(op, left, right)),
+                    op: parse_compound_assignment_op(op).map(BinaryOp::CompoundAssign).unwrap_or(BinaryOp::Assign),
+                    left: Box::new(left),
+                    right: Box::new(right),
                 },
                 _ => unsupported_expr_node(node, "malformed assignment_expression"),
             }
@@ -3240,12 +3242,9 @@ fn parse_hierarchy_type_text(src: &str) -> JavaType {
                 .collect(),
         };
     }
-    // String is a dedicated semantic type throughout the IR. Hierarchy type
-    // arguments are reparsed for inherited member substitution, so preserve
-    // that same type for its explicit platform spelling as well.
-    if src == "java.lang.String" {
-        return JavaType::String;
-    }
+    // Keep explicit qualification in hierarchy arguments. Native physical
+    // projection is selected later from its semantic owner contract; losing
+    // this spelling here can capture an unrelated source/binder String.
     // A hierarchy edge retains its qualified owner with or without type
     // arguments. Dropping the package only for a non-generic edge confuses
     // foreign/source parents with same-leaf native interfaces.
@@ -3615,26 +3614,14 @@ fn parse_hex_floating_literal(src: &str) -> Expr {
     })
 }
 
-fn compound_assignment_value(op: Option<&str>, target: Expr, value: Expr) -> Expr {
-    let op = match op {
-        Some("+=") => BinaryOp::Add,
-        Some("-=") => BinaryOp::Sub,
-        Some("*=") => BinaryOp::Mul,
-        Some("/=") => BinaryOp::Div,
-        Some("%=") => BinaryOp::Rem,
-        Some("&=") => BinaryOp::BitAnd,
-        Some("|=") => BinaryOp::BitOr,
-        Some("^=") => BinaryOp::BitXor,
-        Some("<<=") => BinaryOp::Shl,
-        Some(">>=") => BinaryOp::Shr,
-        Some(">>>=") => BinaryOp::UShr,
-        _ => return value,
-    };
-    Expr::Binary {
-        op,
-        left: Box::new(target),
-        right: Box::new(value),
-    }
+fn parse_compound_assignment_op(op: Option<&str>) -> Option<crate::java_ir::CompoundAssignmentOp> {
+    use crate::java_ir::CompoundAssignmentOp as Op;
+    Some(match op {
+        Some("+=")=>Op::Add,Some("-=")=>Op::Sub,Some("*=")=>Op::Mul,
+        Some("/=")=>Op::Div,Some("%=")=>Op::Rem,Some("&=")=>Op::BitAnd,
+        Some("|=")=>Op::BitOr,Some("^=")=>Op::BitXor,Some("<<=")=>Op::Shl,
+        Some(">>=")=>Op::Shr,Some(">>>=")=>Op::UShr,_=>return None,
+    })
 }
 
 fn parse_binary_op(src: &str) -> Option<BinaryOp> {
@@ -4406,5 +4393,126 @@ mod qualified_descriptor_authority_tests {
             assert_eq!(parse_type(name),JavaType::Named{name:name.into(),args:vec![]});
         }
         assert_eq!(parse_type("Outer.Inner"),JavaType::Named{name:"Outer.Inner".into(),args:vec![]});
+    }
+}
+
+
+#[cfg(test)]
+mod compound_parser_public_pipeline_contracts {
+    use super::*;
+
+    fn method<'a>(owner: &'a TypeDecl, name: &str) -> &'a MethodDecl {
+        owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method),
+            _ => None,
+        }).expect("source method")
+    }
+
+    fn calls(expr: &Expr) -> Vec<String> {
+        let mut calls=Vec::new();
+        crate::semantic_analysis::walk_expr(expr,&mut |expr| if let Expr::Call{name,..}=expr {
+            calls.push(name.clone());
+        });
+        calls
+    }
+
+    fn new_spans(method: &MethodDecl) -> Vec<Span> {
+        let mut spans=Vec::new();
+        crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(),&mut |expr| {
+            if let Expr::New{origin,..}=expr {spans.push(origin.source_span().expect("parser-owned original New span"));}
+        });
+        spans
+    }
+
+    #[test]
+    fn all_compound_tokens_retain_one_target_and_rhs_in_statement_and_value_forms() {
+        use crate::java_ir::CompoundAssignmentOp as Op;
+        for (token,operation) in [("+=",Op::Add),("-=",Op::Sub),("*=",Op::Mul),("/=",Op::Div),
+            ("%=",Op::Rem),("&=",Op::BitAnd),("|=",Op::BitOr),("^=",Op::BitXor),
+            ("<<=",Op::Shl),(">>=",Op::Shr),(">>>=",Op::UShr)] {
+            let source=format!("class C {{int field; C owner(){{return this;}} int rhs(){{return 1;}} void statement(){{owner().field {token} rhs();}} int value(){{return owner().field {token} rhs();}}}}");
+            let parsed=parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(),"{token}: {:?}",parsed.diagnostics);
+            let owner=&parsed.program.types[0];
+            let Stmt::Expr(statement)=&method(owner,"statement").body.as_ref().unwrap().statements[0] else {panic!("compound statement must retain expression operation: {token}")};
+            let Stmt::Return(Some(value))=&method(owner,"value").body.as_ref().unwrap().statements[0] else {panic!("compound value: {token}")};
+            for expr in [statement,value] {
+                assert!(matches!(expr,Expr::Binary{op:BinaryOp::CompoundAssign(actual),left,right}
+                    if *actual==operation && matches!(left.as_ref(),Expr::FieldAccess(..))
+                        && matches!(right.as_ref(),Expr::Call{name,..} if name=="rhs")),"{token}: {expr:?}");
+                assert_eq!(calls(expr),vec!["owner","rhs"],"{token}");
+            }
+        }
+    }
+
+    #[test]
+    fn plain_assignment_preserves_two_distinct_receiver_evaluations() {
+        let source="class C {int field; C owner(){return this;} int rhs(){return 1;} void statement(){owner().field=owner().field+rhs();} int value(){return owner().field=owner().field+rhs();}}";
+        let parsed=parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let owner=&parsed.program.types[0];
+        let Stmt::Assign{target,value}=&method(owner,"statement").body.as_ref().unwrap().statements[0] else {panic!("plain statement assignment")};
+        assert_eq!(calls(target),vec!["owner"]);
+        assert_eq!(calls(value),vec!["owner","rhs"]);
+        let Stmt::Return(Some(value))=&method(owner,"value").body.as_ref().unwrap().statements[0] else {panic!("plain value assignment")};
+        assert!(matches!(value,Expr::Binary{op:BinaryOp::Assign,..}));
+        assert_eq!(calls(value),vec!["owner","owner","rhs"]);
+    }
+
+    #[test]
+    fn public_prepare_resolve_semantic_recollects_call_indices_and_retains_original_type_and_new_origins() {
+        let source="class Cell {int field;} class Probe<T> {Cell owner(Cell value){return value;} int rhs(){return 1;} int compound(Cell input){java.lang.String text=\"\"; return owner(new Cell()).field += rhs();} int plain(Cell input){java.lang.String text=\"\"; return owner(new Cell()).field=owner(new Cell()).field+rhs();}}";
+        let mut parsed=parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let original_uses=parsed.original_syntax.type_uses().to_vec();
+        assert!(!original_uses.is_empty());
+        let raw_owner=parsed.program.types.iter().find(|ty|ty.name=="Probe").unwrap();
+        let raw_owner_origin=raw_owner.source_names.as_ref().unwrap().original_declaration.clone();
+        let raw_compound=new_spans(method(raw_owner,"compound"));
+        let raw_plain=new_spans(method(raw_owner,"plain"));
+        assert_eq!(raw_compound.len(),1);
+        assert_eq!(raw_plain.len(),2);
+        assert_ne!(raw_plain[0],raw_plain[1],"identical construction text has distinct original occurrences");
+        for span in raw_compound.iter().chain(&raw_plain) {
+            assert_eq!(source.get(span.start()..span.end()),Some("new Cell()"));
+        }
+        let bindings=crate::original_string_type_binding::bind_owned_raw_program(&mut parsed.program);
+        assert!(bindings.is_empty(),"{bindings:?}");
+        crate::prepare_program_after_parse(&mut parsed.program,source);
+        let prepared_owner=parsed.program.types.iter().find(|ty|ty.name=="Probe").unwrap();
+        assert_eq!(new_spans(method(prepared_owner,"compound")),raw_compound);
+        assert_eq!(new_spans(method(prepared_owner,"plain")),raw_plain);
+        let external=crate::stdlib::rust_stdlib_signature_facts();
+        let resolved=crate::resolve::resolve_program_with_source_program_and_facts(
+            &parsed.program,parsed.diagnostics,&parsed.program,&external);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let owner=resolved.program.types.iter().find(|ty|ty.source_names.as_ref().is_some_and(|n|n.original_declaration==raw_owner_origin)).unwrap();
+        assert_eq!(owner.source_names.as_ref().unwrap().original_declaration,raw_owner_origin);
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&resolved.facts,&external);
+        let replay=crate::usage::analyze_usage_with_facts(&resolved.program,&semantic.facts);
+        for (name,expected_calls,expected_spans) in [
+            ("compound",vec!["owner","rhs"],raw_compound),("plain",vec!["owner","owner","rhs"],raw_plain)] {
+            let method=method(owner,name);
+            let context=method.original_type_context.as_ref().unwrap();
+            assert_eq!(context.type_uses(),original_uses.as_slice(),"raw TYPE IDs survive preparation and public resolution");
+            assert_eq!(context.original_source_text(),source);
+            assert!(context.parameter_at(method.span,0).is_some());
+            let Stmt::VarDecl{original_span,..}=&method.body.as_ref().unwrap().statements[0] else {panic!("original local")};
+            assert!(context.declaration_at(*original_span).is_some());
+            assert_eq!(new_spans(method),expected_spans);
+            let usage=semantic.usage.source_method_usage(owner,method).unwrap();
+            let fresh=replay.source_method_usage(owner,method).unwrap();
+            assert_eq!(usage.call_sites().iter().map(|site|site.name()).collect::<Vec<_>>(),expected_calls);
+            assert_eq!(fresh.call_sites().iter().map(|site|site.name()).collect::<Vec<_>>(),expected_calls);
+            assert_eq!(usage.constructor_call_sites().len(),expected_spans.len());
+            for (index,site) in usage.call_sites().iter().enumerate() {
+                assert_eq!(site.name(),expected_calls[index]);
+                assert!(site.resolved().is_some(),"real selected source callable, not a guessed name");
+                assert_eq!(fresh.call_sites()[index].resolved(),site.resolved());
+            }
+        }
+        // CallSiteUse intentionally has no original source span: distinct
+        // original occurrences above are proved by parser-owned New origins,
+        // not a fabricated call-span receipt or text/ordinal-based authority.
     }
 }

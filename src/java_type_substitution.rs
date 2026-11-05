@@ -134,7 +134,102 @@ pub(crate) fn without_shadowed_binders<'a>(
     )
 }
 
+// A private key keeps source syntax rebinding separate from type-variable
+// substitution. Only the raw-original caller can install it; value names and
+// literal inferred types are never visited as TYPE positions by this walker.
+const PARSED_STRING_TYPE: &str = "\0original-parsed-String-type";
+const QUALIFIED_STRING_TYPE: &str = "\0original-qualified-String-type";
+const TAINT_STRING_TYPES: &str = "\0unproved-original-String-types";
+
+pub(crate) fn bind_original_string_member(member: &mut Member, selected: &JavaType) {
+    let substitutions = HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]);
+    member_types_for_original_string(member, &substitutions);
+}
+
+pub(crate) fn bind_original_string_type(declared: &mut JavaType, selected: &JavaType) {
+    ty(declared, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]));
+}
+pub(crate) fn bind_original_string_block(body: &mut Block, selected: &JavaType) {
+    block(body, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]), &crate::types::TypeEnv::new());
+}
+
+pub(crate) fn bind_original_qualified_string_member(item: &mut Member, selected: &JavaType) {
+    member_types_for_original_string(item, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]));
+}
+pub(crate) fn bind_original_qualified_string_type(declared: &mut JavaType, selected: &JavaType) {
+    ty(declared, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]));
+}
+pub(crate) fn bind_original_qualified_string_block(body: &mut Block, selected: &JavaType) {
+    block(body, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]), &crate::types::TypeEnv::new());
+}
+
+pub(crate) fn taint_unproved_original_string_member(item: &mut Member) {
+    member(item,&HashMap::from([(TAINT_STRING_TYPES.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+}
+
+pub(crate) fn taint_unproved_original_string_types(program: &mut Program) {
+    let substitutions=HashMap::from([(TAINT_STRING_TYPES.into(),JavaType::Void)]);
+    for declaration in &mut program.types {
+        declaration_contents(declaration,&substitutions,&crate::types::TypeEnv::new());
+    }
+}
+
+fn member_types_for_original_string(item: &mut Member, substitutions: &Substitutions) {
+    // Each nested declaration has its own independently bound original scope.
+    if !matches!(item, Member::Type(_)) {
+        member(item, substitutions, &crate::types::TypeEnv::new());
+    }
+}
+
 fn ty(ty: &mut JavaType, substitutions: &Substitutions) {
+    if substitutions.contains_key(TAINT_STRING_TYPES) {
+        fn taint(ty: &mut JavaType) {
+            match ty {
+                JavaType::String => *ty = JavaType::Unknown("__PendingOriginalStringType".into()),
+                JavaType::Named{name,args} if name == "java.lang.String" && args.is_empty() => *ty = JavaType::Unknown("__PendingOriginalStringType".into()),
+                JavaType::Named{args,..} | JavaType::Intersection(args) => for child in args {taint(child);},
+                JavaType::Array(child) | JavaType::Nullable(child) => taint(child),
+                JavaType::Wildcard(Some(WildcardBound::Extends(child) | WildcardBound::Super(child))) => taint(child),
+                _ => {}
+            }
+        }
+        taint(ty); return;
+    }
+    if let Some(selected) = substitutions.get(QUALIFIED_STRING_TYPE) {
+        fn qualified(ty: &mut JavaType, selected: &JavaType) {
+            match ty {
+                JavaType::Named {name,args} => {
+                    if name == "java.lang.String" {
+                        if let JavaType::Named{name:selected_name,args:selected_args}=selected {
+                            if selected_args.is_empty(){*name=selected_name.clone();}else{*ty=selected.clone();return;}
+                        }else{*ty=selected.clone();return;}
+                    }
+                    for child in args {qualified(child,selected);}
+                }
+                JavaType::Intersection(args) => for child in args {qualified(child,selected);},
+                JavaType::Array(child) | JavaType::Nullable(child) => qualified(child,selected),
+                JavaType::Wildcard(Some(WildcardBound::Extends(child) | WildcardBound::Super(child))) => qualified(child,selected),
+                _ => {}
+            }
+        }
+        qualified(ty,selected);
+        return;
+    }
+    if let Some(selected) = substitutions.get(PARSED_STRING_TYPE) {
+        fn parsed(ty: &mut JavaType, selected: &JavaType) {
+            match ty {
+                JavaType::String => *ty = selected.clone(),
+                JavaType::Named { args, .. } | JavaType::Intersection(args) => {
+                    for child in args { parsed(child, selected); }
+                }
+                JavaType::Array(child) | JavaType::Nullable(child) => parsed(child, selected),
+                JavaType::Wildcard(Some(WildcardBound::Extends(child) | WildcardBound::Super(child))) => parsed(child, selected),
+                _ => {}
+            }
+        }
+        parsed(ty, selected);
+        return;
+    }
     *ty = crate::resolve::substitute_method_type_variables(ty, substitutions);
 }
 
@@ -246,6 +341,7 @@ fn declaration_types(
     substitutions: &Substitutions,
     values: &crate::types::TypeEnv,
 ) {
+    if substitutions.contains_key(PARSED_STRING_TYPE) || substitutions.contains_key(QUALIFIED_STRING_TYPE) { return; }
     let mut binders = declaration.type_params.clone();
     binders.push(
         declaration
@@ -274,10 +370,14 @@ fn declaration_contents(
         .iter_mut()
         .chain(declaration.implements.iter_mut())
     {
-        let specialized = crate::resolve::substitute_method_type_variables(
-            &crate::parser::parse_hierarchy_type(name),
-            &substitutions,
-        );
+        let mut specialized = crate::parser::parse_hierarchy_type(name);
+        // At this point a bare header String was positively selected as this
+        // binder by original TYPE preparation. Explicit java.lang.String now
+        // remains Named and cannot be captured by the compiler alpha rename.
+        if let Some(selected) = substitutions.get("String") {
+            bind_original_string_type(&mut specialized,selected);
+        }
+        ty(&mut specialized,&substitutions);
         *name = java_type_text(&specialized);
     }
     for item in &mut declaration.members {

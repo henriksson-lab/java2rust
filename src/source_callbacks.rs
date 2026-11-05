@@ -30,6 +30,70 @@ pub(crate) fn declared_single_abstract_method(ty: &TypeDecl) -> Option<&MethodDe
     methods.next().is_none().then_some(method)
 }
 
+/// Exact settled ABI emitted by the typed source callback adapter. This is a
+/// header-copy recipe, not a certificate for erased Object origins or casts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceCallbackHeaderRecipe {
+    pub owner: JavaType,
+    pub method: MethodKey,
+    pub signature: crate::signature::MethodSignaturePlan,
+    pub declared_inputs: Vec<JavaType>,
+    pub declared_result: JavaType,
+    pub declared_throws: Vec<JavaType>,
+    pub inputs: Vec<crate::slot_shape::RustSlotShape>,
+    pub result: crate::slot_shape::RustSlotShape,
+    pub owned_shape: crate::slot_shape::RustSlotShape,
+    pub owned_rust_type: String,
+    pub sync: bool,
+}
+
+/// Bounded nongeneric tier of the SAME adapter selected by callback lowering.
+/// Invocation Result wrapping remains the independent exception planner's
+/// responsibility: both Fn return ABIs own the same Rc/Arc identity header.
+/// The final method signature is retained so a later signature edit invalidates
+/// copying even when Facts and Representations have not changed.
+pub(crate) fn typed_callback_header_recipe(
+    interface: &TypeDecl, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceCallbackHeaderRecipe> {
+    use crate::slot_shape::{BorrowTarget, DispatchShape, OwnershipShape};
+    if !interface.type_params.is_empty()
+        || facts.object_safe_trait_fact_for_name(&interface.name) != Some(true) { return None; }
+    let method = declared_single_abstract_method(interface)?;
+    if !method.type_params.is_empty() { return None; }
+    let signature = signatures.method_signature(interface, method)?.clone();
+    let owner = JavaType::Named { name: interface.name.clone(), args: vec![] };
+    if representations.uses_erased_producer_result(&owner) { return None; }
+    let mut owned_shape = crate::shape_projection::storage_shape_for_java_type(representations, owner.clone());
+    owned_shape.ownership = OwnershipShape::Owned;
+    owned_shape.borrow_target = BorrowTarget::Carrier;
+    if !matches!(owned_shape.dispatch, DispatchShape::BoxedDynTrait { .. }) { return None; }
+    let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+        &owned_shape, facts, representations,
+    );
+    if !matches!(&rendered, crate::rust_ir::RustType::Generic { base, args }
+        if base == "Box" && matches!(args.as_slice(), [crate::rust_ir::RustType::DynTrait(_)])) { return None; }
+    let inputs = crate::representation_lowering::trait_method_param_shape_plan(interface, method, program, signatures);
+    if inputs.len() != method.params.len() { return None; }
+    let mut result = match crate::representation_lowering::specialized_interface_method_return_shape(
+        interface, method, &method.return_type, program, signatures, representations,
+    ) {
+        Some(result)=>result,
+        None if method.return_type==JavaType::Void=>crate::slot_shape::RustSlotShape::for_storage(JavaType::Void),
+        None=>return None,
+    };
+    result.retain_nominal_java_type(&method.return_type);
+    Some(SourceCallbackHeaderRecipe {
+        owner, method: MethodKey::source_method(interface, method), signature,
+        declared_inputs: method.params.iter().map(|param|param.ty.clone()).collect(),
+        declared_result: method.return_type.clone(), declared_throws: method.throws.clone(),
+        inputs, result,
+        owned_shape, owned_rust_type: crate::emit::emit_type(&rendered),
+        sync: crate::representation_lowering::source_interface_requires_send(program, interface, representations, facts),
+    })
+}
+
 /// Declaration-scoped callback representation, including source forwarding.
 /// Escape evidence propagates backwards over forwarding edges once; no method
 /// body is repeatedly rescanned to reach a global fixed point.

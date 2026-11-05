@@ -151,8 +151,8 @@ pub struct JavaSyncSpliterator<Item, Action, Comparator = Box<dyn std::any::Any>
                 JavaSyncSpliterator<Item, Action, Comparator>,
                 Action,
                 Comparator,
-            > + Send
-            + Sync,
+            > + ::std::marker::Send
+            + ::std::marker::Sync,
     >,
 }
 
@@ -169,7 +169,7 @@ impl<Item: 'static, Action: 'static, Comparator: 'static>
 {
     pub fn from_provider<P>(provider: P) -> Self
     where
-        P: JavaSpliteratorAccess<Item, Self, Action, Comparator> + Send + Sync,
+        P: JavaSpliteratorAccess<Item, Self, Action, Comparator> + ::std::marker::Send + ::std::marker::Sync,
     {
         Self {
             source: std::sync::Arc::new(provider),
@@ -178,7 +178,7 @@ impl<Item: 'static, Action: 'static, Comparator: 'static>
 
     pub fn from_shared_provider(
         provider: std::sync::Arc<
-            dyn JavaSpliteratorAccess<Item, Self, Action, Comparator> + Send + Sync,
+            dyn JavaSpliteratorAccess<Item, Self, Action, Comparator> + ::std::marker::Send + ::std::marker::Sync,
         >,
     ) -> Self {
         Self { source: provider }

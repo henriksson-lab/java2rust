@@ -151,7 +151,7 @@ impl<T> AsRef<T> for JavaLocalNativeRef<T> {
 
 struct JavaSyncNativeIdentity {
     pointer: usize,
-    _owner: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    _owner: std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
 }
 
 struct JavaSyncNativeAllocation<T> {
@@ -174,7 +174,7 @@ impl<T> Clone for JavaSyncNativeRef<T> {
 }
 
 impl<T> JavaSyncNativeRef<T> {
-    pub fn projected_from_arc<S: Send + Sync + 'static>(
+    pub fn projected_from_arc<S: ::std::marker::Send + ::std::marker::Sync + 'static>(
         source: &std::sync::Arc<S>,
         value: T,
     ) -> Self {
@@ -198,16 +198,16 @@ impl<T> JavaSyncNativeRef<T> {
         }
     }
 
-    pub fn projected<S: Send + Sync + 'static>(source: &JavaSyncNativeRef<S>, value: T) -> Self {
+    pub fn projected<S: ::std::marker::Send + ::std::marker::Sync + 'static>(source: &JavaSyncNativeRef<S>, value: T) -> Self {
         let owner = match &source.allocation.identity {
             Some(identity) => {
-                <std::sync::Arc<dyn std::any::Any + Send + Sync> as std::clone::Clone>::clone(
+                <std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync> as std::clone::Clone>::clone(
                     &identity._owner,
                 )
             }
             None => <std::sync::Arc<JavaSyncNativeAllocation<S>> as std::clone::Clone>::clone(
                 &source.allocation,
-            ) as std::sync::Arc<dyn std::any::Any + Send + Sync>,
+            ) as std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
         };
         Self {
             allocation: std::sync::Arc::new(JavaSyncNativeAllocation {

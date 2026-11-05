@@ -55,7 +55,7 @@ impl<T> JavaLocalStreamSink<T> {
 }
 
 pub struct JavaSyncStreamSink<T> {
-    callback: std::sync::Arc<dyn Fn(T) -> Result<(), JavaException> + Send + Sync + 'static>,
+    callback: std::sync::Arc<dyn Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
     identity: std::sync::Arc<()>,
 }
 impl<T> Clone for JavaSyncStreamSink<T> {
@@ -69,7 +69,7 @@ impl<T> Clone for JavaSyncStreamSink<T> {
 impl<T: 'static> JavaSyncStreamSink<T> {
     pub fn new<F>(callback: F) -> Self
     where
-        F: Fn(T) -> Result<(), JavaException> + Send + Sync + 'static,
+        F: Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self {
             callback: <std::sync::Arc<_>>::new(callback),
@@ -500,11 +500,11 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
 }
 
 struct JavaSyncStreamOperations<T> {
-    exact_size: Box<dyn Fn() -> Result<Option<i64>, JavaException> + Send + Sync + 'static>,
-    prepare: Box<dyn Fn() -> Result<(), JavaException> + Send + Sync + 'static>,
+    exact_size: Box<dyn Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    prepare: Box<dyn Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
     advance:
-        Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + Send + Sync + 'static>,
-    bulk: Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + Send + Sync + 'static>,
+        Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    bulk: Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
 }
 /// A traversal capability, not the Java Stream consumption/link cell.
 /// All callbacks are owned; operations retain no runtime state guard
@@ -533,9 +533,9 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + Send + Sync + 'static,
-        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + Send + Sync + 'static,
-        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + Send + Sync + 'static,
+        E: Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let exact_size = <std::sync::Arc<_>>::new(exact_size);
         let query = exact_size.clone();
@@ -557,10 +557,10 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + Send + Sync + 'static,
-        P: Fn() -> Result<(), JavaException> + Send + Sync + 'static,
-        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + Send + Sync + 'static,
-        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + Send + Sync + 'static,
+        E: Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        P: Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self {
             operations: <std::sync::Arc<_>>::new(JavaSyncStreamOperations {
@@ -631,7 +631,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn map_owned<U: 'static, F>(&self, mapper: F) -> JavaSyncStreamTraversal<U>
     where
-        F: Fn(T) -> Result<U, JavaException> + Send + Sync + 'static,
+        F: Fn(T) -> Result<U, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let mapper = <std::sync::Arc<_>>::new(mapper);
         let cache = JavaSyncStreamSinkCache::<T, U>::new();
@@ -663,7 +663,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn filter_owned<F>(&self, predicate: F) -> Self
     where
-        F: Fn(&T) -> Result<bool, JavaException> + Send + Sync + 'static,
+        F: Fn(&T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let predicate = <std::sync::Arc<_>>::new(predicate);
         let cache = JavaSyncStreamSinkCache::<T, T>::new();
@@ -771,7 +771,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn any_match_owned_result<F>(&self, predicate: F) -> Result<bool, JavaException>
     where
-        F: Fn(T) -> Result<bool, JavaException> + Send + Sync + 'static,
+        F: Fn(T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.prepare_terminal()?;
         let found = JavaSyncStreamCounter::new(0);

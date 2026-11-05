@@ -665,6 +665,7 @@ fn derive_original_context(facts: &crate::facts::FactSet) -> Option<Program> {
 fn derive_original_header_context(facts: &crate::facts::FactSet,want_headers:bool)->Option<OriginalHeaderContext> {
     let mut seen = std::collections::BTreeSet::new();
     let mut parsed = Vec::new();
+    let mut original_sources=Vec::new();
     for declaration in facts.source_spliterator_ancestry.declarations.values() {
         let source = declaration.original_unit_source.as_ref()?;
         if seen.insert(source.to_string()) {
@@ -672,9 +673,19 @@ fn derive_original_header_context(facts: &crate::facts::FactSet,want_headers:boo
             if unit.diagnostics.has_errors() {
                 return None;
             }
-            crate::prepare_program_after_parse(&mut unit.program, source);
+            original_sources.push(source.to_string());
             parsed.push(unit);
         }
+    }
+    // Replay the same complete ORIGINAL TYPE interpretation before taking
+    // prepared header/body snapshots. The original bytes and Callable IDs
+    // remain unchanged; a Pending name binding cannot certify replay.
+    {
+        let mut units=parsed.iter_mut().zip(&original_sources).map(|(unit,source)|(&mut unit.program,source.as_str())).collect::<Vec<_>>();
+        if !crate::original_string_type_binding::bind_raw_units(&mut units).is_empty(){return None;}
+    }
+    for (unit,source) in parsed.iter_mut().zip(&original_sources) {
+        crate::prepare_program_after_parse(&mut unit.program,source);
     }
     {
         let mut programs = parsed

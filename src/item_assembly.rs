@@ -5364,7 +5364,7 @@ fn function_type_params_with_clone_cache(
             bounds.push("std::any::Any".to_string());
         }
         for (capability, bound) in [
-            (SourceCallableCapability::JavaSend, "Send"),
+            (SourceCallableCapability::JavaSend, "::std::marker::Send"),
             (
                 SourceCallableCapability::ReferenceIdentity,
                 "JavaReferenceIdentity",
@@ -7121,6 +7121,7 @@ fn recover_struct_literal_field_expr(expr: RustExpr) -> RustExpr {
             actual,
             expr: Box::new(recover_struct_literal_field_expr(*expr)),
         },
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(recover_struct_literal_field_expr(*expr)),
         RustExpr::MarkedBlock { marker, expr } => RustExpr::MarkedBlock {
             marker,
             expr: Box::new(recover_struct_literal_field_expr(*expr)),
@@ -7201,7 +7202,7 @@ fn movable_local_identifier(name: &str) -> bool {
 
 fn rust_expr_reads_var(expr: &RustExpr, var_name: &str) -> bool {
     match expr {
-        RustExpr::Shaped { expr, .. } => rust_expr_reads_var(expr, var_name),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => rust_expr_reads_var(expr, var_name),
         RustExpr::Grouped(expr) => rust_expr_reads_var(expr, var_name),
         RustExpr::Var(name) => name == var_name,
         RustExpr::Field(receiver, _) => rust_expr_reads_var(receiver, var_name),
@@ -13646,11 +13647,12 @@ fn collect_mutable_array_target_params_in_stmts(statements: &[Stmt], names: &mut
 fn collect_mutable_array_target_params_in_expr(expr: &Expr, names: &mut HashSet<String>) {
     match expr {
         Expr::Binary {
-            op: crate::java_ir::BinaryOp::Assign,
+            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
             collect_array_target_root_name(left, names);
+            collect_mutable_array_target_params_in_expr(left, names);
             collect_mutable_array_target_params_in_expr(right, names);
         }
         Expr::Unary {

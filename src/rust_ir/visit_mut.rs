@@ -77,6 +77,7 @@ pub(crate) fn walk_expr<V: VisitMut + ?Sized>(visitor: &mut V, expr: &mut RustEx
         | RustExpr::Unary { expr, .. }
         | RustExpr::Cast { expr, .. }
         | RustExpr::Shaped { expr, .. }
+        | RustExpr::WithRuntime { expr, .. }
         | RustExpr::PostfixComment { expr, .. }
         | RustExpr::MarkedBlock { expr, .. } => visitor.visit_expr(expr),
         RustExpr::Index(left, right)

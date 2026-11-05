@@ -39,6 +39,22 @@ pub(crate) struct SourceTypeIdentityAliases {
     pub inherited: HashMap<String, String>,
 }
 
+/// An actual SOURCE binary owner may differ from its canonical dots. Only
+/// this exact platform collision needs a distinct internal symbol spelling;
+/// original source owner/identity metadata is retained without alteration.
+fn source_string_platform_collision_binary(ty:&TypeDecl)->Option<&str> {
+    let names=ty.source_names.as_ref()?;
+    (names.original_declaration.is_some() && names.canonical=="java.lang.String" && names.binary!=names.canonical).then_some(names.binary.as_str())
+}
+fn source_nested_simple_name(ty:&TypeDecl)->&str {
+    if source_string_platform_collision_binary(ty).is_some() {
+        ty.source_names.as_ref().unwrap().canonical.rsplit('.').next().unwrap()
+    }else{ty.name.rsplit('.').next().unwrap_or(&ty.name)}
+}
+fn nested_source_symbol_key(parent:&str,ty:&TypeDecl)->String {
+    source_string_platform_collision_binary(ty).map(str::to_owned).unwrap_or_else(||format!("{parent}.{}",source_nested_simple_name(ty)))
+}
+
 pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdentityAliases {
     use std::collections::BTreeMap;
     #[derive(Clone)]
@@ -52,6 +68,7 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         private: bool,
         package_only: bool,
         descriptor_rewrite_safe: bool,
+        platform_string_collision:bool,
     }
     fn add(map: &mut BTreeMap<String, Option<String>>, alias: String, target: Option<String>) {
         map.entry(alias).and_modify(|old| { if *old != target { *old = None; } }).or_insert(target);
@@ -61,10 +78,11 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         let mut own = vec![ty.name.clone()];
         if let Some(names) = &ty.source_names { own.extend([names.canonical.clone(), names.binary.clone()]); }
         for prefix in outer { own.push(format!("{prefix}.{}", ty.name.rsplit('.').next().unwrap_or(&ty.name))); }
+        if source_string_platform_collision_binary(ty).is_some(){own.retain(|name|name!="java.lang.String");}
         own.sort(); own.dedup();
         for alias in &own { add(aliases, alias.clone(), Some(ty.name.clone())); }
-        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => Some((t.name.rsplit('.').next().unwrap_or(&t.name).to_string(),t.name.clone())), _=>None }).collect();
-        decls.push(Decl {lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
+        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => Some((source_nested_simple_name(t).to_string(),t.name.clone())), _=>None }).collect();
+        decls.push(Decl {platform_string_collision:source_string_platform_collision_binary(ty).is_some(),lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
         for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),decls,aliases);}}
     }
     let mut decls=Vec::new();let mut aliases=BTreeMap::new();
@@ -123,7 +141,11 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         if !changed {break;}
     }
     let direct=aliases.clone();
-    for decl in &decls {for (name,target) in &members[&decl.name] {for owner in &decl.aliases {add(&mut aliases,format!("{owner}.{name}"),target.clone());}}}
+    for decl in &decls {for (name,target) in &members[&decl.name] {for owner in &decl.aliases {
+        let alias=format!("{owner}.{name}");
+        if alias=="java.lang.String"&&target.as_ref().and_then(|key|declarations.get(key)).is_some_and(|decl|decl.platform_string_collision){continue;}
+        add(&mut aliases,alias,target.clone());
+    }}}
     let inherited=aliases.iter().filter(|(alias,_)|!direct.contains_key(*alias)).filter_map(|(alias,target)|target.as_ref().filter(|target|declarations.get(*target).is_some_and(|decl|decl.descriptor_rewrite_safe)).map(|target|(alias.clone(),target.clone()))).collect();
     SourceTypeIdentityAliases{aliases,inherited}
 }
@@ -138,11 +160,108 @@ pub(crate) fn resolve_qualified_source_alias<'a>(name: &str, lookup: &impl Fn(&s
 #[derive(Debug, Clone)]
 pub struct SourceSymbols {
     native_optional_units_canonical: bool,
+    prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
     symbols: ProgramSymbols,
     type_parameter_catalog: crate::scoped_type_parameters::BinderCatalog,
 }
 
+/// An immutable lease on this exact resolved source program. Only the
+/// original-source preparation catalogue plus the resolver's scoped binder
+/// catalogue can publish aliases for representation consumers. Raw symbol
+/// and representation APIs do not acquire this authority.
+pub(crate) struct CurrentPreparedSourceAliases<'a> {
+    program: &'a Program,
+    aliases: std::collections::BTreeMap<String, Option<String>>,
+}
+impl CurrentPreparedSourceAliases<'_> {
+    pub(crate) fn aliases_for(&self, program: &Program)
+        -> Option<&std::collections::BTreeMap<String, Option<String>>>
+    {
+        std::ptr::eq(self.program, program).then_some(&self.aliases)
+    }
+}
+
 impl SourceSymbols {
+    pub(crate) fn current_prepared_source_aliases<'a>(
+        &self, current: &'a Program,
+    ) -> Option<CurrentPreparedSourceAliases<'a>> {
+        let prepared = self.prepared_original_types.as_ref()?;
+        if current.package != prepared.namespace().package
+            || current.imports != prepared.namespace().imports
+        { return None; }
+        // Resolution must already have applied the very same scoped binder
+        // identities. Do not reinterpret a raw or subsequently shadowed AST.
+        let mut checked = current.clone();
+        // Also validate binders newly present in this exact current AST. An
+        // older owned catalogue must not let a post-publication raw binder
+        // evade its fast-path merely because that binder did not exist yet.
+        let current_binders = crate::scoped_type_parameters::BinderCatalog::collect(&mut checked);
+        current_binders.normalize(&mut checked);
+        self.type_parameter_catalog.normalize(&mut checked);
+        if checked != *current { return None; }
+        fn declarations<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+            for ty in types {
+                out.push(ty);
+                for member in &ty.members {
+                    if let Member::Type(nested) = member {
+                        declarations(std::slice::from_ref(nested), out);
+                    }
+                }
+            }
+        }
+        let mut originals = Vec::new();
+        declarations(&prepared.namespace().types, &mut originals);
+        let mut used = vec![false; originals.len()];
+        let mut declarations_now = Vec::new();
+        declarations(&current.types, &mut declarations_now);
+        let mut aliases = std::collections::BTreeMap::new();
+        for ty in declarations_now {
+            if ty.compiler_anonymous_origin.is_some() { continue; }
+            let Some(names) = &ty.source_names else {
+                // Derived/unproved declarations do not certify aliases, and
+                // cannot silently capture one owned by an original source.
+                aliases.insert(ty.name.clone(), None);
+                continue;
+            };
+            let Some(original) = &names.original_declaration else {
+                for alias in [&ty.name, &names.canonical, &names.binary] {
+                    aliases.insert(alias.clone(), None);
+                }
+                continue;
+            };
+            let mut matching = originals.iter().enumerate().filter(|(_, saved)| {
+                saved.compiler_anonymous_origin.is_none()
+                    && saved.source_names.as_ref().is_some_and(|saved| {
+                        saved.original_declaration.as_ref() == Some(original)
+                            && saved.canonical == names.canonical
+                            && saved.binary == names.binary
+                    })
+            });
+            let (saved_index, _) = matching.next()?;
+            if used[saved_index] || matching.next().is_some() || !self.has_source_type(&ty.name)
+                || ![names.canonical.as_str(), names.binary.as_str()]
+                    .contains(&ty.name.as_str())
+            { return None; }
+            used[saved_index] = true;
+            for alias in [&ty.name, &names.canonical, &names.binary] {
+                // A real source nested java.lang.String has a binary identity
+                // distinct from the platform class. Preserve that distinction.
+                if alias == "java.lang.String"
+                    && source_string_platform_collision_binary(ty).is_some()
+                { continue; }
+                aliases.entry(alias.clone()).and_modify(|old| {
+                    if old.as_ref() != Some(&ty.name) { *old = None; }
+                }).or_insert_with(|| Some(ty.name.clone()));
+            }
+        }
+        if originals.iter().enumerate().any(|(index, ty)|
+            ty.compiler_anonymous_origin.is_none()
+                && ty.source_names.as_ref().is_some_and(|names| names.original_declaration.is_some())
+                && !used[index])
+        { return None; }
+        Some(CurrentPreparedSourceAliases { program: current, aliases })
+    }
+
     pub(crate) fn has_source_type(&self, owner: &str) -> bool {
         self.symbols.source_type_kind(owner).is_some()
     }
@@ -624,15 +743,35 @@ pub fn resolve_program_with_source_program_and_facts(
 }
 
 pub fn source_symbols_from_program(source_program: &Program) -> SourceSymbols {
-    source_symbols_from_program_mode(source_program, false)
+    source_symbols_from_program_mode(source_program, false, None)
 }
 
 pub(crate) fn source_symbols_from_canonical_program(source_program: &Program) -> SourceSymbols {
-    source_symbols_from_program_mode(source_program, true)
+    source_symbols_from_program_mode(source_program, true, None)
 }
 
-fn source_symbols_from_program_mode(source_program: &Program, canonical: bool) -> SourceSymbols {
+/// Only the source-owned original-census publication can supply this catalog.
+/// The namespace is taken from the catalog itself, not from a replacement
+/// caller program or the existing native-Optional canonical-mode boolean.
+pub(crate) fn source_symbols_from_prepared_original_types(
+    namespace: &Program,
+    prepared: std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>,
+) -> Result<SourceSymbols, String> {
+    if namespace != prepared.namespace() {
+        return Err("source-symbol namespace does not match prepared original TYPE catalog".into());
+    }
+    let retained = std::sync::Arc::clone(&prepared);
+    Ok(source_symbols_from_program_mode(namespace, true, Some(retained)))
+}
+
+fn source_symbols_from_program_mode(
+    source_program: &Program, canonical: bool,
+    prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
+) -> SourceSymbols {
     let mut symbol_program = source_program.clone();
+    if prepared_original_types.is_none() {
+        crate::original_string_type_binding::bind_owned_raw_program(&mut symbol_program);
+    }
     let type_parameter_catalog =
         crate::scoped_type_parameters::BinderCatalog::collect(&mut symbol_program);
     type_parameter_catalog.normalize(&mut symbol_program);
@@ -661,6 +800,7 @@ fn source_symbols_from_program_mode(source_program: &Program, canonical: bool) -
     }
     SourceSymbols {
         native_optional_units_canonical: canonical,
+        prepared_original_types,
         symbols: ProgramSymbols::from_program(&symbol_program),
         type_parameter_catalog,
     }
@@ -720,6 +860,37 @@ pub fn resolve_program_with_source_symbols_and_facts(
 ) -> ResolvedProgram {
     let mut diagnostics = diagnostics;
     let mut program = program.clone();
+    for reason in crate::original_string_type_binding::bind_owned_raw_program(&mut program) { diagnostics.error("original_string_type_binding_pending", reason); }
+    resolve_program_after_original_type_interpretation(program, diagnostics, source_symbols, external_facts)
+}
+
+/// Preserve the completed whole-census TYPE interpretation for an exact
+/// recorded input. A stale/foreign frame is rejected BEFORE normalization;
+/// it never falls back to singleton rebinding or promotes Unknown to String.
+pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
+    program: &Program,
+    mut diagnostics: DiagnosticBag,
+    source_symbols: &SourceSymbols,
+    external_facts: &FactSet,
+) -> ResolvedProgram {
+    if !source_symbols.prepared_original_types.as_ref()
+        .is_some_and(|prepared| prepared.contains_exact_input(program))
+    {
+        let mut rejected = program.clone();
+        crate::java_type_substitution::taint_unproved_original_string_types(&mut rejected);
+        diagnostics.error("original_string_type_preparation_mismatch",
+            "current resolver input does not match its prepared original-census frame");
+        return ResolvedProgram { program: rejected, diagnostics, facts: FactSet::default() };
+    }
+    resolve_program_after_original_type_interpretation(program.clone(), diagnostics, source_symbols, external_facts)
+}
+
+fn resolve_program_after_original_type_interpretation(
+    mut program: Program,
+    mut diagnostics: DiagnosticBag,
+    source_symbols: &SourceSymbols,
+    external_facts: &FactSet,
+) -> ResolvedProgram {
     source_symbols.normalize_type_parameters(&mut program);
     if !source_symbols.native_optional_units_canonical { normalize_native_optional_units(&mut [&mut program]); }
     crate::class_initialization::materialize(&mut program);
@@ -1659,8 +1830,8 @@ fn materialize_non_static_inner_type_params(
         let Member::Type(nested) = member else {
             continue;
         };
-        let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
-        let qualified = format!("{qualified_name}.{nested_simple}");
+        let nested_simple = source_nested_simple_name(nested);
+        let qualified = nested_source_symbol_key(qualified_name,nested);
         let captures_outer = nested.has_enclosing_instance_in(ty.kind);
         let inherited = if captures_outer {
             effective.as_slice()
@@ -1690,9 +1861,10 @@ fn collect_compilation_unit_nested_type_aliases(
             continue;
         };
         if nested.compiler_anonymous_origin.is_some() { continue; }
-        let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
-        let qualified = format!("{}.{}", ty.name, nested_simple);
-        aliases.insert(format!("{owner_simple}.{nested_simple}"), qualified.clone());
+        let nested_simple = source_nested_simple_name(nested);
+        let qualified = nested_source_symbol_key(&ty.name,nested);
+        let alias=format!("{owner_simple}.{nested_simple}");
+        if alias!="java.lang.String"||source_string_platform_collision_binary(nested).is_none(){aliases.insert(alias,qualified.clone());}
         aliases.insert(qualified.clone(), qualified.clone());
         collect_nested_type_path_aliases(
             nested,
@@ -1712,8 +1884,8 @@ fn qualify_nested_type_names_for_type(
     for member in &ty.members {
         if let Member::Type(nested) = member {
             if nested.compiler_anonymous_origin.is_some() { continue; }
-            let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
-            let nested_qualified = format!("{}.{}", ty.name, nested_simple);
+            let nested_simple = source_nested_simple_name(nested);
+            let nested_qualified = nested_source_symbol_key(&ty.name,nested);
             direct_nested.insert(nested.name.clone(), nested_qualified.clone());
             collect_nested_type_path_aliases(
                 nested,
@@ -1752,10 +1924,10 @@ fn collect_nested_type_path_aliases(
     for member in &ty.members {
         if let Member::Type(nested) = member {
             if nested.compiler_anonymous_origin.is_some() { continue; }
-            let nested_simple = nested.name.rsplit('.').next().unwrap_or(&nested.name);
+            let nested_simple = source_nested_simple_name(nested);
             let reference_name = format!("{reference_prefix}.{nested_simple}");
-            let qualified_name = format!("{qualified_prefix}.{nested_simple}");
-            aliases.insert(reference_name.clone(), qualified_name.clone());
+            let qualified_name = nested_source_symbol_key(&qualified_prefix,nested);
+            if reference_name!="java.lang.String"||source_string_platform_collision_binary(nested).is_none(){aliases.insert(reference_name.clone(),qualified_name.clone());}
             collect_nested_type_path_aliases(nested, reference_name, qualified_name, aliases);
         }
     }
@@ -2999,6 +3171,7 @@ impl ProgramSymbols {
         // for methods, fields and constructors rather than dropping overloads.
         if let Some(names) = &ty.source_names {
             for alias in [&names.canonical, &names.binary] {
+                if alias=="java.lang.String"&&source_string_platform_collision_binary(ty).is_some(){continue;}
                 self.canonical_type_names
                     .insert(alias.clone(), ty.name.clone());
             }
@@ -3015,10 +3188,9 @@ impl ProgramSymbols {
                 .collect::<Vec<_>>();
             for outer_alias in outer_aliases {
                 if ty.compiler_anonymous_origin.is_some(){continue;}
-                self.canonical_type_names.insert(
-                    format!("{outer_alias}.{}", nested_simple_type_name(&ty.name)),
-                    ty.name.clone(),
-                );
+                let alias=format!("{outer_alias}.{}",source_nested_simple_name(ty));
+                if alias=="java.lang.String"&&source_string_platform_collision_binary(ty).is_some(){continue;}
+                self.canonical_type_names.insert(alias,ty.name.clone());
             }
         }
         if let Some(declaration) = crate::source_callbacks::declared_single_abstract_method(ty) {
@@ -7041,6 +7213,11 @@ fn infer_resolver_expr_type_with_facts(
             )
             .unwrap_or_else(|| JavaType::Unknown(name.clone()))
         }
+        // Compound assignment produces the converted LHS type. Keep this
+        // source-aware: TypeEnv alone does not contain arbitrary source
+        // receiver fields, including fields reached through resolved calls.
+        Expr::Binary { op: crate::java_ir::BinaryOp::CompoundAssign(_), left, .. } =>
+            infer_resolver_expr_type_with_facts(left, current_type, symbols, env, external_facts),
         Expr::This | Expr::Super => JavaType::Named {
             name: current_type.to_string(),
             args: Vec::new(),
@@ -8195,7 +8372,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         // inference as emission. Creating the reference is infallible; array
         // null/range/name failures belong to invocation of its SAM contract.
         crate::call_plan::plan_native_string_constructor(
-            &target_type, arguments.len(), Some((&arguments, &types)),
+            &target_type, arguments.len(), Some((&arguments, &types)), facts,
         )?;
         return Some(Expr::Lambda {
             params,
@@ -8691,6 +8868,26 @@ fn two_generic_args(ty: &JavaType) -> Option<(&JavaType, &JavaType)> {
     }
 }
 
+/// A current source declaration owns this TYPE/name result. In particular a
+/// nested enum constant must retain its qualified owner before the external
+/// enum heuristic can reduce it to an unrelated leaf spelling. This grants no
+/// storage/header/copy or invocation permission.
+fn current_source_type_qualified_member_type(
+    receiver:&Expr,member:&str,current_type:&str,symbols:&ProgramSymbols,env:&TypeEnv,
+)->Option<JavaType> {
+    let parts=field_access_segments(receiver)?;
+    let root=parts.first()?;
+    if env.local_type(root).is_some() || env.field_type_exact(root).is_some()
+        || env.is_type_parameter_name(root) {return None;}
+    if let Some(field)=type_qualified_static_field(receiver,member,current_type,symbols,env) {
+        return Some(field.ty.clone());
+    }
+    // Qualified/imported type aliases participate only when the existing
+    // source selector proves them; never infer a type owner from capitals.
+    let owner=source_static_type_receiver(receiver,current_type,symbols,env)?;
+    Some(symbols.static_field_for_from(&owner,member,current_type)?.ty.clone())
+}
+
 fn infer_resolver_member_access_type_with_facts(
     receiver: &Expr,
     member: &str,
@@ -8699,6 +8896,9 @@ fn infer_resolver_member_access_type_with_facts(
     env: &TypeEnv,
     external_facts: &ResolverExternalFacts<'_>,
 ) -> Option<JavaType> {
+    if let Some(java_ty)=current_source_type_qualified_member_type(receiver,member,current_type,symbols,env) {
+        return Some(java_ty);
+    }
     if let Some(java_ty) = crate::types::infer_member_access_type(receiver, member, env) {
         return Some(java_ty);
     }
@@ -10444,7 +10644,7 @@ fn java_type_applicability(
 ) -> Result<(OverloadArgumentConversion, u32), OverloadRejectionReason> {
     let actual_java = actual.clone();
     let target_java = target.clone();
-    if actual == target {
+    if actual == target || crate::native_jdk_string::same_default_backend_owner(actual, target, &crate::effective_facts::EffectiveFacts::new(external_facts)) {
         return Ok((OverloadArgumentConversion::Exact, 0));
     }
     if array_reference_widens_to(actual, target, symbols) {
@@ -10749,7 +10949,7 @@ fn java_type_match_score(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) -> Option<u32> {
-    if actual == target {
+    if actual == target || crate::native_jdk_string::same_default_backend_owner(actual, target, &crate::effective_facts::EffectiveFacts::new(external_facts)) {
         return Some(0);
     }
     if array_reference_widens_to(actual, target, symbols) {
@@ -11505,6 +11705,16 @@ fn collect_type_capability_facts_for_type(
             object_safe_trait: object_safety.as_ref().map(|fact| fact.object_safe),
             provenance: FactProvenance::ParsedSource,
         });
+    // A real SOURCE binary replacement blocks the exact native owner.
+    // Canonical dots alone do not: source `java$lang$String` has canonical
+    // spelling java.lang.String but is a different binary declaration.
+    if ty.source_names.as_ref().is_some_and(|names|
+        names.original_declaration.is_some() && names.binary=="java.lang.String" && names.binary!=ty.name)
+    {
+        let mut binary_alias=facts.type_capability_overrides.last().expect("source capability just published").clone();
+        binary_alias.type_name="java.lang.String".into();
+        facts.type_capability_overrides.push(binary_alias);
+    }
     if let Some(object_safety) = object_safety {
         facts.object_safety_facts.push(object_safety);
     }
@@ -15386,5 +15596,214 @@ mod value_field_staticness_contracts {
     #[test]fn value_field_staticness_handles_escaped_static_alias_without_losing_exact_instance(){
         let value=index("class Owner{static int type;}","Owner");assert!(value.is_static("type"));assert!(value.is_static("r#type"));
         let value=index("class Owner{static int TYPE;int type;}","Owner");assert!(value.is_static("TYPE"));assert!(!value.is_static("type"));assert!(!value.is_static("r#type"));
+    }
+}
+
+#[cfg(test)]
+mod source_member_receiver_authority_contracts {
+    use super::*;
+
+    #[test]
+    fn nested_enum_member_receiver_retains_owner_through_null_call_graph() {
+        let parsed=crate::parser::parse_java_source(r#"
+class AssignmentGraph {
+    interface Op { int apply(int value); }
+    static Op nullable(Op next) { return next; }
+    enum Slot { ONE; Op nullable(Op next) { return next; } }
+    static void calls() { nullable(null); Slot.ONE.nullable(null); }
+}
+"#);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        assert!(!resolved.facts.unresolved_target_facts.iter().any(|fact|fact.target_name=="nullable"),
+            "the actual enum value must select its source callable before propagation");
+        let program=&resolved.program;let root=&program.types[0];
+        let nested=root.members.iter().find_map(|member|match member {
+            Member::Type(ty) if ty.kind==TypeKind::Enum=>Some(ty),_=>None,
+        }).unwrap();
+        let caller=root.members.iter().find_map(|member|match member {
+            Member::Method(method) if method.name=="calls"=>Some(method),_=>None,
+        }).unwrap();
+        let semantic=crate::semantic_analysis::analyze_program(program,&resolved.facts,&FactSet::default());
+        let usage=semantic.usage.source_method_usage(root,caller).unwrap();
+        let sites=usage.call_sites().iter().filter(|site|site.name()=="nullable").collect::<Vec<_>>();
+        assert_eq!(sites.len(),2);
+        let owners=sites.iter().map(|site| {
+            assert_eq!(site.null_arg_indices(),&[0]);
+            site.resolved().expect("source null-call selected").declaring_type.clone()
+        }).collect::<std::collections::HashSet<_>>();
+        assert_eq!(owners,std::collections::HashSet::from([root.name.clone(),nested.name.clone()]));
+        let mut facts=semantic.facts;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(program,&semantic.usage,&resolved.facts);
+        let mut reps=crate::representation::plan_representations(program,&facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures=crate::signature::solve_signatures_with_facts(program,&reps,&semantic.usage,&facts);
+        for owner in [root,nested] {
+            let method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method) if method.name=="nullable"=>Some(method),_=>None,
+            }).unwrap();
+            let signature=signatures.required_method_signature(owner,method);
+            assert!(matches!(signature.params()[0].shape().java_ty,JavaType::Nullable(_)),
+                "literal null must reach exact selected {} parameter: {:?}",owner.name,signature);
+            assert!(matches!(signature.return_shape().unwrap().java_ty,JavaType::Nullable(_)),
+                "returned parameter keeps its actual null shell for {}",owner.name);
+        }
+    }
+
+    #[test]
+    fn source_qualified_member_type_requires_current_owner_and_unshadowed_root() {
+        let parsed=crate::parser::parse_java_source("class MemberScope { enum Slot { ONE; } }");
+        let source=source_symbols_from_program(&parsed.program);let symbols=&source.symbols;
+        let receiver=Expr::Var("Slot".into());let owner="MemberScope";let mut env=TypeEnv::new();
+        let expected=JavaType::Named{name:"MemberScope.Slot".into(),args:vec![]};
+        assert_eq!(current_source_type_qualified_member_type(&receiver,"ONE",owner,symbols,&env),Some(expected.clone()));
+        // Qualified/imported aliases use only selectors already carrying a
+        // current source declaration; unrelated dotted names never gain it.
+        assert_eq!(current_source_type_qualified_member_type(&Expr::Var("MemberScope.Slot".into()),"ONE",owner,symbols,&env),Some(expected.clone()));
+        env.insert_static_type_alias("Alias","MemberScope.Slot");
+        assert_eq!(current_source_type_qualified_member_type(&Expr::Var("Alias".into()),"ONE",owner,symbols,&env),Some(expected));
+        assert!(current_source_type_qualified_member_type(&Expr::Var("foreign.Slot".into()),"ONE",owner,symbols,&env).is_none());
+        let mut value=env.clone();value.insert_local("Slot",JavaType::Named{name:"Other".into(),args:vec![]});
+        assert!(current_source_type_qualified_member_type(&receiver,"ONE",owner,symbols,&value).is_none());
+        let mut field=env.clone();field.insert_field("Slot",JavaType::Named{name:"Other".into(),args:vec![]});
+        assert!(current_source_type_qualified_member_type(&receiver,"ONE",owner,symbols,&field).is_none());
+        for bound in [None,Some(JavaType::Named{name:"java.lang.Object".into(),args:vec![]})] {
+            let mut binder=env.clone();binder.insert_type_param_declaration("Slot",bound);
+            assert!(current_source_type_qualified_member_type(&receiver,"ONE",owner,symbols,&binder).is_none(),
+                "both unbounded and bounded lexical type variables veto source type selection");
+        }
+        let facts=FactSet::default();let external=ResolverExternalFacts::new(&facts);
+        assert!(matches!(infer_resolver_member_access_type_with_facts(&Expr::Var("TimeUnit".into()),"SECONDS",owner,symbols,&env,&external),
+            Some(JavaType::Named{name,..}) if name.ends_with("TimeUnit")),"existing native field fallback remains available");
+    }
+}
+
+#[cfg(test)]
+mod compound_assignment_result_contracts {
+    use super::*;
+
+    fn resolved(source: &str) -> ResolvedProgram {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        resolved
+    }
+
+    fn method<'a>(owner: &'a TypeDecl, name: &str) -> &'a MethodDecl {
+        owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method),
+            _ => None,
+        }).expect("actual source method")
+    }
+
+    #[test]
+    fn compound_source_field_result_selects_original_byte_overload_before_promotion() {
+        let resolved = resolved(include_str!("../tests/fixtures/CompoundNumericConversionProbe.java"));
+        let program = &resolved.program;
+        let owner = &program.types[0];
+        let caller = method(owner, "main");
+        let byte_pick = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "pick"
+                && method.params.len() == 1
+                && method.params[0].ty == JavaType::Primitive(crate::java_ir::PrimitiveType::Byte) => Some(method),
+            _ => None,
+        }).unwrap();
+        let mut picks = Vec::new();
+        crate::semantic_analysis::walk_block_exprs(caller.body.as_ref().unwrap(), &mut |expr| {
+            if let Expr::Call { name, args, resolved: Some(call), .. } = expr
+                && name == "pick"
+            {
+                picks.push((call.clone(), args[0].clone()));
+            }
+        });
+        assert_eq!(picks.len(), 1, "the original overload call must be resolved, not silently left unknown");
+        let (call, argument) = &picks[0];
+        assert_eq!(call.declaring_type, owner.name);
+        assert_eq!(Some(call.rust_name.as_str()), byte_pick.rust_name.as_deref());
+        assert_eq!(call.arg_target_types, vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Byte)]);
+        assert!(matches!(argument, Expr::Binary { op: crate::java_ir::BinaryOp::CompoundAssign(crate::java_ir::CompoundAssignmentOp::Add), .. }));
+        let symbols = source_symbols_from_program(program);
+        let env = collect_field_env(owner, &symbols.symbols);
+        assert_eq!(infer_source_expr_type_with_facts(argument, &owner.name, &symbols, &env, &resolved.facts),
+            JavaType::Primitive(crate::java_ir::PrimitiveType::Byte));
+        let semantic = crate::semantic_analysis::analyze_program(program, &resolved.facts, &FactSet::default());
+        let usage = semantic.usage.source_method_usage(owner, caller).unwrap();
+        let sites = usage.call_sites().iter().filter(|site| site.name() == "pick").collect::<Vec<_>>();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].resolved().unwrap().rust_name, call.rust_name,
+            "the selected source overload must reach actual call-site metadata before signature solving");
+    }
+
+    #[test]
+    fn compound_result_keeps_declared_boxed_string_generic_and_shadowed_field_types() {
+        let resolved = resolved(r#"
+class CompoundResultTypes {
+    static class Base<T> { byte small; java.lang.Integer boxed; java.lang.String text; boolean flag; T generic; }
+    static class Cell extends Base<java.lang.String> {}
+    static class Other { double small; }
+    static Cell owner() { return null; }
+    static int choose(byte byteValue) { return 1; }
+    static int choose(double doubleValue) { return 2; }
+    static int choose(boolean booleanValue) { return 3; }
+    static int choose(java.lang.Integer boxedValue) { return 4; }
+    static int choose(java.lang.String stringValue) { return 5; }
+    static int choose(java.lang.Object objectValue) { return 6; }
+    static void uses(Other shadow) {
+        choose(owner().small += 1.5);
+        choose(owner().boxed += 1);
+        choose(owner().text += 1);
+        choose(owner().generic += "x");
+        choose(owner().flag &= true);
+        choose(shadow.small += 1.5);
+    }
+}
+"#);
+        let program = &resolved.program;
+        let owner = &program.types[0];
+        let uses = method(owner, "uses");
+        let symbols = source_symbols_from_program(program);
+        let mut env = collect_field_env(owner, &symbols.symbols);
+        for param in &uses.params { env.insert_local(param.name.clone(), param.ty.clone()); }
+        let mut choices = Vec::new();
+        crate::semantic_analysis::walk_block_exprs(uses.body.as_ref().unwrap(), &mut |expr| {
+            if let Expr::Call { name, args, resolved: Some(call), .. } = expr
+                && name == "choose"
+            {
+                choices.push((call.clone(), args[0].clone()));
+            }
+        });
+        assert_eq!(choices.len(), 6);
+        // Literal markers identify the actual unchanged source overload body;
+        // source/Rust parameter spellings may be normalized independently.
+        let selected_body_markers = [1, 4, 5, 5, 3, 2];
+        for ((call, argument), expected_marker) in choices.iter().zip(selected_body_markers) {
+            let selected = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.rust_name.as_deref() == Some(call.rust_name.as_str()) => Some(method),
+                _ => None,
+            }).unwrap();
+            let marker = match selected.body.as_ref().map(|body| body.statements.as_slice()) {
+                Some([Stmt::Return(Some(Expr::Literal(crate::java_ir::Literal::Int(marker))))]) => *marker,
+                other => panic!("actual source overload must retain its unique literal body: {other:?}"),
+            };
+            assert_eq!(marker, expected_marker,
+                "the selected overload must use the declared compound result, not a primitive promotion or Object fallback");
+            let expected = &selected.params[0].ty;
+            assert_eq!(infer_source_expr_type_with_facts(argument, &owner.name, &symbols, &env, &resolved.facts), *expected);
+            assert_eq!(call.arg_target_types, vec![expected.clone()]);
+        }
+        assert_eq!(choices[0].0.arg_target_types, vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Byte)]);
+        assert_eq!(choices[4].0.arg_target_types, vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Boolean)]);
+        assert_eq!(choices[5].0.arg_target_types, vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Double)],
+            "the actual lexical receiver's double field must not inherit the unrelated source byte field");
+        let foreign = Expr::Binary {
+            op: crate::java_ir::BinaryOp::CompoundAssign(crate::java_ir::CompoundAssignmentOp::Add),
+            left: Box::new(Expr::FieldAccess(Box::new(Expr::Var("foreign".into())), "small".into())),
+            right: Box::new(Expr::Literal(crate::java_ir::Literal::Double(1.5))),
+        };
+        env.insert_local("foreign", JavaType::Named { name: "unrelated.Cell".into(), args: vec![] });
+        assert!(matches!(infer_source_expr_type_with_facts(&foreign, &owner.name, &symbols, &env, &resolved.facts), JavaType::Unknown(_)),
+            "a foreign location stays unknown; the promoted RHS must not provide a fabricated double result type");
     }
 }

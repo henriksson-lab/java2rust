@@ -62,6 +62,7 @@ pub fn emit_file(file: &RustFile) -> String {
 
 fn emit_item(item: &RustItem) -> String {
     match item {
+        RustItem::RuntimeRaw(raw) => format!("{}\n", raw.text()),
         RustItem::Struct(strukt) => emit_struct(strukt),
         RustItem::Impl(imp) => emit_impl(imp),
         RustItem::Function(function) => emit_function(function, 0),
@@ -364,6 +365,7 @@ fn emit_expr_prec(
     child_side: ExprChildSide,
 ) -> String {
     let rendered = match expr {
+        RustExpr::WithRuntime { expr, .. } => return emit_expr_prec(expr, parent_prec, parent_op, child_side),
         // A shape tag is a note for other passes, never output.
         RustExpr::Shaped { expr, .. } => {
             return emit_expr_prec(expr, parent_prec, parent_op, child_side);
@@ -569,7 +571,7 @@ fn emit_expr_prec(
 
 fn string_literal_to_string_receiver(receiver: &RustExpr) -> Option<String> {
     match receiver {
-        RustExpr::Shaped { expr, .. } => string_literal_to_string_receiver(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => string_literal_to_string_receiver(expr),
         RustExpr::MethodCall {
             receiver,
             method,
@@ -882,7 +884,7 @@ fn expr_needs_parentheses(
         match expr {
             RustExpr::Block { .. } | RustExpr::MarkedBlock { .. } => return true,
             RustExpr::Raw(raw) if raw.trim_start().starts_with('{') => return true,
-            RustExpr::Shaped { expr, .. } | RustExpr::PostfixComment { expr, .. } => {
+            RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } | RustExpr::PostfixComment { expr, .. } => {
                 return expr_needs_parentheses(expr, parent_prec, parent_op, child_side);
             }
             _ => {}
@@ -1004,7 +1006,7 @@ fn strip_one_balanced_outer_parentheses(raw: &str) -> Option<&str> {
 
 fn is_unit_expr(expr: &RustExpr) -> bool {
     match expr {
-        RustExpr::Shaped { expr, .. } => is_unit_expr(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => is_unit_expr(expr),
         RustExpr::PostfixComment { expr, .. } => is_unit_expr(expr),
         RustExpr::UnsupportedJavaArrayCreation { .. } => false,
         RustExpr::Raw(raw) => strip_redundant_outer_parentheses(raw) == "()",
@@ -1014,7 +1016,7 @@ fn is_unit_expr(expr: &RustExpr) -> bool {
 
 pub(crate) fn expr_precedence(expr: &RustExpr) -> u8 {
     match expr {
-        RustExpr::Shaped { expr, .. } => expr_precedence(expr),
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } => expr_precedence(expr),
         RustExpr::PostfixComment { expr, .. } => expr_precedence(expr),
         RustExpr::UnsupportedJavaArrayCreation { .. } => 12,
         RustExpr::Binary { op, .. } => binary_precedence(op),

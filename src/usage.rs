@@ -91,6 +91,44 @@ impl std::ops::Deref for UsageAnalysisContext<'_> {
     }
 }
 
+/// Source identity is private to this graph's immutable compiler frame.
+/// Addresses are opaque keys only, never dereferenced or used as equivalence.
+#[derive(Debug, Clone, PartialEq)]
+struct SourceLambdaFrame {
+    types_allocation: (usize, usize),
+    // One snapshot per graph: validation is once per lease, not per lambda.
+    snapshot: std::sync::Arc<Program>,
+    original_sites: HashSet<(u8, usize)>,
+    original_anonymous_methods: HashSet<usize>,
+    anonymous_callables: HashMap<usize, Option<(CallableKey, CallableKey)>>,
+    callables: HashMap<(u8, usize), Option<(CallableKey, CallableKey)>>,
+}
+
+/// Holding the current Program borrow prevents capture-environment mutation
+/// between frame validation and exact original-site lookups.
+pub(crate) struct SourceLambdaSitesLease<'a> {
+    frame: &'a SourceLambdaFrame,
+    nodes: &'a HashSet<CallableKey>,
+    _program: &'a Program,
+}
+
+impl SourceLambdaSitesLease<'_> {
+    pub(crate) fn source_anonymous_method_callable(
+        &self, site: &crate::java_ir::MethodDecl, expected_creator: &CallableKey,
+    ) -> Option<&CallableKey> {
+        let source = site as *const crate::java_ir::MethodDecl as usize;
+        let (creator, callable) = self.frame.anonymous_callables.get(&source)?.as_ref()?;
+        (creator == expected_creator && self.nodes.contains(callable)).then_some(callable)
+    }
+    pub(crate) fn source_lambda_callable(
+        &self, site: &LambdaBody, expected_creator: &CallableKey,
+    ) -> Option<&CallableKey> {
+        let source = SourceLambdaBodyKey::for_lambda(site).domain_key();
+        let (creator, callable) = self.frame.callables.get(&source)?.as_ref()?;
+        (creator == expected_creator && self.nodes.contains(callable)).then_some(callable)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CallGraph {
     nodes: HashSet<CallableKey>,
@@ -99,9 +137,61 @@ pub struct CallGraph {
     callback_bodies: HashMap<CallableKey, (Vec<Param>, Block)>,
     callback_adapter_throws: HashSet<CallableKey>,
     native_stream_births: HashSet<CallableKey>,
+    eager_source_callback_bodies: HashSet<CallableKey>,
+    source_lambda_frame: Option<SourceLambdaFrame>,
 }
 
 impl CallGraph {
+    /// Positive execution metadata from the existing consumed-stream callback
+    /// registration. Raw lambda creation never grants this marker.
+    pub(crate) fn is_eager_source_callback_body(&self, key: &CallableKey) -> bool {
+        self.nodes.contains(key) && self.eager_source_callback_bodies.contains(key)
+    }
+    /// Validate exact source frame and freshness once. Structural equality is
+    /// only a stale-frame check AFTER allocation identity, never site identity.
+    pub(crate) fn validate_source_lambda_sites<'a>(
+        &'a self, program: &'a Program,
+    ) -> Option<SourceLambdaSitesLease<'a>> {
+        let frame = self.source_lambda_frame.as_ref()?;
+        if program.types.is_empty() { return None; }
+        if frame.types_allocation != (program.types.as_ptr() as usize, program.types.len())
+            || frame.snapshot.as_ref() != program
+        { return None; }
+        Some(SourceLambdaSitesLease { frame, nodes: &self.nodes, _program: program })
+    }
+
+    fn record_source_anonymous_method_site(
+        &mut self, method: &crate::java_ir::MethodDecl, creator: &CallableKey, callable: &CallableKey,
+    ) {
+        let Some(frame) = &mut self.source_lambda_frame else { return; };
+        let source = method as *const crate::java_ir::MethodDecl as usize;
+        if !frame.original_anonymous_methods.contains(&source)
+            || !matches!(callable, CallableKey::AnonymousMethod { owner, .. } if owner.as_ref() == creator)
+        { return; }
+        let pair = (creator.clone(), callable.clone());
+        match frame.anonymous_callables.entry(source) {
+            std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(Some(pair)); }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get().as_ref() != Some(&pair) { entry.insert(None); }
+            }
+        }
+    }
+    fn record_source_lambda_site(
+        &mut self, source: SourceLambdaBodyKey, creator: &CallableKey, callable: &CallableKey,
+    ) {
+        let Some(frame) = &mut self.source_lambda_frame else { return; };
+        let source = source.domain_key();
+        if !frame.original_sites.contains(&source)
+            || !matches!(callable, CallableKey::Lambda { owner, .. } if owner.as_ref() == creator)
+        { return; }
+        let pair = (creator.clone(), callable.clone());
+        match frame.callables.entry(source) {
+            std::collections::hash_map::Entry::Vacant(entry) => { entry.insert(Some(pair)); }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get().as_ref() != Some(&pair) { entry.insert(None); }
+            }
+        }
+    }
     /// Selected native StreamSupport( Spliterator, boolean ) has an eager
     /// source operation and native checked failures. Keep this distinct from
     /// a lazy Supplier overload and preserve all existing callback metadata.
@@ -161,6 +251,8 @@ impl CallGraph {
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
+            eager_source_callback_bodies: HashSet::new(),
+            source_lambda_frame: None,
         }
     }
 
@@ -172,6 +264,8 @@ impl CallGraph {
             callback_bodies: HashMap::new(),
             callback_adapter_throws: HashSet::new(),
             native_stream_births: HashSet::new(),
+            eager_source_callback_bodies: HashSet::new(),
+            source_lambda_frame: None,
         }
     }
 }
@@ -603,6 +697,9 @@ pub struct MethodUsageFacts {
     native_erased_copy_requirements: Vec<NativeCollectionStorageSlot>,
     // Selected Map stores retain source headers independently of copy ABI.
     native_map_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
+    // Declared Object[] elements retain the original source allocation even
+    // when their erased native payload has no explicit allocation shell.
+    native_array_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
     native_value_allocation_requirements: Vec<(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)>,
     // Fresh source allocations and `this` need no intermediate local slot.
     // Retain their concrete type until the destination's domain is solved.
@@ -915,6 +1012,10 @@ impl MethodUsageFacts {
 
     pub(crate) fn native_map_source_header_retentions(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)] {
         &self.native_map_source_header_retentions
+    }
+
+    pub(crate) fn native_array_source_header_retentions(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)] {
+        &self.native_array_source_header_retentions
     }
 
     pub(crate) fn erased_source_producers(&self) -> &[(JavaType, NativeCollectionStorageSlot)] {
@@ -2336,7 +2437,29 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
     callbacks: Option<&crate::source_callbacks::SourceCallbackPlan>,
     source_symbols: &crate::resolve::SourceSymbols,
 ) -> CallGraph {
+    let mut original_sites = HashSet::new();
+    let mut original_anonymous_methods = HashSet::new();
+    crate::semantic_analysis::walk_program_exprs(program, &mut |expr| {
+        if let Expr::Lambda { body, .. } = expr {
+            original_sites.insert(SourceLambdaBodyKey::for_lambda(body).domain_key());
+        }
+        if let Expr::New { body: Some(body), .. } = expr {
+            for member in body {
+                if let Member::Method(method) = member {
+                    original_anonymous_methods.insert(method as *const crate::java_ir::MethodDecl as usize);
+                }
+            }
+        }
+    });
     let mut graph = CallGraph::default();
+    graph.source_lambda_frame = Some(SourceLambdaFrame {
+        types_allocation: (program.types.as_ptr() as usize, program.types.len()),
+        snapshot: std::sync::Arc::new(program.clone()),
+        original_sites,
+        original_anonymous_methods,
+        anonymous_callables: HashMap::new(),
+        callables: HashMap::new(),
+    });
     for ty in &program.types {
         build_type_call_graph(ty, program, source_symbols, &mut graph, facts, callbacks);
     }
@@ -2631,9 +2754,7 @@ fn build_type_call_graph(
     for member in &ty.members {
         match member {
             Member::Field(field) => {
-                if let Some(initializer) = &field.initializer
-                    && callback_value_needs_contract(initializer)
-                {
+                if let Some(initializer) = &field.initializer {
                     let owner = CallableKey::FieldInitializer {
                         type_name: JavaOwnerKey::source_type(ty),
                         field_name: field.name.clone(),
@@ -2647,8 +2768,11 @@ fn build_type_call_graph(
                         callable_env(&[], &[], &[]),
                     );
                     context.source_callbacks = callbacks;
-                    // Register only the deferred invocation contract. Field
-                    // initialization must not execute a lambda/factory body.
+                    // Register a source SAM's deferred contract first, then
+                    // visit the original initializer under the SAME consumed
+                    // set. Native lambdas gain real deferred source keys;
+                    // source SAMs are not registered twice. Factory/qualifier
+                    // calls remain immediate initializer effects.
                     collect_source_functional_value_contract(
                         &field.ty,
                         initializer,
@@ -2656,6 +2780,7 @@ fn build_type_call_graph(
                         &mut context,
                         facts,
                     );
+                    collect_call_graph_edges_from_expr(initializer, graph, &mut context, facts);
                 }
             }
             Member::Method(method) => {
@@ -3485,6 +3610,7 @@ fn collect_typed_callback_lambda(
 ) {
     let contract = context.child_for(formal);
     let lambda = context.next_lambda();
+    graph.record_source_lambda_site(SourceLambdaBodyKey::for_lambda(body), &context.current_callable, &lambda);
     add_call_graph_edge(graph, &contract, lambda.clone(), body_edge, facts);
     let mut child = context.child_for(lambda.clone());
     child.return_type = result;
@@ -3608,6 +3734,7 @@ fn collect_call_graph_edges_from_expr(
                     if let Some(key) = body_key {
                         if context.consumed_callback_bodies.insert(key) {
                             let callback = context.next_lambda();
+                            graph.record_source_lambda_site(key, &context.current_callable, &callback);
                             add_call_graph_edge(
                                 graph,
                                 context,
@@ -3615,6 +3742,7 @@ fn collect_call_graph_edges_from_expr(
                                 CallGraphEdgeKind::LambdaBody,
                                 facts,
                             );
+                            graph.eager_source_callback_bodies.insert(callback.clone());
                             let mut child = context.child_for(callback);
                             child.type_env.insert_local(
                                 lambda.param_name().to_string(),
@@ -3749,6 +3877,7 @@ fn collect_call_graph_edges_from_expr(
                         .collect::<Vec<_>>(),
                 );
                 for (method, anonymous) in members.iter() {
+                    graph.record_source_anonymous_method_site(method, &context.current_callable, anonymous);
                     graph
                         .anonymous_methods
                         .insert(anonymous.clone(), (**method).clone());
@@ -3815,6 +3944,7 @@ fn collect_call_graph_edges_from_expr(
                 return;
             }
             let lambda = context.next_lambda();
+            graph.record_source_lambda_site(SourceLambdaBodyKey::for_lambda(body), &context.current_callable, &lambda);
             add_call_graph_edge(
                 graph,
                 context,
@@ -7157,6 +7287,57 @@ fn has_projectable_native_value_domain(expr: &Expr) -> bool {
 
 /// Statements and nested Java assignment expressions write the same physical
 /// slot. Both must connect the RHS value domain before later reads are planned.
+/// Java evaluates every selected array row in a nested assignment location
+/// before later indices/RHS. This is a real use of that original child
+/// reference, even when no source local/field explicitly receives the row.
+/// Feed the existing retained-child graph, never a synthetic declaration or
+/// a new operation/copy certificate.
+fn record_assignment_selected_array_rows(
+    target:&Expr,facts:&mut MethodUsageFacts,owner:&str,types:&TypeEnv,
+    context:&UsageAnalysisContext<'_>,
+){
+    fn required(ty:&JavaType)->Option<&JavaType>{
+        match ty{JavaType::Nullable(inner) if !matches!(inner.as_ref(),JavaType::Nullable(_))=>Some(inner),
+            JavaType::Nullable(_)=>None,ty=>Some(ty)}
+    }
+    fn original_endpoint<'a>(mut ty:&'a JavaType,path:&[usize])->Option<&'a JavaType>{
+        fn position(mut ty:&JavaType)->Option<&JavaType>{
+            let mut nullable=false;
+            loop{match ty{
+                JavaType::Nullable(inner)=>{if nullable{return None;}nullable=true;ty=inner;},
+                JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner)))=>ty=inner,
+                _=>return Some(ty),
+            }}
+        }
+        for index in path{ty=match position(ty)?{
+            JavaType::Array(child) if *index==0=>child,
+            JavaType::Named{args,..}=>args.get(*index)?,
+            _=>return None,
+        };}
+        position(ty)
+    }
+    fn collect<'a>(target:&'a Expr,prefixes:&mut Vec<&'a Expr>){
+        if let Expr::ArrayAccess(prefix,_) = target {
+            collect(prefix,prefixes);
+            if matches!(prefix.as_ref(),Expr::ArrayAccess(..)){prefixes.push(prefix);}
+        }
+    }
+    let mut prefixes=Vec::new();collect(target,&mut prefixes);
+    if prefixes.is_empty(){return;}
+    let storage_types=native_storage_type_env(&prefixes,facts,owner,types,context);
+    for prefix in prefixes {
+        let ty=native_storage_expr_type(prefix,facts,owner,&storage_types,context);
+        if !matches!(required(&ty),Some(JavaType::Array(_))){continue;}
+        let Some(row)=native_collection_storage_slot(prefix,facts,owner,&storage_types,context)else{continue;};
+        if row.path.is_empty() || !matches!(required(&row.ty),Some(JavaType::Array(_)))
+            || required(&row.ty)!=required(&ty)
+            || original_endpoint(&row.root_ty,&row.path)!=required(&ty){continue;}
+        if !facts.native_collection_retention_requirements.contains(&row){
+            facts.native_collection_retention_requirements.push(row);
+        }
+    }
+}
+
 fn record_native_assignment_value_domains(
     target: &Expr,
     value: &Expr,
@@ -7165,6 +7346,7 @@ fn record_native_assignment_value_domains(
     types: &TypeEnv,
     context: &UsageAnalysisContext<'_>,
 ) {
+    record_assignment_selected_array_rows(target,facts,owner,types,context);
     // An Object[] cast of an erased header is an operation view, not a
     // structural child slot beneath Object. Couple only the stored reference
     // domain to that original backing header, never nullability or identity.
@@ -8109,17 +8291,30 @@ fn record_erased_source_header_retention(
     expr: &Expr, destination: NativeCollectionStorageSlot, facts: &mut MethodUsageFacts,
     owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>,
 ) {
+    record_source_header_retention(expr, destination, facts, owner, types, context, SourceHeaderRetentionKind::Map);
+}
+
+#[derive(Clone, Copy)]
+enum SourceHeaderRetentionKind { Map, Array }
+
+fn record_source_header_retention(
+    expr: &Expr, destination: NativeCollectionStorageSlot, facts: &mut MethodUsageFacts,
+    owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>, kind: SourceHeaderRetentionKind,
+) {
     if let Expr::Ternary { then_expr, else_expr, .. } = expr {
-        record_erased_source_header_retention(then_expr, destination.clone(), facts, owner, types, context);
-        record_erased_source_header_retention(else_expr, destination, facts, owner, types, context);
+        record_source_header_retention(then_expr, destination.clone(), facts, owner, types, context, kind);
+        record_source_header_retention(else_expr, destination, facts, owner, types, context, kind);
         return;
     }
     if let Expr::Binary { op: BinaryOp::Assign, right, .. } = expr {
-        record_erased_source_header_retention(right, destination, facts, owner, types, context);
+        record_source_header_retention(right, destination, facts, owner, types, context, kind);
         return;
     }
     let source_ty = native_storage_expr_type(expr, facts, owner, types, context);
-    if usage_java_type_name(crate::types::without_nullable(&source_ty)).is_some_and(|name| types.is_type_parameter_name(name))
+    if usage_java_type_name(crate::types::without_nullable(&source_ty)).is_some_and(|name|
+        types.is_type_parameter_name(name)
+            || (matches!(kind, SourceHeaderRetentionKind::Array)
+                && facts.type_params_in_scope.iter().any(|binder| binder == name)))
         || !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(crate::types::without_nullable(&source_ty))
     { return; }
     let Some(name) = usage_java_type_name(crate::types::without_nullable(&source_ty)) else { return; };
@@ -8131,9 +8326,11 @@ fn record_erased_source_header_retention(
     let source = native_collection_storage_slot(expr, facts, owner, types, context);
     if source.is_none() && !matches!(expr, Expr::New { body: None, .. } | Expr::This) { return; }
     let retention = (source_owner.to_string(), source_ty, source, destination);
-    if !facts.native_map_source_header_retentions.contains(&retention) {
-        facts.native_map_source_header_retentions.push(retention);
-    }
+    let retentions = match kind {
+        SourceHeaderRetentionKind::Map => &mut facts.native_map_source_header_retentions,
+        SourceHeaderRetentionKind::Array => &mut facts.native_array_source_header_retentions,
+    };
+    if !retentions.contains(&retention) { retentions.push(retention); }
 }
 
 fn record_native_value_domain_storage(
@@ -8426,7 +8623,19 @@ fn record_native_value_domain_storage(
                     facts.native_collection_retention_requirements.push(child.clone());
                 }
             }
+            // Only the actual declared rank-one native Object[] birth can
+            // impose this source-header demand. A physical Object payload or
+            // an erased type parameter is not declaration authority.
+            let declared_object_array = destination.path.is_empty()
+                && matches!(crate::types::without_nullable(&destination.root_ty), JavaType::Array(component)
+                    if crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(component)
+                        && !usage_java_type_name(component).is_some_and(|name|
+                            types.is_type_parameter_name(name)
+                                || facts.type_params_in_scope.iter().any(|binder| binder == name)));
             for value in values {
+                if declared_object_array {
+                    record_source_header_retention(value, child.clone(), facts, owner, types, context, SourceHeaderRetentionKind::Array);
+                }
                 record_native_value_domain_storage(
                     value,
                     child.clone(),
@@ -10210,7 +10419,7 @@ fn native_collection_storage_slot(
     context: &UsageAnalysisContext<'_>,
 ) -> Option<NativeCollectionStorageSlot> {
     if let Expr::Binary {
-        op: BinaryOp::Assign,
+        op: BinaryOp::Assign | BinaryOp::CompoundAssign(_),
         left,
         ..
     } = expr
@@ -10997,6 +11206,17 @@ fn analyze_expr_with_context(
             type_env,
             semantic_facts,
         );
+    }
+    if let Expr::Binary {op:BinaryOp::CompoundAssign(_),left,..}=expr {
+        record_assignment_selected_array_rows(left,facts,current_type,type_env,semantic_facts);
+        // Computation makes a new String/boxed numeric result; it does not
+        // retain the original RHS reference in the target. Record the WRITE
+        // separately, while the generic Binary walk reads target and RHS once.
+        if let Expr::Var(name)=left.as_ref() {
+            if is_unshadowed_field_name(facts,field_names,name) {
+                if !facts.field_is_static(name) {facts.mutates_self=true;}
+            } else {record_use(facts,name,BindingUse::Mutated);}
+        }
     }
     if matches!(expr, Expr::Call { .. }) {
         record_nullable_source_callback_calls(expr, facts, current_type, semantic_facts, type_env);
@@ -11900,7 +12120,7 @@ fn analyze_expr_with_context(
             ty, args, resolved, ..
         } => {
             if crate::call_plan::plan_native_string_constructor(
-                ty, args.len(), Some((args, type_env)),
+                ty, args.len(), Some((args, type_env)), semantic_facts,
             ).is_some_and(|plan| plan.array_runtime_function().is_some())
                 && let Some(array) = args.first()
             {
@@ -13343,7 +13563,7 @@ fn expr_mutates_self_field(
     // Keep ordinary field-use recording intact for nullable/static storage.
     let target = match expr {
         Expr::Binary {
-            op: crate::java_ir::BinaryOp::Assign,
+            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             ..
         } => Some(left.as_ref()),
@@ -13362,7 +13582,7 @@ fn expr_mutates_self_field(
     }
     match expr {
         Expr::Binary {
-            op: crate::java_ir::BinaryOp::Assign,
+            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             ..
         } => {
@@ -13623,6 +13843,231 @@ fn restore_binding_use_facts(
 
 #[cfg(test)]
 mod tests {
+    mod source_lambda_identity_contracts {
+        use super::*;
+
+        fn original_program() -> Program {
+            let parsed=crate::parser::parse_java_source(r#"
+                class LambdaSites {
+                    static java.util.function.IntSupplier held=()->0;
+                    static Read sourceheld=()->0;
+                    static java.util.function.IntSupplier factoryheld=factory();
+                    static java.util.function.IntSupplier factory() {return ()->0;}
+                    static java.util.function.IntSupplier make(boolean choose) {
+                        if(choose) {int value=1;return ()->value;}
+                        else {int value=2;return ()->value;}
+                    }
+                    static Apply reference() {return java.lang.Math::abs;}
+                    static java.util.function.IntSupplier anonymous() {
+                        int value=3;
+                        return new java.util.function.IntSupplier() { public int getAsInt() { return value; } };
+                    }
+                }
+                interface Read { int read(); }
+                interface Apply { int apply(int x); }
+            "#);
+            assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+            parsed.program
+        }
+        fn returned_lambda(block:&Block)->&LambdaBody {
+            block.statements.iter().find_map(|stmt|match stmt {
+                Stmt::Return(Some(Expr::Lambda{body,..}))=>Some(body),_=>None,
+            }).expect("actual original lambda return")
+        }
+        fn consumed_and_deferred_program() -> (Program, crate::facts::FactSet) {
+            let parsed=crate::parser::parse_java_source(r#"
+                import java.util.stream.IntStream;
+                class StreamSites {
+                    static class Cell { int value; }
+                    static Cell captured;
+                    static int consume() { return IntStream.range(0,1).map(x -> captured.value).sum(); }
+                    static java.util.function.IntSupplier deferred() { return () -> captured.value; }
+                }
+            "#);
+            assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+            let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
+            (resolved.program,facts)
+        }
+        fn stream_method<'a>(program:&'a Program,name:&str)->(&'a TypeDecl,&'a crate::java_ir::MethodDecl) {
+            let owner=program.types.iter().find(|ty|ty.name=="StreamSites").unwrap();
+            let method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name==name=>Some(method),_=>None,
+            }).unwrap();(owner,method)
+        }
+        fn consumed_stream_lambda(method:&crate::java_ir::MethodDecl)->&LambdaBody {
+            let Stmt::Return(Some(Expr::Call{receiver:Some(map),..}))=&method.body.as_ref().unwrap().statements[0]
+                else{panic!("actual terminal stream call")};
+            let Expr::Call{args,..}=map.as_ref()else{panic!("actual map stage")};
+            let Expr::Lambda{body,..}=&args[0]else{panic!("actual source map lambda")};body
+        }
+        fn assert_actual_consumed_stream_source(program:&Program, owner:&TypeDecl, method:&crate::java_ir::MethodDecl, facts:&crate::facts::FactSet) {
+            // Reproduce the real call-graph method context from actual declarations.
+            let mut env=usage_type_env(owner,&method.type_params,&method.type_param_bounds);
+            for(name,ty)in field_types(owner,program){env.insert_field(name,ty);}
+            for param in &method.params {
+                env.insert_local(param.name.clone(),param.ty.clone());
+                env.insert_local(param.source_name.clone(),param.ty.clone());
+            }
+            for import in &program.imports {
+                if !import.is_static && !import.is_wildcard && let Some(leaf)=import.path.rsplit('.').next() {
+                    env.insert_static_type_alias(leaf,import.path.clone());
+                }
+            }
+            let Stmt::Return(Some(terminal))=&method.body.as_ref().unwrap().statements[0]else{panic!("actual original stream terminal")};
+            let LambdaBody::Expr(original)=consumed_stream_lambda(method)else{panic!("actual original expression map body")};
+            let plan=crate::stream::build_stream_plan(terminal,&env,facts).expect("supported imported IntStream.range source plan");
+            let mut count=0;
+            plan.visit_consumed_callbacks(&mut |callback,input| {
+                let crate::stream::StreamLambdaBody::Expr(actual)=callback.body()else{panic!("actual consumed expression callback")};
+                assert!(std::ptr::eq(actual,original.as_ref()),"source callback identity precedes graph marker authority");
+                assert_eq!(input.java_ty,JavaType::Primitive(crate::java_ir::PrimitiveType::Int));
+                count+=1;
+            });
+            assert_eq!(count,1,"one original source map callback consumed by sum");
+        }
+        fn anonymous_method(program:&Program)->(&crate::java_ir::MethodDecl,CallableKey) {
+            let (owner, creator)=method(program,"anonymous");
+            let Stmt::Return(Some(Expr::New {body:Some(members),..}))=&creator.body.as_ref().unwrap().statements[1]
+                else {panic!("actual original anonymous creation")};
+            let actual=members.iter().find_map(|member|match member {
+                Member::Method(method)=>Some(method),_=>None,
+            }).expect("original anonymous method declaration");
+            (actual,CallableKey::source_method_for_type(owner,creator))
+        }
+        fn method<'a>(program:&'a Program,name:&str)->(&'a TypeDecl,&'a crate::java_ir::MethodDecl) {
+            let owner=program.types.iter().find(|ty|ty.name=="LambdaSites").unwrap();
+            let method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name==name=>Some(method),_=>None,
+            }).unwrap();
+            (owner,method)
+        }
+
+        #[test]
+        fn original_lambda_sites_keep_same_text_and_exact_creator_identity() {
+            fn send_sync<T:Send+Sync>(){}
+            send_sync::<CallGraph>();
+            let program=original_program();
+            let graph=build_call_graph_with_facts(&program,&crate::stdlib::rust_stdlib_signature_facts());
+            let lease=graph.validate_source_lambda_sites(&program).expect("current immutable original frame");
+            let(owner,make)=method(&program,"make");
+            let key=CallableKey::source_method_for_type(owner,make);
+            let Stmt::If{then_block,else_block:Some(else_block),..}=&make.body.as_ref().unwrap().statements[0]else{panic!("actual source branches")};
+            let left=returned_lambda(then_block);let right=returned_lambda(else_block);
+            assert_eq!(left,right,"identical text is the negative identity premise");
+            let left_key=lease.source_lambda_callable(left,&key).expect("first original source creation");
+            let right_key=lease.source_lambda_callable(right,&key).expect("second original source creation");
+            assert_ne!(left_key,right_key,"same-text captures have distinct actual synthetic keys");
+            assert!(graph.nodes().contains(left_key)&&graph.nodes().contains(right_key));
+            assert!(!graph.synthetic_callable_bodies().any(|(actual,_,_)|actual==left_key),"native returned lambda keeps its real source key without a typed callback body payload");
+            assert!(!graph.synthetic_callable_bodies().any(|(actual,_,_)|actual==right_key),"native returned lambda keeps its real source key without a typed callback body payload");
+            let foreign=CallableKey::source_method("Unrelated",make);
+            assert!(lease.source_lambda_callable(left,&foreign).is_none());
+            let field=owner.members.iter().find_map(|member|match member{
+                Member::Field(field)if field.name=="held"=>Some(field),_=>None,
+            }).unwrap();
+            let Expr::Lambda{body,..}=field.initializer.as_ref().unwrap()else{panic!("actual field lambda")};
+            let creator=CallableKey::FieldInitializer{type_name:JavaOwnerKey::source_type(owner),field_name:field.name.clone()};
+            assert!(lease.source_lambda_callable(body,&creator).is_some());
+            assert!(lease.source_lambda_callable(body,&key).is_none(),"a method creator cannot borrow field-initializer authority");
+            let source_field=owner.members.iter().find_map(|member|match member {
+                Member::Field(field)if field.name=="sourceheld"=>Some(field),_=>None,
+            }).expect("actual source SAM field");
+            let Expr::Lambda{body:source_body,..}=source_field.initializer.as_ref().unwrap()else{panic!("original source SAM lambda")};
+            let source_creator=CallableKey::FieldInitializer{type_name:JavaOwnerKey::source_type(owner),field_name:source_field.name.clone()};
+            let source_key=lease.source_lambda_callable(source_body,&source_creator).expect("source SAM keeps original source association");
+            assert_eq!(graph.nodes().iter().filter(|candidate| matches!(candidate,CallableKey::Lambda{owner,..}if owner.as_ref()==&source_creator)).count(),1,"source contract consumed-set prevents duplicate field registration");
+            assert!(graph.edges().iter().any(|edge|edge.callee()==source_key && edge.kind()==CallGraphEdgeKind::CallbackContractEquality));
+            assert!(graph.synthetic_callable_bodies().any(|(actual,_,_)|actual==source_key),"source SAM contract publishes its actual typed body payload");
+            assert!(!graph.edges().iter().any(|edge|edge.caller()==&source_creator && edge.callee()==source_key),"registering source SAM field does not invoke it");
+            let factory_field=owner.members.iter().find_map(|member|match member {
+                Member::Field(field)if field.name=="factoryheld"=>Some(field),_=>None,
+            }).unwrap();
+            let factory_creator=CallableKey::FieldInitializer{type_name:JavaOwnerKey::source_type(owner),field_name:factory_field.name.clone()};
+            let(_,factory_method)=method(&program,"factory");
+            let factory_key=CallableKey::source_method_for_type(owner,factory_method);
+            assert!(graph.edges().iter().any(|edge|edge.caller()==&factory_creator && edge.callee()==&factory_key && edge.kind()==CallGraphEdgeKind::DirectMethodCall),"real initializer factory call stays immediate");
+
+            let (anonymous,anonymous_creator)=anonymous_method(&program);
+            let anonymous_key=lease.source_anonymous_method_callable(anonymous,&anonymous_creator).expect("original anonymous method is tied to actual creation creator");
+            assert!(matches!(anonymous_key,CallableKey::AnonymousMethod{owner,..}if owner.as_ref()==&anonymous_creator));
+            assert!(graph.synthetic_callable_bodies().any(|(actual,_,_)|actual==anonymous_key));
+            assert!(lease.source_anonymous_method_callable(anonymous,&key).is_none(),"foreign creator cannot claim anonymous source site");
+            let cloned=graph.clone();
+            assert!(std::sync::Arc::ptr_eq(&graph.source_lambda_frame.as_ref().unwrap().snapshot,&cloned.source_lambda_frame.as_ref().unwrap().snapshot),"graph clone shares the single source snapshot");
+            let cloned_lease=cloned.validate_source_lambda_sites(&program).unwrap();
+            assert_eq!(cloned_lease.source_lambda_callable(left,&key),Some(left_key));
+            assert!(CallGraph::from_nodes(graph.nodes().iter().cloned()).validate_source_lambda_sites(&program).is_none(),"copied nodes do not mint source identity");
+            let (stream_program,facts)=consumed_and_deferred_program();
+            let stream_graph=build_call_graph_with_facts(&stream_program,&facts);
+            let stream_lease=stream_graph.validate_source_lambda_sites(&stream_program).unwrap();
+            let (stream_owner,consume)=stream_method(&stream_program,"consume");
+            assert_actual_consumed_stream_source(&stream_program,stream_owner,consume,&facts);
+            let consume_key=CallableKey::source_method_for_type(stream_owner,consume);
+            let consumed=stream_lease.source_lambda_callable(consumed_stream_lambda(consume),&consume_key).expect("actual consumed source callback");
+            let (_,deferred)=stream_method(&stream_program,"deferred");
+            let deferred_creator=CallableKey::source_method_for_type(stream_owner,deferred);
+            let deferred_key=stream_lease.source_lambda_callable(returned_lambda(deferred.body.as_ref().unwrap()),&deferred_creator).expect("actual returned source lambda");
+            for (creator,key) in [(&consume_key,consumed),(&deferred_creator,deferred_key)] {
+                assert!(matches!(key,CallableKey::Lambda{owner,..}if owner.as_ref()==creator));
+                assert!(stream_graph.edges().iter().any(|edge| edge.caller()==creator && edge.callee()==key && edge.kind()==CallGraphEdgeKind::LambdaBody),"both paths really share the owned LambdaBody topology");
+            }
+            assert!(stream_graph.is_eager_source_callback_body(consumed),"sum consumes the mapped callback");
+            assert!(!stream_graph.is_eager_source_callback_body(deferred_key),"returning a lambda is not execution");
+
+        }
+
+        #[test]
+        fn source_lambda_lease_rejects_clones_stale_capture_initializers_and_temporary_adapters() {
+            let mut program=original_program();
+            let graph=build_call_graph_with_facts(&program,&crate::stdlib::rust_stdlib_signature_facts());
+            {
+                let lease=graph.validate_source_lambda_sites(&program).unwrap();
+                let(owner,make)=method(&program,"make");let creator=CallableKey::source_method_for_type(owner,make);
+                let Stmt::If{then_block,..}=&make.body.as_ref().unwrap().statements[0]else{panic!("source if")};
+                let body=returned_lambda(then_block);let cloned_body=body.clone();
+                assert_eq!(body,&cloned_body);
+                assert!(lease.source_lambda_callable(&cloned_body,&creator).is_none(),"structurally equal body clone is not an original site");
+                let (anonymous,anonymous_creator)=anonymous_method(&program);
+                let cloned_anonymous=anonymous.clone();
+                assert_eq!(anonymous,&cloned_anonymous);
+                assert!(lease.source_anonymous_method_callable(&cloned_anonymous,&anonymous_creator).is_none(),"equal anonymous method clone has no source identity");
+                let temporary=anonymous.clone();
+                assert!(lease.source_anonymous_method_callable(&temporary,&anonymous_creator).is_none(),"transient synthetic method is not a published original site");
+                let cloned_program=program.clone();
+                assert!(graph.validate_source_lambda_sites(&cloned_program).is_none(),"an equal cloned source frame is unprivileged");
+                let(ref_owner,reference)=method(&program,"reference");let reference_key=CallableKey::source_method_for_type(ref_owner,reference);
+                assert!(graph.synthetic_callable_bodies().any(|(key,_,_)|matches!(key,CallableKey::Lambda{owner,..}if owner.as_ref()==&reference_key)),"the real native method-reference adapter is materialized in the graph");
+                assert!(!graph.source_lambda_frame.as_ref().unwrap().callables.values().flatten().any(|(creator,_)|creator==&reference_key),"transformed temporary native adapter has no original LambdaBody site");
+                let temporary=LambdaBody::Expr(Box::new(Expr::Literal(Literal::Int(7))));
+                assert!(lease.source_lambda_callable(&temporary,&creator).is_none());
+            }
+            // Keep the original body address/allocation but alter the creator's
+            // capture initializer: pointer membership alone would be stale.
+            let allocation=program.types.as_ptr();
+            let make=program.types[0].members.iter_mut().find_map(|member|match member{
+                Member::Method(method)if method.name=="make"=>Some(method),_=>None,
+            }).unwrap();
+            let Stmt::If{then_block,..}=&mut make.body.as_mut().unwrap().statements[0]else{panic!("source if")};
+            let Stmt::VarDecl{initializer:Some(initializer),..}=&mut then_block.statements[0]else{panic!("source capture initializer")};
+            *initializer=Expr::Literal(Literal::Int(9));
+            assert_eq!(allocation,program.types.as_ptr());
+            assert!(graph.validate_source_lambda_sites(&program).is_none(),"in-place capture change invalidates the once-validated source frame");
+            let (stream_program,facts)=consumed_and_deferred_program();
+            let stream_graph=build_call_graph_with_facts(&stream_program,&facts);
+            let(stream_owner,consume)=stream_method(&stream_program,"consume");
+            assert_actual_consumed_stream_source(&stream_program,stream_owner,consume,&facts);
+            let key=stream_graph.eager_source_callback_bodies.iter().next().expect("positive consumed marker premise");
+            assert!(stream_graph.is_eager_source_callback_body(key));
+            let copied_nodes=CallGraph::from_nodes(stream_graph.nodes().iter().cloned());
+            assert!(!copied_nodes.is_eager_source_callback_body(key),"node copying cannot manufacture execution metadata");
+            let mut without_node=stream_graph.clone();without_node.nodes.remove(key);
+            assert!(!without_node.is_eager_source_callback_body(key),"a stale marker without actual graph node is declined");
+
+        }
+    }
+
     #[test]
     fn generic_stream_supplier_source_generate_keeps_formal_callback_domain() {
         let parsed = crate::parser::parse_java_source(r#"
@@ -14486,6 +14931,45 @@ mod tests {
             matches!(&source.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "source")
                 && matches!(&target.root, NativeCollectionStorageRoot::Binding(binding) if binding.name() == "view")
         ));
+    }
+
+    #[test]
+    fn nested_assignment_rows_retain_exact_original_storage_prefixes() {
+        let source=r#"class SelectedRows {
+            static int[][] field;
+            static int[][] supply(){return field;}
+            static int compound(int[][] matrix,int i,int j,int value){return matrix[i][j]+=value;}
+            static int plain(int[][] matrix,int i,int j,int value){return matrix[i][j]=value;}
+            static int deeper(int[][][] matrix,int i,int j,int k,int value){return matrix[i][j][k]+=value;}
+            static int fieldUse(){return field[0][0]+=1;}
+            static int returnUse(){return supply()[0][0]+=1;}
+            static int cell(int[] matrix,int i,int value){return matrix[i]+=value;}
+            static int erased(Object value){return ((int[][])value)[0][0]+=1;}
+            static int erasedArray(Object[] value){return ((int[][])value)[0][0]+=1;}
+            static <T> int generic(T value){return ((int[][])value)[0][0]+=1;}
+        }"#;
+        let parsed=crate::parser::parse_java_source(source);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let usage=analyze_usage_with_facts(&resolved.program,&resolved.facts);
+        let owner=&resolved.program.types[0];
+        for method in owner.members.iter().filter_map(|member|if let Member::Method(method)=member{Some(method)}else{None}) {
+            let facts=usage.source_method_usage(owner,method).unwrap();
+            let rows=facts.native_collection_retention_requirements();
+            match method.name.as_str() {
+                "compound"|"plain"|"deeper"=>{
+                    let binding=facts.binding_facts_for_param(&method.params[0]).unwrap().binding().unwrap();
+                    assert!(rows.iter().any(|slot|slot.path==[0] && matches!(&slot.root,NativeCollectionStorageRoot::Binding(actual) if actual==binding)
+                        && matches!(&slot.ty,JavaType::Array(_))),"actual selected row binding/path: {rows:?}");
+                    if method.name=="deeper" {assert!(rows.iter().any(|slot|slot.path==[0,0] && matches!(&slot.root,NativeCollectionStorageRoot::Binding(actual) if actual==binding)),"all original selected row prefixes: {rows:?}");}
+                    assert!(rows.iter().all(|slot|!slot.path.is_empty()),"no gratuitous outer-root demand: {rows:?}");
+                }
+                "fieldUse"=>assert!(rows.iter().any(|slot|slot.path==[0] && matches!(&slot.root,NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::Field{owner:actual,name}) if actual==&owner.name && name=="field"))),
+                "returnUse"=>assert!(rows.iter().any(|slot|slot.path==[0] && matches!(&slot.root,NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call)) if call.rust_name=="supply" && call.declaring_type==owner.name))),
+                "cell"=>assert!(rows.is_empty(),"a primitive cell is not a selected Java row: {rows:?}"),
+                "erased"|"erasedArray"|"generic"=>assert!(rows.iter().all(|slot|slot.path.is_empty()),"an operation-view cast must not manufacture structural row paths beneath Object/T: {rows:?}"),
+                _=>{}
+            }
+        }
     }
 
     #[test]

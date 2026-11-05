@@ -298,6 +298,7 @@ pub(crate) fn fold_constant_expr(expr: &Expr, scope: &ConstantScope) -> Option<C
         // referent to be a constant too, so this stays inside JLS 15.28.
         Expr::FieldAccess(..) => scope.lookup_path(&dotted_path(expr)?),
         Expr::Unary { op, expr } => fold_unary(*op, fold_constant_expr(expr, scope)?),
+        Expr::Binary {op:BinaryOp::CompoundAssign(_),..} => None,
         Expr::Binary { op, left, right } => fold_binary(
             *op,
             fold_constant_expr(left, scope)?,

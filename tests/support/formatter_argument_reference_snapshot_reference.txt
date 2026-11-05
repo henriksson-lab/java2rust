@@ -1,0 +1,5 @@
+indexed:old!|tail|tail|old!|trace=12|reads=1|later=1
+array-after:new|new
+getter:getter!|tail|getter!|trace=12|reads=1|later=1
+null-template:true|trace=12
+throwing-value:true|trace=12

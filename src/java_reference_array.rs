@@ -65,6 +65,12 @@ impl JavaSyncReferenceArrayView {
     pub fn set_sync_result(&self, index: i32, value: Option<JavaSyncErasedReference>) -> Result<(), JavaException> {
         self.local_view_result()?.set_sync_result(index, value)
     }
+    /// Java array clone allocates a fresh typed owner. Clone on this view
+    /// itself intentionally remains an alias to the original array.
+    pub fn shallow_clone_result(&self) -> Result<Self, JavaException> {
+        let copied = self.local_view_result()?.shallow_clone();
+        Self::from_local_view(&copied)
+    }
 }
 
 impl JavaReferenceIdentity for JavaSyncReferenceArrayView {
@@ -104,8 +110,7 @@ impl JavaReferenceArrayAccess for JavaReferenceArrayView {
         if let Some(original) = self.synchronized_original() {
             return Box::new(original.local_view());
         }
-        Box::new(JavaErasedValue::from_native_reference(self.clone())
-            .with_reference_array_projection(JavaReferenceArrayProjection::Present(self)))
+        Box::new(self.original_reference())
     }
 }
 
@@ -137,6 +142,17 @@ struct JavaReferenceArrayOperations {
     length: Box<dyn Fn() -> usize>,
     get: Box<dyn Fn(i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException>>,
     set: Box<dyn Fn(i32, Option<Box<dyn std::any::Any>>) -> Result<(), JavaException>>,
+    shallow_clone: Box<dyn Fn() -> JavaReferenceArrayView>,
+    original: Box<dyn Fn() -> JavaErasedValue>,
+}
+
+/// Immutable compiler-owned reference-copy codec. The copy operation is pure
+/// header copying, not Java Clone/toString or an arbitrary user callback.
+/// Codecs can be shared across fresh owners without retaining an old view.
+struct JavaReferenceArrayCodec<T> {
+    copy: fn(&T) -> T,
+    encode: Box<dyn Fn(T) -> Option<Box<dyn std::any::Any>>>,
+    decode: Box<dyn Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException>>,
 }
 
 impl std::fmt::Debug for JavaReferenceArrayView {
@@ -229,6 +245,17 @@ impl JavaReferenceArrayView {
     pub fn length(&self) -> i32 {
         (self.operations.length)() as i32
     }
+    pub fn shallow_clone(&self) -> Self {
+        (self.operations.shallow_clone)()
+    }
+    pub fn original_reference(&self) -> JavaErasedValue {
+        if let Some(original) = &self.synchronized_original { return original.local_view(); }
+        // The operations retain only the unprojected typed owner factory.
+        // Attach the view to this outward copy; never store it back in self.
+        (self.operations.original)().with_reference_array_projection(
+            JavaReferenceArrayProjection::Present(self.clone()),
+        )
+    }
     pub fn get_result(&self, index: i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException> {
         (self.operations.get)(index)
     }
@@ -258,37 +285,63 @@ impl JavaReferenceArrayView {
         let Some(class) = java_reference_array_class(identity)? else {
             return Ok(None);
         };
+        let codec = std::rc::Rc::new(JavaReferenceArrayCodec {
+            copy, encode: Box::new(encode), decode: Box::new(decode),
+        });
+        Ok(Some(Self::local_with_class(owner, codec, class)))
+    }
+
+    fn local_with_class<T: 'static>(
+        owner: std::rc::Rc<std::cell::RefCell<Vec<T>>>,
+        codec: std::rc::Rc<JavaReferenceArrayCodec<T>>,
+        class: &'static str,
+    ) -> Self {
+        let identity = std::rc::Rc::as_ptr(&owner) as usize;
         let read = owner.clone();
         let write = owner.clone();
-        Ok(Some(Self {
+        let copied = owner.clone();
+        let original_owner = owner.clone();
+        let read_codec = codec.clone();
+        let write_codec = codec.clone();
+        Self {
             synchronized_original: None,
             operations: std::rc::Rc::new(JavaReferenceArrayOperations {
-                identity,
-                class,
+                identity, class,
+                original: Box::new(move || JavaErasedValue::from_unprojected_source_reference(original_owner.clone())),
                 length: Box::new(move || owner.borrow().len()),
                 get: Box::new(move |index| {
                     let value = {
                         let values = read.borrow();
                         let index = java_reference_array_index(index, values.len())?;
-                        copy(&values[index])
+                        (read_codec.copy)(&values[index])
                     };
-                    Ok(encode(value))
+                    Ok((read_codec.encode)(value))
                 }),
                 set: Box::new(move |index, value| {
                     java_reference_array_index(index, write.borrow().len())?;
                     java_reference_array_check_store(class, value.as_deref())?;
-                    let value = decode(value)?;
+                    let value = (write_codec.decode)(value)?;
                     let mut values = write.borrow_mut();
                     let index = java_reference_array_index(index, values.len())?;
                     values[index] = value;
                     Ok(())
                 }),
+                shallow_clone: Box::new(move || {
+                    let values = {
+                        let values = copied.borrow();
+                        values.iter().map(codec.copy).collect::<Vec<T>>()
+                    };
+                    let fresh = java_register_local_array_class(
+                        std::rc::Rc::new(std::cell::RefCell::new(values)), class,
+                    );
+                    Self::local_with_class(fresh, codec.clone(), class)
+                }),
             }),
-        }))
+        }
     }
 
-    /// Project a synchronized owner into local operations without copying its
-    /// payload, converting it into Rc storage, or retaining a mutex guard.
+    /// Local operations over a shared owner do not by themselves certify a
+    /// transferable element or original. Keep this existing unbounded API.
     pub fn from_shared_array<T: 'static, E, D>(
         owner: std::sync::Arc<std::sync::Mutex<Vec<T>>>,
         copy: fn(&T) -> T,
@@ -300,37 +353,86 @@ impl JavaReferenceArrayView {
         D: Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
     {
         let identity = std::sync::Arc::as_ptr(&owner) as usize;
-        let Some(class) = java_reference_array_class(identity)? else {
-            return Ok(None);
-        };
+        let Some(class) = java_reference_array_class(identity)? else { return Ok(None); };
+        let codec = std::rc::Rc::new(JavaReferenceArrayCodec {
+            copy, encode: Box::new(encode), decode: Box::new(decode),
+        });
+        Ok(Some(Self::shared_with_class(owner, codec, class, None, java_register_local_arc_array_class)))
+    }
+
+    /// The selected factory supplies a real synchronized original for the
+    /// actual new typed owner. No Local value or codec is promoted to Send.
+    pub fn from_sync_array<T: ::std::marker::Send + ::std::marker::Sync + 'static, E, D>(
+        owner: std::sync::Arc<std::sync::Mutex<Vec<T>>>,
+        copy: fn(&T) -> T,
+        encode: E,
+        decode: D,
+        original: fn(std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> JavaSyncErasedReference,
+    ) -> Result<Option<Self>, JavaException>
+    where
+        E: Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
+        D: Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
+    {
+        let identity = std::sync::Arc::as_ptr(&owner) as usize;
+        let Some(class) = java_reference_array_class(identity)? else { return Ok(None); };
+        let codec = std::rc::Rc::new(JavaReferenceArrayCodec {
+            copy, encode: Box::new(encode), decode: Box::new(decode),
+        });
+        Ok(Some(Self::shared_with_class(owner, codec, class, Some(original), java_register_sync_array_class)))
+    }
+
+    fn shared_with_class<T: 'static>(
+        owner: std::sync::Arc<std::sync::Mutex<Vec<T>>>,
+        codec: std::rc::Rc<JavaReferenceArrayCodec<T>>,
+        class: &'static str,
+        original: Option<fn(std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> JavaSyncErasedReference>,
+        register: fn(std::sync::Arc<std::sync::Mutex<Vec<T>>>, &str) -> std::sync::Arc<std::sync::Mutex<Vec<T>>>,
+    ) -> Self {
+        let identity = std::sync::Arc::as_ptr(&owner) as usize;
+        let synchronized_original = original.map(|factory| factory(owner.clone()));
         let read = owner.clone();
         let write = owner.clone();
-        Ok(Some(Self {
-            synchronized_original: None,
+        let copied = owner.clone();
+        let original_owner = owner.clone();
+        let read_codec = codec.clone();
+        let write_codec = codec.clone();
+        Self {
+            synchronized_original,
             operations: std::rc::Rc::new(JavaReferenceArrayOperations {
-                identity,
-                class,
+                identity, class,
+                original: Box::new(move || JavaErasedValue::from_unprojected_source_reference(original_owner.clone())),
                 length: Box::new(move || owner.lock().unwrap().len()),
                 get: Box::new(move |index| {
                     let value = {
                         let values = read.lock().unwrap();
                         let index = java_reference_array_index(index, values.len())?;
-                        copy(&values[index])
+                        (read_codec.copy)(&values[index])
                     };
-                    Ok(encode(value))
+                    Ok((read_codec.encode)(value))
                 }),
                 set: Box::new(move |index, value| {
                     java_reference_array_index(index, write.lock().unwrap().len())?;
                     java_reference_array_check_store(class, value.as_deref())?;
-                    let value = decode(value)?;
+                    let value = (write_codec.decode)(value)?;
                     let mut values = write.lock().unwrap();
                     let index = java_reference_array_index(index, values.len())?;
                     values[index] = value;
                     Ok(())
                 }),
+                shallow_clone: Box::new(move || {
+                    let values = {
+                        let values = copied.lock().unwrap();
+                        values.iter().map(codec.copy).collect::<Vec<T>>()
+                    };
+                    let fresh = register(
+                        std::sync::Arc::new(std::sync::Mutex::new(values)), class,
+                    );
+                    Self::shared_with_class(fresh, codec.clone(), class, original, register)
+                }),
             }),
-        }))
+        }
     }
+
 }
 
 #[derive(Clone, Debug)]
@@ -479,7 +581,7 @@ pub fn java_erase_primitive_array_reference<T: JavaReferenceIdentity + std::any:
 }
 
 pub fn java_erase_sync_primitive_array_reference<
-    T: JavaReferenceIdentity + std::any::Any + Send + Sync,
+    T: JavaReferenceIdentity + std::any::Any + ::std::marker::Send + ::std::marker::Sync,
 >(value: T) -> JavaSyncErasedReference {
     JavaSyncErasedReference::from_native_reference(value)
         .with_reference_array_projection(JavaSyncErasedProjection::Absent)
@@ -487,17 +589,18 @@ pub fn java_erase_sync_primitive_array_reference<
 
 /// Transfer only the original synchronized allocation and compiler factory.
 /// Constructing the local operation view does not read or lock the array.
-pub fn java_erase_sync_final_reference_array<T: Clone + std::any::Any + Send + Sync>(
+pub fn java_erase_sync_final_reference_array<T: Clone + std::any::Any + ::std::marker::Send + ::std::marker::Sync>(
     owner: std::sync::Arc<std::sync::Mutex<Vec<Option<T>>>>,
 ) -> JavaSyncErasedReference {
     let retained = owner.clone();
     JavaSyncErasedReference::from_native_reference(owner).with_reference_array_projection(
         JavaSyncErasedProjection::from_factory(move || {
-            JavaReferenceArrayView::from_shared_array(
+            JavaReferenceArrayView::from_sync_array(
                 retained.clone(), Clone::clone,
                 |value| value.map(|value| Box::new(JavaSyncErasedReference::new(value)) as Box<dyn std::any::Any>),
                 java_reference_array_decode_typed::<T>,
-            )?.map(|view| view.with_synchronized_original(java_erase_sync_final_reference_array(retained.clone())))
+                java_erase_sync_final_reference_array::<T>,
+            )?
                 .ok_or_else(|| JavaException::new("ClassCastException", "missing array class".to_string()))
         }),
     )
@@ -509,7 +612,7 @@ pub fn java_erase_sync_object_array(
     let retained = owner.clone();
     JavaSyncErasedReference::from_native_reference(owner).with_reference_array_projection(
         JavaSyncErasedProjection::from_factory(move || {
-            JavaReferenceArrayView::from_shared_array(
+            JavaReferenceArrayView::from_sync_array(
                 retained.clone(), Clone::clone,
                 java_reference_array_encode_typed::<JavaSyncErasedReference>,
                 |value| value.map(|value| {
@@ -518,7 +621,8 @@ pub fn java_erase_sync_object_array(
                         "ArrayStoreException", "local erased value lacks synchronized owner".to_string(),
                     ))
                 }).transpose(),
-            )?.map(|view| view.with_synchronized_original(java_erase_sync_object_array(retained.clone())))
+                java_erase_sync_object_array,
+            )?
                 .ok_or_else(|| JavaException::new("ClassCastException", "missing array class".to_string()))
         }),
     )

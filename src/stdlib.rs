@@ -1427,6 +1427,7 @@ macro_rules! jdk_exception_catalog {
 jdk_exception_catalog! {
     parents {
         MissingFormatArgumentException => ("java.util.MissingFormatArgumentException", IllegalFormatException),
+        IllegalFormatArgumentIndexException => ("java.util.IllegalFormatArgumentIndexException", IllegalFormatException),
         IllegalFormatException => ("java.util.IllegalFormatException", IllegalArgumentException),
         FileNotFoundException => ("java.io.FileNotFoundException", IOException),
         EOFException => ("java.io.EOFException", IOException),
@@ -11395,7 +11396,7 @@ impl JavaReferenceIdentity for PrintStream {
 #[derive(Clone)]
 pub struct JavaLocalAppendableSource(std::rc::Rc<dyn JavaAppendableReference>);
 #[derive(Clone)]
-pub struct JavaSyncAppendableSource(std::sync::Arc<dyn JavaAppendableReference + Send + Sync>);
+pub struct JavaSyncAppendableSource(std::sync::Arc<dyn JavaAppendableReference + ::std::marker::Send + ::std::marker::Sync>);
 
 macro_rules! java_appendable_source_dispatch {
     ($ty:ty) => {
@@ -11449,7 +11450,7 @@ impl Appendable {
     }
 }
 impl __JavaSyncAppendable {
-    pub fn from_synchronized_source<T: JavaAppendableReference + Send + Sync + 'static>(source: T) -> Self {
+    pub fn from_synchronized_source<T: JavaAppendableReference + ::std::marker::Send + ::std::marker::Sync + 'static>(source: T) -> Self {
         Self::Source(JavaSyncAppendableSource(std::sync::Arc::new(source)))
     }
 }
@@ -13016,7 +13017,7 @@ impl<T: PartialEq> JavaEntrySlot<T> for Option<T> {
 pub struct JavaLinkedHashMap<K, V> {
     entries: Vec<(K, V)>,
     entry_ids: Vec<u64>,
-    entry_observers: Vec<Vec<std::sync::Weak<dyn Fn(&V) + Send + Sync>>>,
+    entry_observers: Vec<Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>>,
     next_entry_id: u64,
 }
 
@@ -13097,7 +13098,7 @@ impl<K, V> JavaLinkedHashMap<K, V> {
         });
     }
 
-    pub fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some(index) = self.entry_ids.iter().position(|id| *id == entry_id) else {
             return false;
         };
@@ -13262,7 +13263,7 @@ pub trait JavaLiveEntryMap<K, V> {
     fn first_entry_id(&self) -> Option<u64>;
     fn len(&self) -> usize;
     fn entry_by_id(&self, entry_id: u64) -> Option<(&K, &V)>;
-    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool;
+    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool;
     fn replace_entry_value_by_id(&mut self, entry_id: u64, value: V) -> Option<V>;
 }
 
@@ -13278,7 +13279,7 @@ where
     JK: 'static,
     K: Clone + 'static,
     JV: 'static,
-    S: Clone + Send + 'static,
+    S: Clone + ::std::marker::Send + 'static,
     M: JavaLiveEntryMap<K, S> + 'static,
     JavaLinkedHashMapLiveEntry<K, S, M>: JavaMapEntry<JK, JV> + 'static,
 {
@@ -13297,7 +13298,7 @@ impl<K, V> JavaLiveEntryMap<K, V> for JavaLinkedHashMap<K, V> {
     fn entry_by_id(&self, entry_id: u64) -> Option<(&K, &V)> {
         JavaLinkedHashMap::entry_by_id(self, entry_id)
     }
-    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool {
+    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         JavaLinkedHashMap::observe_entry_by_id(self, entry_id, observer)
     }
     fn replace_entry_value_by_id(&mut self, entry_id: u64, value: V) -> Option<V> {
@@ -13310,13 +13311,13 @@ pub struct JavaLinkedHashMapLiveEntry<K, V, M = JavaLinkedHashMap<K, V>> {
     entry_id: u64,
     key: K,
     detached_value: std::sync::Arc<std::sync::Mutex<V>>,
-    _observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>,
+    _observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>,
 }
 
 pub type JavaHashMapLiveEntry<K, V> = JavaLinkedHashMapLiveEntry<K, V, JavaTrackedHashMap<K, V>>;
 pub type JavaTreeMapLiveEntry<K, V> = JavaLinkedHashMapLiveEntry<K, V, JavaTrackedTreeMap<K, V>>;
 
-impl<K: Clone, V: Clone + Send + 'static, M: JavaLiveEntryMap<K, V>> JavaLinkedHashMapLiveEntry<K, V, M> {
+impl<K: Clone, V: Clone + ::std::marker::Send + 'static, M: JavaLiveEntryMap<K, V>> JavaLinkedHashMapLiveEntry<K, V, M> {
     pub fn from_id(
         map: std::sync::Arc<std::sync::RwLock<M>>,
         entry_id: u64,
@@ -13328,7 +13329,7 @@ impl<K: Clone, V: Clone + Send + 'static, M: JavaLiveEntryMap<K, V>> JavaLinkedH
         };
         let detached_value = std::sync::Arc::new(std::sync::Mutex::new(value));
         let observed_value = detached_value.clone();
-        let observer: std::sync::Arc<dyn Fn(&V) + Send + Sync> = std::sync::Arc::new(move |value: &V| {
+        let observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync> = std::sync::Arc::new(move |value: &V| {
             *observed_value.lock().unwrap() = value.clone();
         });
         if !map.write().unwrap().observe_entry_by_id(entry_id, observer.clone()) {
@@ -13351,7 +13352,7 @@ impl<K: Clone, V: Clone + Send + 'static, M: JavaLiveEntryMap<K, V>> JavaLinkedH
 impl<K, V, M> JavaMapEntry<K, V> for JavaLinkedHashMapLiveEntry<K, V, M>
 where
     K: Clone + JavaArraysDeepToStringElement,
-    V: Clone + Send + JavaArraysDeepToStringElement + 'static,
+    V: Clone + ::std::marker::Send + JavaArraysDeepToStringElement + 'static,
     M: JavaLiveEntryMap<K, V>,
 {
     fn get_key(&self) -> Result<Option<K>, JavaException> {
@@ -13383,7 +13384,7 @@ where
 impl<K, V, M> JavaMapEntry<K, V> for JavaLinkedHashMapLiveEntry<K, Option<V>, M>
 where
     K: Clone + JavaArraysDeepToStringElement,
-    V: Clone + Send + JavaArraysDeepToStringElement + 'static,
+    V: Clone + ::std::marker::Send + JavaArraysDeepToStringElement + 'static,
     M: JavaLiveEntryMap<K, Option<V>>,
 {
     fn get_key(&self) -> Result<Option<K>, JavaException> {
@@ -13412,7 +13413,7 @@ where
 impl<K, V, M> JavaMapEntry<K, V> for JavaLinkedHashMapLiveEntry<Option<K>, V, M>
 where
     K: Clone + JavaArraysDeepToStringElement,
-    V: Clone + Send + JavaArraysDeepToStringElement + 'static,
+    V: Clone + ::std::marker::Send + JavaArraysDeepToStringElement + 'static,
     M: JavaLiveEntryMap<Option<K>, V>,
 {
     fn get_key(&self) -> Result<Option<K>, JavaException> {
@@ -13444,7 +13445,7 @@ where
 impl<K, V, M> JavaMapEntry<K, V> for JavaLinkedHashMapLiveEntry<Option<K>, Option<V>, M>
 where
     K: Clone + JavaArraysDeepToStringElement,
-    V: Clone + Send + JavaArraysDeepToStringElement + 'static,
+    V: Clone + ::std::marker::Send + JavaArraysDeepToStringElement + 'static,
     M: JavaLiveEntryMap<Option<K>, Option<V>>,
 {
     fn get_key(&self) -> Result<Option<K>, JavaException> {
@@ -13538,7 +13539,7 @@ impl<K: PartialEq, V> JavaMapInsert<K, V> for JavaLinkedHashMap<K, V> {
 /// itself intact preserves its iteration order when an entry escapes.
 pub struct JavaTrackedHashMap<K, V> {
     entries: std::collections::HashMap<K, V>,
-    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + Send + Sync>>)>,
+    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
     next_entry_id: u64,
 }
 
@@ -13657,7 +13658,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> JavaTrackedHashMap<K, V> {
         let key = &self.entry_ids.iter().find(|(_, stored_id, _)| *stored_id == id)?.0;
         self.entries.get_key_value(key)
     }
-    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some((_, _, observers)) = self.entry_ids.iter_mut().find(|(_, stored_id, _)| *stored_id == id) else { return false; };
         observers.push(std::sync::Arc::downgrade(&observer));
         true
@@ -13677,7 +13678,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> JavaLiveEntryMap<K, V> for JavaTrackedH
     fn first_entry_id(&self) -> Option<u64> { JavaTrackedHashMap::first_entry_id(self) }
     fn len(&self) -> usize { JavaTrackedHashMap::len(self) }
     fn entry_by_id(&self, id: u64) -> Option<(&K, &V)> { JavaTrackedHashMap::entry_by_id(self, id) }
-    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool { JavaTrackedHashMap::observe_entry_by_id(self, id, observer) }
+    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedHashMap::observe_entry_by_id(self, id, observer) }
     fn replace_entry_value_by_id(&mut self, id: u64, value: V) -> Option<V> { JavaTrackedHashMap::replace_entry_value_by_id(self, id, value) }
 }
 
@@ -13714,7 +13715,7 @@ impl<K: Eq + std::hash::Hash + Clone + JavaArraysDeepToStringElement, V: JavaArr
 /// removed and reinserted under the same key receives a different ID.
 pub struct JavaTrackedTreeMap<K, V> {
     entries: std::collections::BTreeMap<K, V>,
-    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + Send + Sync>>)>,
+    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
     next_entry_id: u64,
 }
 
@@ -13831,7 +13832,7 @@ impl<K: Ord + Clone, V> JavaTrackedTreeMap<K, V> {
         let key = &self.entry_ids.iter().find(|(_, stored_id, _)| *stored_id == id)?.0;
         self.entries.get_key_value(key)
     }
-    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some((_, _, observers)) = self.entry_ids.iter_mut().find(|(_, stored_id, _)| *stored_id == id) else { return false; };
         observers.push(std::sync::Arc::downgrade(&observer));
         true
@@ -13851,7 +13852,7 @@ impl<K: Ord + Clone, V> JavaLiveEntryMap<K, V> for JavaTrackedTreeMap<K, V> {
     fn first_entry_id(&self) -> Option<u64> { JavaTrackedTreeMap::first_entry_id(self) }
     fn len(&self) -> usize { JavaTrackedTreeMap::len(self) }
     fn entry_by_id(&self, id: u64) -> Option<(&K, &V)> { JavaTrackedTreeMap::entry_by_id(self, id) }
-    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + Send + Sync>) -> bool { JavaTrackedTreeMap::observe_entry_by_id(self, id, observer) }
+    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedTreeMap::observe_entry_by_id(self, id, observer) }
     fn replace_entry_value_by_id(&mut self, id: u64, value: V) -> Option<V> { JavaTrackedTreeMap::replace_entry_value_by_id(self, id, value) }
 }
 
@@ -22857,6 +22858,8 @@ pub(crate) struct ExternalFacadeSupportItems {
     pub items: Vec<crate::rust_ir::RustItem>,
     pub requires_string_result_protocol: bool,
     pub requires_erased_class_runtime: bool,
+    pub requires_native_functional_runtime: bool,
+    pub requires_native_retained_runtime: bool,
 }
 
 pub(crate) struct SourceBoundaryTraitPlans<'a> {
@@ -23108,7 +23111,20 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
 
     record_external_facade_profile_phase(profile_facade, &mut profile_phase_start, "inputs");
 
+    fn collect_source_definition_names(ty: &TypeDecl, source_emission: &crate::source_emission::SourceEmissionPlan, names: &mut BTreeSet<String>) {
+        names.insert(source_emission.rust_owner(&ty.name).map(str::to_owned)
+            .unwrap_or_else(|| rust_name_for_java_named_type(&ty.name)));
+        for member in &ty.members {
+            if let Member::Type(nested) = member { collect_source_definition_names(nested, source_emission, names); }
+        }
+    }
+    let mut source_definition_rust_names = BTreeSet::new();
+    for input in [program, local_type_program, source_summary_type_program] {
+        for ty in &input.types { collect_source_definition_names(ty, source_emission, &mut source_definition_rust_names); }
+    }
     let mut support = ExternalApiFacadeSupport {
+        native_definition_universe: Some((facts, representations)),
+        source_definition_rust_names,
         declared_external_type_exclusions: declared_external_type_exclusions.clone(),
         local_representation_type_exclusions,
         opaque_types: source_declared_facade_shadows.clone(),
@@ -23160,7 +23176,11 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
     // or import spells its carrier. Use the same facade dependency machinery
     // as declared native functional values.
     for carrier in required_native_carriers {
-        support.add_opaque_type((*carrier).to_string());
+        let canonical = canonical_external_receiver_type_key(carrier);
+        let owner = native_functional_owner(&canonical);
+        if !owner.contains('.') && functional_interface_shape(owner).is_some() {
+            support.add_native_functional_definition(&JavaType::Named { name: if owner == "Consumer" { "java.util.function.Consumer".into() } else { owner.into() }, args: Vec::new() });
+        } else { support.add_opaque_type((*carrier).to_string()); }
     }
     support.add_erased_source_alias_owners(representations, &declared_external_type_exclusions);
     // Context sources are normally summaries for declarations which are not
@@ -24320,8 +24340,114 @@ fn source_static_final_field_names(ty: &TypeDecl) -> BTreeSet<String> {
         .collect()
 }
 
+/// A declaration/type request is interpreted in the same current facts and
+/// representation universe as its value ABI. Lexical binders belong to the
+/// exact requesting declaration; callers must not pass a whole-program union.
+#[derive(Clone, Copy)]
+struct NativeDefinitionContext<'a> {
+    facts: &'a FactSet,
+    representations: &'a RepresentationPlan,
+    lexical_type_parameters: &'a BTreeSet<String>,
+    emitted_type_parameters: &'a BTreeSet<String>,
+}
+
+/// This owned recipe is the only information retained by facade discovery.
+/// It cannot later be reinterpreted using an opaque Rust name or leaf spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NativeFunctionalDefinitionRecipe {
+    rust_name: String,
+    descriptor: FunctionalInterfaceShape,
+    arity: usize,
+    retained_collection: bool,
+}
+
+impl NativeFunctionalDefinitionRecipe {
+    fn render(&self) -> String {
+        let support = external_facade_functional_closure_carrier_struct_for_shape(
+            &self.rust_name, &self.descriptor, self.arity, self.retained_collection,
+        );
+        if self.rust_name == "Comparator" {
+            format!("{support}\n\n{}", native_comparator_runtime_support(&self.rust_name))
+        } else if self.retained_collection {
+            format!("{support}\n\n{}", native_iterable_runtime_support(&self.rust_name))
+        } else { support }
+    }
+}
+
+impl NativeDefinitionContext<'_> {
+    fn functional_definition(&self, java_type: &JavaType) -> Option<NativeFunctionalDefinitionRecipe> {
+        let JavaType::Named { name, args } = java_type else { return None; };
+        if !name.contains('.') && self.lexical_type_parameters.contains(name) { return None; }
+        let canonical = canonical_external_receiver_type_key(name);
+        let owner = native_functional_owner(&canonical);
+        // A foreign same-leaf declaration is not a default platform definition.
+        if owner.contains('.') { return None; }
+        let effective = EffectiveFacts::new(self.facts);
+        if !effective.allows_platform_hierarchy_fallback(name)
+            || effective.external_rust_crate_mapping_pack_for_type(name).is_some()
+            || effective.external_crate_rust_type_name_for(name).is_some()
+            || effective.external_crate_rust_type_name_for(&canonical).is_some()
+            || self.facts.type_capability_overrides.iter().any(|fact| {
+                fact.provenance == FactProvenance::UserOverride
+                    && crate::facts::external_type_name_matches(&fact.type_name, name)
+            })
+        { return None; }
+        if self.representations.type_representations().any(|entry| match entry.provenance() {
+            // A source namespace is exact. External leaf-name compatibility
+            // cannot make foreign.Function the owner of an exact JDK name.
+            RepresentationProvenance::ParsedSource => entry.java_name() == name || entry.java_name() == canonical,
+            RepresentationProvenance::UserOverride => crate::facts::external_type_name_matches(entry.java_name(), name),
+            _ => false,
+        }) { return None; }
+        let descriptor = effective.native_functional_carrier(java_type)?;
+        let arity = descriptor.inputs().iter().copied().chain(descriptor.returns())
+            .filter_map(|source| source.type_argument_index().map(|index| index + 1))
+            .max().unwrap_or(0);
+        // Raw Java SAMs retain the descriptor's declared generic defaults.
+        if !args.is_empty() && args.len() != arity { return None; }
+        let rust_name = rust_name_for_java_named_type(owner);
+        if self.emitted_type_parameters.iter().any(|parameter| {
+            let emitted = rust_name_for_java_named_type(parameter);
+            emitted == rust_name || emitted == synchronized_functional_carrier_name(&rust_name)
+        }) { return None; }
+        let shape = crate::shape_projection::storage_shape_for_java_type(
+            self.representations, java_type.clone(),
+        );
+        let physical = rust_type_for_slot_with_facts_and_representations(
+            &shape, self.facts, self.representations,
+        );
+        let physical_name = match &physical {
+            RustType::Named(name) => name,
+            RustType::Generic { base, .. } => base,
+            _ => return None,
+        };
+        // The default Local and Sync definitions are one descriptor family.
+        if physical_name != &rust_name
+            && physical_name != &synchronized_functional_carrier_name(&rust_name)
+        { return None; }
+        Some(NativeFunctionalDefinitionRecipe {
+            rust_name, descriptor, arity, retained_collection: owner == "Iterable",
+        })
+    }
+}
+
+/// The namespace checked by native definition discovery follows the ABI
+/// actually emitted by each existing source-method projection.
+#[derive(Clone, Copy)]
+enum NativeSourceMethodProjection {
+    CurrentPlannedBoundary,
+    CompatibilityBoundaryTrait,
+    ErasedCompatibilityFacade,
+}
+
 #[derive(Default)]
-struct ExternalApiFacadeSupport {
+struct ExternalApiFacadeSupport<'a> {
+    native_definition_universe: Option<(&'a FactSet, &'a RepresentationPlan)>,
+    native_definition_scope: BTreeSet<String>,
+    native_definition_rust_scope: BTreeSet<String>,
+    native_definitions: BTreeMap<String, NativeFunctionalDefinitionRecipe>,
+    source_definition_rust_names: BTreeSet<String>,
+    native_definition_namespace_conflicts: BTreeSet<String>,
     opaque_types: BTreeSet<String>,
     /// Generic arity observed at uses of opaque external Java declarations.
     /// Keep this beside the facade inventory so every emitted surface uses
@@ -24886,7 +25012,101 @@ fn unique_source_type_decl_match<'a>(matches: Vec<&'a TypeDecl>) -> Option<&'a T
     }
 }
 
-impl ExternalApiFacadeSupport {
+impl<'a> ExternalApiFacadeSupport<'a> {
+    fn with_native_definition_scope<R>(
+        &mut self, parameters: &[String], render: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let before = self.native_definition_scope.clone();
+        let rust_before = self.native_definition_rust_scope.clone();
+        self.native_definition_scope.extend(parameters.iter().cloned());
+        self.native_definition_rust_scope.extend(parameters.iter().cloned());
+        let result = render(self);
+        self.native_definition_scope = before;
+        self.native_definition_rust_scope = rust_before;
+        result
+    }
+
+    /// The original declaration owner determines the lexical method scope,
+    /// including enclosing classes. A detached owner cannot publish a native
+    /// definition request through a source-summary compatibility projection.
+    fn with_native_source_method_scope(
+        &mut self, program: &Program, owner: &TypeDecl, method: &MethodDecl,
+        projection: NativeSourceMethodProjection, visit: impl FnOnce(&mut Self),
+    ) {
+        if self.native_definition_universe.is_none() { visit(self); return; }
+        fn owner_scope(ty: &TypeDecl, owner: &TypeDecl, inherited: &[String]) -> Option<Vec<String>> {
+            let mut scope = inherited.to_vec();
+            scope.extend(ty.type_params.iter().cloned());
+            if std::ptr::eq(ty, owner) { return Some(scope); }
+            ty.members.iter().find_map(|member| match member {
+                Member::Type(nested) => owner_scope(nested, owner, &scope),
+                _ => None,
+            })
+        }
+        let Some(mut scope) = program.types.iter().find_map(|ty| owner_scope(ty, owner, &[])) else { return; };
+        let mut rust_scope = match projection {
+            NativeSourceMethodProjection::CurrentPlannedBoundary
+            | NativeSourceMethodProjection::CompatibilityBoundaryTrait => scope.iter().cloned().collect::<BTreeSet<_>>(),
+            NativeSourceMethodProjection::ErasedCompatibilityFacade => BTreeSet::new(),
+        };
+        scope.extend(method.type_params.iter().cloned());
+        if matches!(projection, NativeSourceMethodProjection::CurrentPlannedBoundary) {
+            rust_scope.extend(method.type_params.iter().cloned());
+        }
+        self.with_native_definition_scope(&scope, |support| {
+            let rust_before = std::mem::replace(&mut support.native_definition_rust_scope, rust_scope);
+            visit(support);
+            support.native_definition_rust_scope = rust_before;
+        });
+    }
+
+    /// Returns true only when this request belongs to the default native SAM
+    /// family. A declined default-family request must not become an opaque
+    /// native definition later. Foreign facades retain their ordinary path.
+    fn add_native_functional_definition(&mut self, java_type: &JavaType) -> bool {
+        let Some((facts, representations)) = self.native_definition_universe else { return false; };
+        let JavaType::Named { name, .. } = java_type else { return false; };
+        let canonical = canonical_external_receiver_type_key(name);
+        let owner = native_functional_owner(&canonical);
+        if owner.contains('.') || functional_interface_shape(owner).is_none() { return false; }
+        if self.declared_external_type_exclusions.contains(name)
+            || self.declared_external_type_exclusions.contains(&canonical)
+        { return true; }
+        let context = NativeDefinitionContext {
+            facts, representations, lexical_type_parameters: &self.native_definition_scope,
+            emitted_type_parameters: &self.native_definition_rust_scope,
+        };
+        let recipe = context.functional_definition(java_type);
+        if recipe.is_none() && name.contains('.') {
+            let empty = BTreeSet::new();
+            let unscoped = NativeDefinitionContext { lexical_type_parameters: &empty, emitted_type_parameters: &empty, ..context };
+            if let Some(candidate) = unscoped.functional_definition(java_type)
+                && self.native_definition_rust_scope.iter().any(|parameter| {
+                    let emitted = rust_name_for_java_named_type(parameter);
+                    emitted == candidate.rust_name || emitted == synchronized_functional_carrier_name(&candidate.rust_name)
+                })
+            {
+                self.native_definition_namespace_conflicts.insert(format!("{} (lexical type parameter)", candidate.rust_name));
+                return true;
+            }
+        }
+        if let Some(recipe) = recipe {
+            let name = recipe.rust_name.clone();
+            if self.source_definition_rust_names.contains(&name)
+                || self.source_definition_rust_names.contains(&synchronized_functional_carrier_name(&name))
+            {
+                self.native_definition_namespace_conflicts.insert(name);
+                return true;
+            }
+            self.external_generic_type_arities.insert(name.clone(), recipe.arity);
+            if let Some(previous) = self.native_definitions.get(&name) {
+                assert_eq!(previous, &recipe, "native definition descriptor changed within one current facade universe");
+            } else { self.native_definitions.insert(name.clone(), recipe); }
+            self.add_opaque_type(name);
+        }
+        true
+    }
+
     fn promote_external_generic_bound_traits(
         &mut self,
         programs: &[&Program],
@@ -25146,10 +25366,12 @@ impl ExternalApiFacadeSupport {
                     method,
                 ),
             );
-            self.add_java_type(&method.return_type);
-            for param in &method.params {
-                self.add_java_type(&param.ty);
-            }
+            self.with_native_source_method_scope(source_program, method_owner, method,
+                if plans.is_some() { NativeSourceMethodProjection::CurrentPlannedBoundary }
+                else { NativeSourceMethodProjection::CompatibilityBoundaryTrait }, |support| {
+                support.add_java_type(&method.return_type);
+                for param in &method.params { support.add_java_type(&param.ty); }
+            });
             if let Some(plans) = plans {
                 let return_shape = crate::representation_lowering::trait_method_return_shape_plan(
                     method_owner,
@@ -25324,13 +25546,14 @@ impl ExternalApiFacadeSupport {
         ty: &crate::java_ir::TypeDecl,
         local_types: &BTreeSet<String>,
     ) {
+        self.with_native_definition_scope(&ty.type_params, |support| {
         // An inherited native functional facet needs its runtime carrier and
         // protocol even when no declaration/import/expression names a value
         // of that type. Keep unrelated source and exception parents on their
         // own existing representation paths.
         for parent in ty.extends.iter().chain(&ty.implements) {
             let parent = crate::parser::parse_hierarchy_type(parent);
-            self.add_native_spliterator_callback_dependencies(&parent, local_types);
+            support.add_native_spliterator_callback_dependencies(&parent, local_types);
             if let JavaType::Named { name, args } = &parent {
                 let canonical = canonical_external_receiver_type_key(name);
                 let native = native_functional_owner(&canonical);
@@ -25338,9 +25561,9 @@ impl ExternalApiFacadeSupport {
                     // Native facet protocols and their carriers use the same
                     // existing owner key (e.g. DoubleConsumer), independently
                     // of whether the source edge was fully qualified.
-                    self.add_declared_java_type(
+                    support.add_declared_java_type(
                         &JavaType::Named {
-                            name: native.to_string(),
+                            name: name.clone(),
                             args: args.clone(),
                         },
                         local_types,
@@ -25350,51 +25573,56 @@ impl ExternalApiFacadeSupport {
         }
         for bound in &ty.type_param_bounds {
             if let Some(bound) = bound {
-                self.add_declared_java_type(bound, local_types);
+                support.add_declared_java_type(bound, local_types);
             }
         }
         for member in &ty.members {
             match member {
-                Member::Field(field) => self.add_declared_java_type(&field.ty, local_types),
+                Member::Field(field) => support.add_declared_java_type(&field.ty, local_types),
                 Member::Method(method) => {
-                    self.add_declared_java_type(&method.return_type, local_types);
+                    support.with_native_definition_scope(&method.type_params, |support| {
+                    support.add_declared_java_type(&method.return_type, local_types);
                     for bound in &method.type_param_bounds {
                         if let Some(bound) = bound {
-                            self.add_declared_java_type(bound, local_types);
+                            support.add_declared_java_type(bound, local_types);
                         }
                     }
                     for thrown in &method.throws {
-                        self.add_declared_java_type(thrown, local_types);
+                        support.add_declared_java_type(thrown, local_types);
                     }
                     for param in &method.params {
-                        self.add_declared_java_type(&param.ty, local_types);
+                        support.add_declared_java_type(&param.ty, local_types);
                     }
                     if let Some(body) = &method.body {
-                        self.add_declared_external_types_from_block(body, local_types);
+                        support.add_declared_external_types_from_block(body, local_types);
                     }
+                    });
                 }
                 Member::Constructor(constructor) => {
+                    support.with_native_definition_scope(&constructor.type_params, |support| {
                     for bound in &constructor.type_param_bounds {
                         if let Some(bound) = bound {
-                            self.add_declared_java_type(bound, local_types);
+                            support.add_declared_java_type(bound, local_types);
                         }
                     }
                     for thrown in &constructor.throws {
-                        self.add_declared_java_type(thrown, local_types);
+                        support.add_declared_java_type(thrown, local_types);
                     }
                     for param in &constructor.params {
-                        self.add_declared_java_type(&param.ty, local_types);
+                        support.add_declared_java_type(&param.ty, local_types);
                     }
                     if let Some(body) = &constructor.body {
-                        self.add_declared_external_types_from_block(body, local_types);
+                        support.add_declared_external_types_from_block(body, local_types);
                     }
+                    });
                 }
                 Member::Type(nested) => {
-                    self.add_declared_external_types_from_type(nested, local_types)
+                    support.add_declared_external_types_from_type(nested, local_types)
                 }
                 Member::Unsupported { .. } => {}
             }
         }
+        });
     }
 
     fn add_declared_source_summary_types(
@@ -25418,70 +25646,75 @@ impl ExternalApiFacadeSupport {
         source_summary_types: &BTreeSet<String>,
         emitted_local_types: &BTreeSet<String>,
     ) {
+        self.with_native_definition_scope(&ty.type_params, |support| {
         for bound in &ty.type_param_bounds {
             if let Some(bound) = bound {
-                self.add_source_summary_java_type(bound, source_summary_types, emitted_local_types);
+                support.add_source_summary_java_type(bound, source_summary_types, emitted_local_types);
             }
         }
         for member in &ty.members {
             match member {
-                Member::Field(field) => self.add_source_summary_java_type(
+                Member::Field(field) => support.add_source_summary_java_type(
                     &field.ty,
                     source_summary_types,
                     emitted_local_types,
                 ),
                 Member::Method(method) => {
-                    self.add_source_summary_java_type(
+                    support.with_native_definition_scope(&method.type_params, |support| {
+                    support.add_source_summary_java_type(
                         &method.return_type,
                         source_summary_types,
                         emitted_local_types,
                     );
                     for bound in method.type_param_bounds.iter().flatten() {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             bound,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
                     for thrown in &method.throws {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             thrown,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
                     for param in &method.params {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             &param.ty,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
+                    });
                 }
                 Member::Constructor(constructor) => {
+                    support.with_native_definition_scope(&constructor.type_params, |support| {
                     for bound in constructor.type_param_bounds.iter().flatten() {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             bound,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
                     for thrown in &constructor.throws {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             thrown,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
                     for param in &constructor.params {
-                        self.add_source_summary_java_type(
+                        support.add_source_summary_java_type(
                             &param.ty,
                             source_summary_types,
                             emitted_local_types,
                         );
                     }
+                    });
                 }
-                Member::Type(nested) => self.add_declared_source_summary_types_from_type(
+                Member::Type(nested) => support.add_declared_source_summary_types_from_type(
                     nested,
                     source_summary_types,
                     emitted_local_types,
@@ -25489,6 +25722,7 @@ impl ExternalApiFacadeSupport {
                 Member::Unsupported { .. } => {}
             }
         }
+        });
     }
 
     fn add_source_summary_java_type(
@@ -25497,6 +25731,8 @@ impl ExternalApiFacadeSupport {
         source_summary_types: &BTreeSet<String>,
         emitted_local_types: &BTreeSet<String>,
     ) {
+        let current = self.current_source_discovery_type(java_type);
+        let java_type = current.as_ref().unwrap_or(java_type);
         match java_type {
             JavaType::Intersection(bounds) => {
                 for bound in bounds {
@@ -25692,20 +25928,15 @@ impl ExternalApiFacadeSupport {
                     return_type = "Result<(), JavaException>".to_string();
                 }
                 let opaque_count_before = self.opaque_types.len();
-                self.add_source_summary_java_type(
-                    effective_return_type,
-                    source_summary_types,
-                    emitted_local_types,
-                );
-                self.add_java_type(effective_return_type);
-                for param in &method.params {
-                    self.add_source_summary_java_type(
-                        &param.ty,
-                        source_summary_types,
-                        emitted_local_types,
-                    );
-                    self.add_java_type(&param.ty);
-                }
+                self.with_native_source_method_scope(source_summary_program, method_owner, method,
+                    NativeSourceMethodProjection::ErasedCompatibilityFacade, |support| {
+                    support.add_source_summary_java_type(effective_return_type, source_summary_types, emitted_local_types);
+                    support.add_java_type(effective_return_type);
+                    for param in &method.params {
+                        support.add_source_summary_java_type(&param.ty, source_summary_types, emitted_local_types);
+                        support.add_java_type(&param.ty);
+                    }
+                });
                 changed |= self.opaque_types.len() != opaque_count_before;
                 let is_static = crate::java_signature::method_staticness(method)
                     == crate::java_signature::JavaCallableStaticness::Static;
@@ -25946,10 +26177,11 @@ impl ExternalApiFacadeSupport {
                             method,
                         ),
                     );
-                    self.add_java_type(&method.return_type);
-                    for param in &method.params {
-                        self.add_java_type(&param.ty);
-                    }
+                    self.with_native_source_method_scope(source_summary_program, method_owner, method,
+                    NativeSourceMethodProjection::ErasedCompatibilityFacade, |support| {
+                        support.add_java_type(&method.return_type);
+                        for param in &method.params { support.add_java_type(&param.ty); }
+                    });
                     self.add_external_facade_return_opaque_type(&return_type);
                     let method_body = source_summary_facade_instance_method(
                         facts,
@@ -26316,16 +26548,18 @@ impl ExternalApiFacadeSupport {
     }
 
     fn add_external_inherited_field_types_for_type(&mut self, ty: &TypeDecl, facts: &FactSet) {
+        self.with_native_definition_scope(&ty.type_params, |support| {
         for inherited in
             crate::inherited_members::external_inherited_instance_fields_for_type(ty, facts)
         {
-            self.add_java_type(inherited.field_type());
+            support.add_java_type(inherited.field_type());
         }
         for member in &ty.members {
             if let Member::Type(nested) = member {
-                self.add_external_inherited_field_types_for_type(nested, facts);
+                support.add_external_inherited_field_types_for_type(nested, facts);
             }
         }
+        });
     }
 
     fn add_declared_external_types_from_block(
@@ -26574,21 +26808,25 @@ impl ExternalApiFacadeSupport {
                             }
                         }
                         Member::Method(method) => {
-                            self.add_declared_java_type(&method.return_type, local_types);
+                            self.with_native_definition_scope(&method.type_params, |support| {
+                            support.add_declared_java_type(&method.return_type, local_types);
                             for param in &method.params {
-                                self.add_declared_java_type(&param.ty, local_types);
+                                support.add_declared_java_type(&param.ty, local_types);
                             }
                             if let Some(body) = &method.body {
-                                self.add_declared_external_types_from_block(body, local_types);
+                                support.add_declared_external_types_from_block(body, local_types);
                             }
+                            });
                         }
                         Member::Constructor(constructor) => {
+                            self.with_native_definition_scope(&constructor.type_params, |support| {
                             for param in &constructor.params {
-                                self.add_declared_java_type(&param.ty, local_types);
+                                support.add_declared_java_type(&param.ty, local_types);
                             }
                             if let Some(body) = &constructor.body {
-                                self.add_declared_external_types_from_block(body, local_types);
+                                support.add_declared_external_types_from_block(body, local_types);
                             }
+                            });
                         }
                         Member::Type(nested) => {
                             self.add_declared_external_types_from_type(nested, local_types)
@@ -26627,7 +26865,37 @@ impl ExternalApiFacadeSupport {
         }
     }
 
+    /// Preserve prepared current source identity before discovery erases it
+    /// into an external Rust name. Every generic child keeps its own scope.
+    fn current_source_discovery_type(&self, ty: &JavaType) -> Option<JavaType> {
+        let (facts, representations) = self.native_definition_universe?;
+        match ty {
+            JavaType::Named { name, args } => {
+                let owner = if self.native_definition_scope.contains(name) { name.as_str() }
+                    else { representations.current_parsed_source_owner_with_facts(name, facts).unwrap_or(name) };
+                let children = args.iter().map(|arg| self.current_source_discovery_type(arg)).collect::<Vec<_>>();
+                if owner == name && children.iter().all(Option::is_none) { return None; }
+                Some(JavaType::Named { name: owner.into(), args: args.iter().zip(children)
+                    .map(|(original, current)| current.unwrap_or_else(|| original.clone())).collect() })
+            }
+            JavaType::Array(inner) => self.current_source_discovery_type(inner).map(|inner| JavaType::Array(Box::new(inner))),
+            JavaType::Nullable(inner) => self.current_source_discovery_type(inner).map(|inner| JavaType::Nullable(Box::new(inner))),
+            JavaType::Wildcard(Some(WildcardBound::Extends(inner))) => self.current_source_discovery_type(inner)
+                .map(|inner| JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(inner))))),
+            JavaType::Wildcard(Some(WildcardBound::Super(inner))) => self.current_source_discovery_type(inner)
+                .map(|inner| JavaType::Wildcard(Some(WildcardBound::Super(Box::new(inner))))),
+            JavaType::Intersection(parts) => {
+                let children = parts.iter().map(|part| self.current_source_discovery_type(part)).collect::<Vec<_>>();
+                children.iter().any(Option::is_some).then(|| JavaType::Intersection(parts.iter().zip(children)
+                    .map(|(original, current)| current.unwrap_or_else(|| original.clone())).collect()))
+            }
+            _ => None,
+        }
+    }
+
     fn add_declared_java_type(&mut self, java_type: &JavaType, local_types: &BTreeSet<String>) {
+        let current = self.current_source_discovery_type(java_type);
+        let java_type = current.as_ref().unwrap_or(java_type);
         self.add_native_stream_callback_dependencies(java_type, local_types);
         self.add_native_spliterator_callback_dependencies(java_type, local_types);
         match java_type {
@@ -26637,6 +26905,10 @@ impl ExternalApiFacadeSupport {
                 }
             }
             JavaType::Named { name, args } => {
+                if self.add_native_functional_definition(java_type) {
+                    for arg in args { self.add_declared_java_type(arg, local_types); }
+                    return;
+                }
                 let canonical = canonical_external_receiver_type_key(name);
                 if !local_types.contains(&canonical) {
                     let rust_name = rust_name_for_java_named_type(&canonical);
@@ -26691,7 +26963,7 @@ impl ExternalApiFacadeSupport {
             Kind::Double => "DoubleConsumer",
         }, "Comparator"] {
             self.add_declared_java_type(
-                &JavaType::Named { name: callback.into(), args: Vec::new() }, local_types,
+                &JavaType::Named { name: if callback == "Comparator" { "java.util.Comparator".into() } else { format!("java.util.function.{callback}") }, args: Vec::new() }, local_types,
             );
         }
     }
@@ -26722,7 +26994,7 @@ impl ExternalApiFacadeSupport {
         // Keep the facade universally generic: Stream's element (possibly a
         // source method T) must not become a global opaque declaration.
         self.add_declared_java_type(
-            &JavaType::Named { name: "Consumer".into(), args: Vec::new() },
+            &JavaType::Named { name: "java.util.function.Consumer".into(), args: Vec::new() },
             local_types,
         );
     }
@@ -26843,7 +27115,12 @@ impl ExternalApiFacadeSupport {
             if native_collection_constructor_kind_for_type(&java_type).is_some() {
                 continue;
             }
-            let type_key = canonical_external_receiver_type_key(type_name);
+            let current = self.current_source_discovery_type(&java_type);
+            let current_name = match current.as_ref() {
+                Some(JavaType::Named { name, .. }) => name.as_str(),
+                _ => type_name.as_str(),
+            };
+            let type_key = canonical_external_receiver_type_key(current_name);
             let type_simple = type_key.rsplit('.').next().unwrap_or(type_key.as_str());
             let source_summary_is_read = source_summary_types.contains(&type_key)
                 || source_summary_types.contains(type_simple);
@@ -26866,7 +27143,7 @@ impl ExternalApiFacadeSupport {
                 self.add_type_alias(simple_owner, owner.clone());
             }
             let overload_by_arity =
-                arities.len() > 1 || external_constructor_fact_arity_count(facts, type_name) > 1;
+                arities.len() > 1 || external_constructor_fact_arity_count(facts, &type_key) > 1;
             for arg_count in arities {
                 let rust_name = external_facade_constructor_name(*arg_count, overload_by_arity);
                 if *arg_count == 0 && external_facade_type_is_functional_closure_carrier(&owner) {
@@ -26979,7 +27256,17 @@ impl ExternalApiFacadeSupport {
             let Some(receiver_type) = fact.receiver_type.as_deref() else {
                 continue;
             };
-            let receiver_key = canonical_external_receiver_type_key(receiver_type);
+            // Logical binders are checked before the current source alias view:
+            // normalizing a binder spelling must never turn it into an owner.
+            let original_receiver_key = canonical_external_receiver_type_key(receiver_type);
+            if source_type_params.contains(&original_receiver_key) { continue; }
+            let receiver_java_type = JavaType::Named { name: receiver_type.into(), args: Vec::new() };
+            let current_receiver = self.current_source_discovery_type(&receiver_java_type);
+            let receiver_name = match current_receiver.as_ref() {
+                Some(JavaType::Named { name, .. }) => name.as_str(),
+                _ => receiver_type,
+            };
+            let receiver_key = canonical_external_receiver_type_key(receiver_name);
             if source_type_params.contains(&receiver_key) {
                 continue;
             }
@@ -27241,7 +27528,17 @@ impl ExternalApiFacadeSupport {
                     let Some(receiver_type) = fact.receiver_type.as_deref() else {
                         continue;
                     };
-                    let receiver_key = canonical_external_receiver_type_key(receiver_type);
+                    // Logical binders are checked before the current source alias view:
+                    // normalizing a binder spelling must never turn it into an owner.
+                    let original_receiver_key = canonical_external_receiver_type_key(receiver_type);
+                    if source_type_params.contains(&original_receiver_key) { continue; }
+                    let receiver_java_type = JavaType::Named { name: receiver_type.into(), args: Vec::new() };
+                    let current_receiver = self.current_source_discovery_type(&receiver_java_type);
+                    let receiver_name = match current_receiver.as_ref() {
+                        Some(JavaType::Named { name, .. }) => name.as_str(),
+                        _ => receiver_type,
+                    };
+                    let receiver_key = canonical_external_receiver_type_key(receiver_name);
                     if source_type_params.contains(&receiver_key) {
                         continue;
                     }
@@ -29141,6 +29438,8 @@ impl ExternalApiFacadeSupport {
     }
 
     fn add_java_type(&mut self, java_type: &JavaType) {
+        let current = self.current_source_discovery_type(java_type);
+        let java_type = current.as_ref().unwrap_or(java_type);
         match java_type {
             JavaType::Intersection(bounds) => {
                 for bound in bounds {
@@ -29148,6 +29447,10 @@ impl ExternalApiFacadeSupport {
                 }
             }
             JavaType::Named { name, args } => {
+                if self.add_native_functional_definition(java_type) {
+                    for arg in args { self.add_java_type(arg); }
+                    return;
+                }
                 let canonical = canonical_external_receiver_type_key(name);
                 let rendered = rust_name_for_java_named_type(&canonical);
                 let declared_locally = self.declared_external_type_exclusions.contains(name)
@@ -29200,6 +29503,11 @@ impl ExternalApiFacadeSupport {
         if is_awt_platform_facade_owner(&name) || is_awt_platform_facade_rust_ident(&name) {
             return;
         }
+        if self.native_definition_universe.is_some()
+            && external_facade_type_is_functional_closure_carrier(&name)
+            && !self.native_definitions.contains_key(&name)
+            && !self.source_declared_facade_shadows.contains(&name)
+        { return; }
         let canonical = canonical_external_receiver_type_key(&name);
         let rust_name = rust_name_for_java_named_type(&canonical);
         if self.local_representation_type_exclusions.contains(&name)
@@ -29581,7 +29889,7 @@ impl ExternalApiFacadeSupport {
     /// Alias ownership is independent of declaration spelling and insertion
     /// order. Cycles remain unsupported instead of making surface discovery
     /// loop or selecting an arbitrary owner.
-    fn canonical_alias_owner<'a>(&'a self, owner: &'a str) -> Option<&'a str> {
+    fn canonical_alias_owner<'lookup>(&'lookup self, owner: &'lookup str) -> Option<&'lookup str> {
         let mut current = owner;
         let mut seen = BTreeSet::new();
         while let Some(target) = self.aliases.get(current) {
@@ -30367,10 +30675,13 @@ impl ExternalApiFacadeSupport {
     }
 
     fn into_items(mut self, facts: &FactSet) -> ExternalFacadeSupportItems {
+        let requires_native_functional_runtime = !self.native_definitions.is_empty();
+        let requires_native_retained_runtime = self.native_definitions.values().any(|recipe| recipe.retained_collection);
         let mut requires_string_result_protocol = false;
-        let requires_erased_class_runtime = self.erased_object_methods.values().any(|method| {
-            method.arg_count == 0 && matches!(method.name.as_str(), "getClass" | "get_class")
-        });
+        let requires_erased_class_runtime = requires_native_retained_runtime
+            || self.erased_object_methods.values().any(|method| {
+                method.arg_count == 0 && matches!(method.name.as_str(), "getClass" | "get_class")
+            });
         let source_generic_type_arities = self.source_generic_type_arities.clone();
         self.external_generic_type_arities
             .retain(|_, arity| *arity != usize::MAX);
@@ -30418,6 +30729,7 @@ impl ExternalApiFacadeSupport {
             !alias_names.contains(name)
                 && !self.trait_type_names.contains(name)
                 && (!is_builtin_external_facade_type(name)
+                    || self.native_definitions.contains_key(name)
                     || name == "Level"
                     || name == "Locale"
                     || name == "TimeUnit"
@@ -30524,6 +30836,10 @@ impl ExternalApiFacadeSupport {
                 native_enum_facades.insert(ty);
                 continue;
             }
+            if let Some(recipe) = self.native_definitions.get(&ty) {
+                lines.push(recipe.render());
+                continue;
+            }
             let external_enum_variants = external_enum_variant_names(facts, &ty);
             if let Some(fields) = self.fields.remove(&ty)
                 && !fields.is_empty()
@@ -30547,7 +30863,9 @@ impl ExternalApiFacadeSupport {
                 lines.push(java_locale_static_constants_impl());
             } else if ty == "TimeUnit" {
                 lines.push(java_time_unit_facade_type_item());
-            } else if external_facade_type_is_functional_closure_carrier(&ty) {
+            } else if self.native_definition_universe.is_none()
+                && external_facade_type_is_functional_closure_carrier(&ty)
+            {
                 lines.push(external_facade_functional_closure_carrier_struct(&ty));
             } else if external_facade_generic_carrier_with_inferred_arity(
                 &ty,
@@ -30773,6 +31091,11 @@ impl ExternalApiFacadeSupport {
             );
         }
 
+        for name in &self.native_definition_namespace_conflicts {
+            lines.push(crate::unsupported::compile_error_item_text(&format!(
+                "native_functional_definition_namespace_conflict: current Rust namespace collides with native carrier {name}",
+            )));
+        }
         let items = if lines.is_empty() {
             Vec::new()
         } else {
@@ -30782,6 +31105,8 @@ impl ExternalApiFacadeSupport {
             items,
             requires_string_result_protocol,
             requires_erased_class_runtime,
+            requires_native_functional_runtime,
+            requires_native_retained_runtime,
         }
     }
 
@@ -36515,7 +36840,7 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         .unwrap_or_else(|| "()".to_string());
     let result_type = format!("std::result::Result<{return_type}, JavaException>");
     let callback_trait = if synchronized { "Fn" } else { "FnMut" };
-    let callback_bounds = if synchronized { " + Send + Sync" } else { "" };
+    let callback_bounds = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
     let callback_signature = format!(
         "dyn {callback_trait}({}) -> {result_type}{callback_bounds}",
         input_types.join(", ")
@@ -36618,7 +36943,7 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         && shape.inputs() == [FunctionalTypeSource::TypeArgument(0)] && shape.returns().is_none();
     let (original_reference_field, original_reference_clone, original_reference_default, original_reference_methods) = if native_consumer {
         let pointer = if synchronized { "std::sync::Arc" } else { "std::rc::Rc" };
-        let send = if synchronized { " + Send + Sync" } else { "" };
+        let send = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
         let field = format!("original_reference: Option<{pointer}<dyn Fn() -> Box<dyn std::any::Any>{send}>>,");
         let methods = r#"
     pub fn with_java_original_reference<F>(mut self, factory:F)->Self
@@ -36719,7 +37044,7 @@ fn native_fixed_composition_runtime_methods(
         let field = format!("__{method}_override");
         let builder = format!("with_{method}_override");
         let callback = if synchronized { "Fn" } else { "FnMut" };
-        let bounds = if synchronized { " + Send + Sync" } else { "" };
+        let bounds = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
         let signature = "(Option<Self>) -> std::result::Result<Option<Self>, JavaException>";
         let (storage, construction, shared_construction, dispatch) = if synchronized {
             (
@@ -36913,7 +37238,7 @@ pub enum JavaSyncArrayBacking<T> {{
     None,
     Array(std::sync::Arc<std::sync::Mutex<Vec<T>>>),
     Collection(std::sync::Arc<std::sync::Mutex<JavaSyncNativeCollection<T>>>),
-    Projection(Box<dyn JavaNativeCollectionProjection<T> + Send + Sync>),
+    Projection(Box<dyn JavaNativeCollectionProjection<T> + ::std::marker::Send + ::std::marker::Sync>),
 }}
 impl<T> Default for JavaSyncArrayBacking<T> {{ fn default() -> Self {{ Self::None }} }}
 impl<T> JavaNativeCollectionBacking<T> for JavaSyncArrayBacking<T> {{
@@ -37015,14 +37340,14 @@ impl<T> JavaNativeCollection<T> {{
     }}
 }}
 impl<T> JavaSyncNativeCollection<T> {{
-    pub fn from_sync_map_values<K: Send + 'static>(source: std::sync::Arc<std::sync::Mutex<JavaSemanticHashMap<K, T>>>) -> Self
-    where T: Clone + Send + 'static {{
+    pub fn from_sync_map_values<K: ::std::marker::Send + 'static>(source: std::sync::Arc<std::sync::Mutex<JavaSemanticHashMap<K, T>>>) -> Self
+    where T: Clone + ::std::marker::Send + 'static {{
         let mut view = Self::key_view_policy();
         view.backing = JavaSyncArrayBacking::Projection(Box::new(JavaSyncMapValues(source)));
         view
     }}
-    pub fn from_sync_map_keys<V: Send + 'static>(source: std::sync::Arc<std::sync::Mutex<JavaSemanticHashMap<T, V>>>) -> Self
-    where T: Clone + JavaMapKey + Send + 'static {{
+    pub fn from_sync_map_keys<V: ::std::marker::Send + 'static>(source: std::sync::Arc<std::sync::Mutex<JavaSemanticHashMap<T, V>>>) -> Self
+    where T: Clone + JavaMapKey + ::std::marker::Send + 'static {{
         let mut view = Self::key_view_policy();
         view.backing = JavaSyncArrayBacking::Projection(Box::new(JavaSyncMapKeys(source)));
         view
@@ -37587,11 +37912,11 @@ impl<T0> {sync_ty}<T0> {{
         self.try_list_view_cast().expect("unclassified Java List projection")
     }}
     pub fn from_sync_native_collection(source: std::sync::Arc<std::sync::Mutex<JavaSyncNativeCollection<T0>>>) -> Self
-    where T0: Clone + Send + 'static {{
+    where T0: Clone + ::std::marker::Send + 'static {{
         Self::from_sync_native_collection_with_copy(source, <T0 as std::clone::Clone>::clone)
     }}
     pub fn from_sync_native_collection_with_copy(source: std::sync::Arc<std::sync::Mutex<JavaSyncNativeCollection<T0>>>, copy: fn(&T0) -> T0) -> Self
-    where T0: Send + 'static {{
+    where T0: ::std::marker::Send + 'static {{
         let allocation = source.clone();
         let mut iterable = Self::from_fallible_fn(move || java_native_collection_iterator_with_copy_result(&source, copy))
             .with_java_reference_identity(std::sync::Arc::as_ptr(&allocation) as *const ());
@@ -41465,6 +41790,9 @@ pub(crate) fn support_item_declared_type_names(
             }
             crate::rust_ir::RustItem::Raw(raw) => {
                 collect_raw_support_declared_type_names(raw, &mut names);
+            }
+            crate::rust_ir::RustItem::RuntimeRaw(fragment) => {
+                collect_raw_support_declared_type_names(fragment.text(), &mut names);
             }
             crate::rust_ir::RustItem::Impl(_)
             | crate::rust_ir::RustItem::Function(_)
@@ -48156,7 +48484,7 @@ pub fn exercise() {
     assert!(array_view.borrow_mut().remove_result(&1, i32::java_map_key_eq).is_err());
     assert_eq!(array_view.borrow().cloned_items(), vec![1, 9]);
 
-    fn assert_send_sync<T: Send + Sync>() {}
+    fn assert_send_sync<T: ::std::marker::Send + ::std::marker::Sync>() {}
     assert_send_sync::<JavaSyncNativeCollection<i32>>();
     let sync_array = std::sync::Arc::new(std::sync::Mutex::new(vec![4]));
     let mut sync_view = JavaSyncNativeCollection::from_sync_array(sync_array.clone());
@@ -48693,7 +49021,7 @@ fn main() {
     let writer = OutputStreamWriter::new(ByteArrayOutputStream::new());
     writer.close().unwrap();
     assert_eq!(writer.java_append_sequence(None).unwrap_err().class_name(), "IOException");
-    fn send_sync<T: Send + Sync>() {}
+    fn send_sync<T: ::std::marker::Send + ::std::marker::Sync>() {}
     send_sync::<__JavaSyncAppendable>();
     let synchronized: __JavaSyncAppendable = buffer.clone().into();
     let copied = synchronized.clone();
@@ -49720,6 +50048,533 @@ mod bounded_domain_projection_context_tests {
                 ).items);
                 assert_eq!(render(&invariant), render(&uncached), "{source}; emitted={emitted}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod runtime_marker_namespace_contracts {
+    #[test]
+    fn compiler_owned_send_sync_bounds_are_qualified_beside_java_names() {
+        let source = include_str!("../tests/fixtures/marker_namespace.java").to_owned();
+        let rust = std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(move || {
+            let output = crate::translate_source(&source);
+            assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+            output.rust
+        }).unwrap().join().unwrap();
+        assert!(rust.contains("pub struct Sync") && rust.contains("pub struct Send"),
+            "legitimate source owners retain their names: {rust}");
+        assert!(rust.contains("::std::marker::Send") && rust.contains("::std::marker::Sync"),
+            "the synchronized array and callback retain host marker obligations: {rust}");
+        // Source bounds remain source bounds: a Java interface named Send
+        // must not be globally rewritten or forbidden by a text scan.
+        fn has_bare_host_bound(line: &str) -> bool {
+            for marker in ["Send", "Sync"] {
+                for (offset, _) in line.match_indices(marker) {
+                    if line[offset + marker.len()..].chars().next()
+                        .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') { continue; }
+                    let prefix = line[..offset].trim_end();
+                    if prefix.ends_with('+') || (prefix.ends_with(':') && !prefix.ends_with("::")) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        assert!(has_bare_host_bound("F: Send + Sync"));
+        assert!(!has_bare_host_bound("F: ::std::marker::Send + ::std::marker::Sync"));
+        assert!(!has_bare_host_bound("SharedTraitHandle::Sync"));
+        assert!(!has_bare_host_bound("F: Synchronizer + Sender"));
+        // These payloads are included independently by several runtime paths;
+        // keep the same host namespace contract even when this small fixture
+        // does not instantiate each synchronized provider or traversal.
+        for (name, text) in [
+            ("source_projection", include_str!("java_source_interface_projection.rs")),
+            ("stream_traversal", include_str!("java_stream_traversal.rs")),
+            ("reference_array", include_str!("java_reference_array.rs")),
+            ("sequence", include_str!("java_sequence_access.rs")),
+            ("spliterator", include_str!("java_spliterator_access.rs")),
+            ("object_equals", include_str!("java_object_equals_capability.rs")),
+            ("array", include_str!("java_array_runtime.rs")),
+            ("erased_sequence", include_str!("java_erased_sequence.rs")),
+            ("erased_storage", include_str!("java_erased_storage.rs")),
+            ("native_reference", include_str!("java_native_reference.rs")),
+            ("number", include_str!("java_number_reference.rs")),
+            ("sync_erased", include_str!("java_sync_erased_reference.rs")),
+            ("erased_borrow", include_str!("java_erased_object_borrow.rs")),
+        ] {
+            for line in text.lines().filter(|line| !line.trim_start().starts_with("//")) {
+                assert!(!has_bare_host_bound(line), "{name} leaks a compiler-owned host marker name: {line}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod current_native_functional_definition_contracts {
+    use super::*;
+    fn named(name: &str, args: Vec<JavaType>) -> JavaType {
+        JavaType::Named { name: name.into(), args }
+    }
+    fn capability(name: &str, provenance: FactProvenance) -> TypeCapabilityOverride {
+        TypeCapabilityOverride {
+            type_name: name.into(), copy: None, clone: None, string_like: None,
+            sequence_like: None, implements: Vec::new(), extends: None,
+            final_type: None, object_safe_trait: None, provenance,
+        }
+    }
+    fn inherited_summary_method_premise<'source>(
+        emitted: &'source Program, summary: &'source Program, method_name: &str,
+        summary_types: &BTreeSet<String>, used_calls: &BTreeMap<String, BTreeSet<usize>>,
+    ) -> (&'source TypeDecl, &'source MethodDecl) {
+        let child = &emitted.types[0];
+        assert_eq!(child.extends.as_deref(), Some("Summary"));
+        let supers = source_summary_supertypes_for_emitted_type(child, emitted, summary, summary_types);
+        assert_eq!(supers.len(), 1, "the inherited source-summary lane needs a real superclass candidate");
+        assert_eq!(supers[0].kind, TypeKind::Class);
+        assert!(std::ptr::eq(supers[0], &summary.types[0]), "candidate must retain the actual summary owner");
+        let methods = source_summary_method_hierarchy_with_owners(supers[0], summary);
+        assert_eq!(methods.len(), 1);
+        let (owner, method) = methods[0];
+        assert!(std::ptr::eq(owner, &summary.types[0]));
+        assert_eq!(method.name, method_name);
+        assert!(method.modifiers.contains(&Modifier::Abstract));
+        assert!(method.body.is_none());
+        assert!(source_summary_method_is_used(method, &crate::java_signature::source_method_rust_name(method), used_calls));
+        assert!(!source_method_hierarchy_contains_method(emitted, child, owner, method));
+        (owner, method)
+    }
+
+    #[test]
+    fn current_native_definition_requires_descriptor_scope_and_physical_carrier_agreement() {
+        let facts = FactSet::default();
+        let representations = RepresentationPlan::default();
+        let scope = BTreeSet::new();
+        let context = NativeDefinitionContext { facts: &facts, representations: &representations, lexical_type_parameters: &scope, emitted_type_parameters: &scope };
+        for (owner, arity, retained) in [
+            ("java.util.function.IntSupplier", 0, false),
+            ("java.util.function.Function", 2, false),
+            ("java.util.function.Consumer", 1, false),
+            ("java.util.Comparator", 1, false),
+            ("Iterable", 1, true),
+        ] {
+            let raw = context.functional_definition(&named(owner, Vec::new())).expect(owner);
+            assert_eq!((raw.arity, raw.retained_collection), (arity, retained));
+            let text = raw.render();
+            assert!(text.contains(&format!("pub struct {}", raw.rust_name)));
+            assert!(text.contains(&format!("pub struct {}", synchronized_functional_carrier_name(&raw.rust_name))));
+            assert!(text.contains("JavaException"));
+            if arity > 0 {
+                let typed = named(owner, vec![JavaType::String; arity]);
+                assert_eq!(context.functional_definition(&typed).unwrap(), raw);
+                assert!(context.functional_definition(&named(owner, vec![JavaType::String; arity + 1])).is_none());
+            } else { assert!(context.functional_definition(&named(owner, vec![JavaType::String])).is_none()); }
+        }
+        assert!(context.functional_definition(&named("foreign.IntSupplier", Vec::new())).is_none());
+        let mut foreign = representations.clone();
+        foreign.insert_test_type_representation(crate::representation::TypeRepresentation::new(
+            "foreign.IntSupplier", ObjectRepresentation::ConcreteStruct,
+            RepresentationProvenance::ParsedSource, Vec::new(),
+        ));
+        foreign.insert_test_type_representation(crate::representation::TypeRepresentation::new(
+            "source.Function", ObjectRepresentation::ConcreteStruct,
+            RepresentationProvenance::ParsedSource, Vec::new(),
+        ));
+        let current = NativeDefinitionContext { representations: &foreign, ..context };
+        assert!(current.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_some());
+        assert!(current.functional_definition(&named("java.util.function.Function", Vec::new())).is_some());
+        let mut support = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &foreign)),
+            source_definition_rust_names: BTreeSet::from(["ForeignIntSupplier".into(), "SourceFunction".into()]),
+            ..ExternalApiFacadeSupport::default()
+        };
+        support.add_java_type(&named("java.util.function.IntSupplier", Vec::new()));
+        support.add_java_type(&named("java.util.function.Function", Vec::new()));
+        assert_eq!(support.native_definitions.len(), 2);
+        assert!(support.native_definition_namespace_conflicts.is_empty());
+        let bound = BTreeSet::from(["IntSupplier".to_string()]);
+        let bound_context = NativeDefinitionContext { lexical_type_parameters: &bound, emitted_type_parameters: &bound, ..context };
+        assert!(bound_context.functional_definition(&named("IntSupplier", Vec::new())).is_none());
+        assert!(bound_context.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_none(), "the Java owner is qualified but its current emitted Rust carrier still collides with the lexical binder");
+        for provenance in [FactProvenance::ParsedSource, FactProvenance::UserOverride] {
+            let mut changed = facts.clone();
+            changed.type_capability_overrides.push(capability("java.util.function.IntSupplier", provenance));
+            let current = NativeDefinitionContext { facts: &changed, ..context };
+            assert!(current.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_none());
+        }
+        for provenance in [RepresentationProvenance::ParsedSource, RepresentationProvenance::UserOverride] {
+            let mut changed = representations.clone();
+            changed.insert_test_type_representation(crate::representation::TypeRepresentation::new(
+                "java.util.function.IntSupplier", ObjectRepresentation::ConcreteStruct, provenance, Vec::new(),
+            ));
+            let current = NativeDefinitionContext { representations: &changed, ..context };
+            assert!(current.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_none());
+        }
+        let mut mapped = facts.clone();
+        mapped.external_library_packs.push(crate::facts::ExternalLibraryPackFact {
+            pack_name: "mapped-native-spelling".into(), package_prefix: "java.util.function".into(),
+            mode: crate::facts::ExternalLibraryMode::RustCrateMapping,
+            coverage: crate::facts::ExternalApiCoverage::Mapped, rust_target: Some("custom".into()),
+            string_abi: crate::facts::ExternalStringAbi::Utf8, provenance: FactProvenance::UserOverride,
+        });
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.util.function.IntSupplier".into(), rust_type_name: "IntSupplier".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        let current = NativeDefinitionContext { facts: &mapped, ..context };
+        assert!(current.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_none());
+        mapped.external_library_packs.clear();
+        let current = NativeDefinitionContext { facts: &mapped, ..context };
+        assert!(current.functional_definition(&named("java.util.function.IntSupplier", Vec::new())).is_none(), "a standalone current type mapping remains an explicit backend override even with the same Rust spelling");
+
+    }
+
+    #[test]
+    fn declaration_only_native_requests_keep_exact_scopes_and_runtime_dependencies_without_string_identity() {
+        let source = r#"
+interface PrimitiveOnly { java.util.function.IntSupplier VALUE = null; }
+class Scope<IntSupplier> {
+    IntSupplier own;
+    <Function> Function same(Function input) { return input; }
+    java.util.function.Function<String,String> nativeValue;
+    java.util.function.Consumer<String> nativeConsumer;
+    class Inner<Consumer> { Consumer own; }
+}
+interface ComparatorOnly { java.util.Comparator<String> VALUE = null; }
+interface IterableOnly { Iterable<String> VALUE = null; }
+"#;
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let facts = FactSet::default();
+        assert!(!facts.java_string_identity_representation);
+        let representations = RepresentationPlan::default();
+        let mut support = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &representations)),
+            ..ExternalApiFacadeSupport::default()
+        };
+        let excluded = BTreeSet::from(["PrimitiveOnly".into(), "Scope".into(), "Scope.Inner".into(), "ComparatorOnly".into(), "IterableOnly".into()]);
+        support.add_declared_external_types(&parsed.program, &excluded);
+        assert_eq!(support.native_definitions.keys().cloned().collect::<BTreeSet<_>>(),
+            BTreeSet::from(["IntSupplier".into(), "Function".into(), "Consumer".into(), "Comparator".into(), "Iterable".into()]));
+        assert!(support.native_definition_scope.is_empty(), "declaration scopes cannot escape their traversal");
+        let output = support.into_items(&facts);
+        assert!(output.requires_native_functional_runtime);
+        assert!(output.requires_native_retained_runtime);
+        assert!(output.requires_erased_class_runtime, "Iterable authored erased projection methods require their real runtime owner");
+        let text = output.items.iter().map(|item| match item { crate::rust_ir::RustItem::Raw(text) => text.as_str(), _ => "" }).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("pub struct __JavaSyncIntSupplier"));
+        assert!(!text.contains("pub struct JavaUtilFunctionIntSupplier"));
+        let primitive = crate::parser::parse_java_source("interface PrimitiveOnly { java.util.function.IntSupplier VALUE = null; }");
+        let mut support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+        support.add_declared_external_types(&primitive.program, &BTreeSet::from(["PrimitiveOnly".into()]));
+        let output = support.into_items(&facts);
+        assert!(output.requires_native_functional_runtime);
+        assert!(!output.requires_native_retained_runtime);
+        assert!(!output.requires_erased_class_runtime, "a primitive SAM alone does not request class/erased runtime");
+        let mut collision = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &representations)),
+            source_definition_rust_names: BTreeSet::from(["IntSupplier".into()]),
+            ..ExternalApiFacadeSupport::default()
+        };
+        collision.add_declared_java_type(&named("java.util.function.IntSupplier", Vec::new()), &BTreeSet::new());
+        assert!(collision.native_definitions.is_empty());
+        let output = collision.into_items(&facts);
+        assert!(output.items.iter().any(|item| matches!(item, crate::rust_ir::RustItem::Raw(text) if text.contains("native_functional_definition_namespace_conflict"))));
+        let mut distinct = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&facts, &representations)),
+            source_definition_rust_names: BTreeSet::from(["ForeignIntSupplier".into()]),
+            ..ExternalApiFacadeSupport::default()
+        };
+        distinct.add_declared_java_type(&named("java.util.function.IntSupplier", Vec::new()), &BTreeSet::new());
+        assert!(distinct.native_definitions.contains_key("IntSupplier"), "a different actual source Rust carrier does not collide by Java leaf spelling alone");
+        for source in [
+            "class Ordered { java.util.function.IntSupplier valid; <IntSupplier> void collide(java.util.function.IntSupplier input) {} }",
+            "class Ordered { <IntSupplier> void collide(java.util.function.IntSupplier input) {} java.util.function.IntSupplier valid; }",
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors());
+            let mut support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+            support.add_declared_external_types(&parsed.program, &BTreeSet::from(["Ordered".into()]));
+            assert!(support.native_definitions.contains_key("IntSupplier"), "the valid use still requires its global native definition");
+            assert!(support.native_definition_namespace_conflicts.contains("IntSupplier (lexical type parameter)"), "a previously registered recipe cannot bless a later shadowed use, nor can a later valid use erase the conflict");
+            let output = support.into_items(&facts);
+            assert!(output.items.iter().any(|item| matches!(item, crate::rust_ir::RustItem::Raw(text) if text.contains("native_functional_definition_namespace_conflict"))));
+        }
+        for (source, inherited_source) in [
+            ("interface Summary { <Function> Function same(Function input); }",
+             "abstract class Summary { abstract <Function> Function same(Function input); }"),
+            ("interface Summary<Function> { Function same(Function input); }",
+             "abstract class Summary<Function> { abstract Function same(Function input); }"),
+        ] {
+            let summary = crate::parser::parse_java_source(source);
+            assert!(!summary.diagnostics.has_errors());
+            let summary_types = BTreeSet::from(["Summary".into()]);
+            let used_calls = BTreeMap::from([("same".into(), BTreeSet::from([1]))]);
+            let mut boundary = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+            assert!(boundary.add_source_boundary_interface_trait(&facts, &summary.program, "Summary", &representations, None));
+            assert!(boundary.native_definitions.is_empty(), "boundary trait discovery must retain original owner+method binder scope");
+            assert!(boundary.native_definition_scope.is_empty());
+            let mut facade = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), opaque_types: BTreeSet::from(["Summary".into()]), ..ExternalApiFacadeSupport::default() };
+            facade.add_source_summary_method_surfaces(&facts, &representations, &summary.program, &summary_types, &BTreeSet::new(), &used_calls);
+            assert!(facade.native_definitions.is_empty(), "summary return erasure cannot turn its old Java type-variable spelling into a native carrier request");
+            assert!(facade.native_definition_scope.is_empty());
+            let inherited_summary = crate::parser::parse_java_source(inherited_source);
+            assert!(!inherited_summary.diagnostics.has_errors());
+            let emitted = crate::parser::parse_java_source("abstract class Child extends Summary {}");
+            assert!(!emitted.diagnostics.has_errors());
+            let (declaring_owner, declaring_method) = inherited_summary_method_premise(
+                &emitted.program, &inherited_summary.program, "same", &summary_types, &used_calls,
+            );
+            assert!(declaring_owner.type_params.iter().chain(declaring_method.type_params.iter()).any(|name| name == "Function"));
+            let mut inherited = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+            inherited.add_emitted_source_summary_super_method_surfaces_for_type(&facts, &emitted.program.types[0], &emitted.program, &inherited_summary.program, &summary_types, &used_calls);
+            assert!(inherited.impls.get("Child").is_some_and(|methods| methods.iter().any(|body| facade_method_matches_signature(body, "same", 1))), "the actual inherited method must be visited before testing native admission");
+            assert!(inherited.native_definitions.is_empty(), "inherited summary methods retain the declaring source method's binders");
+            assert!(inherited.native_definition_namespace_conflicts.is_empty(), "a Java type variable is not a qualified native request");
+            assert!(inherited.native_definition_scope.is_empty());
+        }
+        let qualified = crate::parser::parse_java_source("interface Summary { <Function> java.util.function.Function<String,String> real(); }");
+        assert!(!qualified.diagnostics.has_errors());
+        let summary_types = BTreeSet::from(["Summary".into()]);
+        let used_calls = BTreeMap::from([("real".into(), BTreeSet::from([0]))]);
+        let mut boundary = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+        boundary.add_source_boundary_interface_trait(&facts, &qualified.program, "Summary", &representations, None);
+        assert!(boundary.native_definitions.contains_key("Function"));
+        assert!(boundary.native_definition_namespace_conflicts.is_empty(), "the no-plan compatibility method signature does not emit its Java method binder as a Rust binder");
+        let mut facade = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), opaque_types: BTreeSet::from(["Summary".into()]), ..ExternalApiFacadeSupport::default() };
+        facade.add_source_summary_method_surfaces(&facts, &representations, &qualified.program, &summary_types, &BTreeSet::new(), &used_calls);
+        assert!(facade.native_definitions.contains_key("Function"));
+        assert!(facade.native_definition_namespace_conflicts.is_empty(), "erased compatibility facade does not have the original Java method binder in its Rust signature");
+        let inherited_summary = crate::parser::parse_java_source("abstract class Summary { abstract <Function> java.util.function.Function<String,String> real(); }");
+        assert!(!inherited_summary.diagnostics.has_errors());
+        let emitted = crate::parser::parse_java_source("abstract class Child extends Summary {}");
+        assert!(!emitted.diagnostics.has_errors());
+        let (_, declaring_method) = inherited_summary_method_premise(
+            &emitted.program, &inherited_summary.program, "real", &summary_types, &used_calls,
+        );
+        assert_eq!(declaring_method.type_params, vec!["Function".to_owned()]);
+        let mut inherited = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+        inherited.add_emitted_source_summary_super_method_surfaces_for_type(&facts, &emitted.program.types[0], &emitted.program, &inherited_summary.program, &summary_types, &used_calls);
+        let method_body = inherited.impls.get("Child").and_then(|methods| methods.iter().find(|body| facade_method_matches_signature(body, "real", 0))).expect("actual inherited compatibility method");
+        assert!(method_body.contains("fn real(&self)"), "actual inherited compatibility ABI has no Rust generic method binder: {method_body}");
+        assert!(!method_body.contains("fn real<"), "a retained Rust Function binder would require honest namespace rejection: {method_body}");
+        assert!(inherited.native_definitions.contains_key("Function"));
+        assert!(inherited.native_definition_namespace_conflicts.is_empty());
+        let nested = crate::parser::parse_java_source("class Outer<Function> { abstract class Summary { abstract Function same(Function input); } }");
+        assert!(!nested.diagnostics.has_errors());
+        let inner = nested.program.types[0].members.iter().find_map(|member| match member { Member::Type(ty) => Some(ty), _ => None }).unwrap();
+        let method = inner.members.iter().find_map(|member| match member { Member::Method(method) => Some(method), _ => None }).unwrap();
+        let mut support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &representations)), ..ExternalApiFacadeSupport::default() };
+        support.with_native_source_method_scope(&nested.program, inner, method,
+            NativeSourceMethodProjection::CompatibilityBoundaryTrait, |support| {
+            support.add_java_type(&method.return_type);
+            for param in &method.params { support.add_java_type(&param.ty); }
+        });
+        assert!(support.native_definitions.is_empty(), "exact original owner path includes enclosing nonstatic class binders");
+        assert!(support.native_definition_scope.is_empty());
+        let mut source_facts = facts.clone();
+        source_facts.type_capability_overrides.push(capability("Function", FactProvenance::ParsedSource));
+        let support = ExternalApiFacadeSupport {
+            native_definition_universe: Some((&source_facts, &representations)),
+            source_declared_facade_shadows: BTreeSet::from(["Function".into()]),
+            opaque_types: BTreeSet::from(["Function".into()]),
+            ..ExternalApiFacadeSupport::default()
+        };
+        let output = support.into_items(&source_facts);
+        assert!(!output.requires_native_functional_runtime);
+        let text = output.items.iter().map(|item| match item { crate::rust_ir::RustItem::Raw(text) => text.as_str(), _ => "" }).collect::<Vec<_>>().join("\n");
+        assert!(!text.contains("from_fallible_fn") && !text.contains("JavaLocalCallback<"), "source summary shadows cannot re-enter native closure production through the opaque inventory: {text}");
+
+    }
+}
+
+#[cfg(test)]
+mod current_source_alias_discovery_completion_contracts {
+    use super::*;
+    use crate::{parser, original_string_type_binding, resolve, representation, semantic_analysis, storage_strategy};
+    use crate::java_ir::Program;
+    use crate::facts::FactSet;
+    use crate::{prepare_program_after_parse, qualify_duplicate_program_type_names, effective_external_facts_with_stdlib, semantic_analysis_config_from_facts};
+    fn planned(source: &str) -> (Program, FactSet, resolve::SourceSymbols, representation::RepresentationPlan) {
+        let mut parsed = parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let census = original_string_type_binding::bind_raw_units_with_receipt(
+            &mut [(&mut parsed.program, source)],
+        ).expect("exact original TYPE census");
+        prepare_program_after_parse(&mut parsed.program, source);
+        qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+        resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+        let prepared = census.seal_prepared(
+            &parsed.program, &[&parsed.program],
+            original_string_type_binding::PreparedNamespaceMerge::PrimaryInput,
+        ).expect("actual single-source publication");
+        let symbols = resolve::source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+        let external = effective_external_facts_with_stdlib(&FactSet::default(), None);
+        let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &external,
+        );
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut semantic = semantic_analysis::analyze_program_with_config(
+            &resolved.program, &resolved.facts, &external,
+            semantic_analysis_config_from_facts(&external),
+        );
+        semantic.facts.storage_strategies = storage_strategy::plan_storage_strategies_from_facts(
+            &resolved.program, &semantic.usage, &resolved.facts,
+        );
+        let receipt = symbols.current_prepared_source_aliases(&resolved.program)
+            .expect("current resolved source and its scoped binder catalogue");
+        let representations = representation::plan_representations_with_prepared_source_aliases(
+            &resolved.program, &semantic.facts, Some(&receipt),
+        );
+        (resolved.program, semantic.facts, symbols, representations)
+    }
+
+    #[test]
+    fn current_source_discovery_uses_prepared_alias_before_roles_and_preserves_scope_and_raw_paths() {
+        let (program, facts, _symbols, reps) = planned("class DiscoveryOwner { static class Inner<T> { int value; Inner(int value){this.value=value;} } Inner field; }");
+        let binary = "DiscoveryOwner$Inner";
+        let canonical = "DiscoveryOwner.Inner";
+        assert_eq!(reps.current_parsed_source_owner_with_facts(binary, &facts), Some(canonical));
+        let ty = JavaType::Named { name: binary.into(), args: Vec::new() };
+        let named = |name: &str| JavaType::Named { name: name.into(), args: Vec::new() };
+        let local = BTreeSet::from([canonical.to_owned()]);
+        let mut support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        assert_eq!(support.current_source_discovery_type(&ty), Some(named(canonical)));
+        support.add_declared_java_type(&ty, &local);
+        support.declared_external_type_exclusions = local.clone();
+        support.add_java_type(&ty);
+        support.add_used_external_constructors(&facts, &reps, &BTreeMap::from([(binary.to_owned(), BTreeSet::from([1]))]),
+            &local, &local, &BTreeSet::new(), &Program::default());
+        assert!(!support.opaque_types.contains("DiscoveryOwnerInner"));
+        assert!(!support.impls.contains_key("DiscoveryOwnerInner"));
+        support.native_definition_scope.insert(binary.into());
+        assert!(support.current_source_discovery_type(&ty).is_none(), "a raw logical binder is not a source alias");
+        support.native_definition_scope.clear();
+        support.native_definition_scope.insert("T".into());
+        let generic = JavaType::Named { name: binary.into(), args: vec![named("T")] };
+        assert_eq!(support.current_source_discovery_type(&generic), Some(JavaType::Named {
+            name: canonical.into(), args: vec![named("T")],
+        }), "a binder child cannot conceal the actual source outer owner");
+        support.native_definition_scope.clear();
+        let raw = ExternalApiFacadeSupport::default();
+        assert!(raw.current_source_discovery_type(&ty).is_none());
+        let raw_reps = crate::representation::plan_representations(&program, &facts);
+        let raw = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &raw_reps)), ..Default::default() };
+        assert!(raw.current_source_discovery_type(&ty).is_none(), "raw representations cannot invent a prepared alias receipt");
+        let mut mapped = facts.clone();
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: binary.into(), rust_type_name: "CustomCurrentCarrier".into(),
+            reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        let mapped_support = ExternalApiFacadeSupport { native_definition_universe: Some((&mapped, &reps)), ..Default::default() };
+        assert!(mapped_support.current_source_discovery_type(&ty).is_none(), "current backend mapping must not become a default source facade");
+        let foreign = named("foreign.DiscoveryOwner$Inner");
+        assert!(support.current_source_discovery_type(&foreign).is_none());
+        // A context/summary declaration that is not emitted remains an ordinary
+        // facade request, now under the exact canonical owner rather than a phantom.
+        let mut overload_facts = facts.clone();
+        for arity in [1, 2] {
+            overload_facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+                type_name: canonical.into(), arg_types: vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Int); arity],
+                provenance: crate::facts::FactProvenance::UserOverride,
+            });
+        }
+        let mut constructors = ExternalApiFacadeSupport { native_definition_universe: Some((&overload_facts, &reps)), ..Default::default() };
+        constructors.add_used_external_constructors(&overload_facts, &reps,
+            &BTreeMap::from([(binary.to_owned(), BTreeSet::from([1]))]), &BTreeSet::new(), &BTreeSet::new(),
+            &BTreeSet::new(), &Program::default());
+        assert!(constructors.has_method_named(&rust_name_for_java_named_type(canonical), "new_1"), "current canonical constructor facts retain overload naming even when only one arity is used");
+        assert!(!constructors.has_method_named(&rust_name_for_java_named_type(canonical), "new"));
+        let mut summary = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        let mut summary_binary = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        let mut summary_canonical = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        summary_binary.add_source_summary_java_type(&ty, &local, &BTreeSet::new());
+        summary_canonical.add_source_summary_java_type(&named(canonical), &local, &BTreeSet::new());
+        assert_eq!(summary_binary.opaque_types, summary_canonical.opaque_types, "summary aliases retain the ordinary placeholder role");
+        assert!(summary_binary.opaque_types.contains(&rust_name_for_java_named_type(canonical)));
+        let mut emitted = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        emitted.add_source_summary_java_type(&ty, &local, &local);
+        assert!(emitted.opaque_types.is_empty(), "an emitted source never acquires a summary placeholder");
+        let mut raw_summary = ExternalApiFacadeSupport::default();
+        raw_summary.add_source_summary_java_type(&ty, &local, &BTreeSet::new());
+        assert!(raw_summary.opaque_types.is_empty(), "raw callers cannot borrow current source alias authority");
+        let mut mapped_summary = ExternalApiFacadeSupport { native_definition_universe: Some((&mapped, &reps)), ..Default::default() };
+        mapped_summary.add_source_summary_java_type(&ty, &local, &BTreeSet::new());
+        assert!(mapped_summary.opaque_types.is_empty(), "alias transport must not replace the selected backend");
+        summary.add_declared_java_type(&ty, &BTreeSet::new());
+        assert!(summary.opaque_types.contains(&rust_name_for_java_named_type(canonical)));
+        assert!(!summary.opaque_types.contains("DiscoveryOwnerInner"));
+        current_source_method_receivers_preserve_alias_roles_binders_and_external_routes();
+    }
+
+    // Exercise the actual external-effect receiver ingress, rather than only
+    // declaration/constructor discovery. The qualified source getClass call
+    // must use its emitted source implementation, never a phantom facade.
+    fn method_receiver_discovery(
+        facts: &FactSet, reps: &RepresentationPlan, receiver: &str,
+        current: bool, local: &BTreeSet<String>, summary: &BTreeSet<String>,
+        emitted: &BTreeSet<String>, binders: &BTreeSet<String>,
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let mut query = facts.clone();
+        let mut fact = jdk_instance_api_fact(receiver, "getClass", 0, JavaType::String);
+        fact.return_type = None; // Same synthetic-result producer as the measured failure.
+        query.external_api_effect_facts = vec![fact];
+        let index = query.external_lookup_index();
+        let mut support = ExternalApiFacadeSupport {
+            native_definition_universe: current.then_some((&query, reps)),
+            ..Default::default()
+        };
+        support.add_used_external_api_facts(&query, &index, reps,
+            &BTreeMap::from([("get_class".into(), BTreeSet::from([0]))]),
+            local, summary, emitted, &BTreeMap::new(), binders);
+        (support.opaque_types, support.impls.keys().cloned().collect())
+    }
+
+    fn current_source_method_receivers_preserve_alias_roles_binders_and_external_routes() {
+        let (program, facts, _symbols, reps) = planned(
+            "class MethodOwner { static class Cell { int value; } Cell field; }");
+        let binary = "MethodOwner$Cell";
+        let canonical = "MethodOwner.Cell";
+        assert_eq!(reps.current_parsed_source_owner_with_facts(binary, &facts), Some(canonical));
+        let empty = BTreeSet::new();
+        let owner = BTreeSet::from([canonical.into()]);
+        let phantom = rust_name_for_java_named_type(binary);
+        let emitted = method_receiver_discovery(&facts, &reps, binary, true,
+            &empty, &empty, &owner, &empty);
+        assert!(!emitted.0.contains(&phantom) && !emitted.1.contains(&phantom));
+        assert!(emitted.0.is_empty() && emitted.1.is_empty(), "emitted source handles getClass itself: {emitted:?}");
+        let local = method_receiver_discovery(&facts, &reps, binary, true,
+            &owner, &empty, &empty, &empty);
+        assert_eq!(local, emitted, "local source exclusion uses the same canonical owner");
+        let summary = method_receiver_discovery(&facts, &reps, binary, true,
+            &owner, &owner, &empty, &empty);
+        let canonical_summary = method_receiver_discovery(&facts, &reps, canonical, true,
+            &owner, &owner, &empty, &empty);
+        assert_eq!(summary, canonical_summary, "summary role remains a real canonical facade request");
+        assert!(summary.1.contains(&rust_name_for_java_named_type(canonical)));
+        for current in [false, true] {
+            let raw_reps = crate::representation::plan_representations(&program, &facts);
+            let active_reps = if current { &raw_reps } else { &reps };
+            let raw = method_receiver_discovery(&facts, active_reps, binary, current,
+                &empty, &empty, &owner, &empty);
+            assert!(raw.0.contains(&phantom), "raw callers cannot borrow alias authority");
+        }
+        let mut mapped = facts.clone();
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: binary.into(), rust_type_name: "CustomMethodCarrier".into(),
+            reference_identity_method: None, provenance: crate::facts::FactProvenance::UserOverride,
+        });
+        let mapped = method_receiver_discovery(&mapped, &reps, binary, true,
+            &empty, &empty, &owner, &empty);
+        assert!(mapped.0.contains(&phantom), "selected mapping must retain the preexisting external route");
+        let foreign_name = "foreign.MethodOwner$Cell";
+        let foreign = method_receiver_discovery(&facts, &reps, foreign_name, true,
+            &empty, &empty, &owner, &empty);
+        assert!(foreign.0.contains(&rust_name_for_java_named_type(foreign_name)));
+        for binder in [binary, canonical] {
+            let bound = method_receiver_discovery(&facts, &reps, binary, true,
+                &empty, &empty, &owner, &BTreeSet::from([binder.into()]));
+            assert!(bound.0.is_empty() && bound.1.is_empty(), "original/canonical binder {binder} cannot become an owner");
         }
     }
 }

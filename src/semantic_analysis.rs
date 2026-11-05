@@ -2471,6 +2471,11 @@ fn seed_typed_external_call_effects_for_expected_type(
         allow_named_return_type,
     );
     match expr {
+        // A compound operation computes and converts a new value. Its
+        // enclosing expected type describes that result, not the RHS call:
+        // byte += int and String += Object are both valid Java. The normal
+        // expression walker still discovers each operand's actual effects.
+        Expr::Binary { op: BinaryOp::CompoundAssign(_), .. } => {}
         Expr::Binary { op, left, right } if *op == BinaryOp::Assign => {
             let assigned_type = infer_expr_type(left, env);
             seed_typed_external_call_effects_for_expected_type(
@@ -6533,7 +6538,7 @@ fn collect_field_assignments_from_expr(
                 );
             }
         }
-        Expr::Binary { left, right, .. } => {
+        Expr::Binary { op, left, right } => {
             collect_field_assignments_from_expr(
                 left,
                 ty,
@@ -6552,6 +6557,16 @@ fn collect_field_assignments_from_expr(
                 facts,
                 assignments,
             );
+            if matches!(op, BinaryOp::CompoundAssign(_))
+                && (assignment_targets_field(left, field_name)
+                    || bare_assignment_targets_unshadowed_field(left, field_name, local_shadows))
+            {
+                // Only successful completion stores a value. String compound
+                // concatenation and boxed primitive compound computation both
+                // produce a non-null result even if the RHS was null (or throw
+                // before the write). Never use RHS nullability as the result.
+                assignments.push(NullabilityState::DefinitelyNonNull);
+            }
         }
         Expr::Unary { expr, .. } | Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => {
             collect_field_assignments_from_expr(
@@ -7194,9 +7209,9 @@ fn expr_looks_like_assignment_fragment(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::Binary {
+            op: BinaryOp::Assign,
             left,
             right,
-            ..
         } if matches!(left.as_ref(), Expr::Var(_))
             && matches!(right.as_ref(), Expr::Call { .. })
     )
@@ -8284,5 +8299,52 @@ mod pattern_condition_scope_contract_tests {
         }),"{:#?}",resolved.facts.unresolved_target_facts);
         let semantic = super::analyze_program(&resolved.program,&resolved.facts,&crate::facts::FactSet::default());
         assert!(!semantic.facts.external_api_effect_facts.iter().any(|fact| fact.receiver_type.as_deref()==Some("Some")),"{:#?}",semantic.facts.external_api_effect_facts);
+    }
+}
+
+#[cfg(test)]
+mod compound_semantic_closure_contracts {
+    use super::*;
+
+    fn parsed(source: &str) -> Program {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        parsed.program
+    }
+
+    #[test]
+    fn compound_field_result_is_non_null_and_bare_shadow_is_not_a_field_write() {
+        let program = parsed("class C {String field; void write(String value){this.field += value;} void shadow(String field){field += null;}}");
+        let owner = &program.types[0];
+        for method in owner.members.iter().filter_map(|m| if let Member::Method(m)=m {Some(m)} else {None}) {
+            let assignments = block_field_assignments(method.body.as_ref().unwrap(), owner, "field",
+                &local_shadows_from_params(&method.params), &HashMap::new(), &FactSet::default());
+            if method.name == "write" { assert_eq!(assignments, vec![NullabilityState::DefinitelyNonNull]); }
+            else { assert!(assignments.is_empty(), "shadow is local, not a stored field: {assignments:?}"); }
+        }
+    }
+
+    #[test]
+    fn compound_operation_is_not_a_direct_assignment_call_alias_or_expected_rhs_type() {
+        let program=parsed("class C {String field; String next(){return null;} boolean test(){return (field += next()) != null;}}");
+        let method=program.types[0].members.iter().find_map(|m|match m {Member::Method(m) if m.name=="test"=>Some(m),_=>None}).unwrap();
+        let Stmt::Return(Some(condition))=&method.body.as_ref().unwrap().statements[0] else {panic!("expected condition")};
+        assert!(assignment_in_condition_plan(condition).is_none());
+        assert!(!expr_looks_like_assignment_condition(condition));
+        let mut compounds=0;
+        walk_expr(condition,&mut |e| if let Expr::Binary{op:BinaryOp::CompoundAssign(op),..}=e {
+            compounds+=1;
+            assert!(!expression_expected_type_flows_to_binary_operands(BinaryOp::CompoundAssign(*op),&JavaType::String));
+        });
+        assert_eq!(compounds,1);
+    }
+
+    #[test]
+    fn compound_walk_keeps_target_and_rhs_effect_calls_once() {
+        let program=parsed("class C {int field; C owner(){return this;} int rhs(){return 1;} void run(){owner().field += rhs();}}");
+        let method=program.types[0].members.iter().find_map(|m|match m {Member::Method(m) if m.name=="run"=>Some(m),_=>None}).unwrap();
+        let mut calls=Vec::new();
+        walk_block_exprs(method.body.as_ref().unwrap(),&mut |e|if let Expr::Call{name,..}=e {calls.push(name.clone());});
+        assert_eq!(calls,vec!["owner","rhs"]);
     }
 }

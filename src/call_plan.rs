@@ -4092,7 +4092,7 @@ fn plan_call_target_with_external_index_impl<'a>(
 
     if receiver.is_none()
         && let Some(owner) = static_member_import_owner_for_call(name, types)
-        && let Some(target) = plan_native_java_static_owner_call(owner, name, args, types)
+        && let Some(target) = plan_native_java_static_owner_call_with_facts(owner, name, args, types, facts)
     {
         return target;
     }
@@ -4912,7 +4912,7 @@ fn static_utility_owner_call_target<'a>(
     }
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
     if let Some(CallTargetPlan::NativeJavaStatic { method: method @ NativeJavaStaticMethod::BoxedNumericTextFactory { .. } }) =
-        plan_native_java_static_owner_call(receiver_name, name, args, types)
+        plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
     { return Some(CallTargetPlan::NativeJavaStatic { method }); }
 
     if matches!(name, "newBuilder" | "new_builder") && arg_count == 0 {
@@ -4925,7 +4925,7 @@ fn static_utility_owner_call_target<'a>(
     let native_receiver_key =
         crate::javalibs::native_java_static_owner_alias(&receiver_key).unwrap_or(&receiver_key);
     if crate::javalibs::native_java_static_owner_alias(&receiver_key).is_some()
-        && let Some(target) = plan_native_java_static_owner_call(receiver_name, name, args, types)
+        && let Some(target) = plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
     {
         return Some(target);
     }
@@ -4958,7 +4958,7 @@ fn static_utility_owner_call_target<'a>(
                 .unwrap_or(native_receiver_key),
             types, facts,
         )
-        && let Some(target) = plan_native_java_static_owner_call(receiver_name, name, args, types)
+        && let Some(target) = plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
     {
         return Some(target);
     }
@@ -5882,7 +5882,7 @@ fn plan_native_java_receiver_call<'a>(
             return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
         }
     }
-    if matches!(effective_receiver_ty, JavaType::String)
+    if crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&effective_receiver_ty).is_some()
         && let Some(method) = native_java_string_instance_method(name, arg_count)
     {
         return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
@@ -6074,6 +6074,9 @@ fn plan_resolved_native_java_receiver_call<'a>(
     if call.kind != CallKind::Instance || !is_string_receiver(&call.declaring_type) {
         return None;
     }
+    let receiver_ty = infer_expr_type(receiver, types);
+    let receiver_ty = crate::types::nullable_element_type(&receiver_ty).unwrap_or(receiver_ty);
+    crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&receiver_ty)?;
     let method = native_java_string_instance_method(name, arg_count)?;
     Some(CallTargetPlan::NativeJavaInstance { receiver, method })
 }
@@ -6413,7 +6416,7 @@ fn plan_native_java_static_call<'a>(
             }
             // An explicitly qualified platform owner cannot be shadowed by
             // a same-named source declaration in another package.
-            return plan_native_java_static_owner_call(&qualified_owner, name, args, types);
+            return plan_native_java_static_owner_call_with_facts(&qualified_owner, name, args, types, facts);
         }
         _ => return None,
     };
@@ -6449,7 +6452,7 @@ fn plan_native_java_static_call<'a>(
     {
         return None;
     }
-    plan_native_java_static_owner_call(receiver_name, name, args, types)
+    plan_native_java_static_owner_call_with_facts(receiver_name, name, args, types, facts)
 }
 
 fn unqualified_lowercase_native_static_owner_alias(
@@ -6648,6 +6651,18 @@ fn receiver_is_native_static_owner(receiver_name: &str, types: &TypeEnv) -> bool
         || receiver_name.contains('.')
         || (types.local_type(receiver_name).is_none()
             && !native_static_owner_qualified_names(receiver_simple).is_empty())
+}
+
+/// Actual emission uses this current-backend gate. The underlying selector
+/// remains a namespace/operation-shape query for support inventory only.
+pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
+    receiver_name:&str,name:&str,args:Option<&'a[Expr]>,types:&TypeEnv,facts:&FactSet,
+)->Option<CallTargetPlan<'a>> {
+    let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf})
+        && crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&JavaType::String).is_none()
+    {return None;}
+    Some(target)
 }
 
 pub(crate) fn plan_native_java_static_owner_call<'a>(
@@ -7245,7 +7260,7 @@ pub fn plan_new_target_with_facts(
     let rust_name = constructor_rust_name(&owner_ty, resolved, facts, arg_count);
     let external_crate = plan_external_crate_constructor(&owner_ty, &rust_name, facts, arg_count);
     let native_collection = plan_native_collection_constructor(&owner_ty, arg_count, facts);
-    let native_string = plan_native_string_constructor(&owner_ty, arg_count, None);
+    let native_string = plan_native_string_constructor(&owner_ty, arg_count, None, facts);
     NewTargetPlan::new(
         value_shape_for_java_type(representations, owner_ty),
         rust_name,
@@ -7271,7 +7286,7 @@ pub fn plan_new_target_for_args_with_facts(
     let native_collection =
         plan_native_collection_constructor_for_args(&owner_ty, args, types, facts)
             .or_else(|| plan_native_collection_constructor(&owner_ty, args.len(), facts));
-    let native_string = plan_native_string_constructor(&owner_ty, args.len(), Some((args, types)));
+    let native_string = plan_native_string_constructor(&owner_ty, args.len(), Some((args, types)), facts);
     let mut owner_shape = value_shape_for_java_type(representations, owner_ty);
     if native_collection.is_some() {
         crate::signature::project_semantic_hash_collection_view(
@@ -7372,18 +7387,17 @@ pub(crate) fn plan_native_string_constructor(
     owner_ty: &JavaType,
     arg_count: usize,
     args_and_types: Option<(&[Expr], &TypeEnv)>,
+    facts: &FactSet,
 ) -> Option<NativeStringNewTarget> {
-    let owner = java_type_name(owner_ty)?;
-    if crate::stdlib::canonical_external_receiver_type_key(owner) != "String" {
-        return None;
-    }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    effective.native_jdk_string_owner(owner_ty)?;
     let first_type = args_and_types.and_then(|(args, types)| {
         args.first().map(|arg| {
             let ty = infer_expr_type(arg, types);
             crate::types::optional_element_type(&ty).unwrap_or(ty)
         })
     });
-    if arg_count == 1 && first_type == Some(JavaType::String) {
+    if arg_count == 1 && first_type.as_ref().is_some_and(|ty| effective.native_jdk_string_owner(ty).is_some()) {
         return Some(NativeStringNewTarget::FromString);
     }
     if let Some(JavaType::Array(element)) = first_type.as_ref() {

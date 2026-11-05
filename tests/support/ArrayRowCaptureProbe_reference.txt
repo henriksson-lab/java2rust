@@ -1,0 +1,4 @@
+rhs-replacement-keeps-selected-row:true
+column-replacement-before-old-read:true
+plain-store-keeps-selected-row:true
+null-row-compound-plain-rhs-order:true

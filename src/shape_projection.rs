@@ -211,6 +211,26 @@ pub(crate) fn retained_native_functional_input_java_type(
     }
 }
 
+/// Inputs selected for an inline native SAM callback. This is the ordinary
+/// lowering projection: retain solved Java-null shells and child domains,
+/// without granting the retained facade's physical generic-read contract.
+pub(crate) fn inline_native_functional_input_shapes(
+    parent: &RustSlotShape,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Option<Vec<RustSlotShape>> {
+    let ty = parent.optional_element_type().unwrap_or_else(|| parent.java_ty.clone());
+    let sam = EffectiveFacts::new(facts).native_functional_carrier(&ty)?;
+    let JavaType::Named { args, .. } = &ty else { return None; };
+    let mut inputs: Vec<_> = sam.input_types(args)?.iter()
+        .map(|ty| storage_shape_for_java_type(representations, ty.clone()))
+        .collect();
+    for (input, source) in inputs.iter_mut().zip(sam.inputs()) {
+        inherit_native_functional_value_domain(input, parent, *source);
+    }
+    Some(inputs)
+}
+
 /// Inputs of the concrete retained native callback header, not an inline
 /// source Fn contract. Preserve all solved child domains before normalization
 /// under the actual representation plan; a parent's own Sync allocation is
@@ -274,6 +294,28 @@ pub(crate) fn native_map_erased_value_header_domain(
     let child = native_collection_stored_child_shape(&parent, *last, facts, representations)?;
     EffectiveFacts::new(facts).native_erased_object_carrier(&child.java_ty)
         .then(|| crate::storage_strategy::StoragePlacement::new(true, false, child.native_allocation.sync()))
+}
+
+/// A declared native Object[] stores owning source references. Its Local
+/// erased element need not have a native allocation shell: the retained source
+/// itself must still have a shared header. Use emission's stored-child shape.
+pub(crate) fn native_array_erased_element_header_domain(
+    root: &RustSlotShape, path: &[usize], facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> Option<crate::storage_strategy::StoragePlacement> {
+    if path != [0] { return None; }
+    let array = root.optional_element_type().unwrap_or_else(|| root.java_ty.clone());
+    let JavaType::Array(component) = &array else { return None; };
+    let effective = EffectiveFacts::new(facts);
+    if !effective.native_erased_object_carrier(component) { return None; }
+    // Nominal metadata must not contradict the declared array component.
+    if let Some(nominal) = &root.nominal_java_ty {
+        let JavaType::Array(component) = crate::types::without_nullable(nominal) else { return None; };
+        if !effective.native_erased_object_carrier(component) { return None; }
+    }
+    let child = native_collection_stored_child_shape(root, 0, facts, representations)?;
+    if !effective.native_erased_object_carrier(&child.java_ty) { return None; }
+    Some(crate::storage_strategy::StoragePlacement::new(true, false, child.native_allocation.sync()))
 }
 
 /// Map views retain the map allocation while projecting one stored child
@@ -3098,4 +3140,101 @@ mod inline_collection_cursor_shape_contracts {
   let wrapped=RustSlotShape::for_storage(JavaType::Named{name:"java.util.Optional".into(),args:vec![list.java_ty.clone()]});
   assert!(retained_native_collection_cursor_shape(&wrapped,Method::Iterator,&facts,&reps).is_none());
  }
+}
+
+#[cfg(test)]
+mod inline_native_sam_input_contracts {
+    use super::*;
+    use crate::java_ir::{PrimitiveType, WildcardBound};
+
+    fn named(name: &str, args: Vec<JavaType>) -> JavaType {
+        JavaType::Named { name: name.into(), args }
+    }
+    fn consumer(child: JavaType) -> RustSlotShape {
+        RustSlotShape::for_storage(named("java.util.function.Consumer", vec![child]))
+    }
+
+    #[test]
+    fn inline_native_inputs_preserve_selected_null_domains_primitives_and_variance() {
+        let facts = FactSet::default();
+        let reps = RepresentationPlan::default();
+        let cell = named("SourceCell", vec![]);
+        let nullable_cell = crate::types::nullable_java_type(cell.clone());
+        let required = consumer(cell.clone());
+        let mut parent = consumer(nullable_cell.clone());
+        parent.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, true);
+        let required_input = inline_native_functional_input_shapes(&required, &facts, &reps).unwrap().remove(0);
+        let mut input = inline_native_functional_input_shapes(&parent, &facts, &reps).unwrap().remove(0);
+        assert_eq!(required_input.java_ty, cell);
+        assert_eq!(input.java_ty, nullable_cell);
+        assert!(!input.native_allocation.sync(), "callback allocation is not input allocation authority");
+        let input_domain = crate::storage_strategy::StoragePlacement::new(true, false, false);
+        parent.require_native_allocation_at(&[0], input_domain);
+        input = inline_native_functional_input_shapes(&parent, &facts, &reps).unwrap().remove(0);
+        assert_eq!(input.native_allocation, input_domain);
+        let mut nullable_parent = parent.clone();
+        nullable_parent.java_ty = crate::types::nullable_java_type(parent.java_ty.clone());
+        assert_eq!(inline_native_functional_input_shapes(&nullable_parent, &facts, &reps), Some(vec![input]));
+
+        let mixed = RustSlotShape::for_storage(named("java.util.function.ObjIntConsumer", vec![nullable_cell]));
+        let inputs = inline_native_functional_input_shapes(&mixed, &facts, &reps).unwrap();
+        assert_eq!(inputs.len(), 2);
+        assert!(matches!(inputs[0].java_ty, JavaType::Nullable(_)));
+        assert_eq!(inputs[1].java_ty, JavaType::Primitive(PrimitiveType::Int));
+        assert_eq!(inputs[1].ownership, OwnershipShape::CopyValue);
+        let supplier = RustSlotShape::for_storage(named("java.util.function.IntSupplier", vec![]));
+        assert!(inline_native_functional_input_shapes(&supplier, &facts, &reps).unwrap().is_empty());
+
+        let super_cell = JavaType::Wildcard(Some(WildcardBound::Super(Box::new(cell.clone()))));
+        for child in [super_cell.clone(), crate::types::nullable_java_type(super_cell)] {
+            let parent = consumer(child);
+            let inline = inline_native_functional_input_shapes(&parent, &facts, &reps).unwrap().remove(0);
+            let retained = retained_native_functional_input_shapes(&parent, &facts, &reps).unwrap().remove(0);
+            let nullable = matches!(parent.java_ty, JavaType::Named { ref args, .. } if matches!(args[0], JavaType::Nullable(_)));
+            assert_eq!(inline.java_ty, if nullable { crate::types::nullable_java_type(cell.clone()) } else { cell.clone() });
+            let object = named("java.lang.Object", vec![]);
+            assert_eq!(retained.java_ty, if nullable { crate::types::nullable_java_type(object) } else { object });
+            assert_ne!(inline.java_ty, retained.java_ty, "inline input and retained physical read stay distinct");
+        }
+    }
+
+    #[test]
+    fn inline_native_inputs_keep_current_source_backend_and_raw_boundaries() {
+        let reps = RepresentationPlan::default();
+        let default = FactSet::default();
+        for owner in ["Consumer", "java.util.function.Consumer"] {
+            let parent = RustSlotShape::for_storage(named(owner, vec![JavaType::String]));
+            assert!(inline_native_functional_input_shapes(&parent, &default, &reps).is_some());
+            let mut custom = default.clone();
+            custom.hierarchy_overrides.push(crate::facts::HierarchyOverride {
+                type_name: owner.into(),
+                strategy: crate::facts::HierarchyStrategy::ErasedObject,
+                provenance: crate::facts::FactProvenance::UserOverride,
+            });
+            assert!(inline_native_functional_input_shapes(&parent, &custom, &reps).is_none());
+        }
+        for source in [
+            "interface Consumer<T> { void accept(T value); }",
+            "package foreign; interface Function<T,R> { R apply(T value); }",
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let owner = &resolved.program.types[0];
+            let owner_name = owner.name.as_str();
+            let canonical = &owner.source_names.as_ref().expect("retained original source identity").canonical;
+            assert_eq!(canonical, if resolved.program.package.as_deref() == Some("foreign") { "foreign.Function" } else { "Consumer" }, "canonical metadata remains distinct from the published current capability key");
+            let args = vec![JavaType::String; owner.type_params.len()];
+            let source_parent = RustSlotShape::for_storage(named(owner_name, args));
+            assert!(EffectiveFacts::new(&resolved.facts).native_functional_carrier(&source_parent.java_ty).is_none(), "actual source owner premise");
+            assert!(inline_native_functional_input_shapes(&source_parent, &resolved.facts, &reps).is_none());
+        }
+        let raw = RustSlotShape::for_storage(named("java.util.function.Consumer", vec![]));
+        assert!(inline_native_functional_input_shapes(&raw, &default, &reps).is_none());
+        let optional = RustSlotShape::for_storage(named("java.util.Optional", vec![raw.java_ty]));
+        assert!(inline_native_functional_input_shapes(&optional, &default, &reps).is_none());
+        let scalar = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
+        assert!(inline_native_functional_input_shapes(&scalar, &default, &reps).is_none());
+    }
 }

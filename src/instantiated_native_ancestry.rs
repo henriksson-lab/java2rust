@@ -190,6 +190,16 @@ fn select_owner(
     scope: &DeclarationScope<'_>,
     sources: &HashSet<String>,
 ) -> Result<BoundOwner, BindError> {
+    select_owner_with_on_demand(written, scope, sources, true)
+}
+// NAME-only lookup reuses the exact strong-precedence prefix; semantic bound
+// selection always retains its existing on-demand behavior through select_owner.
+fn select_owner_with_on_demand(
+    written: &str,
+    scope: &DeclarationScope<'_>,
+    sources: &HashSet<String>,
+    include_on_demand: bool,
+) -> Result<BoundOwner, BindError> {
     // A qualified name begins with a TypeName when its head resolves to a
     // lexical/imported type. Even `java.util.Spliterator` may denote members
     // of an imported q.java; only an unshadowed prefix denotes package java.
@@ -293,6 +303,11 @@ fn select_owner(
             },
             sources,
         ));
+    }
+    if !include_on_demand {
+        return if written.contains('.') {
+            Err(BindError::UnresolvedQualifiedTypeScope(written.into()))
+        }else{Ok(BoundOwner::External(written.into()))};
     }
     let wildcard: Vec<_> = scope
         .unit
@@ -1437,26 +1452,18 @@ mod native_ancestry_external_binding_tests {
     use super::*;
     #[test]
     fn native_ancestry_qualified_item_without_prefix_authority_is_pending() {
-        let program = crate::parser::parse_java_source("package p; import java.util.Spliterator; abstract class Source implements Spliterator<java.lang.String> {}").program;
-        let h = BoundHierarchy::bind_original_units(&[&program]).unwrap();
-        let parents = h
-            .instantiated_native_parents(h.source_template("p.Source").unwrap())
-            .unwrap();
-        assert!(matches!(
-            native_parent_java_type(&parents[0], &HashMap::new()),
-            Err(BindError::UnresolvedScalarSpelling(JavaType::String))
-        ));
-        // An unrelated single String import cannot restore the spelling that
-        // the parser discarded from the explicit qualified argument.
-        let imported = crate::parser::parse_java_source("package p; import java.util.Spliterator; import java.lang.String; abstract class Source implements Spliterator<java.lang.String> {}").program;
-        let h = BoundHierarchy::bind_original_units(&[&imported]).unwrap();
-        let parents = h
-            .instantiated_native_parents(h.source_template("p.Source").unwrap())
-            .unwrap();
-        assert!(matches!(
-            native_parent_java_type(&parents[0], &HashMap::new()),
-            Err(BindError::UnresolvedScalarSpelling(JavaType::String))
-        ));
+        for source in [
+            "package p; import java.util.Spliterator; abstract class Source implements Spliterator<java.lang.String> {}",
+            "package p; import java.util.Spliterator; import java.lang.String; abstract class Source implements Spliterator<java.lang.String> {}",
+        ] {
+            let program=crate::parser::parse_java_source(source).program;
+            let JavaType::Named{args,..}=crate::parser::parse_hierarchy_type(&program.types[0].implements[0]) else{panic!()};
+            assert_eq!(args,vec![JavaType::Named{name:"java.lang.String".into(),args:vec![]}],"original qualified spelling is retained");
+            let (_,errors)=BoundHierarchy::bind_original_units_partial(&[&program]);
+            assert!(errors.iter().any(|(owner,error)|owner=="p.Source"&&matches!(error,BindError::UnresolvedQualifiedTypeScope(name)if name=="java.lang.String")),"{errors:?}");
+            // Preserving syntax is not a semantic package-prefix certificate;
+            // even a single String import does not prove the head `java`.
+        }
     }
     #[test]
     fn native_ancestry_unknown_enclosing_object_parent_does_not_prove_jdk_root() {
@@ -1578,4 +1585,375 @@ mod native_ancestry_item_binding_tests {
             Err(BindError::UnresolvedExternalTypeBinding(_))
         ));
     }
+}
+
+#[path = "jdk_member_type_names.rs"]
+mod jdk_member_type_names;
+#[path = "jdk_package_type_names.rs"]
+mod jdk_package_type_names;
+
+/// A TYPE-name result only. It cannot be converted into NativeParent,
+/// BoundType, a storage domain or an owning-header/copy capability.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OriginalTypeNameBinding {
+    Source(String),
+    External(String),
+    Binder(OriginalTypeParameterName),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OriginalTypeParameterName {
+    declaration: crate::original_java_authority::OriginalDeclarationId,
+    index: usize,
+    java_name: String,
+}
+impl OriginalTypeParameterName {
+    pub(crate) fn java_name(&self) -> &str { &self.java_name }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OriginalTypeNameRole { Header, Body }
+#[derive(Clone, Debug)]
+struct OriginalNameParent {
+    // Kept verbatim: ignoring arguments for name visibility does not erase
+    // their future owner/substitution/layout obligations.
+    _original_header: String,
+    _selected_owner: String,
+}
+#[derive(Clone, Debug, Default)]
+struct OriginalNameFrame {
+    inherited: BTreeMap<String, Option<String>>,
+    unknown: bool,
+    _parents: Vec<OriginalNameParent>,
+}
+/// Borrows an exact immutable ORIGINAL-unit census. This separate namespace
+/// context never constructs semantic BoundDeclarations or bound type trees.
+/// Generic arguments and bounds remain in the borrowed declarations verbatim;
+/// only selected parent TYPE owners/member-name visibility are examined here.
+#[derive(Clone)]
+struct OriginalPackageSource {
+    canonical: String,
+    package: String,
+    public: bool,
+}
+pub(crate) struct OriginalTypeNameScopes<'a> {
+    scopes: Vec<DeclarationScope<'a>>,
+    sources: HashSet<String>,
+    package_types: BTreeMap<String, OriginalPackageSource>,
+    frames: BTreeMap<String, OriginalNameFrame>,
+}
+impl<'a> OriginalTypeNameScopes<'a> {
+    pub(crate) fn from_original_units(units: &[&'a Program]) -> Result<Self, BindError> {
+        let mut scopes=Vec::new();
+        for unit in units {
+            if let Some(first)=unit.types.first() {
+                let source=first.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
+                    .ok_or_else(||BindError::MissingSourceOwner(first.name.clone()))?.original_source_arc();
+                let parsed=crate::parser::parse_java_source(&source);
+                if parsed.diagnostics.has_errors() || parsed.program != **unit {
+                    return Err(BindError::MissingSourceOwner("non-original TYPE namespace census".into()));
+                }
+            }
+            for ty in &unit.types { inventory(ty,unit,unit.package.as_deref().unwrap_or(""),&[],&BTreeMap::new(),&mut scopes); }
+        }
+        let mut sources=HashSet::new();
+        for scope in &scopes { if !sources.insert(scope.key.clone()) {return Err(BindError::AmbiguousOwner(scope.key.clone()));} }
+        let mut package_types=BTreeMap::new();
+        for scope in &scopes {
+            if !scope.enclosing.is_empty(){continue;}
+            let Some(package)=scope.unit.package.as_deref().filter(|package|!package.is_empty())else{continue};
+            let names=scope.ty.source_names.as_ref().ok_or_else(||BindError::MissingSourceOwner(scope.key.clone()))?;
+            // Package imports select true binary top-level names, never a
+            // nested unnamed source's canonical dots.
+            let entry=OriginalPackageSource{canonical:scope.key.clone(),package:package.into(),public:scope.ty.modifiers.contains(&crate::java_ir::Modifier::Public)};
+            if package_types.insert(names.binary.clone(),entry).is_some(){return Err(BindError::AmbiguousOwner(names.binary.clone()));}
+        }
+        let mut context=Self {scopes,sources,package_types,frames:BTreeMap::new()};
+        let mut states=HashMap::new();
+        for index in 0..context.scopes.len() { context.resolve_names(index,&mut states); }
+        Ok(context)
+    }
+    fn visible_package_sources(&self,scope:&DeclarationScope<'_>)->std::borrow::Cow<'_,HashSet<String>> {
+        if scope.unit.package.as_deref().is_none_or(str::is_empty){return std::borrow::Cow::Borrowed(&self.sources);}
+        // Types in the unnamed package cannot be named/imported from a named
+        // package. Their canonical dots are not external package authority.
+        std::borrow::Cow::Owned(self.scopes.iter().filter(|candidate|candidate.unit.package.as_deref().is_some_and(|package|!package.is_empty())).map(|candidate|candidate.key.clone()).collect())
+    }
+    fn resolve_names(&mut self,index:usize,states:&mut HashMap<String,u8>) {
+        let raw=self.scopes[index].clone();
+        match states.get(&raw.key) {Some(2)=>return,Some(1)|Some(3)=>{self.frames.entry(raw.key).or_default().unknown=true;return},_=>{}}
+        states.insert(raw.key.clone(),1);
+        let mut scope=raw.clone();
+        let mut frame=OriginalNameFrame::default();
+        for owner in &scope.enclosing {
+            let Some(enclosing)=self.scopes.iter().position(|s|&s.key==owner) else {frame.unknown=true;continue};
+            self.resolve_names(enclosing,states);
+            let inherited=self.frames.get(owner).cloned().unwrap_or_else(||OriginalNameFrame{unknown:true,..Default::default()});
+            scope.enclosing_inherited.insert(owner.clone(),(inherited.inherited,inherited.unknown));
+        }
+        // Header lookup excludes the declaration's own future inherited frame.
+        scope.header=true;
+        for edge in raw.ty.extends.iter().chain(&raw.ty.implements) {
+            let Some(written)=original_parent_owner_path(edge) else {frame.unknown=true;continue};
+            let selected=match self.lexical_name(&scope,&written) {
+                Ok(Some(OriginalTypeNameBinding::Source(owner)))=>Some(BoundOwner::Source(owner)),
+                Ok(Some(OriginalTypeNameBinding::External(owner)))=>Some(BoundOwner::External(owner)),
+                Ok(Some(OriginalTypeNameBinding::Binder(_)))|Err(_)=>None,
+                Ok(None)=>original_name_selected_owner(&written,&scope,&self.visible_package_sources(&scope),&self.package_types,&self.scopes,&self.frames).ok(),
+            };
+            let Some(selected)=selected else {frame.unknown=true;continue};
+            let mut members=BTreeMap::new();
+            let owner=match selected {
+                BoundOwner::Source(owner)=>{
+                    let Some(parent)=self.scopes.iter().position(|s|s.key==owner) else {frame.unknown=true;continue};
+                    self.resolve_names(parent,states);
+                    let parent_frame=self.frames.get(&owner).cloned().unwrap_or_else(||OriginalNameFrame{unknown:true,..Default::default()});
+                    members.extend(parent_frame.inherited);frame.unknown|=parent_frame.unknown;
+                    let parent_scope=&self.scopes[parent];
+                    for member in &parent_scope.ty.members {if let Member::Type(child)=member {
+                        let key=source_key(child,&owner);let leaf=key.rsplit('.').next().unwrap().to_string();members.remove(&leaf);
+                        let private=child.modifiers.contains(&crate::java_ir::Modifier::Private);
+                        let visible=parent_scope.ty.kind==crate::java_ir::TypeKind::Interface
+                            || child.modifiers.iter().any(|m|matches!(m,crate::java_ir::Modifier::Public|crate::java_ir::Modifier::Protected))
+                            || parent_scope.unit.package==scope.unit.package;
+                        if !private&&visible {members.insert(leaf,Some(key));}
+                    }}
+                    owner
+                }
+                BoundOwner::Native(facet)=>{
+                    for leaf in ["OfPrimitive","OfInt","OfLong","OfDouble"] {members.insert(leaf.into(),Some(format!("java.util.Spliterator.{leaf}")));}
+                    match facet {NativeFacet::Object=>"java.util.Spliterator",NativeFacet::OfPrimitive=>"java.util.Spliterator.OfPrimitive",NativeFacet::Int=>"java.util.Spliterator.OfInt",NativeFacet::Long=>"java.util.Spliterator.OfLong",NativeFacet::Double=>"java.util.Spliterator.OfDouble"}.into()
+                }
+                BoundOwner::External(owner)=>{
+                    if original_visible_scope_unknown(&scope) {frame.unknown=true;}
+                    match jdk_member_type_names::inherited_types(&owner, scope.unit.package.as_deref()) {
+                        Some(inventory) => members.extend(inventory.iter().map(|(leaf, owner)| ((*leaf).into(), Some((*owner).into())))),
+                        None => frame.unknown=true,
+                    }
+                    owner
+                }
+            };
+            frame._parents.push(OriginalNameParent{_original_header:edge.clone(),_selected_owner:owner});
+            for(name,selected)in members {frame.inherited.entry(name).and_modify(|old|{if old!=&selected {*old=None;}}).or_insert(selected);}
+        }
+        if states.get(&raw.key)==Some(&3) {frame.unknown=true;}
+        self.frames.insert(raw.key.clone(),frame);states.insert(raw.key,2);
+    }
+    fn scope(&self,owner:&str,role:OriginalTypeNameRole)->Result<DeclarationScope<'a>,BindError> {
+        let mut matches=self.scopes.iter().filter(|scope|scope.key==owner);
+        let mut scope=matches.next().cloned().ok_or_else(||BindError::MissingSourceOwner(owner.into()))?;
+        if matches.next().is_some(){return Err(BindError::AmbiguousOwner(owner.into()));}
+        let frame=self.frames.get(owner).ok_or_else(||BindError::MissingSourceOwner(owner.into()))?;
+        scope.inherited_members=frame.inherited.clone();scope.unknown_inherited_scope=frame.unknown;
+        scope.header=role==OriginalTypeNameRole::Header;
+        for enclosing in &scope.enclosing {
+            let frame=self.frames.get(enclosing).ok_or_else(||BindError::MissingSourceOwner(enclosing.clone()))?;
+            scope.enclosing_inherited.insert(enclosing.clone(),(frame.inherited.clone(),frame.unknown));
+        }
+        Ok(scope)
+    }
+    fn publish_name(&self, selected:OriginalTypeNameBinding)->Result<OriginalTypeNameBinding,BindError> {
+        let OriginalTypeNameBinding::Source(owner)=selected else {return Ok(selected)};
+        let declaration=self.scopes.iter().find(|scope|scope.key==owner)
+            .ok_or_else(||BindError::MissingSourceOwner(owner.clone()))?;
+        let names=declaration.ty.source_names.as_ref().ok_or_else(||BindError::MissingSourceOwner(owner.clone()))?;
+        // Canonical source spelling can equal a platform QName (a source
+        // class `java` with nested lang.String). The retained binary alias
+        // denotes the selected SOURCE declaration without changing original
+        // canonical names, declarations or logical callable metadata.
+        if names.binary.is_empty() || self.scopes.iter().filter(|scope|scope.ty.source_names.as_ref().is_some_and(|n|n.binary==names.binary)).count()!=1 {
+            return Err(BindError::AmbiguousOwner(owner));
+        }
+        Ok(OriginalTypeNameBinding::Source(names.binary.clone()))
+    }
+    fn lexical_name(&self, scope:&DeclarationScope<'a>, written:&str)->Result<Option<OriginalTypeNameBinding>,BindError> {
+        let (head,tail)=written.split_once('.').unwrap_or((written,""));
+        for owner in std::iter::once(&scope.key).chain(scope.enclosing.iter().rev()) {
+            let declared=self.scopes.iter().find(|s|&s.key==owner).ok_or_else(||BindError::MissingSourceOwner(owner.clone()))?;
+            if let Some(index)=declared.ty.type_params.iter().position(|name|name==head) {
+                let accessible=scope.binders.get(head).is_some_and(|id|id.owner==BinderOwner::Type(owner.clone())&&id.index==index);
+                if !accessible || !tail.is_empty(){return Err(BindError::AmbiguousOwner(written.into()));}
+                let declaration=declared.ty.source_names.as_ref().and_then(|n|n.original_declaration.clone()).ok_or_else(||BindError::MissingSourceOwner(owner.clone()))?;
+                return Ok(Some(OriginalTypeNameBinding::Binder(OriginalTypeParameterName{declaration,index,java_name:head.into()})));
+            }
+            if owner!=&scope.key || !scope.header {
+                let candidate=format!("{owner}.{head}");
+                if self.sources.contains(&candidate) {
+                    let full=if tail.is_empty(){candidate}else{format!("{candidate}.{tail}")};
+                    if !self.sources.contains(&full){return Err(BindError::MissingSourceOwner(full));}
+                    return Ok(Some(OriginalTypeNameBinding::Source(full)));
+                }
+                let frame=self.frames.get(owner).ok_or_else(||BindError::MissingSourceOwner(owner.clone()))?;
+                if frame.unknown{return Err(BindError::UnresolvedInheritedMemberScope(written.into()));}
+                if let Some(selected)=frame.inherited.get(head) {
+                    let selected=selected.as_ref().ok_or_else(||BindError::AmbiguousOwner(written.into()))?;
+                    let full=if tail.is_empty(){selected.clone()}else{format!("{selected}.{tail}")};
+                    return Ok(Some(if self.sources.contains(&full){OriginalTypeNameBinding::Source(full)}else{OriginalTypeNameBinding::External(full)}));
+                }
+            }
+            if owner.rsplit('.').next()==Some(head) {
+                let full=if tail.is_empty(){owner.clone()}else{format!("{owner}.{tail}")};
+                if !self.sources.contains(&full){return Err(BindError::MissingSourceOwner(full));}
+                return Ok(Some(OriginalTypeNameBinding::Source(full)));
+            }
+        }
+        Ok(None)
+    }
+    pub(crate) fn bind_name(&self,owner:&str,method:Option<&crate::java_ir::MethodDecl>,constructor:Option<&crate::java_ir::ConstructorDecl>,written:&str,role:OriginalTypeNameRole)->Result<OriginalTypeNameBinding,BindError> {
+        let mut scope=self.scope(owner,role)?;
+        let mut direct=None;
+        if let Some(method)=method {
+            if !scope.ty.members.iter().any(|member|matches!(member,Member::Method(actual)if actual==method)){return Err(BindError::MissingSourceOwner(owner.into()));}
+            for(index,name)in method.type_params.iter().enumerate(){
+                if written.contains('.') && written.split('.').next()==Some(name.as_str()) {return Err(BindError::AmbiguousOwner(written.into()));}
+                let id=BinderId{owner:BinderOwner::Method(crate::java_signature::JavaCallableKey::source_method_in_program(scope.unit,scope.ty,method)),index};scope.binders.insert(name.clone(),id);
+                if name==written {
+                    let declaration=method.original_type_context.as_ref().and_then(|context|context.named_declaration_at(method.span,"method_declaration")).cloned().ok_or_else(||BindError::UnboundBinder(BinderId{owner:BinderOwner::Method(crate::java_signature::JavaCallableKey::source_method_in_program(scope.unit,scope.ty,method)),index}))?;
+                    if direct.is_some(){return Err(BindError::AmbiguousOwner(written.into()));}direct=Some(OriginalTypeParameterName{declaration,index,java_name:name.clone()});
+                }
+            }
+        }
+        if let Some(constructor)=constructor {
+            if !scope.ty.members.iter().any(|member|matches!(member,Member::Constructor(actual)if actual==constructor)){return Err(BindError::MissingSourceOwner(owner.into()));}
+            for(index,name)in constructor.type_params.iter().enumerate(){
+                if name==written {
+                    let declaration=constructor.original_type_context.as_ref().and_then(|context|context.named_declaration_at(constructor.span,"constructor_declaration")).cloned().ok_or_else(||BindError::MissingSourceOwner(owner.into()))?;
+                    if direct.is_some(){return Err(BindError::AmbiguousOwner(written.into()));}direct=Some(OriginalTypeParameterName{declaration,index,java_name:name.clone()});
+                }
+                // A constructor binder can also hide the head of a qualified
+                // TYPE name; no bound/member layout is inferred from it.
+                if written.split('.').next()==Some(name.as_str()) && written.contains('.') {return Err(BindError::AmbiguousOwner(written.into()));}
+            }
+        }
+        if let Some(proof)=direct{return Ok(OriginalTypeNameBinding::Binder(proof));}
+        if let Some(selected)=self.lexical_name(&scope,written)? {
+            return self.publish_name(selected);
+        }
+        // A nested type in the unnamed package cannot be imported. Its
+        // canonical dots may still equal an explicit platform import path.
+        // Preserve the import's binary owner instead of borrowing that source
+        // declaration's canonical alias.
+        if let Some(import)=scope.unit.imports.iter().find(|import|!import.is_static&&!import.is_wildcard&&import.path.rsplit('.').next()==Some(written)) {
+            if self.scopes.iter().any(|s|s.key==import.path && s.unit.package.is_none() && s.ty.source_names.as_ref().is_some_and(|n|n.binary!=n.canonical)) {
+                return Ok(OriginalTypeNameBinding::External(import.path.clone()));
+            }
+        }
+        let visible_sources=self.visible_package_sources(&scope);
+        let selected=match original_name_selected_owner(written,&scope,&visible_sources,&self.package_types,&self.scopes,&self.frames) {
+            Ok(owner)=>owner,
+            Err(BindError::UnresolvedQualifiedTypeScope(_)) if written=="java.lang.String" && original_unshadowed_java_prefix(&scope,&visible_sources,&self.package_types)=>BoundOwner::External(written.into()),
+            Err(error)=>return Err(error),
+        };
+        match selected {
+            BoundOwner::Source(name)=>self.publish_name(OriginalTypeNameBinding::Source(name)),
+            BoundOwner::External(name)=>{
+                if original_visible_scope_unknown(&scope){return Err(BindError::UnresolvedInheritedMemberScope(written.into()));}
+                if scope.unit.imports.iter().any(|import|import.is_static&&!import.is_wildcard&&import.path.rsplit('.').next()==written.split('.').next()) {return Err(BindError::UnresolvedExternalTypeBinding(written.into()));}
+                Ok(OriginalTypeNameBinding::External(name))
+            }
+            BoundOwner::Native(_)=>Err(BindError::UnresolvedExternalTypeBinding(written.into())),
+        }
+    }
+}
+// This finite namespace-only catalog never certifies a constructor, method,
+// generic layout, storage placement or native owning-header operation.
+fn original_name_selected_owner(written:&str, scope:&DeclarationScope<'_>, sources:&HashSet<String>, package_types:&BTreeMap<String,OriginalPackageSource>,declarations:&[DeclarationScope<'_>],frames:&BTreeMap<String,OriginalNameFrame>)->Result<BoundOwner,BindError> {
+    match select_owner_with_on_demand(written,scope,sources,false) {
+        Ok(BoundOwner::External(name)) if name==written && !written.contains('.') => {
+            // Single imports beat on-demand imports, including unknown ones.
+            if scope.unit.imports.iter().any(|i|!i.is_wildcard&&i.path.rsplit('.').next()==Some(written)) {
+                return Ok(BoundOwner::External(name));
+            }
+            original_on_demand_owner(written,scope,package_types)
+                .map(|owner|owner.unwrap_or(BoundOwner::External(name)))
+        }
+        Err(BindError::UnresolvedQualifiedTypeScope(_))=>{
+            let (head,tail)=written.split_once('.').ok_or_else(||BindError::UnresolvedQualifiedTypeScope(written.into()))?;
+            match original_on_demand_owner(head,scope,package_types)? {
+                Some(BoundOwner::Source(owner))=>original_source_member_chain(&owner,tail,scope,declarations,frames).map(BoundOwner::Source),
+                Some(_)=>Err(BindError::UnresolvedQualifiedTypeScope(written.into())),
+                None if written.starts_with("java.")&&original_unshadowed_java_prefix(scope,sources,package_types)=>{
+                    if sources.contains(written){Ok(BoundOwner::Source(written.into()))}
+                    else if jdk_member_type_names::inherited_types(written,scope.unit.package.as_deref()).is_some(){Ok(BoundOwner::External(written.into()))}
+                    else{Err(BindError::UnresolvedQualifiedTypeScope(written.into()))}
+                }
+                None=>Err(BindError::UnresolvedQualifiedTypeScope(written.into())),
+            }
+        }
+        result=>result,
+    }
+}
+// A selected package-import SOURCE head is not a package prefix. Every
+// remaining member must be an exact original declaration with current access;
+// inherited lookup uses its existing closed member inventory, never a suffix.
+fn original_source_member_chain(owner:&str,tail:&str,scope:&DeclarationScope<'_>,declarations:&[DeclarationScope<'_>],frames:&BTreeMap<String,OriginalNameFrame>)->Result<String,BindError> {
+    let mut owner=owner.to_string();
+    let caller_nest=scope.enclosing.first().unwrap_or(&scope.key);
+    for member in tail.split('.') {
+        let direct=format!("{owner}.{member}");
+        let selected=if declarations.iter().any(|decl|decl.key==direct&&decl.enclosing.last()==Some(&owner)){direct}else{
+            let frame=frames.get(&owner).filter(|frame|!frame.unknown).ok_or_else(||BindError::UnresolvedInheritedMemberScope(owner.clone()))?;
+            frame.inherited.get(member).and_then(|selected|selected.clone()).ok_or_else(||BindError::UnresolvedExternalTypeBinding(direct.clone()))?
+        };
+        let mut matches=declarations.iter().filter(|decl|decl.key==selected);
+        let declared=matches.next().ok_or_else(||BindError::MissingSourceOwner(selected.clone()))?;
+        if matches.next().is_some(){return Err(BindError::AmbiguousOwner(selected));}
+        let parent=declared.enclosing.last().and_then(|parent|declarations.iter().find(|decl|&decl.key==parent));
+        let implicit_public=parent.is_some_and(|parent|parent.ty.kind==crate::java_ir::TypeKind::Interface);
+        let same_nest=declared.enclosing.first().unwrap_or(&declared.key)==caller_nest;
+        let private=declared.ty.modifiers.contains(&crate::java_ir::Modifier::Private);
+        let visible=same_nest||(!private&&(implicit_public||declared.ty.modifiers.contains(&crate::java_ir::Modifier::Public)||declared.unit.package==scope.unit.package));
+        if !visible{return Err(BindError::UnresolvedExternalTypeBinding(selected));}
+        owner=selected;
+    }
+    Ok(owner)
+}
+fn original_on_demand_owner(written:&str,scope:&DeclarationScope<'_>,package_types:&BTreeMap<String,OriginalPackageSource>)->Result<Option<BoundOwner>,BindError> {
+    use jdk_package_type_names::PackageTypeName;
+    if scope.unit.imports.iter().any(|import|import.is_static&&import.is_wildcard){return Err(BindError::UnresolvedOnDemandTypeScope(written.into()));}
+    let mut packages=std::collections::BTreeSet::from(["java.lang"]);
+    for import in &scope.unit.imports {
+        if import.is_wildcard {packages.insert(import.path.as_str());}
+    }
+    let mut candidates=BTreeMap::new();
+    for package in packages {
+        let binary=format!("{package}.{written}");
+        if let Some(source)=package_types.get(&binary) {
+            if source.public||scope.unit.package.as_deref()==Some(source.package.as_str()) {
+                candidates.insert(binary,BoundOwner::Source(source.canonical.clone()));
+            }
+            // An exact known nonpublic top-level declaration cannot become
+            // an accessible same-binary type through this package import.
+            continue;
+        }
+        match jdk_package_type_names::public_top_level_name(package,written) {
+            Some(PackageTypeName::Present(binary))=>{candidates.insert(binary.into(),BoundOwner::External(binary.into()));}
+            Some(PackageTypeName::ProvenAbsent)=>{},
+            None=>return Err(BindError::UnresolvedOnDemandTypeScope(written.into())),
+        }
+    }
+    match candidates.len() {
+        0=>Ok(None),
+        1=>Ok(candidates.into_values().next()),
+        _=>Err(BindError::AmbiguousOwner(written.into())),
+    }
+}
+fn original_visible_scope_unknown(scope:&DeclarationScope<'_>)->bool {
+    (!scope.header&&scope.unknown_inherited_scope)||scope.enclosing_inherited.values().any(|(_,unknown)|*unknown)
+}
+fn original_unshadowed_java_prefix(scope:&DeclarationScope<'_>,sources:&HashSet<String>,package_types:&BTreeMap<String,OriginalPackageSource>)->bool {
+    if original_visible_scope_unknown(scope)||scope.binders.contains_key("java"){return false;}
+    matches!(select_owner_with_on_demand("java",scope,sources,false),Ok(BoundOwner::External(name))if name=="java")
+        && matches!(original_on_demand_owner("java",scope,package_types),Ok(None))
+}
+fn original_parent_owner_path(header:&str)->Option<String> {
+    let mut depth=0usize;let mut name=String::new();
+    for ch in header.trim().chars(){match ch {
+        '<'=>depth=depth.checked_add(1)?,
+        '>'=>depth=depth.checked_sub(1)?,
+        _ if depth!=0=>{},
+        _ if ch.is_whitespace()=>{},
+        '.'|'$'|'_'=>name.push(ch),
+        _ if ch.is_alphanumeric()=>name.push(ch),
+        _=>return None,
+    }}
+    (depth==0&&!name.is_empty()&&name.split('.').all(|part|!part.is_empty()&&part.chars().next().is_some_and(|c|!c.is_numeric()))).then_some(name)
 }

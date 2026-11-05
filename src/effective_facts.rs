@@ -964,7 +964,7 @@ impl<'a> EffectiveFacts<'a> {
         if self.is_copy_type(java_ty) {
             return OwnedRecoveryCapability::Copy;
         }
-        if matches!(java_ty, JavaType::String) {
+        if self.native_jdk_string_owner(java_ty).is_some() {
             return OwnedRecoveryCapability::ExplicitClone {
                 java_ty: java_ty.clone(),
             };
@@ -992,8 +992,12 @@ impl<'a> EffectiveFacts<'a> {
             .max_by_key(|fact| fact_precedence_key(fact.provenance))
     }
 
+    pub(crate) fn native_jdk_string_owner(&self, java_ty: &JavaType) -> Option<crate::native_jdk_string::NativeJdkStringOwner> {
+        crate::native_jdk_string::owner(java_ty, self)
+    }
+
     pub fn is_string_like_type(&self, java_ty: &JavaType) -> bool {
-        self.type_capabilities_for(java_ty).is_string_like()
+        self.native_jdk_string_owner(java_ty).is_some() || self.type_capabilities_for(java_ty).is_string_like()
     }
 
     pub fn is_copy_type(&self, java_ty: &JavaType) -> bool {

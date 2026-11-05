@@ -1230,11 +1230,12 @@ fn collect_expr_mutations(
 ) {
     match expr {
         Expr::Binary {
-            op: crate::java_ir::BinaryOp::Assign,
+            op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
             left,
             right,
         } => {
             push_write_target(left, out);
+            collect_expr_mutations(left,usage,facts,type_env,method_usage,stored_lambdas,out);
             collect_expr_mutations(
                 right,
                 usage,

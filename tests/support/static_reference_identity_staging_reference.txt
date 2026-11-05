@@ -1,0 +1,5 @@
+static-rebind:true:12
+static-alias:true:12
+static-null:true:12
+static-throw:true:12
+static-identity-staging:ok

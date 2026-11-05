@@ -1,0 +1,10 @@
+compound-location-value:true
+plain-two-locations:true
+array-captured-alias:true
+field-null-order:true
+array-null-order:true
+array-bounds-order:true
+exception-precedence:true
+implicit-narrowing:true
+all-eleven-operators:true
+constructor-value-store:true

@@ -118,7 +118,7 @@ pub struct JavaLocalSequenceSource(
 );
 #[derive(Clone)]
 pub struct JavaSyncSequenceSource(
-    std::sync::Arc<dyn JavaSequenceAccess<Slice = JavaSyncCharSequence> + Send + Sync>,
+    std::sync::Arc<dyn JavaSequenceAccess<Slice = JavaSyncCharSequence> + ::std::marker::Send + ::std::marker::Sync>,
 );
 
 macro_rules! java_sequence_source_dispatch {
@@ -173,7 +173,7 @@ impl JavaLocalCharSequence {
     }
 }
 impl JavaSyncCharSequence {
-    pub fn from_synchronized_provider<T: JavaSequenceProvider<Self> + Send + Sync>(
+    pub fn from_synchronized_provider<T: JavaSequenceProvider<Self> + ::std::marker::Send + ::std::marker::Sync>(
         source: T,
     ) -> Self {
         Self::from_synchronized_source(JavaSequenceProviderAdapter::<T, Self> {
@@ -181,7 +181,7 @@ impl JavaSyncCharSequence {
             view: std::marker::PhantomData,
         })
     }
-    pub fn from_synchronized_source<T: JavaSequenceAccess<Slice = Self> + Send + Sync>(
+    pub fn from_synchronized_source<T: JavaSequenceAccess<Slice = Self> + ::std::marker::Send + ::std::marker::Sync>(
         source: T,
     ) -> Self {
         Self::Source(JavaSyncSequenceSource(std::sync::Arc::new(source)))

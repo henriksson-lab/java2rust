@@ -1,0 +1,3 @@
+nested-value-keeps-initializer-phase:true
+direct-compound-before-later-plain:true
+bare-value-keeps-initializer-order:true

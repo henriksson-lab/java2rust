@@ -15,13 +15,24 @@ fn java_intern_array_runtime_class(name: &str) -> &'static str {
     name
 }
 
+enum JavaLocalArrayOwner {
+    Rc { owner: std::rc::Weak<dyn std::any::Any> },
+    Arc { owner: std::sync::Weak<dyn std::any::Any> },
+}
+
+impl JavaLocalArrayOwner {
+    fn strong_count(&self) -> usize {
+        match self { Self::Rc { owner } => owner.strong_count(), Self::Arc { owner } => owner.strong_count() }
+    }
+}
+
 struct JavaLocalArrayClass {
-    owner: std::rc::Weak<dyn std::any::Any>,
+    owner: JavaLocalArrayOwner,
     name: &'static str,
 }
 
 struct JavaSyncArrayClass {
-    owner: std::sync::Weak<dyn std::any::Any + Send + Sync>,
+    owner: std::sync::Weak<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
     name: &'static str,
 }
 
@@ -81,7 +92,7 @@ pub fn java_register_local_array_class<T: 'static>(
             classes.insert(
                 identity,
                 JavaLocalArrayClass {
-                    owner: std::rc::Rc::downgrade(&erased),
+                    owner: JavaLocalArrayOwner::Rc { owner: std::rc::Rc::downgrade(&erased) },
                     name,
                 },
             );
@@ -90,7 +101,35 @@ pub fn java_register_local_array_class<T: 'static>(
     owner
 }
 
-pub fn java_register_sync_array_class<T: Send + Sync + 'static>(
+/// A local operation view may retain an Arc whose payload is not Send. Keep
+/// its live class evidence on this thread; Arc alone grants no Sync transport.
+pub fn java_register_local_arc_array_class<T: 'static>(
+    owner: std::sync::Arc<T>, name: &str,
+) -> std::sync::Arc<T> {
+    let name = java_intern_array_runtime_class(name);
+    let identity = std::sync::Arc::as_ptr(&owner) as usize;
+    if let Some(previous) = java_array_runtime_class(identity) {
+        assert_eq!(previous, name, "relabeling a live Java array");
+    }
+    java_array_identity_readers().lock().unwrap().entry(std::any::TypeId::of::<std::sync::Arc<T>>())
+        .or_insert(|value| value.downcast_ref::<std::sync::Arc<T>>()
+            .map(|owner| std::sync::Arc::as_ptr(owner) as usize));
+    let erased: std::sync::Arc<dyn std::any::Any> = owner.clone();
+    JAVA_LOCAL_ARRAY_CLASSES.with(|classes| {
+        let mut classes = classes.borrow_mut();
+        if classes.len() % 64 == 0 { classes.retain(|_, entry| entry.owner.strong_count() != 0); }
+        if let Some(previous) = classes.get(&identity) {
+            assert_eq!(previous.name, name, "relabeling a live Java array");
+        } else {
+            classes.insert(identity, JavaLocalArrayClass {
+                owner: JavaLocalArrayOwner::Arc { owner: std::sync::Arc::downgrade(&erased) }, name,
+            });
+        }
+    });
+    owner
+}
+
+pub fn java_register_sync_array_class<T: ::std::marker::Send + ::std::marker::Sync + 'static>(
     owner: std::sync::Arc<T>,
     name: &str,
 ) -> std::sync::Arc<T> {
@@ -99,7 +138,7 @@ pub fn java_register_sync_array_class<T: Send + Sync + 'static>(
     java_array_identity_readers().lock().unwrap().entry(std::any::TypeId::of::<std::sync::Arc<T>>())
         .or_insert(|value| value.downcast_ref::<std::sync::Arc<T>>()
             .map(|owner| std::sync::Arc::as_ptr(owner) as usize));
-    let erased: std::sync::Arc<dyn std::any::Any + Send + Sync> = owner.clone();
+    let erased: std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync> = owner.clone();
     let mut classes = java_sync_array_classes().lock().unwrap();
     if classes.len() % 64 == 0 {
         classes.retain(|_, entry| entry.owner.strong_count() != 0);
@@ -156,7 +195,7 @@ pub fn java_inherit_local_array_class<T: 'static>(
     }
 }
 
-pub fn java_inherit_sync_array_class<T: Send + Sync + 'static>(
+pub fn java_inherit_sync_array_class<T: ::std::marker::Send + ::std::marker::Sync + 'static>(
     owner: std::sync::Arc<T>,
     source: Option<*const ()>,
 ) -> std::sync::Arc<T> {
@@ -194,7 +233,7 @@ pub fn java_collection_to_local_existing_array<T: 'static>(
     )
 }
 
-pub fn java_collection_to_sync_existing_array<T: Send + Sync + 'static>(
+pub fn java_collection_to_sync_existing_array<T: ::std::marker::Send + ::std::marker::Sync + 'static>(
     values: Vec<Option<T>>,
     destination: std::sync::Arc<std::sync::Mutex<Vec<Option<T>>>>,
     fresh_class: &'static str,

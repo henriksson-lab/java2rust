@@ -358,6 +358,11 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    let source_view = representations.current_source_slot_view(shape, facts);
+    let shape = source_view.as_ref().unwrap_or(shape);
+    if let Some(projected) = crate::native_jdk_string::projected_slot(shape, &effective_facts) {
+        return rust_type_for_slot_with_effective_facts_and_representations(&projected, facts, effective_facts, representations);
+    }
     if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
     if let Some(rendered)=native_consumer_write_slot_rust_type(shape,facts,representations,|child|
         rust_type_for_slot_with_effective_facts_and_representations(child,facts,effective_facts,representations)) {return rendered;}
@@ -738,6 +743,9 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(projected) = crate::native_jdk_string::projected_slot(shape, facts) {
+        return rust_type_for_slot_with_effective_facts(&projected, facts);
+    }
     if let Some(rendered) = source_array_query_slot_rust_type(shape) {return rendered;}
     if let Some(rendered)=native_consumer_write_slot_rust_type(shape,facts.base_facts(),&RepresentationPlan::default(),|child|
         rust_type_for_slot_with_effective_facts(child,facts)) {return rendered;}
@@ -1594,6 +1602,12 @@ pub fn slot_value_rust_type_policy_with_effective_facts(
             }
         }
         (ViewShape::Str, _, JavaType::String)
+            if facts.native_jdk_string_owner(&shape.java_ty).is_none() =>
+        {
+            SlotValueRustTypePolicy::ConcreteDispatch { java_ty: JavaType::Unknown(
+                "compile_error!(\"native String text view requires a selected compatible header backend\")".into()) }
+        }
+        (ViewShape::Str, _, JavaType::String)
             if facts.uses_java_string_identity_representation() =>
         {
             SlotValueRustTypePolicy::StringReferenceView
@@ -1955,6 +1969,7 @@ fn relocate_result_projection_inside_storage(
     expr: RustExpr,
 ) -> RustExpr {
     match expr {
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(relocate_result_projection_inside_storage(placement, *expr)),
         RustExpr::Shaped {
             shape: RustExprShape::ResultPropagated,
             actual,
@@ -2017,6 +2032,10 @@ fn storage_placement_wrapped_payload(
 }
 
 fn storage_wrapper_new_call_inner(expr: RustExpr, wrapper: &str) -> Option<RustExpr> {
+    let expr = expr.into_unshaped();
+    if let RustExpr::WithRuntime { expr, needs } = expr {
+        return storage_wrapper_new_call_inner(*expr, wrapper).map(|value| needs.preserve(value));
+    }
     let RustExpr::Call { function, mut args } = expr.into_unshaped() else {
         return None;
     };
@@ -2150,6 +2169,7 @@ pub fn slot_default_value_policy_with_effective_facts(
     match (&shape.ownership, &shape.view, &shape.java_ty) {
         (OwnershipShape::SharedBorrow, ViewShape::Str, _) if content.string_content() => {
             if shape.java_ty == JavaType::String && facts.uses_java_string_identity_representation()
+                && facts.native_jdk_string_owner(&shape.java_ty).is_some()
             {
                 SlotDefaultValuePolicy::EmptyStringReferenceView
             } else {
@@ -2173,6 +2193,7 @@ pub fn slot_default_value_policy_with_effective_facts(
         }
         (_, _, JavaType::Primitive(_)) => SlotDefaultValuePolicy::PrimitiveNumericZero,
         (OwnershipShape::Owned, ViewShape::Native, JavaType::String) => {
+            if facts.native_jdk_string_owner(&shape.java_ty).is_none() {return SlotDefaultValuePolicy::DefaultTrait;}
             if facts.uses_java_string_identity_representation() {
                 SlotDefaultValuePolicy::EmptyIdentityString
             } else {
@@ -2381,6 +2402,8 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    let source_view = representations.current_source_java_type(ty, effective_facts.base_facts());
+    let ty = source_view.as_ref().unwrap_or(ty);
     if let Some(payload) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, &effective_facts) {
         let payload = crate::types::nullable_element_type(&payload).unwrap_or(payload);
         return RustType::Option(Box::new(rust_type_for_java_generic_arg_with_representations(
@@ -2913,6 +2936,11 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     if let JavaType::Nullable(inner) = ty {
         return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
     }
+    if facts.native_jdk_string_owner(ty).is_some() {
+        return NativeJavaRustTypePolicy::Direct {
+            ty: if facts.uses_java_string_identity_representation() { RustType::Named("JavaString".into()) } else { RustType::String },
+        };
+    }
     if let Some(element_ty) = crate::stdlib::canonical_native_optional_payload_type_with_effective_facts(ty, facts) {
         let element_ty = crate::types::nullable_element_type(&element_ty).unwrap_or(element_ty);
         return NativeJavaRustTypePolicy::Optional { element_ty };
@@ -3224,12 +3252,15 @@ pub fn native_java_rust_type_policy_with_effective_facts(
         JavaType::Primitive(PrimitiveType::Double) => {
             NativeJavaRustTypePolicy::Direct { ty: RustType::F64 }
         }
-        JavaType::String => NativeJavaRustTypePolicy::Direct {
-            ty: if facts.uses_java_string_identity_representation() {
-                RustType::Named("JavaString".to_string())
-            } else {
-                RustType::String
-            },
+        JavaType::String => {
+            // The positive default-backend branch returned above. An exact
+            // override must select its existing mapped ABI, never silently
+            // regain JavaString by using the intrinsic spelling.
+            if let Some(ty)=external_crate_mapped_named_rust_type("java.lang.String",&[],facts) {
+                NativeJavaRustTypePolicy::Direct{ty}
+            }else{
+                NativeJavaRustTypePolicy::UnknownRaw{raw:"compile_error!(\"native String backend requires a selected compatible header mapping\")".into()}
+            }
         },
         JavaType::Array(_) => NativeJavaRustTypePolicy::ArrayRequiresSequenceElement,
         JavaType::Named { name, args }
@@ -4594,6 +4625,22 @@ pub(crate) fn builtin_or_conservative_erased_external_representation(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn storage_wrapper_extraction_preserves_interleaved_runtime_annotations() {
+        use crate::runtime_support::{RuntimeNeed, RuntimeNeeds};
+        for ordering in 0..3 {
+            let base = RustExpr::Call { function: Box::new(RustExpr::path(["std", "rc", "Rc", "new"])), args: vec![RustExpr::Var("payload".into())] };
+            let needs = RuntimeNeeds::one(RuntimeNeed::ErasedSequenceFactories);
+            let value = match ordering {
+                0 => RustExpr::shaped(RustExprShape::Borrowed, needs.preserve(base)),
+                1 => needs.preserve(RustExpr::shaped(RustExprShape::Borrowed, base)),
+                _ => RustExpr::shaped(RustExprShape::Borrowed, needs.preserve(RustExpr::shaped(RustExprShape::Borrowed, base))),
+            };
+            let extracted = storage_wrapper_new_call_inner(value, "std::rc::Rc").expect("same physical call under transparent metadata");
+            assert_eq!(crate::emit::emit_expr(&extracted), "payload");
+            assert!(RuntimeNeeds::of_expr(&extracted).contains(RuntimeNeed::ErasedSequenceFactories));
+        }
+    }
     // Test-only physical-tree notation. Java parser source snippets remain Java.
     fn storage_type(text: &str) -> crate::java_ir::JavaType {
         fn project(ty: crate::java_ir::JavaType) -> crate::java_ir::JavaType {

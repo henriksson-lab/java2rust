@@ -302,6 +302,7 @@ pub(crate) fn apply_argument_null_exception(expr: RustExpr, exception: &RustExpr
             actual,
             expr: Box::new(apply_argument_null_exception(*expr, exception)),
         },
+        RustExpr::WithRuntime { expr, needs } => needs.preserve(apply_argument_null_exception(*expr, exception)),
         RustExpr::Try(expr) => {
             RustExpr::Try(Box::new(apply_argument_null_exception(*expr, exception)))
         }
@@ -388,6 +389,7 @@ impl ParameterNullDiagnostic {
                 actual,
                 expr: Box::new(self.apply(*expr)),
             },
+            RustExpr::WithRuntime { expr, needs } => needs.preserve(self.apply(*expr)),
             RustExpr::Try(expr) => RustExpr::Try(Box::new(self.apply(*expr))),
             RustExpr::Grouped(expr) => RustExpr::Grouped(Box::new(self.apply(*expr))),
             RustExpr::Unary { op, expr } => RustExpr::Unary {

@@ -418,7 +418,7 @@ fn stmt_has_integer_div_rem_expr(stmt: &Stmt) -> bool {
 fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
     match expr {
         Expr::Binary { op, left, right } => {
-            matches!(op, BinaryOp::Div | BinaryOp::Rem)
+            matches!(op.arithmetic_operator(), BinaryOp::Div | BinaryOp::Rem)
                 || expr_has_integer_div_rem_expr(left)
                 || expr_has_integer_div_rem_expr(right)
         }
@@ -515,9 +515,12 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
 fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
     match expr {
         Expr::Binary { op, left, right } => {
-            let operation_can_throw = matches!(op, BinaryOp::Div | BinaryOp::Rem)
+            let operation_can_throw = matches!(op.arithmetic_operator(), BinaryOp::Div | BinaryOp::Rem)
                 && !matches!(
-                    crate::types::infer_expr_type(expr, env),
+                    match op {
+                        BinaryOp::CompoundAssign(operation)=>crate::types::compound_assignment_computation_type(*operation,left,right,env),
+                        _=>crate::types::infer_expr_type(expr,env),
+                    },
                     JavaType::Primitive(
                         crate::java_ir::PrimitiveType::Float
                             | crate::java_ir::PrimitiveType::Double
@@ -873,9 +876,11 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         None,
         block_has_unhandled_nullable_array_length,
     );
+    let typed_source_field_effects = typed_source_instance_field_throw_callables(program, call_graph, facts, signatures, representations);
     for key in nullable_receiver_throw_callables(program, signatures, facts)
         .into_iter()
         .chain(nullable_array_lengths)
+        .chain(typed_source_field_effects.callables.iter().cloned())
     {
         let entry = callables.entry(key).or_default();
         if !entry.returns_result {
@@ -1169,7 +1174,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
                 FallibilityReason::CheckedNativeArithmeticThrow,
             ),
             (
-                !nullable_params.is_empty()
+                signatures.is_none() && !nullable_params.is_empty()
                     && block_has_unhandled_nullable_receiver_deref(body, &nullable_params),
                 FallibilityReason::NullReceiverThrow,
             ),
@@ -1208,6 +1213,15 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
         solve_iterations += 1;
         let mut changed = false;
         for edge in call_graph.edges() {
+            if edge.kind() == crate::usage::CallGraphEdgeKind::LambdaBody
+                && typed_source_field_effects.source_creations.contains(edge.callee())
+                && !call_graph.is_eager_source_callback_body(edge.callee())
+                && matches!(edge.callee(), CallableKey::Lambda { owner, .. } if owner.as_ref() == edge.caller())
+            {
+                // A lexical creation edge is not invocation. Formal callback
+                // contracts have a different caller and still propagate.
+                continue;
+            }
             match edge.kind() {
                 crate::usage::CallGraphEdgeKind::HandledExceptionBoundary
                 | crate::usage::CallGraphEdgeKind::AnonymousClassMethod => continue,
@@ -2736,7 +2750,7 @@ fn block_has_unhandled_native_array_copy_effect(
                 if let Expr::New { ty, args, body: None, .. } = expr {
                     use crate::call_plan::NativeStringNewTarget;
                     let plan = crate::call_plan::plan_native_string_constructor(
-                        ty, args.len(), Some((args, env.type_env())),
+                        ty, args.len(), Some((args, env.type_env())), facts,
                     );
                     found |= match plan {
                         Some(NativeStringNewTarget::FromChars) => thrown == "NullPointerException",
@@ -3060,6 +3074,20 @@ fn block_has_unhandled_nullable_boolean_unboxing(
                     crate::expr_shape::infer_expr_shape_with_context(target, env, ctx).java_ty
                         == JavaType::Primitive(PrimitiveType::Boolean));
             if expects_boolean && nullable_boolean(node, env) { found = true; return; }
+            if let Expr::Binary {op:BinaryOp::CompoundAssign(operation),left,right}=node {
+                let effective=crate::effective_facts::EffectiveFacts::new(facts);
+                let left_shape=crate::expr_shape::infer_expr_shape_with_context(left,env,ctx);
+                let right_shape=crate::expr_shape::infer_expr_shape_with_context(right,env,ctx);
+                let concat=matches!(operation,crate::java_ir::CompoundAssignmentOp::Add)
+                    && (crate::native_jdk_string::slot_owner(&left_shape,&effective).is_some()
+                        || crate::native_jdk_string::slot_owner(&right_shape,&effective).is_some());
+                if !concat && [&left_shape,&right_shape].iter().any(|shape|
+                    shape.optional_element_type().is_some()
+                        && (effective.native_boxed_number_primitive(&shape.java_ty).is_some()
+                            || effective.native_boxed_boolean(&shape.java_ty))) {
+                    found=true;return;
+                }
+            }
             match node {
                 Expr::Binary { op: BinaryOp::And | BinaryOp::Or, left, right } => {
                     found = nullable_boolean(left, env) || nullable_boolean(right, env);
@@ -3390,7 +3418,7 @@ fn block_has_unhandled_erased_array_store(
                 found = true;
             }
             if let Expr::Binary {
-                op: crate::java_ir::BinaryOp::Assign,
+                op: crate::java_ir::BinaryOp::Assign | crate::java_ir::BinaryOp::CompoundAssign(_),
                 left,
                 ..
             } = site
@@ -3438,6 +3466,687 @@ fn block_has_unhandled_checked_cast(
             learn: Some(&learn),
         },
     )
+}
+
+/// Source field dereferences need the receiver's current value shape, not a
+/// nullable parameter-name approximation. Keep this source-aware context local
+/// to this effect family: other immediate-effect queries retain their contexts.
+#[derive(Default)]
+struct TypedSourceFieldEffects {
+    callables: Vec<CallableKey>,
+    source_creations: HashSet<CallableKey>,
+}
+
+#[derive(Default)]
+struct SourceFieldReplayResults {
+    callables: std::cell::RefCell<Vec<CallableKey>>,
+    source_creations: std::cell::RefCell<HashSet<CallableKey>>,
+    visited_synthetics: std::cell::RefCell<HashSet<CallableKey>>,
+}
+
+fn typed_source_instance_field_throw_callables(
+    program: &Program,
+    call_graph: &CallGraph,
+    facts: &FactSet,
+    signatures: Option<&crate::signature::SignaturePlan>,
+    representations: Option<&crate::representation::RepresentationPlan>,
+) -> TypedSourceFieldEffects {
+    let Some(signatures) = signatures else { return TypedSourceFieldEffects::default(); };
+    let mut types = Vec::new();
+    for ty in &program.types { collect_type_decls(ty, &mut types); }
+    let symbols = crate::resolve::source_symbols_from_program(program);
+    let external_index = facts.external_lookup_index();
+    let base_ctx = crate::expr_shape::ExprShapeContext::new(
+        Some(signatures), representations, Some(facts),
+    ).with_external_index(&external_index);
+    let mut keys = Vec::new();
+    let deferred_keys = SourceFieldReplayResults::default();
+    let sites = call_graph.validate_source_lambda_sites(program);
+    for ty in &types {
+        let owner = ty.source_names.as_ref().map(|names| names.canonical.as_str())
+            .unwrap_or(&ty.name);
+        let ctx = base_ctx.with_source_context(&symbols, Some(owner));
+        for member in &ty.members {
+            let (key, body, mut env, locals, return_shape) = match member {
+                Member::Method(method) => {
+                    let (Some(body), Some(signature)) = (
+                        method.body.as_ref(), signatures.method_signature(ty, method),
+                    ) else { continue; };
+                    (CallableKey::source_method_for_type(ty, method), body,
+                        crate::expr_shape::shape_env_for_method(ty, method, signature, signatures),
+                        signature.locals(), signature.return_shape())
+                }
+                Member::Constructor(ctor) => {
+                    let (Some(body), Some(signature)) = (
+                        ctor.body.as_ref(), signatures.constructor_signature(ty, ctor),
+                    ) else { continue; };
+                    (CallableKey::source_constructor_for_type(ty, ctor), body,
+                        crate::expr_shape::shape_env_for_constructor(ty, ctor, signature, signatures),
+                        signature.locals(), None)
+                }
+                Member::Field(field) => {
+                    if let (Some(initializer), Some(sites)) = (&field.initializer, &sites) {
+                        let mut env = crate::expr_shape::shape_env_for_type(ty, signatures);
+                        seed_source_field_effect_inherited_fields(&mut env, ty, signatures, program, representations);
+                        let creator = CallableKey::FieldInitializer {
+                            type_name: crate::java_signature::JavaOwnerKey::source_type(ty),
+                            field_name: field.name.clone(),
+                        };
+                        let target = signatures.required_declared_field_shape(ty, field);
+                        collect_typed_source_field_lambdas_in_expr(
+                            initializer, Some(&target), signatures.field_initializer_locals(ty, field), &creator, &env, ctx, program, call_graph, sites,
+                            signatures, &symbols, &types, &SourceFieldReceiverScope::default(), &deferred_keys,
+                        );
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            seed_source_field_effect_inherited_fields(&mut env, ty, signatures, program, representations);
+            if let Some(outer) = facts.captures.outer_this_type_for_type(&ty.name)
+                && let Some(outer_decl) = crate::inherited_members::find_type_decl_for_owner_context(
+                    program, &ty.name, outer,
+                )
+            {
+                let mut outer_env = crate::expr_shape::shape_env_for_type(outer_decl, signatures);
+                seed_source_field_effect_inherited_fields(&mut outer_env, outer_decl, signatures, program, representations);
+                env.seed_lexical_outer_instance_fields(&outer_env);
+            }
+            if let Some(sites) = &sites {
+                collect_typed_source_field_lambda_effects(
+                    body, return_shape, &key, &env, ctx, locals, program, call_graph, sites,
+                    signatures, &symbols, &types, &SourceFieldReceiverScope::default(), &deferred_keys,
+                );
+            }
+            if block_has_unhandled_typed_source_field_deref(
+                body, &env, ctx, locals, signatures, &symbols, &types, &SourceFieldReceiverScope::default(),
+            ) { keys.push(key); }
+        }
+    }
+    // Deferred bodies execute under their own call-graph keys. A resolved
+    // owner() call has a current signature even without a lexical capture.
+    // Do not substitute the creator's locals for unproved captured bindings:
+    // this iterator publishes cloned bodies/parameters, not creation-site envs.
+    for (key, params, body) in call_graph.synthetic_callable_bodies().filter(|_| sites.is_some()) {
+        if deferred_keys.visited_synthetics.borrow().contains(key) { continue; }
+        let Some(owner) = source_field_callable_owner(key) else { continue; };
+        let Some(ty) = exact_source_field_owner_decl(&types, owner) else { continue; };
+        let source_owner = ty.source_names.as_ref().map(|names| names.canonical.as_str())
+            .unwrap_or(&ty.name);
+        let ctx = base_ctx.with_source_context(&symbols, Some(source_owner));
+        let mut env = crate::expr_shape::ShapeEnv::new();
+        for (index, name) in ty.type_params.iter().enumerate() {
+            env.insert_type_param_declaration(name.clone(), ty.type_param_bounds.get(index).cloned().flatten());
+        }
+        let input_shapes = source_field_synthetic_input_shapes(key, params, call_graph, program, signatures, &types)
+            .or_else(|| source_field_native_formal_inputs(key, call_graph, program, signatures, &types, ctx));
+        for (index, param) in params.iter().enumerate() {
+            let shape = input_shapes.as_ref().and_then(|shapes| shapes.get(index)).cloned()
+                .unwrap_or_else(|| crate::shape_projection::project_java_value_shape(representations, param.ty.clone()));
+            env.insert_param_shape_with_java_type(param.name.clone(), shape.clone(), param.ty.clone());
+            env.insert_param_shape_with_java_type(param.source_name.clone(), shape, param.ty.clone());
+        }
+        if block_has_unhandled_typed_source_field_deref(
+            body, &env, ctx, &[], signatures, &symbols, &types, &source_field_synthetic_fallback_scope(key),
+        ) { keys.push(key.clone()); }
+    }
+    keys.extend(deferred_keys.callables.into_inner());
+    TypedSourceFieldEffects { callables: keys, source_creations: deferred_keys.source_creations.into_inner() }
+}
+
+#[derive(Clone)]
+enum SourceFieldCreationTarget {
+    Slot(crate::slot_shape::RustSlotShape),
+    Assignment(Expr),
+}
+
+/// Only wrappers that preserve the selected assignment/return target carry
+/// its input schema to a nested lambda. Never lend a surrounding target to an
+/// unrelated lambda in a call argument or anonymous method body.
+fn source_field_lambda_creation_target(
+    root: &Expr, site: &Expr, target: Option<&crate::slot_shape::RustSlotShape>,
+    env: &crate::expr_shape::ShapeEnv, ctx: crate::expr_shape::ExprShapeContext<'_>,
+) -> Option<crate::slot_shape::RustSlotShape> {
+    if std::ptr::eq(root, site) { return target.cloned(); }
+    match root {
+        Expr::Cast { ty, expr } => {
+            let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations()?, ty.clone());
+            source_field_lambda_creation_target(expr, site, Some(&shape), env, ctx)
+        }
+        Expr::Ternary { then_expr, else_expr, .. } =>
+            source_field_lambda_creation_target(then_expr, site, target, env, ctx)
+                .or_else(|| source_field_lambda_creation_target(else_expr, site, target, env, ctx)),
+        Expr::Binary { op: BinaryOp::Assign, left, right } => {
+            let shape = crate::expr_shape::infer_assignment_target_shape_with_context(left, env, ctx)?;
+            source_field_lambda_creation_target(right, site, Some(&shape), env, ctx)
+        }
+        _ => None,
+    }
+}
+
+fn source_field_native_creation_inputs(
+    target: &crate::slot_shape::RustSlotShape,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+) -> Option<Vec<crate::slot_shape::RustSlotShape>> {
+    crate::shape_projection::inline_native_functional_input_shapes(target, ctx.facts()?, ctx.representations()?)
+}
+
+fn source_field_source_sam_result(
+    key: &CallableKey, graph: &CallGraph, _program: &Program,
+    signatures: &crate::signature::SignaturePlan, types: &[&TypeDecl],
+) -> Option<crate::slot_shape::RustSlotShape> {
+    let mut result = None;
+    for edge in graph.edges().iter().filter(|edge| edge.callee() == key
+        && matches!(edge.kind(), crate::usage::CallGraphEdgeKind::CallbackContractEquality
+            | crate::usage::CallGraphEdgeKind::AnonymousOverrideContract)) {
+        let CallableKey::Method { type_name, .. } = edge.caller() else { continue; };
+        let owner = exact_source_field_owner_decl(types, type_name.as_str())?;
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method), _ => None,
+        })?;
+        let shape = signatures.method_signature(owner, method)?.return_shape()?.clone();
+        if result.as_ref().is_some_and(|prior| prior != &shape) { return None; }
+        result = Some(shape);
+    }
+    result
+}
+
+fn source_field_native_formal_inputs(
+    key: &CallableKey, graph: &CallGraph, program: &Program,
+    signatures: &crate::signature::SignaturePlan, types: &[&TypeDecl],
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+) -> Option<Vec<crate::slot_shape::RustSlotShape>> {
+    let mut selected = None;
+    for edge in graph.edges().iter().filter(|edge| edge.callee() == key) {
+        let CallableKey::CallbackParameter { owner: callable, index } = edge.caller() else { continue; };
+        let owner_name = source_field_callable_owner(callable)?;
+        let owner = exact_source_field_owner_decl(types, owner_name)?;
+        let shape = match callable.as_ref() {
+            CallableKey::Method { .. } => {
+                let method = owner.members.iter().find_map(|member| match member {
+                    Member::Method(method) if CallableKey::source_method_for_type(owner, method) == **callable => Some(method), _ => None,
+                })?;
+                signatures.method_signature(owner, method)?.params().get(*index)?.shape()
+            }
+            CallableKey::Constructor { .. } => {
+                let ctor = owner.members.iter().find_map(|member| match member {
+                    Member::Constructor(ctor) if CallableKey::source_constructor_for_type(owner, ctor) == **callable => Some(ctor), _ => None,
+                })?;
+                signatures.constructor_signature(owner, ctor)?.params().get(*index)?.shape()
+            }
+            _ => continue,
+        };
+        // This is the callback BODY's accepted input ABI, even when the
+        // completed value is stored in a retained native facade. Its erased
+        // physical invocation/read projection is a different contract.
+        let shapes = source_field_native_creation_inputs(shape, ctx)?;
+        if selected.as_ref().is_some_and(|prior| prior != &shapes) { return None; }
+        selected = Some(shapes);
+    }
+    let _ = program;
+    selected
+}
+
+/// An unlifted anonymous body does not inherit the creator's `this` or a
+/// same-named captured binding for one of its own fields. This mask grants no
+/// field/type/shape authority; unresolved own storage stays an opaque frontier.
+#[derive(Clone, Default)]
+struct SourceFieldReceiverScope {
+    opaque_this: bool,
+    opaque_fields: HashSet<String>,
+    lexical_bindings: HashSet<crate::binding_id::BindingId>,
+}
+
+fn source_field_anonymous_scope(
+    scope: &SourceFieldReceiverScope, members: &[Member],
+) -> SourceFieldReceiverScope {
+    let mut scope = scope.clone();
+    scope.opaque_this = true;
+    for member in members {
+        if let Member::Field(field) = member {
+            scope.opaque_fields.insert(field.name.clone());
+            scope.opaque_fields.insert(crate::parser::to_snake_case(&field.name));
+        }
+    }
+    scope
+}
+
+fn source_field_receiver_is_opaque(
+    receiver: &Expr,
+    env: &crate::expr_shape::ShapeEnv,
+    scope: &SourceFieldReceiverScope,
+) -> bool {
+    let mut opaque = false;
+    crate::semantic_analysis::walk_expr_outside_lambdas(receiver, &mut |node| match node {
+        Expr::This | Expr::Super => opaque |= scope.opaque_this,
+        Expr::Call { receiver: None, resolved, .. } => opaque |= scope.opaque_this
+            && !resolved.as_ref().is_some_and(|call| call.kind == crate::java_ir::CallKind::Static),
+        Expr::Var(name) if scope.opaque_fields.contains(name)
+            || scope.opaque_fields.contains(&crate::parser::to_snake_case(name)) => {
+            opaque |= !env.binding_id(name).is_some_and(|binding| scope.lexical_bindings.contains(binding));
+        }
+        _ => {},
+    });
+    opaque
+}
+
+fn source_field_scope_with_body_bindings(
+    scope: &SourceFieldReceiverScope, body: &Block,
+) -> SourceFieldReceiverScope {
+    let mut scope = scope.clone();
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+        Stmt::VarDecl { binding: Some(binding), .. }
+        | Stmt::EnhancedFor { binding: Some(binding), .. } => { scope.lexical_bindings.insert(binding.clone()); },
+        Stmt::Try { catches, .. } => for catch in catches {
+            if let Some(binding) = &catch.binding { scope.lexical_bindings.insert(binding.clone()); }
+        },
+        _ => {},
+    });
+    scope
+}
+
+fn seed_source_field_effect_inherited_fields(
+    env: &mut crate::expr_shape::ShapeEnv,
+    ty: &TypeDecl,
+    signatures: &crate::signature::SignaturePlan,
+    program: &Program,
+    representations: Option<&crate::representation::RepresentationPlan>,
+) {
+    let mut seen: HashSet<_> = ty.members.iter().filter_map(|member|
+        if let Member::Field(field) = member { Some(field.name.clone()) } else { None }).collect();
+    for inherited in crate::inherited_members::inherited_instance_fields_for_type(ty, program) {
+        let field = inherited.field();
+        if !seen.insert(field.name.clone()) { continue; }
+        let Some(declaring) = crate::inherited_members::find_type_decl_for_owner_context(
+            program, &ty.name, inherited.declaring_type(),
+        ) else { continue; };
+        let bindings = crate::inherited_members::source_ancestor_type_arguments(program, ty, declaring)
+            .unwrap_or_default();
+        let java_ty = crate::resolve::substitute_method_type_variables(&field.ty, &bindings);
+        let shape = signatures.field_shape(inherited.declaring_type(), &field.name)
+            .map(|shape| crate::shape_projection::specialize_slot_shape_java_type(shape, &java_ty))
+            .unwrap_or_else(|| crate::shape_projection::project_java_value_shape(representations, java_ty));
+        env.insert_field_shape(field.name.clone(), shape);
+    }
+}
+
+/// Use the same settled input ABI as the selected source SAM trait producer.
+/// The graph's synthetic Param.ty is a declaration descriptor, not proof of
+/// the null domain accepted by that SAM after invocation-flow solving.
+fn source_field_synthetic_input_shapes(
+    key: &CallableKey,
+    params: &[crate::java_ir::Param],
+    graph: &CallGraph,
+    program: &Program,
+    signatures: &crate::signature::SignaturePlan,
+    types: &[&TypeDecl],
+) -> Option<Vec<crate::slot_shape::RustSlotShape>> {
+    let mut selected = None;
+    for edge in graph.edges().iter().filter(|edge|
+        edge.callee() == key && matches!(edge.kind(),
+            crate::usage::CallGraphEdgeKind::CallbackContractEquality
+                | crate::usage::CallGraphEdgeKind::AnonymousOverrideContract))
+    {
+        let CallableKey::Method { type_name, .. } = edge.caller() else { continue; };
+        let owner = exact_source_field_owner_decl(types, type_name.as_str())?;
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method),
+            _ => None,
+        })?;
+        if signatures.method_signature(owner, method).is_none() || method.params.len() != params.len() { return None; }
+        let shapes = crate::representation_lowering::trait_method_param_shape_plan(owner, method, program, signatures)
+            .into_iter().zip(params).map(|(shape, param)|
+                crate::shape_projection::specialize_slot_shape_java_type(&shape, &param.ty)).collect::<Vec<_>>();
+        match &selected {
+            Some(prior) if prior != &shapes => return None,
+            Some(_) => {},
+            None => selected = Some(shapes),
+        }
+    }
+    selected
+}
+
+// Replay the original source site under its real lexical environment. The
+// graph lookup validates both immutable program identity and the immediate
+// creator key, so identical lambda text in different scopes is never matched.
+fn collect_typed_source_field_lambda_effects(
+    body: &Block,
+    return_shape: Option<&crate::slot_shape::RustSlotShape>,
+    creator: &CallableKey,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    locals: &[crate::signature::LocalPlan],
+    program: &Program,
+    graph: &CallGraph,
+    sites: &crate::usage::SourceLambdaSitesLease<'_>,
+    signatures: &crate::signature::SignaturePlan,
+    symbols: &crate::resolve::SourceSymbols,
+    types: &[&TypeDecl],
+    scope: &SourceFieldReceiverScope,
+    keys: &SourceFieldReplayResults,
+) {
+    let mut targets = HashMap::new();
+    crate::semantic_analysis::walk_block_stmts(body, &mut |stmt| match stmt {
+        Stmt::Return(Some(value)) => if let Some(shape) = return_shape {
+            targets.insert(value as *const Expr, SourceFieldCreationTarget::Slot(shape.clone()));
+        },
+        Stmt::VarDecl { initializer: Some(value), binding: Some(binding), .. } =>
+            if let Some(shape) = signatures.local_shape_by_binding(locals, binding) {
+                targets.insert(value as *const Expr, SourceFieldCreationTarget::Slot(shape.clone()));
+            },
+        Stmt::Assign { target, value } => {
+            targets.insert(value as *const Expr, SourceFieldCreationTarget::Assignment(target.clone()));
+        },
+        _ => {},
+    });
+    let learn = |stmt: &Stmt, frame: &mut crate::expr_shape::ShapeEnv| {
+        learn_source_field_effect_statement(stmt, frame, locals, signatures, ctx);
+    };
+    let expression = |expr: &Expr, frame: &crate::expr_shape::ShapeEnv| {
+        let target = targets.get(&(expr as *const Expr)).and_then(|target| match target {
+            SourceFieldCreationTarget::Slot(shape) => Some(shape.clone()),
+            SourceFieldCreationTarget::Assignment(target) => crate::expr_shape::infer_assignment_target_shape_with_context(target, frame, ctx),
+        });
+        collect_typed_source_field_lambdas_in_expr(
+            expr, target.as_ref(), locals, creator, frame, ctx, program, graph, sites, signatures, symbols, types, scope, keys,
+        );
+        false
+    };
+    // This is a scope replay, not an escaping-effect scan. Visit even caught
+    // regions and later statements, while never executing a deferred body.
+    let _ = block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+        expression: &expression, handles: &|_| false, learn: Some(&learn),
+    });
+}
+
+fn collect_typed_source_field_lambdas_in_expr(
+    expr: &Expr,
+    creation_target: Option<&crate::slot_shape::RustSlotShape>,
+    locals: &[crate::signature::LocalPlan],
+    creator: &CallableKey,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    program: &Program,
+    graph: &CallGraph,
+    sites: &crate::usage::SourceLambdaSitesLease<'_>,
+    signatures: &crate::signature::SignaturePlan,
+    symbols: &crate::resolve::SourceSymbols,
+    types: &[&TypeDecl],
+    scope: &SourceFieldReceiverScope,
+    keys: &SourceFieldReplayResults,
+) {
+    crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+        if let Expr::New { body: Some(members), .. } = node {
+            let anonymous_scope = source_field_anonymous_scope(scope, members);
+            for member in members {
+                let Member::Method(method) = member else { continue; };
+                let (Some(body), Some(key)) = (&method.body,
+                    sites.source_anonymous_method_callable(method, creator)) else { continue; };
+                keys.visited_synthetics.borrow_mut().insert(key.clone());
+                let mut frame = env.clone();
+                let mut body_scope = source_field_scope_with_body_bindings(&anonymous_scope, body);
+                let inputs = source_field_synthetic_input_shapes(key, &method.params, graph, program, signatures, types);
+                for (index, param) in method.params.iter().enumerate() {
+                    let shape = inputs.as_ref().and_then(|shapes| shapes.get(index)).cloned()
+                        .unwrap_or_else(|| crate::shape_projection::project_java_value_shape(ctx.representations(), param.ty.clone()));
+                    frame.insert_param_shape_with_java_type_and_binding(param.name.clone(), shape.clone(), param.ty.clone(), param.binding.clone());
+                    frame.insert_param_shape_with_java_type_and_binding(param.source_name.clone(), shape, param.ty.clone(), param.binding.clone());
+                    if let Some(binding) = &param.binding { body_scope.lexical_bindings.insert(binding.clone()); }
+                }
+                if block_has_unhandled_typed_source_field_deref(body, &frame, ctx, &[], signatures, symbols, types, &body_scope) {
+                    keys.callables.borrow_mut().push(key.clone());
+                }
+                let result_target = source_field_source_sam_result(key, graph, program, signatures, types);
+                collect_typed_source_field_lambda_effects(
+                    body, result_target.as_ref(), key, &frame, ctx, &[], program, graph, sites, signatures, symbols, types, &body_scope, keys,
+                );
+            }
+        }
+        let Expr::Lambda { params: source_params, body } = node else { return; };
+        let Some(key) = sites.source_lambda_callable(body, creator) else { return; };
+        keys.source_creations.borrow_mut().insert(key.clone());
+        keys.visited_synthetics.borrow_mut().insert(key.clone());
+        let params = graph.synthetic_callable_bodies().find(|(actual, _, _)| *actual == key)
+            .map(|(_, params, _)| params);
+        let target = source_field_lambda_creation_target(expr, node, creation_target, env, ctx);
+        let input_shapes = params.and_then(|params|
+            source_field_synthetic_input_shapes(key, params, graph, program, signatures, types))
+            .or_else(|| source_field_native_formal_inputs(key, graph, program, signatures, types, ctx))
+            .or_else(|| target.as_ref().and_then(|shape| source_field_native_creation_inputs(shape, ctx)));
+        let mut frame = env.clone();
+        let mut lambda_scope = scope.clone();
+        if let crate::java_ir::LambdaBody::Block(block) = body {
+            lambda_scope = source_field_scope_with_body_bindings(&lambda_scope, block);
+        }
+        for (index, param) in source_params.iter().enumerate() {
+            let shape = input_shapes.as_ref().filter(|shapes| shapes.len() == source_params.len())
+                .and_then(|shapes| shapes.get(index)).cloned()
+                .unwrap_or_else(|| crate::slot_shape::RustSlotShape::for_storage(JavaType::Unknown("unproved callback input".into())));
+            let java_ty = param.ty.clone().unwrap_or_else(|| shape.nominal_java_type().clone());
+            let binding = param.binding.clone();
+            frame.insert_param_shape_with_java_type_and_binding(param.name.clone(), shape.clone(), java_ty.clone(), binding.clone());
+            frame.insert_param_shape_with_java_type_and_binding(param.source_name.clone(), shape, java_ty, binding.clone());
+            if let Some(binding) = binding { lambda_scope.lexical_bindings.insert(binding); }
+        }
+        let scope = &lambda_scope;
+        let result_target = source_field_source_sam_result(key, graph, program, signatures, types);
+        let throws = match body {
+            crate::java_ir::LambdaBody::Block(block) => {
+                let throws = block_has_unhandled_typed_source_field_deref(
+                    block, &frame, ctx, locals, signatures, symbols, types, scope,
+                );
+                collect_typed_source_field_lambda_effects(
+                    block, result_target.as_ref(), key, &frame, ctx, locals, program, graph, sites, signatures, symbols, types, scope, keys,
+                );
+                throws
+            }
+            crate::java_ir::LambdaBody::Expr(value) => {
+                // Clone only for immediate effect traversal; nested creation
+                // lookup continues on ORIGINAL expression identity below.
+                let block = Block { statements: vec![Stmt::Return(Some((**value).clone()))] };
+                let throws = block_has_unhandled_typed_source_field_deref(
+                    &block, &frame, ctx, locals, signatures, symbols, types, scope,
+                );
+                collect_typed_source_field_lambdas_in_expr(
+                    value, result_target.as_ref(), locals, key, &frame, ctx, program, graph, sites, signatures, symbols, types, scope, keys,
+                );
+                throws
+            }
+        };
+        if throws { keys.callables.borrow_mut().push(key.clone()); }
+    });
+}
+
+fn source_field_synthetic_fallback_scope(key: &CallableKey) -> SourceFieldReceiverScope {
+    match key {
+        CallableKey::AnonymousMethod { .. } => SourceFieldReceiverScope { opaque_this: true, ..Default::default() },
+        CallableKey::Lambda { owner, .. } | CallableKey::CallbackParameter { owner, .. } => source_field_synthetic_fallback_scope(owner),
+        _ => SourceFieldReceiverScope::default(),
+    }
+}
+
+fn source_field_callable_owner(key: &CallableKey) -> Option<&str> {
+    match key {
+        CallableKey::Method { type_name, .. }
+        | CallableKey::Constructor { type_name, .. }
+        | CallableKey::FieldInitializer { type_name, .. } => Some(type_name.as_str()),
+        CallableKey::Lambda { owner, .. }
+        | CallableKey::AnonymousMethod { owner, .. }
+        | CallableKey::CallbackParameter { owner, .. } => source_field_callable_owner(owner),
+        _ => None,
+    }
+}
+
+/// This lookup does not fall back from a foreign qualified owner to a source
+/// declaration with the same simple name. Current declared aliases only.
+fn exact_source_field_owner_decl<'a>(types: &[&'a TypeDecl], owner: &str) -> Option<&'a TypeDecl> {
+    let mut matches = types.iter().copied().filter(|ty| ty.name == owner
+        || ty.source_names.as_ref().is_some_and(|names|
+            names.canonical == owner || names.binary == owner));
+    let ty = matches.next()?;
+    matches.next().is_none().then_some(ty)
+}
+
+fn source_field_receiver_is_proven_present(
+    receiver: &Expr,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    symbols: &crate::resolve::SourceSymbols,
+    types: &[&TypeDecl],
+) -> bool {
+    match receiver {
+        Expr::New { .. } | Expr::This | Expr::Super => true,
+        Expr::Var(name) => env.local_is_proven_non_null(name),
+        Expr::Cast { expr, .. } => source_field_receiver_is_proven_present(expr, env, ctx, symbols, types),
+        Expr::FieldAccess(selector, field) => {
+            // Enum constants are non-null Java values even when their legacy
+            // physical carrier is an Option token. A self-typed static alias
+            // is not enough: require the actual declaration's constant flag.
+            let selector_shape = crate::expr_shape::infer_expr_shape_with_context(selector, env, ctx);
+            let selected_type = match &selector_shape.java_ty {
+                JavaType::Nullable(child) => child.as_ref(), ty => ty,
+            };
+            let value_owner = if let JavaType::Named { name, .. } = selected_type {
+                exact_source_field_owner_decl(types, name)
+            } else { None };
+            let type_owner = if let Expr::Var(name) = selector.as_ref()
+                && env.local_type(name).is_none() && env.field_type(name).is_none()
+                && !env.type_env().is_type_parameter_name(name)
+            { exact_source_field_owner_decl(types, name) } else { None };
+            let Some(owner) = value_owner.or(type_owner) else { return false; };
+            let owner_name = owner.source_names.as_ref().map(|names| names.canonical.as_str())
+                .unwrap_or(&owner.name);
+            let Some((declaring, name, _)) = symbols.source_static_field_identity(owner_name, field)
+                else { return false; };
+            let Some(decl) = exact_source_field_owner_decl(types, &declaring) else { return false; };
+            decl.kind == TypeKind::Enum && decl.members.iter().any(|member|
+                matches!(member, Member::Field(field) if field.name == name && field.is_enum_constant()))
+        }
+        _ => false,
+    }
+}
+
+fn learn_source_field_effect_statement(
+    stmt: &Stmt,
+    env: &mut crate::expr_shape::ShapeEnv,
+    locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+) {
+    crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));
+    if let Stmt::VarDecl { source_name, binding: Some(binding), .. } = stmt
+        && let Some(local) = signatures.local_plan_by_binding(locals, binding)
+    {
+        env.set_local_proven_non_null(source_name, local.proven_non_null());
+    }
+}
+
+fn nullable_source_instance_field_deref(
+    receiver: &Expr,
+    field: &str,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    symbols: &crate::resolve::SourceSymbols,
+    types: &[&TypeDecl],
+) -> bool {
+    if source_field_receiver_is_proven_present(receiver, env, ctx, symbols, types) { return false; }
+    let shape = crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx);
+    // Genuine Optional is a value owner, not the synthetic Java-null shell.
+    let JavaType::Nullable(required) = &shape.java_ty else { return false; };
+    if !matches!(required.as_ref(), JavaType::Named { .. } | JavaType::Unknown(_)) { return false; }
+    let nominal = match shape.nominal_java_type() {
+        JavaType::Nullable(child) if !matches!(child.as_ref(), JavaType::Nullable(_)) => child.as_ref(),
+        JavaType::Nullable(_) => return false,
+        ty => ty,
+    };
+    // Java selects a field from the declared receiver surface, not from a
+    // concrete subclass carrier that could hide it with a different staticness.
+    let bound = env.type_env().type_parameter_receiver_bound(nominal);
+    let selected = bound.as_ref().unwrap_or(nominal);
+    let JavaType::Named { name, .. } = selected else { return false; };
+    if bound.is_none() && !name.contains('.') && !name.contains('$')
+        && env.type_env().is_type_parameter_name(name) { return false; }
+    let Some(receiver_decl) = exact_source_field_owner_decl(types, name) else { return false; };
+    let Some((declaring, java_name, _)) = symbols.source_field_identity_for_receiver(selected, field)
+        else { return false; };
+    let Some(declaring_decl) = exact_source_field_owner_decl(types, &declaring) else { return false; };
+    // The selected hierarchy field must really belong to this receiver's
+    // current source lookup. Never grant an instance effect from !is_static:
+    // that compatibility query also returns false for unknown/ambiguous names.
+    let receiver_owner = receiver_decl.source_names.as_ref().map(|names| names.canonical.as_str())
+        .unwrap_or(&receiver_decl.name);
+    let Some((selected_owner, selected_name, _)) = symbols.source_field_identity(receiver_owner, field)
+        else { return false; };
+    if selected_owner != declaring || selected_name != java_name { return false; }
+    declaring_decl.kind != TypeKind::Interface && declaring_decl.members.iter().any(|member|
+        matches!(member, Member::Field(decl) if decl.name == java_name
+            && !decl.modifiers.contains(&Modifier::Static)))
+}
+
+fn block_has_unhandled_typed_source_field_deref(
+    body: &Block,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+    locals: &[crate::signature::LocalPlan],
+    signatures: &crate::signature::SignaturePlan,
+    symbols: &crate::resolve::SourceSymbols,
+    types: &[&TypeDecl],
+    scope: &SourceFieldReceiverScope,
+) -> bool {
+    let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
+        learn_source_field_effect_statement(stmt, env, locals, signatures, ctx);
+    };
+    let iterable_sites = enhanced_for_iterable_sites(body);
+    let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
+        let nullable = |receiver: &Expr| !source_field_receiver_is_opaque(receiver, env, scope)
+            && !source_field_receiver_is_proven_present(receiver, env, ctx, symbols, types)
+            && matches!(crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx).java_ty,
+                JavaType::Nullable(_));
+        let mut found = false;
+        crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+            found |= match node {
+                Expr::FieldAccess(receiver, field) =>
+                    !source_field_receiver_is_opaque(receiver, env, scope)
+                        && nullable_source_instance_field_deref(receiver, field, env, ctx, symbols, types),
+                Expr::Call { receiver: Some(receiver), resolved, .. } =>
+                    !resolved.as_ref().is_some_and(|call| call.kind == crate::java_ir::CallKind::Static)
+                        && nullable(receiver),
+                Expr::MethodReference { target, receiver, .. } =>
+                    crate::method_reference_plan::bound_method_reference_source(target, receiver.as_deref(), env)
+                        .is_some_and(|receiver| nullable(&receiver)),
+                Expr::ArrayAccess(receiver, _) => !source_field_receiver_is_opaque(receiver, env, scope) && matches!(
+                    crate::expr_shape::infer_expr_shape_with_context(receiver, env, ctx).java_ty,
+                    JavaType::Nullable(child) if matches!(*child, JavaType::Array(_))
+                ),
+                _ => false,
+            };
+            if iterable_sites.contains(&(node as *const Expr)) { found |= nullable(node); }
+            if let Expr::New { body: Some(members), .. } = node {
+                let initializer_scope = source_field_anonymous_scope(scope, members);
+                for member in members {
+                    match member {
+                        Member::Field(field) => if let Some(initializer) = &field.initializer {
+                            let block = Block { statements: vec![Stmt::Expr(initializer.clone())] };
+                            found |= block_has_unhandled_typed_source_field_deref(
+                                &block, env, ctx, &[], signatures, symbols, types, &initializer_scope,
+                            );
+                        },
+                        Member::Method(method) if crate::class_initialization::is_initializer(method) =>
+                            if let Some(body) = &method.body {
+                                found |= block_has_unhandled_typed_source_field_deref(
+                                    body, env, ctx, &[], signatures, symbols, types, &initializer_scope,
+                                );
+                            },
+                        _ => {},
+                    }
+                }
+            }
+        });
+        found
+    };
+    block_has_unhandled_expression_effect(body, env, &ExpressionEffect {
+        expression: &expression, handles: &catches_null_pointer_exception, learn: Some(&learn),
+    })
 }
 
 fn nullable_receiver_throw_callables(
@@ -3490,7 +4199,8 @@ fn nullable_receiver_throw_callables(
                             )
                         });
                     if callback_throws
-                        || (!nullable_params.is_empty()
+                        || (signatures.and_then(|plan| plan.method_signature(ty, method)).is_none()
+                            && !nullable_params.is_empty()
                             && method.body.as_ref().is_some_and(|body| {
                                 block_has_unhandled_nullable_receiver_deref(body, &nullable_params)
                             }))
@@ -3544,7 +4254,8 @@ fn nullable_receiver_throw_callables(
                             signatures,
                             facts,
                         )
-                        || (!nullable_params.is_empty()
+                        || (signatures.and_then(|plan| plan.constructor_signature(ty, constructor)).is_none()
+                            && !nullable_params.is_empty()
                             && constructor.body.as_ref().is_some_and(|body| {
                                 block_has_unhandled_nullable_receiver_deref(body, &nullable_params)
                             }))
@@ -7292,5 +8003,337 @@ mod sized_array_allocation_effect_contracts {
         for(expr,expected)in [("new int[primitive]",false),("new int[boxed]",true),("new int[holder.length]",true),("new int[]{-1}",false),("new int[(char)-1]",false)]{
             assert_eq!(array_creation_may_throw_negative_size(&crate::parser::parse_expr(expr),&env,ctx),expected,"{expr}");
         }
+    }
+}
+
+
+#[cfg(test)]
+mod typed_source_field_npe_contracts {
+    use super::*;
+
+    fn analyze(source: &str) -> (Program, FactSet, crate::representation::RepresentationPlan,
+        crate::signature::SignaturePlan, CallGraph, ProgramFallibilityPlan) {
+        let parsed = crate::parser::parse_java_source(source);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.extend_from(resolved.facts);
+        let mut semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        let mut reps = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let mut emission = crate::source_emission::SourceEmissionPlan::default();
+        emission.add_program(&resolved.program);
+        let signatures = crate::signature::solve_signatures_and_provider_storage_with_emission_context(
+            &resolved.program, &mut reps, &semantic.usage, &mut semantic.facts,
+            &resolved.program, &Program::default(), &emission, None,
+        ).into_parts().0;
+        reps.source_generic_allocations = signatures.source_generic_allocations.clone();
+        reps.install_hierarchy_products(&resolved.program, &signatures);
+        let symbols = crate::resolve::source_symbols_from_program(&resolved.program);
+        let graph = crate::usage::build_call_graph_with_source_callback_symbols(
+            &resolved.program, &semantic.facts, Some(signatures.source_callback_plan()), &symbols,
+        );
+        let plan = plan_program_fallibility_with_cast_context(
+            &resolved.program, &graph, &semantic.facts, Some(&signatures), Some(&reps),
+        );
+        (resolved.program, semantic.facts, reps, signatures, graph, plan)
+    }
+
+    fn method<'a>(owner: &'a TypeDecl, name: &str) -> &'a MethodDecl {
+        owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap_or_else(|| panic!("missing {}.{name}", owner.name))
+    }
+
+    fn own_generated_method<'a>(rust: &'a str, owner: &str, name: &str) -> &'a str {
+        let owner_start = rust.find(&format!("impl {owner} {{")).expect("actual source owner impl");
+        let owner_tail = &rust[owner_start..];
+        let owner_opening = owner_tail.find('{').unwrap();
+        let mut owner_depth = 0usize;
+        let owner_end = owner_tail[owner_opening..].bytes().enumerate().find_map(|(offset, byte)| {
+            if byte == b'{' { owner_depth += 1; }
+            if byte == b'}' { owner_depth -= 1; if owner_depth == 0 { return Some(owner_opening + offset + 1); } }
+            None
+        }).expect("closed actual source owner impl");
+        let owner_rest = &owner_tail[..owner_end];
+        let marker = format!("pub fn {name}");
+        let start = owner_rest.match_indices(&marker).find_map(|(start, _)| {
+            matches!(owner_rest.as_bytes().get(start + marker.len()), Some(b'(' | b'<')).then_some(start)
+        }).expect("actual owner method including generic/lifetime parameter list");
+        let rest = &owner_rest[start..];
+        let opening = rest.find('{').unwrap();
+        let mut depth = 0usize;
+        for (offset, byte) in rest[opening..].bytes().enumerate() {
+            if byte == b'{' { depth += 1; }
+            if byte == b'}' { depth -= 1; if depth == 0 { return &rest[..opening + offset + 1]; } }
+        }
+        panic!("unclosed actual method")
+    }
+
+    #[test]
+    fn current_nullable_source_call_field_effect_drives_checked_assignment_abi_and_order() {
+        let source = include_str!("../tests/fixtures/EnumFieldLocationProbe.java");
+        let (program, facts, reps, signatures, _, plan) = analyze(source);
+        let owner = program.types.iter().find(|ty| ty.name == "EnumFieldLocationProbe").unwrap();
+        let counters = program.types.iter().find(|ty| ty.name == "EnumLocationCounters").unwrap();
+        let return_shape = signatures.method_signature(counters, method(counters, "owner"))
+            .unwrap().return_shape().unwrap();
+        assert!(matches!(&return_shape.java_ty, JavaType::Nullable(child)
+            if matches!(child.as_ref(), JavaType::Named { name, .. } if name == "EnumLocationCell")),
+            "actual solved owner() return must carry Java null: {return_shape:?}");
+        let symbols = crate::resolve::source_symbols_from_program(&program);
+        let mut types = Vec::new(); for ty in &program.types { collect_type_decls(ty, &mut types); }
+        for name in ["plain", "compound", "assignText"] {
+            let method = method(owner, name);
+            assert!(method.params.is_empty() || name == "assignText");
+            let signature = signatures.method_signature(owner, method).unwrap();
+            let env = crate::expr_shape::shape_env_for_method(owner, method, signature, &signatures);
+            let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts))
+                .with_source_context(&symbols, Some(&owner.name));
+            let seen = std::cell::Cell::new(false);
+            crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {
+                if let Expr::FieldAccess(receiver, field) = expr
+                    && matches!(receiver.as_ref(), Expr::Call { .. }) {
+                    assert!(nullable_source_instance_field_deref(receiver, field, &env, ctx, &symbols, &types));
+                    seen.set(true);
+                }
+            });
+            assert!(seen.get(), "zero-local resolved call receiver is the measured first loss");
+            let callable = plan.callable(&CallableKey::source_method_for_type(owner, method)).unwrap();
+            assert!(callable.returns_result());
+            assert!(callable.reasons().contains(&FallibilityReason::NullReceiverThrow), "{name}: {callable:?}");
+        }
+        assert!(!plan.callable(&CallableKey::source_method_for_type(owner, method(owner, "reset"))).unwrap()
+            .reasons().contains(&FallibilityReason::NullReceiverThrow), "actual enum constants are Java nonnull, even with Option physical tokens");
+        let translated = crate::translate_source(source);
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        let plain_name = source_method_rust_name(method(owner, "plain"));
+        let compound_name = source_method_rust_name(method(owner, "compound"));
+        let plain = own_generated_method(&translated.rust, &owner.name, &plain_name);
+        let compound = own_generated_method(&translated.rust, &owner.name, &compound_name);
+        for body in [plain, compound] {
+            assert!(body.contains("Result<i32, JavaException>"), "{body}");
+            assert!(body.contains("ok_or_else") && body.contains("?"), "{body}");
+            assert!(!body.contains(".expect(\"Java null receiver\")"), "{body}");
+            assert_eq!(body.matches("__java_set_number(").count(), 1, "store once: {body}");
+        }
+        assert!(plain.find("::rhs()").unwrap() < plain.find("ok_or_else").unwrap(), "plain RHS before receiver check: {plain}");
+        assert!(compound.find("ok_or_else").unwrap() < compound.find("::rhs()").unwrap(), "compound checked old read before RHS: {compound}");
+        let run = own_generated_method(&translated.rust, &owner.name, &source_method_rust_name(method(owner, "run")));
+        assert!(run.contains(&format!("::{plain_name}()?")) && run.contains(&format!("::{compound_name}()?")), "catch consumers must receive Java Results: {run}");
+    }
+
+    #[test]
+    fn source_field_effect_respects_scopes_static_hierarchy_catches_and_deferred_capture_keys() {
+        let source = r#"
+            import java.util.stream.IntStream;
+            interface Read { int read(); }
+            interface ReadArg { int read(Child cell); }
+            interface ReadRequired { int read(Child cell); }
+            class Base { int value; static int shared; static int zero() { return 0; } int readValue() { return value; } }
+            class Child extends Base {}
+            class StaticParent { static int hidden; }
+            class InstanceChild extends StaticParent { int hidden; }
+            class FieldScopes {
+                static Child selected = null;
+                static Child owner() { return selected; }
+                static int inherited() { return owner().value; }
+                static int required() { return new Child().value; }
+                static int nested() { return (owner().value = 2); }
+                static int staticValue() { return owner().shared; }
+                static int parameter(Child cell) { return cell.value; }
+                static int staticParameter(Child cell) { return cell.shared; }
+                static int staticInvoke(Child cell) { return cell.zero(); }
+                static Read paramCaptured(Child cell) { return () -> cell.value; }
+                static Read boundReference(Child cell) { return cell::readValue; }
+                static int nullUse() { parameter(null); staticParameter(null); staticInvoke(null); paramCaptured(null); boundReference(null); return 0; }
+                static int caught() { try { return owner().value; } catch (NullPointerException e) { return 0; } }
+                static int broadCaught() { try { return owner().value; } catch (RuntimeException e) { return 0; } }
+                static int wrongCatch() { try { return owner().value; } catch (IllegalArgumentException e) { return 0; } }
+                static Read deferred() { return () -> owner().value; }
+                static ReadArg arg() { return cell -> cell.value; }
+                static ReadRequired requiredArg() { return cell -> cell.value; }
+                static int applyArg(ReadArg action) { return action.read(null); }
+                static int useArg() { return applyArg(arg()); }
+                static int requiredUse() { return requiredArg().read(new Child()); }
+                static Read captured() { Child cell = owner(); return () -> cell.value; }
+                static Read sameText(boolean maybe) {
+                    if (maybe) { Child cell = owner(); return () -> cell.value; }
+                    { Child cell = new Child(); return () -> cell.value; }
+                }
+                static Read handled() { Child cell = owner(); return () -> { try { return cell.value; } catch (Exception e) { return 0; } }; }
+                static Read nestedDeferred() { Child cell = owner(); return () -> { Read inner = () -> cell.value; return inner.read(); }; }
+                static java.util.function.IntSupplier nativeDeferred() { Child cell = owner(); return () -> cell.value; }
+                static java.util.function.Consumer<? super Child> contra() { return cell -> { cell.value = 1; }; }
+                static java.util.function.IntSupplier nativeField = () -> owner().value;
+                static Read anonymous() { Child cell = owner(); return new Read() { public int read() { return cell.value; } }; }
+                static Read anonymousNested() { Child cell = owner(); return new Read() { public int read() { Read nested = () -> cell.value; return nested.read(); } }; }
+                static Read anonymousShadow() { Child cell = owner(); return new Read() { Child cell = new Child(); public int read() { return cell.value; } }; }
+                static Read anonymousArrayShadow() { int[] cells = null; return new Read() { int[] cells = new int[]{1}; public int read() { return cells[0]; } }; }
+                static Read eagerInit() { Child cell = owner(); return new Read() { int saved = cell.value; public int read() { return saved; } }; }
+                static int eagerStream() { Child cell = owner(); return IntStream.range(0,1).map(item -> cell.value).sum(); }
+                static class Built { int value; Built() { this.value = owner().value; } }
+            }
+        "#;
+        let (program, facts, reps, signatures, graph, plan) = analyze(source);
+        let owner = program.types.iter().find(|ty| ty.name == "FieldScopes").unwrap();
+        for name in ["inherited", "nested", "wrongCatch", "parameter", "boundReference", "eagerInit"] {
+            let key = CallableKey::source_method_for_type(owner, method(owner, name));
+            assert!(plan.callable(&key).unwrap().reasons().contains(&FallibilityReason::NullReceiverThrow), "{name}: {:?}", plan.callable(&key));
+        }
+        for name in ["required", "staticValue", "staticParameter", "staticInvoke", "caught", "broadCaught", "deferred", "captured", "paramCaptured", "sameText", "handled", "nestedDeferred"] {
+            let key = CallableKey::source_method_for_type(owner, method(owner, name));
+            assert!(!plan.callable(&key).unwrap().reasons().contains(&FallibilityReason::NullReceiverThrow), "creator/static/handled {name}: {:?}", plan.callable(&key));
+        }
+        let intrinsic = |key: &CallableKey| plan.callable(key).is_some_and(|callable|
+            callable.reasons().contains(&FallibilityReason::NullReceiverThrow));
+        for name in ["deferred", "captured", "paramCaptured", "sameText"] {
+            let creator = CallableKey::source_method_for_type(owner, method(owner, name));
+            let children: Vec<_> = graph.synthetic_callable_bodies().filter(|(key, _, _)|
+                matches!(key, CallableKey::Lambda { owner, .. } if owner.as_ref() == &creator)).collect();
+            assert_eq!(children.len(), if name == "sameText" { 2 } else { 1 }, "{name}");
+            assert_eq!(children.iter().filter(|(key, _, _)| intrinsic(key)).count(), 1,
+                "actual site captures, not same-text matching: {name}: {:?}", children.iter().map(|(key, _, _)| plan.callable(key)).collect::<Vec<_>>());
+        }
+        for (name, expected) in [("arg", true), ("requiredArg", false)] {
+            let creator = CallableKey::source_method_for_type(owner, method(owner, name));
+            let children: Vec<_> = graph.synthetic_callable_bodies().filter(|(key, _, _)|
+                matches!(key, CallableKey::Lambda { owner, .. } if owner.as_ref() == &creator)).collect();
+            assert_eq!(children.len(), 1, "actual source SAM lambda input");
+            let (key, params, _) = children[0];
+            let inputs = source_field_synthetic_input_shapes(key, params, &graph, &program, &signatures, &{
+                let mut types = Vec::new(); for ty in &program.types { collect_type_decls(ty, &mut types); } types
+            }).expect("exact current source SAM formal ABI");
+            assert_eq!(matches!(inputs[0].java_ty, JavaType::Nullable(_)), expected,
+                "actual null-call vs required counterpart ABI: {name}: {inputs:?}");
+            assert_eq!(intrinsic(key), expected, "own SAM input must use current null domain: {name}");
+            assert!(!intrinsic(&creator), "creating callback does not invoke it");
+        }
+        for name in ["deferred", "captured", "paramCaptured", "sameText", "handled", "nestedDeferred", "nativeDeferred", "anonymous", "anonymousNested", "anonymousShadow"] {
+            let creator = CallableKey::source_method_for_type(owner, method(owner, name));
+            assert!(!plan.returns_result(&creator), "deferred creation does not invoke body: {name}: {:?}", plan.callable(&creator));
+        }
+        let sites = graph.validate_source_lambda_sites(&program).expect("current original source frame");
+        let eager_method = method(owner, "eagerStream");
+        let eager_signature = signatures.method_signature(owner, eager_method).unwrap();
+        let mut eager_env = crate::expr_shape::shape_env_for_method(owner, eager_method, eager_signature, &signatures);
+        for import in &program.imports {
+            if !import.is_static && !import.is_wildcard && let Some(leaf) = import.path.rsplit('.').next() {
+                eager_env.insert_static_type_alias(leaf, import.path.clone());
+            }
+        }
+        let source_symbols = crate::resolve::source_symbols_from_program(&program);
+        let eager_ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts))
+            .with_source_context(&source_symbols, Some(&owner.name));
+        let mut terminal = None;
+        for statement in &eager_method.body.as_ref().unwrap().statements {
+            if let Stmt::Return(Some(value)) = statement { terminal = Some(value); break; }
+            crate::expr_shape::learn_stmt_shapes_with_context(statement, &mut eager_env, eager_signature.locals(), &signatures, Some(eager_ctx));
+        }
+        let terminal = terminal.expect("actual original terminal expression");
+        let Expr::Call { receiver: Some(map), .. } = terminal else { panic!("actual sum terminal") };
+        let Expr::Call { args, .. } = map.as_ref() else { panic!("actual map stage") };
+        let Expr::Lambda { body: crate::java_ir::LambdaBody::Expr(original_body), .. } = &args[0] else { panic!("actual source map lambda") };
+        let actual_stream = crate::stream::build_stream_plan(terminal, eager_env.type_env(), &facts).expect("supported imported IntStream.range source plan");
+        let mut consumed = 0;
+        actual_stream.visit_consumed_callbacks(&mut |callback, input| {
+            let crate::stream::StreamLambdaBody::Expr(actual_body) = callback.body() else { panic!("actual original expression callback") };
+            assert!(std::ptr::eq(actual_body, original_body.as_ref()), "consumed callback is this original source body");
+            assert_eq!(input.java_ty, JavaType::Primitive(crate::java_ir::PrimitiveType::Int));
+            consumed += 1;
+        });
+        assert_eq!(consumed, 1, "one actual source map callback is consumed by sum");
+        let eager = CallableKey::source_method_for_type(owner, eager_method);
+        assert!(plan.returns_result(&eager), "consumed map/sum callback still executes and propagates");
+        assert!(graph.nodes().iter().any(|key| matches!(key, CallableKey::Lambda { owner, .. } if owner.as_ref() == &eager)
+            && graph.is_eager_source_callback_body(key) && intrinsic(key)), "actual consumed callback, not all owned LambdaBody edges");
+        let contra_shape = signatures.method_signature(owner, method(owner, "contra")).unwrap().return_shape().unwrap();
+        let contra_ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts));
+        let contra_inputs = source_field_native_creation_inputs(contra_shape, contra_ctx).expect("actual returned native lambda body input recipe");
+        assert!(matches!(crate::types::without_nullable(&contra_inputs[0].java_ty), JavaType::Named { name, .. } if name == "Child"),
+            "original lambda BODY uses ground Child, not retained facade Object read: {contra_inputs:?}");
+        let native = method(owner, "nativeDeferred");
+        let native_creator = CallableKey::source_method_for_type(owner, native);
+        let native_body = native.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::Return(Some(Expr::Lambda { body, .. })) => Some(body), _ => None,
+        }).unwrap();
+        let native_key = sites.source_lambda_callable(native_body, &native_creator).expect("original native creation identity");
+        assert!(!graph.synthetic_callable_bodies().any(|(key, _, _)| key == native_key), "exercise original body without a fabricated graph body");
+        assert!(intrinsic(native_key), "genuine captured native body is analyzed from current return target");
+        let native_field = owner.members.iter().find_map(|member| match member {
+            Member::Field(field) if matches!(&field.initializer, Some(Expr::Lambda { .. })) => Some(field), _ => None,
+        }).expect("unique actual native lambda field declaration");
+        let field_creator = CallableKey::FieldInitializer { type_name: crate::java_signature::JavaOwnerKey::source_type(owner), field_name: native_field.name.clone() };
+        let Expr::Lambda { body, .. } = native_field.initializer.as_ref().unwrap() else { panic!("actual native field lambda") };
+        assert!(intrinsic(sites.source_lambda_callable(body, &field_creator).unwrap()));
+        assert!(!plan.returns_result(&field_creator));
+        for name in ["anonymous", "anonymousNested", "anonymousShadow", "anonymousArrayShadow"] {
+            let method = method(owner, name); let creator = CallableKey::source_method_for_type(owner, method);
+            let seen = std::cell::Cell::new(false);
+            crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {
+                let Expr::New { body: Some(members), .. } = expr else { return; };
+                for member in members { if let Member::Method(anonymous) = member {
+                    if anonymous.name != "read" { continue; }
+                    let key = sites.source_anonymous_method_callable(anonymous, &creator).expect("actual anonymous method creator association");
+                    if name == "anonymous" { assert!(intrinsic(key), "original captured nullable alias"); }
+                    if matches!(name, "anonymousShadow" | "anonymousArrayShadow") { assert!(!intrinsic(key), "unsettled own field never borrows outer capture authority"); }
+                    if name == "anonymousNested" {
+                        assert!(plan.returns_result(key), "real invocation of nested checked callback");
+                        assert!(graph.nodes().iter().any(|nested| matches!(nested, CallableKey::Lambda { owner, .. } if owner.as_ref() == key) && intrinsic(nested)), "nested original site preserves anonymous capture frame");
+                    }
+                    seen.set(true);
+                }}
+            });
+            assert!(seen.get(), "actual source anonymous body: {name}");
+        }
+        let handled = CallableKey::source_method_for_type(owner, method(owner, "handled"));
+        for (key, _, _) in graph.synthetic_callable_bodies().filter(|(key, _, _)|
+            matches!(key, CallableKey::Lambda { owner, .. } if owner.as_ref() == &handled)) {
+            assert!(!intrinsic(key), "synthetic catch handles its read");
+        }
+        let mut types = Vec::new(); for ty in &program.types { collect_type_decls(ty, &mut types); }
+        let built = types.iter().find(|ty| ty.name.ends_with("Built")).unwrap();
+        let ctor = built.members.iter().find_map(|member| if let Member::Constructor(ctor) = member { Some(ctor) } else { None }).unwrap();
+        assert!(intrinsic(&CallableKey::source_constructor_for_type(built, ctor)), "constructors share the typed field effect");
+        let symbols = crate::resolve::source_symbols_from_program(&program);
+        let parameter = method(owner, "parameter");
+        let parameter_signature = signatures.method_signature(owner, parameter).unwrap();
+        let parameter_shape = parameter_signature.params()[0].shape();
+        assert!(matches!(parameter_shape.java_ty, JavaType::Nullable(_)), "actual null call must settle parameter nullability");
+        let mut env = crate::expr_shape::shape_env_for_method(owner, parameter, parameter_signature, &signatures);
+        let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts))
+            .with_source_context(&symbols, Some(&owner.name));
+        for ownership in [crate::slot_shape::OwnershipShape::SharedBorrow, crate::slot_shape::OwnershipShape::MutableBorrow] {
+            let mut borrowed = parameter_shape.clone(); borrowed.ownership = ownership;
+            env.insert_local_shape("cell", borrowed);
+            assert!(nullable_source_instance_field_deref(&Expr::Var("cell".into()), "value", &env, ctx, &symbols, &types), "actual borrowed nullable receiver remains checked");
+            assert!(!nullable_source_instance_field_deref(&Expr::Var("cell".into()), "shared", &env, ctx, &symbols, &types), "same borrowed nullable receiver's static field is not a dereference");
+        }
+        let foreign = crate::slot_shape::RustSlotShape::for_storage(JavaType::Nullable(Box::new(JavaType::Named { name: "foreign.Child".into(), args: vec![] })));
+        env.insert_local_shape("foreign", foreign);
+        let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), Some(&reps), Some(&facts))
+            .with_source_context(&symbols, Some(&owner.name));
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("foreign".into()), "value", &env, ctx, &symbols, &types), "foreign same-simple owner has no source-field receipt");
+        let named = |name: &str| JavaType::Named { name: name.into(), args: vec![] };
+        let mut carrier = parameter_shape.clone();
+        carrier.java_ty = JavaType::Nullable(Box::new(named("InstanceChild")));
+        carrier.nominal_java_ty = None;
+        env.insert_local_shape("carrier", carrier.clone());
+        assert!(nullable_source_instance_field_deref(&Expr::Var("carrier".into()), "hidden", &env, ctx, &symbols, &types), "actual instance child field is positive before surface masking");
+        carrier.retain_nominal_java_type(&named("StaticParent"));
+        env.insert_local_shape("carrier", carrier);
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("carrier".into()), "hidden", &env, ctx, &symbols, &types), "declared static parent field cannot become subclass instance permission");
+        let mut generic = parameter_shape.clone();
+        generic.java_ty = JavaType::Nullable(Box::new(named("T")));
+        generic.nominal_java_ty = None;
+        env.insert_local_shape("generic", generic);
+        env.insert_type_param_declaration("T", Some(named("Child")));
+        assert!(nullable_source_instance_field_deref(&Expr::Var("generic".into()), "value", &env, ctx, &symbols, &types), "actual scoped source upper bound selects inherited instance declaration");
+        env.insert_type_param_declaration("T", None);
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("generic".into()), "value", &env, ctx, &symbols, &types), "unbounded binder does not borrow a global source owner");
+        let mut malformed = parameter_shape.clone();
+        malformed.java_ty = JavaType::Nullable(Box::new(JavaType::Nullable(Box::new(named("Child")))));
+        malformed.nominal_java_ty = None;
+        env.insert_local_shape("malformed", malformed);
+        assert!(!nullable_source_instance_field_deref(&Expr::Var("malformed".into()), "value", &env, ctx, &symbols, &types), "raw double shell must not normalize into admission");
     }
 }

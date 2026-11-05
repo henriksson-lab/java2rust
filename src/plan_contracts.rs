@@ -48,6 +48,8 @@ pub(crate) struct NativeContractInventory {
     /// Selected native Map stores retain source headers. Their owning erased
     /// header domain is derived physically, independently of native shells.
     pub map_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
+    /// Declared Object[] births retain source headers in the actual child domain.
+    pub array_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
     pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,
 }
 
@@ -326,7 +328,19 @@ impl<'a> ResolvedNativeContracts<'a> {
                             _ => false,
                         })
                 );
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence {
+                let array_header_evidence = self.representations.is_some_and(|representations|
+                    inventory.array_source_header_retentions.iter()
+                        .filter(|(source,target)| *source == required.slot
+                            && !inventory.symbolic_occurrences.iter().any(|symbolic|
+                                symbolic.node == target.node && target.path.starts_with(&symbolic.path)))
+                        .any(|(_,target)| match self.signatures.native_contract_shape(&target.node) {
+                            SlotResolution::Resolved(array) => crate::shape_projection::native_array_erased_element_header_domain(
+                                array, &target.path, self.facts, representations,
+                            ).is_some_and(|domain| satisfies(domain, required_domain)),
+                            _ => false,
+                        })
+                );
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !array_header_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {
@@ -364,7 +378,15 @@ impl<'a> ResolvedNativeContracts<'a> {
                         // The lossless String carrier is an immutable Arc
                         // reference. Provider retention may copy this header,
                         // but cannot impose a mutable payload allocation.
-                        || (child == crate::java_ir::JavaType::String && self.facts.java_string_identity_representation
+                        || (crate::native_jdk_string::owner(&child, &effective).is_some()
+                            && crate::native_jdk_string::allocation_owner_at_path(
+                                &shape.java_ty, &required.slot.path, &effective,
+                            ).is_some()
+                            && shape.nominal_java_ty.as_ref().is_none_or(|nominal|
+                                crate::native_jdk_string::allocation_owner_at_path(
+                                    nominal, &required.slot.path, &effective,
+                                ).is_some())
+                            && self.facts.java_string_identity_representation
                             && !required.placement.interior_mutable())
                         || effective.native_functional_carrier(&child).is_some()
                         || effective.native_appendable_reference_carrier(&child)

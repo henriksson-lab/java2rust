@@ -203,7 +203,7 @@ impl JavaNumberAccess for JavaBoxedNumber {
 #[derive(Clone)]
 pub struct JavaLocalNumber(std::rc::Rc<dyn JavaNumberAccess>);
 #[derive(Clone)]
-pub struct JavaSyncNumber(std::sync::Arc<dyn JavaNumberAccess + Send + Sync>);
+pub struct JavaSyncNumber(std::sync::Arc<dyn JavaNumberAccess + ::std::marker::Send + ::std::marker::Sync>);
 
 impl JavaLocalNumber {
     pub fn from_source<T: JavaNumberAccess>(source: T) -> Self {
@@ -211,7 +211,7 @@ impl JavaLocalNumber {
     }
 }
 impl JavaSyncNumber {
-    pub fn from_source<T: JavaNumberAccess + Send + Sync>(source: T) -> Self {
+    pub fn from_source<T: JavaNumberAccess + ::std::marker::Send + ::std::marker::Sync>(source: T) -> Self {
         Self(std::sync::Arc::new(source))
     }
 }

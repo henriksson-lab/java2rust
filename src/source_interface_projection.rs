@@ -31,6 +31,8 @@ pub struct SourceInterfaceProjectionPlan {
     pub parents: Vec<SourceInterfaceParentProjection>,
     pub parents_complete: bool,
     pub canonical_copy_contract: Option<String>,
+    /// Narrow typed-producer copy capability; never opens erased casts/Consumer.
+    pub typed_callback_copy_contract: Option<String>,
     pub negative_coverage: SourceInterfaceNegativeCoverage,
     pub target_aliases: Vec<JavaType>,
     pub target_dispatch: DispatchShape,
@@ -151,7 +153,7 @@ pub(crate) fn plan(
         let target_aliases = names.into_iter().map(|name| JavaType::Named { name, args: vec![] }).collect();
         plans.push(SourceInterfaceProjectionPlan {
             target, target_aliases, owned_shape: owned.clone(), parents: Vec::new(),
-            negative_coverage, parents_complete: false, canonical_copy_contract: None, target_dispatch: owned.dispatch, owned_rust_type,
+            negative_coverage, parents_complete: false, canonical_copy_contract: None, typed_callback_copy_contract: None, target_dispatch: owned.dispatch, owned_rust_type,
             factory: format!("__java_source_interface_project_{key}"),
             predicate: format!("__java_source_interface_test_{key}"),
             marker: format!("source_interface_{key}"), arms,
@@ -179,17 +181,26 @@ pub(crate) fn plan(
 /// Rebuild after the complete canonical source/storage/representation context
 /// settles. Ordinary clones retain this published proof; extend_from clears it.
 pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &RepresentationPlan) {
-    publish_in_context(program, None, facts, representations);
+    publish_in_context(program, None, facts, representations, None);
 }
 
 pub(crate) fn publish_with_body_context(
     program: &Program, summaries: &Program, facts: &mut FactSet, representations: &RepresentationPlan,
 ) {
-    publish_in_context(program, Some(summaries), facts, representations);
+    publish_in_context(program, Some(summaries), facts, representations, None);
+}
+
+/// Actual emission publication, after signatures and representations settle.
+pub(crate) fn publish_with_signature_context(
+    program: &Program, summaries: &Program, facts: &mut FactSet,
+    representations: &RepresentationPlan, signatures: &crate::signature::SignaturePlan,
+) {
+    publish_in_context(program, Some(summaries), facts, representations, Some(signatures));
 }
 
 fn publish_in_context(
     program: &Program, summaries: Option<&Program>, facts: &mut FactSet, representations: &RepresentationPlan,
+    signatures: Option<&crate::signature::SignaturePlan>,
 ) {
     facts.invalidate_source_interface_projection_catalog();
     let mut plans=plan(program,facts,representations);
@@ -215,7 +226,13 @@ fn publish_in_context(
                 None=>blockers.push(format!("{} has no canonical nongeneric concrete source-header implementation",source.name)),
             }
         }
-        if has_known_uncanonical_creation(program,name,&all,&symbols) {
+        let callback_recipe = signatures.and_then(|signatures| {
+            let interface = all.iter().copied().find(|ty|ty.name==*name)?;
+            crate::source_callbacks::typed_callback_header_recipe(interface,program,facts,representations,signatures)
+        });
+        let non_creation_blockers = blockers.clone();
+        let old_creation_blocked = has_known_uncanonical_creation(program,name,&all,&symbols,None);
+        if old_creation_blocked {
             blockers.push("known source-interface functional/anonymous creation has no canonical object-root certificate".into());
         }
         let external_abi=ExternalSourceInterfaceAbiContract {
@@ -228,7 +245,17 @@ fn publish_in_context(
         if blockers.is_empty() {
             candidate.canonical_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}")));
         }
-        evidence.push(SourceInterfaceCopyEvidence{target:candidate.target.clone(),known_implementors:known,external_abi,blockers});
+        // Keep the broad capability conservative. Only the signature-aware
+        // consumers below may use this narrower original-header proof.
+        let mut callback_recipes=Vec::new();
+        if old_creation_blocked && non_creation_blockers.is_empty()
+            && let Some(recipe)=callback_recipe
+            && !has_known_uncanonical_creation(program,name,&all,&symbols,Some(&recipe))
+        {
+            candidate.typed_callback_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}|{recipe:?}")));
+            callback_recipes.push(recipe);
+        }
+        evidence.push(SourceInterfaceCopyEvidence{target:candidate.target.clone(),known_implementors:known,external_abi,blockers,callback_recipes});
         candidate.negative_coverage=SourceInterfaceNegativeCoverage::Unknown{reason:"positive capability catalog does not certify erased Object origins".into()};
     }
     facts.source_interface_projection_plans=plans;
@@ -247,6 +274,40 @@ pub(crate) fn selected_capability_plan<'a>(target:&RustSlotShape,facts:&'a FactS
     let publication=facts.source_interface_projection_context.as_ref()?;
     if !catalog_is_leased(facts)&&publication.fact_stamp!=current_fact_stamp(facts) {return None}
     Some(candidate)
+}
+
+/// Current narrow header-copy permission. Broad consumers must continue using
+/// canonical_copy_contract; typed callback evidence never certifies erasure.
+pub(crate) fn current_header_copy_contract<'a>(
+    target:&RustSlotShape, program:Option<&Program>, signatures:Option<&crate::signature::SignaturePlan>,
+    facts:&'a FactSet, representations:&RepresentationPlan,
+)->Option<&'a str> {
+    let _lease=acquire_catalog_lease(facts,representations)?;
+    let plan=selected_capability_plan(target,facts)?;
+    if let Some(contract)=plan.canonical_copy_contract.as_deref(){return Some(contract);}
+    let contract=plan.typed_callback_copy_contract.as_deref()?;
+    let strict_owner=|ty:&JavaType| {
+        let ty=match ty {JavaType::Nullable(inner)=>inner.as_ref(),ty=>ty};
+        matches!(ty,JavaType::Named{args,..} if args.is_empty()) && plan.target_aliases.contains(ty)
+    };
+    if !strict_owner(&target.java_ty) || !strict_owner(target.nominal_java_type())
+        || target.native_allocation!=plan.owned_shape.native_allocation
+        || target.nested_native_allocations!=plan.owned_shape.nested_native_allocations
+        || target.nested_collection_views!=plan.owned_shape.nested_collection_views
+        || target.erased_reference_storage!=plan.owned_shape.erased_reference_storage
+        || target.view!=plan.owned_shape.view {return None;}
+    let publication=facts.source_interface_projection_context.as_ref()?;
+    let evidence=publication.copy_evidence.iter().find(|evidence|evidence.target==plan.target)?;
+    if evidence.callback_recipes.is_empty(){return None;}
+    let (program,signatures)=(program?,signatures?);
+    let mut all=Vec::new();declarations(&program.types,&mut all);
+    for previous in &evidence.callback_recipes {
+        let JavaType::Named{name,..}=&previous.owner else{return None};
+        let declaration=all.iter().copied().find(|ty|ty.name==*name)?;
+        let current=crate::source_callbacks::typed_callback_header_recipe(declaration,program,facts,representations,signatures)?;
+        if current!=*previous{return None;}
+    }
+    Some(contract)
 }
 
 /// Positive query emits for admitted nongeneric interface declarations even
@@ -310,6 +371,7 @@ pub struct SourceInterfaceCopyEvidence {
     pub known_implementors:Vec<crate::representation_lowering::CanonicalSourceHeaderImpl>,
     pub external_abi:ExternalSourceInterfaceAbiContract,
     pub blockers:Vec<String>,
+    pub callback_recipes:Vec<crate::source_callbacks::SourceCallbackHeaderRecipe>,
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct PublishedSourceInterfaceContext {
@@ -344,7 +406,8 @@ fn current_fact_stamp(facts:&FactSet)->String {
 /// Detect known generated source-interface closures whose ordinary blanket
 /// clone_box implementation clones the Rust closure rather than an owning Java
 /// reference header. Do not conflate a native Supplier<Provider> with Provider.
-fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],symbols:&crate::resolve::SourceSymbols)->bool {
+fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],symbols:&crate::resolve::SourceSymbols,
+    recipe:Option<&crate::source_callbacks::SourceCallbackHeaderRecipe>)->bool {
     let owners=target_owner_names(program,target,all,symbols);
     let outer_target=|ty:&JavaType|match crate::types::without_nullable(ty) {
         JavaType::Named{name,..}|JavaType::Unknown(name)=>owners.contains(symbols.source_type_name(name)),
@@ -360,43 +423,88 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
             _=>false,
         }
     }
+    let exact_target=|ty:&JavaType| {
+        let ty=match ty {JavaType::Nullable(inner)=>inner.as_ref(),ty=>ty};
+        matches!(ty,JavaType::Named{name,args} if args.is_empty() && name==target)
+    };
+    fn typed_creation(value:&Expr,target:&str)->bool {
+        match value {
+            Expr::Lambda{..}|Expr::MethodReference{..}=> {
+                let mut creations=0;let mut anonymous=false;
+                let mut inspect=|expr:&Expr| {
+                    creations+=usize::from(matches!(expr,Expr::Lambda{..}|Expr::MethodReference{..}));
+                    anonymous|=matches!(expr,Expr::New{body:Some(_),..});
+                };
+                crate::semantic_analysis::walk_block_exprs(&Block{statements:vec![Stmt::Expr(value.clone())]},&mut inspect);
+                // The ordinary expression visitor treats a method-reference
+                // receiver as a leaf; its retained source expression matters.
+                if let Expr::MethodReference{receiver:Some(receiver),..}=value {
+                    crate::semantic_analysis::walk_block_exprs(&Block{statements:vec![Stmt::Expr(receiver.as_ref().clone())]},&mut inspect);
+                }
+                creations==1 && !anonymous
+            },
+            Expr::Cast{ty:JavaType::Named{name,args},expr} if name==target && args.is_empty()=>typed_creation(expr,target),
+            Expr::Ternary{then_expr,else_expr,..}=>typed_creation(then_expr,target)&&typed_creation(else_expr,target),
+            _=>false,
+        }
+    }
+    let certified=|value:&Expr,ty:&JavaType| recipe.is_some() && exact_target(ty) && typed_creation(value,target);
     let mut blocked=false;
     crate::semantic_analysis::walk_program_exprs(program,&mut |expr|match expr {
         Expr::New{ty,body:Some(_),..} if outer_target(ty)=>blocked=true,
-        Expr::Cast{ty,expr} if outer_target(ty)&&contains_creation(expr)=>blocked=true,
+        Expr::Cast{ty,expr} if outer_target(ty)&&contains_creation(expr)&&!certified(expr,ty)=>blocked=true,
         Expr::Call{args,resolved:Some(call),..}=>{
-            blocked|=args.iter().zip(&call.arg_target_types).any(|(arg,ty)|outer_target(ty)&&direct_creation(arg));
+            blocked|=args.iter().zip(&call.arg_target_types).any(|(arg,ty)|outer_target(ty)&&direct_creation(arg)&&!certified(arg,ty));
             blocked|=call.arg_coercions.iter().any(|proof|outer_target(&proof.target)
-                && args.get(proof.arg_index).is_some_and(direct_creation));
+                && args.get(proof.arg_index).is_some_and(|arg|direct_creation(arg)&&!certified(arg,&proof.target)));
         },
         Expr::New{args,resolved:Some(call),..}=>{
-            blocked|=args.iter().zip(&call.params).any(|(arg,param)|outer_target(&param.ty)&&direct_creation(arg));
+            blocked|=args.iter().zip(&call.params).any(|(arg,param)|outer_target(&param.ty)&&direct_creation(arg)&&!certified(arg,&param.ty));
             blocked|=call.arg_coercions.iter().any(|proof|outer_target(&proof.target)
-                && args.get(proof.arg_index).is_some_and(direct_creation));
+                && args.get(proof.arg_index).is_some_and(|arg|direct_creation(arg)&&!certified(arg,&proof.target)));
         },
         _=>{},
     });
-    let mut source_names=BTreeSet::new();
+    // A name-only assignment hint cannot choose between declarations. Keep
+    // every candidate, including lexical shadows, and require unanimous exact
+    // target ownership before waiving the old conservative creation blocker.
+    fn add_name(names:&mut std::collections::BTreeMap<String,Vec<JavaType>>,name:&str,ty:&JavaType) {
+        let types=names.entry(name.to_string()).or_default();
+        if !types.contains(ty){types.push(ty.clone());}
+    }
+    let mut source_names=std::collections::BTreeMap::new();
     for owner in all {
         for member in &owner.members {
-            if let Member::Field(field)=member && outer_target(&field.ty) {source_names.insert(field.name.clone());}
+            if let Member::Field(field)=member {add_name(&mut source_names,&field.name,&field.ty);}
         }
     }
     let mut inspect_body=|body:&Block,returned:Option<&JavaType>,params:&[crate::java_ir::Param]| {
         let mut names=source_names.clone();
-        names.extend(params.iter().filter(|p|outer_target(&p.ty)).map(|p|p.name.clone()));
+        for param in params {add_name(&mut names,&param.name,&param.ty);}
         crate::semantic_analysis::walk_block_stmts(body,&mut |stmt| {
-            if let Stmt::VarDecl{ty,name,..}=stmt && outer_target(ty) {names.insert(name.clone());}
+            if let Stmt::VarDecl{ty,name,..}=stmt {add_name(&mut names,name,ty);}
         });
         crate::semantic_analysis::walk_block_stmts(body,&mut |stmt|match stmt {
-            Stmt::VarDecl{ty,initializer:Some(value),..} if outer_target(ty)&&contains_creation(value)=>blocked=true,
-            Stmt::Return(Some(value)) if returned.is_some_and(&outer_target)&&direct_creation(value)=>blocked=true,
+            Stmt::VarDecl{ty,initializer:Some(value),..} if outer_target(ty)&&contains_creation(value)&&!certified(value,ty)=>blocked=true,
+            Stmt::Return(Some(value)) if returned.is_some_and(&outer_target)&&direct_creation(value) && !returned.is_some_and(|ty|certified(value,ty))=>blocked=true,
             Stmt::Assign{target,value} if direct_creation(value)=> {
                 let name=match target {Expr::Var(name)|Expr::FieldAccess(_,name)=>Some(name),_=>None};
-                if name.is_some_and(|name|names.contains(name)) {blocked=true;}
+                if name.is_some_and(|name|names.get(name.strip_prefix("this.").unwrap_or(name))
+                    .is_some_and(|types|types.iter().any(&outer_target)
+                        && !types.iter().all(|ty|certified(value,ty)))) {blocked=true;}
             },
             Stmt::LocalType(_)=>blocked=true, // no named local-class header certificate yet
             _=>{},
+        });
+        crate::semantic_analysis::walk_block_exprs(body,&mut |expr| {
+            if let Expr::Binary{op:crate::java_ir::BinaryOp::Assign,left,right}=expr
+                && direct_creation(right)
+            {
+                let name=match left.as_ref(){Expr::Var(name)|Expr::FieldAccess(_,name)=>Some(name),_=>None};
+                if name.is_some_and(|name|names.get(name.strip_prefix("this.").unwrap_or(name))
+                    .is_some_and(|types|types.iter().any(&outer_target)
+                        && !types.iter().all(|ty|certified(right,ty)))) {blocked=true;}
+            }
         });
     };
     for owner in all {
@@ -413,7 +521,7 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
     for owner in all {
         for member in &owner.members {
             if let Member::Field(field)=member && outer_target(&field.ty) {
-                blocked|=field.initializer.as_ref().is_some_and(contains_creation);
+                blocked|=field.initializer.as_ref().is_some_and(|value|contains_creation(value)&&!certified(value,&field.ty));
             }
         }
     }
@@ -596,5 +704,75 @@ interface JumpableUniformRandomProvider extends UniformRandomProvider {
         drop(first);assert!(!catalog_is_leased(&facts));
         facts.storage_strategies=crate::storage_strategy::StoragePlan::default();
         assert!(selected_capability_plan(&target,&facts).is_none());
+    }
+}
+
+#[cfg(test)]
+mod typed_source_callback_header_contracts {
+    use super::*;
+    fn finalized(source:&str)->(Program,FactSet,RepresentationPlan,crate::signature::SignaturePlan) {
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let program=resolved.program;
+        let semantic=crate::semantic_analysis::analyze_program(&program,&resolved.facts,&FactSet::default());
+        let mut facts=semantic.facts;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program,&semantic.usage,&resolved.facts,
+        );
+        let mut reps=crate::representation::plan_representations(&program,&facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures=crate::signature::solve_signatures_and_provider_storage(
+            &program,&mut reps,&semantic.usage,&mut facts,&program,None,
+        ).into_parts().0;
+        reps.source_generic_allocations=signatures.source_generic_allocations.clone();
+        reps.install_hierarchy_products(&program,&signatures);
+        publish_with_signature_context(&program,&program,&mut facts,&reps,&signatures);
+        (program,facts,reps,signatures)
+    }
+    fn entry<'a>(facts:&'a FactSet,name:&str)->&'a SourceInterfaceProjectionPlan {
+        facts.source_interface_projection_plans.iter().find(|p|matches!(&p.target,
+            JavaType::Named{name:n,..} if n==name)).expect("actual source SAM catalogue entry")
+    }
+    #[test]
+    fn typed_callback_copy_rechecks_signature_and_retains_creation_boundaries() {
+        let source="interface Op { int get(); } class Use { static int read(){return 7;} static Op a(){return ()->1;} static Op b(){return Use::read;} static Op c(boolean yes){return yes ? (Op)(()->2) : (Op)(()->3);} }";
+        let (program,facts,reps,signatures)=finalized(source);
+        let plan=entry(&facts,"Op");
+        assert!(plan.canonical_copy_contract.is_none(),"erased Object/Consumer capability stays conservative");
+        assert!(plan.typed_callback_copy_contract.is_some(),"same typed callback header producer");
+        assert!(current_header_copy_contract(&plan.owned_shape,Some(&program),Some(&signatures),&facts,&reps).is_some());
+        assert!(current_header_copy_contract(&plan.owned_shape,None,None,&facts,&reps).is_none());
+        assert!(current_header_copy_contract(&plan.owned_shape,Some(&program),Some(&crate::signature::SignaturePlan::default()),&facts,&reps).is_none());
+        let (_,_,_,changed)=finalized("interface Op { long get(); } class Use { static Op a(){return ()->1L;} }");
+        assert!(current_header_copy_contract(&plan.owned_shape,Some(&program),Some(&changed),&facts,&reps).is_none(),"same Facts/Reps cannot conceal changed actual method ABI");
+        let mut changed_program=program.clone();
+        let interface=changed_program.types.iter_mut().find(|ty|ty.name=="Op").unwrap();
+        let method=interface.members.iter_mut().find_map(|member|match member{Member::Method(method)=>Some(method),_=>None}).unwrap();
+        method.throws.push(JavaType::Named{name:"java.lang.Exception".into(),args:vec![]});
+        assert!(current_header_copy_contract(&plan.owned_shape,Some(&changed_program),Some(&signatures),&facts,&reps).is_none(),"changed declared effect ABI cannot reuse creation recipe");
+        assert!(selected(&plan.owned_shape,&facts).is_none());
+        let mut absent=facts.clone();publish(&program,&mut absent,&reps);
+        assert!(entry(&absent,"Op").typed_callback_copy_contract.is_none(),"publication without actual signatures cannot certify creations");
+        let (_,native_facts,_,_)=finalized("interface Op{int get();} class NativeUse{static java.util.function.Supplier<Op> factory=()->null;}");
+        assert!(entry(&native_facts,"Op").canonical_copy_contract.is_some(),"native Supplier root is not a source Op creation");
+        let (assigned,assigned_facts,assigned_reps,assigned_signatures)=finalized("interface P{int get();} class Use{P out;P make(){return out=()->1;}}");
+        let assigned_plan=entry(&assigned_facts,"P");
+        assert!(assigned_plan.canonical_copy_contract.is_none(),"expression assignment cannot bypass typed creation evidence");
+        assert!(current_header_copy_contract(&assigned_plan.owned_shape,Some(&assigned),Some(&assigned_signatures),&assigned_facts,&assigned_reps).is_some());
+        for source in [
+            "interface P{int get();} interface C extends P{} class First{C callback;void set(){this.callback=()->1;}} class Last{P callback;}",
+            "interface P{int get();} interface C extends P{} class Last{P callback;} class First{C callback;void set(){this.callback=()->1;}}",
+            "interface P{int get();} interface C<T> extends P{} class First{P callback;void set(){C<String> callback;callback=()->1;}}",
+            "interface P{int get();} interface C extends P{} class First{P callback;void set(){callback=(P)(C)(()->1);}}",
+            "interface P{int get();} class First{static P make(){return new P(){public int get(){return 1;}};}}",
+            "interface P{int get();} class First{static P make(){return ()->{P nested=()->1;return nested.get();};}}",
+            "interface P{int get();} class First{static P make(){return ()->{P nested=new P(){public int get(){return 1;}};return nested.get();};}}",
+            "interface P{int get();} interface C<T> extends P{} class First{C<String> callback;P set(){return callback=()->1;}} class Last{P callback;}",
+        ] {
+            let (_,facts,_reps,_signatures)=finalized(source);
+            assert!(entry(&facts,"P").typed_callback_copy_contract.is_none(),"unproved/ambiguous creation must remain blocked: {source}");
+        }
     }
 }
