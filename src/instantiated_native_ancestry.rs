@@ -1592,6 +1592,21 @@ mod jdk_member_type_names;
 #[path = "jdk_package_type_names.rs"]
 mod jdk_package_type_names;
 
+/// Positive public JDK declaration spelling from the owned package inventory.
+/// `None` conveys no absence or ownership authority: consumers must retain
+/// their current source, binder, backend, and operation-specific admission.
+/// The private catalogue and its negative results remain private to this module.
+pub(crate) fn positive_public_jdk_type_name(
+    package: &str,
+    simple: &str,
+) -> Option<&'static str> {
+    match jdk_package_type_names::public_top_level_name(package, simple) {
+        Some(jdk_package_type_names::PackageTypeName::Present(name)) => Some(name),
+        _ => None,
+    }
+}
+
+
 /// A TYPE-name result only. It cannot be converted into NativeParent,
 /// BoundType, a storage domain or an owning-header/copy capability.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1273,63 +1273,73 @@ fn parse_method_decl(
     }
 }
 
-fn parse_params_node(node: tree_sitter::Node, source: &str) -> Vec<Param> {
-    let params = named_children(node)
-        .into_iter()
-        .filter(|child| matches!(child.kind(), "formal_parameter" | "spread_parameter"))
-        .filter_map(|param| {
-            // Spread parameters keep their name under a variable declarator
-            // in tree-sitter-java, unlike ordinary formal parameters.
-            let name = field_text(param, "name", source).or_else(|| {
-                named_children(param)
-                    .into_iter()
-                    .find(|child| child.kind() == "variable_declarator")
-                    .and_then(|declarator| field_text(declarator, "name", source))
-            })?;
-            let is_varargs =
-                param.kind() == "spread_parameter" || text(param, source).contains("...");
-            let ty = param
-                .child_by_field_name("type")
-                .or_else(|| {
-                    if !is_varargs {
-                        return None;
-                    }
-                    named_children(param).into_iter().find(|child| {
-                        matches!(
-                            child.kind(),
-                            "type_identifier"
-                                | "scoped_type_identifier"
-                                | "generic_type"
-                                | "array_type"
-                                | "integral_type"
-                                | "floating_point_type"
-                                | "boolean_type"
-                                | "annotated_type"
-                        )
-                    })
-                })
-                .map(|node| {
-                    let mut ty = parse_type_node(node, source);
-                    if is_varargs {
-                        ty = JavaType::Array(Box::new(ty));
-                    }
-                    ty = type_with_declarator_array_dimensions(&ty, text(param, source), &name);
-                    ty
-                })
-                .or_else(|| {
-                    is_varargs
-                        .then(|| varargs_type_from_param_text(text(param, source)))
-                        .flatten()
-                })
-                .unwrap_or_else(|| JavaType::Unknown(name.clone()));
-            Some(Param {
-                name: to_snake_case(&name),
-                source_name: expression_identifier_name(&name),
-                ty,
-                is_varargs,
-                binding: None,
+/// Exact original formal syntax shared by the parser and TYPE provenance.
+/// A missing type node remains parseable where the legacy text fallback works,
+/// but cannot manufacture an exact original TYPE-use receipt.
+pub(crate) struct OriginalFormalParameterSyntax<'tree> {
+    pub(crate) raw_name: String,
+    pub(crate) type_node: Option<tree_sitter::Node<'tree>>,
+    pub(crate) parameter: Param,
+}
+pub(crate) fn original_formal_parameter_syntax<'tree>(param: tree_sitter::Node<'tree>, source: &str) -> Option<OriginalFormalParameterSyntax<'tree>> {
+    // Spread parameters keep their name under a variable declarator
+    // in tree-sitter-java, unlike ordinary formal parameters.
+    let name = field_text(param, "name", source).or_else(|| {
+        named_children(param)
+            .into_iter()
+            .find(|child| child.kind() == "variable_declarator")
+            .and_then(|declarator| field_text(declarator, "name", source))
+    })?;
+    let is_varargs =
+        param.kind() == "spread_parameter" || text(param, source).contains("...");
+    let type_node = param
+        .child_by_field_name("type")
+        .or_else(|| {
+            if !is_varargs {
+                return None;
+            }
+            named_children(param).into_iter().find(|child| {
+                matches!(
+                    child.kind(),
+                    "type_identifier"
+                        | "scoped_type_identifier"
+                        | "generic_type"
+                        | "array_type"
+                        | "integral_type"
+                        | "floating_point_type"
+                        | "boolean_type"
+                        | "annotated_type"
+                )
             })
+        });
+    let ty = type_node
+        .map(|node| {
+            let mut ty = parse_type_node(node, source);
+            if is_varargs {
+                ty = JavaType::Array(Box::new(ty));
+            }
+            ty = type_with_declarator_array_dimensions(&ty, text(param, source), &name);
+            ty
         })
+        .or_else(|| {
+            is_varargs
+                .then(|| varargs_type_from_param_text(text(param, source)))
+                .flatten()
+        })
+        .unwrap_or_else(|| JavaType::Unknown(name.clone()));
+    Some(OriginalFormalParameterSyntax { raw_name: name.clone(), type_node, parameter: Param {
+        name: to_snake_case(&name),
+        source_name: expression_identifier_name(&name),
+        ty,
+        is_varargs,
+        binding: None,
+    } })
+}
+
+fn parse_params_node(node: tree_sitter::Node, source: &str) -> Vec<Param> {
+    let params = named_children(node).into_iter()
+        .filter(|child| matches!(child.kind(), "formal_parameter" | "spread_parameter"))
+        .filter_map(|param| original_formal_parameter_syntax(param, source).map(|syntax| syntax.parameter))
         .collect::<Vec<_>>();
     if params.is_empty()
         || (text(node, source).contains("...") && !params.iter().any(|p| p.is_varargs))

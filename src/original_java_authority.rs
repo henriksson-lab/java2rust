@@ -100,6 +100,12 @@ impl NewExprOrigin {
             .then_some(origin)
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OriginalFormalTypeUse {
+    original: OriginalTypeUseId,
+    callable: (usize, usize),
+    parameter: crate::java_ir::Param,
+}
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct OriginalSyntaxIndex {
     unit: Arc<str>,
@@ -107,6 +113,7 @@ pub struct OriginalSyntaxIndex {
     uses: Vec<OriginalTypeUseId>,
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
+    formals: Vec<OriginalFormalTypeUse>,
 }
 impl OriginalSyntaxIndex {
     pub(crate) fn original_source_text(&self) -> &str { &self.unit }
@@ -139,15 +146,8 @@ impl OriginalSyntaxIndex {
         span: crate::diagnostics::Span,
         index: usize,
     ) -> Option<&OriginalTypeUseId> {
-        self.uses
-            .iter()
-            .filter(|u| {
-                matches!(
-                    u.declaration.kind.as_str(),
-                    "formal_parameter" | "spread_parameter"
-                ) && u.declaration.enclosing_callable == Some((span.start(), span.end()))
-            })
-            .nth(index)
+        self.formals.iter().filter(|formal| formal.callable == (span.start(), span.end()))
+            .nth(index).map(|formal| &formal.original)
     }
     pub(crate) fn attach_members(&self, types: &mut [crate::java_ir::TypeDecl]) {
         use crate::java_ir::{Block,Expr,LambdaBody,Member,Stmt,SwitchLabel};
@@ -222,6 +222,7 @@ impl OriginalSyntaxIndex {
             out: &mut Vec<OriginalTypeUseId>,
             declarations: &mut Vec<OriginalDeclarationId>,
             anonymous: &mut Vec<OriginalAnonymousClassId>,
+            formals: &mut Vec<OriginalFormalTypeUse>,
         ) {
             let lambda_frame=node.kind()=="lambda_expression";
             if lambda_frame{owners.push(format!("lambda_expression@{}",node.start_byte()));}
@@ -268,7 +269,7 @@ impl OriginalSyntaxIndex {
                            ty: tree_sitter::Node<'_>,
                            name: String,
                            role: String| {
-                out.push(OriginalTypeUseId {
+                let original = OriginalTypeUseId {
                     declaration: OriginalDeclarationId {
                         unit: source.clone(),
                         start: decl.start_byte(),
@@ -295,7 +296,9 @@ impl OriginalSyntaxIndex {
                     start: ty.start_byte(),
                     end: ty.end_byte(),
                     role,
-                });
+                };
+                out.push(original.clone());
+                original
             };
             match node.kind() {
                 "field_declaration" | "local_variable_declaration" => {
@@ -315,8 +318,20 @@ impl OriginalSyntaxIndex {
                     }
                 }
                 "formal_parameter" | "spread_parameter" => {
-                    if let Some(ty) = node.child_by_field_name("type") {
-                        add(node, ty, name.into(), format!("VARIABLE:{name}"));
+                    if let Some(syntax) = crate::parser::original_formal_parameter_syntax(node, source)
+                        && let Some(ty) = syntax.type_node {
+                        let original = add(node, ty, syntax.raw_name.clone(), format!("VARIABLE:{}", syntax.raw_name));
+                        // Only direct method/constructor formals belong to this
+                        // callable. A typed lambda/catch/loop is not a formal of
+                        // its nearest enclosing source method.
+                        if let Some(parameters) = node.parent()
+                            && parameters.kind() == "formal_parameters"
+                            && let Some(callable) = parameters.parent()
+                            && matches!(callable.kind(), "method_declaration" | "constructor_declaration") {
+                            formals.push(OriginalFormalTypeUse { original,
+                                callable: (callable.start_byte(), callable.end_byte()),
+                                parameter: syntax.parameter });
+                        }
                     }
                 }
                 "method_declaration" => {
@@ -330,7 +345,7 @@ impl OriginalSyntaxIndex {
             for child in node.named_children(&mut cursor) {
                 let enters_anonymous_body=anonymous_body.is_some_and(|body|body==child);
                 if enters_anonymous_body{owners.push(format!("anonymous_class@{}",node.start_byte()));}
-                walk(child, source, owners, out, declarations, anonymous);
+                walk(child, source, owners, out, declarations, anonymous, formals);
                 if enters_anonymous_body{owners.pop();}
             }
             if owner {
@@ -344,8 +359,9 @@ impl OriginalSyntaxIndex {
             uses: Vec::new(),
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
+            formals: Vec::new(),
         };
-        walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes);
+        walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals);
         result
     }
 }
@@ -401,7 +417,10 @@ pub struct VerifiedOriginalEnvironment {
     observations: String,
     input_bytes: BTreeMap<PathBuf, Arc<[u8]>>,
     sources: BTreeMap<PathBuf, String>,
+    source_request_count: usize,
     bindings: Vec<OwnedBinding>,
+    type_bindings: Vec<OwnedBinding>,
+    formal_bindings: Vec<OwnedFormalBinding>,
     object_equals: Vec<OwnedObjectEquals>,
     anonymous_classes: Vec<OwnedAnonymousClass>,
 }
@@ -496,6 +515,17 @@ struct OwnedBinding {
     start_utf16: usize,
     end_utf16: usize,
     slice: String,
+    selected_type: String,
+    java_declaration: String,
+    binder_kind: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedFormalBinding {
+    source: PathBuf,
+    callable: (usize, usize),
+    declaration: (usize, usize),
+    slice: String,
+    raw_name: String,
     selected_type: String,
     java_declaration: String,
     binder_kind: String,
@@ -694,6 +724,8 @@ impl VerifiedOriginalEnvironment {
         }
         let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
         let mut bindings = Vec::new();
+        let mut type_bindings = Vec::new();
+        let mut formal_bindings = Vec::new();
         let mut object_equals = Vec::new();
         let mut anonymous_classes = Vec::new();
         for line in observations.lines() {
@@ -724,6 +756,24 @@ impl VerifiedOriginalEnvironment {
                     java_declaration: fields[6].clone(),
                     binder_kind: fields[7].clone(),
                 });
+            }
+            if kind == "TYPE_BIND" || kind == "FORMAL_BIND" {
+                let expected = if kind == "TYPE_BIND" { 8 } else { 10 };
+                if fields.len() != expected { return Err("malformed owned TYPE observation".into()); }
+                let uri=fields[0].strip_prefix("file://").ok_or("owned TYPE source URI not file")?;
+                if uri.contains('%') { return Err("encoded TYPE source URI is not yet admitted".into()); }
+                let source=PathBuf::from(uri).canonicalize().map_err(|e|e.to_string())?;
+                if !sources.contains_key(&source) { return Err("unlisted TYPE original source".into()); }
+                let position=|n:usize| fields[n].parse::<usize>().map_err(|_|"invalid owned TYPE position");
+                if kind == "TYPE_BIND" {
+                    type_bindings.push(OwnedBinding { source, role:fields[1].clone(),
+                        start_utf16:position(2)?,end_utf16:position(3)?,slice:fields[4].clone(),
+                        selected_type:fields[5].clone(),java_declaration:fields[6].clone(),binder_kind:fields[7].clone() });
+                } else {
+                    formal_bindings.push(OwnedFormalBinding { source, callable:(position(1)?,position(2)?),
+                        declaration:(position(3)?,position(4)?),slice:fields[5].clone(),raw_name:fields[6].clone(),
+                        selected_type:fields[7].clone(),java_declaration:fields[8].clone(),binder_kind:fields[9].clone() });
+                }
             }
             if kind == "OBJECT_EQUALS" && fields.len() == 11 {
                 let path = |uri: &str| -> Result<PathBuf,String> {
@@ -761,7 +811,10 @@ impl VerifiedOriginalEnvironment {
             observations,
             input_bytes: inputs,
             sources,
+            source_request_count: request.source_files.len(),
             bindings,
+            type_bindings,
+            formal_bindings,
             object_equals,
             anonymous_classes,
         })
@@ -1977,6 +2030,367 @@ mod anonymous_origin_contracts {
         assert!(matches!(crate::call_plan::NewConstructionKind::for_expression(&changed),crate::call_plan::NewConstructionKind::Anonymous(Some(_))));
         // This API reports the original site. It grants no current-body or
         // constructor/emission permission, and publishes no capability.
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Roles describe original translation inputs, never source-emission permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OriginalTypeUnitRole { Primary, Context, Summary }
+
+pub struct OriginalTypeSelectionInput<'a> {
+    pub path: Option<&'a Path>,
+    pub role: OriginalTypeUnitRole,
+    pub source: &'a str,
+    pub program: &'a crate::java_ir::Program,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OriginalSelectedTypeOrigin { Source, Class }
+/// A logical Java TYPE graph from this owned compiler execution. It says
+/// nothing about native Rust storage, ownership, effects or header identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OriginalJavaTypeSelection {
+    Declared { binary_name: String, module: String, origin: OriginalSelectedTypeOrigin,
+        enclosing: Option<Box<OriginalJavaTypeSelection>>, arguments: Vec<OriginalJavaTypeSelection> },
+    Array(Box<OriginalJavaTypeSelection>),
+    TypeVariable { identity: String },
+    Wildcard { upper: Option<Box<OriginalJavaTypeSelection>>, lower: Option<Box<OriginalJavaTypeSelection>> },
+    Primitive(String),
+    Void,
+}
+impl OriginalJavaTypeSelection {
+    pub fn is_jdk_string(&self) -> bool {
+        matches!(self, Self::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class,
+            enclosing: None, arguments } if binary_name == "java.lang.String" && module == "java.base" && arguments.is_empty())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedDeclaredTypeSelection {
+    original: OriginalTypeUseId,
+    declared: crate::java_ir::JavaType,
+    selected: OriginalJavaTypeSelection,
+}
+impl VerifiedDeclaredTypeSelection {
+    pub fn original(&self) -> &OriginalTypeUseId { &self.original }
+    pub fn declared_type(&self) -> &crate::java_ir::JavaType { &self.declared }
+    pub fn selected(&self) -> &OriginalJavaTypeSelection { &self.selected }
+}
+
+// This decoder accepts only the complete, separately emitted TYPE graph. It
+// never extracts a native class through substring/name matching in legacy BIND.
+fn decode_original_type_selection(text: &str) -> Option<OriginalJavaTypeSelection> {
+    struct Decoder<'a> { text: &'a str, at: usize }
+    impl Decoder<'_> {
+        fn take(&mut self, token: &str) -> Option<()> {
+            if !self.text.get(self.at..)?.starts_with(token) { return None; }
+            self.at += token.len(); Some(())
+        }
+        fn until(&mut self, delimiter: &str) -> Option<String> {
+            let rest=self.text.get(self.at..)?;let n=rest.find(delimiter)?;
+            let out=rest[..n].to_owned();self.at+=n+delimiter.len();Some(out)
+        }
+        fn bracket_text(&mut self) -> Option<String> {
+            let start=self.at;let mut nesting=0usize;
+            for (offset,ch) in self.text.get(start..)?.char_indices() {
+                if ch=='[' { nesting+=1; }
+                if ch==']' {
+                    if nesting==0 { self.at=start+offset+1; return Some(self.text[start..start+offset].into()); }
+                    nesting-=1;
+                }
+            }
+            None
+        }
+        fn optional(&mut self, depth: usize) -> Option<Option<Box<OriginalJavaTypeSelection>>> {
+            if self.text.get(self.at..)?.starts_with("<none>") { self.take("<none>")?; return Some(None); }
+            self.ty(depth).map(|v|Some(Box::new(v)))
+        }
+        fn ty(&mut self, depth: usize) -> Option<OriginalJavaTypeSelection> {
+            if depth>128 { return None; }
+            let tag=self.until("[")?;
+            Some(match tag.as_str() {
+                "DECLARED" => {
+                    let binary_name=self.until(";module=")?;if binary_name.is_empty() { return None; }
+                    let module=self.until(";origin=")?;
+                    let origin=match self.until(";enclosing=")?.as_str() {"CLASS"=>OriginalSelectedTypeOrigin::Class,"SOURCE"=>OriginalSelectedTypeOrigin::Source,_=>return None};
+                    let enclosing=self.optional(depth+1)?;self.take(";args=[")?;
+                    let mut arguments=Vec::new();
+                    if !self.text.get(self.at..)?.starts_with(']') {
+                        loop { arguments.push(self.ty(depth+1)?);if self.text.get(self.at..)?.starts_with(','){self.take(",")?;}else{break;} }
+                    }
+                    self.take("]]")?;OriginalJavaTypeSelection::Declared{binary_name,module,origin,enclosing,arguments}
+                },
+                "ARRAY"=>{let element=self.ty(depth+1)?;self.take("]")?;OriginalJavaTypeSelection::Array(Box::new(element))},
+                "TYPEVAR"=>{let identity=self.bracket_text()?;if identity.is_empty(){return None;}OriginalJavaTypeSelection::TypeVariable{identity}},
+                "WILDCARD"=>{self.take("extends=")?;let upper=self.optional(depth+1)?;self.take(",super=")?;let lower=self.optional(depth+1)?;self.take("]")?;OriginalJavaTypeSelection::Wildcard{upper,lower}},
+                "VOID"=>{self.take("void]")?;OriginalJavaTypeSelection::Void},
+                "BOOLEAN"|"BYTE"|"SHORT"|"CHAR"|"INT"|"LONG"|"FLOAT"|"DOUBLE"=>{
+                    let spelling=self.bracket_text()?;if spelling!=tag.to_ascii_lowercase(){return None;}OriginalJavaTypeSelection::Primitive(spelling)
+                },
+                _=>return None,
+            })
+        }
+    }
+    let mut decoder=Decoder{text,at:0};let result=decoder.ty(0)?;
+    (decoder.at==text.len()).then_some(result)
+}
+
+// Verify syntax topology before publishing a semantic selection. This never
+// decides a Java name: String may be a source class or lexical TYPEVAR. It only
+// prevents array/varargs/generic shape loss (including unsupported enclosing
+// generic owners) from acquiring a receipt.
+fn selected_type_matches_declared_shape(declared:&crate::java_ir::JavaType,selected:&OriginalJavaTypeSelection)->bool {
+    use crate::java_ir::{JavaType,WildcardBound};
+    fn enclosing_has_arguments(value:&OriginalJavaTypeSelection)->bool {
+        match value {
+            OriginalJavaTypeSelection::Declared{arguments,enclosing,..}=>!arguments.is_empty()||enclosing.as_deref().is_some_and(enclosing_has_arguments),
+            _=>true,
+        }
+    }
+    match (declared,selected) {
+        (JavaType::Array(a),OriginalJavaTypeSelection::Array(b))=>selected_type_matches_declared_shape(a,b),
+        (JavaType::String,OriginalJavaTypeSelection::Declared{arguments,enclosing,..})=>arguments.is_empty()&&!enclosing.as_deref().is_some_and(enclosing_has_arguments),
+        (JavaType::String,OriginalJavaTypeSelection::TypeVariable{..})=>true,
+        (JavaType::Named{args,..},OriginalJavaTypeSelection::Declared{arguments,enclosing,..})=>args.len()==arguments.len()&&!enclosing.as_deref().is_some_and(enclosing_has_arguments)
+            &&args.iter().zip(arguments).all(|(a,b)|selected_type_matches_declared_shape(a,b)),
+        (JavaType::Named{args,..},OriginalJavaTypeSelection::TypeVariable{..})=>args.is_empty(),
+        (JavaType::Primitive(p),OriginalJavaTypeSelection::Primitive(name))=>format!("{p:?}").to_ascii_lowercase()==*name,
+        (JavaType::Void,OriginalJavaTypeSelection::Void)=>true,
+        (JavaType::Wildcard(None),OriginalJavaTypeSelection::Wildcard{upper:None,lower:None})=>true,
+        (JavaType::Wildcard(Some(WildcardBound::Extends(a))),OriginalJavaTypeSelection::Wildcard{upper:Some(b),lower:None})
+        |(JavaType::Wildcard(Some(WildcardBound::Super(a))),OriginalJavaTypeSelection::Wildcard{upper:None,lower:Some(b)})=>selected_type_matches_declared_shape(a,b),
+        _=>false,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalMethodTypeSelections {
+    original: crate::java_ir::MethodDecl,
+    result: Option<VerifiedDeclaredTypeSelection>,
+    parameters: Vec<Option<VerifiedDeclaredTypeSelection>>,
+}
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalConstructorTypeSelections {
+    original: crate::java_ir::ConstructorDecl,
+    parameters: Vec<Option<VerifiedDeclaredTypeSelection>>,
+}
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalTypeSelectionUnitSnapshot {
+    path: PathBuf,
+    role: OriginalTypeUnitRole,
+    source: String,
+    program: crate::java_ir::Program,
+    fields: Vec<(crate::java_ir::FieldDecl, Option<VerifiedDeclaredTypeSelection>)>,
+    methods: Vec<OriginalMethodTypeSelections>,
+    constructors: Vec<OriginalConstructorTypeSelections>,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerifiedOriginalTypeSelectionContext {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    units: Vec<OriginalTypeSelectionUnitSnapshot>,
+}
+/// A completed validation of one exact raw census. Queries use original
+/// snapshots; controlled binding may subsequently mutate the current products.
+/// No prepared/current-mutated tree can be submitted as a fresh raw input.
+pub struct OriginalTypeSelectionCensus<'a> {
+    context: &'a VerifiedOriginalTypeSelectionContext,
+    association: Vec<usize>,
+}
+pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUnitSnapshot }
+impl<'a> OriginalTypeSelectionCensus<'a> {
+    pub fn unit(&self, index: usize) -> Option<OriginalTypeSelectionUnit<'a>> {
+        Some(OriginalTypeSelectionUnit{snapshot:self.context.units.get(*self.association.get(index)?)?})
+    }
+}
+impl<'a> OriginalTypeSelectionUnit<'a> {
+    pub fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        let mut matches=self.snapshot.fields.iter().filter(|(field,_)|field==original);
+        let value=matches.next()?;if matches.next().is_some(){return None;}value.1.as_ref()
+    }
+    pub fn method_return(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        self.method(original)?.result.as_ref()
+    }
+    fn method(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a OriginalMethodTypeSelections> {
+        let mut matches=self.snapshot.methods.iter().filter(|method|&method.original==original);
+        let value=matches.next()?;matches.next().is_none().then_some(value)
+    }
+    pub fn method_parameter(&self, original: &crate::java_ir::MethodDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        self.method(original)?.parameters.get(position)?.as_ref()
+    }
+    pub fn constructor_parameter(&self, original: &crate::java_ir::ConstructorDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        let mut matches=self.snapshot.constructors.iter().filter(|ctor|&ctor.original==original);
+        let value=matches.next()?;if matches.next().is_some(){return None;}value.parameters.get(position)?.as_ref()
+    }
+}
+impl VerifiedOriginalTypeSelectionContext {
+    pub fn validate_raw_units<'a>(&'a self, inputs: &[OriginalTypeSelectionInput<'_>]) -> Result<OriginalTypeSelectionCensus<'a>,String> {
+        self.environment.validate_unchanged()?;
+        if inputs.len()!=self.units.len(){return Err("original TYPE input census mismatch".into());}
+        let mut association=Vec::new();let mut used=std::collections::BTreeSet::new();
+        for input in inputs {
+            let path=input.path.map(|p|p.canonicalize().map_err(|e|e.to_string())).transpose()?;
+            let mut matches=self.units.iter().enumerate().filter(|(_,unit)|unit.role==input.role&&unit.source==input.source&&&unit.program==input.program
+                &&path.as_ref().is_none_or(|path|path==&unit.path));
+            let (index,_)=matches.next().ok_or("original TYPE source/role/raw product mismatch")?;
+            if matches.next().is_some(){return Err("ambiguous pathless original TYPE source association".into());}
+            if !used.insert(index){return Err("duplicate original TYPE input association".into());}association.push(index);
+        }
+        self.environment.validate_unchanged()?;
+        Ok(OriginalTypeSelectionCensus{context:self,association})
+    }
+    pub fn same_universe(&self, other:&Self) -> bool { self.environment.execution==other.environment.execution&&self.environment==other.environment }
+    pub fn validate_companion_contexts(&self,facts:&crate::facts::FactSet)->Result<(),String>{
+        let coherent=|environment:&Arc<VerifiedOriginalEnvironment>|environment.execution==self.environment.execution&&environment==&self.environment;
+        if facts.original_raw_collection_context.as_ref().is_some_and(|c|!coherent(&c.environment))
+            ||facts.original_object_equals_context.as_ref().is_some_and(|c|!coherent(&c.environment))
+            ||facts.original_anonymous_class_context.as_ref().is_some_and(|c|!coherent(&c.environment)){
+            return Err("original TYPE companion context universe mismatch".into());
+        }Ok(())
+    }
+}
+impl VerifiedOriginalEnvironment {
+    fn selected_type_use(&self,path:&Path,index:&OriginalSyntaxIndex,origin:&OriginalTypeUseId,declared:&crate::java_ir::JavaType)->Option<VerifiedDeclaredTypeSelection>{
+        let mut matches=self.type_bindings.iter().filter(|binding|binding.source==path&&binding.role==origin.role
+            &&utf16_to_original_utf8(&index.unit,binding.start_utf16)==Some(origin.start)
+            &&utf16_to_original_utf8(&index.unit,binding.end_utf16)==Some(origin.end)&&binding.slice==origin.original_slice());
+        let binding=matches.next()?;if matches.next().is_some(){return None;}
+        let selected=decode_original_type_selection(&binding.selected_type)?;
+        selected_type_matches_declared_shape(declared,&selected).then(||VerifiedDeclaredTypeSelection{original:origin.clone(),declared:declared.clone(),selected})
+    }
+    fn selected_formals(&self,path:&Path,index:&OriginalSyntaxIndex,span:crate::diagnostics::Span,params:&[crate::java_ir::Param])->Vec<Option<VerifiedDeclaredTypeSelection>>{
+        let originals=index.formals.iter().filter(|formal|formal.callable==(span.start(),span.end())).collect::<Vec<_>>();
+        if originals.len()!=params.len(){return vec![None;params.len()];}
+        originals.into_iter().zip(params).map(|(formal,param)|{
+            if formal.parameter.name!=param.name||formal.parameter.source_name!=param.source_name||formal.parameter.is_varargs!=param.is_varargs||param.binding.is_some(){return None;}
+            let origin=&formal.original;
+            let mut matches=self.formal_bindings.iter().filter(|binding|binding.source==path
+                &&utf16_to_original_utf8(&index.unit,binding.callable.0)==Some(span.start())
+                &&utf16_to_original_utf8(&index.unit,binding.callable.1)==Some(span.end())
+                &&utf16_to_original_utf8(&index.unit,binding.declaration.0)==Some(origin.declaration.start)
+                &&utf16_to_original_utf8(&index.unit,binding.declaration.1)==Some(origin.declaration.end)
+                &&binding.raw_name==origin.declaration.raw_name
+                &&binding.slice==index.unit[origin.declaration.start..origin.declaration.end]);
+            let binding=matches.next()?;if matches.next().is_some(){return None;}
+            let selected=decode_original_type_selection(&binding.selected_type)?;
+            selected_type_matches_declared_shape(&param.ty,&selected).then(||VerifiedDeclaredTypeSelection{original:origin.clone(),declared:param.ty.clone(),selected})
+        }).collect()
+    }
+    pub fn type_selection_context(self:&Arc<Self>,units:&[(PathBuf,OriginalTypeUnitRole,&crate::parser::ParsedProgram)])->Result<VerifiedOriginalTypeSelectionContext,String>{
+        self.validate_unchanged()?;
+        if self.source_request_count!=self.sources.len()||units.len()!=self.sources.len(){return Err("original TYPE source census has duplicate or missing units".into());}
+        let mut used=std::collections::BTreeSet::new();let mut snapshots=Vec::new();
+        for (path,role,unit) in units {
+            let path=path.canonicalize().map_err(|e|e.to_string())?;
+            if !used.insert(path.clone()){return Err("duplicate original TYPE source unit".into());}
+            let source=self.sources.get(&path).ok_or("unknown original TYPE source unit")?;
+            let reparsed=crate::parser::parse_java_source(source);
+            if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
+                return Err("original TYPE context requires exact raw parser products".into());
+            }
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new()};
+            fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,out:&mut OriginalTypeSelectionUnitSnapshot){
+                use crate::java_ir::Member;
+                for member in &ty.members {match member {
+                    Member::Field(field)=>{let selected=field.original_type_use.as_ref().and_then(|origin|environment.selected_type_use(path,index,origin,&field.ty));out.fields.push((field.clone(),selected));},
+                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|environment.selected_type_use(path,index,origin,&method.return_type));let parameters=environment.selected_formals(path,index,method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters});},
+                    Member::Constructor(ctor)=>{let parameters=environment.selected_formals(path,index,ctor.span,&ctor.params);out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters});},
+                    Member::Type(child)=>collect(environment,path,index,child,out),
+                    Member::Unsupported{..}=>{},
+                }}
+            }
+            for ty in &unit.program.types{collect(self,&path,&unit.original_syntax,ty,&mut snapshot);}snapshots.push(snapshot);
+        }
+        if used.iter().ne(self.sources.keys()){return Err("original TYPE source census mismatch".into());}
+        self.validate_unchanged()?;Ok(VerifiedOriginalTypeSelectionContext{environment:self.clone(),units:snapshots})
+    }
+}
+
+#[cfg(test)]
+mod typed_type_selection_contracts {
+    use super::*;
+    use crate::java_ir::{JavaType, Member};
+    fn method<'a>(program:&'a crate::java_ir::Program,name:&str)->&'a crate::java_ir::MethodDecl {
+        let mut selected=program.types[0].members.iter().filter_map(|member|match member{Member::Method(method)if method.name==name=>Some(method),_=>None});
+        let value=selected.next().unwrap();assert!(selected.next().is_none());value
+    }
+    fn array_rank(mut ty:&JavaType)->usize {let mut depth=0;while let JavaType::Array(child)=ty{depth+=1;ty=child;}depth}
+    fn selected_array_rank(mut ty:&OriginalJavaTypeSelection)->usize {let mut depth=0;while let OriginalJavaTypeSelection::Array(child)=ty{depth+=1;ty=child;}depth}
+    #[test]
+    fn original_formal_origins_and_selected_graph_keep_sites_ranks_and_binders() {
+        let source="class Origins { Origins(String ctor){} String join(String camelCase, String[] arrays[], String... rest){return camelCase;} void nested(){java.util.function.Consumer<String> fn=(String hidden)->{};} }";
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let join=method(&parsed.program,"join");assert_eq!(join.params.len(),3);
+        let index=&parsed.original_syntax;
+        let formals=index.formals.iter().filter(|formal|formal.callable==(join.span.start(),join.span.end())).collect::<Vec<_>>();
+        assert_eq!(formals.len(),3);
+        assert_eq!(formals.iter().map(|formal|formal.original.declaration.raw_name.as_str()).collect::<Vec<_>>(),vec!["camelCase","arrays","rest"]);
+        assert_eq!(formals.iter().map(|formal|array_rank(&formal.parameter.ty)).collect::<Vec<_>>(),vec![0,2,1]);
+        assert!(formals[2].parameter.is_varargs);
+        for (position,formal) in formals.iter().enumerate(){
+            assert_eq!(index.parameter_at(join.span,position),Some(&formal.original));
+            assert_eq!(&source[formal.original.declaration.start..formal.original.declaration.end],match position{0=>"String camelCase",1=>"String[] arrays[]",_=>"String... rest"});
+            assert_eq!(formal.original.role,format!("VARIABLE:{}",formal.original.declaration.raw_name));
+        }
+        let nested=method(&parsed.program,"nested");assert!(nested.params.is_empty());assert!(index.parameter_at(nested.span,0).is_none(),"a lambda formal is not an outer method formal");
+        let string="DECLARED[java.lang.String;module=java.base;origin=CLASS;enclosing=<none>;args=[]]";
+        let exact=decode_original_type_selection(string).unwrap();assert!(exact.is_jdk_string());
+        for foreign in ["DECLARED[p.String;module=;origin=SOURCE;enclosing=<none>;args=[]]","DECLARED[java.lang.String;module=other;origin=CLASS;enclosing=<none>;args=[]]","TYPEVAR[Origins#shadow(java.lang.String[])java.lang.Object:String]"] {
+            assert!(!decode_original_type_selection(foreign).unwrap().is_jdk_string());
+        }
+        let arrays=decode_original_type_selection(&format!("ARRAY[ARRAY[{string}]]")).unwrap();assert_eq!(selected_array_rank(&arrays),2);
+        assert!(selected_type_matches_declared_shape(&join.params[1].ty,&arrays));
+        assert!(!selected_type_matches_declared_shape(&join.params[0].ty,&arrays));
+        assert!(!selected_type_matches_declared_shape(&join.params[2].ty,&exact),"semantic array rank cannot be borrowed from base spelling");
+        let nested_graph=format!("DECLARED[java.util.List;module=java.base;origin=CLASS;enclosing=<none>;args=[WILDCARD[extends=ARRAY[{string}],super=<none>]]]");
+        assert!(decode_original_type_selection(&nested_graph).is_some());
+        for malformed in [format!("{string}garbage"),"ERROR[p.String]".into(),"DECLARED[java.lang.String;module=java.base;origin=FAKE;enclosing=<none>;args=[]]".into()] {assert!(decode_original_type_selection(&malformed).is_none());}
+        let enclosing=decode_original_type_selection(&format!("DECLARED[p.Outer$Inner;module=;origin=SOURCE;enclosing=DECLARED[p.Outer;module=;origin=SOURCE;enclosing=<none>;args=[{string}]];args=[]]")).unwrap();
+        assert!(!selected_type_matches_declared_shape(&JavaType::Named{name:"p.Outer.Inner".into(),args:vec![]},&enclosing),"unrepresented enclosing generic args do not acquire authority");
+    }
+    #[test]
+    fn owned_type_context_requires_exact_census_and_original_slots() {
+        let root=std::env::temp_dir().join(format!("java2rust-owned-type-selection-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let text="// 😀 original UTF16 boundary\nimport p.*; class Client { String field; java.lang.String[][] qualified; java.util.List<? extends String[]> generic; String join(String camelCase,String[] arrays[],String... rest){return camelCase;} <String> String shadow(String value){return value;} String overload(String value){return value;} String[] overload(String[] value){return value;} Client(String value){} void nested(){java.util.function.Consumer<String> fn=(String hidden)->{};} }";
+        let source_texts=[text,"package p; public class Other {}","package p;","package p;"];
+        let paths=[root.join("Client.java"),root.join("p/Other.java"),root.join("p/EmptyA.java"),root.join("p/EmptyB.java")];
+        for(path,text)in paths.iter().zip(source_texts){std::fs::write(path,text).unwrap();}
+        let parsed=source_texts.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+        let roles=[OriginalTypeUnitRole::Primary,OriginalTypeUnitRole::Summary,OriginalTypeUnitRole::Context,OriginalTypeUnitRole::Context];
+        let request=OwnedOriginalAnalysisRequest{jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:paths.to_vec(),encoding:OriginalEncoding::Utf8,workspace:root.join("analysis")};
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&request).unwrap());
+        let units=paths.iter().zip(&parsed).zip(roles).map(|((path,parsed),role)|(path.clone(),role,parsed)).collect::<Vec<_>>();
+        let context=environment.type_selection_context(&units).unwrap();
+        let inputs=paths.iter().zip(&parsed).zip(source_texts).zip(roles).map(|(((path,parsed),source),role)|OriginalTypeSelectionInput{path:Some(path.as_path()),role,source,program:&parsed.program}).collect::<Vec<_>>();
+        let census=context.validate_raw_units(&inputs).unwrap();let unit=census.unit(0).unwrap();
+        let join=method(&parsed[0].program,"join");assert!(unit.method_return(join).unwrap().selected().is_jdk_string());
+        for(position,rank)in [(0,0),(1,2),(2,1)] {
+            let proof=unit.method_parameter(join,position).expect("full original formal span has its own semantic type");
+            assert_eq!(selected_array_rank(proof.selected()),rank);assert_eq!(array_rank(proof.declared_type()),rank);
+            assert_eq!(proof.original().declaration.raw_name,["camelCase","arrays","rest"][position]);
+            assert_eq!(join.params[position].source_name,["camel_case","arrays","rest"][position]);
+        }
+        let shadow=method(&parsed[0].program,"shadow");assert!(matches!(unit.method_return(shadow).unwrap().selected(),OriginalJavaTypeSelection::TypeVariable{..}));
+        assert!(!unit.method_parameter(shadow,0).unwrap().selected().is_jdk_string());
+        let fields=parsed[0].program.types[0].members.iter().filter_map(|member|if let Member::Field(field)=member{Some(field)}else{None}).collect::<Vec<_>>();
+        assert!(unit.field(fields[0]).unwrap().selected().is_jdk_string());assert_eq!(selected_array_rank(unit.field(fields[1]).unwrap().selected()),2);
+        assert!(!unit.field(fields[2]).unwrap().selected().is_jdk_string(),"nested String is not a whole List receipt");
+        let overloads=parsed[0].program.types[0].members.iter().filter_map(|member|match member{Member::Method(method)if method.name=="overload"=>Some(method),_=>None}).collect::<Vec<_>>();assert_eq!(overloads.len(),2);
+        assert_ne!(unit.method_parameter(overloads[0],0).unwrap().original(),unit.method_parameter(overloads[1],0).unwrap().original());
+        let mut forged=(*overloads[0]).clone();forged.span=overloads[1].span;assert!(unit.method_parameter(&forged,0).is_none());
+        let mut reordered=(*join).clone();reordered.params.swap(0,1);assert!(unit.method_parameter(&reordered,0).is_none());
+        let ctor=parsed[0].program.types[0].members.iter().find_map(|member|if let Member::Constructor(ctor)=member{Some(ctor)}else{None}).unwrap();assert!(unit.constructor_parameter(ctor,0).unwrap().selected().is_jdk_string());
+        assert!(unit.method_parameter(method(&parsed[0].program,"nested"),0).is_none());
+        let make_input=|index:usize,role,pathless|OriginalTypeSelectionInput{path:if pathless{None}else{Some(paths[index].as_path())},role,source:source_texts[index],program:&parsed[index].program};
+        assert!(context.validate_raw_units(&[make_input(0,roles[0],false),make_input(1,roles[1],false),make_input(2,roles[2],true),make_input(3,roles[3],true)]).is_err(),"equal text needs explicit original path association");
+        assert!(context.validate_raw_units(&[make_input(0,OriginalTypeUnitRole::Context,false),make_input(1,roles[1],false),make_input(2,roles[2],false),make_input(3,roles[3],false)]).is_err());
+        assert!(context.validate_raw_units(&[make_input(0,roles[0],false),make_input(0,roles[0],false),make_input(2,roles[2],false),make_input(3,roles[3],false)]).is_err());
+        let mut changed=parsed[1].program.clone();changed.package=Some("foreign".into());
+        assert!(context.validate_raw_units(&[make_input(0,roles[0],false),OriginalTypeSelectionInput{path:Some(paths[1].as_path()),role:roles[1],source:source_texts[1],program:&changed},make_input(2,roles[2],false),make_input(3,roles[3],false)]).is_err(),"one stale peer invalidates the complete census");
+        let mut duplicated=environment.as_ref().clone();let duplicate=duplicated.formal_bindings.iter().find(|binding|binding.raw_name=="camelCase").unwrap().clone();duplicated.formal_bindings.push(duplicate);
+        let duplicate_context=Arc::new(duplicated).type_selection_context(&units).unwrap();let duplicate_census=duplicate_context.validate_raw_units(&inputs).unwrap();assert!(duplicate_census.unit(0).unwrap().method_parameter(join,0).is_none(),"duplicate actual observation is not first-match authority");
+        let mut foreign_facts=crate::facts::FactSet::default();let compatible=environment.raw_collection_context(&paths.iter().zip(&parsed).map(|(path,parsed)|(path.clone(),parsed)).collect::<Vec<_>>()).unwrap();foreign_facts.original_raw_collection_context=Some(compatible);assert!(context.validate_companion_contexts(&foreign_facts).is_ok());
+        let mut different=environment.as_ref().clone();different.execution=OwnedAnalysisExecution(Arc::new(()));let other=Arc::new(different).raw_collection_context(&paths.iter().zip(&parsed).map(|(path,parsed)|(path.clone(),parsed)).collect::<Vec<_>>()).unwrap();foreign_facts.original_raw_collection_context=Some(other);assert!(context.validate_companion_contexts(&foreign_facts).is_err());
+        std::fs::write(&paths[1],"package p; public class Changed {} ").unwrap();assert!(context.validate_raw_units(&inputs).is_err(),"live source/JDK/helper freshness remains mandatory");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -174,6 +174,42 @@ pub(crate) fn taint_unproved_original_string_types(program: &mut Program) {
     }
 }
 
+/// Bind only TYPE positions outside a member's own field/result/formal slots.
+/// Exact original declaration receipts are consumed separately; neither an
+/// unresolved body scope nor its uniform fallback may change those slots.
+pub(crate) fn bind_original_string_residual(member: &mut Member, selected: &JavaType) {
+    original_string_member_residual(member, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]));
+}
+pub(crate) fn bind_original_qualified_string_residual(member: &mut Member, selected: &JavaType) {
+    original_string_member_residual(member, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]));
+}
+pub(crate) fn taint_unproved_original_string_residual(member: &mut Member) {
+    original_string_member_residual(member, &HashMap::from([(TAINT_STRING_TYPES.into(), JavaType::Void)]));
+}
+fn original_string_member_residual(item: &mut Member, substitutions: &Substitutions) {
+    let mut values = crate::types::TypeEnv::new();
+    match item {
+        Member::Field(field) => {
+            if let Some(value) = &mut field.initializer { expr(value, substitutions, &values); }
+        }
+        Member::Method(method) => {
+            for bound in method.type_param_bounds.iter_mut().flatten().chain(method.throws.iter_mut()) {
+                ty(bound, substitutions);
+            }
+            for param in &method.params { insert_value_binding(&mut values, &param.name, &param.source_name, &param.ty); }
+            if let Some(body) = &mut method.body { block(body, substitutions, &values); }
+        }
+        Member::Constructor(ctor) => {
+            for bound in ctor.type_param_bounds.iter_mut().flatten().chain(ctor.throws.iter_mut()) {
+                ty(bound, substitutions);
+            }
+            for param in &ctor.params { insert_value_binding(&mut values, &param.name, &param.source_name, &param.ty); }
+            if let Some(body) = &mut ctor.body { block(body, substitutions, &values); }
+        }
+        Member::Type(_) | Member::Unsupported { .. } => {}
+    }
+}
+
 fn member_types_for_original_string(item: &mut Member, substitutions: &Substitutions) {
     // Each nested declaration has its own independently bound original scope.
     if !matches!(item, Member::Type(_)) {

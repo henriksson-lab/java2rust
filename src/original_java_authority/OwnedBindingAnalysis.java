@@ -105,6 +105,45 @@ public final class OwnedBindingAnalysis {
             }
             return type.getKind()+"["+type+"]";
         }
+        // A separate complete TYPE graph leaves legacy observation strings
+        // unchanged, including enclosing generic owners absent from describe.
+        String describeTypeSelection(TypeMirror type) {
+            if (type == null || type.getKind() == TypeKind.NONE) return "<none>";
+            if (type.getKind() == TypeKind.ARRAY) return "ARRAY["+describeTypeSelection(((ArrayType)type).getComponentType())+"]";
+            if (type.getKind() == TypeKind.WILDCARD) {
+                WildcardType wildcard=(WildcardType)type;
+                return "WILDCARD[extends="+describeTypeSelection(wildcard.getExtendsBound())+",super="+describeTypeSelection(wildcard.getSuperBound())+"]";
+            }
+            if (type.getKind() == TypeKind.TYPEVAR) return describe(type);
+            if (type.getKind() == TypeKind.DECLARED && type instanceof DeclaredType) {
+                DeclaredType declared=(DeclaredType)type; TypeElement target=(TypeElement)declared.asElement();
+                StringJoiner arguments=new StringJoiner(",");
+                for(TypeMirror argument:declared.getTypeArguments()) arguments.add(describeTypeSelection(argument));
+                return "DECLARED["+owner(target)+";module="+elements.getModuleOf(target).getQualifiedName()
+                    +";origin="+(trees.getPath(target)!=null?"SOURCE":"CLASS")
+                    +";enclosing="+describeTypeSelection(declared.getEnclosingType())+";args=["+arguments+"]]";
+            }
+            return type.getKind()+"["+type+"]";
+        }
+        void emitTypeSelection(String role, Tree node, TypeMirror type, Element declaration) {
+            if(node==null) return;
+            long start=positions.getStartPosition(unit,node),end=positions.getEndPosition(unit,node);
+            if(start<0 || end<start || end>source.length()) return;
+            record("TYPE_BIND",unit.getSourceFile().toUri().toString(),role,Long.toString(start),Long.toString(end),
+                source.substring((int)start,(int)end),describeTypeSelection(type),owner(declaration),declaration==null?"":declaration.getKind().toString());
+        }
+        void emitFormalSelection(VariableTree node, Element declaration) {
+            TreePath parent=getCurrentPath().getParentPath();
+            if(parent==null || !(parent.getLeaf() instanceof MethodTree)) return;
+            MethodTree callable=(MethodTree)parent.getLeaf();
+            if(!callable.getParameters().stream().anyMatch(parameter->parameter==node)) return;
+            long a=positions.getStartPosition(unit,callable),b=positions.getEndPosition(unit,callable);
+            long c=positions.getStartPosition(unit,node),d=positions.getEndPosition(unit,node);
+            if(a<0 || b<a || c<a || d<c || d>b || d>source.length()) return;
+            record("FORMAL_BIND",unit.getSourceFile().toUri().toString(),Long.toString(a),Long.toString(b),
+                Long.toString(c),Long.toString(d),source.substring((int)c,(int)d),node.getName().toString(),
+                describeTypeSelection(declaration==null?null:declaration.asType()),owner(declaration),declaration==null?"":declaration.getKind().toString());
+        }
         void emit(String role, Tree node, TypeMirror type, Element declaration) {
             if(node==null) node=getCurrentPath().getLeaf();
             long start=positions.getStartPosition(unit,node), end=positions.getEndPosition(unit,node);
@@ -115,11 +154,17 @@ public final class OwnedBindingAnalysis {
         @Override public Void visitVariable(VariableTree node, Void value) {
             Element declaration=trees.getElement(getCurrentPath());
             emit("VARIABLE:"+node.getName(),node.getType(),declaration==null?null:declaration.asType(),declaration);
+            emitTypeSelection("VARIABLE:"+node.getName(),node.getType(),declaration==null?null:declaration.asType(),declaration);
+            emitFormalSelection(node,declaration);
             return super.visitVariable(node,value);
         }
         @Override public Void visitMethod(MethodTree node, Void value) {
             Element declaration=trees.getElement(getCurrentPath());
-            if(node.getReturnType()!=null) emit("RETURN:"+node.getName(),node.getReturnType(),declaration instanceof ExecutableElement ? ((ExecutableElement)declaration).getReturnType():null,declaration);
+            if(node.getReturnType()!=null) {
+                TypeMirror selected=declaration instanceof ExecutableElement ? ((ExecutableElement)declaration).getReturnType():null;
+                emit("RETURN:"+node.getName(),node.getReturnType(),selected,declaration);
+                emitTypeSelection("RETURN:"+node.getName(),node.getReturnType(),selected,declaration);
+            }
             return super.visitMethod(node,value);
         }
         @Override public Void visitClass(ClassTree node, Void value) {

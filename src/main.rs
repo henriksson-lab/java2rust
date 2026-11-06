@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use new_java2rust::output_markers;
 use new_java2rust::source_input::SourceEncoding;
+use new_java2rust::original_java_authority::OriginalTypeUnitRole;
 
 fn main() -> ExitCode {
     let Some((args, source_encoding)) = parse_args_with_encoding(env::args().skip(1)) else {
@@ -19,6 +20,7 @@ fn main() -> ExitCode {
             "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator>"
         );
         eprintln!("       new-java2rust emit-runtime-assets <java-charset|java-text-case> <fresh-directory>");
+        eprintln!("       Optional owned TYPE authority: JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK and JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE (no JVM analysis by default)");
         eprintln!(
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
         );
@@ -214,31 +216,51 @@ fn main() -> ExitCode {
         }
     };
 
-    let context_sources = match load_context_sources(&context_dirs, &[], source_encoding) {
+    let context_units = match load_context_source_units(&context_dirs, &[], source_encoding) {
         Ok(sources) => sources,
         Err(err) => {
             eprintln!("{err}");
             return ExitCode::from(1);
         }
     };
-    let context_summary_sources =
-        match load_context_sources(&context_summary_dirs, &context_dir_packages, source_encoding) {
+    let summary_units =
+        match load_context_source_units(&context_summary_dirs, &context_dir_packages, source_encoding) {
             Ok(sources) => sources,
             Err(err) => {
                 eprintln!("{err}");
                 return ExitCode::from(1);
             }
         };
-    if let Err(error)=install_owned_original_analysis(&mut external_facts,&[source_path.clone()],&context_dirs,&context_summary_dirs,&context_dir_packages,source_encoding){eprintln!("{error}");return ExitCode::from(1);}
+    let context_sources = context_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+    let context_summary_sources = summary_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+    let shared_environment = match install_owned_original_analysis(&mut external_facts, &[source_path.clone()], &context_dirs, &context_summary_dirs, &context_dir_packages, source_encoding) {
+        Ok(environment) => environment,
+        Err(error) => { eprintln!("{error}"); return ExitCode::from(1); }
+    };
+    let original_types = match load_owned_original_type_selection(
+        &[(PathBuf::from(&source_path), source.as_str())], &context_units, &summary_units,
+        source_encoding, &external_facts, shared_environment.as_ref(),
+    ) {
+        Ok(context) => context,
+        Err(error) => { eprintln!("{error}"); return ExitCode::from(1); }
+    };
+    let type_identities = original_types.as_ref().map(|owned| owned.units.iter()
+        .map(|(path, role)| (Some(path.as_path()), *role)).collect::<Vec<_>>());
+    let type_binding = original_types.as_ref().zip(type_identities.as_ref()).map(|(owned, units)|
+        new_java2rust::OriginalTypeSelectionBinding { context: &owned.context, units });
     let translation = if context_sources.is_empty() && context_summary_sources.is_empty() {
-        new_java2rust::translate_source_with_facts(&source, &external_facts)
+        if let Some(binding) = type_binding {
+            new_java2rust::translate_source_with_facts_and_original_type_context(&source, &external_facts, binding)
+        } else {
+            new_java2rust::translate_source_with_facts(&source, &external_facts)
+        }
+    } else if let Some(binding) = type_binding {
+        new_java2rust::translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+            &source, &context_sources, &context_summary_sources, context_dirs_are_emitted, &external_facts, binding,
+        )
     } else {
         new_java2rust::translate_source_with_context_sources_and_summary_sources(
-            &source,
-            &context_sources,
-            &context_summary_sources,
-            context_dirs_are_emitted,
-            &external_facts,
+            &source, &context_sources, &context_summary_sources, context_dirs_are_emitted, &external_facts,
         )
     };
     print_diagnostics(&fact_diagnostics);
@@ -603,6 +625,15 @@ fn load_context_sources(
     context_dir_packages: &[ContextDirPackage],
     source_encoding: SourceEncoding,
 ) -> Result<Vec<String>, String> {
+    load_context_source_units(context_dirs, context_dir_packages, source_encoding)
+        .map(|units| units.into_iter().map(|(_, text)| text).collect())
+}
+
+fn load_context_source_units(
+    context_dirs: &[String],
+    context_dir_packages: &[ContextDirPackage],
+    source_encoding: SourceEncoding,
+) -> Result<Vec<(PathBuf, String)>, String> {
     let mut paths = Vec::new();
     for context_dir in context_dirs {
         collect_java_paths(context_dir, &mut paths)?;
@@ -620,7 +651,8 @@ fn load_context_sources(
     paths
         .into_iter()
         .map(|path| {
-            source_encoding.read(&path).map_err(|err| format!("failed to read {path}: {err}"))
+            source_encoding.read(&path).map(|source| (PathBuf::from(&path), source))
+                .map_err(|err| format!("failed to read {path}: {err}"))
         })
         .collect()
 }
@@ -730,9 +762,19 @@ fn run_translate_batch(
     )?;
 
     let context_load_start = Instant::now();
-    let context_sources = load_context_sources(context_dirs, &[], source_encoding)?;
-    let context_summary_sources = load_context_sources(context_summary_dirs, context_dir_packages, source_encoding)?;
-    install_owned_original_analysis(&mut external_facts,&primary_sources.iter().map(|source|source.path().to_owned()).collect::<Vec<_>>(),context_dirs,context_summary_dirs,context_dir_packages,source_encoding)?;
+    let context_units = load_context_source_units(context_dirs, &[], source_encoding)?;
+    let summary_units = load_context_source_units(context_summary_dirs, context_dir_packages, source_encoding)?;
+    let context_sources = context_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+    let context_summary_sources = summary_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
+    let shared_environment = install_owned_original_analysis(&mut external_facts, &primary_sources.iter().map(|source| source.path().to_owned()).collect::<Vec<_>>(), context_dirs, context_summary_dirs, context_dir_packages, source_encoding)?;
+    let original_types = load_owned_original_type_selection(
+        &primary_sources.iter().map(|source| (PathBuf::from(source.path()), source.source())).collect::<Vec<_>>(),
+        &context_units, &summary_units, source_encoding, &external_facts, shared_environment.as_ref(),
+    )?;
+    let type_identities = original_types.as_ref().map(|owned| owned.units.iter()
+        .map(|(path, role)| (Some(path.as_path()), *role)).collect::<Vec<_>>());
+    let type_binding = original_types.as_ref().zip(type_identities.as_ref()).map(|(owned, units)|
+        new_java2rust::OriginalTypeSelectionBinding { context: &owned.context, units });
     append_batch_phase_event(
         phase_events_path,
         "batch_context_load",
@@ -829,15 +871,17 @@ fn run_translate_batch(
     if let Some(emission_paths) = emission_paths {
         translation_options = translation_options.with_emission_paths(emission_paths);
     }
-    let report =
+    let report = if let Some(binding) = type_binding {
+        new_java2rust::translate_batch_sources_with_context_sources_summary_sources_and_options_and_original_type_context(
+            &primary_sources, &context_sources, &context_summary_sources, context_dirs_are_emitted,
+            &external_facts, &translation_options, binding,
+        )
+    } else {
         new_java2rust::translate_batch_sources_with_context_sources_summary_sources_and_options(
-            &primary_sources,
-            &context_sources,
-            &context_summary_sources,
-            context_dirs_are_emitted,
-            &external_facts,
-            &translation_options,
-        );
+            &primary_sources, &context_sources, &context_summary_sources, context_dirs_are_emitted,
+            &external_facts, &translation_options,
+        )
+    };
     if let Some(err) = checkpoint_error
         .lock()
         .expect("batch checkpoint error lock poisoned")
@@ -3476,9 +3520,9 @@ fn install_owned_original_analysis(
     summary_dirs: &[String],
     packages: &[ContextDirPackage],
     encoding: SourceEncoding,
-) -> Result<(), String> {
+) -> Result<Option<Arc<new_java2rust::original_java_authority::VerifiedOriginalEnvironment>>, String> {
     let Some(jdk) = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_JDK") else {
-        return Ok(());
+        return Ok(None);
     };
     if !summary_dirs.is_empty() || !packages.is_empty() {
         return Err("original_java_authority_summary_requires_original_mapping: caller-supplied summaries cannot certify original inherited member scope; provide an independent original compilation universe".into());
@@ -3562,5 +3606,148 @@ fn install_owned_original_analysis(
                 .collect::<Vec<_>>(),
         )?,
     );
-    Ok(())
+    Ok(Some(environment))
+}
+
+struct OwnedOriginalTypeSelection {
+    context: new_java2rust::original_java_authority::VerifiedOriginalTypeSelectionContext,
+    units: Vec<(PathBuf, OriginalTypeUnitRole)>,
+}
+
+// Preserve decoded text and the complete role/path census. Canonical aliases
+// cannot be silently collapsed in only the analyzer or only the binder.
+fn canonical_original_type_unit_inputs<'a>(
+    units: &[(PathBuf, OriginalTypeUnitRole, &'a str)],
+    encoding: SourceEncoding,
+) -> Result<Vec<(PathBuf, OriginalTypeUnitRole, &'a str)>, String> {
+    let mut seen = std::collections::HashSet::new();
+    units.iter().map(|(path, role, source)| {
+        let canonical = path.canonicalize().map_err(|error|
+            format!("original TYPE source {}: {error}", path.display()))?;
+        if !seen.insert(canonical.clone()) {
+            return Err(format!("original TYPE duplicate canonical input across roles: {}", canonical.display()));
+        }
+        let actual = encoding.read(&canonical).map_err(|error|
+            format!("original TYPE source {}: {error}", canonical.display()))?;
+        if actual != *source {
+            return Err(format!("original TYPE decoded source changed: {}", canonical.display()));
+        }
+        Ok((canonical, *role, *source))
+    }).collect()
+}
+
+fn load_owned_original_type_selection(
+    primary: &[(PathBuf, &str)],
+    context: &[(PathBuf, String)],
+    summaries: &[(PathBuf, String)],
+    encoding: SourceEncoding,
+    facts: &new_java2rust::facts::FactSet,
+    shared_environment: Option<&Arc<new_java2rust::original_java_authority::VerifiedOriginalEnvironment>>,
+) -> Result<Option<OwnedOriginalTypeSelection>, String> {
+    let Some(jdk) = env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK") else {
+        return Ok(None);
+    };
+    let mut inputs = primary.iter().map(|(path, source)|
+        (path.clone(), OriginalTypeUnitRole::Primary, *source)).collect::<Vec<_>>();
+    inputs.extend(context.iter().map(|(path, source)|
+        (path.clone(), OriginalTypeUnitRole::Context, source.as_str())));
+    inputs.extend(summaries.iter().map(|(path, source)|
+        (path.clone(), OriginalTypeUnitRole::Summary, source.as_str())));
+    let inputs = canonical_original_type_unit_inputs(&inputs, encoding)?;
+    let parsed = inputs.iter().map(|(path, role, source)|
+        (path.clone(), *role, new_java2rust::parser::parse_java_source(source))).collect::<Vec<_>>();
+    let environment = if let Some(environment) = shared_environment {
+        let old_jdk = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_JDK")
+            .ok_or_else(|| "original TYPE shared environment has no original JDK request".to_string())?;
+        if PathBuf::from(&jdk).canonicalize().map_err(|error| error.to_string())?
+            != PathBuf::from(old_jdk).canonicalize().map_err(|error| error.to_string())? {
+            return Err("original TYPE and companion contexts require the same actual JDK execution".into());
+        }
+        if let Some(workspace) = env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE") {
+            let old_workspace = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE")
+                .ok_or_else(|| "original TYPE workspace cannot replace the already analyzed companion execution workspace".to_string())?;
+            if PathBuf::from(workspace).canonicalize().map_err(|error| error.to_string())?
+                != PathBuf::from(old_workspace).canonicalize().map_err(|error| error.to_string())? {
+                return Err("original TYPE and companion contexts require the same actual analysis workspace".into());
+            }
+        }
+        Arc::clone(environment)
+    } else {
+        let workspace = env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE")
+            .map(PathBuf::from).unwrap_or_else(|| env::temp_dir().join(format!(
+                "java2rust-owned-original-type-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            )));
+        Arc::new(new_java2rust::original_java_authority::VerifiedOriginalEnvironment::analyze(
+            &new_java2rust::original_java_authority::OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from(jdk),
+                source_files: inputs.iter().map(|(path, _, _)| path.clone()).collect(),
+                encoding: match encoding {
+                    SourceEncoding::Utf8 => new_java2rust::original_java_authority::OriginalEncoding::Utf8,
+                    SourceEncoding::Iso8859_1 => new_java2rust::original_java_authority::OriginalEncoding::Iso8859_1,
+                },
+                workspace,
+            },
+        )?)
+    };
+    let context = environment.type_selection_context(&parsed.iter()
+        .map(|(path, role, unit)| (path.clone(), *role, unit)).collect::<Vec<_>>())?;
+    context.validate_companion_contexts(facts)?;
+    Ok(Some(OwnedOriginalTypeSelection {
+        context,
+        units: inputs.into_iter().map(|(path, role, _)| (path, role)).collect(),
+    }))
+}
+
+#[cfg(test)]
+mod original_type_input_contracts {
+    use super::*;
+    struct Inputs(PathBuf);
+    impl Inputs {
+        fn new() -> Self {
+            let path = env::temp_dir().join(format!("original-type-input-contract-{}-{}", std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Inputs { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn named_type_input_census_preserves_roles_order_and_decoded_bytes() {
+        let files = Inputs::new();
+        let texts = ["class Primary {}", "class Context {}", "class Summary { String label = \"é\"; }"];
+        let paths = [files.0.join("z.java"), files.0.join("a.java"), files.0.join("m.java")];
+        for (path, source) in paths.iter().zip(texts) {
+            fs::write(path, source.chars().map(|ch| u8::try_from(ch as u32).unwrap()).collect::<Vec<_>>()).unwrap();
+        }
+        let input = vec![
+            (paths[0].clone(), OriginalTypeUnitRole::Primary, texts[0]),
+            (paths[1].clone(), OriginalTypeUnitRole::Context, texts[1]),
+            (paths[2].clone(), OriginalTypeUnitRole::Summary, texts[2]),
+        ];
+        let actual = canonical_original_type_unit_inputs(&input, SourceEncoding::Iso8859_1).unwrap();
+        assert_eq!(actual.iter().map(|(_, role, _)| *role).collect::<Vec<_>>(),
+            vec![OriginalTypeUnitRole::Primary, OriginalTypeUnitRole::Context, OriginalTypeUnitRole::Summary]);
+        assert_eq!(actual.iter().map(|(path, _, text)| (path.clone(), *text)).collect::<Vec<_>>(),
+            paths.iter().zip(texts).map(|(path, text)| (path.canonicalize().unwrap(), text)).collect::<Vec<_>>());
+        assert!(canonical_original_type_unit_inputs(&input, SourceEncoding::Utf8).is_err(), "decoded input authority cannot silently change encoding");
+    }
+
+    #[test]
+    fn named_type_input_census_rejects_alias_role_overlap_and_stale_text() {
+        let files = Inputs::new();
+        let path = files.0.join("Primary.java");
+        let source = "class Primary {}";
+        fs::write(&path, source).unwrap();
+        let overlap = vec![
+            (path.clone(), OriginalTypeUnitRole::Primary, source),
+            (files.0.join(".").join("Primary.java"), OriginalTypeUnitRole::Summary, source),
+        ];
+        let error = canonical_original_type_unit_inputs(&overlap, SourceEncoding::Utf8).unwrap_err();
+        assert!(error.contains("duplicate canonical input"), "{error}");
+        fs::write(&path, "class Changed {}").unwrap();
+        let stale = vec![(path, OriginalTypeUnitRole::Primary, source)];
+        assert!(canonical_original_type_unit_inputs(&stale, SourceEncoding::Utf8).unwrap_err().contains("decoded source changed"));
+    }
 }

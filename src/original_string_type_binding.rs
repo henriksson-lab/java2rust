@@ -6,12 +6,34 @@ use crate::instantiated_native_ancestry::{
     OriginalTypeNameBinding, OriginalTypeNameRole, OriginalTypeNameScopes,
 };
 use crate::java_ir::*;
+use crate::original_java_authority::{
+    OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, OriginalTypeSelectionInput,
+    OriginalTypeSelectionUnit, OriginalTypeUnitRole, VerifiedDeclaredTypeSelection,
+    VerifiedOriginalTypeSelectionContext,
+};
+use std::{collections::HashMap, path::Path};
+
+/// An explicit owned compiler universe plus the actual raw entry's path/role
+/// correspondence. Validation is performed here over freshly reparsed units,
+/// before any mutation; a caller cannot supply a reusable per-member lease.
+#[derive(Clone, Copy)]
+pub(crate) struct OriginalTypeContextBinding<'a> {
+    pub context: &'a VerifiedOriginalTypeSelectionContext,
+    pub units: &'a [(Option<&'a Path>, OriginalTypeUnitRole)],
+}
 
 /// Only exact raw parser products are eligible. Prepared, specialized or stale
 /// trees must be rebuilt from their original inputs, never reinterpreted using
 /// a replacement declaration universe. The hierarchy is shared by this entire
 /// immutable unit census and is discarded after this preparation pass.
 pub(crate) fn bind_raw_units(units: &mut [(&mut Program, &str)]) -> Vec<String> {
+    bind_raw_units_with_original_type_context(units, None)
+}
+
+pub(crate) fn bind_raw_units_with_original_type_context(
+    units: &mut [(&mut Program, &str)],
+    binding: Option<OriginalTypeContextBinding<'_>>,
+) -> Vec<String> {
     let originals = units
         .iter()
         .map(|(_, text)| crate::parser::parse_java_source(text).program)
@@ -28,6 +50,28 @@ pub(crate) fn bind_raw_units(units: &mut [(&mut Program, &str)]) -> Vec<String> 
         }
         return vec!["String TYPE preparation requires one exact original-unit census".into()];
     }
+    let selections = if let Some(binding) = binding {
+        if binding.units.len() != units.len() {
+            for (current, _) in units.iter_mut() {
+                crate::java_type_substitution::taint_unproved_original_string_types(current);
+            }
+            return vec!["owned original TYPE path/role census length mismatch".into()];
+        }
+        let inputs = units.iter().zip(&originals).zip(binding.units).map(
+            |((( _, source), program), (path, role))| OriginalTypeSelectionInput {
+                path: *path, role: *role, source, program,
+            },
+        ).collect::<Vec<_>>();
+        match binding.context.validate_raw_units(&inputs) {
+            Ok(census) => Some(census),
+            Err(error) => {
+                for (current, _) in units.iter_mut() {
+                    crate::java_type_substitution::taint_unproved_original_string_types(current);
+                }
+                return vec![format!("owned original TYPE census is not current: {error}")];
+            }
+        }
+    } else { None };
     let refs = originals.iter().collect::<Vec<_>>();
     let hierarchy = match OriginalTypeNameScopes::from_original_units(&refs) {
         Ok(context) => context,
@@ -41,9 +85,11 @@ pub(crate) fn bind_raw_units(units: &mut [(&mut Program, &str)]) -> Vec<String> 
         }
     };
     let mut pending = Vec::new();
-    for ((current, _), original) in units.iter_mut().zip(&originals) {
+    let source_names = original_source_type_names(&originals);
+    for (index, ((current, _), original)) in units.iter_mut().zip(&originals).enumerate() {
+        let selected_unit = selections.as_ref().and_then(|census| census.unit(index));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
-            bind_declaration(current, declared, original, &hierarchy, &mut pending);
+            bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
         }
     }
     pending
@@ -81,6 +127,8 @@ fn bind_declaration(
     unit: &Program,
     hierarchy: &OriginalTypeNameScopes<'_>,
     pending: &mut Vec<String>,
+    selected_unit: Option<&OriginalTypeSelectionUnit<'_>>,
+    source_names: &HashMap<String, Option<String>>,
 ) {
     let Some(names) = declared.source_names.as_ref() else {
         return;
@@ -123,76 +171,42 @@ fn bind_declaration(
     );
     for (item, original) in current.members.iter_mut().zip(&declared.members) {
         if let (Member::Type(child), Member::Type(original)) = (&mut *item, original) {
-            bind_declaration(child, original, unit, hierarchy, pending);
+            bind_declaration(child, original, unit, hierarchy, pending, selected_unit, source_names);
             continue;
         }
         if member_has_pending_string_qualifier(original,declared,hierarchy,owner) {
             pending.push(format!("String TYPE qualifier has unresolved original scope in {owner}"));
         }
-        if unbound_nested_scope(original) {
-            crate::java_type_substitution::taint_unproved_original_string_member(item);
-            pending.push(format!(
-                "local or anonymous String TYPE scope requires its own original owner in {owner}"
-            ));
-            continue;
-        }
-        // Record components/accessors/canonical parameters use the record
-        // member namespace too (confirmed separately against javac/JVM).
+        // Declaration slots consume only their own complete original receipt.
+        // Existing uniform lexical proofs remain a compatible independent route.
         let role = OriginalTypeNameRole::Body;
-        if member_has_qualified_string(original) {
-            let qualified = match original {
-                Member::Method(method) => selected(
-                    hierarchy,
-                    owner,
-                    Some(method),
-                    None,
-                    "java.lang.String",
-                    role,
-                ),
-                Member::Constructor(ctor) => {
-                    selected(hierarchy, owner, None, Some(ctor), "java.lang.String", role)
-                }
-                _ => qualified_body.clone(),
-            };
-            match qualified {
-                Some(selection) => {
-                    crate::java_type_substitution::bind_original_qualified_string_member(
-                        item, &selection,
-                    )
-                }
-                None => {
-                    crate::java_type_substitution::bind_original_qualified_string_member(
-                        item,
-                        &JavaType::Unknown("__PendingOriginalStringType".into()),
-                    );
-                    pending.push(format!(
-                        "qualified String TYPE namespace is unresolved in {owner}"
-                    ));
-                }
-            }
-        }
-        if !member_has_string(original) {
-            continue;
-        }
-        let selection = match original {
-            Member::Method(method) => {
-                selected(hierarchy, owner, Some(method), None, "String", role)
-            }
-            Member::Constructor(ctor) => {
-                selected(hierarchy, owner, None, Some(ctor), "String", role)
-            }
+        let bare = match original {
+            Member::Method(method) => selected(hierarchy, owner, Some(method), None, "String", role),
+            Member::Constructor(ctor) => selected(hierarchy, owner, None, Some(ctor), "String", role),
             _ => class_selection.clone(),
         };
-        if let Some(selection) = selection {
-            crate::java_type_substitution::bind_original_string_member(item, &selection);
-        } else if member_has_string(original) {
-            crate::java_type_substitution::bind_original_string_member(
-                item,
-                &JavaType::Unknown("__PendingOriginalStringType".into()),
+        let qualified = match original {
+            Member::Method(method) => selected(hierarchy, owner, Some(method), None, "java.lang.String", role),
+            Member::Constructor(ctor) => selected(hierarchy, owner, None, Some(ctor), "java.lang.String", role),
+            _ => qualified_body.clone(),
+        };
+        bind_member_declaration_slots(item, original, selected_unit, bare.as_ref(), qualified.as_ref(), source_names, owner, pending);
+        if unbound_nested_scope(original) {
+            crate::java_type_substitution::taint_unproved_original_string_residual(item);
+            pending.push(format!("local or anonymous String TYPE scope requires its own original owner in {owner}"));
+            continue;
+        }
+        if member_residual_has_qualified_string(original) {
+            crate::java_type_substitution::bind_original_qualified_string_residual(
+                item, qualified.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())),
             );
-            pending.push(format!(
-                "original String type binding is unresolved in {owner}"
-            ));
+            if qualified.is_none() { pending.push(format!("qualified String TYPE residual scope is unresolved in {owner}")); }
+        }
+        if member_residual_has_string(original) {
+            crate::java_type_substitution::bind_original_string_residual(
+                item, bare.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())),
+            );
+            if bare.is_none() { pending.push(format!("original String TYPE residual scope is unresolved in {owner}")); }
         }
     }
     let values=crate::java_type_substitution::value_scope_for_members(&declared.members,&crate::types::TypeEnv::new());
@@ -264,6 +278,154 @@ fn bind_declaration(
             ));
         }
     }
+}
+
+fn original_source_type_names(units: &[Program]) -> HashMap<String, Option<String>> {
+    fn declaration(ty: &TypeDecl, result: &mut HashMap<String, Option<String>>) {
+        if let Some(names) = &ty.source_names
+            && names.original_declaration.is_some()
+        {
+            result.entry(names.binary.clone()).and_modify(|value| *value = None)
+                .or_insert_with(|| Some(names.canonical.clone()));
+        }
+        for item in &ty.members { if let Member::Type(child) = item { declaration(child, result); } }
+    }
+    let mut result = HashMap::new();
+    for unit in units { for ty in &unit.types { declaration(ty, &mut result); } }
+    result
+}
+
+/// This is a pure component projection. Only the caller below can provide a
+/// current, exact declaration receipt. Other owner spellings and generic slots
+/// are never replaced from a selected String child or a binary-name heuristic.
+fn project_declaration_type(
+    original: &JavaType,
+    selected_type: Option<&OriginalJavaTypeSelection>,
+    bare: Option<&JavaType>,
+    qualified: Option<&JavaType>,
+    source_names: &HashMap<String, Option<String>>,
+) -> (JavaType, bool) {
+    fn selected_token(
+        graph: Option<&OriginalJavaTypeSelection>, old: Option<&JavaType>, arity: usize,
+        source_names: &HashMap<String, Option<String>>,
+    ) -> Option<JavaType> {
+        if let Some(old) = old { return Some(old.clone()); }
+        let graph = graph?;
+        if arity == 0 && graph.is_jdk_string() {
+            // Explicit semantic identity must survive a later lexical String
+            // binder rename; this is not a Rust/backend/copy permission.
+            return Some(nominal("java.lang.String".into()));
+        }
+        if let OriginalJavaTypeSelection::Declared {
+            binary_name, origin: OriginalSelectedTypeOrigin::Source,
+            enclosing: None, arguments, ..
+        } = graph
+            && arguments.len() == arity
+        {
+            return source_names.get(binary_name)?.as_ref().cloned().map(nominal);
+        }
+        // TYPEVAR needs an existing original lexical binder proof. A class
+        // name, foreign module or enclosing generic owner cannot create one.
+        None
+    }
+    match original {
+        JavaType::String => match selected_token(selected_type, bare, 0, source_names) {
+            Some(value) => (value, false),
+            None => (JavaType::Unknown("__PendingOriginalStringType".into()), true),
+        },
+        JavaType::Array(child) => {
+            let selected_child = match selected_type { Some(OriginalJavaTypeSelection::Array(value)) => Some(value.as_ref()), _ => None };
+            let (value, pending) = project_declaration_type(child, selected_child, bare, qualified, source_names);
+            (JavaType::Array(Box::new(value)), pending)
+        }
+        JavaType::Nullable(child) => {
+            // No Java parser product contains this physical constructor. Do
+            // not borrow an array/class receipt through a manufactured shell.
+            let (value, pending) = project_declaration_type(child, None, bare, qualified, source_names);
+            (JavaType::Nullable(Box::new(value)), pending)
+        }
+        JavaType::Named { name, args } => {
+            let selected_args = match selected_type {
+                Some(OriginalJavaTypeSelection::Declared { enclosing: None, arguments, .. }) if arguments.len() == args.len() => Some(arguments),
+                _ => None,
+            };
+            let mut pending = false;
+            let arguments = args.iter().enumerate().map(|(index, value)| {
+                let (value, missing) = project_declaration_type(value, selected_args.and_then(|items| items.get(index)), bare, qualified, source_names);
+                pending |= missing; value
+            }).collect::<Vec<_>>();
+            if name == "java.lang.String" {
+                match selected_token(selected_type, qualified, args.len(), source_names) {
+                    Some(JavaType::Named { name, args: selected_args }) if selected_args.is_empty() => (JavaType::Named { name, args: arguments }, pending),
+                    Some(value) if args.is_empty() => (value, pending),
+                    _ => (JavaType::Unknown("__PendingOriginalStringType".into()), true),
+                }
+            } else { (JavaType::Named { name: name.clone(), args: arguments }, pending) }
+        }
+        JavaType::Wildcard(Some(WildcardBound::Extends(child))) => {
+            let selected_child = match selected_type { Some(OriginalJavaTypeSelection::Wildcard { upper: Some(value), lower: None }) => Some(value.as_ref()), _ => None };
+            let (value, pending) = project_declaration_type(child, selected_child, bare, qualified, source_names);
+            (JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(value)))), pending)
+        }
+        JavaType::Wildcard(Some(WildcardBound::Super(child))) => {
+            let selected_child = match selected_type { Some(OriginalJavaTypeSelection::Wildcard { upper: None, lower: Some(value) }) => Some(value.as_ref()), _ => None };
+            let (value, pending) = project_declaration_type(child, selected_child, bare, qualified, source_names);
+            (JavaType::Wildcard(Some(WildcardBound::Super(Box::new(value)))), pending)
+        }
+        JavaType::Intersection(values) => {
+            let mut pending = false;
+            let values = values.iter().map(|value| {
+                let (value, missing) = project_declaration_type(value, None, bare, qualified, source_names);
+                pending |= missing; value
+            }).collect();
+            (JavaType::Intersection(values), pending)
+        }
+        _ => (original.clone(), false),
+    }
+}
+
+fn bind_member_declaration_slots(
+    current: &mut Member, original: &Member,
+    selected_unit: Option<&OriginalTypeSelectionUnit<'_>>,
+    bare: Option<&JavaType>, qualified: Option<&JavaType>,
+    source_names: &HashMap<String, Option<String>>, owner: &str,
+    pending: &mut Vec<String>,
+) {
+    let mut slot = |current: &mut JavaType, original: &JavaType,
+                    receipt: Option<&VerifiedDeclaredTypeSelection>, description: &str| {
+        let graph = receipt.filter(|receipt| receipt.declared_type() == original).map(|receipt| receipt.selected());
+        let (value, unresolved) = project_declaration_type(original, graph, bare, qualified, source_names);
+        *current = value;
+        if unresolved { pending.push(format!("original String TYPE declaration {description} is unresolved in {owner}")); }
+    };
+    match (current, original) {
+        (Member::Field(current), Member::Field(original)) => {
+            slot(&mut current.ty, &original.ty, selected_unit.and_then(|unit| unit.field(original)), "field");
+        }
+        (Member::Method(current), Member::Method(original)) => {
+            slot(&mut current.return_type, &original.return_type, selected_unit.and_then(|unit| unit.method_return(original)), "return");
+            for (position, (current, parameter)) in current.params.iter_mut().zip(&original.params).enumerate() {
+                slot(&mut current.ty, &parameter.ty, selected_unit.and_then(|unit| unit.method_parameter(original, position)), "method formal");
+            }
+        }
+        (Member::Constructor(current), Member::Constructor(original)) => {
+            for (position, (current, parameter)) in current.params.iter_mut().zip(&original.params).enumerate() {
+                slot(&mut current.ty, &parameter.ty, selected_unit.and_then(|unit| unit.constructor_parameter(original, position)), "constructor formal");
+            }
+        }
+        _ => {}
+    }
+}
+
+fn member_residual_has_string(member: &Member) -> bool {
+    let mut probe = member.clone();
+    crate::java_type_substitution::bind_original_string_residual(&mut probe, &nominal("__OriginalStringBindingProbe".into()));
+    probe != *member
+}
+fn member_residual_has_qualified_string(member: &Member) -> bool {
+    let mut probe = member.clone();
+    crate::java_type_substitution::bind_original_qualified_string_residual(&mut probe, &nominal("__OriginalQualifiedStringProbe".into()));
+    probe != *member
 }
 
 fn member_has_string(member: &Member) -> bool {
@@ -1067,7 +1229,14 @@ impl PreparedOriginalTypeUnits {
 pub(crate) fn bind_raw_units_with_receipt(
     units: &mut [(&mut Program, &str)],
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
-    let pending = bind_raw_units(units);
+    bind_raw_units_with_receipt_and_original_type_context(units, None)
+}
+
+pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
+    units: &mut [(&mut Program, &str)],
+    binding: Option<OriginalTypeContextBinding<'_>>,
+) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    let pending = bind_raw_units_with_original_type_context(units, binding);
     if !pending.is_empty() { return Err(pending); }
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
         crate::semantic_analysis::walk_expr(expr, &mut |expr| {
@@ -1159,5 +1328,160 @@ impl OriginalTypeCensusReceipt {
         Ok(std::sync::Arc::new(PreparedOriginalTypeUnits {
             _census: self, namespace: namespace.clone(), inputs: inputs.iter().map(|p| (*p).clone()).collect(),
         }))
+    }
+}
+
+#[cfg(test)]
+mod owned_type_declaration_contracts {
+    use super::*;
+    use crate::original_java_authority::{OwnedOriginalAnalysisRequest, OriginalEncoding, VerifiedOriginalEnvironment};
+    use std::{path::PathBuf, sync::Arc};
+
+    fn jdk_string() -> OriginalJavaTypeSelection {
+        OriginalJavaTypeSelection::Declared {
+            binary_name: "java.lang.String".into(), module: "java.base".into(),
+            origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments: vec![],
+        }
+    }
+    fn parameterized(arguments: Vec<OriginalJavaTypeSelection>) -> OriginalJavaTypeSelection {
+        OriginalJavaTypeSelection::Declared {
+            binary_name: "example.Box".into(), module: "".into(),
+            origin: OriginalSelectedTypeOrigin::Source, enclosing: None, arguments,
+        }
+    }
+    fn method<'a>(program: &'a Program, name: &str) -> &'a MethodDecl {
+        program.types[0].members.iter().find_map(|item| match item {
+            Member::Method(value) if value.name == name => Some(value), _ => None,
+        }).unwrap()
+    }
+
+    #[test]
+    fn declaration_components_and_residual_scopes_do_not_exchange_type_authority() {
+        // This exercises the pure graph projection, not a fabricated receipt.
+        // The production caller separately requires the current owned census,
+        // exact original member and declared-type equality.
+        let original = JavaType::Named { name: "example.Box".into(), args: vec![
+            JavaType::String,
+            JavaType::Wildcard(Some(WildcardBound::Super(Box::new(JavaType::Array(Box::new(JavaType::String)))))),
+        ] };
+        let graph = parameterized(vec![jdk_string(), OriginalJavaTypeSelection::Wildcard {
+            upper: None, lower: Some(Box::new(OriginalJavaTypeSelection::Array(Box::new(jdk_string())))),
+        }]);
+        let (projected, pending) = project_declaration_type(&original, Some(&graph), None, None, &HashMap::new());
+        assert!(!pending);
+        assert_eq!(projected, JavaType::Named { name: "example.Box".into(), args: vec![
+            nominal("java.lang.String".into()),
+            JavaType::Wildcard(Some(WildcardBound::Super(Box::new(JavaType::Array(Box::new(nominal("java.lang.String".into()))))))),
+        ] });
+        let wrong_arity = parameterized(vec![jdk_string()]);
+        assert!(project_declaration_type(&original, Some(&wrong_arity), None, None, &HashMap::new()).1);
+        let array = JavaType::Array(Box::new(JavaType::Array(Box::new(JavaType::String))));
+        let wrong_rank = OriginalJavaTypeSelection::Array(Box::new(jdk_string()));
+        let (wrong, pending) = project_declaration_type(&array, Some(&wrong_rank), None, None, &HashMap::new());
+        assert!(pending && matches!(wrong, JavaType::Array(outer) if matches!(*outer, JavaType::Array(_))));
+        let mut foreign = jdk_string();
+        if let OriginalJavaTypeSelection::Declared { module, .. } = &mut foreign { *module = "foreign".into(); }
+        assert!(project_declaration_type(&JavaType::String, Some(&foreign), None, None, &HashMap::new()).1);
+        let variable = OriginalJavaTypeSelection::TypeVariable { identity: "example.X#String".into() };
+        assert!(project_declaration_type(&JavaType::String, Some(&variable), None, None, &HashMap::new()).1);
+        assert_eq!(project_declaration_type(&JavaType::String, Some(&variable), Some(&nominal("String".into())), None, &HashMap::new()), (nominal("String".into()), false));
+        let mut enclosed = graph.clone();
+        if let OriginalJavaTypeSelection::Declared { enclosing, .. } = &mut enclosed { *enclosing = Some(Box::new(parameterized(vec![jdk_string()]))); }
+        assert!(project_declaration_type(&original, Some(&enclosed), None, None, &HashMap::new()).1);
+        let mut source_graph = jdk_string();
+        if let OriginalJavaTypeSelection::Declared { origin, binary_name, module, .. } = &mut source_graph {
+            *origin = OriginalSelectedTypeOrigin::Source; *binary_name = "p.Outer$String".into(); *module = "".into();
+        }
+        let names = HashMap::from([("p.Outer$String".into(), Some("p.Outer.String".into()))]);
+        assert_eq!(project_declaration_type(&JavaType::String, Some(&source_graph), None, None, &names), (nominal("p.Outer.String".into()), false));
+        assert!(project_declaration_type(&JavaType::String, Some(&source_graph), None, None, &HashMap::from([("p.Outer$String".into(), None)])).1);
+        let source_unit = crate::parser::parse_java_source("package p; class Outer { static class String {} }").program;
+        let declared = source_unit.types[0].members.iter().find_map(|member| match member { Member::Type(ty) => ty.source_names.as_ref(), _ => None }).unwrap();
+        let binary = declared.binary.clone(); let canonical = declared.canonical.clone();
+        let census_names = original_source_type_names(&[source_unit.clone()]);
+        assert_eq!(census_names.get(&binary), Some(&Some(canonical)));
+        assert_eq!(original_source_type_names(&[source_unit.clone(), source_unit]).get(&binary), Some(&None));
+        assert!(project_declaration_type(&JavaType::Nullable(Box::new(JavaType::String)), Some(&jdk_string()), None, None, &HashMap::new()).1);
+
+        let mut parsed = crate::parser::parse_java_source("class Scope { String field=(String)null; Scope(String input){String local=input;} <T extends String> String work(String input){String local=input;return local;} }");
+        assert!(!parsed.diagnostics.has_errors());
+        for item in &mut parsed.program.types[0].members {
+            let before = item.clone();
+            crate::java_type_substitution::taint_unproved_original_string_residual(item);
+            match (&before, &*item) {
+                (Member::Field(before), Member::Field(after)) => { assert_eq!(before.ty, after.ty); assert_ne!(before.initializer, after.initializer); }
+                (Member::Constructor(before), Member::Constructor(after)) => { assert_eq!(before.params, after.params); assert_ne!(before.body, after.body); }
+                (Member::Method(before), Member::Method(after)) => {
+                    assert_eq!(before.return_type, after.return_type); assert_eq!(before.params, after.params);
+                    assert_ne!(before.body, after.body); assert_ne!(before.type_param_bounds, after.type_param_bounds);
+                }
+                _ => panic!("unexpected source member"),
+            }
+        }
+        let mut renamed = crate::parser::parse_java_source("class Scope<String>{ java.lang.String known; }").program.types.remove(0);
+        crate::java_type_substitution::rename_class_parameter(&mut renamed, 0, "Renamed".into());
+        assert!(matches!(&renamed.members[0], Member::Field(field) if field.ty == nominal("java.lang.String".into())));
+    }
+
+    #[test]
+    fn owned_type_census_binds_only_exact_declarations_and_rejects_stale_or_residual_authority() {
+        let root = std::env::temp_dir().join(format!("owned-type-consumer-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let path = root.join("X.java"); let other = root.join("p/Other.java");
+        let source = "import p.*; class X { String field; X(String input){} String show(String input){return input;} void spread(String first,String... rest){} void arrays(String[] names[]){} java.util.List<? extends String[]> nested(String[]... values){return null;} <String> String binder(String value){return value;} }";
+        let peer = "package p; public class Other {}";
+        std::fs::write(&path, source).unwrap(); std::fs::write(&other, peer).unwrap();
+        let parsed = crate::parser::parse_java_source(source); let parsed_peer = crate::parser::parse_java_source(peer);
+        assert!(!parsed.diagnostics.has_errors() && !parsed_peer.diagnostics.has_errors());
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone(), other.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: root.join("owned"),
+        }).unwrap());
+        let context = environment.type_selection_context(&[
+            (path.clone(), OriginalTypeUnitRole::Primary, &parsed),
+            (other.clone(), OriginalTypeUnitRole::Context, &parsed_peer),
+        ]).unwrap();
+        let identities = [(Some(path.as_path()), OriginalTypeUnitRole::Primary), (Some(other.as_path()), OriginalTypeUnitRole::Context)];
+        let binding = OriginalTypeContextBinding { context: &context, units: &identities };
+        let (mut raw, mut raw_peer) = (parsed.program.clone(), parsed_peer.program.clone());
+        assert!(!bind_raw_units(&mut [(&mut raw, source), (&mut raw_peer, peer)]).is_empty(), "default raw API must retain unknown wildcard Pending");
+        let (mut bound, mut bound_peer) = (parsed.program.clone(), parsed_peer.program.clone());
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut bound, source), (&mut bound_peer, peer)], Some(binding)).is_ok());
+        assert_eq!(method(&bound,"show").return_type, nominal("java.lang.String".into()));
+        assert_eq!(method(&bound,"show").params[0].ty, nominal("java.lang.String".into()));
+        assert_eq!(method(&bound,"spread").params[1].ty, JavaType::Array(Box::new(nominal("java.lang.String".into()))));
+        assert_eq!(method(&bound,"arrays").params[0].ty, JavaType::Array(Box::new(JavaType::Array(Box::new(nominal("java.lang.String".into()))))));
+        assert_eq!(method(&bound,"nested").params[0].ty, JavaType::Array(Box::new(JavaType::Array(Box::new(nominal("java.lang.String".into()))))));
+        assert_eq!(method(&bound,"binder").return_type, nominal("String".into()));
+        let bad_roles = [(Some(path.as_path()), OriginalTypeUnitRole::Context), (Some(other.as_path()), OriginalTypeUnitRole::Context)];
+        let (mut changed, mut changed_peer) = (parsed.program.clone(), parsed_peer.program.clone());
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut changed, source), (&mut changed_peer, peer)], Some(OriginalTypeContextBinding { context: &context, units: &bad_roles })).is_err());
+        let duplicate = [(Some(path.as_path()), OriginalTypeUnitRole::Primary), (Some(path.as_path()), OriginalTypeUnitRole::Context)];
+        let (mut changed, mut changed_peer) = (parsed.program.clone(), parsed_peer.program.clone());
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut changed, source), (&mut changed_peer, peer)], Some(OriginalTypeContextBinding { context: &context, units: &duplicate })).is_err());
+        std::fs::write(&other, "package p; public class Other { int changed; }").unwrap();
+        let (mut changed, mut changed_peer) = (parsed.program.clone(), parsed_peer.program.clone());
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut changed, source), (&mut changed_peer, peer)], Some(binding)).is_err(), "stale peer invalidates entire installed universe");
+        std::fs::write(&other, peer).unwrap();
+
+        let residual = "import p.*; class X { String work(String input){String local=input;return local;} }";
+        std::fs::write(&path, residual).unwrap();
+        let residual_parsed = crate::parser::parse_java_source(residual);
+        let residual_environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone(), other.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: root.join("owned-residual"),
+        }).unwrap());
+        let residual_context = residual_environment.type_selection_context(&[
+            (path.clone(), OriginalTypeUnitRole::Primary, &residual_parsed),
+            (other.clone(), OriginalTypeUnitRole::Context, &parsed_peer),
+        ]).unwrap();
+        let (mut residual_program, mut peer_program) = (residual_parsed.program.clone(), parsed_peer.program.clone());
+        let pending = bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut residual_program, residual), (&mut peer_program, peer)], Some(OriginalTypeContextBinding { context: &residual_context, units: &identities })).unwrap_err();
+        assert!(pending.iter().any(|text|text.contains("residual")) && !pending.iter().any(|text|text.contains("declaration")), "{pending:?}");
+        let retained = method(&residual_program,"work");
+        assert_eq!(retained.return_type, nominal("java.lang.String".into()));
+        assert_eq!(retained.params[0].ty, nominal("java.lang.String".into()));
+        assert!(matches!(&retained.body.as_ref().unwrap().statements[0], Stmt::VarDecl { ty: JavaType::Unknown(name), .. } if name=="__PendingOriginalStringType"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

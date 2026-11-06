@@ -21191,7 +21191,8 @@ pub(crate) fn source_method_is_java_to_string(method: &crate::java_ir::MethodDec
     method.params.is_empty()
         && !method.modifiers.contains(&crate::java_ir::Modifier::Static)
         && matches!(method.name.as_str(), "toString" | "to_string")
-        && matches!(method.return_type, JavaType::String)
+        && (matches!(method.return_type, JavaType::String)
+            || matches!(&method.return_type, JavaType::Named { name, args } if name == "java.lang.String" && args.is_empty()))
 }
 
 pub(crate) fn source_method_uses_borrowed_object_dispatch(
@@ -26308,6 +26309,60 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         }
     }
 
+    /// A built-in Object invocation effect is not an implementation supplied
+    /// by a JDK interface. The current source class owns its real override or
+    /// ordinary Object fallback; never publish an unimplemented interface body
+    /// over that operation. This does not classify arbitrary Rust names.
+    fn source_owns_modeled_interface_object_surface(
+        &self, facts: &FactSet, representations: &RepresentationPlan,
+        ty: &TypeDecl, program: &Program, source_context_program: &Program,
+        inherited: &crate::inherited_members::ExternalInheritedInstanceMethod,
+    ) -> bool {
+        let Some((current_facts, current_representations)) = self.native_definition_universe else { return false; };
+        if !std::ptr::eq(current_facts, facts) || !std::ptr::eq(current_representations, representations)
+            || !matches!(ty.kind, TypeKind::Class | TypeKind::Record)
+        { return false; }
+        let fact = inherited.fact();
+        if fact.provenance != FactProvenance::BuiltinExternalModel
+            || inherited.arg_count() != 0 || fact.arg_count != Some(0)
+            || !matches!(inherited.method_name(), "toString" | "to_string")
+            || !matches!(fact.method_name.as_str(), "toString" | "to_string")
+            || inherited.rust_name() != "to_string"
+        { return false; }
+        // to_string is the registered built-in lookup alias for Java's
+        // Object.toString(), not evidence that a different Java callable
+        // renamed to this Rust symbol is an Object operation.
+        if !matches!(fact.return_type.as_ref(), Some(JavaType::String))
+            && !matches!(fact.return_type.as_ref(), Some(JavaType::Named { name, args }) if name == "java.lang.String" && args.is_empty())
+        { return false; }
+        let declared = crate::parser::parse_hierarchy_type(inherited.declaring_type());
+        let JavaType::Named { name, args } = &declared else { return false; };
+        let Some((canonical, arity)) = modeled_jdk_interface_owner(name) else { return false; };
+        if !args.is_empty() && args.len() != arity { return false; }
+        if [program, source_context_program].into_iter().any(|input|
+            find_program_type_by_key(input, name).is_some()
+                || find_program_type_by_key(input, &canonical).is_some())
+        { return false; }
+        let Some(scope) = exact_source_owner_type_parameters(program, ty) else { return false; };
+        if !name.contains('.') && (scope.contains(name) || self.native_definition_scope.contains(name)) { return false; }
+        let effective = EffectiveFacts::new(facts);
+        for spelling in [name.as_str(), canonical.as_str()] {
+            if !effective.allows_platform_hierarchy_fallback(spelling)
+                || effective.external_rust_crate_mapping_pack_for_type(spelling).is_some()
+                || effective.external_crate_rust_type_name_for(spelling).is_some()
+                || facts.type_capability_overrides.iter().any(|value| value.provenance == FactProvenance::UserOverride
+                    && crate::facts::external_type_name_matches(&value.type_name, spelling))
+            { return false; }
+        }
+        if representations.current_source_java_type(&declared, facts).is_some() { return false; }
+        if representations.type_representations().any(|entry| match entry.provenance() {
+            RepresentationProvenance::ParsedSource => entry.java_name() == name || entry.java_name() == canonical,
+            RepresentationProvenance::UserOverride => [name.as_str(), canonical.as_str()].into_iter().any(|value|crate::facts::external_type_name_matches(entry.java_name(), value)),
+            _ => false,
+        }) { return false; }
+        true
+    }
+
     fn add_emitted_external_super_method_surfaces_for_type(
         &mut self,
         facts: &FactSet,
@@ -26408,6 +26463,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 {
                     continue;
                 }
+                if self.source_owns_modeled_interface_object_surface(
+                    facts, representations, ty, program, source_context_program, &inherited,
+                ) { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {
@@ -26492,6 +26550,9 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 {
                     continue;
                 }
+                if self.source_owns_modeled_interface_object_surface(
+                    facts, representations, ty, program, source_context_program, &inherited,
+                ) { continue; }
                 let (return_rust, unmodelled_return) =
                     self.external_inherited_method_return(facts, representations, &inherited);
                 let method_body = if unmodelled_return {
@@ -31280,6 +31341,84 @@ fn avoid_external_facade_method_generic_collisions_with_arity(
         }
     }
     method
+}
+
+/// Positive kind inventory for interfaces already modeled by the platform
+/// surface layer. A foreign same-leaf name or a JDK CLASS is never admitted.
+fn modeled_jdk_interface_owner(name: &str) -> Option<(String, usize)> {
+    let interface = match name {
+        "Serializable" | "java.io.Serializable" => ("java.io.Serializable", 0),
+        "Cloneable" | "java.lang.Cloneable" => ("java.lang.Cloneable", 0),
+        "AutoCloseable" | "java.lang.AutoCloseable" => ("java.lang.AutoCloseable", 0),
+        "Closeable" | "java.io.Closeable" => ("java.io.Closeable", 0),
+        "Flushable" | "java.io.Flushable" => ("java.io.Flushable", 0),
+        "CharSequence" | "java.lang.CharSequence" => ("java.lang.CharSequence", 0),
+        "Appendable" | "java.lang.Appendable" => ("java.lang.Appendable", 0),
+        "Runnable" | "java.lang.Runnable" => ("java.lang.Runnable", 0),
+        "Iterable" | "java.lang.Iterable" => ("java.lang.Iterable", 1),
+        "Comparable" | "java.lang.Comparable" => ("java.lang.Comparable", 1),
+        "Comparator" | "java.util.Comparator" => ("java.util.Comparator", 1),
+        "Iterator" | "java.util.Iterator" => ("java.util.Iterator", 1),
+        "ListIterator" | "java.util.ListIterator" => ("java.util.ListIterator", 1),
+        "Enumeration" | "java.util.Enumeration" => ("java.util.Enumeration", 1),
+        "RandomAccess" | "java.util.RandomAccess" => ("java.util.RandomAccess", 0),
+        "Collection" | "java.util.Collection" => ("java.util.Collection", 1),
+        "List" | "java.util.List" => ("java.util.List", 1),
+        "Set" | "java.util.Set" => ("java.util.Set", 1),
+        "SortedSet" | "java.util.SortedSet" => ("java.util.SortedSet", 1),
+        "NavigableSet" | "java.util.NavigableSet" => ("java.util.NavigableSet", 1),
+        "Queue" | "java.util.Queue" => ("java.util.Queue", 1),
+        "Deque" | "java.util.Deque" => ("java.util.Deque", 1),
+        "Map" | "java.util.Map" => ("java.util.Map", 2),
+        "SortedMap" | "java.util.SortedMap" => ("java.util.SortedMap", 2),
+        "NavigableMap" | "java.util.NavigableMap" => ("java.util.NavigableMap", 2),
+        "Map.Entry" | "java.util.Map.Entry" => ("java.util.Map.Entry", 2),
+        "Callable" | "java.util.concurrent.Callable" => ("java.util.concurrent.Callable", 1),
+        "Future" | "java.util.concurrent.Future" => ("java.util.concurrent.Future", 1),
+        "BaseStream" | "java.util.stream.BaseStream" => ("java.util.stream.BaseStream", 2),
+        "Stream" | "java.util.stream.Stream" => ("java.util.stream.Stream", 1),
+        "IntStream" | "java.util.stream.IntStream" => ("java.util.stream.IntStream", 0),
+        "LongStream" | "java.util.stream.LongStream" => ("java.util.stream.LongStream", 0),
+        "DoubleStream" | "java.util.stream.DoubleStream" => ("java.util.stream.DoubleStream", 0),
+        _ => {
+            let simple = name.strip_prefix("java.util.function.").unwrap_or(name);
+            if simple.contains('.') || functional_interface_shape(simple).is_none() { return None; }
+            // This shared positive JDK SAM catalogue owns both nominal
+            // namespace and the actual descriptor. The package name-binding
+            // catalogue intentionally has no java.util.function absence proof.
+            let canonical = format!("java.util.function.{simple}");
+            native_functional_runtime_parent_names(&canonical)?;
+            let descriptor = functional_interface_shape(simple)?;
+            let arity = descriptor.inputs().iter().copied().chain(descriptor.returns())
+                .filter_map(|source| source.type_argument_index().map(|index| index + 1))
+                .max().unwrap_or(0);
+            return Some((canonical, arity));
+        }
+    };
+    Some((interface.0.to_owned(), interface.1))
+}
+
+/// Recover only the exact current declaration's enclosing type-binder scopes.
+/// Original parser identity supplies pre-alpha names; no global binder union or
+/// text/ordinal matching may veto an unrelated native owner.
+fn exact_source_owner_type_parameters(program: &Program, owner: &TypeDecl) -> Option<BTreeSet<String>> {
+    fn current(ty: &TypeDecl, owner: &TypeDecl, outer: &[String]) -> Option<Vec<String>> {
+        let mut names = outer.to_vec(); names.extend(ty.type_params.iter().cloned());
+        if std::ptr::eq(ty, owner) { return Some(names); }
+        ty.members.iter().find_map(|member|match member { Member::Type(child) => current(child, owner, &names), _ => None })
+    }
+    fn original(ty: &TypeDecl, id: &crate::original_java_authority::OriginalDeclarationId, outer: &[String]) -> Option<Vec<String>> {
+        let mut names = outer.to_vec(); names.extend(ty.type_params.iter().cloned());
+        if ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) == Some(id) { return Some(names); }
+        ty.members.iter().find_map(|member|match member { Member::Type(child) => original(child, id, &names), _ => None })
+    }
+    let mut names = program.types.iter().find_map(|ty|current(ty, owner, &[]))?;
+    if let Some(id) = owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) {
+        let source = id.original_source_arc(); let parsed = crate::parser::parse_java_source(&source);
+        if parsed.diagnostics.has_errors() { return None; }
+        names.extend(parsed.program.types.iter().find_map(|ty|original(ty, id, &[]))?);
+    }
+    Some(names.into_iter().collect())
 }
 
 fn external_object_method_uses_interface_trait_default(
@@ -50841,5 +50980,164 @@ mod current_source_alias_discovery_completion_contracts {
             .arg(&input).arg("-o").arg(dir.join("generated.rmeta")).output().unwrap();
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod modeled_interface_object_surface_contracts {
+    use super::*;
+
+    fn candidate(owner: &str, java: &str, rust: &str, arity: usize, provenance: FactProvenance)
+        -> crate::inherited_members::ExternalInheritedInstanceMethod
+    {
+        let mut fact = jdk_instance_api_fact(owner, java, arity, JavaType::String);
+        fact.provenance = provenance;
+        crate::inherited_members::ExternalInheritedInstanceMethod::new(
+            owner.into(), java.into(), rust.into(), arity, fact)
+    }
+
+    fn selected(source: &str, owner: &str, java: &str, rust: &str, arity: usize,
+        provenance: FactProvenance, current: bool) -> bool
+    {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let facts = FactSet::default();
+        let reps = RepresentationPlan::default();
+        let support = ExternalApiFacadeSupport {
+            native_definition_universe: current.then_some((&facts, &reps)),
+            ..Default::default()
+        };
+        support.source_owns_modeled_interface_object_surface(&facts, &reps,
+            &parsed.program.types[0], &parsed.program, &parsed.program,
+            &candidate(owner, java, rust, arity, provenance))
+    }
+
+    #[test]
+    fn current_modeled_interfaces_keep_real_object_ownership_in_both_publication_lanes() {
+        for (owner, source) in [
+            ("java.util.Iterator", "class Cursor implements java.util.Iterator<Object> {}"),
+            ("java.io.Serializable", "class Saved implements java.io.Serializable {}"),
+        ] {
+            for alias in ["toString", "to_string"] {
+                assert!(selected(source, owner, alias, "to_string", 0, FactProvenance::BuiltinExternalModel, true));
+            }
+            let parsed = crate::parser::parse_java_source(source);
+            let external = rust_stdlib_signature_facts();
+            let resolved = crate::resolve::resolve_program_with_source_program_and_facts(
+                &parsed.program, parsed.diagnostics.clone(), &parsed.program, &external,
+            );
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let program = resolved.program;
+            let mut facts = resolved.facts;
+            facts.extend_from(external);
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, "toString", 0, JavaType::String));
+            let ty = &program.types[0];
+            assert!(!facts.reachable_hierarchy_edges_for_type(&JavaType::Named {
+                name: ty.name.clone(), args: vec![],
+            }).is_empty(), "actual parsed source hierarchy must reach its interface");
+            // Verify both real publishers have an actual candidate. Absence
+            // after publication alone would make a vacuous regression.
+            let first = crate::inherited_members::external_inherited_instance_methods_for_type(ty, &facts);
+            assert!(first.iter().any(|method| method.rust_name() == "to_string" && method.arg_count() == 0), "{first:?}");
+            let calls = BTreeMap::from([("to_string".into(), BTreeSet::from([0]))]);
+            let queried = query_backed_external_inherited_methods_for_type(&facts, ty, &program, &calls);
+            assert!(queried.iter().any(|method| method.rust_name() == "to_string" && method.arg_count() == 0), "{queried:?}");
+            let reps = RepresentationPlan::default();
+            let mut support = ExternalApiFacadeSupport {
+                native_definition_universe: Some((&facts, &reps)), ..Default::default()
+            };
+            support.add_emitted_external_super_method_surfaces(&facts, &reps, &program, &program, &calls);
+            assert!(!support.impls.get(&ty.name).into_iter().flatten().any(|text| text.contains("fn to_string(")), "{:?}", support.impls);
+        }
+        let source = "class C implements java.util.Iterator<Object> {}";
+        for (owner, java, rust, arity, provenance, current) in [
+            ("foreign.Iterator", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel, true),
+            ("java.io.File", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel, true),
+            ("java.util.Iterator", "toString", "to_string", 1, FactProvenance::BuiltinExternalModel, true),
+            ("java.util.Iterator", "hasNext", "to_string", 0, FactProvenance::BuiltinExternalModel, true),
+            ("java.util.Iterator", "toString", "renamed_object", 0, FactProvenance::BuiltinExternalModel, true),
+            ("java.util.Iterator", "toString", "to_string", 0, FactProvenance::UserOverride, true),
+            ("java.util.Iterator", "toString", "to_string", 0, FactProvenance::ParsedSource, true),
+            ("java.util.Iterator", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel, false),
+        ] { assert!(!selected(source, owner, java, rust, arity, provenance, current), "{owner}/{java}/{rust}/{provenance:?}"); }
+        assert!(!selected("class C<Iterator> {}", "Iterator", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel, true));
+        assert!(!selected("class C implements Iterator {} interface Iterator {}", "Iterator", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel, true));
+        assert_eq!(modeled_jdk_interface_owner("java.util.Iterator<Object,Object>"), None);
+        assert_eq!(modeled_jdk_interface_owner("java.util.function.FlatMapFunction"), None);
+        assert_eq!(modeled_jdk_interface_owner("java.util.function.Function"), Some(("java.util.function.Function".into(), 2)));
+        assert_eq!(modeled_jdk_interface_owner("IntSupplier"), Some(("java.util.function.IntSupplier".into(), 0)));
+        assert_eq!(modeled_jdk_interface_owner("foreign.Function"), None);
+        assert_eq!(modeled_jdk_interface_owner("java.util.function.DoubleToIntFunction"), Some(("java.util.function.DoubleToIntFunction".into(), 0)));
+        assert_eq!(modeled_jdk_interface_owner("ObjIntConsumer"), Some(("java.util.function.ObjIntConsumer".into(), 1)));
+        for wrong in ["java.util.function.Comparable", "java.util.function.Runnable", "java.util.function.Comparator", "java.util.function.Iterable", "java.util.function.Callable", "java.util.function.MapFunction"] {
+            assert!(native_functional_runtime_parent_names(wrong).is_none(), "{wrong}");
+            assert_eq!(modeled_jdk_interface_owner(wrong), None, "{wrong}");
+        }
+        assert_eq!(modeled_jdk_interface_owner("java.util.function.foreign.Function"), None);
+        assert!(native_functional_runtime_parent_names("java.util.function.Function").is_some());
+        assert!(native_functional_runtime_parent_names("java.util.function.IntSupplier").is_some());
+        assert_eq!(crate::instantiated_native_ancestry::positive_public_jdk_type_name("java.util.function", "MissingFunctionalOwner"), None);
+        assert_eq!(crate::instantiated_native_ancestry::positive_public_jdk_type_name("foreign", "Function"), None);
+        assert_eq!(crate::instantiated_native_ancestry::positive_public_jdk_type_name("java.util.function", "Function"), None,
+            "package name-binding knowledge stays unknown; the positive SAM catalogue is a separate receipt");
+
+        let parsed = crate::parser::parse_java_source(source);
+        let mut facts = FactSet::default();
+        facts.type_capability_overrides.push(TypeCapabilityOverride {
+            type_name: "java.util.Iterator".into(), copy: None, clone: None, string_like: None,
+            sequence_like: None, implements: vec![], extends: None, final_type: None,
+            object_safe_trait: None, provenance: FactProvenance::UserOverride,
+        });
+        let reps = RepresentationPlan::default();
+        let support = ExternalApiFacadeSupport { native_definition_universe: Some((&facts, &reps)), ..Default::default() };
+        assert!(!support.source_owns_modeled_interface_object_surface(&facts, &reps,
+            &parsed.program.types[0], &parsed.program, &parsed.program,
+            &candidate("java.util.Iterator", "toString", "to_string", 0, FactProvenance::BuiltinExternalModel)));
+    }
+
+    #[test]
+    fn real_object_fallback_and_explicit_override_compile_without_interface_stubs() {
+        // Original Java definitions: two Iterator defaults mirror the two
+        // Combinations iterator owners, Serializable mirrors its comparator,
+        // and an explicit override preserves the adjacent source operation.
+        const JAVA: &str = r#"
+import java.util.Iterator;
+import java.io.Serializable;
+class FirstCursor implements Iterator<Object> {
+    public boolean hasNext() { return false; }
+    public Object next() { return null; }
+}
+class SecondCursor implements Iterator<Object> {
+    public boolean hasNext() { return false; }
+    public Object next() { return null; }
+}
+class SavedOrder implements Serializable {}
+class NamedOrder implements Serializable {
+    public java.lang.String toString() { return "named"; }
+}
+"#;
+        let parsed = crate::parser::parse_java_source(JAVA);
+        assert!(!parsed.diagnostics.has_errors());
+        let method = parsed.program.types.iter().find(|ty| ty.name == "NamedOrder").unwrap()
+            .members.iter().find_map(|member| match member { Member::Method(method) => Some(method), _ => None }).unwrap();
+        let mut qualified = method.clone();
+        qualified.return_type = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
+        assert!(source_method_is_java_to_string(&qualified));
+        qualified.return_type = JavaType::Named { name: "foreign.String".into(), args: vec![] };
+        assert!(!source_method_is_java_to_string(&qualified));
+        qualified.return_type = JavaType::Named { name: "java.lang.String".into(), args: vec![JavaType::String] };
+        assert!(!source_method_is_java_to_string(&qualified));
+        let translation = crate::translate_source(JAVA);
+        assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+        assert!(!translation.rust.contains("unimplemented external method java.util.Iterator.toString"));
+        let stem = format!("new_java2rust_interface_object_{}_{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let source = std::env::temp_dir().join(format!("{stem}.rs"));
+        let metadata = std::env::temp_dir().join(format!("{stem}.rmeta"));
+        std::fs::write(&source, &translation.rust).unwrap();
+        let result = std::process::Command::new("rustc").args(["--edition=2024", "--crate-type=lib", "--emit=metadata", "--crate-name=interface_object_surface"])
+            .arg(&source).arg("-o").arg(&metadata).output().unwrap();
+        let _ = std::fs::remove_file(source); let _ = std::fs::remove_file(metadata);
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     }
 }

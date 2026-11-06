@@ -22721,12 +22721,18 @@ fn lower_class_token_identity(
         let value = retag_native_class_token(value, nullable, RustType::Unit);
         if nullable { value } else { option_some_projection(value) }
     };
-    Some(crate::coercion::staged_instance_call_projection(
-        snapshot(left, left_shape), vec![snapshot(right, right_shape)], |left, right| {
-            let equals = RustExpr::Binary { op: "==".into(),
-                left: Box::new(left), right: Box::new(right[0].clone()) };
-            if op == BinaryOp::Ne { logical_not_projection(equals) } else { equals }
-        },
+    // Each operand's checked Result was consumed before token projection.
+    // The staged block returns a bool, so an enclosing initializer must not
+    // propagate it again merely because evaluating an operand can throw.
+    Some(RustExpr::shaped(
+        RustExprShape::PlainValue,
+        crate::coercion::staged_instance_call_projection(
+            snapshot(left, left_shape), vec![snapshot(right, right_shape)], |left, right| {
+                let equals = RustExpr::Binary { op: "==".into(),
+                    left: Box::new(left), right: Box::new(right[0].clone()) };
+                if op == BinaryOp::Ne { logical_not_projection(equals) } else { equals }
+            },
+        ),
     ))
 }
 
@@ -127870,6 +127876,29 @@ mod tests {
             let metadata = text.find("::literal(\"java.lang.String\")").unwrap();
             assert!(text.find("::selected(").unwrap() < check && check < metadata, "{text}");
             assert!(text[..check].contains('?'), "receiver exception propagates before invocation NPE: {text}");
+            // Consume the fallible receiver in a complete boolean value slot.
+            // A staged identity block must keep the operand's `?` while never
+            // applying another `?` to the bool it returns.
+            for op in ["==", "!="] {
+                let source = format!("class ClassComparison {{ static java.lang.String value; static Class<?> field() {{return value.getClass();}} static boolean check() {{return field() {op} java.lang.String.class;}} }}");
+                let base = current_native_string_class_ctx(&source);
+                let owner = base.program.types.iter().find(|ty| ty.name == "ClassComparison").unwrap();
+                let method = owner.members.iter().find_map(|member| match member {
+                    Member::Method(method) if method.name == "check" => Some(method), _ => None,
+                }).unwrap();
+                let signature = base.signatures.required_method_signature(owner, method);
+                let env = crate::expr_shape::shape_env_for_method(owner, method, signature, base.signatures);
+                let expr = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+                    Stmt::Return(Some(expr)) => Some(expr), _ => None,
+                }).unwrap();
+                let ctx = LowerCtx { current_type: Some(&owner.name), current_method: Some(&method.name), current_method_decl: Some(method),
+                    current_return_shape: signature.return_shape(), result_propagation_mode: ResultPropagationMode::Propagate, ..base };
+                let value = lower_expr_for_slot(expr, &env, Slot::Assignment(RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Boolean))), ctx);
+                let text = emit_expr(&value);
+                assert_eq!(text.matches("::field(").count(), 1, "receiver is evaluated once: {text}");
+                assert_eq!(text.matches('?').count(), 1, "only the receiver propagates: {text}");
+                assert!(!text.trim_end().ends_with('?'), "boolean comparison cannot propagate: {text}");
+            }
             // Actual getClass syntax, without a Class literal, already demands Class support.
             let parsed = crate::parser::parse_java_source("class Demand { java.lang.String name(java.lang.String value){return value.getClass().getName();} }");
             assert!(crate::stdlib::program_uses_java_class_tokens(&parsed.program));

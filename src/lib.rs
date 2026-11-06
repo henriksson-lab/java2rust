@@ -510,11 +510,88 @@ impl BatchTranslationReport {
     }
 }
 
+/// A caller-owned association of one verified original TYPE universe with
+/// the complete raw translation-unit census. Unit identities are supplied in
+/// primary, context, summary binding order; the authority validates them before
+/// any rebinding. This grants no source-emission or native Rust ABI permission.
+#[derive(Clone, Copy)]
+pub struct OriginalTypeSelectionBinding<'a> {
+    pub context: &'a original_java_authority::VerifiedOriginalTypeSelectionContext,
+    pub units: &'a [(Option<&'a std::path::Path>, original_java_authority::OriginalTypeUnitRole)],
+}
+
+fn original_type_context_binding<'a>(
+    binding: Option<OriginalTypeSelectionBinding<'a>>,
+) -> Option<original_string_type_binding::OriginalTypeContextBinding<'a>> {
+    binding.map(|binding| original_string_type_binding::OriginalTypeContextBinding {
+        context: binding.context,
+        units: binding.units,
+    })
+}
+
+// Unit roles describe the actual entry route, not caller-selected privileges.
+// BatchSource already supplies every primary file identity. Its typed route
+// therefore requires matching explicit paths; pathless association is reserved
+// for source/context APIs and lanes which genuinely have no file identity.
+fn validate_original_type_route(
+    binding: Option<OriginalTypeSelectionBinding<'_>>,
+    primary_count: usize,
+    context_count: usize,
+    summary_count: usize,
+    batch_primary: Option<&[BatchSource]>,
+    facts: &FactSet,
+) -> Result<(), String> {
+    let Some(binding) = binding else { return Ok(()); };
+    if binding.units.len() != primary_count + context_count + summary_count {
+        return Err("original TYPE route input count mismatch".into());
+    }
+    for (index, (_, role)) in binding.units.iter().enumerate() {
+        let expected = if index < primary_count {
+            original_java_authority::OriginalTypeUnitRole::Primary
+        } else if index < primary_count + context_count {
+            original_java_authority::OriginalTypeUnitRole::Context
+        } else {
+            original_java_authority::OriginalTypeUnitRole::Summary
+        };
+        if *role != expected { return Err("original TYPE role does not match translation entry route".into()); }
+    }
+    if let Some(primary) = batch_primary {
+        for (source, (path, _)) in primary.iter().zip(binding.units) {
+            let path = path.ok_or_else(|| "original TYPE batch primary requires its explicit source path".to_string())?;
+            let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+            let actual = std::path::Path::new(source.path()).canonicalize().map_err(|error| error.to_string())?;
+            if canonical != actual { return Err("original TYPE explicit batch primary path mismatch".into()); }
+        }
+    }
+    binding.context.validate_companion_contexts(facts)
+}
+
 pub fn translate_source(source: &str) -> Translation {
     translate_source_with_facts(source, &FactSet::default())
 }
 
 pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Translation {
+    translate_source_with_facts_and_optional_original_type_context(source, external_facts, None)
+}
+
+pub fn translate_source_with_facts_and_original_type_context(
+    source: &str,
+    external_facts: &FactSet,
+    binding: OriginalTypeSelectionBinding<'_>,
+) -> Translation {
+    translate_source_with_facts_and_optional_original_type_context(source, external_facts, Some(binding))
+}
+
+fn translate_source_with_facts_and_optional_original_type_context(
+    source: &str,
+    external_facts: &FactSet,
+    original_type_binding: Option<OriginalTypeSelectionBinding<'_>>,
+) -> Translation {
+    if let Err(reason) = validate_original_type_route(original_type_binding, 1, 0, 0, None, external_facts) {
+        let mut diagnostics = DiagnosticBag::new();
+        diagnostics.error("original_java_authority_mismatch", reason);
+        return Translation { rust: String::new(), diagnostics };
+    }
     if let Some(context)=&external_facts.original_raw_collection_context
         && let Err(reason)=context.validate_original_sources(&[source]) {
         let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
@@ -531,7 +608,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
         return Translation{rust:String::new(),diagnostics};
     }
     let mut parsed = parser::parse_java_source(source);
-    let type_census = match original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program, source)]) {
+    let type_census = match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut parsed.program, source)], original_type_context_binding(original_type_binding)) {
         Ok(receipt) => receipt,
         Err(binding_pending) => {
             for reason in binding_pending { parsed.diagnostics.error("original_string_type_binding_pending",reason); }
@@ -569,7 +646,7 @@ pub fn translate_source_with_facts(source: &str, external_facts: &FactSet) -> Tr
     {
         effective_external_facts.java_string_identity_representation = true;
         let mut parsed = parser::parse_java_source(source);
-    let type_census = match original_string_type_binding::bind_raw_units_with_receipt(&mut [(&mut parsed.program, source)]) {
+    let type_census = match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut parsed.program, source)], original_type_context_binding(original_type_binding)) {
         Ok(receipt) => receipt,
         Err(binding_pending) => {
             for reason in binding_pending { parsed.diagnostics.error("original_string_type_binding_pending",reason); }
@@ -634,6 +711,37 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     context_sources_are_emitted: bool,
     external_facts: &FactSet,
 ) -> Translation {
+    translate_source_with_context_sources_and_summary_sources_and_optional_original_type_context(
+        source, context_sources, summary_sources, context_sources_are_emitted, external_facts, None,
+    )
+}
+
+pub fn translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+    source: &str,
+    context_sources: &[String],
+    summary_sources: &[String],
+    context_sources_are_emitted: bool,
+    external_facts: &FactSet,
+    binding: OriginalTypeSelectionBinding<'_>,
+) -> Translation {
+    translate_source_with_context_sources_and_summary_sources_and_optional_original_type_context(
+        source, context_sources, summary_sources, context_sources_are_emitted, external_facts, Some(binding),
+    )
+}
+
+fn translate_source_with_context_sources_and_summary_sources_and_optional_original_type_context(
+    source: &str,
+    context_sources: &[String],
+    summary_sources: &[String],
+    context_sources_are_emitted: bool,
+    external_facts: &FactSet,
+    original_type_binding: Option<OriginalTypeSelectionBinding<'_>>,
+) -> Translation {
+    if let Err(reason) = validate_original_type_route(original_type_binding, 1, context_sources.len(), summary_sources.len(), None, external_facts) {
+        let mut diagnostics = DiagnosticBag::new();
+        diagnostics.error("original_java_authority_mismatch", reason);
+        return Translation { rust: String::new(), diagnostics };
+    }
     if let Some(context)=&external_facts.original_raw_collection_context {
         let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
@@ -666,7 +774,7 @@ pub fn translate_source_with_context_sources_and_summary_sources(
         let mut units = vec![(&mut parsed.program, source)];
         units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
         units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
-        match original_string_type_binding::bind_raw_units_with_receipt(&mut units) {
+        match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut units, original_type_context_binding(original_type_binding)) {
             Ok(receipt) => receipt,
             Err(pending) => {
                 for reason in pending {context_diagnostics.error("original_string_type_binding_pending",reason);}
@@ -778,12 +886,13 @@ pub fn translate_source_with_context_sources_and_summary_sources(
     {
         let mut identity_facts = external_facts.clone();
         identity_facts.java_string_identity_representation = true;
-        return translate_source_with_context_sources_and_summary_sources(
+        return translate_source_with_context_sources_and_summary_sources_and_optional_original_type_context(
             source,
             context_sources,
             summary_sources,
             context_sources_are_emitted,
             &identity_facts,
+            original_type_binding,
         );
     }
     translation
@@ -815,6 +924,42 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
     external_facts: &FactSet,
     options: &BatchTranslationOptions,
 ) -> BatchTranslationReport {
+    translate_batch_sources_with_context_sources_summary_sources_options_and_optional_original_type_context(
+        primary_sources, context_sources, summary_sources, context_sources_are_emitted, external_facts, options, None,
+    )
+}
+
+pub fn translate_batch_sources_with_context_sources_summary_sources_and_options_and_original_type_context(
+    primary_sources: &[BatchSource],
+    context_sources: &[String],
+    summary_sources: &[String],
+    context_sources_are_emitted: bool,
+    external_facts: &FactSet,
+    options: &BatchTranslationOptions,
+    binding: OriginalTypeSelectionBinding<'_>,
+) -> BatchTranslationReport {
+    translate_batch_sources_with_context_sources_summary_sources_options_and_optional_original_type_context(
+        primary_sources, context_sources, summary_sources, context_sources_are_emitted, external_facts, options, Some(binding),
+    )
+}
+
+fn translate_batch_sources_with_context_sources_summary_sources_options_and_optional_original_type_context(
+    primary_sources: &[BatchSource],
+    context_sources: &[String],
+    summary_sources: &[String],
+    context_sources_are_emitted: bool,
+    external_facts: &FactSet,
+    options: &BatchTranslationOptions,
+    original_type_binding: Option<OriginalTypeSelectionBinding<'_>>,
+) -> BatchTranslationReport {
+    if let Err(reason) = validate_original_type_route(original_type_binding, primary_sources.len(), context_sources.len(), summary_sources.len(), Some(primary_sources), external_facts) {
+        let translations = primary_sources.iter().map(|source| {
+            let mut diagnostics = DiagnosticBag::new();
+            diagnostics.error("original_java_authority_mismatch", reason.clone());
+            BatchTranslation::new(source.path().to_owned(), String::new(), diagnostics)
+        }).collect();
+        return BatchTranslationReport { translations, timings: Default::default(), analysis_profile: Default::default(), events: Vec::new() };
+    }
     if let Some(context)=&external_facts.original_raw_collection_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
@@ -898,7 +1043,7 @@ pub fn translate_batch_sources_with_context_sources_summary_sources_and_options(
         let mut units = parsed_primary.iter_mut().zip(primary_sources).map(|((_, unit), source)| (&mut unit.program, source.source())).collect::<Vec<_>>();
         units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
         units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
-        match original_string_type_binding::bind_raw_units_with_receipt(&mut units) {
+        match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut units, original_type_context_binding(original_type_binding)) {
             Ok(receipt) => receipt,
             Err(pending) => {
                 for reason in pending {context_diagnostics.error("original_string_type_binding_pending",reason);}
@@ -4344,5 +4489,143 @@ mod current_source_alias_contracts {
         assert_eq!(collision.rust_owner("second.Same$Inner"),Some("Same_Inner"));
         let unknown = JavaType::Unknown(binary.into());
         assert!(reps.current_source_java_type(&unknown, &facts).is_none(), "unknown operation descriptors are not source receipts");
+    }
+}
+
+#[cfg(test)]
+mod original_type_public_entry_contracts {
+    use super::*;
+    use crate::original_java_authority::{OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment};
+    use std::path::PathBuf;
+
+    struct Inputs(PathBuf);
+    impl Drop for Inputs { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    fn assert_identity_completed(translation: &Translation, owner: &str) {
+        assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+        assert!(!translation.rust.contains("unsupported Java String reference identity comparison requires string identity representation"));
+        assert!(translation.rust.contains("JavaString"), "identity retry selects the owning String backend");
+        // Select the actual source owner's impl before examining its method;
+        // runtime helpers also have common method names and generic impls.
+        let mut found = false;
+        for (start, _) in translation.rust.match_indices("impl") {
+            let Some(open) = translation.rust[start..].find('{').map(|at| start + at) else { continue; };
+            let header = &translation.rust[start..open];
+            if !header.split(|ch: char| !ch.is_alphanumeric() && ch != '_').any(|name| name == owner) { continue; }
+            let mut depth = 1usize;
+            for (offset, ch) in translation.rust[open + 1..].char_indices() {
+                if ch == '{' { depth += 1; }
+                if ch == '}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        found |= translation.rust[open + 1..open + 1 + offset].contains("fn same");
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(found, "source owner {owner} has its actual identity method");
+    }
+
+    #[test]
+    fn owned_type_public_entries_preserve_census_roles_paths_and_identity_retry() {
+        let root = std::env::temp_dir().join(format!("owned-type-public-entries-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let files = Inputs(root);
+        let source = "import p.*; class PublicTypeClient { String field; String echo(String camelCase){return camelCase;} boolean same(String left,String right){return left==right;} }";
+        let peer = "package p; public class Other {}";
+        let primary_path = files.0.join("PublicTypeClient.java");
+        let peer_path = files.0.join("p/Other.java");
+        std::fs::write(&primary_path, source).unwrap();
+        std::fs::write(&peer_path, peer).unwrap();
+        let primary = parser::parse_java_source(source);
+        let summary = parser::parse_java_source(peer);
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+            source_files: vec![primary_path.clone(), peer_path.clone()],
+            encoding: OriginalEncoding::Utf8,
+            workspace: files.0.join("context-analysis"),
+        }).unwrap());
+        let context = environment.type_selection_context(&[
+            (primary_path.clone(), OriginalTypeUnitRole::Primary, &primary),
+            (peer_path.clone(), OriginalTypeUnitRole::Summary, &summary),
+        ]).unwrap();
+        let identities = [(Some(primary_path.as_path()), OriginalTypeUnitRole::Primary),
+            (Some(peer_path.as_path()), OriginalTypeUnitRole::Summary)];
+        let binding = OriginalTypeSelectionBinding { context: &context, units: &identities };
+        let facts = FactSet::default();
+        assert!(!facts.java_string_identity_representation);
+        let summaries = vec![peer.to_owned()];
+        let pending = translate_source_with_context_sources_and_summary_sources(source, &[], &summaries, false, &facts);
+        assert!(pending.diagnostics.has_code("original_string_type_binding_pending"), "closed source census alone is not wildcard package authority");
+        // Reference identity requires the existing first-pass marker/retry path
+        // with initially disabled String identity. The same TYPE bundle must
+        // survive that retry; dropping it restores the Pending result above.
+        let completed = translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+            source, &[], &summaries, false, &facts, binding);
+        assert_identity_completed(&completed, "PublicTypeClient");
+        assert!(!facts.java_string_identity_representation, "translation does not mutate caller facts");
+
+        // Batch lowering has no single-unit identity retry; use the same
+        // already selected owning backend explicitly for this separate route.
+        let mut batch_facts = facts.clone();
+        batch_facts.java_string_identity_representation = true;
+        let batch_sources = vec![BatchSource::new(primary_path.to_str().unwrap(), source)];
+        let report = translate_batch_sources_with_context_sources_summary_sources_and_options_and_original_type_context(
+            &batch_sources, &[], &summaries, false, &batch_facts, &BatchTranslationOptions::default(), binding);
+        assert_eq!(report.translations().len(), 1);
+        assert_identity_completed(&Translation { rust: report.translations()[0].rust().to_owned(),
+            diagnostics: report.translations()[0].diagnostics().clone() }, "PublicTypeClient");
+
+        // The analyzed primary remains A. B exists with identical bytes but is
+        // deliberately outside the owned universe, so pathless association
+        // must not override the known BatchSource B identity.
+        let other_path = files.0.join("UnanalyzedSameBytes.java");
+        std::fs::write(&other_path, source).unwrap();
+        let other_batch = vec![BatchSource::new(other_path.to_str().unwrap(), source)];
+        let no_primary_path = [(None, OriginalTypeUnitRole::Primary), identities[1]];
+        for units in [&identities[..], &no_primary_path[..]] {
+            let rejected = translate_batch_sources_with_context_sources_summary_sources_and_options_and_original_type_context(
+                &other_batch, &[], &summaries, false, &batch_facts, &BatchTranslationOptions::default(),
+                OriginalTypeSelectionBinding { context: &context, units });
+            assert!(rejected.translations()[0].diagnostics().has_code("original_java_authority_mismatch"));
+        }
+        let mislabeled = environment.type_selection_context(&[
+            (primary_path.clone(), OriginalTypeUnitRole::Summary, &primary),
+            (peer_path.clone(), OriginalTypeUnitRole::Summary, &summary),
+        ]).unwrap();
+        let false_roles = [(Some(primary_path.as_path()), OriginalTypeUnitRole::Summary), identities[1]];
+        let rejected = translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+            source, &[], &summaries, false, &facts, OriginalTypeSelectionBinding { context: &mislabeled, units: &false_roles });
+        assert!(rejected.diagnostics.has_code("original_java_authority_mismatch"), "caller roles cannot relabel the actual primary lane");
+        let rejected = translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+            source, &[], &summaries, false, &facts, OriginalTypeSelectionBinding { context: &context, units: &identities[..1] });
+        assert!(rejected.diagnostics.has_code("original_java_authority_mismatch"));
+
+        let single_source = "package own; import own.*; class PublicSingle { String field; String echo(String name){return name;} boolean same(String left,String right){return left==right;} }";
+        let single_path = files.0.join("PublicSingle.java");
+        std::fs::write(&single_path, single_source).unwrap();
+        let single_pending = translate_source_with_facts(single_source, &facts);
+        assert!(single_pending.diagnostics.has_code("original_string_type_binding_pending"), "a single parsed file does not prove own.String absent");
+        let single = parser::parse_java_source(single_source);
+        let single_environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![single_path.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: files.0.join("single-analysis"),
+        }).unwrap());
+        let single_context = single_environment.type_selection_context(&[(single_path.clone(), OriginalTypeUnitRole::Primary, &single)]).unwrap();
+        let single_identities = [(Some(single_path.as_path()), OriginalTypeUnitRole::Primary)];
+        let completed = translate_source_with_facts_and_original_type_context(single_source, &facts,
+            OriginalTypeSelectionBinding { context: &single_context, units: &single_identities });
+        assert_identity_completed(&completed, "PublicSingle");
+        let summary_context = single_environment.type_selection_context(&[(single_path.clone(), OriginalTypeUnitRole::Summary, &single)]).unwrap();
+        let false_single_roles = [(Some(single_path.as_path()), OriginalTypeUnitRole::Summary)];
+        let rejected = translate_source_with_facts_and_original_type_context(single_source, &facts,
+            OriginalTypeSelectionBinding { context: &summary_context, units: &false_single_roles });
+        assert!(rejected.diagnostics.has_code("original_java_authority_mismatch"));
+
+        std::fs::write(&peer_path, "package p; public class Changed {}").unwrap();
+        let stale = translate_source_with_context_sources_and_summary_sources_and_original_type_context(
+            source, &[], &summaries, false, &facts, binding);
+        assert!(stale.diagnostics.has_errors(), "one changed peer invalidates the complete owned census");
     }
 }
