@@ -28,6 +28,15 @@ pub struct OriginalTypeUseId {
     role: String,
 }
 
+/// A written supertype use. Relations describe syntax, not emission permission.
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(crate) enum OriginalHierarchyRelation { Extends, Implements }
+impl OriginalHierarchyRelation {
+    fn spelling(self)->&'static str{match self{Self::Extends=>"EXTENDS",Self::Implements=>"IMPLEMENTS"}}
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+struct OriginalHierarchyTypeUse { original:OriginalTypeUseId, relation:OriginalHierarchyRelation, ordinal:usize }
+
 /// An anonymous class has no named source declaration. Its original creation
 /// and body ranges, not a fabricated Java name, identify its lexical owner.
 #[derive(Clone, PartialEq, Eq)]
@@ -114,6 +123,7 @@ pub struct OriginalSyntaxIndex {
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
     formals: Vec<OriginalFormalTypeUse>,
+    hierarchy_uses: Vec<OriginalHierarchyTypeUse>,
 }
 impl OriginalSyntaxIndex {
     pub(crate) fn original_source_text(&self) -> &str { &self.unit }
@@ -223,6 +233,7 @@ impl OriginalSyntaxIndex {
             declarations: &mut Vec<OriginalDeclarationId>,
             anonymous: &mut Vec<OriginalAnonymousClassId>,
             formals: &mut Vec<OriginalFormalTypeUse>,
+            hierarchy: &mut Vec<OriginalHierarchyTypeUse>,
         ) {
             let lambda_frame=node.kind()=="lambda_expression";
             if lambda_frame{owners.push(format!("lambda_expression@{}",node.start_byte()));}
@@ -266,6 +277,27 @@ impl OriginalSyntaxIndex {
                     kind: node.kind().into(), raw_name: name.into(),
                     lexical_owners: owners.clone(), enclosing_callable: None,
                 });
+            }
+            if matches!(node.kind(),"class_declaration"|"interface_declaration"|"record_declaration"|"enum_declaration") {
+                if let Some(declaration)=declarations.last().filter(|d|d.start==node.start_byte()&&d.end==node.end_byte()).cloned(){
+                    let mut push=|ty:tree_sitter::Node<'_>,relation:OriginalHierarchyRelation,ordinal:usize|{
+                        hierarchy.push(OriginalHierarchyTypeUse{original:OriginalTypeUseId{declaration:declaration.clone(),
+                            start:ty.start_byte(),end:ty.end_byte(),role:format!("HIERARCHY:{}:{ordinal}",relation.spelling())},relation,ordinal});
+                    };
+                    if let Some(parent)=node.child_by_field_name("superclass") {
+                        let mut c=parent.walk();let children=parent.named_children(&mut c).collect::<Vec<_>>();
+                        if let [ty]=children.as_slice(){push(*ty,OriginalHierarchyRelation::Extends,0);}
+                    }
+                    let clause=node.child_by_field_name("interfaces").or_else(||{
+                        let mut c=node.walk();node.named_children(&mut c).find(|n|n.kind()=="extends_interfaces")
+                    });
+                    if let Some(clause)=clause {
+                        let mut c=clause.walk();let list=clause.named_children(&mut c).find(|n|n.kind()=="type_list");
+                        if let Some(list)=list {let mut c=list.walk();for(ordinal,ty)in list.named_children(&mut c).enumerate(){
+                            push(ty,if node.kind()=="interface_declaration"{OriginalHierarchyRelation::Extends}else{OriginalHierarchyRelation::Implements},ordinal);
+                        }}
+                    }
+                }
             }
             let mut add = |decl: tree_sitter::Node<'_>,
                            ty: tree_sitter::Node<'_>,
@@ -347,7 +379,7 @@ impl OriginalSyntaxIndex {
             for child in node.named_children(&mut cursor) {
                 let enters_anonymous_body=anonymous_body.is_some_and(|body|body==child);
                 if enters_anonymous_body{owners.push(format!("anonymous_class@{}",node.start_byte()));}
-                walk(child, source, owners, out, declarations, anonymous, formals);
+                walk(child, source, owners, out, declarations, anonymous, formals, hierarchy);
                 if enters_anonymous_body{owners.pop();}
             }
             if owner {
@@ -362,8 +394,9 @@ impl OriginalSyntaxIndex {
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
             formals: Vec::new(),
+            hierarchy_uses: Vec::new(),
         };
-        walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals);
+        walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals, &mut result.hierarchy_uses);
         result
     }
 }
@@ -423,8 +456,15 @@ pub struct VerifiedOriginalEnvironment {
     bindings: Vec<OwnedBinding>,
     type_bindings: Vec<OwnedBinding>,
     formal_bindings: Vec<OwnedFormalBinding>,
+    hierarchy_bindings: Vec<OwnedHierarchyOwnerBinding>,
     object_equals: Vec<OwnedObjectEquals>,
     anonymous_classes: Vec<OwnedAnonymousClass>,
+}
+#[derive(Debug,Clone,PartialEq,Eq)]
+struct OwnedHierarchyOwnerBinding {
+    source:PathBuf, declaration:(usize,usize), relation:String, ordinal:usize,
+    range:(usize,usize), slice:String, canonical:String, binary:String, origin:String, module:String,
+    target:Option<(PathBuf,usize,usize)>, kind:String, declaring_canonical:String, declaring_binary:String,
 }
 #[derive(Debug,Clone,PartialEq,Eq)]
 struct OwnedAnonymousClass {
@@ -728,6 +768,7 @@ impl VerifiedOriginalEnvironment {
         let mut bindings = Vec::new();
         let mut type_bindings = Vec::new();
         let mut formal_bindings = Vec::new();
+        let mut hierarchy_bindings = Vec::new();
         let mut object_equals = Vec::new();
         let mut anonymous_classes = Vec::new();
         for line in observations.lines() {
@@ -777,6 +818,25 @@ impl VerifiedOriginalEnvironment {
                         selected_type:fields[7].clone(),java_declaration:fields[8].clone(),binder_kind:fields[9].clone() });
                 }
             }
+            if kind == "HIERARCHY_OWNER" {
+                if fields.len()!=18{return Err("malformed owned hierarchy owner observation".into());}
+                let path=|uri:&str|->Result<PathBuf,String>{
+                    let value=uri.strip_prefix("file://").ok_or("hierarchy URI is not file")?;
+                    if value.contains('%'){return Err("encoded hierarchy URI is not yet admitted".into());}
+                    let value=PathBuf::from(value).canonicalize().map_err(|e|e.to_string())?;
+                    if !sources.contains_key(&value){return Err("unlisted hierarchy source".into());}Ok(value)
+                };
+                let pos=|i:usize|fields[i].parse::<usize>().map_err(|_|"bad hierarchy position".to_string());
+                let target=match fields[10].as_str(){
+                    "SOURCE"=>Some((path(&fields[12])?,pos(13)?,pos(14)?)),
+                    "CLASS" if fields[12..15].iter().all(String::is_empty)=>None,
+                    _=>return Err("invalid hierarchy owner origin".into()),
+                };
+                hierarchy_bindings.push(OwnedHierarchyOwnerBinding{source:path(&fields[0])?,declaration:(pos(1)?,pos(2)?),
+                    relation:fields[3].clone(),ordinal:pos(4)?,range:(pos(5)?,pos(6)?),slice:fields[7].clone(),
+                    canonical:fields[8].clone(),binary:fields[9].clone(),origin:fields[10].clone(),module:fields[11].clone(),
+                    target,kind:fields[15].clone(),declaring_canonical:fields[16].clone(),declaring_binary:fields[17].clone()});
+            }
             if kind == "OBJECT_EQUALS" && fields.len() == 11 {
                 let path = |uri: &str| -> Result<PathBuf,String> {
                     let name = uri.strip_prefix("file://").ok_or("owned declaration URI not file")?;
@@ -817,6 +877,7 @@ impl VerifiedOriginalEnvironment {
             bindings,
             type_bindings,
             formal_bindings,
+            hierarchy_bindings,
             object_equals,
             anonymous_classes,
         })
@@ -2184,6 +2245,100 @@ struct OriginalTypeSelectionUnitSnapshot {
     fields: Vec<(crate::java_ir::FieldDecl, Option<VerifiedDeclaredTypeSelection>)>,
     methods: Vec<OriginalMethodTypeSelections>,
     constructors: Vec<OriginalConstructorTypeSelections>,
+    hierarchy:Vec<OriginalHierarchyHeader>,
+    hierarchy_anonymous:Vec<OriginalAnonymousClassId>,
+}
+/// Opaque owner selection from one written original class-header use.
+/// It conveys no generic argument, native backend, body or emission authority.
+#[derive(Debug,Clone,PartialEq,Eq)]
+pub(crate) enum OriginalHierarchySelectedOwner {
+    Source { canonical:String, binary:String, declaration:OriginalDeclarationId },
+    Class { canonical:String, binary:String, module:String },
+}
+#[derive(Debug,Clone,PartialEq)]
+struct OriginalHierarchyHeader {
+    names:crate::java_ir::SourceTypeNames, parents:Vec<OriginalDeclarationId>,
+    kind:crate::java_ir::TypeKind, parameters:Vec<String>, bounds:Vec<Option<crate::java_ir::JavaType>>,
+    modifiers:Vec<crate::java_ir::Modifier>, extends:Option<String>, implements:Vec<String>, permits:Vec<String>,
+    selections:Vec<(OriginalHierarchyRelation,usize,OriginalTypeUseId,Option<OriginalHierarchySelectedOwner>)>,
+}
+impl OriginalHierarchyHeader {
+    fn matches(&self,ty:&crate::java_ir::TypeDecl,parents:&[OriginalDeclarationId])->bool{
+        ty.source_names.as_ref()==Some(&self.names)&&parents==self.parents&&ty.kind==self.kind
+            &&ty.type_params==self.parameters&&ty.type_param_bounds==self.bounds&&ty.modifiers==self.modifiers
+            &&ty.extends==self.extends&&ty.implements==self.implements&&ty.permits==self.permits
+    }
+}
+#[derive(Debug,Clone,PartialEq)]
+struct OriginalHierarchyUnit {
+    path:PathBuf,role:OriginalTypeUnitRole,source:String,package:Option<String>,imports:Vec<crate::java_ir::ImportDecl>,
+    headers:Vec<OriginalHierarchyHeader>,anonymous:Vec<OriginalAnonymousClassId>,
+}
+#[derive(Debug,Clone,PartialEq)]
+pub(crate) struct VerifiedOriginalHierarchyOwners { environment:Arc<VerifiedOriginalEnvironment>,units:Vec<OriginalHierarchyUnit> }
+/// A transport of already-owned raw authority after the controlled compiler
+/// preparation cut. Complete unit/source/role and every named header are
+/// checked. Unsupported header normalization declines; it never mints a lease.
+#[derive(Debug)]
+pub(crate) struct PreparedOriginalHierarchyOwners { raw:Arc<VerifiedOriginalHierarchyOwners>,inputs:Vec<crate::java_ir::Program> }
+impl VerifiedOriginalHierarchyOwners {
+    pub(crate) fn prepare_captured_units(self:&Arc<Self>,units:&[crate::java_ir::Program])->Option<PreparedOriginalHierarchyOwners>{
+        if units.len()!=self.units.len(){return None;}
+        let inputs=units.iter().zip(&self.units).map(|(unit,saved)|(unit,saved.source.as_str(),saved.role)).collect::<Vec<_>>();
+        self.prepare(&inputs).ok()
+    }
+    pub(crate) fn prepare(self:&Arc<Self>,inputs:&[(&crate::java_ir::Program,&str,OriginalTypeUnitRole)])
+        ->Result<PreparedOriginalHierarchyOwners,String>{
+        self.environment.validate_unchanged()?;
+        if inputs.len()!=self.units.len(){return Err("hierarchy original unit census mismatch".into());}
+        for ((program,source,role),saved)in inputs.iter().zip(&self.units){
+            if *source!=saved.source||*role!=saved.role||program.package!=saved.package||program.imports!=saved.imports{
+                return Err("hierarchy source/role/original scope mismatch".into());
+            }
+            fn visit(ty:&crate::java_ir::TypeDecl,parents:&mut Vec<OriginalDeclarationId>,saved:&OriginalHierarchyUnit,seen:&mut Vec<OriginalDeclarationId>)->Result<(),String>{
+                use crate::java_ir::Member;
+                if let Some(id)=ty.source_names.as_ref().and_then(|n|n.original_declaration.as_ref()){
+                    let mut matches=saved.headers.iter().filter(|h|h.names.original_declaration.as_ref()==Some(id));
+                    let header=matches.next().ok_or("unowned named hierarchy declaration")?;
+                    if matches.next().is_some()||seen.contains(id)||!header.matches(ty,parents){return Err("hierarchy original header/binder/ordinal changed".into());}
+                    seen.push(id.clone());parents.push(id.clone());
+                    for member in &ty.members{if let Member::Type(child)=member{visit(child,parents,saved,seen)?;}}
+                    parents.pop();
+                }else{
+                    let origin=ty.compiler_anonymous_origin.as_ref().ok_or("unowned hierarchy declaration")?;
+                    if !saved.anonymous.contains(origin.original())||!origin.current_type_matches(ty){return Err("stale hierarchy anonymous census".into());}
+                    // The existing derived-anonymous contract admits no new named
+                    // Java aliases. Its own native ancestry remains independent.
+                    if ty.members.iter().any(|m|matches!(m,Member::Type(_))){return Err("nested derived hierarchy is not admitted".into());}
+                }Ok(())
+            }
+            let mut seen=Vec::new();for ty in &program.types{visit(ty,&mut Vec::new(),saved,&mut seen)?;}
+            if seen.len()!=saved.headers.len(){return Err("hierarchy omitted an original named declaration".into());}
+        }
+        Ok(PreparedOriginalHierarchyOwners{raw:self.clone(),inputs:inputs.iter().map(|(p,_,_)|(*p).clone()).collect()})
+    }
+}
+impl PreparedOriginalHierarchyOwners {
+    pub(crate) fn selected_owner(&self,unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl,
+        relation:OriginalHierarchyRelation,ordinal:usize,written:&crate::java_ir::JavaType)->Option<&OriginalHierarchySelectedOwner>{
+        let mut units=self.inputs.iter().enumerate().filter(|(_,p)|*p==unit);
+        let(index,_)=units.next()?;if units.next().is_some(){return None;}
+        let names=ty.source_names.as_ref()?;
+        fn current_matches(unit:&crate::java_ir::Program,ty:&crate::java_ir::TypeDecl)->bool{
+            fn visit<'a>(types:&'a[crate::java_ir::TypeDecl],ty:&crate::java_ir::TypeDecl,found:&mut Vec<&'a crate::java_ir::TypeDecl>){for candidate in types{
+                if candidate.source_names==ty.source_names{found.push(candidate);}
+                for member in &candidate.members{if let crate::java_ir::Member::Type(child)=member{visit(std::slice::from_ref(child),ty,found);}}
+            }}let mut found=Vec::new();visit(&unit.types,ty,&mut found);matches!(found.as_slice(),[current]if *current==ty)
+        }
+        if !current_matches(unit,ty){return None;}
+        let mut declarations=self.raw.units[index].headers.iter().filter(|h|&h.names==names);
+        let header=declarations.next()?;if declarations.next().is_some(){return None;}
+        let mut uses=header.selections.iter().filter(|(r,i,_,_)|*r==relation&&*i==ordinal);
+        let(_,_,origin,selected)=uses.next()?;if uses.next().is_some(){return None;}
+        // Owner selection cannot erase/reconstruct the written argument AST.
+        if crate::parser::parse_hierarchy_type(origin.original_slice())!=*written{return None;}
+        selected.as_ref()
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct VerifiedOriginalTypeSelectionContext {
@@ -2199,6 +2354,12 @@ pub struct OriginalTypeSelectionCensus<'a> {
 }
 pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUnitSnapshot }
 impl<'a> OriginalTypeSelectionCensus<'a> {
+    pub(crate) fn hierarchy_owners(&self)->Arc<VerifiedOriginalHierarchyOwners>{
+        Arc::new(VerifiedOriginalHierarchyOwners{environment:self.context.environment.clone(),units:self.association.iter().map(|index|{
+            let unit=&self.context.units[*index];OriginalHierarchyUnit{path:unit.path.clone(),role:unit.role,source:unit.source.clone(),
+                package:unit.program.package.clone(),imports:unit.program.imports.clone(),headers:unit.hierarchy.clone(),anonymous:unit.hierarchy_anonymous.clone()}
+        }).collect()})
+    }
     pub fn unit(&self, index: usize) -> Option<OriginalTypeSelectionUnit<'a>> {
         Some(OriginalTypeSelectionUnit{snapshot:self.context.units.get(*self.association.get(index)?)?})
     }
@@ -2276,6 +2437,44 @@ impl VerifiedOriginalEnvironment {
             selected_type_matches_declared_shape(&param.ty,&selected).then(||VerifiedDeclaredTypeSelection{original:origin.clone(),declared:param.ty.clone(),selected})
         }).collect()
     }
+    fn hierarchy_selected_owner(&self,path:&Path,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,
+        use_:&OriginalHierarchyTypeUse,units:&[(PathBuf,OriginalTypeUnitRole,&crate::parser::ParsedProgram)]) ->Option<OriginalHierarchySelectedOwner>{
+        let id=ty.source_names.as_ref()?.original_declaration.as_ref()?;let names=ty.source_names.as_ref()?;
+        let mut matches=self.hierarchy_bindings.iter().filter(|b|b.source==path&&b.relation==use_.relation.spelling()&&b.ordinal==use_.ordinal
+            &&utf16_to_original_utf8(&index.unit,b.declaration.0)==Some(id.start)&&utf16_to_original_utf8(&index.unit,b.declaration.1)==Some(id.end)
+            &&utf16_to_original_utf8(&index.unit,b.range.0)==Some(use_.original.start)&&utf16_to_original_utf8(&index.unit,b.range.1)==Some(use_.original.end)
+            &&b.slice==use_.original.original_slice()&&b.declaring_canonical==names.canonical&&b.declaring_binary==names.binary);
+        let b=matches.next()?;if matches.next().is_some()||b.canonical.is_empty()||b.binary.is_empty(){return None;}
+        if b.origin=="CLASS" {return Some(OriginalHierarchySelectedOwner::Class{canonical:b.canonical.clone(),binary:b.binary.clone(),module:b.module.clone()});}
+        let(target_path,start,end)=b.target.as_ref()?;
+        let mut found=Vec::new();
+        fn visit<'a>(types:&'a[crate::java_ir::TypeDecl],out:&mut Vec<&'a crate::java_ir::TypeDecl>){for ty in types{out.push(ty);for member in &ty.members{if let crate::java_ir::Member::Type(child)=member{visit(std::slice::from_ref(child),out);}}}}
+        for(unit_path,_,unit)in units{
+            if unit_path.canonicalize().ok().as_ref()!=Some(target_path){continue;}
+            let source=self.sources.get(target_path)?;let a=utf16_to_original_utf8(source,*start)?;let z=utf16_to_original_utf8(source,*end)?;
+            let mut candidates=Vec::new();visit(&unit.program.types,&mut candidates);
+            for candidate in candidates{
+                let Some(n)=candidate.source_names.as_ref()else{continue;};let Some(d)=n.original_declaration.as_ref()else{continue;};
+                let kind=match b.kind.as_str(){"CLASS"=>"class_declaration","INTERFACE"=>"interface_declaration","ANNOTATION_TYPE"=>"annotation_type_declaration","ENUM"=>"enum_declaration","RECORD"=>"record_declaration",_=>continue};
+                if n.canonical==b.canonical&&n.binary==b.binary&&d.start==a&&d.end==z&&d.kind==kind&&d.unit.as_ref()==source{found.push((n,d));}
+            }
+        }
+        let[(names,declaration)]=found.as_slice()else{return None;};
+        Some(OriginalHierarchySelectedOwner::Source{canonical:names.canonical.clone(),binary:names.binary.clone(),declaration:(*declaration).clone()})
+    }
+    fn collect_hierarchy_headers(&self,path:&Path,index:&OriginalSyntaxIndex,types:&[crate::java_ir::TypeDecl],parents:&mut Vec<OriginalDeclarationId>,
+        units:&[(PathBuf,OriginalTypeUnitRole,&crate::parser::ParsedProgram)],out:&mut Vec<OriginalHierarchyHeader>){
+        for ty in types{
+            let Some(names)=ty.source_names.as_ref()else{continue;};let Some(id)=names.original_declaration.as_ref()else{continue;};
+            let selections=index.hierarchy_uses.iter().filter(|u|&u.original.declaration==id).map(|u|
+                (u.relation,u.ordinal,u.original.clone(),self.hierarchy_selected_owner(path,index,ty,u,units))).collect();
+            out.push(OriginalHierarchyHeader{names:names.clone(),parents:parents.clone(),kind:ty.kind,parameters:ty.type_params.clone(),bounds:ty.type_param_bounds.clone(),
+                modifiers:ty.modifiers.clone(),extends:ty.extends.clone(),implements:ty.implements.clone(),permits:ty.permits.clone(),selections});
+            parents.push(id.clone());for member in &ty.members{if let crate::java_ir::Member::Type(child)=member{
+                self.collect_hierarchy_headers(path,index,std::slice::from_ref(child),parents,units,out);
+            }}parents.pop();
+        }
+    }
     pub fn type_selection_context(self:&Arc<Self>,units:&[(PathBuf,OriginalTypeUnitRole,&crate::parser::ParsedProgram)])->Result<VerifiedOriginalTypeSelectionContext,String>{
         self.validate_unchanged()?;
         if self.source_request_count!=self.sources.len()||units.len()!=self.sources.len(){return Err("original TYPE source census has duplicate or missing units".into());}
@@ -2288,7 +2487,7 @@ impl VerifiedOriginalEnvironment {
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone()};
             fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,out:&mut OriginalTypeSelectionUnitSnapshot){
                 use crate::java_ir::Member;
                 for member in &ty.members {match member {
@@ -2299,7 +2498,9 @@ impl VerifiedOriginalEnvironment {
                     Member::Unsupported{..}=>{},
                 }}
             }
-            for ty in &unit.program.types{collect(self,&path,&unit.original_syntax,ty,&mut snapshot);}snapshots.push(snapshot);
+            for ty in &unit.program.types{collect(self,&path,&unit.original_syntax,ty,&mut snapshot);}
+            self.collect_hierarchy_headers(&path,&unit.original_syntax,&unit.program.types,&mut Vec::new(),units,&mut snapshot.hierarchy);
+            snapshots.push(snapshot);
         }
         if used.iter().ne(self.sources.keys()){return Err("original TYPE source census mismatch".into());}
         self.validate_unchanged()?;Ok(VerifiedOriginalTypeSelectionContext{environment:self.clone(),units:snapshots})
@@ -2513,6 +2714,153 @@ mod annotation_original_owner_contracts {
         assert!(context.validate_raw_units(&[OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Primary, source, program: &changed_program }]).is_err());
         std::fs::write(&path, source.replace("default {}", "default {\"changed\"}")).unwrap();
         assert!(context.validate_raw_units(&inputs).is_err(), "annotation defaults remain exact source-census bytes, without claiming runtime default semantics");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod original_hierarchy_owner_contracts {
+    use super::*;
+    use crate::instantiated_native_ancestry::{BoundHierarchy,BoundOwner,BoundType,BinderId,BinderOwner};
+    #[test]
+    fn written_hierarchy_slots_keep_relation_ordinal_raw_unicode_and_argument_shape() {
+        let source="/* 😀 */ interface First<T> {} interface Second<T> {} interface Child<T> extends First<T>, Second<T[]> {} abstract class Owner<T> implements Child<T> {}";
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let uses=&parsed.original_syntax.hierarchy_uses;
+        assert_eq!(uses.len(),3);
+        assert_eq!(uses.iter().map(|u|(u.relation,u.ordinal,u.original.original_slice())).collect::<Vec<_>>(),vec![
+            (OriginalHierarchyRelation::Extends,0,"First<T>"),
+            (OriginalHierarchyRelation::Extends,1,"Second<T[]>"),
+            (OriginalHierarchyRelation::Implements,0,"Child<T>")]);
+        assert!(parsed.original_syntax.type_uses().is_empty(),"parent authority must not enter field/formal/body lookup");
+        for use_ in uses { assert_eq!(utf16_to_original_utf8(source,source[..use_.original.start].encode_utf16().count()),Some(use_.original.start)); }
+    }
+    #[test]
+    fn owned_parent_selection_does_not_close_ambiguous_external_or_enclosing_generic_hierarchies() {
+        let root=std::env::temp_dir().join(format!("java2rust-hierarchy-negative-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("p")).unwrap();std::fs::create_dir_all(root.join("q")).unwrap();
+        let sources=[
+            "package p; import java.io.Serializable; public interface Open extends Serializable {}",
+            "package p; public class Outer<T> { public class Inner {} }",
+            "package q; public interface Other {}",
+            "import p.*; import q.*; import java.io.Serializable; import java.util.*; abstract class OpenChild implements Open {} class ExternalChild implements java.io.Serializable {} class Nested<T> extends Outer<T>.Inner { Nested(Outer<T> outer) { outer.super(); } } class Host implements Serializable { class Inner implements Other {} }"];
+        let paths=[root.join("p/Open.java"),root.join("p/Outer.java"),root.join("q/Other.java"),root.join("Cases.java")];
+        for(path,source)in paths.iter().zip(&sources){std::fs::write(path,source).unwrap();}
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:paths.to_vec(),encoding:OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        let parsed=sources.iter().map(|s|crate::parser::parse_java_source(s)).collect::<Vec<_>>();
+        let units=paths.iter().zip(&parsed).map(|(path,unit)|(path.clone(),OriginalTypeUnitRole::Primary,unit)).collect::<Vec<_>>();
+        let context=environment.type_selection_context(&units).unwrap();
+        let inputs=paths.iter().zip(&sources).zip(&parsed).map(|((path,source),unit)|OriginalTypeSelectionInput{path:Some(path.as_path()),role:OriginalTypeUnitRole::Primary,source,program:&unit.program}).collect::<Vec<_>>();
+        let raw=context.validate_raw_units(&inputs).unwrap().hierarchy_owners();
+        let prepared_inputs=parsed.iter().zip(&sources).map(|(unit,source)|(&unit.program,*source,OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        let prepared=raw.prepare(&prepared_inputs).unwrap();
+        let refs=parsed.iter().map(|u|&u.program).collect::<Vec<_>>();
+        let (hierarchy,errors)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,Some(&prepared));
+        // Prove the negative preconditions rather than accepting a decline
+        // before the new receipt-backed branch is exercised.
+        assert!(hierarchy.source_template("p.Open").is_ok());
+        assert!(hierarchy.source_template("Host").is_ok());
+        assert!(!hierarchy.original_member_type_scope_complete(&parsed[0].program,"p.Open"));
+        assert!(!hierarchy.original_member_type_scope_complete(&parsed[3].program,"Host"));
+        let(_,legacy_errors)=BoundHierarchy::bind_original_units_partial(&refs);
+        assert!(legacy_errors.iter().any(|(owner,_)|owner=="ExternalChild"));
+        let external=&parsed[3].program.types[1];
+        let external_written=crate::parser::parse_hierarchy_type(external.implements[0].as_str());
+        assert!(matches!(prepared.selected_owner(&parsed[3].program,external,OriginalHierarchyRelation::Implements,0,&external_written),
+            Some(OriginalHierarchySelectedOwner::Class{canonical,module,..})if canonical=="java.io.Serializable"&&module=="java.base"));
+        assert!(errors.iter().any(|(owner,_)|owner=="OpenChild"),"a selected source name cannot certify its unknown external parent: {errors:?}");
+        assert!(errors.iter().any(|(owner,_)|owner=="ExternalChild"),"a classpath owner alone cannot certify an external hierarchy: {errors:?}");
+        assert!(errors.iter().any(|(owner,_)|owner=="Host.Inner"),"new owner proof cannot close an enclosing unknown inherited namespace: {errors:?}");
+        assert!(hierarchy.source_template("OpenChild").is_err());
+        assert!(hierarchy.source_template("ExternalChild").is_err());
+        // A parameterized enclosing instance is not expressible in this owner-
+        // only AST contract; the helper must not erase Outer<T> to admit it.
+        let nested=&parsed[3].program.types[2];
+        let written=crate::parser::parse_hierarchy_type(nested.extends.as_deref().unwrap());
+        assert!(prepared.selected_owner(&parsed[3].program,nested,OriginalHierarchyRelation::Extends,0,&written).is_none());
+        // Genuine multiple-source ambiguity fails the owned compiler step, not
+        // a source-leaf or single-known-candidate heuristic.
+        std::fs::write(root.join("q/Open.java"),"package q; public interface Open {}").unwrap();
+        let mut ambiguous_paths=paths.to_vec();ambiguous_paths.push(root.join("q/Open.java"));
+        assert!(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:ambiguous_paths,encoding:OriginalEncoding::Utf8,workspace:root.join("ambiguous")}).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn owned_hierarchy_owner_transport_is_exact_and_preserves_source_binder_arguments() {
+        let root=std::env::temp_dir().join(format!("java2rust-hierarchy-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("p")).unwrap();std::fs::create_dir_all(root.join("q")).unwrap();
+        let sources=[
+            "package p; public interface Parent<T> extends java.util.Spliterator<T> {}",
+            "package p; public interface Marker {}",
+            "package q; public interface Other {}",
+            "/* 😀 */ import p.*; import q.*; abstract class Owner<T> implements Parent<T> {} class State implements Marker {}"];
+        let paths=[root.join("p/Parent.java"),root.join("p/Marker.java"),root.join("q/Other.java"),root.join("Owner.java")];
+        for(path,source)in paths.iter().zip(&sources){std::fs::write(path,source).unwrap();}
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:paths.to_vec(),encoding:OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        let parsed=sources.iter().map(|s|crate::parser::parse_java_source(s)).collect::<Vec<_>>();
+        assert!(parsed.iter().all(|p|!p.diagnostics.has_errors()));
+        let units=paths.iter().zip(&parsed).map(|(p,u)|(p.clone(),OriginalTypeUnitRole::Primary,u)).collect::<Vec<_>>();
+        let context=environment.type_selection_context(&units).unwrap();
+        let inputs=paths.iter().zip(sources.iter()).zip(&parsed).map(|((p,s),u)|OriginalTypeSelectionInput{path:Some(p.as_path()),role:OriginalTypeUnitRole::Primary,source:s,program:&u.program}).collect::<Vec<_>>();
+        let census=context.validate_raw_units(&inputs).unwrap();let raw=census.hierarchy_owners();
+        let prepared_inputs=parsed.iter().zip(&sources).map(|(p,s)|(&p.program,*s,OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        let prepared=raw.prepare(&prepared_inputs).unwrap();
+        let refs=parsed.iter().map(|u|&u.program).collect::<Vec<_>>();
+        let(_,old_errors)=BoundHierarchy::bind_original_units_partial(&refs);
+        assert!(old_errors.iter().any(|(owner,_)|owner=="Owner"));
+        assert!(old_errors.iter().any(|(owner,_)|owner=="State"));
+        let(hierarchy,errors)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,Some(&prepared));
+        assert!(errors.is_empty(),"{errors:?}");
+        let expected_argument=BoundType::Binder(BinderId{owner:BinderOwner::Type("Owner".into()),index:0});
+        assert_eq!(hierarchy.original_parent_binding(&parsed[3].program,"Owner",0).unwrap(),BoundType::Named{owner:BoundOwner::Source("p.Parent".into()),args:vec![expected_argument.clone()]});
+        let native=hierarchy.instantiated_native_parents(hierarchy.source_template("Owner").unwrap()).unwrap();
+        assert_eq!(native.len(),1);assert_eq!(native[0].item,Some(expected_argument));
+        assert!(hierarchy.instantiated_native_parents(hierarchy.source_template("State").unwrap()).unwrap().is_empty());
+        let owner=&parsed[3].program.types[0];let written=crate::parser::parse_hierarchy_type("Parent<T>");
+        assert!(matches!(prepared.selected_owner(&parsed[3].program,owner,OriginalHierarchyRelation::Implements,0,&written),Some(OriginalHierarchySelectedOwner::Source{canonical,..})if canonical=="p.Parent"));
+        assert!(prepared.selected_owner(&parsed[3].program,owner,OriginalHierarchyRelation::Extends,0,&written).is_none());
+        assert!(prepared.selected_owner(&parsed[3].program,owner,OriginalHierarchyRelation::Implements,1,&written).is_none());
+        assert!(prepared.selected_owner(&parsed[3].program,owner,OriginalHierarchyRelation::Implements,0,&crate::parser::parse_hierarchy_type("Parent<T[]>")).is_none());
+        // Exercise the actual producer-owned transport, rather than minting
+        // authority from a post-prepare raw snapshot.
+        let identities=paths.iter().map(|path|(Some(path.as_path()),OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        let mut current=parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let receipt={let mut products=current.iter_mut().zip(&sources).map(|(unit,source)|(unit,*source)).collect::<Vec<_>>();
+            crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut products,
+                Some(crate::original_string_type_binding::OriginalTypeContextBinding{context:&context,units:&identities})).unwrap()};
+        for(unit,source)in current.iter_mut().zip(&sources){crate::prepare_program_after_parse(unit,source);}
+        {let mut products=current.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut products);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut products);for unit in &mut products{binders.normalize(unit);}
+            crate::resolve::normalize_native_optional_units(&mut products);}
+        let transported_inputs=current.iter().zip(&sources).map(|(unit,source)|(unit,*source,OriginalTypeUnitRole::Primary)).collect::<Vec<_>>();
+        assert!(receipt.hierarchy_owner_scope(&transported_inputs).is_some());
+        let mut namespace=crate::java_ir::Program::default();for unit in &current{crate::merge_program_context(&mut namespace,unit.clone());}
+        let current_refs=current.iter().collect::<Vec<_>>();
+        let sealed=receipt.seal_prepared(&namespace,&current_refs,crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+        let sealed_scope=sealed.hierarchy_owner_scope().expect("same raw lease must survive the controlled real producer path");
+        assert!(BoundHierarchy::bind_original_units_partial_with_owner_scope(&current_refs,Some(&sealed_scope)).1.is_empty());
+        let mut wrong_role=prepared_inputs.clone();wrong_role[3].2=OriginalTypeUnitRole::Summary;assert!(raw.prepare(&wrong_role).is_err());
+        assert!(raw.prepare(&prepared_inputs[..3]).is_err());
+        let mut reordered=prepared_inputs.clone();reordered.swap(0,1);assert!(raw.prepare(&reordered).is_err());
+        let mut changed=parsed[3].program.clone();changed.types[0].implements[0]="Parent<T[]>".into();
+        let mut stale=prepared_inputs.clone();stale[3].0=&changed;assert!(raw.prepare(&stale).is_err());
+        assert!(prepared.selected_owner(&changed,&changed.types[0],OriginalHierarchyRelation::Implements,0,&written).is_none());
+        assert!(hierarchy.original_parent_binding(&changed,"Owner",0).is_err());
+        let mut binder_shadow=parsed[3].program.clone();binder_shadow.types[0].type_params[0]="Parent".into();
+        let mut shadow_inputs=prepared_inputs.clone();shadow_inputs[3].0=&binder_shadow;assert!(raw.prepare(&shadow_inputs).is_err());
+        let mut duplicate=prepared_inputs.clone();duplicate.push(prepared_inputs[3]);assert!(raw.prepare(&duplicate).is_err());
+        // A duplicate actual observation is not selected by iteration order.
+        let mut repeated=(*environment).clone();let row=repeated.hierarchy_bindings.iter().find(|b|b.declaring_canonical=="Owner").unwrap().clone();repeated.hierarchy_bindings.push(row);
+        let repeated=Arc::new(repeated).type_selection_context(&units).unwrap();
+        let repeated_raw=repeated.validate_raw_units(&inputs).unwrap().hierarchy_owners();
+        let repeated_prepared=repeated_raw.prepare(&prepared_inputs).unwrap();
+        assert!(repeated_prepared.selected_owner(&parsed[3].program,owner,OriginalHierarchyRelation::Implements,0,&written).is_none());
+        assert!(BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,Some(&repeated_prepared)).1.iter().any(|(owner,_)|owner=="Owner"));
+        std::fs::write(&paths[3],sources[3].replace("Parent<T>","Parent<T[]>" )).unwrap();
+        assert!(raw.prepare(&prepared_inputs).is_err(),"unchanged in-memory headers cannot outlive changed owned inputs");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

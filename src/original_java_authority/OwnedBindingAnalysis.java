@@ -167,11 +167,46 @@ public final class OwnedBindingAnalysis {
             }
             return super.visitMethod(node,value);
         }
+        // A separate owner-only channel: no argument or native carrier authority.
+        void emitHierarchyOwner(ClassTree declaration, Tree written, String relation, int ordinal) {
+            if(written==null)return;
+            long a=positions.getStartPosition(unit,declaration),b=positions.getEndPosition(unit,declaration);
+            long c=positions.getStartPosition(unit,written),d=positions.getEndPosition(unit,written);
+            if(a<0||b<0||c<0||d<c||d>source.length())return;
+            Element declaring=trees.getElement(getCurrentPath());
+            TypeMirror mirror=trees.getTypeMirror(new TreePath(getCurrentPath(),written));
+            if(!(declaring instanceof TypeElement)||!(mirror instanceof DeclaredType)||mirror.getKind()!=TypeKind.DECLARED)return;
+            DeclaredType selected=(DeclaredType)mirror;
+            // The current AST contract does not encode enclosing generic arguments.
+            for(TypeMirror enclosing=selected.getEnclosingType();enclosing instanceof DeclaredType;
+                enclosing=((DeclaredType)enclosing).getEnclosingType()) {
+                if(!((DeclaredType)enclosing).getTypeArguments().isEmpty())return;
+            }
+            if(!(selected.asElement() instanceof TypeElement))return;
+            TypeElement owner=(TypeElement)selected.asElement(),parent=(TypeElement)declaring;
+            String canonical=owner.getQualifiedName().toString(),binary=elements.getBinaryName(owner).toString();
+            if(canonical.isEmpty()||binary.isEmpty())return;
+            TreePath declarationPath=trees.getPath(owner);
+            String origin="CLASS",uri="",start="",end="";
+            if(declarationPath!=null) {
+                CompilationUnitTree target=declarationPath.getCompilationUnit();
+                long x=positions.getStartPosition(target,declarationPath.getLeaf()),y=positions.getEndPosition(target,declarationPath.getLeaf());
+                if(x<0||y<0)return;
+                origin="SOURCE";uri=target.getSourceFile().toUri().toString();start=Long.toString(x);end=Long.toString(y);
+            }
+            record("HIERARCHY_OWNER",unit.getSourceFile().toUri().toString(),Long.toString(a),Long.toString(b),relation,Integer.toString(ordinal),
+                Long.toString(c),Long.toString(d),source.substring((int)c,(int)d),canonical,binary,origin,
+                elements.getModuleOf(owner).getQualifiedName().toString(),uri,start,end,owner.getKind().toString(),
+                parent.getQualifiedName().toString(),elements.getBinaryName(parent).toString());
+        }
         @Override public Void visitClass(ClassTree node, Void value) {
             Element declaration=trees.getElement(getCurrentPath());
             if(declaration instanceof TypeElement) {
                 TypeElement target=(TypeElement)declaration;
                 if(node.getExtendsClause()!=null) emit("EXTENDS:"+node.getSimpleName(),node.getExtendsClause(),target.getSuperclass(),target);
+                if(node.getExtendsClause()!=null)emitHierarchyOwner(node,node.getExtendsClause(),"EXTENDS",0);
+                String relation=target.getKind()==ElementKind.INTERFACE?"EXTENDS":"IMPLEMENTS";
+                int ordinal=0;for(Tree written:node.getImplementsClause())emitHierarchyOwner(node,written,relation,ordinal++);
                 emitObjectEqualsDispatch(node,target);
             }
             return super.visitClass(node,value);

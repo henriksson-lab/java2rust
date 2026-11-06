@@ -50,6 +50,7 @@ pub(crate) enum BoundType {
 struct BoundDeclaration {
     parameters: Vec<BinderId>,
     parents: Vec<BoundType>,
+    original:TypeDecl, package:Option<String>, imports:Vec<crate::java_ir::ImportDecl>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NativeParent {
@@ -392,6 +393,34 @@ fn bind(
         other => BoundType::Atom(other.clone()),
     })
 }
+/// An owned observation resolves only the parent root name. Arguments keep
+/// the old AST/BinderId/variance binding path and all transitive closure checks.
+fn bind_parent_owner(ty:&JavaType,scope:&DeclarationScope<'_>,sources:&HashSet<String>,position:usize,
+    owner_scope:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>,used_owned:&mut bool)->Result<BoundType,BindError>{
+    use crate::original_java_authority::{OriginalHierarchyRelation as R,OriginalHierarchySelectedOwner as O};
+    let JavaType::Named{name,args}=ty else{return bind(ty,scope,sources);};
+    if args.is_empty()&&scope.binders.contains_key(name){return bind(ty,scope,sources);}
+    let owner=match select_owner(name,scope,sources){
+        Ok(owner)=>owner,
+        Err(original)=>{
+            let(relation,ordinal)=if scope.ty.kind==crate::java_ir::TypeKind::Interface{(R::Extends,position)}
+                else if scope.ty.extends.is_some()&&position==0{(R::Extends,0)}
+                else{(R::Implements,position-usize::from(scope.ty.extends.is_some()))};
+            let Some(selected)=owner_scope.and_then(|context|context.selected_owner(scope.unit,scope.ty,relation,ordinal,ty))else{return Err(original);};
+            *used_owned=true;
+            match selected{
+                O::Source{canonical,..}if sources.contains(canonical)=>BoundOwner::Source(canonical.clone()),
+                O::Class{canonical,module,..}if !sources.contains(canonical)=>{
+                    if let Some(facet)=native(canonical){if module!="java.base"{return Err(original);}BoundOwner::Native(facet)}
+                    else if canonical=="java.lang.Object"&&module=="java.base"{BoundOwner::External(canonical.clone())}
+                    else{return Err(original);}
+                },
+                _=>return Err(original),
+            }
+        },
+    };
+    Ok(BoundType::Named{owner,args:args.iter().map(|argument|bind(argument,scope,sources)).collect::<Result<Vec<_>,_>>()?})
+}
 fn substitute(ty: &BoundType, substitutions: &HashMap<BinderId, BoundType>) -> BoundType {
     match ty {
         BoundType::Binder(id) => substitutions.get(id).cloned().unwrap_or_else(|| ty.clone()),
@@ -430,6 +459,11 @@ impl BoundHierarchy {
     pub(crate) fn bind_original_units_partial(
         units: &[&Program],
     ) -> (Self, Vec<(String, BindError)>) {
+        Self::bind_original_units_partial_with_owner_scope(units,None)
+    }
+    pub(crate) fn bind_original_units_partial_with_owner_scope(
+        units:&[&Program],owner_scope:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>,
+    )->(Self,Vec<(String,BindError)>){
         let mut scopes = Vec::new();
         for unit in units {
             for ty in &unit.types {
@@ -453,6 +487,7 @@ impl BoundHierarchy {
             catalog: &mut BoundHierarchy,
             states: &mut HashMap<String, u8>,
             errors: &mut Vec<(String, BindError)>,
+            owner_scope:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>,
         ) -> Result<(), BindError> {
             let raw = &scopes[index];
             match states.get(&raw.key).copied() {
@@ -473,7 +508,7 @@ impl BoundHierarchy {
                         .iter()
                         .position(|s| &s.key == owner)
                         .ok_or_else(|| BindError::MissingSourceOwner(owner.clone()))?;
-                    resolve_scope(enclosing, scopes, catalog, states, errors)?;
+                    resolve_scope(enclosing, scopes, catalog, states, errors,owner_scope)?;
                     scope
                         .enclosing_inherited
                         .insert(owner.clone(), catalog.inherited_scopes[owner].clone());
@@ -488,17 +523,14 @@ impl BoundHierarchy {
                         index,
                     })
                     .collect::<Vec<_>>();
+                let mut used_owned_owner=false;
                 let parents = scope
                     .ty
                     .extends
                     .iter()
                     .chain(&scope.ty.implements)
-                    .map(|edge| {
-                        bind(
-                            &crate::parser::parse_hierarchy_type(edge),
-                            &scope,
-                            &catalog.sources,
-                        )
+                    .enumerate().map(|(position,edge)| {
+                        bind_parent_owner(&crate::parser::parse_hierarchy_type(edge),&scope,&catalog.sources,position,owner_scope,&mut used_owned_owner)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut inherited = BTreeMap::<String, Option<String>>::new();
@@ -514,7 +546,7 @@ impl BoundHierarchy {
                                 .iter()
                                 .position(|s| &s.key == owner)
                                 .ok_or_else(|| BindError::MissingSourceOwner(owner.clone()))?;
-                            resolve_scope(parent_index, scopes, catalog, states, errors)?;
+                            resolve_scope(parent_index, scopes, catalog, states, errors,owner_scope)?;
                             let (parent_members, parent_unknown) = &catalog.inherited_scopes[owner];
                             members.extend(parent_members.clone());
                             unknown |= parent_unknown;
@@ -576,6 +608,10 @@ impl BoundHierarchy {
                             .or_insert(selected);
                     }
                 }
+                // A new owner selection closes only a name, never an unknown
+                // transitive hierarchy. Existing strong legacy routes retain
+                // their behavior; newly repaired parents require closure.
+                if used_owned_owner&&(unknown||scope.enclosing_inherited.values().any(|(_,unknown)|*unknown)){return Err(BindError::UnresolvedInheritedMemberScope(scope.key.clone()));}
                 let mut bounds = Vec::new();
                 for (id, bound) in parameters.iter().cloned().zip(&scope.ty.type_param_bounds) {
                     if let Some(bound) = bound {
@@ -587,6 +623,7 @@ impl BoundHierarchy {
                     BoundDeclaration {
                         parameters,
                         parents,
+                        original:scope.ty.clone(),package:scope.unit.package.clone(),imports:scope.unit.imports.clone(),
                     },
                 );
                 catalog
@@ -602,7 +639,7 @@ impl BoundHierarchy {
             result
         }
         for index in 0..scopes.len() {
-            let _ = resolve_scope(index, &scopes, &mut catalog, &mut states, &mut errors);
+            let _ = resolve_scope(index, &scopes, &mut catalog, &mut states, &mut errors,owner_scope);
         }
         (catalog, errors)
     }
@@ -628,6 +665,17 @@ impl BoundHierarchy {
             .all(|key| self.inherited_scopes.get(key).is_some_and(|(_, unknown)| !unknown))
     }
 
+    /// Return only this exact written parent slot from the already closed
+    /// declaration. It cannot lend a parent owner receipt to a formal/body use.
+    pub(crate) fn original_parent_binding(&self,unit:&Program,owner:&str,position:usize)->Result<BoundType,BindError>{
+        let mut scopes=Vec::new();for ty in &unit.types{inventory(ty,unit,unit.package.as_deref().unwrap_or(""),&[],&BTreeMap::new(),&mut scopes);}
+        let mut selected=scopes.iter().filter(|scope|scope.key==owner);let scope=selected.next().ok_or_else(||BindError::MissingSourceOwner(owner.into()))?;
+        let declaration=self.declarations.get(owner).ok_or_else(||BindError::MissingSourceOwner(owner.into()))?;
+        if selected.next().is_some()||scope.ty!=&declaration.original||unit.package!=declaration.package||unit.imports!=declaration.imports{
+            return Err(BindError::MissingSourceOwner(owner.into()));
+        }
+        declaration.parents.get(position).cloned().ok_or_else(||BindError::MissingSourceOwner(owner.into()))
+    }
     pub(crate) fn bind_original_type(
         &self,
         original_unit: &Program,

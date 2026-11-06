@@ -137,6 +137,10 @@ fn original_owner(ty: &TypeDecl, parent: &str) -> String {
 /// Called only while ALL original Programs still have their separate imports.
 /// This copies witnesses, never changes a MethodDecl/JavaCallableKey or AST.
 pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAncestryFacts {
+    collect_original_units_with_owner_scope(units,None)
+}
+pub(crate) fn collect_original_units_with_owner_scope(units:&[&Program],
+    owners:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>)->SourceSpliteratorAncestryFacts{
     fn unit_context(unit:&Program)->Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>> {
         fn visit(ty:&TypeDecl)->Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>> {
             ty.members.iter().find_map(|member|match member {
@@ -148,7 +152,7 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
         unit.types.iter().find_map(visit)
     }
     let mut output = SourceSpliteratorAncestryFacts::default();
-    let (mut hierarchy, rejected_owners) = BoundHierarchy::bind_original_units_partial(units);
+    let (mut hierarchy, rejected_owners) = BoundHierarchy::bind_original_units_partial_with_owner_scope(units,owners);
     for (owner, reason) in rejected_owners {
         output.blocked_original_owners.insert(owner.clone());
         output.rejections.push(format!(
@@ -221,7 +225,7 @@ pub(crate) fn collect_original_units(units: &[&Program]) -> SourceSpliteratorAnc
             method_types,
             known_factory_sites: crate::java_source_stream_factory::collect_for_owner(
                 original_units, original_unit, ty, &key, hierarchy),
-            interfaces:ty.implements.iter().map(|interface|hierarchy.bind_original_type(original_unit,&key,&crate::parser::parse_hierarchy_type(interface)).ok()).collect(),
+            interfaces:ty.implements.iter().enumerate().map(|(index,_)|hierarchy.original_parent_binding(original_unit,&key,usize::from(ty.extends.is_some())+index).ok()).collect(),
         };
         if let Some(previous) = output.declarations.insert(key.clone(), declaration.clone())
             && previous != declaration

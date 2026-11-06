@@ -828,7 +828,13 @@ fn translate_source_with_context_sources_and_summary_sources_and_optional_origin
         }
         resolve::normalize_native_optional_units(&mut programs);
         let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
-        original_spliterator_ancestry = java_spliterator_plan::collect_original_units(&units);
+        use original_java_authority::OriginalTypeUnitRole as Role;
+        let source_rows=std::iter::once((source,Role::Primary))
+            .chain(context_sources.iter().map(|s|(s.as_str(),Role::Context)))
+            .chain(summary_sources.iter().map(|s|(s.as_str(),Role::Summary))).collect::<Vec<_>>();
+        let owner_inputs=units.iter().zip(&source_rows).map(|(p,(source,role))|(*p,*source,*role)).collect::<Vec<_>>();
+        let owner_scope=type_census.hierarchy_owner_scope(&owner_inputs);
+        original_spliterator_ancestry = java_spliterator_plan::collect_original_units_with_owner_scope(&units,owner_scope.as_ref());
     }
     let source_emission_context=single_source_emission_plan(&parsed.program,&parsed_context,context_sources_are_emitted);
     let mut source_program = parsed.program.clone();
@@ -1117,7 +1123,13 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         }
         resolve::normalize_native_optional_units(&mut programs);
         let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
-        original_spliterator_ancestry = java_spliterator_plan::collect_original_units(&units);
+        use original_java_authority::OriginalTypeUnitRole as Role;
+        let source_rows=primary_sources.iter().map(|s|(s.source(),Role::Primary))
+            .chain(context_sources.iter().map(|s|(s.as_str(),Role::Context)))
+            .chain(summary_sources.iter().map(|s|(s.as_str(),Role::Summary))).collect::<Vec<_>>();
+        let owner_inputs=units.iter().zip(&source_rows).map(|(p,(source,role))|(*p,*source,*role)).collect::<Vec<_>>();
+        let owner_scope=type_census.hierarchy_owner_scope(&owner_inputs);
+        original_spliterator_ancestry = java_spliterator_plan::collect_original_units_with_owner_scope(&units,owner_scope.as_ref());
     }
     for (_, parsed) in &parsed_primary {
         merge_program_context(&mut source_program, parsed.program.clone());

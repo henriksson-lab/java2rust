@@ -1,33 +1,49 @@
-Current checkpoint — 2026-11-06, A83 coherent production batch integrated for promotion checks
+Current checkpoint — 2026-11-06, committed A84 batch and optimized verification running
 
-Goal ACTIVE. Main now contains the seven-file A83 translator/regression batch,
-not yet committed or broadly verified: physical unused-method generic projection,
-original declaring-owner identity replay, and current source-header ownership
-through stores/getters/field arguments. No Java pin or original runtime case changed.
+Goal ACTIVE. Commit c003124 contains the coherent source ownership, original
+method-owner replay and unused static method-binder projection batch. At that commit, all2957
+source files matched frozen manifest7002795a... (1767 Java files).
+No pinned corpus inputs or existing runtime oracle bytes changed.
 
-Exact frozen source1e6f9df4... / private OPT0 normalef5f5515... passed compile,
-original Java once, six CFG groups and all six runtime routes. This includes
-both new owned-parent real executions and the four older qualified-string/class
-metadata routes. B29390 reaped0; all15full guards, CLI/library/test executable
-bookends and three real production provenance files passed. Receiptc529148b...
-and resultsc6951a14... are under a83-field-copy-six-cfg-six-runtime-B-owner and
- a83-field-copy-six-cfg-six-runtime-B-prepared respectively. Immutable actual
-Cargo/normal/library proof14645c32... is in the owner directory.
+Verification: all-tests metadata compiled408 artifacts with no compiler errors;
+DEV27 passed25 library and2 binary tests. Independent DEV seal53ad16e8... and
+custodya9502ae1... are under a84-development-positive-independent-C-postseal-r1
+and a84-development-positive-independent-C-owner-r1. Private source1e6f9df4... /
+OPT0 normalef5f5515... additionally passed6 CFG groups and6 real runtime routes.
 
-Next required promotion checks: full all-tests metadata, DEV27, one OPT1 broad329
-with exact legacy failure preservation, then justified Numbers7/RNG/CSV/full
-scope measurements. No new component acceptance or current verified normal is
-claimed. A75 source743d1a12... / OPT1 normal6e0c35ca... remains the last broadly
-verified producer. All scratch/pins/build outputs remain outside Git commits.
+Root65598 owns the LIVE optimized broad329 controller under
+ a84-broad329-preservation-B-dev27-bound-pending-r1; stdout is under
+ a84-broad329-root-owner/controller.stdout. Its source is frozen7002795a...;
+main integration can proceed independently. Do not restart a live handle.
+No new optimized producer or broad outcome is yet claimed. A75 normal6e0c35ca...
+remains the last broadly verified producer; Numbers7/5171-row preservation is
+historical A75 evidence until freshly measured with the new producer.
 
-RNG original full9 remains25errors/unsupported1/invalid1. The exact-once full9
-observer produced ALL9RAW BYTEEXACT and identified blockedOwner(State)=true,
-not an import/owner-key failure. A prepares a cheap actual9 header-only diagnostic
-to expose the rejection reason BEFORE body emission/merge; keep the globalguard.
-CLI full26 baseline is being bound to the verified private A83 producer, after
-its focused completion; original-Java reference57 rows already pass twice.
-Canonical live source/owners/proofs: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
-at current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+RNG private A85 repairs exact original hierarchy-parent authority. Separate
+actual full9 header diagnostic PASS: all4 previously blocked owners resolve,
+no collector rejection/blocked set remains. This is not body/compilation/parity
+acceptance. Initial lib4 preserved2PASS/1FAIL/ignoredUNRUN from a false negative
+fixture premise; corrected CFG-only R3 passed all3 ordinary tests plus the full9
+header test. A22045 reaped0; all10 guards/archive/census passed, receipt68adb291...
+under a85-hierarchy-owner-focused-A-owner-r3. Root integrated the seven portable
+A85 files. Portable sourcebe342426... compiled all408 metadata artifacts,
+including405 integration targets and the binary test target, with no errors.
+A13092 reaped0; all4 guards and source/archive/output/target censuses passed.
+Receipt022d5791... is under a85-metadata-A-owner. Independent metadata checking
+is pending with B; no new normal CLI or full9 body/parity is claimed. Production
+matches testedc696; only the scratch-specific ignored diagnostic suffix stays
+private. This checkpoint retains the three ordinary regression groups.
+
+CLI untouched26 Java sources compile; private A83 translation has zero generation
+quality failures but83 Rust compile errors,3 invalid-pattern files and3 no-op
+facade calls. Rust57-row behavior is UNRUN. Whole-path audit43d7d622... identifies
+Properties, erased converters/Class, identity collections and related ABI
+contracts; independent original Java57 rows already pass twice. Next fixes must
+preserve full scope and be general translator/runtime changes.
+
+Canonical live owners/results: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json at
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume. Scratch, pins
+and build outputs stay outside commits. All eight corpus gates remain required.
 
 OLDER CHECKPOINT (historical):
 

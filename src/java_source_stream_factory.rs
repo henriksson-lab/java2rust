@@ -717,11 +717,12 @@ fn derive_original_header_context_with_original_types(
     let mut source_parents=std::collections::BTreeMap::new();
     if want_headers {
         let refs=units.iter().collect::<Vec<_>>();
-        let(hierarchy,_)=BoundHierarchy::bind_original_units_partial(&refs);
+        let owner_scope=prepared.and_then(|saved|saved.hierarchy_owner_scope());
+        let(hierarchy,_)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,owner_scope.as_ref());
         for unit in &units {for(ty,owner)in all_types(unit){
             let parents=if ty.kind==crate::java_ir::TypeKind::Interface&&ty.type_params.is_empty()
                 &&hierarchy.original_member_type_scope_complete(unit,&owner){
-                ty.extends.iter().chain(&ty.implements).map(|edge|match hierarchy.bind_original_type(unit,&owner,&crate::parser::parse_hierarchy_type(edge)).ok()?{
+                ty.extends.iter().chain(&ty.implements).enumerate().map(|(position,_)|match hierarchy.original_parent_binding(unit,&owner,position).ok()?{
                     BoundType::Named{owner:BoundOwner::Source(parent),args}if args.is_empty()=>Some(parent),_=>None,
                 }).collect::<Option<Vec<_>>>()
             }else{None};source_parents.insert(owner,parents);

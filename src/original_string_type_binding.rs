@@ -1205,6 +1205,7 @@ pub(crate) struct OriginalTypeCensusReceipt {
     // Adjacent original-authority catalogues must independently prove their
     // own identities; equality here grants no anonymous/body permission.
     bound_units: Option<Vec<(Program, String)>>,
+    hierarchy_owners: Option<std::sync::Arc<crate::original_java_authority::VerifiedOriginalHierarchyOwners>>,
 }
 #[derive(Debug, Clone)]
 struct OriginalTypeUnitFrame {
@@ -1236,6 +1237,10 @@ pub(crate) struct PreparedOriginalMethod<'a> {
 impl PreparedOriginalTypeUnits {
     pub(crate) fn namespace(&self) -> &Program { &self.namespace }
     pub(crate) fn units(&self) -> &[Program] { &self.inputs }
+    pub(crate) fn hierarchy_owner_scope(&self)->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
+        self._census.hierarchy_owners.as_ref()?.prepare_captured_units(&self.inputs)
+    }
+
     pub(crate) fn contains_current_anonymous_type(&self, current: &TypeDecl) -> bool {
         let Some(origin) = current.compiler_anonymous_origin.as_ref() else { return false; };
         if !origin.current_type_matches(current) { return false; }
@@ -1324,6 +1329,16 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Result<OriginalTypeCensusReceipt, Vec<String>> {
+    // Capture owner authority only at the exact raw census, before String
+    // binding or any preparation mutation. Failure retains the old binder's
+    // own atomic diagnostics/taint behavior; it never creates owner authority.
+    let hierarchy_owners=binding.and_then(|binding|{
+        if binding.units.len()!=units.len(){return None;}
+        let inputs=units.iter().zip(binding.units).map(|((program,source),(path,role))|OriginalTypeSelectionInput{
+            path:*path,role:*role,source,program:&**program,
+        }).collect::<Vec<_>>();
+        binding.context.validate_raw_units(&inputs).ok().map(|census|census.hierarchy_owners())
+    });
     let pending = bind_raw_units_with_original_type_context(units, binding);
     if !pending.is_empty() { return Err(pending); }
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -1364,12 +1379,16 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units) })
+    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units), hierarchy_owners })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PreparedNamespaceMerge { Empty, PrimaryInput }
 impl OriginalTypeCensusReceipt {
+    pub(crate) fn hierarchy_owner_scope(&self,units:&[(&Program,&str,crate::original_java_authority::OriginalTypeUnitRole)])
+        ->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
+        self.hierarchy_owners.as_ref()?.prepare(units).ok()
+    }
     pub(crate) fn matches_current_bound_units(&self, units: &[(&Program, &str)]) -> bool {
         self.bound_units.as_ref().is_some_and(|saved|
             saved.len() == units.len() && saved.iter().zip(units).all(
