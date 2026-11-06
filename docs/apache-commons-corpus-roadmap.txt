@@ -1,3 +1,129 @@
+Current checkpoint — 2026-11-06, A83 coherent production batch integrated for promotion checks
+
+Goal ACTIVE. Main now contains the seven-file A83 translator/regression batch,
+not yet committed or broadly verified: physical unused-method generic projection,
+original declaring-owner identity replay, and current source-header ownership
+through stores/getters/field arguments. No Java pin or original runtime case changed.
+
+Exact frozen source1e6f9df4... / private OPT0 normalef5f5515... passed compile,
+original Java once, six CFG groups and all six runtime routes. This includes
+both new owned-parent real executions and the four older qualified-string/class
+metadata routes. B29390 reaped0; all15full guards, CLI/library/test executable
+bookends and three real production provenance files passed. Receiptc529148b...
+and resultsc6951a14... are under a83-field-copy-six-cfg-six-runtime-B-owner and
+ a83-field-copy-six-cfg-six-runtime-B-prepared respectively. Immutable actual
+Cargo/normal/library proof14645c32... is in the owner directory.
+
+Next required promotion checks: full all-tests metadata, DEV27, one OPT1 broad329
+with exact legacy failure preservation, then justified Numbers7/RNG/CSV/full
+scope measurements. No new component acceptance or current verified normal is
+claimed. A75 source743d1a12... / OPT1 normal6e0c35ca... remains the last broadly
+verified producer. All scratch/pins/build outputs remain outside Git commits.
+
+RNG original full9 remains25errors/unsupported1/invalid1. The exact-once full9
+observer produced ALL9RAW BYTEEXACT and identified blockedOwner(State)=true,
+not an import/owner-key failure. A prepares a cheap actual9 header-only diagnostic
+to expose the rejection reason BEFORE body emission/merge; keep the globalguard.
+CLI full26 baseline is being bound to the verified private A83 producer, after
+its focused completion; original-Java reference57 rows already pass twice.
+Canonical live source/owners/proofs: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
+at current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+
+OLDER CHECKPOINT (historical):
+
+Current checkpoint — 2026-11-06, measured private runtime and full-client observer boundaries
+
+Goal ACTIVE; main production remains17a6a7c / A75 source743d1a12... / verified
+OPT1 normal6e0c35ca.... Private changes have NOT been integrated or accepted.
+
+Private combined source6cabe651... / actual OPT0 CLI17a52db6... compiles.
+Original qualified-source/native-string runtime2 and native class metadata2 PASS
+on that actual producer. New owned-parent runtime2 FAIL: pass(holder.value)
+partially moves its Option<Rc<Cell>> field. Root16081 reaped1, all6 cases drained,
+3 production provenance files pinned, receipt6f3e1f43... under
+ a80-runtime-six-root-diagnostic/OWNER-TERMINAL-RECEIPT.json.
+Static independent audit6b22d1aa... identifies argument matching shortcuts that
+can bypass the field-copy hook; actual typed branch/slot witness is next.
+Do not weaken the real no-partial-move regression or change its Java fixture.
+
+A80 B88714 and test-only A81 B17722 both reaped1: compile0, CFG4PASS/2FAIL;
+original getter transport now PASS. Remaining CFG premises are false expected
+subtype-availability and an uncalled private parameter assumed nullable. B is
+preparing one CFG-only observation before further fixes. A81 production prefix
+is byteexact A80; no normal/integration/Java rebuild was repeated for A81.
+
+RNG full9 observer sourcec8fb5ae0... / actual8dd5a019... completed with ALL9RAW
+BYTEEXACT versus aeb610; A14070/A24203 both reaped0, receipt5d8cdbf6.... First
+relevant decline is factory.rs952 global five-way declaration guard BEFORE the
+fixed per-method owner helper. Which operand/declaration is still unobserved;
+A prepares an exact-once original-order operand observer, without policy changes.
+Production8 compiles, fullclient9 retains25errors/unsupported1/invalid1 and
+reachable primitive StreamSupport placeholders. Rust parity remains UNRUN.
+
+CLI original oracle C16518 reaped0: untouched26 sources + caller compile with
+--release8/UTF8; two JVM runs PASS with57 identical behavior rows. Receipt
+3d08244e... under a79-cli-original-public-oracle-C-r3. This is original-Java
+reference preparation, not Rust parity or full-overload acceptance.
+
+Gamma and Combinatorics have historical S1/S5 acceptance audits and current
+A75 exact preservation (333/1837 rows within Numbers7/5171). C is reconciling
+current goal/API/resource evidence. Exact Commons parent98 -> Apache37 acquired
+under a80-numbers-parent98-root-acquisition; UTF8 is confirmed. No new component
+acceptance is inferred from old labels or private producer results.
+
+Canonical state/owners: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+Root owns no live handles. List agents before polling; do not reuse closed IDs.
+No pins, original Java bytes, generated algorithm bodies or test gates weakened.
+
+OLDER CHECKPOINT (historical):
+
+Current checkpoint — 2026-11-06, reviewed combined batch and RNG production8 compilation
+
+Goal ACTIVE; no component acceptance is newly claimed. Main production source
+remains17a6a7c, frozen A75 manifest743d1a12..., verified OPT1 normal6e0c35ca....
+All private diagnostic producers below are separate from that normal producer.
+
+Fresh A75 Numbers7 preservation CLOSED: all seven steps PASS, including5171
+exact original Java/Rust rows; root70584 reaped0 and independent C49569 reaped0.
+Independent seal9e720f0b..., custody55edda66.... This is preservation, not proof
+of full Numbers API acceptance. Broad321 and CSV results below remain current.
+
+Private RNG original-owner identity correction now restores the managed bridge:
+source31962e1e..., actual OPT0 CLI aeb61023..., production8 all generation quality
+gates0 and whole generated crate compiles0errors (previously3E0308). Build39609
+and probe86326 both A-owned/reaped0. Receiptf2640b59..., managed bridge audit
+3e5d330b.... Fullclient9 is now measured: originaljavac0, all9generated,
+unsupported1/invalid1 and25crate errors; Rust parity UNRUN. The same three
+reference-spliterator birth errors recur in the nine-unit context, so the eight-unit
+bridge result does not establish the full-client contract. First declined nine-unit
+predicate remains unaudited. Residual31unmodelled calls,
+59unmodelled upcasts and5noop facade definitions (0calls) require reachability
+and behavioral audit; compilation does not grant acceptance. Actual generated
+Splittable defaults have18 direct calls to unimplemented StreamSupport primitive
+stream helpers; these three helpers are reachable behavioral debt. A is auditing
+the complete native primitive spliterator-to-stream bridge before fixing it.
+
+Private generic projection/reference header copy/getter transport fixes have
+been combined with the RNG owner fix in a79-combined-root-draft/source,
+manifest88f3fac5...,2957files/1767Java. All1766existing Java inputs are unchanged;
+one new synthetic regression fixture is added. C reviewb4fed83a... clears the
+live-alias bypass found in the prior transport draft. The bad prior combined
+source78f52921... stays preserved and unbuilt. B is binding focused6CFG/6runtime
+checks to the new source. It compiled, but CFG4PASS/2FAIL; runtime6 UNRUN.
+The exact getter return/argument binding-mutability comparison still rejects the
+same physical owned header and triggers reboxing. B prepares a new comparison-only
+correction after independent C confirmation; no main integration.
+
+CLI full26 production-unit preparation is underway; parent72 inheritance closure
+and complete behavioral oracle remain open. All eight pins, dependencies,
+resources, encodings and full acceptance requirements remain unchanged.
+Canonical current state: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json at
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume. Consult actual
+agent status and owner receipts before polling; scratch stays out of commits.
+
+OLDER CHECKPOINT (historical):
+
 Current checkpoint — 2026-11-06T08:39:34.015522+00:00, verified A75 normal/broad321
 
 Main source17a6a7c / frozen743d1a12... / actual normal6e0c35ca... is now verified

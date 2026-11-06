@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 #[path = "method_generic_bounds.rs"]
 mod method_generic_bounds;
+#[path = "method_generic_projection.rs"]
+mod method_generic_projection;
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::call_plan::{nullable_collection_element_argument_index, resolved_call_arg_target_type};
@@ -55,6 +57,7 @@ pub type SolvedSlotShape = RustSlotShape;
 pub struct SignaturePlan {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
+    method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
     native_contract_report: Option<Arc<crate::plan_contracts::NativeContractReport>>,
     transport_optimization: crate::canonical_transport_optimizer::TransportOptimizationReport,
@@ -13924,6 +13927,7 @@ fn build_signature_plan_from_constraints(
         ));
     }
     plan.native_contract_report = Some(Arc::new(report));
+    plan.method_generic_projections = method_generic_projection::collect(program, support_program, &plan, representations, facts);
     plan
 }
 
@@ -14870,6 +14874,16 @@ impl SignaturePlan {
 
     pub fn diagnostics(&self) -> &[SignatureDiagnostic] {
         &self.diagnostics
+    }
+
+    /// Exact declaration receipts only. Compatibility alias lookups never
+    /// grant physical generic elision to a different declaration or snapshot.
+    pub(crate) fn method_generic_retained_ordinals(
+        &self, owner: &TypeDecl, method: &MethodDecl,
+    ) -> Option<&[usize]> {
+        let mut found=self.method_generic_projections.iter().filter(|p|p.matches(owner,method));
+        let selected=found.next()?;
+        found.next().is_none().then(||selected.retained_ordinals())
     }
 
     pub fn method_signature(

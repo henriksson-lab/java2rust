@@ -32657,6 +32657,15 @@ fn source_accessor_requires_emitted_boundary(
     if matches!(accessor.kind, crate::facts::TrivialAccessorKind::Getter { .. })
         && let Some((owner, method)) = emitted_source_callable_for_resolved_call(call, arg_count, ctx)
     {
+        if ctx.signatures.method_signature(owner, method)
+            .and_then(|signature| signature.return_shape())
+            .is_some_and(|result| current_source_reference_header_copy(result, ctx).is_some())
+        {
+            // The emitted getter has already materialized an owning source
+            // header. Preserve that completed ABI independently of how the
+            // receiver's containing payload is stored.
+            return true;
+        }
         let placement = source_shared_storage_placement(&owner.name, ctx);
         if placement.shared() && !placement.interior_mutable()
             && let Some(result) = ctx.signatures.method_signature(owner, method)
@@ -37874,11 +37883,16 @@ fn preserve_explicit_source_static_method_arguments(
     let emitted_method = crate::inherited_members::method_with_synthesized_source_wildcard_params(
         method, owner, &programs,
     );
+    let source_projection = ctx.signatures.method_generic_retained_ordinals(owner, method);
     let rust_args = emitted_method
         .type_params
         .iter()
         .enumerate()
         .filter_map(|(index, name)| {
+            if index < method.type_params.len()
+                && source_projection.is_some_and(|ordinals| !ordinals.contains(&index)) {
+                return None;
+            }
             if crate::item_assembly::method_type_param_is_checked_exception_only(
                 &emitted_method,
                 index,
@@ -44530,6 +44544,26 @@ fn plan_method_reference_with_shape_env(
         return plan_method_reference(abi.rust_owner, abi.rust_name);
     }
     if let Some(owner) = method_reference_context_owner_target(target, env, ctx) {
+        if let Some(declaration_owner) = SourceContextOwnerKey::new(&owner).find_context_type(ctx) {
+            let mut selected = declaration_owner.members.iter().filter_map(|member| match member {
+                Member::Method(candidate) if candidate.name == method
+                    && candidate.modifiers.contains(&Modifier::Static) => Some(candidate),
+                _ => None,
+            });
+            if let Some(declaration) = selected.next()
+                && selected.next().is_none()
+                && ctx.signatures.method_generic_retained_ordinals(declaration_owner, declaration).is_some()
+            {
+                // References have no explicit witness vector in JavaIR. The
+                // same exact static declaration receipt controls its physical
+                // shell; retained binders are inferred from callback operands.
+                return MethodReferencePlan::AssociatedFunction {
+                    owner: crate::java_signature::JavaOwnerKey::source_type(declaration_owner),
+                    method: declaration.rust_name.clone()
+                        .unwrap_or_else(|| crate::parser::to_snake_case(&declaration.name)),
+                };
+            }
+        }
         return plan_method_reference(&owner, method);
     }
     plan_method_reference(target, method)
@@ -54590,7 +54624,11 @@ fn lower_args_with_plan_and_source_callbacks(
                     {
                         return null;
                     }
-                    let lowered = if let Some(value) = lower_java_enum_static_field_access_for_slot(
+                    let lowered = if let Some(value)=lower_current_source_reference_field_read_for_slot(
+                        arg,env,&argument_slot(shape.clone()),ctx,&ExprRefinements::default(),
+                    ) {
+                        value
+                    } else if let Some(value) = lower_java_enum_static_field_access_for_slot(
                         arg,
                         env,
                         &argument_slot(shape.clone()),
@@ -58090,6 +58128,13 @@ fn lower_argument_for_explicit_slot(
         let actual_shape = preferred_planned_or_external_call_result_shape(arg, env, ctx)
             .filter(|planned| planned.optional_element_type().is_some())
             .unwrap_or(inferred_actual_shape);
+        if let Some(value)=lower_current_source_reference_field_read_for_slot(
+            arg,env,&slot,ctx,&ExprRefinements::default(),
+        ) {
+            let value=apply_result_propagation_policy_from_ctx(value,arg,env,ctx);
+            let value=adapt_reused_owned_argument(value,arg,&shape,Some(&actual_shape),env,ctx);
+            return make_java_null_expect_catchable_in_propagating_ctx(value,ctx);
+        }
         if let Some(nullable_elements) = lower_owned_sequence_into_nullable_element_storage(
             arg,
             env,
@@ -71990,6 +72035,13 @@ fn lower_source_subtype_argument_as_actual(
         // ordinary slot plan maps/wraps that conversion without a null check.
         return None;
     }
+    if same_current_source_reference_headers(actual_shape, target_shape, ctx).is_some() {
+        // Alias-equivalent source headers are not a proper subtype
+        // conversion. Delegate to ordinary slot/reuse lowering: this helper
+        // can otherwise return a raw required Var directly to map insertion,
+        // bypassing its binding-aware header-copy decision entirely.
+        return None;
+    }
     // A nullable Java reference stores the subtype in its optional element,
     // not in the option carrier itself.  Once a required parameter performs
     // Java's null check, the value crossing this boundary is an owned element
@@ -72052,6 +72104,11 @@ fn adapt_source_subtype_to_supertype_argument(
     let Some(actual_shape) = actual_shape else {
         return lowered;
     };
+    if let Some(completed) = transport_current_source_reference_header(
+        &lowered, actual_shape, target_shape, &Slot::Argument(target_shape.clone()), ctx,
+    ) {
+        return completed;
+    }
     let Some(actual_name) = concrete_java_type_name(&actual_shape.java_ty) else {
         return lowered;
     };
@@ -73992,6 +74049,9 @@ fn clone_reused_reference_before_carrier_conversion(
     ctx: LowerCtx,
     needs_recovery: bool,
 ) -> Option<RustExpr> {
+    if let Some(copied) = copy_current_source_local_before_conversion(source, slot, env, ctx) {
+        return Some(copied);
+    }
     let target = slot_target_shape(slot)?;
     if matches!(source, Expr::Var(_)) && target.ownership == OwnershipShape::Owned {
         let actual = infer_expr_shape_with_context(source, env, ctx.expr_shape_context());
@@ -74104,6 +74164,144 @@ fn clone_recovery_decision_for_value(
     } else {
         CloneRecoveryDecision::NoRecovery
     }
+}
+
+/// A source reference copy is authority over an emitted canonical Rc/Arc
+/// header, never a Clone capability on the source payload. Semantic aliases
+/// and physical ABI agreement are checked independently.
+#[derive(Debug, Clone)]
+struct CurrentSourceReferenceHeaderCopy {
+    shape: RustSlotShape,
+    owner: String,
+    header: String,
+    nullable: bool,
+}
+
+fn current_source_reference_header_copy(
+    shape: &RustSlotShape, ctx: LowerCtx,
+) -> Option<CurrentSourceReferenceHeaderCopy> {
+    if shape.ownership != OwnershipShape::Owned || shape.view != ViewShape::Native
+        || shape.dispatch != DispatchShape::Concrete { return None; }
+    let required = |ty: &JavaType| match ty {
+        JavaType::Nullable(inner) if !matches!(inner.as_ref(), JavaType::Nullable(_)) => Some(inner.as_ref().clone()),
+        JavaType::Nullable(_) => None,
+        ty => Some(ty.clone()),
+    };
+    let java = required(&shape.java_ty)?;
+    let nominal = required(shape.nominal_java_type())?;
+    let selected_owner = |ty: &JavaType| {
+        let JavaType::Named { name, args } = ty else { return None; };
+        // Only a lexical binder spelling is a binder veto. Qualified source
+        // declarations remain declarations even if their leaf shadows one.
+        let exact_lexical_binder = !name.contains('.') && (
+            ctx.current_method_decl.is_some_and(|method| method.type_params.contains(name))
+            || ctx.current_constructor_decl.is_some_and(|constructor| constructor.type_params.contains(name))
+            || ctx.current_type.and_then(|owner| find_exact_context_type_by_name_in_lower_ctx(ctx, owner))
+                .is_some_and(|owner| owner.type_params.contains(name)));
+        if !args.is_empty() || exact_lexical_binder
+            || (!name.contains('.') && !name.contains('$')
+                && java_type_is_in_scope_type_parameter(ty, ctx)) { return None; }
+        ctx.representations.current_parsed_source_owner_with_facts(name, ctx.facts)
+            .map(str::to_string)
+    };
+    let owner = selected_owner(&java)?;
+    if selected_owner(&nominal)? != owner { return None; }
+    let declaration = find_exact_context_type_by_name_in_lower_ctx(ctx, &owner)?;
+    if declaration.kind != TypeKind::Class || !declaration.type_params.is_empty()
+        || declaration.compiler_anonymous_origin.is_some()
+        || !ctx.source_emission.contains_declaration(declaration) { return None; }
+    let representation = ctx.representations.type_representation(&owner)?;
+    if representation.provenance() != crate::representation::RepresentationProvenance::ParsedSource
+        || !matches!(representation.representation(), crate::representation::ObjectRepresentation::ConcreteStruct)
+    { return None; }
+    let policy = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        declaration, ctx.support_local_type_program, ctx.source_summary_type_program,
+        ctx.facts, ctx.representations,
+    )?;
+    let current = ctx.representations.current_source_slot_view(shape, ctx.facts)
+        .unwrap_or_else(|| shape.clone());
+    let nullable = matches!(shape.java_ty, JavaType::Nullable(_));
+    let expected = if nullable { format!("Option<{}>", policy.physical_header) }
+        else { policy.physical_header.clone() };
+    if emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &current, ctx.facts, ctx.representations,
+    )) != expected { return None; }
+    Some(CurrentSourceReferenceHeaderCopy {
+        shape: current, owner, header: policy.physical_header, nullable,
+    })
+}
+
+/// Compare the complete actual slot axes after both independent declaration
+/// witnesses have admitted the same source header. At most one Java null
+/// shell at either end is the only conversion admitted here; its existing
+/// conversion plan still owns construction/discharge and exception behavior.
+fn same_current_source_reference_headers(
+    actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+) -> Option<(CurrentSourceReferenceHeaderCopy, CurrentSourceReferenceHeaderCopy)> {
+    let actual = current_source_reference_header_copy(actual, ctx)?;
+    let target = current_source_reference_header_copy(target, ctx)?;
+    if actual.owner != target.owner || actual.header != target.header { return None; }
+    let without_identity_spelling = |copy: &CurrentSourceReferenceHeaderCopy| {
+        let mut shape = copy.shape.clone();
+        if copy.nullable { shape.java_ty = shape.optional_element_type().expect("validated single null shell"); }
+        // Nominal owner equality was separately proven above. Presence and
+        // the nominal null annotation do not alter the physical field header.
+        shape.nominal_java_ty = None;
+        // Both endpoints already prove the same owning canonical Rc/Arc
+        // header and physical cell capability. Binding mutability does not
+        // change that value ABI. Project it only in this comparison copy;
+        // retain both original completion shapes and every loan/domain axis.
+        shape.mutability = MutabilityShape::Immutable;
+        shape
+    };
+    (without_identity_spelling(&actual) == without_identity_spelling(&target))
+        .then_some((actual, target))
+}
+
+/// An already-owned value can cross a same-source header boundary without
+/// pretending to be a proper subtype or reconstructing its allocation. The
+/// existing slot converter still owns a difference in the single null shell.
+fn transport_current_source_reference_header(
+    value: &RustExpr, actual: &RustSlotShape, target: &RustSlotShape,
+    slot: &Slot, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let (actual, target) = same_current_source_reference_headers(actual, target, ctx)?;
+    if source_constructor_result_needs_storage(value, &actual.owner, ctx) {
+        // A fresh payload constructor is not an already-completed header,
+        // even when the logical slot renders through shared source storage.
+        return None;
+    }
+    if let Some(recorded) = value.recorded_slot_shape() {
+        let (recorded, expected) = same_current_source_reference_headers(recorded, &actual.shape, ctx)?;
+        if recorded.nullable != expected.nullable { return None; }
+    }
+    let converted = if actual.nullable == target.nullable {
+        value.clone()
+    } else {
+        let slot = match slot {
+            Slot::Argument(_) => Slot::Argument(target.shape.clone()),
+            Slot::Assignment(_) => Slot::Assignment(target.shape.clone()),
+            Slot::Return(_) => Slot::Return(target.shape.clone()),
+            _ => return None,
+        };
+        apply_expr_to_slot_via_plan(value.clone(), actual.shape, &slot, ctx.facts)
+    };
+    let converted = make_java_null_expect_catchable_in_propagating_ctx(converted, ctx);
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target.shape), converted))
+}
+
+fn copy_current_source_local_before_conversion(
+    source: &Expr, slot: &Slot, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let Expr::Var(name) = source else { return None; };
+    if env.local_type(name).is_none()
+        || !MoveUseContext::new(ctx).needs_copy_before_consume(name, env) { return None; }
+    let target = slot_target_shape(slot)?;
+    let actual = actual_shape_for_slot_expr_with_slot(source, env, ctx.expr_shape_context(), slot);
+    let (actual, _) = same_current_source_reference_headers(&actual, target, ctx)?;
+    let copied = apply_clone_projection(lower_expr(source, env, ctx));
+    let current_slot = current_source_slot_view(slot.clone(), ctx.representations, ctx.facts);
+    Some(apply_expr_to_slot_via_plan(copied, actual.shape, &current_slot, ctx.facts))
 }
 
 fn shape_has_unconditional_reference_clone(shape: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -94936,6 +95134,11 @@ fn lower_source_subtype_to_supertype_slot(
     let target = declared_target
         .as_ref()
         .or_else(|| slot_target_shape(slot))?;
+    if let Some(completed) = transport_current_source_reference_header(
+        lowered_expr, actual, target, slot, ctx,
+    ) {
+        return Some(completed);
+    }
     if let Some(converted) =
         lower_dependent_type_parameter_widening(lowered_expr, actual, target, env, ctx)
     {
@@ -106541,6 +106744,48 @@ fn lower_optional_self_field_unwrap_erased_object_recovery(
     )
 }
 
+/// An exact argument ABI still consumes a Java field reference. Complete the
+/// owning source-header read before argument shortcuts tag the raw place as a
+/// finished value. This authority is only over the current source field's
+/// canonical header, never over its payload or unrelated native carriers.
+fn lower_current_source_reference_field_read_for_slot(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target=slot_target_shape(slot)?;
+    if !shape_is_owned(target) {return None;}
+    let Expr::FieldAccess(receiver,field)=expr else{return None;};
+    if is_this_receiver_expr(receiver)
+        || matches!(receiver.as_ref(),Expr::Var(name)if bare_name_looks_like_static_owner(name,env)) {return None;}
+    let receiver_shape=infer_expr_shape_with_context(receiver,env,ctx.expr_shape_context());
+    if matches!(receiver_shape.dispatch,DispatchShape::ClosedEnum{..})
+        || ctx.representations.java_type_uses_source_hierarchy_carrier(&receiver_shape.java_ty) {return None;}
+    let receiver_ty=receiver_shape.optional_element_type().unwrap_or_else(||receiver_shape.java_ty.clone());
+    let (owner,declared,_)=ctx.source_symbols.source_field_identity_for_receiver(&receiver_ty,accessor_member_name(field))?;
+    let owner_decl=find_exact_context_type_by_name_in_lower_ctx(ctx,&owner)?;
+    let declaration=owner_decl.members.iter().find_map(|member|match member {
+        Member::Field(declaration)if declaration.name==declared=>Some(declaration),_=>None,
+    })?;
+    if declaration.modifiers.contains(&Modifier::Static) {return None;}
+    let field_shape=signature_field_shape_for_member(ctx,&owner,&declared,&crate::parser::to_snake_case(&declared))
+        .map(|shape|apply_receiver_generic_return_shape(shape,Some(&receiver_ty),ctx))?;
+    let (actual,_)=same_current_source_reference_headers(&field_shape,target,ctx)?;
+    let current_slot=current_source_slot_view(slot.clone(),ctx.representations,ctx.facts);
+    // Existing receiver projections own Java-null discharge and short shared
+    // loans. Their result has already copied the child header; never copy it
+    // again or re-evaluate a completed temporary receiver.
+    if let Some(value)=lower_shared_storage_field_access_plain(receiver,field,env,ctx,refinements) {
+        return Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts));
+    }
+    if let Some(value)=lower_optional_receiver_field_access_plain(receiver,field,env,ctx,refinements) {
+        return Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts));
+    }
+    // A bare owning parent exposes a field place. Snapshot exactly that
+    // canonical header before conversion; the source payload is not cloned.
+    let value=apply_clone_projection(lower_expr_with_refinements(expr,env,ctx,refinements));
+    Some(apply_expr_to_slot_via_plan(value,actual.shape,&current_slot,ctx.facts))
+}
+
 fn lower_borrowed_receiver_field_owned_recovery_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -106552,6 +106797,9 @@ fn lower_borrowed_receiver_field_owned_recovery_for_slot(
     let target = slot_target_shape(slot)?;
     if !shape_is_owned(target) || matches!(target.java_ty, JavaType::Primitive(_)) {
         return None;
+    }
+    if let Some(value)=lower_current_source_reference_field_read_for_slot(expr,env,slot,ctx,refinements) {
+        return Some(value);
     }
     let Expr::FieldAccess(receiver, field) = expr else {
         return None;
@@ -106589,6 +106837,14 @@ fn lower_borrowed_receiver_field_owned_recovery_for_slot(
         && crate::effective_facts::EffectiveFacts::new(ctx.facts)
             .native_functional_carrier(&field_element_ty).is_some();
     let receiver_retains_field = receiver_is_shared_borrow || mapped_reference || native_sam_reference;
+    if let Some((actual, _)) = same_current_source_reference_headers(&field_actual, target, ctx) {
+        // A Java field read copies the selected source header even when its
+        // containing Rust payload is owned. Borrow the field once, end that
+        // loan at the copy, then perform the ordinary value conversion.
+        let copied = apply_clone_projection(lower_expr_with_refinements(expr, env, ctx, refinements));
+        let current_slot = current_source_slot_view(slot.clone(), ctx.representations, ctx.facts);
+        return Some(apply_expr_to_slot_via_plan(copied, actual.shape, &current_slot, ctx.facts));
+    }
     if source_owned_interface_reference_shape(expr, env, ctx).is_some() {
         // Reading a field copies its Java reference even if the containing
         // payload happens to be an owned Rust value. clone_box preserves the
@@ -127679,6 +127935,398 @@ fn prepend_do_while_condition_to_continues(
 
 #[cfg(test)]
 mod tests {
+
+    mod current_source_reference_copy_contracts {
+        use super::*;
+        const ORIGINAL: &str = include_str!("../tests/fixtures/QualifiedStringBindingProbe.java");
+        fn planned(source: &str) -> LowerCtx<'static> {
+            let mut parsed=crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors());
+            let census=crate::original_string_type_binding::bind_raw_units_with_receipt(
+                &mut [(&mut parsed.program,source)]).expect("actual complete original source census");
+            crate::prepare_program_after_parse(&mut parsed.program,source);
+            crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+            crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+            let prepared=census.seal_prepared(&parsed.program,&[&parsed.program],
+                crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput)
+                .expect("actual prepared source lease");
+            let symbols=crate::resolve::source_symbols_from_prepared_original_types(&parsed.program,prepared).unwrap();
+            let external=crate::effective_external_facts_with_stdlib(&FactSet::default(),None);
+            let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &parsed.program,parsed.diagnostics,&symbols,&external);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut semantic=crate::semantic_analysis::analyze_program_with_config(
+                &resolved.program,&resolved.facts,&external,crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program,&semantic.usage,&resolved.facts);
+            let lease=symbols.current_prepared_source_aliases(&resolved.program).expect("current namespace + binder catalogue");
+            let reps=crate::representation::plan_representations_with_prepared_source_aliases(
+                &resolved.program,&semantic.facts,Some(&lease));
+            let signatures=crate::signature::solve_signatures_with_facts(
+                &resolved.program,&reps,&semantic.usage,&semantic.facts);
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&resolved.program);
+            let program: &'static Program=Box::leak(Box::new(resolved.program));
+            let owner=&program.types[0];
+            let method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name=="run"=>Some(method),_=>None,
+            }).expect("actual source run");
+            LowerCtx {
+                program,support_local_type_program:program,current_type:Some(&owner.name),
+                current_method_decl:Some(method),
+                facts:Box::leak(Box::new(semantic.facts)),representations:Box::leak(Box::new(reps)),
+                source_symbols:Box::leak(Box::new(symbols)),signatures:Box::leak(Box::new(signatures)),
+                source_emission:Box::leak(Box::new(std::sync::Arc::new(emission))),
+                liveness:Box::leak(Box::new(crate::liveness::LivenessAnalysis::for_body(method.body.as_ref().unwrap()))),
+                ..super::lower_test_ctx()
+            }
+        }
+        fn planned_with_peer(source: &str, peer: &str) -> LowerCtx<'static> {
+            let sources=[source,peer];
+            let mut parsed=sources.iter().map(|text|crate::parser::parse_java_source(text)).collect::<Vec<_>>();
+            assert!(parsed.iter().all(|unit|!unit.diagnostics.has_errors()));
+            let receipt={
+                let mut units=parsed.iter_mut().zip(sources).map(|(unit,text)|(&mut unit.program,text)).collect::<Vec<_>>();
+                crate::original_string_type_binding::bind_raw_units_with_receipt(&mut units)
+                    .expect("genuine complete two-unit raw source census")
+            };
+            for (unit,text) in parsed.iter_mut().zip(sources) {
+                crate::prepare_program_after_parse(&mut unit.program,text);
+            }
+            {
+                let mut units=parsed.iter_mut().map(|unit|&mut unit.program).collect::<Vec<_>>();
+                crate::qualify_duplicate_program_type_names(&mut units);
+                let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+                for unit in &mut units {binders.normalize(unit);}
+                crate::resolve::normalize_native_optional_units(&mut units);
+            }
+            assert_eq!(parsed.len(),2);
+            let primary=&parsed[0].program.types[0];let other=&parsed[1].program.types[0];
+            assert_eq!(primary.name,"copyrows.QualifiedStringBindingProbe");
+            assert_eq!(other.name,"copypeer.QualifiedStringBindingProbe");
+            assert_ne!(primary.source_names.as_ref().unwrap().original_declaration,
+                other.source_names.as_ref().unwrap().original_declaration,
+                "distinct original declarations authorize real package collision qualification");
+            let mut namespace=Program::default();
+            for unit in &parsed {crate::merge_program_context(&mut namespace,unit.program.clone());}
+            assert_eq!(namespace.types.len(),2);
+            let inputs=parsed.iter().map(|unit|&unit.program).collect::<Vec<_>>();
+            let prepared=receipt.seal_prepared(&namespace,&inputs,
+                crate::original_string_type_binding::PreparedNamespaceMerge::Empty)
+                .expect("complete two-unit prepared namespace, never a manually qualified replacement");
+            assert_eq!(prepared.units().len(),2);
+            let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared).unwrap();
+            let external=crate::effective_external_facts_with_stdlib(&FactSet::default(),None);
+            let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &namespace,crate::diagnostics::DiagnosticBag::new(),&symbols,&external);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut semantic=crate::semantic_analysis::analyze_program_with_config(
+                &resolved.program,&resolved.facts,&external,crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program,&semantic.usage,&resolved.facts);
+            let lease=symbols.current_prepared_source_aliases(&resolved.program).expect("current namespace + binder catalogue");
+            let reps=crate::representation::plan_representations_with_prepared_source_aliases(
+                &resolved.program,&semantic.facts,Some(&lease));
+            let signatures=crate::signature::solve_signatures_with_facts(
+                &resolved.program,&reps,&semantic.usage,&semantic.facts);
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&resolved.program);
+            let program: &'static Program=Box::leak(Box::new(resolved.program));
+            let owner=&program.types[0];
+            let method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name=="run"=>Some(method),_=>None,
+            }).expect("actual source run");
+            LowerCtx {
+                program,support_local_type_program:program,current_type:Some(&owner.name),
+                current_method_decl:Some(method),
+                facts:Box::leak(Box::new(semantic.facts)),representations:Box::leak(Box::new(reps)),
+                source_symbols:Box::leak(Box::new(symbols)),signatures:Box::leak(Box::new(signatures)),
+                source_emission:Box::leak(Box::new(std::sync::Arc::new(emission))),
+                liveness:Box::leak(Box::new(crate::liveness::LivenessAnalysis::for_body(method.body.as_ref().unwrap()))),
+                ..super::lower_test_ctx()
+            }
+        }
+        fn actual_row(ctx: LowerCtx<'static>) -> (RustSlotShape,RustSlotShape,&'static Stmt) {
+            let field=signature_field_shape_for_type_aliases(ctx.signatures,ctx.current_type.unwrap(),"source")
+                .expect("actual holder source field").clone();
+            let statement=ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements.iter().find(|stmt|
+                matches!(stmt,Stmt::Assign{target:Expr::FieldAccess(receiver,field),value:Expr::Var(value)}
+                    if matches!(receiver.as_ref(),Expr::Var(name)if name=="holder")&&field=="source"&&value=="source"))
+                .expect("actual fixture assignment");
+            let mut actual=field.clone();
+            let child=ctx.program.types[0].members.iter().find_map(|member|match member {
+                Member::Type(child)if child.source_names.as_ref().is_some_and(|names|names.canonical.ends_with(".String"))=>Some(child),_=>None,
+            }).unwrap();
+            actual.java_ty=crate::types::nullable_java_type(JavaType::Named {
+                name:child.source_names.as_ref().unwrap().canonical.clone(),args:Vec::new(),
+            });
+            (actual,field,statement)
+        }
+        fn source_method<'a>(rust:&'a str,owner:&str,name:&str)->&'a str {
+            let mut search=0;
+            while let Some(at)=rust[search..].find("impl") {
+                let start=search+at;let open=start+rust[start..].find('{').unwrap();
+                let header=&rust[start..open];let mut depth=1;let mut end=open+1;
+                for (offset,ch)in rust[open+1..].char_indices(){if ch=='{'{depth+=1;}if ch=='}'{depth-=1;if depth==0{end=open+1+offset;break;}}}
+                let tokens=header.split(|ch:char|!ch.is_alphanumeric()&&ch!='_').collect::<Vec<_>>();
+                if tokens.contains(&owner)&&!tokens.contains(&"for") {
+                    let body=&rust[open+1..end];let needle=format!("fn {name}");
+                    if let Some(at)=body.match_indices(&needle).find_map(|(at,_)|
+                        matches!(body.as_bytes().get(at+needle.len()),Some(b'('|b'<')).then_some(at)) {
+                        let method=&body[at..];let open=method.find('{').unwrap();let mut depth=1;
+                        for (offset,ch)in method[open+1..].char_indices(){if ch=='{'{depth+=1;}if ch=='}'{depth-=1;if depth==0{return &method[..open+offset+2];}}}
+                    }
+                }
+                search=end+1;
+            }
+            panic!("actual source method {owner}::{name}");
+        }
+        #[test]
+        fn prepared_source_header_copy_requires_identity_emission_and_physical_agreement() {
+            let ctx=planned(ORIGINAL);let (actual,target,statement)=actual_row(ctx);
+            assert_ne!(actual.java_ty,target.java_ty,"retain the measured dot/binary firstloss");
+            let pair=same_current_source_reference_headers(&actual,&target,ctx)
+                .expect("same genuine current source declaration and physical Rc header");
+            let owner=&ctx.program.types[0];
+            let method=|name:&str|owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name==name=>Some(method),_=>None,
+            }).expect("actual current source declaration");
+            let getter=ctx.signatures.method_signature(owner,method("sourceGet")).unwrap()
+                .return_shape().expect("actual emitted owning getter result");
+            let pass=ctx.signatures.method_signature(owner,method("sourcePass")).unwrap();
+            let argument=pass.params()[0].shape();
+            let current_argument_slot=current_source_slot_view(Slot::Argument(argument.clone()),ctx.representations,ctx.facts);
+            let current_argument=slot_target_shape(&current_argument_slot).unwrap();
+            eprintln!("ACTUAL_GETTER_CURRENT_VIEW {:#?}\nACTUAL_ARGUMENT_CURRENT_VIEW {:#?}",
+                ctx.representations.current_source_slot_view(getter,ctx.facts),current_argument);
+            eprintln!("ACTUAL_GETTER_RETURN_SLOT {getter:#?}\nACTUAL_PASS_ARGUMENT_SLOT {argument:#?}\nGETTER_RETURN_RUST {}\nPASS_ARGUMENT_RUST {}",
+                emit::emit_type(&rust_type_for_slot_with_facts_and_representations(getter,ctx.facts,ctx.representations)),
+                emit::emit_type(&rust_type_for_slot_with_facts_and_representations(argument,ctx.facts,ctx.representations)));
+            assert_eq!(getter.mutability,MutabilityShape::Immutable,"retain actual emitted getter qualifier");
+            assert_eq!(argument.mutability,MutabilityShape::Mutable,"retain actual consumer binding qualifier");
+            let getter_pair=same_current_source_reference_headers(getter,argument,ctx).unwrap();
+            assert_eq!(getter_pair.0.shape.mutability,getter.mutability,"comparison does not rewrite producer completion metadata");
+            assert_eq!(getter_pair.1.shape.mutability,argument.mutability,"comparison does not rewrite target completion metadata");
+            let getter_value=RustExpr::MethodCall {receiver:Box::new(RustExpr::Var("holder".into())),method:"source_get".into(),args:Vec::new()};
+            let transported=transport_current_source_reference_header(&getter_value,getter,argument,
+                &Slot::Argument(argument.clone()),ctx).expect("exact owning getter header crosses same source parameter unchanged");
+            assert_eq!(emit::emit_expr(&transported),"holder.source_get()","same owned allocation must not be reboxed or copied");
+            assert_eq!(transported.recorded_slot_shape().unwrap().mutability,argument.mutability);
+            let completed_argument=RustExpr::shaped_as(RustExprShape::OwnedRecovery,Some(argument.clone()),RustExpr::Var("completed_header".into()));
+            let reverse=transport_current_source_reference_header(&completed_argument,argument,getter,
+                &Slot::Return(getter.clone()),ctx).expect("owned header also transports Mutable to Immutable binding");
+            assert_eq!(emit::emit_expr(&reverse),"completed_header");
+            assert_eq!(reverse.recorded_slot_shape().unwrap().mutability,getter.mutability);
+            let mut borrowed=getter.clone();borrowed.ownership=OwnershipShape::SharedBorrow;
+            assert!(transport_current_source_reference_header(&getter_value,&borrowed,argument,&Slot::Argument(argument.clone()),ctx).is_none(),
+                "binding mutability projection cannot turn a loan into owned header authority");
+            let mapped=lower_source_subtype_to_supertype_slot(&getter_value,getter,&current_argument_slot,&ShapeEnv::new(),ctx)
+                .expect("identity transport precedes optional proper-subtype mapping");
+            assert_eq!(emit::emit_expr(&mapped),"holder.source_get()","aliases cannot manufacture Into plus a new Rc");
+            let ordinary=pass.return_shape().expect("actual ordinary source identity return");
+            let ordinary_value=RustExpr::Call {function:Box::new(RustExpr::path(["QualifiedStringBindingProbe","source_pass"])),args:vec![RustExpr::Var("value".into())]};
+            let transported=transport_current_source_reference_header(&ordinary_value,ordinary,argument,
+                &Slot::Argument(argument.clone()),ctx).expect("ordinary selected source return shares same positive header contract");
+            assert_eq!(emit::emit_expr(&transported),emit::emit_expr(&ordinary_value));
+            let completed=RustExpr::shaped(RustExprShape::ResultPropagated,getter_value.clone());
+            let transported=transport_current_source_reference_header(&completed,getter,argument,
+                &Slot::Argument(argument.clone()),ctx).unwrap();
+            assert!(crate::coercion::expr_is_result_propagated(&transported),"preserve existing effect completion witness");
+            assert_eq!(pair.0.owner,pair.1.owner);assert_eq!(pair.0.header,pair.1.header);
+            let mut required=target.clone();required.java_ty=required.optional_element_type().unwrap();
+            assert!(same_current_source_reference_headers(&actual,&required,ctx).is_some(),
+                "copy the nullable header before the ordinary required-slot null discharge");
+            assert!(same_current_source_reference_headers(&required,&target,ctx).is_some(),
+                "copy the required header before constructing a nullable destination");
+            let payload_constructor=RustExpr::Call {
+                function:Box::new(RustExpr::path(["QualifiedStringBindingProbe_String","new"])),args:Vec::new(),
+            };
+            assert!(source_constructor_result_needs_storage(&payload_constructor,&pair.0.owner,ctx),
+                "actual non-escaping source constructor still yields its bare payload");
+            assert!(transport_current_source_reference_header(&payload_constructor,&required,&required,
+                &Slot::Argument(required.clone()),ctx).is_none(),"do not bypass fresh allocation construction");
+            assert_eq!(rust_type_for_slot_with_facts_and_representations(&actual,ctx.facts,ctx.representations),
+                rust_type_for_slot_with_facts_and_representations(&target,ctx.facts,ctx.representations));
+            let mut env=ShapeEnv::new();env.insert_local_shape("source",actual.clone());
+            let live=LowerCtx{current_stmt:Some(statement),..ctx};
+            assert_eq!(MoveUseContext::new(live).copy_before_consume("source",&env),Some(true));
+            let value=copy_current_source_local_before_conversion(&Expr::Var("source".into()),&Slot::Assignment(target.clone()),&env,live)
+                .expect("copy the live actual header before conversion");
+            assert!(emit::emit_expr(&value).contains("Clone::clone(&source)"));
+            let holder=RustSlotShape::for_storage(JavaType::Named{name:ctx.current_type.unwrap().into(),args:Vec::new()});
+            assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&holder,ctx.facts,ctx.representations)),
+                "QualifiedStringBindingProbe","this is the measured owned stack parent, not a borrowed Rc parent");
+            env.insert_local_shape("holder",holder);
+            let field=Expr::FieldAccess(Box::new(Expr::Var("holder".into())),"source".into());
+            let copied=lower_borrowed_receiver_field_owned_recovery_for_slot(&field,&env,
+                &Slot::Argument(target.clone()),&target,ctx,&ExprRefinements::default())
+                .expect("direct field rvalue must not partially move its owned parent");
+            let copied=emit::emit_expr(&copied);
+            assert!(copied.contains("Clone::clone(&holder.source)"),"copy canonical child header, not parent/payload: {copied}");
+            assert_eq!(copied.matches("holder.source").count(),1,"field receiver evaluated once");
+            for destination in [target.clone(),required.clone()] {
+                let args=lower_args_with_plan(std::slice::from_ref(&field),&env,
+                    ArgumentLoweringPlan::Shaped(vec![destination.clone()]),ctx);
+                let shaped=emit::emit_expr(&args[0]);
+                assert!(shaped.contains("Clone::clone(&holder.source)"),"shaped source field argument completes the header read before ABI matching: {shaped}");
+                assert_eq!(shaped.matches("holder.source").count(),1);
+                let explicit=lower_argument_for_explicit_slot(&field,&env,Slot::Argument(destination.clone()),ctx);
+                let explicit=emit::emit_expr(&explicit);
+                assert!(explicit.contains("Clone::clone(&holder.source)"),"explicit/slotted source field argument uses the same completed header read: {explicit}");
+                assert_eq!(explicit.matches("holder.source").count(),1);
+                for value in [&shaped,&explicit] {
+                    assert!(!value.contains("RefCell::new")&&!value.contains(".into()")&&!value.contains("borrow().clone()"),"field copy never reconstructs a header or clones its payload: {value}");
+                }
+            }
+            let borrowed_slot=Slot::Argument({let mut shape=target.clone();shape.ownership=OwnershipShape::SharedBorrow;shape});
+            assert!(lower_current_source_reference_field_read_for_slot(&field,&env,&borrowed_slot,ctx,&ExprRefinements::default()).is_none(),
+                "borrowed ABI must retain its existing loan path");
+            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Var("source".into()),&env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),
+                "this field boundary does not replace local liveness policy");
+            assert!(lower_current_source_reference_field_read_for_slot(&Expr::Call{receiver:Some(Box::new(Expr::Var("holder".into()))),name:"sourceGet".into(),args:Vec::new(),type_args:Vec::new(),resolved:None},
+                &env,&Slot::Argument(target.clone()),ctx,&ExprRefinements::default()).is_none(),"completed owning getters are not field places");
+
+            let dead=crate::parser::parse_java_source("class Dead {void run(){Object source=null;Object holder=null;holder=source;}}");
+            let method=dead.program.types[0].members.iter().find_map(|member|match member{Member::Method(method)=>Some(method),_=>None}).unwrap();
+            let body=method.body.as_ref().unwrap();let analysis=crate::liveness::LivenessAnalysis::for_body(body);
+            let dead=LowerCtx{current_stmt:body.statements.last(),liveness:&analysis,..ctx};
+            assert_eq!(MoveUseContext::new(dead).copy_before_consume("source",&env),Some(false));
+            assert!(copy_current_source_local_before_conversion(&Expr::Var("source".into()),&Slot::Assignment(target.clone()),&env,dead).is_none());
+            // Both raw aliases must be fully qualified for the legacy
+            // same-name gate to classify them as a possible proper subtype.
+            // Prepare this distinct unit genuinely; never mix its shapes or
+            // statements with the original fixture's context or receipt.
+            let mut packaged_source=format!("package copyrows;\n{ORIGINAL}");
+            let close=packaged_source.rfind('}').unwrap();
+            packaged_source.insert_str(close,"static void deadAlias(){QualifiedStringBindingProbe holder=new QualifiedStringBindingProbe();String source=new String();holder.source=source;}\n");
+            let packaged=planned_with_peer(&packaged_source,"package copypeer; class QualifiedStringBindingProbe {}");
+            assert_eq!(packaged.program.package.as_deref(),Some("copyrows"));
+            let (packaged_actual,packaged_target,packaged_statement)=actual_row(packaged);
+            let required_actual=optional_element_slot_shape_with_facts(&packaged_actual,packaged_actual.optional_element_type().unwrap(),packaged.facts);
+            let required_target=optional_element_slot_shape_with_facts(&packaged_target,packaged_target.optional_element_type().unwrap(),packaged.facts);
+            let actual_name=concrete_java_type_name(&required_actual.java_ty).unwrap();
+            let target_name=concrete_java_type_name(&required_target.java_ty).unwrap();
+            assert!(actual_name.starts_with("copyrows.")&&target_name.starts_with("copyrows.")&&actual_name!=target_name,
+                "real packaged canonical/binary spellings must differ: {actual_name}, {target_name}");
+            assert!(same_current_source_reference_headers(&required_actual,&required_target,packaged).is_some());
+            let mut packaged_env=ShapeEnv::new();packaged_env.insert_local_shape("source",required_actual.clone());
+            let packaged_live=LowerCtx{current_stmt:Some(packaged_statement),..packaged};
+            assert_eq!(MoveUseContext::new(packaged_live).copy_before_consume("source",&packaged_env),Some(true));
+            let source=Expr::Var("source".into());
+            assert!(!source_subtype_argument_conversion_available(&required_actual,&required_target,&packaged_env,packaged_live),
+                "actual measured namespace already declines proper-subtype conversion; retain full consumer copy checks");
+            assert!(lower_source_subtype_argument_as_actual(&source,&packaged_env,&required_target,&required_actual,packaged_live).is_none(),
+                "same header delegates BEFORE raw required-Var lowering");
+            let copied=lower_map_insert_args(std::slice::from_ref(&source),&packaged_env,
+                ArgumentLoweringPlan::Shaped(vec![required_target.clone()]),packaged_live);
+            assert_eq!(copied.len(),1);let copied=emit::emit_expr(&copied[0]);
+            assert!(copied.contains("Clone::clone(&source)"),"live required argument copies header even at map insertion fastpath: {copied}");
+            assert!(!copied.contains(".into()")&&!copied.contains("RefCell::new"),"same source allocation is transported: {copied}");
+            let dead_method=packaged.program.types[0].members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name=="deadAlias"=>Some(method),_=>None,
+            }).unwrap();
+            let dead_body=dead_method.body.as_ref().unwrap();
+            let dead_statement=dead_body.statements.iter().find(|stmt|matches!(stmt,Stmt::Assign{..})).unwrap();
+            let dead_analysis=crate::liveness::LivenessAnalysis::for_body(dead_body);
+            let packaged_dead=LowerCtx{current_method_decl:Some(dead_method),current_stmt:Some(dead_statement),liveness:&dead_analysis,..packaged};
+            assert_eq!(MoveUseContext::new(packaged_dead).copy_before_consume("source",&packaged_env),Some(false));
+            let moved=lower_map_insert_args(std::slice::from_ref(&source),&packaged_env,
+                ArgumentLoweringPlan::Shaped(vec![required_target]),packaged_dead);
+            assert_eq!(moved.len(),1);assert!(!emit::emit_expr(&moved[0]).contains("clone"),"known dead required local keeps ordinary move semantics");
+
+            let raw=crate::representation::plan_representations(ctx.program,ctx.facts);
+            assert!(current_source_reference_header_copy(&actual,LowerCtx{representations:&raw,..ctx}).is_none());
+            let empty=std::sync::Arc::new(crate::source_emission::SourceEmissionPlan::default());
+            assert!(current_source_reference_header_copy(&actual,LowerCtx{source_emission:&empty,..ctx}).is_none());
+            let mut mapped=ctx.facts.clone();
+            let binary=match target.optional_element_type().unwrap(){JavaType::Named{name,..}=>name,_=>panic!("actual named source")};
+            mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name:binary.clone(),rust_type_name:"ForeignHandle".into(),reference_identity_method:None,
+                provenance:crate::facts::FactProvenance::UserOverride,
+            });
+            assert!(current_source_reference_header_copy(&target,LowerCtx{facts:&mapped,..ctx}).is_none());
+            let mut binder=ctx.current_method_decl.unwrap().clone();binder.type_params.push(binary);
+            assert!(current_source_reference_header_copy(&target,LowerCtx{current_method_decl:Some(&binder),..ctx}).is_none(),
+                "an exact raw lexical binder with a dollar in its legal Java name is not a binary source alias");
+            let mut wrong=target.clone();wrong.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,true);
+            assert!(same_current_source_reference_headers(&actual,&wrong,ctx).is_none(),"shared allocation bit alone is not permission");
+            wrong=target.clone();wrong.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+            assert!(same_current_source_reference_headers(&actual,&wrong,ctx).is_none(),"complete physical slot qualifiers remain actual");
+            wrong=target.clone();wrong.nominal_java_ty=Some(JavaType::Named{name:"foreign.String".into(),args:Vec::new()});
+            assert!(current_source_reference_header_copy(&wrong,ctx).is_none());
+            wrong=target.clone();wrong.java_ty=JavaType::Nullable(Box::new(target.java_ty.clone()));
+            assert!(current_source_reference_header_copy(&wrong,ctx).is_none(),"no malformed double-null authority");
+            let value=RustExpr::Var("owned_header".into());
+            assert!(transport_current_source_reference_header(&value,&actual,&target,&Slot::Argument(target.clone()),
+                LowerCtx{representations:&raw,..ctx}).is_none(),"a coincidentally identical raw physical type is not source transport authority");
+            assert!(transport_current_source_reference_header(&value,&actual,&target,&Slot::Argument(target.clone()),
+                LowerCtx{facts:&mapped,..ctx}).is_none(),"current backend overrides veto transport too");
+            let mut generic=target.clone();
+            let payload=generic.optional_element_type().unwrap();
+            let JavaType::Named{name,..}=payload else{panic!("actual source payload")};
+            generic.java_ty=crate::types::nullable_java_type(JavaType::Named{name,args:vec![JavaType::Primitive(PrimitiveType::Int)]});
+            assert!(transport_current_source_reference_header(&value,&generic,&target,&Slot::Argument(target.clone()),ctx).is_none(),
+                "this concrete header recipe cannot authorize a generic source payload");
+            assert!(transport_current_source_reference_header(&value,&wrong,&target,&Slot::Argument(target.clone()),ctx).is_none(),
+                "malformed nested null shells never reach the ordinary converter");
+            for java in [JavaType::String,JavaType::Named{name:"java.lang.String".into(),args:Vec::new()}] {
+                assert!(current_source_reference_header_copy(&RustSlotShape::for_storage(java),ctx).is_none(),"native String has its independent recipe");
+            }
+        }
+        #[test]
+        fn source_local_field_and_getter_copies_preserve_header_without_payload_clone() {
+            let output=crate::translate_source(ORIGINAL);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+            let run=source_method(&output.rust,"QualifiedStringBindingProbe","run");
+            assert!(run.contains("holder.source = std::clone::Clone::clone(&source)"),"actual live-local store copies header: {run}");
+            assert!(run.contains("source_pass(holder.source_get())"),"retain the completed owning getter, not its field place: {run}");
+            assert!(!run.contains("source_pass(holder.source)"));
+            let source=r#"class FieldHeaderCopies {
+                static class Cell {int state;Cell(){state=7;}Cell touch(){state++;return this;}int read(){return state;}}
+                static int visits;Cell source;
+                static Cell pass(Cell value){return value;}
+                Cell get(){return source;}
+                static FieldHeaderCopies receiver(){visits++;FieldHeaderCopies h=new FieldHeaderCopies();h.source=new Cell();return h;}
+                static Cell fromFactory(){return pass(receiver().source);}
+                static Cell fromNullable(FieldHeaderCopies h){return pass(h.source);}
+                static int run(){FieldHeaderCopies holder=new FieldHeaderCopies();Cell source=new Cell();holder.source=source;
+                    Cell alias=pass(holder.source);if(alias!=source||alias.touch()!=source||source.read()!=8)return 1;
+                    holder.source=null;if(pass(holder.source)!=null||holder.get()!=null)return 2;
+                    try {fromNullable(null);return 4;}catch(NullPointerException expected){}
+                    Cell made=fromFactory();if(visits!=1||made.read()!=7)return 3;return 0;}
+            }"#;
+            let output=crate::translate_source(source);assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+            let run=source_method(&output.rust,"FieldHeaderCopies","run");
+            assert!(!run.contains("pass(holder.source)"),"direct field may not be moved from its owner: {run}");
+            let null_value="let __java_assigned_value = None::<std::rc::Rc<std::cell::RefCell<FieldHeaderCopies_Cell>>>;";
+            assert_eq!(run.matches(null_value).count(),1,"exact typed null is produced once: {run}");
+            let value_at=run.find(null_value).unwrap();
+            let start=run[..value_at].rfind("{ let __java_assignment_source_owner").expect("null assignment owner block");
+            let mut depth=0;let mut end=None;
+            for (offset,ch)in run[start..].char_indices() {
+                if ch=='{' {depth+=1;}
+                if ch=='}' {depth-=1;if depth==0 {end=Some(start+offset+1);break;}}
+            }
+            let block=&run[start..end.expect("balanced null assignment block")];
+            assert!(block[..value_at-start].contains("clone(&holder)"),"actual holder is retained for this same null store: {block}");
+            assert_eq!(block.matches("__java_assigned_value").count(),2,"single typed null definition flows to one store: {block}");
+            assert_eq!(block[block.find(null_value).unwrap()+null_value.len()..].trim(),
+                "__java_assignment_source_owner.borrow_mut().source = __java_assigned_value; }",
+                "the same typed null reaches the actual field without redefinition, wrapping, allocation or callback");
+            let factory=source_method(&output.rust,"FieldHeaderCopies","from_factory");
+            assert_eq!(factory.matches("FieldHeaderCopies::receiver(").count(),1,"receiver evaluation is not duplicated: {factory}");
+            assert!(factory.contains("Clone::clone"),"copy field header before temporary receiver expires: {factory}");
+            let nullable=source_method(&output.rust,"FieldHeaderCopies","from_nullable");
+            assert!(nullable.contains("NullPointerException")&&nullable.contains("ok_or_else"),"keep real nullable-receiver discharge: {nullable}");
+            assert!(!run.contains("borrow().clone()"),"never clone mutable source payload state: {run}");
+            let owned=crate::translate_source(include_str!("../tests/fixtures/SourceReferenceHeaderCopyProbe.java"));
+            assert!(!owned.diagnostics.has_errors(),"{:?}",owned.diagnostics);
+            let owned_run=source_method(&owned.rust,"SourceReferenceHeaderCopyProbe","run");
+            assert!(owned_run.contains("holder: SourceReferenceHeaderCopyProbe_OwnedHolder"),"keep actual stack parent: {owned_run}");
+            assert!(owned_run.contains("SourceReferenceHeaderCopyProbe::pass(std::clone::Clone::clone(&holder.value))"),
+                "the measured exact-ABI argument publisher now copies its positively proved field header: {owned_run}");
+            assert!(!owned_run.contains("SourceReferenceHeaderCopyProbe::pass(holder.value)"),"no partial owner move: {owned_run}");
+            assert!(!owned_run.contains("borrow().clone()"),"never duplicate Cell payload state");
+
+        }
+    }
 
     mod current_source_checked_cast_completion_contracts {
     use super::*;

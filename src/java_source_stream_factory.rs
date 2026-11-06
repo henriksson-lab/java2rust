@@ -863,15 +863,32 @@ fn original_unit_imports_are_closed(program: &Program) -> bool {
     })
 }
 fn selected_method_unit_imports_are_closed(
-    owner: &TypeDecl, method: &MethodDecl, prepared: &PreparedOriginalTypeReplay,
+    owner: &TypeDecl, method: &MethodDecl, current: &Program,
+    prepared: &PreparedOriginalTypeReplay,
 ) -> bool {
     let Some(context)=method.original_type_context.as_ref()else{return false;};
     let Some(id)=context.named_declaration_at(method.span,"method_declaration")else{return false;};
     let Some(selected)=prepared.selected_original_method(id)else{return false;};
-    selected.method.original_type_context==method.original_type_context
-        && JavaCallableKey::source_method_for_type(selected.owner,selected.method)
-            == JavaCallableKey::source_method_for_type(owner,method)
-        && original_unit_imports_are_closed(selected.unit)
+    if selected.method.original_type_context!=method.original_type_context {return false;}
+    // The current caller must still be the complete namespace that owns this
+    // saved source interpretation. A copied ID is not a namespace capability.
+    if current.package!=prepared.namespace().package
+        ||current.imports!=prepared.namespace().imports
+        ||!prepared.matches_current_declaration_census(current){return false;}
+    let (Some(saved_names),Some(current_names))=
+        (selected.owner.source_names.as_ref(),owner.source_names.as_ref())else{return false;};
+    let (Some(saved_owner),Some(current_owner))=
+        (saved_names.original_declaration.as_ref(),current_names.original_declaration.as_ref())else{return false;};
+    if saved_owner!=current_owner||saved_names.canonical!=current_names.canonical
+        ||saved_names.binary!=current_names.binary{return false;}
+    // Original unit nesting can be `Cursor` while resolution uses
+    // `Outer.Cursor`. Both are the same positively identified Java owner.
+    // Do not use the physical/dotted-name compatibility constructor here.
+    let saved_key=JavaCallableKey::source_method_for_owner(
+        crate::java_signature::JavaOwnerKey::resolved_source(saved_names.canonical.clone()),selected.method);
+    let current_key=JavaCallableKey::source_method_for_owner(
+        crate::java_signature::JavaOwnerKey::resolved_source(current_names.canonical.clone()),method);
+    saved_key==current_key&&original_unit_imports_are_closed(selected.unit)
 }
 
 /// Current body/header replay only. Callers must separately retain the opaque
@@ -981,7 +998,7 @@ pub(crate) fn selected_original_bodies_match_with_original_types(
         if methods.next().is_some() {
             decline!();
         }
-        if prepared.is_some_and(|prepared|!selected_method_unit_imports_are_closed(owner,method,prepared)){decline!();}
+        if prepared.is_some_and(|prepared|!selected_method_unit_imports_are_closed(owner,method,program,prepared)){decline!();}
         let Some(names) = owner.source_names.as_ref() else {
             decline!();
         };
@@ -1076,7 +1093,7 @@ impl KnownSourceFactorySite {
         facts: &crate::facts::FactSet,
             prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> Option<ReplayedKnownFactory<'a>> {
-        if prepared.is_some_and(|saved|program.package!=saved.namespace().package || program.imports!=saved.namespace().imports || !saved.matches_current_declaration_census(program) || !selected_method_unit_imports_are_closed(current_owner,method,saved)){return None;}
+        if prepared.is_some_and(|saved|program.package!=saved.namespace().package || program.imports!=saved.namespace().imports || !saved.matches_current_declaration_census(program) || !selected_method_unit_imports_are_closed(current_owner,method,program,saved)){return None;}
         let caller = &current_owner.source_names.as_ref()?.canonical;
         let ancestry = &facts.source_spliterator_ancestry;
         if ancestry.blocked_owners.contains(caller)
@@ -1780,7 +1797,7 @@ class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),
         assert_eq!(physical_factory_key.owner(),owner.name);
         assert_ne!(factory_key,physical_factory_key,"the packaged noncolliding fixture distinguishes canonical and compatibility owner keys");
         assert_eq!(factory_key.slot(),physical_factory_key.slot(),"owner choice does not change the actual method signature slot");
-        assert!(selected_method_unit_imports_are_closed(owner,method,&prepared));
+        assert!(selected_method_unit_imports_are_closed(owner,method,&current,&prepared));
         // The body consumer replays the protocol's action/split methods, while
         // the factory consumer has its separate known_factory_sites receipt.
         let cursor=owners.iter().find(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Cursor")).unwrap().0;
@@ -1794,7 +1811,7 @@ class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),
             let mut records=protocol_declaration.method_types.iter().filter(|record|record.declaration.slot()==key.slot()&&record.start==method.span.start()&&record.end==method.span.end());
             let record=records.next().expect("actual protocol body record selected by the production consumer");assert!(records.next().is_none());
             assert!(record.original_context.is_some());assert_eq!(record.original_context,method.original_type_context);
-            assert!(selected_method_unit_imports_are_closed(cursor,method,&prepared));
+            assert!(selected_method_unit_imports_are_closed(cursor,method,&current,&prepared));
         }
         assert!(!facts.source_spliterator_ancestry.declarations["replay.Api"].method_types.iter().any(|record|record.declaration.slot()==factory_key.slot()),"a factory callable must not be granted a protocol body record");
         assert!(!selected_original_bodies_match(&protocol_keys,"replay.Item",&current,&facts));
@@ -1812,7 +1829,7 @@ class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),
         let lease=prepared.selected_original_method(id).unwrap();assert!(original_unit_imports_are_closed(lease.unit));
         let client=owners.iter().find(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Client")).unwrap().0;
         let marker=client.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="marker"=>Some(method),_=>None}).unwrap();
-        assert!(!selected_method_unit_imports_are_closed(client,marker,&prepared),"a selected wildcard unit gains no new native helper permission");
+        assert!(!selected_method_unit_imports_are_closed(client,marker,&current,&prepared),"a selected wildcard unit gains no new native helper permission");
         let derived=owners.iter().find(|(ty,_)|ty.compiler_anonymous_origin.is_some()).unwrap().0;
         assert!(prepared.contains_current_anonymous_type(derived));
         let mut changed_derived=derived.clone();changed_derived.members.clear();assert!(!prepared.contains_current_anonymous_type(&changed_derived));
@@ -1838,5 +1855,110 @@ class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),
         let mut duplicate=current.clone();duplicate.types.push(derived.clone());
         assert!(!selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&duplicate,&facts,Some(&prepared)),"duplicate current valid wire owners must decline rather than be skipped twice");
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod original_declaring_owner_key_contracts {
+    use super::*;
+    const LIBRARY:&str=r#"package ownerproof;
+import java.util.Objects;
+import java.util.Spliterator;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
+interface Item {}
+class Holder {
+ static final class Cursor implements Spliterator<Item> {
+  Cursor(long n){}
+  public boolean tryAdvance(Consumer<? super Item> action){return false;}
+  public void forEachRemaining(Consumer<? super Item> action){}
+  public Spliterator<Item> trySplit(){return null;}
+  public long estimateSize(){return 0;}
+  public int characteristics(){return 0;}
+ }
+}
+class Api { Stream<Item> make(long n){return StreamSupport.stream(new Holder.Cursor(n),false);} }
+"#;
+    const PEER:&str="package ownerproof; import java.util.*; class Peer {int state;}";
+    const OTHER:&str="package ownerproof; class Other {static class Cursor {boolean tryAdvance(java.util.function.Consumer<? super Item> action){return false;}}}";
+    fn prepared(sources:&[&str])->(Program,crate::facts::FactSet,PreparedOriginalTypeReplay){
+        let parsed=sources.iter().map(|s|crate::parser::parse_java_source(s)).collect::<Vec<_>>();
+        assert!(parsed.iter().all(|p|!p.diagnostics.has_errors()));
+        let mut programs=parsed.into_iter().map(|p|p.program).collect::<Vec<_>>();
+        let receipt={let mut units=programs.iter_mut().zip(sources).map(|(p,s)|(p,*s)).collect::<Vec<_>>();
+            crate::original_string_type_binding::bind_raw_units_with_receipt(&mut units).expect("complete JVM-free original headers")};
+        for(p,s)in programs.iter_mut().zip(sources){crate::prepare_program_after_parse(p,s);}
+        {let mut units=programs.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut units);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);for p in &mut units{binders.normalize(p);}crate::resolve::normalize_native_optional_units(&mut units);}
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&programs.iter().collect::<Vec<_>>());
+        let mut namespace=Program::default();for p in &programs{crate::merge_program_context(&mut namespace,p.clone());}
+        let saved=receipt.seal_prepared(&namespace,&programs.iter().collect::<Vec<_>>(),crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,saved.clone()).unwrap();
+        let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,Default::default(),&symbols,&facts);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let current=crate::program_with_synthetic_local_capture_types(resolved.program,&resolved.facts);
+        (current,facts,saved)
+    }
+    fn owner<'a>(program:&'a Program,name:&str)->&'a TypeDecl{
+        let owners=all_types(program);let mut found=owners.into_iter().filter(|(t,_)|t.source_names.as_ref().is_some_and(|n|n.canonical==name));
+        let selected=found.next().expect("actual current named source owner").0;assert!(found.next().is_none());selected
+    }
+    fn method<'a>(owner:&'a TypeDecl,name:&str)->&'a MethodDecl{
+        let mut found=owner.members.iter().filter_map(|m|match m{Member::Method(m)if m.name==name=>Some(m),_=>None});let selected=found.next().unwrap();assert!(found.next().is_none());selected
+    }
+    #[test]
+    fn real_nested_declaring_owner_replays_in_complete_resolved_namespace(){
+        let(current,facts,saved)=prepared(&[LIBRARY,PEER]);
+        assert!(saved.matches_current_declaration_census(&current));assert!(!original_unit_imports_are_closed(&current),"unrelated peer wildcard is genuinely present");
+        let cursor=owner(&current,"ownerproof.Holder.Cursor");let advance=method(cursor,"tryAdvance");
+        let id=advance.original_type_context.as_ref().unwrap().named_declaration_at(advance.span,"method_declaration").unwrap();
+        let selected=saved.selected_original_method(id).unwrap();
+        assert_eq!(selected.owner.name,"Cursor");assert_eq!(cursor.name,"Holder.Cursor","actual resolver supplies the merged lexical owner");
+        assert_ne!(JavaCallableKey::source_method_for_type(selected.owner,selected.method),JavaCallableKey::source_method_for_type(cursor,advance),"actual former failed predicate");
+        assert_ne!(JavaCallableKey::source_method_in_program(selected.unit,selected.owner,selected.method),JavaCallableKey::source_method_in_program(&current,cursor,advance),"generic dotted-name API is intentionally not changed");
+        assert!(selected_method_unit_imports_are_closed(cursor,advance,&current,&saved));
+        let keys=["tryAdvance","forEachRemaining","trySplit"].map(|name|JavaCallableKey::source_method_for_type(cursor,method(cursor,name)));
+        assert!(selected_original_bodies_match_with_original_types(&keys,"ownerproof.Item",&current,&facts,Some(&saved)),"full body/header/census and original selected-unit import proof retained");
+        let api=owner(&current,"ownerproof.Api");let make=method(api,"make");
+        let sites=&facts.source_spliterator_ancestry.declarations["ownerproof.Api"].known_factory_sites;
+        assert_eq!(sites.len(),1);let site=&sites[0];assert_eq!(site.provider_owner,"ownerproof.Holder.Cursor");
+        let Some(Stmt::Return(Some(call)))=make.body.as_ref().and_then(|b|b.statements.last())else{panic!("original real source factory")};
+        assert!(site.replay_with_original_types(call,api,make,&current,&facts,Some(&saved)).is_some(),"separate factory lease still checks the actual constructor and caller");
+    }
+    #[test]
+    fn same_leaf_copied_context_stale_namespace_and_imports_never_mint_owner_identity(){
+        let(current,facts,saved)=prepared(&[LIBRARY,PEER,OTHER]);let cursor=owner(&current,"ownerproof.Holder.Cursor");let advance=method(cursor,"tryAdvance");
+        let other=owner(&current,"ownerproof.Other.Cursor");
+        assert!(!selected_method_unit_imports_are_closed(other,advance,&current,&saved),"copied base method context cannot authorize another declaring type");
+        let mut no_id=cursor.clone();no_id.source_names.as_mut().unwrap().original_declaration=None;
+        assert!(!selected_method_unit_imports_are_closed(&no_id,advance,&current,&saved));
+        let mut alias=cursor.clone();alias.source_names.as_mut().unwrap().binary.push_str("Stale");
+        assert!(!selected_method_unit_imports_are_closed(&alias,advance,&current,&saved));
+        let mut changed_method=advance.clone();changed_method.modifiers.push(crate::java_ir::Modifier::Static);
+        assert!(!selected_method_unit_imports_are_closed(cursor,&changed_method,&current,&saved),"method staticness remains in the exact key");
+        changed_method=advance.clone();changed_method.params.clear();
+        assert!(!selected_method_unit_imports_are_closed(cursor,&changed_method,&current,&saved),"arity and erased parameter slot remain exact");
+        let mut changed=current.clone();changed.types.retain(|t|!t.source_names.as_ref().is_some_and(|n|n.canonical=="ownerproof.Peer"));
+        assert!(!selected_method_unit_imports_are_closed(cursor,advance,&changed,&saved),"an unrelated omitted peer invalidates the complete namespace");
+        let mut changed=current.clone();changed.imports.clear();assert!(!selected_method_unit_imports_are_closed(cursor,advance,&changed,&saved));
+        let mut duplicate=current.clone();duplicate.types.push(cursor.clone());assert!(!selected_method_unit_imports_are_closed(cursor,advance,&duplicate,&saved));
+        let keys=["tryAdvance","forEachRemaining","trySplit"].map(|name|JavaCallableKey::source_method_for_type(cursor,method(cursor,name)));
+        let mut changed=current.clone();
+        fn mutate(types:&mut[TypeDecl]){for t in types{if t.source_names.as_ref().is_some_and(|n|n.canonical=="ownerproof.Holder.Cursor"){
+            for m in &mut t.members{if let Member::Method(m)=m{if m.name=="tryAdvance"{m.body.as_mut().unwrap().statements.clear();}}}
+        }for m in &mut t.members{if let Member::Type(t)=m{mutate(std::slice::from_mut(t));}}}}
+        mutate(&mut changed.types);
+        assert!(!selected_original_bodies_match_with_original_types(&keys,"ownerproof.Item",&changed,&facts,Some(&saved)),"canonical owner does not certify changed current body");
+        let mut header=current.clone();
+        fn change_header(types:&mut[TypeDecl]){for t in types{if t.source_names.as_ref().is_some_and(|n|n.canonical=="ownerproof.Holder.Cursor"){t.implements.clear();}for m in &mut t.members{if let Member::Type(t)=m{change_header(std::slice::from_mut(t));}}}}
+        change_header(&mut header.types);
+        assert!(!selected_original_bodies_match_with_original_types(&keys,"ownerproof.Item",&header,&facts,Some(&saved)),"canonical owner does not certify a changed source hierarchy/header");
+
+        let(wild,_,wild_saved)=prepared(&[&LIBRARY.replace("import java.util.Objects;","import java.util.*;")]);
+        let wild_cursor=owner(&wild,"ownerproof.Holder.Cursor");assert!(!selected_method_unit_imports_are_closed(wild_cursor,method(wild_cursor,"tryAdvance"),&wild,&wild_saved),"the selected original wildcard unit remains explicitly declined");
+        let(_,_,foreign)=prepared(&[&LIBRARY.replace("Cursor(long n){}","Cursor(long n){long unused=n;}")]);
+        assert!(!selected_method_unit_imports_are_closed(cursor,advance,&current,&foreign),"a same-spelled but different original universe cannot certify this source");
     }
 }

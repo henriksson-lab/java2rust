@@ -9651,12 +9651,17 @@ pub(crate) fn method_function_shell_with_facts_exception_plan_and_support_contex
     });
     let needs_lifetime =
         method_needs_borrowed_return_lifetime(ty, method, signatures, facts, contract);
+    let source_projection = method.type_params.starts_with(&contract.declaration.type_params)
+        .then(|| signatures.method_generic_retained_ordinals(contract.declaration_owner, contract.declaration))
+        .flatten();
     let retained_type_param_indices = method
         .type_params
         .iter()
         .enumerate()
         .filter_map(|(index, type_param)| {
-            (!method_type_param_is_checked_exception_only(method, index, type_param))
+            let retained = source_projection.is_none_or(|ordinals|
+                index >= contract.declaration.type_params.len() || ordinals.contains(&index));
+            (retained && !method_type_param_is_checked_exception_only(method, index, type_param))
                 .then_some(index)
         })
         .collect::<Vec<_>>();

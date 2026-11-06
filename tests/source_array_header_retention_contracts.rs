@@ -63,3 +63,42 @@ fn reference_array_typed_clone_runtime() {
 #[test]fn qualified_string_source_and_native_production(){production(include_str!("fixtures/QualifiedStringBindingProbe.java"),"QualifiedStringBindingProbe");}
 #[test]fn qualified_string_overload_binding_standalone(){standalone(include_str!("fixtures/StringOverloadBindingProbe.java"),"StringOverloadBindingProbe");}
 #[test]fn qualified_string_overload_binding_production(){production(include_str!("fixtures/StringOverloadBindingProbe.java"),"StringOverloadBindingProbe");}
+
+
+// Reference-copy diagnostic only: original tests/oracles above stay unchanged.
+const SOURCE_REFERENCE_COPY: &str = include_str!("fixtures/SourceReferenceHeaderCopyProbe.java");
+fn source_reference_copy_owned_parent_layout(rust: &str) {
+    // Select this source owner before its method; helpers reuse common names.
+    let owner=rust.find("impl SourceReferenceHeaderCopyProbe {").expect("actual source owner impl");
+    let body=&rust[owner..];let run=body.find("pub fn run(").expect("actual source run");
+    let run=&body[run..];let end=run.find("pub fn main").unwrap_or(run.len());let run=&run[..end];
+    assert!(run.contains("holder: SourceReferenceHeaderCopyProbe_OwnedHolder"),
+        "the first parent must be an owned stack payload, not accidentally shared by receiver helpers: {run}");
+    assert!(run.contains("Clone::clone(&holder.value)"),
+        "direct field rvalue snapshots canonical child header without consuming parent: {run}");
+    assert!(!run.contains("::pass(holder.value)"),"no partial parent move: {run}");
+}
+#[test]
+fn source_reference_header_copy_owned_parent_standalone() {
+    let translated=new_java2rust::translate_source(SOURCE_REFERENCE_COPY);
+    assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+    source_reference_copy_owned_parent_layout(&translated.rust);
+    let tests=Box::leak(format!("{}\n#[test]fn source_reference_headers(){{source_header_probe::check();}}\n",
+        probe_adapter("SourceReferenceHeaderCopyProbe")).into_boxed_str());
+    common::cargo_verify_generated_modules_with_edition("SourceReferenceHeaderCopyProbe",
+        vec![common::GeneratedCrateModule{name:"fixture",rust:translated.rust,tests}],"test","2021");
+}
+#[test]
+fn source_reference_header_copy_owned_parent_production() {
+    let (observed,dir)=common::cargo_observe_translated_batch_sources("SourceReferenceHeaderCopyProbe",
+        &[new_java2rust::BatchSource::new("SourceReferenceHeaderCopyProbe.java",SOURCE_REFERENCE_COPY)],
+        &format!("use translated::*;\n{}\nfn main(){{source_header_probe::run_main();}}",probe_adapter("SourceReferenceHeaderCopyProbe")));
+    assert_eq!(observed.stdout,"0\n");
+    let generated=dir.join("out/generated-raw-before-support-strip");
+    let mut owners=std::fs::read_dir(&generated).expect("actual production source outputs")
+        .map(|entry|entry.unwrap().path()).filter(|path|path.extension().is_some_and(|ext|ext=="rs"))
+        .filter_map(|path|{let rust=std::fs::read_to_string(path).unwrap();
+            rust.contains("impl SourceReferenceHeaderCopyProbe {").then_some(rust)}).collect::<Vec<_>>();
+    assert_eq!(owners.len(),1,"exact actual source owner output");
+    source_reference_copy_owned_parent_layout(&owners.pop().unwrap());
+}
