@@ -1626,6 +1626,11 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
                 | NativeJavaStaticMethod::IntegralToString { .. }
                 | NativeJavaStaticMethod::FloatingToString { .. }
                 | NativeJavaStaticMethod::CharacterToString,
+        }
+        | CallTargetPlan::NativeCollectionStatic {
+            method:
+                NativeCollectionStaticMethod::ArraysToString
+                | NativeCollectionStaticMethod::ArraysDeepToString,
         } => Some(LoweredType::Slot(Box::new(
             crate::shape_projection::owned_string_value_shape(),
         ))),
@@ -4909,6 +4914,19 @@ fn static_utility_owner_call_target<'a>(
     }
     if crate::stdlib::is_known_object_inherited_method(name, arg_count) {
         return None;
+    }
+    if arg_count == 1
+        && let Some(abi) = crate::java_number_plan::native_floating_bits_member_with_env(
+            receiver_name, name, types, facts,
+        )
+        && !resolved_static_owner_shadows_native_owner(
+            resolved, receiver_name, abi.rust_owner, types, facts,
+        )
+    {
+        return Some(CallTargetPlan::StaticOwner {
+            owner: rust_static_owner_type_name_with_facts(abi.rust_owner, facts),
+            rust_name: abi.rust_name.to_string(),
+        });
     }
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
     if let Some(CallTargetPlan::NativeJavaStatic { method: method @ NativeJavaStaticMethod::BoxedNumericTextFactory { .. } }) =
@@ -12015,6 +12033,53 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn selected_array_text_calls_publish_native_string_results_without_operand_inference() {
+        for method in [
+            NativeCollectionStaticMethod::ArraysToString,
+            NativeCollectionStaticMethod::ArraysDeepToString,
+        ] {
+            let target = CallTargetPlan::NativeCollectionStatic { method };
+            let shape = native_java_call_lowered_type(&target)
+                .expect("selected array text factories return a Java String")
+                .into_slot_shape();
+            assert_eq!(shape.java_ty, JavaType::String);
+            assert_eq!(shape.ownership, crate::slot_shape::OwnershipShape::Owned);
+            assert_eq!(shape.view, crate::slot_shape::ViewShape::Native);
+            assert!(shape.optional_element_type().is_none());
+            // Call argument erasure must use the selected result carrier even
+            // when operand inference is unavailable (for example a retained
+            // primitive stream operation). Both Object domains retain the
+            // native String reference through the normal sequence adapter.
+            for synchronized in [false, true] {
+                let mut object = RustSlotShape::conservative(
+                    crate::parser::parse_hierarchy_type("java.lang.Object"));
+                object.dispatch = crate::slot_shape::DispatchShape::ErasedObject;
+                object.native_allocation = crate::storage_strategy::StoragePlacement::new(
+                    synchronized, false, synchronized);
+                let erasure = crate::conversion_plan::shape_coercion_plan_with_facts(
+                    &shape, &object, &FactSet::default());
+                assert_eq!(erasure.sequence_erasure(), Some(
+                    crate::conversion_plan::SequenceErasurePolicy {
+                        kind: crate::conversion_plan::SequenceErasureKind::Native,
+                        synchronized,
+                    }));
+                assert!(erasure.unsupported_diagnostics().is_empty(), "{erasure:?}");
+            }
+            // The output descriptor does not authorize input shapes or consume
+            // operand/callback errors through a new plain-result assertion.
+            assert_eq!(intrinsic_call_result_abi(&target), None);
+        }
+        for method in [
+            NativeCollectionStaticMethod::ArraysCopyOf,
+            NativeCollectionStaticMethod::ArraysCopyOfRange,
+        ] {
+            let target = CallTargetPlan::NativeCollectionStatic { method };
+            assert!(native_java_call_lowered_type(&target).is_none(),
+                "argument-dependent array factories do not acquire String output authority");
+        }
     }
 
     #[test]

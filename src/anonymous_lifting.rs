@@ -129,15 +129,77 @@ pub(crate) fn scope_a_snapshot_shape(members:&[Member])->bool{
 pub(crate) fn lift_stateless_anonymous(program:&mut Program,context:Option<&VerifiedAnonymousClassContext>)->AnonymousLiftReport{
     let Some(context)=context else{return AnonymousLiftReport::default()};
     let universe=Arc::new(context.clone());let original=program.clone();let mut report=AnonymousLiftReport::default();
-    for ty in &mut program.types {lift_type(ty,&original,&[],&universe,&mut report);}
+    let mut interfaces=Vec::new();all_types(&original.types,&mut interfaces);
+    for ty in &mut program.types {lift_type(ty,&interfaces,&[],&universe,&mut report);}
     report
 }
+/// Cross-unit discovery is one atomic preparation step, not a reusable alias
+/// index. The receipt proves the complete current post-bind trees and texts;
+/// the independent anonymous universe proves the original constructor sites.
+/// Summary units participate in freshness but cannot authorize a source trait.
+pub(crate) fn lift_stateless_anonymous_units(
+    units: &mut [(&mut Program, &str, crate::original_java_authority::OriginalTypeUnitRole)],
+    receipt: &crate::original_string_type_binding::OriginalTypeCensusReceipt,
+    context: Option<&VerifiedAnonymousClassContext>,
+) -> Result<AnonymousLiftReport, String> {
+    let Some(context) = context else { return Ok(AnonymousLiftReport::default()); };
+    let current = units.iter().map(|(program, source, _)| (&**program, *source)).collect::<Vec<_>>();
+    if !receipt.matches_current_bound_units(&current) {
+        return Err("anonymous interface lookup requires the complete current bound-unit census".into());
+    }
+    context.validate_original_sources(&current.iter().map(|(_, source)| *source).collect::<Vec<_>>())?;
+    let eligible = units.iter().map(|(program, _, role)| (&**program, *role)).collect::<Vec<_>>();
+    let namespace = exact_interface_namespace(&eligible)?;
+    // This catalogue is already flat. Recursing into cloned enclosing
+    // interfaces would count an original nested declaration twice.
+    let interfaces = namespace.types.iter().collect::<Vec<_>>();
+    let universe = Arc::new(context.clone());
+    let mut report = AnonymousLiftReport::default();
+    // All snapshots/catalogue checks precede mutation, while the exclusive
+    // whole-census borrow prevents replacement of another original peer.
+    for (program, _, role) in units {
+        if *role == crate::original_java_authority::OriginalTypeUnitRole::Summary { continue; }
+        for ty in &mut program.types {
+            lift_type(ty, &interfaces, &[], &universe, &mut report);
+        }
+    }
+    Ok(report)
+}
+
+fn exact_interface_namespace(
+    units: &[(&Program, crate::original_java_authority::OriginalTypeUnitRole)],
+) -> Result<Program, String> {
+    use std::collections::BTreeMap;
+    let mut owners = BTreeMap::new();
+    let mut namespace = Program::default();
+    for (unit, (program, role)) in units.iter().enumerate() {
+        let mut types = Vec::new();
+        all_types(&program.types, &mut types);
+        for (position, ty) in types.into_iter().enumerate() {
+            let names = ty.source_names.as_ref().ok_or("anonymous peer lacks original source names")?;
+            let declaration = names.original_declaration.as_ref().ok_or("anonymous peer lacks original declaration identity")?;
+            for owner in [&names.canonical, &names.binary] {
+                if let Some(previous) = owners.insert(owner.clone(), (unit, position, declaration.clone())) {
+                    if previous != (unit, position, declaration.clone()) {
+                        return Err(format!("anonymous interface census has duplicate original owner: {owner}"));
+                    }
+                }
+            }
+            if *role != crate::original_java_authority::OriginalTypeUnitRole::Summary
+                && ty.kind == TypeKind::Interface {
+                // Keep the entire declaration. interface_for still checks the
+                // selected SOURCE descriptor, arity, bases and method bodies.
+                namespace.types.push(ty.clone());
+            }
+        }
+    }
+    Ok(namespace)
+}
 fn all_types<'a>(types:&'a [TypeDecl],out:&mut Vec<&'a TypeDecl>){for ty in types{out.push(ty);for m in &ty.members{if let Member::Type(child)=m{all_types(std::slice::from_ref(child),out);}}}}
-fn interface_for<'a>(program:&'a Program,descriptor:&str)->Option<&'a TypeDecl>{
+fn interface_for<'a>(types:&[&'a TypeDecl],descriptor:&str)->Option<&'a TypeDecl>{
     let rest=descriptor.strip_prefix("DECLARED[")?;let(owner,tail)=rest.split_once(';')?;
     if tail!="module=;origin=SOURCE;args=[]]"{return None;}
-    let mut types=Vec::new();all_types(&program.types,&mut types);
-    let mut matches=types.into_iter().filter(|ty|ty.kind==TypeKind::Interface&&ty.source_names.as_ref().is_some_and(|n|n.canonical==owner||n.binary==owner));
+    let mut matches=types.iter().copied().filter(|ty|ty.kind==TypeKind::Interface&&ty.source_names.as_ref().is_some_and(|n|n.canonical==owner||n.binary==owner));
     let ty=matches.next()?;if matches.next().is_some()||!ty.type_params.is_empty()||!ty.extends.is_none()||!ty.implements.is_empty(){return None;}
     ty.members.iter().all(|m|matches!(m,Member::Method(f)if f.body.is_none()&&f.type_params.is_empty())).then_some(ty)
 }
@@ -254,14 +316,14 @@ fn stateless_block(block:&Block,bound:&mut std::collections::BTreeMap<String,Jav
         };if !good{return false;}
     }true
 }
-fn lift_expression(expr:&mut Expr,program:&Program,frames:&[&TypeDecl],static_context:bool,outer:&BTreeSet<String>,universe:&Arc<VerifiedAnonymousClassContext>,out:&mut Vec<TypeDecl>,report:&mut AnonymousLiftReport){
+fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],static_context:bool,outer:&BTreeSet<String>,universe:&Arc<VerifiedAnonymousClassContext>,out:&mut Vec<TypeDecl>,report:&mut AnonymousLiftReport){
     if let Expr::New{body:Some(_),..}=expr{
         let candidate=(||{
             if !static_context{return None;}
             let Expr::New{origin,qualifier,args,body:Some(members),..}= &*expr else{return None};
             if qualifier.is_some()||!args.is_empty()||!origin.matches_parsed_structure(expr){return None;}
             let verified=universe.class_for_new(expr)?.clone();
-            let interface=if verified.base_descriptor()=="DECLARED[java.lang.Object;module=java.base;origin=CLASS;args=[]]"{None}else{Some(interface_for(program,verified.base_descriptor())?)};
+            let interface=if verified.base_descriptor()=="DECLARED[java.lang.Object;module=java.base;origin=CLASS;args=[]]"{None}else{Some(interface_for(interfaces,verified.base_descriptor())?)};
             let methods=stateless_members(members,outer,frames,&verified)?;
             let lexical_static_fields=collect_lexical_static_fields(members,frames)?;
             if let Some(interface)=interface{
@@ -283,21 +345,21 @@ fn lift_expression(expr:&mut Expr,program:&Program,frames:&[&TypeDecl],static_co
         }else{report.pending+=1;}
         // Do not rewrite a pending anonymous body out from under an existing
         // complete-body modeled adapter. Arguments belong to the outer frame.
-        if let Expr::New{qualifier,args,..}=expr{if let Some(q)=qualifier{lift_expression(q,program,frames,static_context,outer,universe,out,report);}for a in args{lift_expression(a,program,frames,static_context,outer,universe,out,report);}}
+        if let Expr::New{qualifier,args,..}=expr{if let Some(q)=qualifier{lift_expression(q,interfaces,frames,static_context,outer,universe,out,report);}for a in args{lift_expression(a,interfaces,frames,static_context,outer,universe,out,report);}}
         return;
     }
-    walk_expr_children(expr,&mut |e|lift_expression(e,program,frames,static_context,outer,universe,out,report));
+    walk_expr_children(expr,&mut |e|lift_expression(e,interfaces,frames,static_context,outer,universe,out,report));
 }
-fn lift_type(ty:&mut TypeDecl,program:&Program,outer_frames:&[&TypeDecl],universe:&Arc<VerifiedAnonymousClassContext>,report:&mut AnonymousLiftReport){
+fn lift_type(ty:&mut TypeDecl,interfaces:&[&TypeDecl],outer_frames:&[&TypeDecl],universe:&Arc<VerifiedAnonymousClassContext>,report:&mut AnonymousLiftReport){
     if ty.compiler_anonymous_origin.is_some(){return;}
     let original=ty.clone();let mut frames=outer_frames.to_vec();frames.push(&original);let mut generated=Vec::new();
     for member in &mut ty.members{match member{
-        Member::Type(child)=>lift_type(child,program,&frames,universe,report),
+        Member::Type(child)=>lift_type(child,interfaces,&frames,universe,report),
         Member::Method(method)=>if let Some(body)=&mut method.body{
             let mut names=method.params.iter().flat_map(|p|[p.name.clone(),p.source_name.clone()]).collect::<BTreeSet<_>>();collect_bindings(body,&mut names);
-            walk_block_exprs(body,&mut |expr|lift_expression(expr,program,&frames,method.modifiers.contains(&Modifier::Static)&&method.type_params.is_empty(),&names,universe,&mut generated,report));
+            walk_block_exprs(body,&mut |expr|lift_expression(expr,interfaces,&frames,method.modifiers.contains(&Modifier::Static)&&method.type_params.is_empty(),&names,universe,&mut generated,report));
         },
-        Member::Field(field)=>if let Some(expr)=&mut field.initializer{lift_expression(expr,program,&frames,field.modifiers.contains(&Modifier::Static),&BTreeSet::new(),universe,&mut generated,report);},
+        Member::Field(field)=>if let Some(expr)=&mut field.initializer{lift_expression(expr,interfaces,&frames,field.modifiers.contains(&Modifier::Static),&BTreeSet::new(),universe,&mut generated,report);},
         _=>{},
     }}
     ty.members.extend(generated.into_iter().map(Member::Type));
@@ -496,4 +558,111 @@ pub(crate) fn emitted_namespace_conflicts(file:&crate::rust_ir::RustFile,program
 fn lifted_type_rust_names(program:&Program)->BTreeSet<String>{
     let mut types=Vec::new();all_types(&program.types,&mut types);
     types.into_iter().filter_map(|t|t.compiler_anonymous_origin.as_ref().map(|o|o.rust_owner.clone())).collect()
+}
+
+#[cfg(test)]
+mod cross_unit_anonymous_census_contracts {
+    use super::*;
+    use crate::original_java_authority::{OriginalEncoding, OriginalTypeUnitRole as Role, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment};
+    use crate::original_string_type_binding::OriginalTypeCensusReceipt;
+
+    fn owned_units(inputs: &[(&str, &str)]) -> (std::path::PathBuf, Vec<Program>, VerifiedAnonymousClassContext) {
+        let root = std::env::temp_dir().join(format!("java2rust-anonymous-census-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let parsed = inputs.iter().map(|(_, text)| {
+            let unit = crate::parser::parse_java_source(text);
+            assert!(!unit.diagnostics.has_errors(), "{:?}", unit.diagnostics);
+            unit
+        }).collect::<Vec<_>>();
+        let paths = inputs.iter().map(|(name, text)| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        }).collect::<Vec<_>>();
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(), source_files: paths.clone(),
+            encoding: OriginalEncoding::Utf8, workspace: root.join("owned"),
+        }).unwrap());
+        let units = paths.into_iter().zip(&parsed).collect::<Vec<_>>();
+        let context = environment.anonymous_class_context(&units).unwrap();
+        (root, parsed.into_iter().map(|unit| unit.program).collect(), context)
+    }
+    fn bind(programs: &mut [Program], texts: &[&str]) -> OriginalTypeCensusReceipt {
+        let mut units = programs.iter_mut().zip(texts).map(|(p, source)| (p, *source)).collect::<Vec<_>>();
+        crate::original_string_type_binding::bind_raw_units_with_receipt(&mut units).unwrap()
+    }
+    fn lift(programs: &mut [Program], texts: &[&str], roles: &[Role], receipt: &OriginalTypeCensusReceipt, context: Option<&VerifiedAnonymousClassContext>) -> Result<AnonymousLiftReport, String> {
+        assert_eq!(programs.len(), texts.len()); assert_eq!(texts.len(), roles.len());
+        let mut units = programs.iter_mut().zip(texts).zip(roles).map(|((p, source), role)| (p, *source, *role)).collect::<Vec<_>>();
+        lift_stateless_anonymous_units(&mut units, receipt, context)
+    }
+    fn lifted(programs: &[Program]) -> Vec<&TypeDecl> {
+        let mut types = Vec::new();
+        for program in programs { all_types(&program.types, &mut types); }
+        types.into_iter().filter(|ty| ty.compiler_anonymous_origin.is_some()).collect()
+    }
+
+    #[test]
+    fn exact_owned_cross_unit_marker_keeps_source_shadow_summary_and_stateless_limits() {
+        let inputs = [
+            ("p/Marker.java", "package p; public interface Marker {}"),
+            ("p/Outer.java", "package p; public interface Outer { interface Inner {} }"),
+            ("p/Extras.java", "package p; interface Generic<T> {} interface WithDefault { default int value(){return 1;} } interface Parent {} interface Child extends Parent {} interface IntMarker { int value(); }"),
+            ("p/Client.java", "package p; class Client { static Marker marker(){return new Marker(){};} static Object nested(){return new Outer.Inner(){};} static Object outer(){return new Outer(){};} static Object generic(){return new Generic<Integer>(){};} static Object defaults(){return new WithDefault(){};} static Object inherited(){return new Child(){};} static Object captured(int x){return new IntMarker(){public int value(){return x;}};} } class Shadow { static class Marker {} static Object make(){return new Marker(){};} }"),
+            ("q/Marker.java", "package q; public interface Marker {}"),
+        ];
+        let texts = inputs.iter().map(|(_, text)| *text).collect::<Vec<_>>();
+        let (root, mut programs, context) = owned_units(&inputs);
+        let receipt = bind(&mut programs, &texts);
+        let original = programs.clone();
+        let roles = [Role::Context, Role::Context, Role::Context, Role::Primary, Role::Primary];
+        assert_eq!(lift(&mut programs, &texts, &roles, &receipt, None).unwrap().lifted, 0, "TYPE completion alone grants no anonymous authority");
+        assert_eq!(programs, original);
+        let mut summary_only = programs.clone();
+        let summary_roles = [Role::Summary, Role::Summary, Role::Context, Role::Primary, Role::Primary];
+        let report = lift(&mut summary_only, &texts, &summary_roles, &receipt, Some(&context)).unwrap();
+        assert_eq!(report.lifted, 0, "q.Marker cannot stand in for selected p.Marker, and summaries grant no trait permission");
+        assert!(lifted(&summary_only).is_empty());
+        let report = lift(&mut programs, &texts, &roles, &receipt, Some(&context)).unwrap();
+        assert_eq!(report.lifted, 2, "{report:?}");
+        assert_eq!(report.pending, 6, "enclosing interface with nested declaration, generic, default, inherited, capturing and source-class-shadow constructions remain pending");
+        let ready = lifted(&programs); assert_eq!(ready.len(), 2);
+        assert_eq!(ready.iter().map(|ty| ty.implements.clone()).collect::<Vec<_>>(), vec![vec!["p.Marker".to_owned()], vec!["p.Outer.Inner".to_owned()]]);
+        for ty in &ready {
+            let origin = ty.compiler_anonymous_origin.as_ref().unwrap();
+            assert!(origin.current_type_matches(ty));
+            assert!(origin.original_members.is_empty());
+        }
+        assert!(ready[1].compiler_anonymous_origin.as_ref().unwrap().verified.base_descriptor().contains("origin=SOURCE;args=[]"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn current_full_anonymous_census_rejects_duplicate_stale_substituted_and_reordered_peers() {
+        let inputs = [("p/Marker.java", "package p; public interface Marker {}"), ("p/Client.java", "package p; class Client { static Marker make(){return new Marker(){};} }")];
+        let texts = inputs.iter().map(|(_, text)| *text).collect::<Vec<_>>();
+        let (root, mut programs, context) = owned_units(&inputs);
+        let receipt = bind(&mut programs, &texts);
+        let original = programs.clone(); let roles = [Role::Context, Role::Primary];
+        assert!(exact_interface_namespace(&[(&original[0], Role::Context), (&original[0], Role::Primary)]).is_err(), "even a duplicated exact declaration cannot become two original unit owners");
+        let mut substituted = original.clone(); substituted[0].types[0].kind = TypeKind::Class;
+        let before = substituted.clone();
+        assert!(lift(&mut substituted, &texts, &roles, &receipt, Some(&context)).is_err());
+        assert_eq!(substituted, before, "all census validation precedes mutation");
+        let mut changed = original.clone(); changed[0].types[0].type_params.push("T".into());
+        let before = changed.clone();
+        assert!(lift(&mut changed, &texts, &roles, &receipt, Some(&context)).is_err()); assert_eq!(changed, before);
+        let mut reordered = vec![original[1].clone(), original[0].clone()];
+        assert!(lift(&mut reordered, &[texts[1], texts[0]], &[Role::Primary, Role::Context], &receipt, Some(&context)).is_err());
+        let mut changed_text = original.clone();
+        assert!(lift(&mut changed_text, &["package p; public interface Marker { }", texts[1]], &roles, &receipt, Some(&context)).is_err());
+        let mut omitted = vec![original[1].clone()];
+        assert!(lift(&mut omitted, &[texts[1]], &[Role::Primary], &receipt, Some(&context)).is_err());
+        std::fs::write(root.join(inputs[0].0), "package p; public interface Changed {}").unwrap();
+        let mut stale = original.clone();
+        assert!(lift(&mut stale, &texts, &roles, &receipt, Some(&context)).is_err(), "an unchanged receipt cannot bypass live owned-environment source freshness");
+        assert_eq!(stale, original);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

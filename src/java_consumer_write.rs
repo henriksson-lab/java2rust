@@ -1,5 +1,6 @@
 //! Selected source-protocol Consumer WRITE inputs. Original declaration
 //! authority and final transport permission are deliberately separate.
+use crate::original_string_type_binding::PreparedOriginalTypeReplay;
 use crate::{
     facts::FactSet,
     instantiated_native_ancestry::{BoundOwner, BoundType},
@@ -514,23 +515,30 @@ impl SelectedSourceWriteRequirement {
             .then(|| ViewShape::NativeConsumerWrite(Box::new(self.witness.action.clone())))
     }
     pub(crate) fn current(&self, program: &Program, facts: &FactSet) -> bool {
+        self.current_with_original_types(program,facts,None)
+    }
+    pub(crate) fn current_with_original_types(&self, program: &Program, facts: &FactSet, prepared: Option<&PreparedOriginalTypeReplay>) -> bool {
         let keys = [
             self.witness.actions[0].clone(),
             self.witness.actions[1].clone(),
             self.witness.split.clone(),
         ];
         self.witness.original_authority_current(facts)
-            && crate::java_source_stream_factory::selected_original_bodies_match(
+            && crate::java_source_stream_factory::selected_original_bodies_match_with_original_types(
                 &keys,
                 &self.witness.action.original_item_owner,
                 program,
                 facts,
+                prepared,
             )
     }
     /// Only the exact known birth returned directly as its original native
     /// Stream<I> declaration can seed the caller's child nullability. Object,
     /// foreign/source Stream and opaque ingress declarations gain no schema.
     pub(crate) fn nullable_factory_returns(&self,program:&Program,facts:&FactSet)->Vec<JavaCallableKey>{
+        self.nullable_factory_returns_with_original_types(program,facts,None)
+    }
+    pub(crate) fn nullable_factory_returns_with_original_types(&self,program:&Program,facts:&FactSet, prepared: Option<&PreparedOriginalTypeReplay>)->Vec<JavaCallableKey>{
         if !self.item_nullable {return vec![];}
         let sites=facts.source_spliterator_ancestry.declarations.values()
             .flat_map(|decl|decl.known_factory_sites.iter())
@@ -538,18 +546,18 @@ impl SelectedSourceWriteRequirement {
                 &&site.provider_owner==self.witness.original_provider
                 &&site.declared_stream_item_owner()==Some(self.witness.action.original_item_owner.as_str()))
             .collect::<Vec<_>>();
-        fn visit(ty:&TypeDecl,sites:&[&crate::java_source_stream_factory::KnownSourceFactorySite],program:&Program,facts:&FactSet,out:&mut Vec<JavaCallableKey>){
+        fn visit(ty:&TypeDecl,sites:&[&crate::java_source_stream_factory::KnownSourceFactorySite],program:&Program,facts:&FactSet,prepared:Option<&PreparedOriginalTypeReplay>,out:&mut Vec<JavaCallableKey>){
             for member in &ty.members {match member {
-                Member::Type(child)=>visit(child,sites,program,facts,out),
+                Member::Type(child)=>visit(child,sites,program,facts,prepared,out),
                 Member::Method(method)=>{
                     let Some(crate::java_ir::Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
-                    if sites.iter().any(|site|site.replay(expr,ty,method,program,facts).is_some()){
+                    if sites.iter().any(|site|site.replay_with_original_types(expr,ty,method,program,facts,prepared).is_some()){
                         let key=JavaCallableKey::source_method_for_type(ty,method);if !out.contains(&key){out.push(key);}
                     }
                 },_=>{},
             }}
         }
-        let mut out=vec![];for ty in &program.types{visit(ty,&sites,program,facts,&mut out);}out
+        let mut out=vec![];for ty in &program.types{visit(ty,&sites,program,facts,prepared,&mut out);}out
     }
     pub(crate) fn item_nullable(&self) -> bool {
         self.item_nullable
@@ -562,6 +570,15 @@ pub(crate) fn selected_source_write_requirement(
     item: &RustSlotShape,
     program: &Program,
     facts: &FactSet,
+) -> Option<SelectedSourceWriteRequirement> {
+        selected_source_write_requirement_with_original_types(plan,item,program,facts,None)
+    }
+pub(crate) fn selected_source_write_requirement_with_original_types(
+    plan: &crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    item: &RustSlotShape,
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> Option<SelectedSourceWriteRequirement> {
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
     if !facts
@@ -585,7 +602,7 @@ pub(crate) fn selected_source_write_requirement(
     {
         return None;
     }
-    if !crate::java_source_stream_factory::selected_bodies_match_original(plan, program, facts) {
+    if !crate::java_source_stream_factory::selected_bodies_match_original_with_original_types(plan, program, facts, prepared) {
         return None;
     }
     if plan.current_storage.sync() || item.native_allocation.sync() {
@@ -886,7 +903,16 @@ pub(crate) fn source_view_matches_selected_provider(
     program: &Program,
     facts: &FactSet,
 ) -> bool {
-    if !crate::java_source_stream_factory::selected_bodies_match_original(plan, program, facts) {
+        source_view_matches_selected_provider_with_original_types(slot,plan,program,facts,None)
+    }
+pub(crate) fn source_view_matches_selected_provider_with_original_types(
+    slot: &RustSlotShape,
+    plan: &crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    program: &Program,
+    facts: &FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
+    if !crate::java_source_stream_factory::selected_bodies_match_original_with_original_types(plan, program, facts, prepared) {
         return false;
     }
     matches!(&slot.view,ViewShape::SourceSpliteratorWrite(witness)if witness.original_authority_current(facts)

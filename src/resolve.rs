@@ -182,6 +182,13 @@ impl CurrentPreparedSourceAliases<'_> {
 }
 
 impl SourceSymbols {
+    /// Retain only the compiler-sealed original TYPE baseline. This does not
+    /// certify a current body or turn a raw symbol table into prepared symbols.
+    pub(crate) fn prepared_original_type_replay(
+        &self,
+    ) -> Option<&crate::original_string_type_binding::PreparedOriginalTypeReplay> {
+        self.prepared_original_types.as_ref()
+    }
     pub(crate) fn current_prepared_source_aliases<'a>(
         &self, current: &'a Program,
     ) -> Option<CurrentPreparedSourceAliases<'a>> {

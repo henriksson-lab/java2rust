@@ -60,6 +60,76 @@ pub(crate) fn source_type_extends_native_number(
     false
 }
 
+/// The fixed Java signature and Rust helper ABI of the platform bit conversions.
+/// This is a member recipe, never a receiver-name fallback for source classes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FloatingBitsMemberAbi {
+    pub platform_owner: &'static str,
+    pub rust_owner: &'static str,
+    pub java_name: &'static str,
+    pub rust_name: &'static str,
+    pub input: PrimitiveType,
+    pub output: PrimitiveType,
+    definition: &'static str,
+}
+impl FloatingBitsMemberAbi {
+    pub(crate) fn arity(self) -> usize { 1 }
+    pub(crate) fn definition(self) -> &'static str { self.definition }
+}
+pub(crate) const FLOATING_BITS_MEMBERS: [FloatingBitsMemberAbi; 6] = [
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Float", rust_owner: "Float", java_name: "floatToIntBits", rust_name: "float_to_int_bits", input: PrimitiveType::Float, output: PrimitiveType::Int,
+        definition: "    pub fn float_to_int_bits<T0: Into<f32>>(value: T0) -> i32 { let value = value.into(); if value.is_nan() { f32::NAN.to_bits() as i32 } else { value.to_bits() as i32 } }" },
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Float", rust_owner: "Float", java_name: "floatToRawIntBits", rust_name: "float_to_raw_int_bits", input: PrimitiveType::Float, output: PrimitiveType::Int,
+        definition: "    pub fn float_to_raw_int_bits<T0: Into<f32>>(value: T0) -> i32 { value.into().to_bits() as i32 }" },
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Float", rust_owner: "Float", java_name: "intBitsToFloat", rust_name: "int_bits_to_float", input: PrimitiveType::Int, output: PrimitiveType::Float,
+        definition: "    pub fn int_bits_to_float(value: i32) -> f32 { f32::from_bits(value as u32) }" },
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Double", rust_owner: "Double", java_name: "doubleToLongBits", rust_name: "double_to_long_bits", input: PrimitiveType::Double, output: PrimitiveType::Long,
+        definition: "    pub fn double_to_long_bits<T0: Into<f64>>(value: T0) -> i64 { let value = value.into(); if value.is_nan() { f64::NAN.to_bits() as i64 } else { value.to_bits() as i64 } }" },
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Double", rust_owner: "Double", java_name: "doubleToRawLongBits", rust_name: "double_to_raw_long_bits", input: PrimitiveType::Double, output: PrimitiveType::Long,
+        definition: "    pub fn double_to_raw_long_bits<T0: Into<f64>>(value: T0) -> i64 { value.into().to_bits() as i64 }" },
+    FloatingBitsMemberAbi { platform_owner: "java.lang.Double", rust_owner: "Double", java_name: "longBitsToDouble", rust_name: "long_bits_to_double", input: PrimitiveType::Long, output: PrimitiveType::Double,
+        definition: "    pub fn long_bits_to_double(value: i64) -> f64 { f64::from_bits(value as u64) }" },
+];
+
+/// Only the actual default platform backend can publish this fixed helper.
+/// Caller lexical source/binder checks are additional requirements below.
+pub(crate) fn native_floating_bits_member(
+    owner: &str, method: &str, facts: &FactSet,
+) -> Option<FloatingBitsMemberAbi> {
+    let abi = FLOATING_BITS_MEMBERS.iter().find(|abi|
+        matches!(owner, "Float" | "Double" | "java.lang.Float" | "java.lang.Double")
+            && (owner == abi.platform_owner || owner == abi.rust_owner)
+            && (method == abi.java_name || method == abi.rust_name))?;
+    let names = [owner, abi.platform_owner, abi.rust_owner];
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if names.iter().any(|name| !effective.allows_platform_hierarchy_fallback(name)
+        || effective.external_crate_rust_type_name_for(name).is_some()
+        || effective.external_rust_crate_mapping_pack_for_type(name).is_some()) { return None; }
+    let member = |owner: Option<&str>, method: &str| owner.is_some_and(|owner| names.contains(&owner))
+        && (method == abi.java_name || method == abi.rust_name);
+    if facts.external_api_effect_facts.iter().any(|f| f.provenance == crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(), &f.method_name))
+        || facts.external_crate_api_mapping_facts.iter().any(|f| member(Some(&f.receiver_type), &f.method_name))
+        || facts.facade_abi_facts.iter().any(|f| member(Some(f.key.owner_type()), f.key.member_name()))
+        || facts.external_rust_result_facts.iter().any(|f| f.provenance == crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(), &f.method_name))
+        || facts.external_rust_return_type_facts.iter().any(|f| f.provenance == crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(), &f.method_name))
+    { return None; }
+    Some(*abi)
+}
+
+pub(crate) fn native_floating_bits_member_with_env(
+    owner: &str, method: &str, env: &crate::types::TypeEnv, facts: &FactSet,
+) -> Option<FloatingBitsMemberAbi> {
+    if env.local_type(owner).is_some() || env.field_type(owner).is_some()
+        || env.type_parameter_names().iter().any(|name| name == owner) { return None; }
+    let selected = env.static_type_alias(owner).unwrap_or(owner);
+    if env.is_emitted_source_owner(selected) { return None; }
+    let abi = native_floating_bits_member(selected, method, facts)?;
+    // A qualified Java owner still emits the helper's current Rust owner.
+    // Its actual type namespace must not be captured by a method binder.
+    if env.type_parameter_names().iter().any(|name| name == abi.rust_owner) { return None; }
+    Some(abi)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct NumberConversion {
     pub java_name: &'static str,
@@ -158,5 +228,49 @@ mod tests {
             &qualified.program,
             &FactSet::default(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod floating_bits_member_contracts {
+    use super::*;
+    use crate::facts::{ExternalApiEffectFact, ExternalApiRole, ExternalCrateTypeMappingFact, FactProvenance, NullabilityState, ReceiverMutabilityFact};
+    #[test]
+    fn fixed_members_keep_current_native_owner_backend_and_primitive_contracts() {
+        let facts=FactSet::default();
+        let mut names=std::collections::BTreeSet::new();
+        for abi in FLOATING_BITS_MEMBERS {
+            assert!(names.insert((abi.platform_owner,abi.java_name)));
+            let selected=native_floating_bits_member_with_env(abi.platform_owner,abi.java_name,&crate::types::TypeEnv::new(),&facts).unwrap();
+            assert_eq!(selected.arity(),1);
+            assert_eq!(crate::parser::to_snake_case(abi.java_name),abi.rust_name);
+            assert!(selected.definition().contains(&format!("fn {}",selected.rust_name)));
+            assert!(matches!((selected.input,selected.output),(PrimitiveType::Float,PrimitiveType::Int)|(PrimitiveType::Int,PrimitiveType::Float)|(PrimitiveType::Double,PrimitiveType::Long)|(PrimitiveType::Long,PrimitiveType::Double)));
+            assert!(native_floating_bits_member(&format!("foreign.{}",abi.rust_owner),abi.java_name,&facts).is_none());
+            let mut alias=crate::types::TypeEnv::new();alias.insert_static_type_alias(abi.rust_owner,format!("foreign.{}",abi.rust_owner));
+            assert!(native_floating_bits_member_with_env(abi.rust_owner,abi.java_name,&alias,&facts).is_none());
+            let mut binder=crate::types::TypeEnv::new();binder.insert_type_param_declaration(abi.rust_owner,None);
+            assert!(native_floating_bits_member_with_env(abi.rust_owner,abi.java_name,&binder,&facts).is_none());
+            assert!(native_floating_bits_member_with_env(abi.platform_owner,abi.java_name,&binder,&facts).is_none(),"qualified owner must not emit a captured Rust helper namespace");
+            let mut other_binder=crate::types::TypeEnv::new();other_binder.insert_type_param_declaration("Other",None);
+            assert!(native_floating_bits_member_with_env(abi.platform_owner,abi.java_name,&other_binder,&facts).is_some());
+            let mut value=crate::types::TypeEnv::new();value.insert_local(abi.rust_owner,JavaType::Primitive(PrimitiveType::Double));
+            assert!(native_floating_bits_member_with_env(abi.rust_owner,abi.java_name,&value,&facts).is_none());
+            let mut disabled=facts.clone();disabled.disable_builtin_external_packs=true;
+            assert!(native_floating_bits_member(abi.platform_owner,abi.java_name,&disabled).is_some(),"native language helpers remain available without optional external packs");
+            let mut hierarchy=facts.clone();hierarchy.hierarchy_overrides.push(crate::facts::HierarchyOverride{type_name:abi.platform_owner.into(),strategy:crate::facts::HierarchyStrategy::ErasedObject,provenance:FactProvenance::UserOverride});
+            assert!(native_floating_bits_member(abi.platform_owner,abi.java_name,&hierarchy).is_none());
+            let mut mapped=facts.clone();mapped.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact{type_name:abi.platform_owner.into(),rust_type_name:abi.rust_owner.into(),reference_identity_method:None,provenance:FactProvenance::UserOverride});
+            assert!(native_floating_bits_member(abi.platform_owner,abi.java_name,&mapped).is_none(),"even a same-display-name mapping owns its physical ABI");
+            let mut overridden=facts.clone();overridden.external_api_effect_facts.push(ExternalApiEffectFact{method_name:abi.java_name.into(),receiver_type:Some(abi.platform_owner.into()),arg_count:Some(1),parameter_patterns:None,role:ExternalApiRole::Getter,receiver_mutability:ReceiverMutabilityFact::ReadOnly,return_type:Some(JavaType::Primitive(abi.output)),return_nullability:NullabilityState::DefinitelyNonNull,thrown:vec![],provenance:FactProvenance::UserOverride});
+            assert!(native_floating_bits_member(abi.platform_owner,abi.java_name,&overridden).is_none());
+        }
+        let parsed=crate::parser::parse_java_source("class Double {static long doubleToRawLongBits(double x){return 77L;}} class Float {}");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(native_floating_bits_member("Double","doubleToRawLongBits",&resolved.facts).is_none());
+        // This physical namespace currently declines an overlapping source
+        // simple name even for a qualified platform spelling. No stronger
+        // FQN/source-shadow coexistence support is claimed by this contract.
+        assert!(native_floating_bits_member("java.lang.Float","floatToRawIntBits",&resolved.facts).is_none());
     }
 }

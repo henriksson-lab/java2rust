@@ -4,6 +4,7 @@
 //! They do NOT authorize a runtime adapter: final constructor selection,
 //! source protocol/body/copy/Item/Action and current representation checks are
 //! separate obligations before an executable factory can be emitted.
+use crate::original_string_type_binding::PreparedOriginalTypeReplay;
 use crate::{
     instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType},
     java_ir::{Expr, JavaType, Literal, Member, MethodDecl, Program, Stmt, TypeDecl},
@@ -663,6 +664,18 @@ fn derive_original_context(facts: &crate::facts::FactSet) -> Option<Program> {
     derive_original_header_context(facts,false).map(|owned|owned.program)
 }
 fn derive_original_header_context(facts: &crate::facts::FactSet,want_headers:bool)->Option<OriginalHeaderContext> {
+    derive_original_header_context_with_original_types(facts,want_headers,None)
+}
+fn derive_original_header_context_with_original_types(
+    facts: &crate::facts::FactSet, want_headers: bool,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> Option<OriginalHeaderContext> {
+    // A sealed baseline is already bound/prepared/alpha-normalized. Replaying
+    // the legacy binder would discard genuine TYPE evidence; preparing twice
+    // would change declaration identities. Keep every saved input instead.
+    let units = if let Some(prepared) = prepared {
+        prepared.units().to_vec()
+    } else {
     let mut seen = std::collections::BTreeSet::new();
     let mut parsed = Vec::new();
     let mut original_sources=Vec::new();
@@ -699,30 +712,42 @@ fn derive_original_header_context(facts: &crate::facts::FactSet,want_headers:boo
         }
         crate::resolve::normalize_native_optional_units(&mut programs);
     }
+        parsed.into_iter().map(|unit|unit.program).collect::<Vec<_>>()
+    };
     let mut source_parents=std::collections::BTreeMap::new();
     if want_headers {
-        let refs=parsed.iter().map(|p|&p.program).collect::<Vec<_>>();
+        let refs=units.iter().collect::<Vec<_>>();
         let(hierarchy,_)=BoundHierarchy::bind_original_units_partial(&refs);
-        for unit in &parsed {for(ty,owner)in all_types(&unit.program){
+        for unit in &units {for(ty,owner)in all_types(unit){
             let parents=if ty.kind==crate::java_ir::TypeKind::Interface&&ty.type_params.is_empty()
-                &&hierarchy.original_member_type_scope_complete(&unit.program,&owner){
-                ty.extends.iter().chain(&ty.implements).map(|edge|match hierarchy.bind_original_type(&unit.program,&owner,&crate::parser::parse_hierarchy_type(edge)).ok()?{
+                &&hierarchy.original_member_type_scope_complete(unit,&owner){
+                ty.extends.iter().chain(&ty.implements).map(|edge|match hierarchy.bind_original_type(unit,&owner,&crate::parser::parse_hierarchy_type(edge)).ok()?{
                     BoundType::Named{owner:BoundOwner::Source(parent),args}if args.is_empty()=>Some(parent),_=>None,
                 }).collect::<Option<Vec<_>>>()
             }else{None};source_parents.insert(owner,parents);
         }}
     }
-    let mut original = Program::default();
-    for unit in parsed {
-        crate::merge_program_context(&mut original, unit.program);
-    }
-    let symbols = crate::resolve::source_symbols_from_canonical_program(&original);
-    let resolved = crate::resolve::resolve_program_with_source_symbols_and_facts(
-        &original,
-        Default::default(),
-        &symbols,
-        facts,
-    );
+    let original = if let Some(prepared) = prepared {
+        prepared.namespace().clone()
+    } else {
+        let mut original = Program::default();
+        for unit in units { crate::merge_program_context(&mut original, unit); }
+        original
+    };
+    let symbols = if let Some(prepared) = prepared {
+        crate::resolve::source_symbols_from_prepared_original_types(
+            &original, std::sync::Arc::clone(prepared),
+        ).ok()?
+    } else { crate::resolve::source_symbols_from_canonical_program(&original) };
+    let resolved = if prepared.is_some() {
+        crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+            &original,Default::default(),&symbols,facts,
+        )
+    } else {
+        crate::resolve::resolve_program_with_source_symbols_and_facts(
+            &original,Default::default(),&symbols,facts,
+        )
+    };
     if resolved.diagnostics.has_errors() {
         return None;
     }
@@ -786,6 +811,14 @@ pub(crate) fn selected_bodies_match_original(
     program: &Program,
     facts: &crate::facts::FactSet,
 ) -> bool {
+    selected_bodies_match_original_with_original_types(plan,program,facts,None)
+}
+pub(crate) fn selected_bodies_match_original_with_original_types(
+    plan: &crate::java_spliterator_plan::SourceSpliteratorProtocolPlan,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
     let Some(BoundType::Named {
         owner: BoundOwner::Source(item_owner),
@@ -812,24 +845,10 @@ pub(crate) fn selected_bodies_match_original(
     else {
         return false;
     };
-    selected_original_bodies_match(&keys, item_owner, program, facts)
+    selected_original_bodies_match_with_original_types(&keys, item_owner, program, facts, prepared)
 }
-/// Current body/header replay only. Callers must separately retain the opaque
-/// original native/source owner authority; strings/keys do not mint that proof.
-pub(crate) fn selected_original_bodies_match(
-    keys: &[JavaCallableKey],
-    item_owner: &str,
-    program: &Program,
-    facts: &crate::facts::FactSet,
-) -> bool {
-    macro_rules! decline {
-        () => {{
-            #[cfg(test)]
-            eprintln!("BODY_REPLAY_DECLINE:{}", line!());
-            return false;
-        }};
-    }
-    if program.imports.iter().any(|import| {
+fn original_unit_imports_are_closed(program: &Program) -> bool {
+    !program.imports.iter().any(|import| {
         import.is_wildcard
             || import
                 .path
@@ -841,17 +860,60 @@ pub(crate) fn selected_original_bodies_match(
                     "StreamSupport" => import.path != "java.util.stream.StreamSupport",
                     _ => false,
                 })
-    }) {
-        decline!();
+    })
+}
+fn selected_method_unit_imports_are_closed(
+    owner: &TypeDecl, method: &MethodDecl, prepared: &PreparedOriginalTypeReplay,
+) -> bool {
+    let Some(context)=method.original_type_context.as_ref()else{return false;};
+    let Some(id)=context.named_declaration_at(method.span,"method_declaration")else{return false;};
+    let Some(selected)=prepared.selected_original_method(id)else{return false;};
+    selected.method.original_type_context==method.original_type_context
+        && JavaCallableKey::source_method_for_type(selected.owner,selected.method)
+            == JavaCallableKey::source_method_for_type(owner,method)
+        && original_unit_imports_are_closed(selected.unit)
+}
+
+/// Current body/header replay only. Callers must separately retain the opaque
+/// original native/source owner authority; strings/keys do not mint that proof.
+pub(crate) fn selected_original_bodies_match(
+    keys: &[JavaCallableKey],
+    item_owner: &str,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+) -> bool {
+    selected_original_bodies_match_with_original_types(keys,item_owner,program,facts,None)
+}
+pub(crate) fn selected_original_bodies_match_with_original_types(
+    keys: &[JavaCallableKey],
+    item_owner: &str,
+    program: &Program,
+    facts: &crate::facts::FactSet,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
+    macro_rules! decline {
+        () => {{
+            #[cfg(test)]
+            eprintln!("BODY_REPLAY_DECLINE:{}", line!());
+            return false;
+        }};
     }
+    if prepared.is_some_and(|saved|program.package!=saved.namespace().package || program.imports!=saved.namespace().imports || !saved.matches_current_declaration_census(program)) { decline!(); }
+    if prepared.is_none() && !original_unit_imports_are_closed(program) { decline!(); }
     let current = all_types(program);
     let ancestry = &facts.source_spliterator_ancestry;
     // Do not let re-resolution in a changed current symbol universe replace
     // the independent original binding proof. This first slice declines
     // namespace changes rather than guessing whether a new shadow is benign.
     let mut seen = std::collections::BTreeSet::new();
+    let mut seen_anonymous = std::collections::BTreeSet::new();
     for (ty, _) in &current {
         let Some(names) = ty.source_names.as_ref() else {
+            // A compiler-lifted anonymous declaration has no Java named-owner
+            // alias. Only the exact saved, independently certified original
+            // type may be transparent to this named-provider census.
+            if prepared.is_some_and(|saved|saved.contains_current_anonymous_type(ty))
+                && seen_anonymous.insert(ty.name.clone()) { continue; }
             decline!();
         };
         if !seen.insert(names.canonical.clone())
@@ -887,7 +949,7 @@ pub(crate) fn selected_original_bodies_match(
     if items.next().is_some() {
         decline!();
     }
-    let Some(expected_context) = derive_original_context(facts) else {
+    let Some(expected_context) = derive_original_header_context_with_original_types(facts,false,prepared).map(|owned|owned.program) else {
         decline!();
     };
     let expected_items = all_types(&expected_context);
@@ -919,6 +981,7 @@ pub(crate) fn selected_original_bodies_match(
         if methods.next().is_some() {
             decline!();
         }
+        if prepared.is_some_and(|prepared|!selected_method_unit_imports_are_closed(owner,method,prepared)){decline!();}
         let Some(names) = owner.source_names.as_ref() else {
             decline!();
         };
@@ -1002,6 +1065,18 @@ impl KnownSourceFactorySite {
         program: &'a Program,
         facts: &crate::facts::FactSet,
     ) -> Option<ReplayedKnownFactory<'a>> {
+        self.replay_with_original_types(expression,current_owner,method,program,facts,None)
+    }
+    pub(crate) fn replay_with_original_types<'a>(
+        &'a self,
+        expression: &'a Expr,
+        current_owner: &TypeDecl,
+        method: &MethodDecl,
+        program: &'a Program,
+        facts: &crate::facts::FactSet,
+            prepared: Option<&PreparedOriginalTypeReplay>,
+) -> Option<ReplayedKnownFactory<'a>> {
+        if prepared.is_some_and(|saved|program.package!=saved.namespace().package || program.imports!=saved.namespace().imports || !saved.matches_current_declaration_census(program) || !selected_method_unit_imports_are_closed(current_owner,method,saved)){return None;}
         let caller = &current_owner.source_names.as_ref()?.canonical;
         let ancestry = &facts.source_spliterator_ancestry;
         if ancestry.blocked_owners.contains(caller)
@@ -1028,7 +1103,7 @@ impl KnownSourceFactorySite {
             return None;
         }
         // A copied span/context cannot authorize a changed caller scope.
-        let owned_context=derive_original_header_context(facts,true)?;
+        let owned_context=derive_original_header_context_with_original_types(facts,true,prepared)?;
         let expected_context=&owned_context.program;
         let expected_owners = all_types(&expected_context);
         let mut expected_owners = expected_owners.iter().filter(|(owner, _)| {
@@ -1186,6 +1261,13 @@ pub(crate) fn install_eager_birth_effects(
     program:&Program,facts:&crate::facts::FactSet,signatures:&crate::signature::SignaturePlan,
     representations:&crate::representation::RepresentationPlan,graph:&mut crate::usage::CallGraph,
 ){
+    install_eager_birth_effects_with_original_types(program,facts,signatures,representations,graph,None)
+}
+pub(crate) fn install_eager_birth_effects_with_original_types(
+    program:&Program,facts:&crate::facts::FactSet,signatures:&crate::signature::SignaturePlan,
+    representations:&crate::representation::RepresentationPlan,graph:&mut crate::usage::CallGraph,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+){
     use crate::java_spliterator_plan::SpliteratorOperation as Op;
     let declarations=all_types(program);
     let sites=facts.source_spliterator_ancestry.declarations.values()
@@ -1194,7 +1276,7 @@ pub(crate) fn install_eager_birth_effects(
         for member in &owner.members {
             let Member::Method(method)=member else{continue;};
             let Some(Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
-            let mut selected=sites.iter().filter_map(|site|site.replay(expr,owner,method,program,facts));
+            let mut selected=sites.iter().filter_map(|site|site.replay_with_original_types(expr,owner,method,program,facts,prepared));
             let Some(birth)=selected.next()else{continue;};if selected.next().is_some(){continue;}
             let mut plans=signatures.native_contract_inventory().source_spliterator_plans.iter().filter(|plan|plan.owner==birth.provider.name);
             let Some(plan)=plans.next()else{continue;};if plans.next().is_some(){continue;}
@@ -1204,7 +1286,7 @@ pub(crate) fn install_eager_birth_effects(
             }));
             let Some((split_owner,split_method))=split_methods.next()else{continue;};if split_methods.next().is_some(){continue;}
             let Some(split_slot)=signatures.method_signature(split_owner,split_method).and_then(|signature|signature.return_shape())else{continue;};
-            if !crate::java_consumer_write::source_view_matches_selected_provider(split_slot,plan,program,facts){continue;}
+            if !crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(split_slot,plan,program,facts,prepared){continue;}
             let Some(item)=plan.native_item_slot.as_ref()else{continue;};
             let Some(shapes)=crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
                 crate::java_spliterator_shape::NativeSpliteratorKind::Object,item,split_slot,facts,representations,
@@ -1613,5 +1695,148 @@ mod tests {
             !advance.closed_action_uses,
             "a local value Objects invokes Fake.requireNonNull which retains Action"
         );
+    }
+}
+
+#[cfg(test)]
+mod prepared_original_unit_replay_contracts {
+    use super::*;
+    use crate::original_java_authority::{OwnedOriginalAnalysisRequest,OriginalEncoding,OriginalTypeUnitRole as Role,VerifiedOriginalEnvironment};
+    use crate::original_string_type_binding::{OriginalTypeContextBinding,PreparedNamespaceMerge};
+    use std::{path::PathBuf,sync::Arc};
+
+    #[test]
+    fn prepared_replay_uses_selected_unit_scope_and_retains_full_typed_census() {
+        let library = r#"package replay;
+import java.util.Objects;
+import java.util.Spliterator;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
+interface Item {}
+class Cursor implements Spliterator<Item> {
+    Cursor(long n) {}
+    public boolean tryAdvance(Consumer<? super Item> action){return false;}
+    public void forEachRemaining(Consumer<? super Item> action){}
+    public Spliterator<Item> trySplit(){return null;}
+    public long estimateSize(){return 0;}
+    public int characteristics(){return 0;}
+}
+class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),false);} }
+"#;
+        let client = "package replay; import java.util.*; import java.util.stream.*; class Client { String label; static Item marker(){return new Item(){};} }";
+        let summary = "package replay; import java.util.*; class SummaryPeer { String label; }";
+        let sources=[library,client,summary];
+        let roles=[Role::Context,Role::Primary,Role::Summary];
+        let root=std::env::temp_dir().join(format!("java2rust-prepared-original-replay-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let paths=[root.join("Library.java"),root.join("Client.java"),root.join("SummaryPeer.java")];
+        for(path,source)in paths.iter().zip(&sources){std::fs::write(path,source).unwrap();}
+        let parsed=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+        assert!(parsed.iter().all(|unit|!unit.diagnostics.has_errors()));
+        let mut legacy=parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let mut legacy_units=legacy.iter_mut().zip(&sources).map(|(unit,text)|(unit,*text)).collect::<Vec<_>>();
+        assert!(crate::original_string_type_binding::bind_raw_units_with_receipt(&mut legacy_units).is_err(),"the real wildcard client requires genuine owned TYPE interpretation");
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:paths.to_vec(),encoding:OriginalEncoding::Utf8,workspace:root.join("owned"),
+        }).unwrap());
+        let typed_units=paths.iter().cloned().zip(&roles).zip(&parsed).map(|((path,role),unit)|(path,*role,unit)).collect::<Vec<_>>();
+        let typed=environment.type_selection_context(&typed_units).unwrap();
+        let anonymous_units=paths.iter().cloned().zip(&parsed).collect::<Vec<_>>();
+        let anonymous=environment.anonymous_class_context(&anonymous_units).unwrap();
+        let mut programs=parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        let identities=paths.iter().zip(&roles).map(|(path,role)|(Some(path.as_path()),*role)).collect::<Vec<_>>();
+        let receipt={
+            let mut units=programs.iter_mut().zip(&sources).map(|(unit,text)|(unit,*text)).collect::<Vec<_>>();
+            crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut units,Some(OriginalTypeContextBinding{context:&typed,units:&identities})).unwrap()
+        };
+        {
+            let mut units=programs.iter_mut().zip(&sources).zip(&roles).map(|((unit,text),role)|(unit,*text,*role)).collect::<Vec<_>>();
+            let report=crate::anonymous_lifting::lift_stateless_anonymous_units(&mut units,&receipt,Some(&anonymous)).unwrap();
+            assert_eq!(report.lifted,1,"independently certified marker is present in the same complete namespace");
+        }
+        for(unit,text)in programs.iter_mut().zip(&sources){crate::prepare_program_after_parse(unit,text);}
+        {
+            let mut units=programs.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut units);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);for unit in &mut units{binders.normalize(unit);}crate::resolve::normalize_native_optional_units(&mut units);
+        }
+        facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&programs.iter().collect::<Vec<_>>());
+        let mut namespace=Program::default();for unit in &programs{crate::merge_program_context(&mut namespace,unit.clone());}
+        let prepared=receipt.seal_prepared(&namespace,&programs.iter().collect::<Vec<_>>(),PreparedNamespaceMerge::Empty).unwrap();
+        assert_eq!(prepared.units().len(),3,"including the summary and wildcard client, never only the selected library");
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared.clone()).unwrap();
+        let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,Default::default(),&symbols,&facts);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let current=crate::program_with_synthetic_local_capture_types(resolved.program,&resolved.facts);
+        assert_eq!(current.imports,prepared.namespace().imports);
+        assert!(!original_unit_imports_are_closed(&current),"the unrelated client wildcard is actually present");
+        let owners=all_types(&current);
+        let owner=owners.iter().find(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Api")).unwrap().0;
+        let method=owner.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="make"=>Some(method),_=>None}).unwrap();
+        let factory_key=JavaCallableKey::source_method_in_program(&current,owner,method);
+        let physical_factory_key=JavaCallableKey::source_method_for_type(owner,method);
+        assert_eq!(factory_key.owner(),"replay.Api","the original factory receipt retains its compilation-unit owner");
+        assert_eq!(physical_factory_key.owner(),owner.name);
+        assert_ne!(factory_key,physical_factory_key,"the packaged noncolliding fixture distinguishes canonical and compatibility owner keys");
+        assert_eq!(factory_key.slot(),physical_factory_key.slot(),"owner choice does not change the actual method signature slot");
+        assert!(selected_method_unit_imports_are_closed(owner,method,&prepared));
+        // The body consumer replays the protocol's action/split methods, while
+        // the factory consumer has its separate known_factory_sites receipt.
+        let cursor=owners.iter().find(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Cursor")).unwrap().0;
+        let protocol_methods=["tryAdvance","forEachRemaining","trySplit"].map(|name|{
+            let mut methods=cursor.members.iter().filter_map(|member|match member{Member::Method(method)if method.name==name=>Some(method),_=>None});
+            let selected=methods.next().expect("actual current protocol method");assert!(methods.next().is_none());selected
+        });
+        let protocol_keys=protocol_methods.iter().map(|method|JavaCallableKey::source_method_for_type(cursor,method)).collect::<Vec<_>>();
+        let protocol_declaration=&facts.source_spliterator_ancestry.declarations["replay.Cursor"];
+        for(method,key)in protocol_methods.iter().zip(&protocol_keys){
+            let mut records=protocol_declaration.method_types.iter().filter(|record|record.declaration.slot()==key.slot()&&record.start==method.span.start()&&record.end==method.span.end());
+            let record=records.next().expect("actual protocol body record selected by the production consumer");assert!(records.next().is_none());
+            assert!(record.original_context.is_some());assert_eq!(record.original_context,method.original_type_context);
+            assert!(selected_method_unit_imports_are_closed(cursor,method,&prepared));
+        }
+        assert!(!facts.source_spliterator_ancestry.declarations["replay.Api"].method_types.iter().any(|record|record.declaration.slot()==factory_key.slot()),"a factory callable must not be granted a protocol body record");
+        assert!(!selected_original_bodies_match(&protocol_keys,"replay.Item",&current,&facts));
+        assert!(selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&current,&facts,Some(&prepared)),"same full current namespace with a valid derived marker must retain the selected original library body proof");
+        let expected=derive_original_header_context_with_original_types(&facts,true,Some(&prepared)).expect("prepared baseline bypasses legacy Pending without reparsing/rebinding");
+        assert!(all_types(&expected.program).iter().any(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.SummaryPeer")));
+        assert!(derive_original_header_context(&facts,true).is_none(),"legacy no-capability replay remains declined; raw wildcard Pending was independently asserted above");
+        let sites=&facts.source_spliterator_ancestry.declarations.get("replay.Api").unwrap().known_factory_sites;
+        assert_eq!(sites.len(),1,"the separate original factory site is nonvacuous and unique");
+        let site=&sites[0];assert_eq!(site.callable,factory_key);assert_eq!(site.constructor_arity,1);assert_eq!(site.provider_owner,"replay.Cursor");
+        let Some(Stmt::Return(Some(call)))=method.body.as_ref().and_then(|body|body.statements.last())else{panic!("actual returned source factory");};
+        assert!(site.replay_with_original_types(call,owner,method,&current,&facts,Some(&prepared)).is_some());
+        assert!(site.replay(call,owner,method,&current,&facts).is_none());
+        let id=method.original_type_context.as_ref().unwrap().named_declaration_at(method.span,"method_declaration").unwrap();
+        let lease=prepared.selected_original_method(id).unwrap();assert!(original_unit_imports_are_closed(lease.unit));
+        let client=owners.iter().find(|(ty,_)|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Client")).unwrap().0;
+        let marker=client.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="marker"=>Some(method),_=>None}).unwrap();
+        assert!(!selected_method_unit_imports_are_closed(client,marker,&prepared),"a selected wildcard unit gains no new native helper permission");
+        let derived=owners.iter().find(|(ty,_)|ty.compiler_anonymous_origin.is_some()).unwrap().0;
+        assert!(prepared.contains_current_anonymous_type(derived));
+        let mut changed_derived=derived.clone();changed_derived.members.clear();assert!(!prepared.contains_current_anonymous_type(&changed_derived));
+        assert!(prepared.matches_current_declaration_census(&current));
+        let mut omitted=current.clone();omitted.types.retain(|ty|!ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.SummaryPeer"));
+        assert_eq!(omitted.imports,current.imports);
+        assert!(!prepared.matches_current_declaration_census(&omitted));
+        assert!(!selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&omitted,&facts,Some(&prepared)),"an omitted unrelated original peer cannot reuse a complete baseline");
+        assert!(site.replay_with_original_types(call,owner,method,&omitted,&facts,Some(&prepared)).is_none());
+        let mut changed=current.clone();changed.imports.clear();assert!(!selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&changed,&facts,Some(&prepared)));
+        let mut changed=current.clone();
+        let changed_cursor=changed.types.iter_mut().find(|ty|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Cursor")).unwrap();
+        let advance=changed_cursor.members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="tryAdvance"=>Some(method),_=>None}).unwrap();advance.body.as_mut().unwrap().statements.clear();
+        assert!(!selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&changed,&facts,Some(&prepared)),"copied original context cannot certify a changed selected protocol body");
+        let mut changed=current.clone();
+        {
+            let api=changed.types.iter_mut().find(|ty|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Api")).unwrap();
+            let make=api.members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="make"=>Some(method),_=>None}).unwrap();make.body.as_mut().unwrap().statements.clear();
+        }
+        let changed_api=changed.types.iter().find(|ty|ty.source_names.as_ref().is_some_and(|name|name.canonical=="replay.Api")).unwrap();
+        let changed_make=changed_api.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="make"=>Some(method),_=>None}).unwrap();
+        assert!(site.replay_with_original_types(call,changed_api,changed_make,&changed,&facts,Some(&prepared)).is_none(),"the original call and copied context cannot certify the actual changed factory caller body");
+        let mut duplicate=current.clone();duplicate.types.push(derived.clone());
+        assert!(!selected_original_bodies_match_with_original_types(&protocol_keys,"replay.Item",&duplicate,&facts,Some(&prepared)),"duplicate current valid wire owners must decline rather than be skipped twice");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

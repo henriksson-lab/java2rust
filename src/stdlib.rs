@@ -28748,81 +28748,31 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 }
             }
         }
-        if used_calls
-            .get("double_to_long_bits")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Double".to_string());
-            self.add_modelled_static_method(
-                "Double".to_string(),
-                "    pub fn double_to_long_bits<T0: Into<f64>>(value: T0) -> i64 { let value = value.into(); if value.is_nan() { f64::NAN.to_bits() as i64 } else { value.to_bits() as i64 } }".to_string(),
-            );
+        for recipe in crate::java_number_plan::FLOATING_BITS_MEMBERS {
+            if used_calls.get(recipe.rust_name).is_some_and(|arities| arities.contains(&recipe.arity()))
+                && !local_types.contains(recipe.rust_owner)
+                && let Some(abi) = crate::java_number_plan::native_floating_bits_member(
+                    recipe.platform_owner, recipe.java_name, facts,
+                )
+            {
+                self.add_opaque_type(abi.rust_owner.to_string());
+                self.add_modelled_static_method(abi.rust_owner.to_string(), abi.definition().to_string());
+            }
         }
         if used_calls
             .get("hash_code")
             .is_some_and(|arities| arities.contains(&1))
+            && !local_types.contains("Double")
+            && let Some(bits) = crate::java_number_plan::native_floating_bits_member(
+                "java.lang.Double", "doubleToLongBits", facts,
+            )
         {
             self.add_opaque_type("Double".to_string());
             self.add_modelled_static_method(
                 "Double".to_string(),
                 "    pub fn hash_code<T0: Into<f64>>(value: T0) -> i32 { let bits = Self::double_to_long_bits(value); (bits ^ ((bits as u64 >> 32) as i64)) as i32 }".to_string(),
             );
-            self.add_modelled_static_method(
-                "Double".to_string(),
-                "    pub fn double_to_long_bits<T0: Into<f64>>(value: T0) -> i64 { let value = value.into(); if value.is_nan() { f64::NAN.to_bits() as i64 } else { value.to_bits() as i64 } }".to_string(),
-            );
-        }
-        if used_calls
-            .get("double_to_raw_long_bits")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Double".to_string());
-            self.add_modelled_static_method(
-                "Double".to_string(),
-                "    pub fn double_to_raw_long_bits<T0: Into<f64>>(value: T0) -> i64 { value.into().to_bits() as i64 }".to_string(),
-            );
-        }
-        if used_calls
-            .get("long_bits_to_double")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Double".to_string());
-            self.add_method(
-                "Double".to_string(),
-                "    pub fn long_bits_to_double(value: i64) -> f64 { f64::from_bits(value as u64) }"
-                    .to_string(),
-            );
-        }
-        if used_calls
-            .get("float_to_int_bits")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Float".to_string());
-            self.add_modelled_static_method(
-                "Float".to_string(),
-                "    pub fn float_to_int_bits<T0: Into<f32>>(value: T0) -> i32 { let value = value.into(); if value.is_nan() { f32::NAN.to_bits() as i32 } else { value.to_bits() as i32 } }".to_string(),
-            );
-        }
-        if used_calls
-            .get("float_to_raw_int_bits")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Float".to_string());
-            self.add_modelled_static_method(
-                "Float".to_string(),
-                "    pub fn float_to_raw_int_bits<T0: Into<f32>>(value: T0) -> i32 { value.into().to_bits() as i32 }".to_string(),
-            );
-        }
-        if used_calls
-            .get("int_bits_to_float")
-            .is_some_and(|arities| arities.contains(&1))
-        {
-            self.add_opaque_type("Float".to_string());
-            self.add_method(
-                "Float".to_string(),
-                "    pub fn int_bits_to_float(value: i32) -> f32 { f32::from_bits(value as u32) }"
-                    .to_string(),
-            );
+            self.add_modelled_static_method(bits.rust_owner.to_string(), bits.definition().to_string());
         }
         if used_calls
             .get("value_of")

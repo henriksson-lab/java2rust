@@ -569,3 +569,33 @@ impl<E: std::fmt::Debug> Value for Result<i32, E> { fn value(self) -> i32 { self
 "#,
     );
 }
+
+mod native_floating_bits_member_probe {
+    pub const SOURCE:&str=include_str!("fixtures/NativeFloatingBitsMemberProbe.java");
+    pub const OBSERVER:&str=r#"
+mod bits_probe_entry {
+    pub trait Outcome {fn value(self)->i32;}
+    impl Outcome for i32 {fn value(self)->i32{self}}
+    impl<E:std::fmt::Debug> Outcome for Result<i32,E> {fn value(self)->i32{self.unwrap()}}
+}
+#[test] fn original_zero_contract(){assert_eq!(bits_probe_entry::Outcome::value(NativeFloatingBitsMemberProbe::run()),0);}
+"#;
+    pub const MAIN:&str=r#"
+mod bits_probe_entry {
+    pub trait Outcome {fn value(self)->i32;}
+    impl Outcome for i32 {fn value(self)->i32{self}}
+    impl<E:std::fmt::Debug> Outcome for Result<i32,E> {fn value(self)->i32{self.unwrap()}}
+}
+fn main(){assert_eq!(bits_probe_entry::Outcome::value(translated::NativeFloatingBitsMemberProbe::run()),0);}
+"#;
+}
+#[test]
+fn native_floating_bits_direct_and_reference_standalone() {
+    common::verify_java_fixture_zero_contract("native_floating_bits_member_standalone","NativeFloatingBitsMemberProbe","tests/fixtures/NativeFloatingBitsMemberProbe.java",native_floating_bits_member_probe::SOURCE,native_floating_bits_member_probe::OBSERVER);
+}
+#[test]
+fn native_floating_bits_direct_and_reference_production() {
+    common::verify_java_sources_zero_contract("NativeFloatingBitsMemberProbe",&[("tests/fixtures/NativeFloatingBitsMemberProbe.java",native_floating_bits_member_probe::SOURCE)]);
+    let(output,_)=common::cargo_observe_translated_batch_sources("native_floating_bits_member_production",&[new_java2rust::BatchSource::new("NativeFloatingBitsMemberProbe.java",native_floating_bits_member_probe::SOURCE)],native_floating_bits_member_probe::MAIN);
+    assert_eq!(output.stdout,"");
+}

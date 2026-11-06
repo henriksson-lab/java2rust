@@ -1982,7 +1982,12 @@ fn collect_external_api_effects_from_expr_with_env(
                         bound_receiver: true,
                     })
                     .unwrap_or_else(|| method_reference_receiver(target, method, env));
-                let arg_count = usize::from(receiver.bound_receiver);
+                let fixed = (!receiver.bound_receiver && !source_types.contains(target))
+                    .then(|| crate::java_number_plan::native_floating_bits_member_with_env(
+                        target, method, env, facts,
+                    )).flatten();
+                let arg_count = fixed.map(|abi| abi.arity())
+                    .unwrap_or_else(|| usize::from(receiver.bound_receiver));
                 push_external_api_effect_guess(
                     facts,
                     seen,
@@ -8346,5 +8351,36 @@ mod compound_semantic_closure_contracts {
         let mut calls=Vec::new();
         walk_block_exprs(method.body.as_ref().unwrap(),&mut |e|if let Expr::Call{name,..}=e {calls.push(name.clone());});
         assert_eq!(calls,vec!["owner","rhs"]);
+    }
+}
+
+#[cfg(test)]
+mod native_floating_bits_member_contracts {
+    use super::*;
+    fn analyze(source:&str)->SemanticFacts {
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        analyze_program(&resolved.program,&resolved.facts,&FactSet::default())
+    }
+    #[test]
+    fn known_native_bits_reference_uses_real_formals_without_polluting_overloads() {
+        let direct="class Direct {static long bits(double x){return Double.doubleToRawLongBits(x);}}";
+        let reference="class Reference {static long bits(double x){return Double.doubleToRawLongBits(x);}static java.util.function.DoubleToLongFunction mapper(){return Double::doubleToRawLongBits;}}";
+        for source in [direct,reference,"class OnlyReference {static java.util.function.DoubleToLongFunction mapper(){return java.lang.Double::doubleToRawLongBits;}}"] {
+            let semantic=analyze(source);
+            let facts=semantic.facts.external_api_effect_facts.iter().filter(|f|matches!(f.receiver_type.as_deref(),Some("Double"|"java.lang.Double"))&&matches!(f.method_name.as_str(),"doubleToRawLongBits"|"double_to_raw_long_bits")).collect::<Vec<_>>();
+            assert!(!facts.is_empty(),"actual selected member effect demand must be retained");
+            assert!(facts.iter().all(|f|f.arg_count==Some(1)),"no receiver-flag pseudoarity0: {facts:?}");
+            assert_eq!(crate::call_plan::external_facade_method_rust_name_for_abi("Double","doubleToRawLongBits",1,&semantic.facts),"double_to_raw_long_bits");
+        }
+        let unknown=analyze("class UnknownOverloads {void run(){ ForeignLibrary.doWork(); ForeignLibrary.doWork(1); ForeignLibrary.doWork(1,2); }}");
+        let arities=unknown.facts.external_api_effect_facts.iter().filter(|f|f.receiver_type.as_deref()==Some("ForeignLibrary")&&f.method_name=="doWork"&&f.provenance==FactProvenance::ConservativeFallback).filter_map(|f|f.arg_count).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(arities,std::collections::BTreeSet::from([0,1,2]));
+        for arity in arities {assert_eq!(crate::call_plan::external_facade_method_rust_name_for_abi("ForeignLibrary","doWork",arity,&unknown.facts),format!("do_work_{arity}"));}
+        let bound=analyze("class BoundReference {void run(List<String> values, Stream<Integer> indexes){indexes.map(values::get);}}");
+        let get=bound.facts.external_api_effect_for_receiver(Some("List"),"get").unwrap();
+        assert_eq!(get.role,ExternalApiRole::IndexedGetter);
+        assert!(!bound.facts.external_api_effect_facts.iter().any(|f|f.receiver_type.is_none()&&f.method_name=="get"));
     }
 }

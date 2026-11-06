@@ -1,3 +1,27 @@
+Current checkpoint — 2026-11-06, verified A75 shared source-contract batch
+
+The verified batch adds exact original-unit TYPE replay, atomic cross-unit
+stateless anonymous-interface lifting, one shared six-member Float/Double bits
+ABI and selected Arrays text-result typing. Frozen source743d1a12... has actual
+408-target metadata PASS with independent preservation. Actual focused19lib+2bin
+PASS is closed: root78418 terminal/reaped0, receipt6301c975...; independent C78891
+terminal/reaped0, seal2caeb3ce... and custodye538b8d2....
+No new normal CLI, optimized broad result or corpus acceptance is claimed.
+
+Current corpus evidence remains A71/dd8: Numbers seven preservation steps with
+5171 exact behavioral rows; broad310 with107runtime PASS/12FAIL; full RNG9 with32
+compile errors and full CSV12 with15 errors. These counts are historical to this
+new source, and remain required frontiers until fresh measured diagnostics.
+
+Next verification is one optimized broad321 epoch:198library+2binary contracts
+before121 runtime cases (20 targets), starting with both new floating-bits routes.
+Use only the actual new CLI/matching-library receipt for later corpus runs. All
+eight pinned corpus scopes and full acceptance gates remain unchanged; no scope
+reduction, source/import workaround, generated-body patch or paused-campaign
+resume is part of this batch.
+
+OLDER CHECKPOINT (historical):
+
 Apache Commons corpus roadmap — current update, 2026-11-06
 
 Goal ACTIVE; all eight complete pinned scopes remain required. Current committed

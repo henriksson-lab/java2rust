@@ -1201,6 +1201,10 @@ fn declaration_header_demand(ty: &TypeDecl) -> bool {
 #[derive(Debug)]
 pub(crate) struct OriginalTypeCensusReceipt {
     frames: Vec<OriginalTypeUnitFrame>,
+    // Available only between successful binding and preparation publication.
+    // Adjacent original-authority catalogues must independently prove their
+    // own identities; equality here grants no anonymous/body permission.
+    bound_units: Option<Vec<(Program, String)>>,
 }
 #[derive(Debug, Clone)]
 struct OriginalTypeUnitFrame {
@@ -1219,8 +1223,92 @@ pub(crate) struct PreparedOriginalTypeUnits {
     namespace: Program,
     inputs: Vec<Program>,
 }
+pub(crate) type PreparedOriginalTypeReplay = std::sync::Arc<PreparedOriginalTypeUnits>;
+
+/// A borrowed original-unit baseline, not permission to execute or emit the
+/// saved method. Current body, hierarchy and physical schema checks remain
+/// obligations of each replay consumer.
+pub(crate) struct PreparedOriginalMethod<'a> {
+    pub(crate) unit: &'a Program,
+    pub(crate) owner: &'a TypeDecl,
+    pub(crate) method: &'a MethodDecl,
+}
 impl PreparedOriginalTypeUnits {
     pub(crate) fn namespace(&self) -> &Program { &self.namespace }
+    pub(crate) fn units(&self) -> &[Program] { &self.inputs }
+    pub(crate) fn contains_current_anonymous_type(&self, current: &TypeDecl) -> bool {
+        let Some(origin) = current.compiler_anonymous_origin.as_ref() else { return false; };
+        if !origin.current_type_matches(current) { return false; }
+        fn count(owner: &TypeDecl, current: &TypeDecl,
+            origin: &std::sync::Arc<crate::anonymous_lifting::AnonymousTypeOrigin>) -> usize {
+            let own = usize::from(owner.name == current.name
+                && owner.compiler_anonymous_origin.as_ref() == Some(origin)
+                && origin.current_type_matches(owner));
+            own + owner.members.iter().map(|member| match member {
+                Member::Type(child) => count(child, current, origin), _ => 0,
+            }).sum::<usize>()
+        }
+        self.inputs.iter().flat_map(|unit| &unit.types)
+            .map(|owner| count(owner, current, origin)).sum::<usize>() == 1
+    }
+    /// Resolution may decorate bodies, but cannot add, omit, duplicate or
+    /// rename an original declaration in the replay universe. Emission roles
+    /// remain separate; this comparison grants no body/physical ABI authority.
+    pub(crate) fn matches_current_declaration_census(&self, current: &Program) -> bool {
+        type Named = (crate::original_java_authority::OriginalDeclarationId, String, String);
+        type Anonymous = (crate::original_java_authority::OriginalAnonymousClassId, String);
+        fn visit(saved: &PreparedOriginalTypeUnits, owner: &TypeDecl,
+            named: &mut Vec<Named>, anonymous: &mut Vec<Anonymous>) -> bool {
+            if let Some(names) = &owner.source_names {
+                let Some(id) = &names.original_declaration else { return false; };
+                named.push((id.clone(), names.canonical.clone(), names.binary.clone()));
+            } else if saved.contains_current_anonymous_type(owner) {
+                let origin = owner.compiler_anonymous_origin.as_ref().expect("validated origin");
+                anonymous.push((origin.original().clone(), owner.name.clone()));
+            } else { return false; }
+            owner.members.iter().all(|member| match member {
+                Member::Type(child) => visit(saved, child, named, anonymous), _ => true,
+            })
+        }
+        fn same_unique<T: PartialEq>(expected: &[T], current: &[T]) -> bool {
+            expected.len() == current.len() && expected.iter().all(|value|
+                expected.iter().filter(|other| *other == value).count() == 1
+                    && current.iter().filter(|other| *other == value).count() == 1)
+        }
+        let (mut expected, mut expected_anonymous) = (Vec::new(), Vec::new());
+        for unit in &self.inputs {
+            if !unit.types.iter().all(|owner| visit(self, owner, &mut expected, &mut expected_anonymous)) { return false; }
+        }
+        let (mut actual, mut actual_anonymous) = (Vec::new(), Vec::new());
+        current.types.iter().all(|owner| visit(self, owner, &mut actual, &mut actual_anonymous))
+            && same_unique(&expected, &actual)
+            && same_unique(&expected_anonymous, &actual_anonymous)
+    }
+    pub(crate) fn selected_original_method(
+        &self,
+        declaration: &crate::original_java_authority::OriginalDeclarationId,
+    ) -> Option<PreparedOriginalMethod<'_>> {
+        fn visit<'a>(unit: &'a Program, owner: &'a TypeDecl,
+            declaration: &crate::original_java_authority::OriginalDeclarationId,
+            found: &mut Vec<PreparedOriginalMethod<'a>>) {
+            for member in &owner.members {
+                match member {
+                    Member::Type(child) => visit(unit, child, declaration, found),
+                    Member::Method(method) if method.original_type_context.as_ref()
+                        .and_then(|context| context.named_declaration_at(method.span, "method_declaration"))
+                        == Some(declaration) => {
+                        found.push(PreparedOriginalMethod { unit, owner, method });
+                    }
+                    _ => {},
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for unit in &self.inputs {
+            for owner in &unit.types { visit(unit, owner, declaration, &mut found); }
+        }
+        if found.len() == 1 { found.pop() } else { None }
+    }
     pub(crate) fn contains_exact_input(&self, input: &Program) -> bool {
         input == &self.namespace || self.inputs.iter().any(|saved| saved == input)
     }
@@ -1274,16 +1362,25 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
             anonymous,
         }
     }).collect();
-    Ok(OriginalTypeCensusReceipt { frames })
+    let bound_units = units.iter().map(|(program, source)|
+        ((**program).clone(), (*source).to_owned())).collect();
+    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units) })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum PreparedNamespaceMerge { Empty, PrimaryInput }
 impl OriginalTypeCensusReceipt {
+    pub(crate) fn matches_current_bound_units(&self, units: &[(&Program, &str)]) -> bool {
+        self.bound_units.as_ref().is_some_and(|saved|
+            saved.len() == units.len() && saved.iter().zip(units).all(
+                |((program, source), (current, text))|
+                    program == *current && source.as_str() == *text,
+            ))
+    }
     /// Called only at the source-owned preparation publication cut. Later
     /// caller changes cannot replace these snapshots or re-capture a receipt.
     pub(crate) fn seal_prepared(
-        self, namespace: &Program, inputs: &[&Program], merge: PreparedNamespaceMerge,
+        mut self, namespace: &Program, inputs: &[&Program], merge: PreparedNamespaceMerge,
     ) -> Result<std::sync::Arc<PreparedOriginalTypeUnits>, String> {
         fn named_roots(program: &Program) -> Vec<crate::original_java_authority::OriginalDeclarationId> {
             program.types.iter().filter_map(|ty| ty.source_names.as_ref()
@@ -1325,6 +1422,10 @@ impl OriginalTypeCensusReceipt {
         if &merged != namespace {
             return Err("prepared TYPE namespace is not the complete prepared-unit merge".into());
         }
+        // The pre-preparation census has been consumed. Keep only the frame
+        // identities plus the separate prepared snapshots in the published
+        // baseline, rather than retaining a second complete raw AST/source set.
+        self.bound_units = None;
         Ok(std::sync::Arc::new(PreparedOriginalTypeUnits {
             _census: self, namespace: namespace.clone(), inputs: inputs.iter().map(|p| (*p).clone()).collect(),
         }))
@@ -1483,5 +1584,69 @@ mod owned_type_declaration_contracts {
         assert_eq!(retained.params[0].ty, nominal("java.lang.String".into()));
         assert!(matches!(&retained.body.as_ref().unwrap().statements[0], Stmt::VarDecl { ty: JavaType::Unknown(name), .. } if name=="__PendingOriginalStringType"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod prepared_original_replay_contracts {
+    use super::*;
+
+    #[test]
+    fn bound_receipt_requires_complete_current_order_before_preparation() {
+        let sources = [
+            "package receipt; class First { int work(){return 1;} }",
+            "package receipt; class Second { static class Nested { int work(){return 2;} } }",
+        ];
+        let mut parsed = sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+        assert!(parsed.iter().all(|unit|!unit.diagnostics.has_errors()));
+        let receipt = {
+            let mut units=parsed.iter_mut().zip(&sources).map(|(unit,source)|(&mut unit.program,*source)).collect::<Vec<_>>();
+            bind_raw_units_with_receipt(&mut units).expect("real complete parser/binder census")
+        };
+        let current=parsed.iter().zip(&sources).map(|(unit,source)|(&unit.program,*source)).collect::<Vec<_>>();
+        assert!(receipt.matches_current_bound_units(&current));
+        assert!(!receipt.matches_current_bound_units(&current[..1]));
+        assert!(!receipt.matches_current_bound_units(&[current[1],current[0]]));
+        assert!(!receipt.matches_current_bound_units(&[current[0],current[1],current[0]]));
+        let changed_text=format!("{} ",sources[1]);
+        assert!(!receipt.matches_current_bound_units(&[current[0],(current[1].0,&changed_text)]));
+        let mut changed=parsed[0].program.clone();
+        let method=changed.types[0].members.iter_mut().find_map(|member|match member{Member::Method(method)=>Some(method),_=>None}).unwrap();
+        method.body.as_mut().unwrap().statements.clear();
+        assert!(!receipt.matches_current_bound_units(&[(&changed,sources[0]),current[1]]),"copied original IDs cannot hide a changed body");
+        drop(current);
+        for (unit,source) in parsed.iter_mut().zip(&sources){crate::prepare_program_after_parse(&mut unit.program,source);}
+        {
+            let mut units=parsed.iter_mut().map(|unit|&mut unit.program).collect::<Vec<_>>();
+            crate::qualify_duplicate_program_type_names(&mut units);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+            for unit in &mut units{binders.normalize(unit);}
+            crate::resolve::normalize_native_optional_units(&mut units);
+        }
+        let mut namespace=Program::default();
+        for unit in &parsed{crate::merge_program_context(&mut namespace,unit.program.clone());}
+        let inputs=parsed.iter().map(|unit|&unit.program).collect::<Vec<_>>();
+        let prepared=receipt.seal_prepared(&namespace,&inputs,PreparedNamespaceMerge::Empty).unwrap();
+        assert!(prepared._census.bound_units.is_none(),"raw snapshots are consumed before retaining the prepared baseline");
+        fn methods<'a>(owner:&'a TypeDecl,out:&mut Vec<(&'a TypeDecl,&'a MethodDecl)>){for member in &owner.members{match member{Member::Method(method)=>out.push((owner,method)),Member::Type(child)=>methods(child,out),_=>{}}}}
+        let mut selected=vec![];for unit in prepared.units(){for owner in &unit.types{methods(owner,&mut selected);}}
+        assert_eq!(selected.len(),2);
+        let mut ids=vec![];
+        for (owner,method) in selected{
+            let id=method.original_type_context.as_ref().unwrap().named_declaration_at(method.span,"method_declaration").unwrap();
+            ids.push(id.clone());
+            let lease=prepared.selected_original_method(id).expect("exact declaration chooses its saved original unit");
+            assert_eq!(lease.owner.name,owner.name);
+            assert_eq!(lease.method,method);
+            assert!(prepared.units().iter().any(|unit|std::ptr::eq(unit,lease.unit)));
+        }
+        assert_ne!(ids[0],ids[1],"same Java method name does not merge original declaration identities");
+        assert!(prepared.matches_current_declaration_census(&namespace));
+        let mut omitted=namespace.clone();omitted.types.pop();assert!(!prepared.matches_current_declaration_census(&omitted));
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared.clone()).unwrap();
+        assert!(std::sync::Arc::ptr_eq(symbols.prepared_original_type_replay().unwrap(),&prepared));
+        assert!(crate::resolve::source_symbols_from_program(&namespace).prepared_original_type_replay().is_none());
+        let mut stale_namespace=namespace.clone();stale_namespace.package=Some("changed".into());
+        assert!(crate::resolve::source_symbols_from_prepared_original_types(&stale_namespace,prepared).is_err());
     }
 }

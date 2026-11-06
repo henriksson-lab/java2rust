@@ -1,3 +1,40 @@
+LATEST CHECKPOINT — 2026-11-06, A75 production batch / focused21 independently verified PASS
+
+The verified source batch matches frozen A75 (manifest743d1a12...): retain the
+sealed full original-unit TYPE census through signature/lowering and replay
+native source protocol/factory bodies in the selected method's original import
+scope; lift eligible stateless anonymous source interfaces atomically across the
+same owned census; share exact native Float/Double six-member bits ABI across
+effects, calls, references and helper publication; publish selected Arrays text
+results as owning native Strings. Logical Java declarations, source roles and
+existing body/backend/representation checks remain authoritative.
+
+A75 all-tests metadata: actual408 PASS, independently preserved (seal85229ad8...).
+Focused execution: root78418 terminal/reaped0; actual19lib+2bin PASS, receipt
+6301c975..., independently preserved by C78891 terminal/reaped0. Seal2caeb3ce...
+and custodye538b8d2... are under a75-development-positive-independent-C-postseal-r1
+and a75-development-positive-independent-C-owner respectively. Earlier
+A72 metadata and A73/A74 test-premise failures remain preserved. A separate A74
+DEV0 public-library diagnostic passed all16 original-Java floating-bits checks
+and the unchanged whole generated Rust crate/thin observer; it is not a CLI or
+optimized-producer result.
+
+No new normal CLI or full-corpus result exists for this batch. The attested normal
+remains A71 dd8fe190... at the path below. Keep A71 broad310 (189lib+2bin PASS,
+107runtime PASS/12FAIL), Numbers5171 exact behavioral rows, RNG full-client32
+compile errors and CSV15 errors as their original producer's evidence. They are
+not rerun results or acceptance for A75. Next: one optimized broad321 epoch (198lib+2bin,121runtime across20 targets), with the
+two new floating-bits runtime routes first. Fresh corpus diagnostics may use an
+actual verified new normal/matching library once available, without waiting for
+or claiming broad completion. The four historical unused-method-binder E0282
+failures remain separate planned work (a73-unused-method-binder-A-whole-path-plan).
+
+This checkpoint supersedes the older "unimplemented" replay/anonymous/bits/Arrays
+batch descriptions below; existing corpus failures and acceptance requirements
+remain in force. No pin, original corpus source or generated body was repaired.
+
+OLDER CHECKPOINT (historical):
+
 LATEST CHECKPOINT — 2026-11-06, A71 normal producer / Numbers7 PASS
 
 Goal ACTIVE; resumed. Main source committed a762550 (prior e0ab74c).

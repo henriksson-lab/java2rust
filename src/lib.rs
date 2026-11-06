@@ -615,7 +615,13 @@ fn translate_source_with_facts_and_optional_original_type_context(
             return Translation{rust:String::new(),diagnostics:parsed.diagnostics};
         }
     };
-    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
+    if let Err(reason) = anonymous_lifting::lift_stateless_anonymous_units(
+        &mut [(&mut parsed.program, source, original_java_authority::OriginalTypeUnitRole::Primary)],
+        &type_census, external_facts.original_anonymous_class_context.as_ref(),
+    ) {
+        parsed.diagnostics.error("original_anonymous_preparation_mismatch", reason);
+        return Translation { rust: String::new(), diagnostics: parsed.diagnostics };
+    }
     prepare_program_after_parse(&mut parsed.program, source);
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
     resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
@@ -653,7 +659,13 @@ fn translate_source_with_facts_and_optional_original_type_context(
             return Translation{rust:String::new(),diagnostics:parsed.diagnostics};
         }
     };
-        anonymous_lifting::lift_stateless_anonymous(&mut parsed.program,external_facts.original_anonymous_class_context.as_ref());
+        if let Err(reason) = anonymous_lifting::lift_stateless_anonymous_units(
+        &mut [(&mut parsed.program, source, original_java_authority::OriginalTypeUnitRole::Primary)],
+        &type_census, external_facts.original_anonymous_class_context.as_ref(),
+    ) {
+        parsed.diagnostics.error("original_anonymous_preparation_mismatch", reason);
+        return Translation { rust: String::new(), diagnostics: parsed.diagnostics };
+    }
         prepare_program_after_parse(&mut parsed.program, source);
         qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
         resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
@@ -783,10 +795,20 @@ fn translate_source_with_context_sources_and_summary_sources_and_optional_origin
             }
         }
     };
-    anonymous_lifting::lift_stateless_anonymous(&mut parsed.program, external_facts.original_anonymous_class_context.as_ref());
+    let anonymous_preparation = {
+        use original_java_authority::OriginalTypeUnitRole as Role;
+        let mut units = vec![(&mut parsed.program, source, Role::Primary)];
+        units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str(), Role::Context)));
+        units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str(), Role::Summary)));
+        anonymous_lifting::lift_stateless_anonymous_units(&mut units, &type_census, external_facts.original_anonymous_class_context.as_ref())
+    };
+    if let Err(reason) = anonymous_preparation {
+        context_diagnostics.error("original_anonymous_preparation_mismatch", reason);
+        context_diagnostics.extend(parsed.diagnostics);
+        return Translation { rust: String::new(), diagnostics: context_diagnostics };
+    }
     prepare_program_after_parse(&mut parsed.program, source);
     for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
-        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut unit.program, text);
     }
     let original_spliterator_ancestry;
@@ -1055,12 +1077,25 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
             }
         }
     };
+    let anonymous_preparation = {
+        use original_java_authority::OriginalTypeUnitRole as Role;
+        let mut units = parsed_primary.iter_mut().zip(primary_sources).map(|((_, unit), source)| (&mut unit.program, source.source(), Role::Primary)).collect::<Vec<_>>();
+        units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str(), Role::Context)));
+        units.extend(parsed_summaries.iter_mut().zip(summary_sources).map(|(unit, text)| (&mut unit.program, text.as_str(), Role::Summary)));
+        anonymous_lifting::lift_stateless_anonymous_units(&mut units, &type_census, external_facts.original_anonymous_class_context.as_ref())
+    };
+    if let Err(reason) = anonymous_preparation {
+        context_diagnostics.error("original_anonymous_preparation_mismatch", reason);
+        let translations = parsed_primary.into_iter().map(|(path, parsed)| {
+            let mut diagnostics = parsed.diagnostics; diagnostics.extend(context_diagnostics.clone());
+            BatchTranslation::new(path, String::new(), diagnostics)
+        }).collect();
+        return BatchTranslationReport { translations, timings, analysis_profile: Default::default(), events: Vec::new() };
+    }
     for ((_, unit), source) in parsed_primary.iter_mut().zip(primary_sources) {
-        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut unit.program, source.source());
     }
     for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
-        anonymous_lifting::lift_stateless_anonymous(&mut unit.program, external_facts.original_anonymous_class_context.as_ref());
         prepare_program_after_parse(&mut unit.program, text);
     }
     let original_spliterator_ancestry;
@@ -1532,7 +1567,7 @@ fn build_batch_translation_context(
         );
     };
     let profiled_signatures =
-        signature::solve_signatures_and_provider_storage_with_emission_context(
+        signature::solve_signatures_and_provider_storage_with_original_types(
             &support_program,
             &mut representations,
             &semantic.usage,
@@ -1541,6 +1576,7 @@ fn build_batch_translation_context(
             &summary_program,
             source_emission,
             event_sink.map(|_| &signature_progress as signature::SignatureSolverProgressSink<'_>),
+            source_symbols.prepared_original_type_replay(),
         );
     timings.global_signature_ms = signature_start.elapsed().as_millis();
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
@@ -1560,13 +1596,14 @@ fn build_batch_translation_context(
     // The whole batch shares one call graph and one fallibility/exception ABI
     // solution. Rebuilding these plans in every file emitter repeats an
     // identical whole-program fixpoint and dominates large-corpus runtime.
-    let mut callable_context = lower::plan_lowering_callable_context(
+    let mut callable_context = lower::plan_lowering_callable_context_with_original_types(
         &support_program,
         &summary_program,
         context_sources_are_emitted,
         &semantic.facts,
         &signature_plan,
         &representations,
+        source_symbols.prepared_original_type_replay().cloned(),
     );
 
     callable_context.source_emission=std::sync::Arc::new(source_emission.clone());
@@ -2029,15 +2066,16 @@ fn translate_parsed_source_with_context(
         .unwrap_or(&empty_summary_program);
     let mut source_emission=source_emission_context.unwrap_or_default();
     source_emission.add_program(&resolved.program);
-    let signatures = signature::solve_signatures_and_provider_storage_with_emission_context(
+    let signatures = signature::solve_signatures_and_provider_storage_with_original_types(
         &semantic_program, &mut representations, &semantic.usage,
         &mut semantic.facts, support_program, summary_program, &source_emission, None,
+        source_symbols.prepared_original_type_replay(),
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
     source_interface_projection::publish_with_signature_context(support_program, summary_program, &mut semantic.facts, &representations, &signatures);
-    let mut callable_context=lower::plan_lowering_callable_context(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations);
+    let mut callable_context=lower::plan_lowering_callable_context_with_original_types(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations,source_symbols.prepared_original_type_replay().cloned());
     callable_context.source_emission=std::sync::Arc::new(source_emission);
     let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(
         &resolved.program,
@@ -4627,5 +4665,35 @@ mod original_type_public_entry_contracts {
         let stale = translate_source_with_context_sources_and_summary_sources_and_original_type_context(
             source, &[], &summaries, false, &facts, binding);
         assert!(stale.diagnostics.has_errors(), "one changed peer invalidates the complete owned census");
+    }
+}
+
+#[cfg(test)]
+mod original_replay_summary_entry_contracts {
+    use super::*;
+    #[test]
+    fn public_context_emission_with_summary_keeps_source_roles_and_callable_namespace() {
+        let source="package replayentry; class Main { static int work(){return Peer.value();} }";
+        let context="package replayentry; class Peer { static int value(){return 7;} }";
+        let summary="package replayentry; class Summary { static int neverEmitSummaryBody(){return 918273;} }";
+        let primary=parser::parse_java_source(source);
+        let contexts=vec![parser::parse_java_source(context)];
+        let summary_unit=parser::parse_java_source(summary);
+        let scope=single_source_emission_plan(&primary.program,&contexts,true);
+        assert!(scope.rust_owner("replayentry.Main").is_some());
+        assert!(scope.rust_owner("replayentry.Peer").is_some());
+        assert!(scope.rust_owner("replayentry.Summary").is_none(),"summary source bodies have no emission permission even if a facade can be required");
+        let declarations=declaration_only_program(summary_unit.program);
+        assert!(declarations.types.iter().flat_map(|ty|&ty.members).all(|member|!matches!(member,Member::Method(method)if method.body.is_some())));
+        let result=translate_source_with_context_sources_and_summary_sources(
+            source,&[context.to_owned()],&[summary.to_owned()],true,&FactSet::default(),
+        );
+        assert!(!result.diagnostics.has_errors(),"actual public prepared pipeline with emitted context and explicit summary: {:?}",result.diagnostics);
+        let implementation=result.rust.find("impl Main").expect("actual source owner implementation");
+        let tail=&result.rust[implementation..];
+        let method=tail.find("fn work(").expect("actual source work method");
+        let body=&tail[method..];
+        let end=body.find('}').expect("source method body end");
+        assert!(body[..end].contains("Peer::value("),"current source call remains in its real owner frame: {}",&body[..end]);
     }
 }

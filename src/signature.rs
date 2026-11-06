@@ -1,3 +1,4 @@
+use crate::original_string_type_binding::PreparedOriginalTypeReplay;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -2458,7 +2459,7 @@ pub(crate) fn solve_signatures_and_provider_storage(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
-    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, None, None, progress_sink)
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, None, None, progress_sink, None)
 }
 
 /// The summaries argument is explicit source provenance, not inferred from a
@@ -2468,7 +2469,7 @@ pub(crate) fn solve_signatures_and_provider_storage_with_body_context(
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     summaries: &Program, progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
-    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, Some(summaries), None, progress_sink)
+    solve_signatures_and_provider_storage_impl(program, representations, usage, facts, support_program, Some(summaries), None, progress_sink, None)
 }
 
 /// Query ABI authority is the exact set of co-emitted declarations, not the
@@ -2480,19 +2481,33 @@ pub(crate) fn solve_signatures_and_provider_storage_with_emission_context(
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
 ) -> ProfiledSignaturePlan {
     solve_signatures_and_provider_storage_impl(program, representations, usage, facts,
-        support_program, Some(summaries), Some(emission), progress_sink)
+        support_program, Some(summaries), Some(emission), progress_sink, None)
+}
+
+/// Preserve the same sealed original-unit baseline through every source-write
+/// solver round. This does not replace current facts or emitted-owner scope.
+pub(crate) fn solve_signatures_and_provider_storage_with_original_types(
+    program: &Program, representations: &mut RepresentationPlan,
+    usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
+    summaries: &Program, emission: &crate::source_emission::SourceEmissionPlan,
+    progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
+) -> ProfiledSignaturePlan {
+    solve_signatures_and_provider_storage_impl(program,representations,usage,facts,
+        support_program,Some(summaries),Some(emission),progress_sink,prepared)
 }
 
 fn solve_signatures_and_provider_storage_impl(
     program: &Program, representations: &mut RepresentationPlan,
     usage: &UsageFacts, facts: &mut FactSet, support_program: &Program,
     summaries: Option<&Program>, emission: Option<&crate::source_emission::SourceEmissionPlan>, progress_sink: Option<SignatureSolverProgressSink<'_>>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
     facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
     loop {
         let solved = solve_signatures_with_source_protocol_context(
-            program, representations, usage, facts, support_program, progress_sink, summaries, emission,
+            program, representations, usage, facts, support_program, progress_sink, summaries, emission, prepared,
         );
         let inventory = &solved.plan.native_contracts;
         let mut grew = false;
@@ -2580,7 +2595,7 @@ pub fn solve_signatures_with_facts_and_support_context_profiled_with_progress(
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
  ) -> ProfiledSignaturePlan {
     solve_signatures_with_source_protocol_context(program, representations, usage, facts,
-        support_program, progress_sink, None, None)
+        support_program, progress_sink, None, None, None)
 }
 
 #[cfg(test)]
@@ -2588,7 +2603,7 @@ pub(crate) fn solve_signatures_with_actual_emission(
     program:&Program, representations:&RepresentationPlan, usage:&UsageFacts,
     facts:&FactSet, scope:&crate::source_emission::SourceEmissionPlan,
 )->SignaturePlan {
-    solve_signatures_with_source_protocol_context(program,representations,usage,facts,program,None,None,Some(scope)).plan
+    solve_signatures_with_source_protocol_context(program,representations,usage,facts,program,None,None,Some(scope),None).plan
 }
 
 fn solve_signatures_with_source_protocol_context(
@@ -2597,13 +2612,14 @@ fn solve_signatures_with_source_protocol_context(
     progress_sink: Option<SignatureSolverProgressSink<'_>>,
     summaries: Option<&Program>,
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
     let mut nullable_returns = HashSet::new();
     let mut write_requirements=Vec::<crate::java_consumer_write::SelectedSourceWriteRequirement>::new();
     let mut previous: Option<SignatureSolverProfile> = None;
     loop {
         let mut solved = solve_signature_round_with_protocol_items(
-            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, emission,
+            program, representations, usage, facts, support_program, progress_sink, &nullable_returns, &write_requirements, emission, prepared,
         );
         let discovered = nullable_source_protocol_item_returns(&solved.plan, facts, representations);
         let mut grew = false;
@@ -2613,7 +2629,7 @@ fn solve_signatures_with_source_protocol_context(
                 ||!summaries.is_some_and(|summary|provider.flattened_state_base.as_ref().is_some_and(|certificate|
                     crate::flattened_state_base::replay_owners_have_body_context(certificate,support_program,summary))){continue;}
             if let Some(item)=provider.native_item_slot.as_ref()
-                &&let Some(required)=crate::java_consumer_write::selected_source_write_requirement(provider,item,support_program,facts)
+                &&let Some(required)=crate::java_consumer_write::selected_source_write_requirement_with_original_types(provider,item,support_program,facts,prepared)
                 &&!write_requirements.contains(&required) {
                 write_requirements.push(required);grew=true;
             }
@@ -2637,6 +2653,7 @@ fn solve_signature_round_with_protocol_items(
     nullable_returns: &HashSet<JavaCallableKey>,
     write_requirements:&[crate::java_consumer_write::SelectedSourceWriteRequirement],
     emission: Option<&crate::source_emission::SourceEmissionPlan>,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) -> ProfiledSignaturePlan {
     emit_signature_solver_progress(
         progress_sink,
@@ -2660,7 +2677,7 @@ fn solve_signature_round_with_protocol_items(
     if !std::ptr::eq(program,support_program) {
         seed_source_protocol_item_returns(support_program, nullable_returns, &mut constraints);
     }
-    seed_selected_source_write_requirements(support_program,write_requirements,facts,&mut constraints);
+    seed_selected_source_write_requirements(support_program,write_requirements,facts,&mut constraints,prepared);
     let override_topology =
         build_source_override_constraint_topology(&constraints, support_program, facts);
     equalize_source_override_nullability_constraints_with_topology(
@@ -3046,10 +3063,11 @@ fn seed_selected_source_write_requirements(
     program:&Program, required:&[crate::java_consumer_write::SelectedSourceWriteRequirement],
     facts:&FactSet,
     constraints:&mut SignatureConstraintState,
+    prepared: Option<&PreparedOriginalTypeReplay>,
 ) {
-    let required=required.iter().filter(|requirement|requirement.current(program,facts)).cloned().collect::<Vec<_>>();
+    let required=required.iter().filter(|requirement|requirement.current_with_original_types(program,facts,prepared)).cloned().collect::<Vec<_>>();
     let required=required.as_slice();if required.is_empty(){return;}
-    let factory_returns=required.iter().flat_map(|requirement|requirement.nullable_factory_returns(program,facts)).collect::<HashSet<_>>();
+    let factory_returns=required.iter().flat_map(|requirement|requirement.nullable_factory_returns_with_original_types(program,facts,prepared)).collect::<HashSet<_>>();
     seed_source_protocol_item_returns(program,&factory_returns,constraints);
     fn visit(ty:&TypeDecl,required:&[crate::java_consumer_write::SelectedSourceWriteRequirement],facts:&FactSet,state:&mut SignatureConstraintState){
         for member in &ty.members {match member {

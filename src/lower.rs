@@ -350,6 +350,7 @@ impl LoweredProgram {
 
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
+    prepared_original_types: Option<&'a crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     runtime_frame: Option<&'a crate::runtime_support::RuntimeSupportFrame>,
     program: &'a Program,
     facts: &'a FactSet,
@@ -585,6 +586,7 @@ pub fn lower_program_with_semantic_plans_and_support_context(
 
 #[derive(Debug, Clone)]
 pub(crate) struct LoweringCallableContext {
+    prepared_original_types: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     pub(crate) source_emission: std::sync::Arc<crate::source_emission::SourceEmissionPlan>,
     program: Program,
     source_symbols: crate::resolve::SourceSymbols,
@@ -602,11 +604,28 @@ pub(crate) fn plan_lowering_callable_context(
     signatures: &SignaturePlan,
     representations: &RepresentationPlan,
 ) -> LoweringCallableContext {
-    let context_program = context_analysis_program(
-        support_local_type_program,
-        source_summary_type_program,
-        context_sources_are_emitted,
-    );
+    plan_lowering_callable_context_with_original_types(support_local_type_program,source_summary_type_program,context_sources_are_emitted,facts,signatures,representations,None)
+}
+pub(crate) fn plan_lowering_callable_context_with_original_types(
+    support_local_type_program: &Program,
+    source_summary_type_program: &Program,
+    context_sources_are_emitted: bool,
+    facts: &FactSet,
+    signatures: &SignaturePlan,
+    representations: &RepresentationPlan,
+    prepared_original_types: Option<crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+) -> LoweringCallableContext {
+    // Source-owned prepared entry points supply the complete current
+    // namespace, including summaries. Never append another copy or repair an
+    // incomplete supplied universe from a separate summary argument. The same
+    // original capability is retained even on mismatch, so every replay gate
+    // fails closed rather than downgrading to the raw compatibility lane.
+    let context_program = if prepared_original_types.is_some() {
+        support_local_type_program.clone()
+    } else {
+        context_analysis_program(support_local_type_program,
+            source_summary_type_program, context_sources_are_emitted)
+    };
     let source_symbols = crate::resolve::source_symbols_from_program(&context_program);
     let mut call_graph = crate::usage::build_call_graph_with_source_callback_symbols(
         &context_program,
@@ -614,8 +633,8 @@ pub(crate) fn plan_lowering_callable_context(
         Some(signatures.source_callback_plan()),
         &source_symbols,
     );
-    crate::java_source_stream_factory::install_eager_birth_effects(
-        &context_program,facts,signatures,representations,&mut call_graph,
+    crate::java_source_stream_factory::install_eager_birth_effects_with_original_types(
+        &context_program,facts,signatures,representations,&mut call_graph,prepared_original_types.as_ref(),
     );
     let fallibility = crate::exception_plan::plan_program_fallibility_with_cast_context(
         &context_program,
@@ -628,6 +647,7 @@ pub(crate) fn plan_lowering_callable_context(
         plan_program_exceptions_with_fallibility(&context_program, facts, &fallibility);
     let facade_invariant_inputs = ExternalFacadeInvariantInputs::new(facts);
     LoweringCallableContext {
+        prepared_original_types,
         source_emission: std::sync::Arc::default(),
         program: context_program,
         source_symbols,
@@ -795,6 +815,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let source_emission = std::sync::Arc::new(source_emission);
     let runtime_frame = crate::runtime_support::RuntimeSupportFrame::new();
     let ctx = LowerCtx {
+        prepared_original_types: callable_context.prepared_original_types.as_ref(),
         runtime_frame: Some(&runtime_frame),
         program,
         facts,
@@ -5392,8 +5413,8 @@ fn source_native_spliterator_view_contract(
     let split_signature=source_implementation_signature_in_frame(ty,split_owner,split_method,ctx)?;
     let split=split_signature.return_shape()?;
     let managed=matches!(split.view,ViewShape::SourceSpliteratorWrite(_));
-    if managed&&!crate::java_consumer_write::source_view_matches_selected_provider(
-        split,plan,ctx.support_local_type_program,ctx.facts){return None;}
+    if managed&&!crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(
+        split,plan,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types){return None;}
     let kind = crate::java_spliterator_shape::NativeSpliteratorKind::for_java_type(plan.native_split.as_ref()?)?;
     let shapes = crate::java_spliterator_shape::native_view_protocol_shapes_for_source_split(
         kind, plan.native_item_slot.as_ref()?, split, ctx.facts, ctx.representations,
@@ -44502,6 +44523,11 @@ fn plan_method_reference_with_shape_env(
             receiver,
             method: crate::parser::to_snake_case(method),
         };
+    }
+    if let Some(abi) = crate::java_number_plan::native_floating_bits_member_with_env(
+        target, method, env.type_env(), ctx.facts,
+    ) {
+        return plan_method_reference(abi.rust_owner, abi.rust_name);
     }
     if let Some(owner) = method_reference_context_owner_target(target, env, ctx) {
         return plan_method_reference(&owner, method);
@@ -95374,7 +95400,7 @@ fn lower_source_spliterator_implementor_adapter(
     let contract=source_native_spliterator_view_contract(source,ctx)?;
     if contract.managed {
         let plan=ctx.signatures.native_contract_inventory().source_spliterator_plans.iter().find(|plan|plan.owner==source.name)?;
-        if !crate::java_consumer_write::source_view_matches_selected_provider(target,plan,ctx.support_local_type_program,ctx.facts){return None;}
+        if !crate::java_consumer_write::source_view_matches_selected_provider_with_original_types(target,plan,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types){return None;}
     }else if matches!(target.view,ViewShape::SourceSpliteratorWrite(_)){return None;}
     let expected=contract.view;
     let target_rust = rust_type_for_slot_with_facts_and_representations(target, ctx.facts, ctx.representations);
@@ -120777,7 +120803,7 @@ fn lower_known_source_stream_factory(
     let ancestry=&ctx.facts.source_spliterator_ancestry;
     if ancestry.blocked_owners.contains(original)||ancestry.blocked_original_owners.contains(original){return None;}
     let declaration=ancestry.declarations.get(original)?;
-    let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|site.replay(expr,owner,method,ctx.support_local_type_program,ctx.facts));
+    let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|site.replay_with_original_types(expr,owner,method,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types));
     let selected=candidates.next()?;if candidates.next().is_some(){return None;}
     if selected.site.factory_method!="stream"{return None;}
     let contract=source_native_spliterator_view_contract(selected.provider,ctx)?;
@@ -132160,6 +132186,7 @@ class CallbackHolder {
         let method = parsed.program.types[0].members.iter().find_map(|m| match m { Member::Method(m) => Some(m), _ => None }).unwrap();
         let base = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
         let ctx = LowerCtx {
+        prepared_original_types: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
  program: &parsed.program, current_type: Some("Frame"), current_method_decl: Some(method), ..base };
         let env = ShapeEnv::new();
@@ -132256,6 +132283,7 @@ class CallbackHolder {
         let owner = &parsed.program.types[0];
         let base = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
         let ctx = LowerCtx {
+        prepared_original_types: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
  program: &parsed.program, current_type: Some(&owner.name), ..base };
         let env = ShapeEnv::new();
@@ -133207,6 +133235,7 @@ class CallbackHolder {
             Box::leak(Box::new(SourceContextFallbackSignatureCache::default()));
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         LowerCtx {
+        prepared_original_types: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
 
             program,
@@ -145785,6 +145814,7 @@ class NumericBox {
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         let env = ShapeEnv::default();
         let ctx = LowerCtx {
+        prepared_original_types: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
 
             program,
@@ -149278,5 +149308,67 @@ static Object run() { return stash("text"); } }"#);
         for helper in ["java_erase_local_native_sequence", "java_erase_sync_native_sequence"] {
             assert!(!shadow.rust.contains(&format!("fn {helper}")), "rejected namespace must not inject a helper definition: {helper}");
         }
+    }
+}
+
+#[cfg(test)]
+mod prepared_original_callable_replay_contracts {
+    use super::*;
+    #[test]
+    fn callable_plans_retain_original_baseline_separately_from_current_symbols() {
+        let sources=[
+            "package replayctx; class Main { int work(){return 1;} }",
+            "package replayctx; import java.util.Objects; class Peer { int value; }",
+            "package replayctx; import java.util.*; class Summary { int value; }",
+        ];
+        let mut units=sources.iter().map(|source|crate::parser::parse_java_source(source).program).collect::<Vec<_>>();
+        let receipt={let mut inputs=units.iter_mut().zip(&sources).map(|(unit,source)|(unit,*source)).collect::<Vec<_>>();crate::original_string_type_binding::bind_raw_units_with_receipt(&mut inputs).unwrap()};
+        for(unit,source)in units.iter_mut().zip(&sources){crate::prepare_program_after_parse(unit,source);}
+        {
+            let mut inputs=units.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut inputs);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut inputs);for unit in &mut inputs{binders.normalize(unit);}crate::resolve::normalize_native_optional_units(&mut inputs);
+        }
+        let mut namespace=Program::default();for unit in &units{crate::merge_program_context(&mut namespace,unit.clone());}
+        let prepared=receipt.seal_prepared(&namespace,&units.iter().collect::<Vec<_>>(),crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared.clone()).unwrap();
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&units.iter().collect::<Vec<_>>());
+        let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,Default::default(),&symbols,&facts);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let current=resolved.program;
+        let summary=crate::declaration_only_program(units[2].clone());
+        let contextual=context_analysis_program(&current,&summary,false);
+        assert_eq!(contextual.package,prepared.namespace().package);
+        assert_eq!(contextual.imports,prepared.namespace().imports,"full summary imports remain part of the same original namespace");
+        let emitted_context=context_analysis_program(&current,&summary,true);
+        assert_eq!(emitted_context.package,prepared.namespace().package);
+        assert_eq!(emitted_context.imports,prepared.namespace().imports,"context emission policy cannot replace or discard original lexical import provenance");
+        assert!(!prepared.matches_current_declaration_census(&emitted_context),"re-appending an already present summary is a duplicate census, not authority to relax original identity checks");
+        let semantic=crate::semantic_analysis::analyze_program(&current,&facts,&FactSet::default());
+        let mut facts=semantic.facts;
+        let mut reps=crate::representation::plan_representations(&current,&facts);
+        let mut scope=crate::source_emission::SourceEmissionPlan::default();scope.add_program(&units[0]);scope.add_program(&units[1]);
+        let signatures=crate::signature::solve_signatures_and_provider_storage_with_original_types(
+            &current,&mut reps,&semantic.usage,&mut facts,&current,&summary,&scope,None,Some(&prepared),
+        ).into_parts().0;
+        let callables=plan_lowering_callable_context_with_original_types(&current,&summary,false,&facts,&signatures,&reps,Some(prepared.clone()));
+        assert!(std::sync::Arc::ptr_eq(callables.prepared_original_types.as_ref().unwrap(),&prepared));
+        assert!(callables.source_symbols.prepared_original_type_replay().is_none(),"current runtime symbols are deliberately not relabelled as original prepared symbols");
+        assert_eq!(callables.program.imports,prepared.namespace().imports);
+        assert!(prepared.matches_current_declaration_census(&callables.program));
+        let emitted=plan_lowering_callable_context_with_original_types(&current,&summary,true,&facts,&signatures,&reps,Some(prepared.clone()));
+        assert!(std::sync::Arc::ptr_eq(emitted.prepared_original_types.as_ref().unwrap(),&prepared));
+        assert!(prepared.matches_current_declaration_census(&emitted.program),"already present summaries are not appended twice in the actual prepared callable context");
+        assert_eq!(emitted.program.imports,prepared.namespace().imports);
+        assert!(scope.rust_owner("replayctx.Summary").is_none(),"the analysis namespace does not grant summary source-emission authority");
+        let mut omitted=current.clone();omitted.types.retain(|ty|!ty.source_names.as_ref().is_some_and(|name|name.canonical=="replayctx.Summary"));
+        let incomplete=plan_lowering_callable_context_with_original_types(&omitted,&summary,true,&facts,&signatures,&reps,Some(prepared.clone()));
+        assert!(incomplete.prepared_original_types.is_some());
+        assert!(!prepared.matches_current_declaration_census(&incomplete.program),"a separate summary argument must not repair omitted current peers and create replay authority");
+
+        let detached=plan_lowering_callable_context(&current,&summary,false,&facts,&signatures,&reps);
+        assert!(detached.prepared_original_types.is_none(),"legacy/raw entry points retain no replay authority");
+        let mut changed=prepared.namespace().clone();changed.imports.clear();
+        assert!(crate::resolve::source_symbols_from_prepared_original_types(&changed,prepared.clone()).is_err(),"do not relax exact original namespace matching to make transport succeed");
     }
 }
