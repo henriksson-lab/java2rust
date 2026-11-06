@@ -1,3 +1,89 @@
+LATEST CHECKPOINT — 2026-11-06, A71 normal producer / Numbers7 PASS
+
+Goal ACTIVE; resumed. Main source committed a762550 (prior e0ab74c).
+All191 src files match frozen A71. Canonical state remains
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+No root live subprocesses: broad49584/RNG89489/Numbers86427 terminal reaped0;
+CSV31107 terminal reaped1. Agent preservation tasks may be active; inspect
+list_agents and use followup_task to restart completed agents.
+
+CURRENT NORMAL producer (use this for fresh diagnostics, not historical A67):
+.tmp/commons-sweep/s41/a71-broad-preservation-A-dev12-bound-r1/target/debug/new-java2rust
+SHA256 dd8fe19089fd67e95f52ce274f9c921a285e67aba1513c9489dcdc4018741ee1
+source a71-annotation-original-authority-root-draft/source,
+manifest ea4aee7c31ec0e4e2b44df6e3a8de82799b2792f72b7d9a105916cb1a879bdec.
+Normal CLI/matching library plus test artifacts verified:24 Cargo records,
+23 executables,25 physical files. NORMAL-PRODUCER-VERIFIED.json in
+ a71-broad310-root-owner SHA30b3b4a3.... OPT1/debug0/assertions+overflow ON.
+
+Broad310 COMPLETE diagnostic:189library+2binary PASS;107runtime PASS/12FAIL.
+All119 runtime cases drained. Independent B postreap seal1d81da93...,
+failure preservation95733b97.... Four Class/qualified-String cases now fail
+unused method generic E0282; prior bool/Try failure fixed, no parity PASS claim.
+Other failures remain source arrays/clone/header/format/reentry. Keep raw logs.
+
+Numbers preservation COMPLETE: all7 original steps STEP_PASS, including Gamma,
+Combinatorics, Field, Core, Fraction translation, Fraction behavior1560 and
+BigFraction behavior1318. Root86427 reaped0; receiptcf769ec0... in
+ a71-numbers-dd8-type-root-owner. Collector status
+DIAGNOSTIC_SEVEN_COMPLETE_NOT_ACCEPTANCE. Independent whole7 seal3471565d...
+PASS, A30284 terminal/reaped0, custody67df08bf.... Exact5171 behavioral rows
+(Gamma333, Combinatorics1837, Field121, Core2, Fraction1560, BigFraction1318).
+Field alone uses genuine owned TYPE; other6 retain strict mode. This restores
+Combinatorics/Field progress under current producer; fullAPI acceptance audit
+still required, not all8 completion. Preserve both immutable PREPARE_ONLY and
+PRESERVATION_ONLY configs plus wrapperbookend; never mutate prepared controls.
+
+RNG full8 production compile PASS; full9 client now GENERATES with genuine TYPE.
+Five String Pending slots gone. Actual fullcrate32 errors/unsupported anonymous1/
+invalid1; Rust parity UNRUN. Original JVM oracles twice134/70/20/10 preserved.
+Independent negative seal99922e8e...; owner89489 reaped0. Full9 includes client
+and all8 production units. No serialized TYPE graph: helper output parsed in
+memory. Only set JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK; leave WORKSPACE unset,
+preserve real per-invocation owned analysis environment and scrub other flags.
+
+CSV preservation full12 now GENERATES: zero generation/parse/unsupported/noop
+calls/stub errors; actual crate15 errors/invalid2. Root31107 reaped1; receipt
+d5f8a894... in a71-csv-dd8-root-owner. Status firstloss, behavior32 UNRUN,
+Builder supplemental coverage OPEN; independent negative preservation pending.
+Actual output a71-csv-preservation-C-run-r1/outputs/translation. C architecture
+AUDIT70fa96fb... (a71-csv-array-domain-independent-C-audit):4 aliased reference
+array Arrays.asList->Iterable element-domain mismatches;6 Stream/ResultSet local
+Any->Sync reference mismatches;2 erasedIterable projection errors;2 Reader casts;
+1 Files.newBufferedWriter (B auditing). CSVRecord Arc transport is coherent,
+not a measured lifetime failure. Need producer/storage/signature/consumer domain
+contracts. Never repair by copying aliased vectors, relabeling Rc as Arc,
+blind get_sync_result (can introduce false CCE), or relaxing validators.
+
+NEXT COHERENT WORK / PRIVATE DRAFTS
+RNG original-unit TYPE replay plan a71-rng-original-unit-replay-A-plan,
+HANDOFF485c3a1f...: library factory/provider units have explicit imports; wildcard
+veto wrongly observes unrelated client imports. Reuse already sealed immutable
+PreparedOriginalTypeUnits/full9 census through source-write/signature/lowering/
+factory replay; exact original declaration selects lexical unit. Preserve all
+body/current hierarchy/physical ABI checks. No wildcard permission extension,
+no legacy raw rebind losing TYPE. Seven-module cross-function batch unimplemented.
+Cross-unit empty anonymous interface lifting also needs exact full input census.
+Source spliterator/retained primitive mapper/parallel remain separate contracts.
+Arrays text selected-result draft a72-native-result-contract-root-draft adds
+owned String output shape for ArraysToString/DeepToString, no input/admission/
+completion change. B review189b43aa CLEAR; unbuilt/unintegrated, not deliverable.
+Unused method generic plan3ae3a0a1... requires one shared physical binder ordinal
+mapping for definitions and every call/forwarder, conservative body/bound use
+proof. Never invent unit witnesses. Actual A71 failure audit912934c2....
+
+Lang/Text/IO full baseline remains historical A67 evidence below. A71 annotation
+provenance may unblock Lang/Text generation but full scopes NOT remeasured yet.
+IO requires fresh genuineTYPE measurement. Codec anonymous TYPE/member snapshot
+frontier f03af457...; annotation runtime/reflection still separate architecture.
+Keep exact pins, encodings, scopes, resource/POM closure, no source exclusions.
+Stage/commit compiling verified coherent source batches per user authorization;
+keep .tmp and pinned sources out of commits. Current checkpoint docs may be
+committed independently; no new source change since a762550.
+
+OLDER CHECKPOINTS (historical):
+
 LATEST CHECKPOINT — 2026-11-06, A71 annotation provenance / DEV12 PASS
 
 Goal ACTIVE. Read .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,

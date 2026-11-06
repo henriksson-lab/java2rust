@@ -1,3 +1,32 @@
+Apache Commons corpus roadmap — current update, 2026-11-06
+
+Goal ACTIVE; all eight complete pinned scopes remain required. Current committed
+source a762550, frozen A71 manifest ea4aee7c..., normal CLI dd8fe190... at
+.tmp/commons-sweep/s41/a71-broad-preservation-A-dev12-bound-r1/target/debug/new-java2rust.
+The earlier no-normal-CLI statement below is historical.
+
+Fresh current-producer evidence:
+- Numbers all7 preservation checks PASS (Gamma, Combinatorics, Field, Core,
+  Fraction translation, Fraction1560/BigFraction1318 behavior):5171 exact behavioral rows. Independent
+  preservation PASS (seal3471565d...). FullAPI acceptance audit remains separate.
+- RNG all8 production units generate/compile; full9 including client now
+  generates under genuine owned TYPE. Actual crate32 errors, unsupported1,
+  invalid1; Rust parity UNRUN. Independent negative preservation passed.
+- CSV all12 generate with zero generation/unsupported/stub/noop-call failures;
+  crate15 errors/invalid2. Behavior32 UNRUN and Builder coverage OPEN. Shared
+  array-view/erased-element domain contracts plus Files writer required.
+- Broad310:189library+2binary PASS;107runtime PASS/12FAIL, all cases drained
+  and independently preserved. Compile failures remain real regression debt.
+
+CLI/Codec/Lang/Text/IO baselines below retain their historical A67 producer.
+Do not relabel them A71 or claim annotation provenance alone proves full Lang/
+Text support. Next fixes follow actual whole-path audits and shared semantic
+contracts; no generated-body edits, corpus exclusions or weakened gates.
+Detailed receipts, architecture plans, current tasks and remaining API gaps:
+HANDOVER.txt and .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json.
+
+HISTORICAL CHECKPOINTS:
+
 Apache Commons corpus roadmap — current evidence, 2026-11-06
 
 Goal ACTIVE: all eight full pinned production scopes remain required.
