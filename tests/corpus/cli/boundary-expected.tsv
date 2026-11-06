@@ -1,0 +1,24 @@
+lookup.selectorOverloads	PASS|7|D|7|7|0
+lookup.typedSelectorOverloads	PASS|7|7
+lookup.typedDefaultSelectors	PASS|41|42|43|44|7|42|1
+lookup.groupSupplierBoundaries	PASS|outsideSame|outsideSame|wrappedSame|7|0
+values.repeatedSelectors	PASS|[one, two]
+properties.pairsOddFlag	PASS|key=value|flag=true|detached
+values.snapshotVsList	PASS|[first, second]|sameOption|arrayDetached
+builder.commandLineSharedLists	PASS|distinctProducts|sameArgs|3|2
+parse.groupResetOldCommandLine	PASS|b|A|B|null
+parse.requiredGroupPayload	PASS|sameMissingGroup|sameConflictGroup|b
+parse.clusterOptionalUnlimited	PASS|ab|-3|o=null|[x, y]|[tail]
+parse.quoteModes	PASS|default=quoted,plain|true=plain,plain|false=quoted,quoted
+parse.failureReuse	PASS|MissingArgumentException|next
+errors.payloads	PASS|Ambiguous option: '--al'  (could be: 'alpha', 'alphabet')|Unrecognized option: --missing|Missing argument for option: n
+errors.callbackSentinels	PASS|sameParse|sameUOE|sameErrorCause
+callback.retainedConverterMutation	PASS|8|12|2
+callback.deprecatedThrowAndReentry	PASS|sameOption|sameThrow|2|reentered
+converter.defaultMapFallback	PASS|sameDefault|sameString
+converter.numericCharacterBounds	PASS|127|-32768|NumberFormatException|StringIndexOutOfBoundsException
+converter.filePathOpen	PASS|sameFilePath|65,0,EOF|FileNotFoundException
+converter.dateUTC	PASS|0|java.text.ParseException
+reflection.initializationAndConstructorAccess	PASS|init1|fresh2|NoSuchMethodException
+help.requiredGroupsNarrowMultiline	PASS|usage: tool -a | -b  [-n\n       <arg>]\nhead\n  -a        alpha\n  -b        beta\n  -n <arg>  Unicode Σ\n            first line\n            second line\n            words\nfoot\n
+help.nullHeadersAndComparatorThrow	PASS|usage: tool\n\n|sameComparatorThrow
