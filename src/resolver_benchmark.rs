@@ -1167,6 +1167,23 @@ pub fn benchmark_java_resolver_config(
     for provider_facts in config.fact_provider_facts() {
         external_facts.extend_from(provider_facts.clone());
     }
+    // A manifest joins the full physical discovery census before mode/package
+    // selection. Uniform mode preserves the legacy mode-selected read scope.
+    let mut candidate_paths = std::collections::BTreeSet::new();
+    for source_root in config.source_roots_for_source_index() {
+        for path in java_files_under(source_root.path())? {
+            if config.source_encodings_manifest().is_some()
+                || config.mode_for_source_path(&path) == Some(source_root.mode()) {
+                candidate_paths.insert(path.canonicalize()?);
+            }
+        }
+    }
+    let candidate_paths = candidate_paths.into_iter().collect::<Vec<_>>();
+    let input_plan = if let Some(manifest) = config.source_encodings_manifest() {
+        crate::source_input::LoadedSourcePlan::load_manifest(manifest, &candidate_paths)?
+    } else {
+        crate::source_input::LoadedSourcePlan::load_uniform(&candidate_paths, config.source_encoding())?
+    };
     let mut parsed_files = Vec::new();
     let mut seen_source_paths = HashSet::new();
     let parse_started_at = Instant::now();
@@ -1179,8 +1196,8 @@ pub fn benchmark_java_resolver_config(
             if config.mode_for_source_path(&path) != Some(source_root.mode()) {
                 continue;
             }
-            let source = config.source_encoding().read(&path)?;
-            let parsed = crate::parser::parse_java_source(&source);
+            let source = input_plan.unit(&path)?.text();
+            let parsed = crate::parser::parse_java_source(source);
             if !source_root.package_matches(parsed.program.package.as_deref()) {
                 continue;
             }
@@ -1321,6 +1338,7 @@ pub fn benchmark_java_resolver_config(
     } else {
         ((report.files_seen as u128) * 1000 * 1000 / report.elapsed_ms) as usize
     };
+    input_plan.validate_unchanged()?;
     Ok(report)
 }
 

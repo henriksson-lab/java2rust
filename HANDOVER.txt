@@ -1,3 +1,109 @@
+Current checkpoint — 2026-11-06, verified mixed source encodings
+
+Goal ACTIVE; ALL EIGHT full-component acceptance remains incomplete. This batch
+is based on 8b8a841; use git log for its final commit. Frozen corpus inputs and
+resources remain untouched. The latest runtime state is in
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json, field current_runtime_state.
+Re-poll the recorded live handles through their owners; status below is a
+checkpoint observation, not a claim that background work has finished.
+
+Implemented immutable per-source input plans across single/batch translation,
+context/summary/package discovery, cached emission selection and resolver bench.
+New --source-encodings-manifest FILE accepts strict array JSON:
+["java2rust-source-encodings",2,[["relative/File.java","UTF-8",null],
+["latin/File.java","ISO-8859-1",null]]]. Paths are relative to the manifest;
+null may instead be a lowercase raw SHA256. Descriptors exactly join the complete
+discovery census, including candidates excluded by package/primary selection;
+they never select sources. Raw bytes, codec and decoded UTF16LE digests remain
+separate. Manifest and explicit --source-encoding are mutually exclusive.
+Uniform APIs/default JVM-free behavior remain available. GENERAL and TYPE reuse
+one actual environment and input plan. Version2 frames carry each unit's codec;
+strict SOURCEv2/SUMMARY checks precede authority minting. Old uniform receipts
+remain version1. Base64 decoding now rejects malformed padding/residual bits.
+
+Verification: metadata root64433 CLOSED/reaped0, actual409 own Cargo artifacts
+(405 integration TEST + libnormal/libtest/binnormal/bintest), zero compiler errors;
+frozen2961 files/1769 Java, source35075935. Independent A seal43a40425 verifies
+all source bytes/modes/namespace, all409 rmeta/no executables, and complete1739
+registry-file namespace. This metadata epoch predates three new integration tests.
+Executable root89759 CLOSED/reaped0: actual OPT0/debug0 normal7326bccc with matched
+library and fresh artifacts; 6 focused library, all30 binary, all4 encoding
+integration tests PASS. Integration checks execute generated Rust, exercise
+mixed UTF8/Latin1 primary/context, batch jobs1/2 and cached subsets, summaries,
+package filtering, resolver preflight and strict negative cases. Full main/source
+byte-and-mode correspondence BEFORE this documentation checkpoint is saved in
+ a92-mixed-input-executable-root-r2/MAIN-CORRESPONDENCE-BEFORE-CHECKPOINT.json
+SHA326afe33; source manifest b2d7053a; owner receipt8c76a587. Independent A postseal
+aea74fc6 (verifier61171/reaped0) confirms exact6/30/4 results, rawCargo5roles/
+6physical, normal7326bccc/matchingrlib84a506c4/rmetae553ac39, full source and
+registry namespace bookends. All outputs live under
+.tmp/commons-sweep/s41. Helper-only eight wire cases and isolated loader3 also
+passed; do not add these again to the six selected library checks.
+
+Failed executable R1 root47860 is preserved: compile and library6 PASS, binary
+29PASS/1FAIL due to the new package fixture placing a class on the package line.
+The existing package selector expects its declaration on a separate line. Only
+new fixture formatting was corrected; count/role/prefix assertions stayed intact.
+Same-line package parsing remains an existing frontend limitation. No R1 result
+was relabeled. Lockfile adds pinned host SHA256 dependencies (sha2=0.10.9,
+default-features=false) and direct serde_json=1.0.150; old locked versions retained.
+Fresh offline cache and dependency audit: a92-source-input-C-cache; old frozen
+20-root/762-file epochs stay unchanged. New epochs require their actual closure.
+
+SEPARATE A91 production cohort: source77d30dd0/commit1e9f157, OPT1 normal8c530444,
+matchingrlibe7342488/rmetabbb190c5. Root49805 CLOSED/reaped0: build +219 library
+and2 binary checks PASS. Root normal proof920e26d1 and independent proof91bd1e59
+verify actual24 Cargo roles/23 executables/25 physical files. Never substitute
+A92 OPT0 artifacts or source counts for this cohort. Current baseline jobs use
+A91: root49613 RNG8+fullclient9; B77141 CLI26/Codec80+128resources; C58673 Numbers7
+preservation after genuine prepare79113/reaped0. Numbers prepared8031b0c6,
+custody5d808d20; exact7 commands/5171 rows and Field-only TYPE cohort retained.
+Their current terminal results must be read before making new preservation claims.
+
+Fresh CLI child closed exit1: original javac0, full26 generated, zero translation/
+parse/unsupported/stub errors, invalid3/noop3 and81 Rust errors. Two E0597 errors
+are verified Map.values snapshot tail-borrow lifetimes: actual production crates
+use Rust2021, focused defaults used2024. Next general fix: bind the owned Vec to
+a second block local before returning it, so Ref/MutexGuard drops before its
+retained Map header; add actual retained-field Local/Sync regressions under BOTH
+editions using existing common::cargo_verify_generated_modules_with_edition.
+Remaining CLI contracts include real Properties Object/Object/default-chain
+behavior, fallible erased collection equality, Class/reflection and date parsing;
+no shims or heuristic class-name behavior can count as complete support.
+
+Fresh Codec child closed exit1: original javac0, full80 sources/128 resources,
+owned helper completes. Generation is blocked by THREE genuine unbound nested
+String TYPE scopes (Languages NO_LANGUAGES/ANY_LANGUAGE anonymous methods and
+Rule.parseRules anonymous captured loc/toString). All80 error rows and empty Rust
+crate are preserved; cargo_check=ok/errors0 on that empty crate is NOT support.
+Audit existing anonymous source-class lowering before redesign: it already has
+source-base/constructor/capture/override machinery. Establish exact original
+anonymous-owner/type-use leases into existing String binding; do not remove the
+nested-scope guard or borrow an outer member receipt. Reaudit generated bodies
+as soon as generation becomes available.
+
+Runtime125 diagnostic R2 root9472 CLOSED/reaped1, four worker tests PASS but
+strict saved-report adoption rejected tuple-vs-JSON-list observations; four
+coordinator failures/121 UNRUN/all joined preserved. Fresh reviewed R3 normalizes
+only the persisted observed list, retaining strict checks and all old evidence;
+root29449 last observed LIVE, known array-interface/clone failures remain semantic
+diagnostics. Read its terminal accounting before claiming a new broad result.
+
+Further work: baseline Lang249 with effective UTF8, IO253 with declared ISO
+(all source bytes ASCII), Text107 ISO + exact Lang3.14 dependency246 UTF8 in one
+mixed353 compilation, using a newly verified producer/registry closure. Never
+retag historical Latin1 Lang receipts or split Text analyses/transcode source.
+The mixed-input feature enables this baseline; it does not accept those corpora.
+
+Performance lookahead a92-guard-input-layers-A-plan/PLAN.json (501252b9): current
+RNG full guards traverse at least23.5GiB each, about612GiB over26 guards; CLI's
+protected rows alone36.25GiB. Future fresh packets can distinguish current phase
+inputs from historical evidence-only assets, retain complete startup/final
+history checks and every per-step current-input guard. Current running guard
+frequencies stay untouched; no untraced asset may be removed from protection.
+
+Previous checkpoint follows (historical source/profile cohorts remain distinct).
+
 Current checkpoint — 2026-11-06, verified source-identity and Set batch
 
 Goal ACTIVE. This checkpoint accompanies the coherent translator batch based on

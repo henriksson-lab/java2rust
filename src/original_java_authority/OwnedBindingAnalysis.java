@@ -1,6 +1,8 @@
 import java.io.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.charset.CodingErrorAction;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
@@ -23,10 +25,13 @@ public final class OwnedBindingAnalysis {
         System.out.println(line);
     }
     static final class SnapshotSource extends SimpleJavaFileObject {
-        final byte[] originalBytes; final String text;
-        SnapshotSource(String path,byte[] bytes,String encoding) {
+        final byte[] originalBytes; final String text; final String encoding;
+        SnapshotSource(String path,byte[] bytes,String encoding) throws IOException {
             super(Path.of(path).toUri(),JavaFileObject.Kind.SOURCE);
-            originalBytes=bytes.clone(); text=new String(originalBytes,java.nio.charset.Charset.forName(encoding));
+            this.encoding=encoding; originalBytes=bytes.clone();
+            text=java.nio.charset.Charset.forName(encoding).newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(originalBytes)).toString();
         }
         @Override public CharSequence getCharContent(boolean ignoreErrors) { return text; }
         @Override public InputStream openInputStream() { return new ByteArrayInputStream(originalBytes); }
@@ -320,28 +325,37 @@ public final class OwnedBindingAnalysis {
         }
     }
     public static void main(String[] args) throws Exception {
+        if(args.length!=2)throw new IOException("invalid owned analysis arguments");
+        boolean perSource=args[0].equals("--per-source-v2");
+        String managerEncoding=perSource?"UTF-8":args[0];
         JavaCompiler compiler=ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> diagnostics=new DiagnosticCollector<>();
-        try(StandardJavaFileManager standard=compiler.getStandardFileManager(diagnostics,Locale.ROOT,java.nio.charset.Charset.forName(args[0]))) {
+        try(StandardJavaFileManager standard=compiler.getStandardFileManager(diagnostics,Locale.ROOT,java.nio.charset.Charset.forName(managerEncoding))) {
             CaptureManager manager=new CaptureManager(standard);
             DataInputStream input=new DataInputStream(System.in);
+            if(perSource&&input.readInt()!=0x4a325332)throw new IOException("invalid owned source v2 magic");
             int count=input.readInt();if(count<0||count>100000)throw new IOException("invalid source count");
             List<SnapshotSource> files=new ArrayList<>();
+            Set<URI> sourceUris=new HashSet<>();
             for(int i=0;i<count;i++) {
-                String path=new String(inputBytes(input,1<<20),StandardCharsets.UTF_8);
-                files.add(new SnapshotSource(path,inputBytes(input,1<<28),args[0]));
+                String path=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(inputBytes(input,1<<20))).toString();
+                String encoding=perSource?StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(inputBytes(input,32))).toString():args[0];
+                if(perSource&&!encoding.equals("UTF-8")&&!encoding.equals("ISO-8859-1"))throw new IOException("invalid per-source codec");
+                SnapshotSource file=new SnapshotSource(path,inputBytes(input,1<<28),encoding);
+                if(!sourceUris.add(file.toUri()))throw new IOException("duplicate owned source URI");
+                files.add(file);
             }
             if(input.read()!=-1)throw new IOException("unexpected source snapshot suffix");
-            List<String> options=List.of("-proc:none","-implicit:none","-encoding",args[0],"--class-path",args[1],"--source-path",args[1],"-Xlint:none");
+            List<String> options=List.of("-proc:none","-implicit:none","-encoding",managerEncoding,"--class-path",args[1],"--source-path",args[1],"-Xlint:none");
             record("OPTIONS",String.join("\u0000",options));
             JavacTask task=(JavacTask)compiler.getTask(null,manager,diagnostics,options,null,files);
             List<CompilationUnitTree> units=new ArrayList<>(); for(CompilationUnitTree unit:task.parse())units.add(unit);
             task.analyze();
             Trees trees=Trees.instance(task);
             for(CompilationUnitTree unit:units) {
-                byte[] raw=files.stream().filter(file->file.toUri().equals(unit.getSourceFile().toUri())).findFirst().orElseThrow().originalBytes;
+                SnapshotSource snapshot=files.stream().filter(file->file.toUri().equals(unit.getSourceFile().toUri())).findFirst().orElseThrow();
                 String decoded=unit.getSourceFile().getCharContent(true).toString();
-                record("SOURCE",unit.getSourceFile().toUri().toString(),sha(raw),sha(decoded.getBytes(StandardCharsets.UTF_16LE)),args[0]);
+                record(perSource?"SOURCEv2":"SOURCE",unit.getSourceFile().toUri().toString(),sha(snapshot.originalBytes),sha(decoded.getBytes(StandardCharsets.UTF_16LE)),snapshot.encoding);
                 new Scan(trees,task.getElements(),task.getTypes(),unit).scan(unit,null);
             }
             for(String[] dependency:manager.dependencies.values())record("DEPENDENCY",dependency);

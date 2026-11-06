@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use crate::source_input::{LoadedSourcePlan, SourceEncoding};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct OriginalDeclarationId {
@@ -424,12 +425,6 @@ impl OriginalEncoding {
             Self::Iso8859_1 => "ISO-8859-1",
         }
     }
-    fn decode(self, raw: &[u8]) -> Result<String, String> {
-        match self {
-            Self::Utf8 => String::from_utf8(raw.to_vec()).map_err(|e| e.to_string()),
-            Self::Iso8859_1 => Ok(raw.iter().map(|b| char::from(*b)).collect()),
-        }
-    }
 }
 #[derive(Debug, Clone)]
 pub struct OwnedOriginalAnalysisRequest {
@@ -445,10 +440,16 @@ impl PartialEq for OwnedAnalysisExecution {
     fn eq(&self, other:&Self)->bool { Arc::ptr_eq(&self.0,&other.0) }
 }
 impl Eq for OwnedAnalysisExecution {}
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OwnedEncodingPolicy {
+    UniformV1(OriginalEncoding),
+    PerSourceV2,
+}
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedOriginalEnvironment {
     execution: OwnedAnalysisExecution,
-    encoding: OriginalEncoding,
+    encoding: OwnedEncodingPolicy,
+    source_plan: Option<LoadedSourcePlan>,
     observations: String,
     input_bytes: BTreeMap<PathBuf, Arc<[u8]>>,
     sources: BTreeMap<PathBuf, String>,
@@ -606,27 +607,40 @@ pub fn utf16_to_original_utf8(source: &str, offset: usize) -> Option<usize> {
     (units == offset).then_some(source.len())
 }
 fn decode64(value: &str) -> Result<String, String> {
-    let mut output = Vec::new();
-    let mut buffer = 0u32;
-    let mut bits = 0;
-    for b in value.bytes() {
-        if b == b'=' {
-            break;
+    let invalid = || "invalid owned analyzer encoding".to_owned();
+    if value.len() % 4 != 0 {
+        return Err(invalid());
+    }
+    let digit = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(invalid()),
         }
-        let n = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return Err("invalid owned analyzer encoding".into()),
-        };
-        buffer = (buffer << 6) | u32::from(n);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            output.push((buffer >> bits) as u8);
-            buffer &= (1 << bits) - 1;
+    };
+    let mut output = Vec::new();
+    for (index, chunk) in value.as_bytes().chunks_exact(4).enumerate() {
+        let last = (index + 1) * 4 == value.len();
+        let a = digit(chunk[0])?;
+        let b = digit(chunk[1])?;
+        output.push((a << 2) | (b >> 4));
+        if chunk[2] == b'=' {
+            if !last || chunk[3] != b'=' || b & 15 != 0 {
+                return Err(invalid());
+            }
+        } else {
+            let c = digit(chunk[2])?;
+            output.push((b << 4) | (c >> 2));
+            if chunk[3] == b'=' {
+                if !last || c & 3 != 0 {
+                    return Err(invalid());
+                }
+            } else {
+                output.push((c << 6) | digit(chunk[3])?);
+            }
         }
     }
     String::from_utf8(output).map_err(|e| e.to_string())
@@ -730,10 +744,128 @@ fn owned_java_command(binary: impl AsRef<Path>) -> Command {
     }
     command
 }
+/// Validate the complete source census before any v2 execution witness exists.
+/// Digests describe the owned raw bytes and the exact UTF-16 text Javac saw.
+fn validate_source_v2_observations(
+    observations: &str,
+    expected: &BTreeMap<PathBuf, (String, String, String)>,
+) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut dependencies = std::collections::BTreeSet::new();
+    let mut summary = false;
+    for line in observations.lines() {
+        if summary {
+            return Err("owned v2 observations after SUMMARY".into());
+        }
+        let mut columns = line.split('\t');
+        let kind = columns.next().unwrap_or("");
+        let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+        match kind {
+            "SOURCE" => return Err("uniform source receipt in v2 analysis".into()),
+            "SOURCEv2" => {
+                if fields.len() != 4 {
+                    return Err("malformed owned SOURCEv2 receipt".into());
+                }
+                let uri = fields[0].strip_prefix("file://").ok_or("owned SOURCEv2 URI is not file")?;
+                if uri.contains('%') {
+                    return Err("encoded SOURCEv2 URI is not yet admitted".into());
+                }
+                let path = PathBuf::from(uri);
+                let descriptor = expected.get(&path).ok_or("unlisted SOURCEv2 unit")?;
+                if descriptor != &(fields[1].clone(), fields[2].clone(), fields[3].clone()) {
+                    return Err("SOURCEv2 bytes, decoded text or codec mismatch".into());
+                }
+                if !seen.insert(path) {
+                    return Err("duplicate SOURCEv2 unit".into());
+                }
+            }
+            "DEPENDENCY" => {
+                if fields.len() != 3 || !dependencies.insert(fields) {
+                    return Err("malformed or duplicate owned dependency receipt".into());
+                }
+            }
+            "DIAGNOSTIC" => {
+                if fields.len() != 3 || fields[0] == "ERROR" {
+                    return Err("invalid successful owned v2 diagnostics".into());
+                }
+            }
+            "SUMMARY" => {
+                if fields.len() != 3 {
+                    return Err("malformed owned v2 SUMMARY".into());
+                }
+                let counts = fields.iter().map(|f| f.parse::<usize>().map_err(|_| "invalid owned v2 SUMMARY count"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if counts != [expected.len(), dependencies.len(), 0] || seen.len() != expected.len() {
+                    return Err("incomplete owned v2 source/dependency census".into());
+                }
+                summary = true;
+            }
+            kind if kind.starts_with("SOURCE") || kind.starts_with("SUMMARY") => {
+                return Err("unknown owned source census receipt version".into());
+            }
+            _ => {}
+        }
+    }
+    if !summary {
+        return Err("missing owned v2 SUMMARY".into());
+    }
+    Ok(())
+}
 impl VerifiedOriginalEnvironment {
     /// Mint authority only by compiling/executing the bundled analyzer. This
     /// API has no `from_json`, owner override or externally claimed tool hash.
     pub fn analyze(request: &OwnedOriginalAnalysisRequest) -> Result<Self, String> {
+        Self::analyze_internal(request, None)
+    }
+    /// Analyze a compiled subset of one immutable discovery snapshot. Excluded
+    /// discovery candidates remain integrity inputs, but are not compiler units.
+    pub fn analyze_inputs(
+        jdk_home: &Path,
+        plan: &LoadedSourcePlan,
+        compiled_source_files: &[PathBuf],
+        workspace: &Path,
+    ) -> Result<Self, String> {
+        let request = OwnedOriginalAnalysisRequest {
+            jdk_home: jdk_home.to_path_buf(),
+            source_files: compiled_source_files.to_vec(),
+            // Only used by the preserved v1 adapter; v2 frames each codec.
+            encoding: OriginalEncoding::Utf8,
+            workspace: workspace.to_path_buf(),
+        };
+        Self::analyze_internal(&request, Some(plan))
+    }
+    pub fn validate_input_plan(
+        &self,
+        plan: &LoadedSourcePlan,
+        compiled_source_files: &[PathBuf],
+    ) -> Result<(), String> {
+        plan.validate_unchanged().map_err(|e| e.to_string())?;
+        let selected = plan.select(compiled_source_files).map_err(|e| e.to_string())?;
+        match (&self.encoding, &self.source_plan) {
+            (OwnedEncodingPolicy::PerSourceV2, Some(original)) if original == plan => {}
+            (OwnedEncodingPolicy::UniformV1(encoding), None) => {
+                let expected = match encoding {
+                    OriginalEncoding::Utf8 => SourceEncoding::Utf8,
+                    OriginalEncoding::Iso8859_1 => SourceEncoding::Iso8859_1,
+                };
+                // The v1 request owns only its compiled census. Additional
+                // discovery candidates are checked by the caller's plan, and
+                // cannot become observations from this legacy execution.
+                if selected.iter().any(|unit| unit.encoding() != expected
+                    || self.input_bytes.get(unit.canonical_path()).map(|bytes| bytes.as_ref()) != Some(unit.raw_bytes())) {
+                    return Err("uniform original analysis input bytes or codec differ".into());
+                }
+            }
+            _ => return Err("original analysis input plan differs from owned execution".into()),
+        }
+        if selected.len() != self.sources.len()
+            || selected.iter().any(|unit| self.sources.get(unit.canonical_path()).map(String::as_str) != Some(unit.text()))
+        {
+            return Err("original analysis compiled source census differs".into());
+        }
+        self.validate_unchanged()
+    }
+    fn analyze_internal(request: &OwnedOriginalAnalysisRequest, plan: Option<&LoadedSourcePlan>) -> Result<Self, String> {
         if request.workspace.exists() {
             return Err("owned analysis workspace must be fresh".into());
         }
@@ -746,12 +878,28 @@ impl VerifiedOriginalEnvironment {
                 Arc::<[u8]>::from(std::fs::read(path).map_err(|e| e.to_string())?),
             );
         }
+        let uniform_plan;
+        let loaded = if let Some(plan) = plan {
+            plan
+        } else {
+            let encoding = match request.encoding {
+                OriginalEncoding::Utf8 => SourceEncoding::Utf8,
+                OriginalEncoding::Iso8859_1 => SourceEncoding::Iso8859_1,
+            };
+            uniform_plan = LoadedSourcePlan::load_uniform(&request.source_files, encoding).map_err(|e| e.to_string())?;
+            &uniform_plan
+        };
+        loaded.validate_unchanged().map_err(|e| e.to_string())?;
+        let selected = loaded.select(&request.source_files).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
-        for file in &request.source_files {
-            let path = file.canonicalize().map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-            sources.insert(path.clone(), request.encoding.decode(&bytes)?);
-            inputs.insert(path, Arc::<[u8]>::from(bytes));
+        let mut source_descriptors = BTreeMap::new();
+        for unit in loaded.units() {
+            inputs.insert(unit.canonical_path().to_path_buf(), unit.raw_snapshot());
+        }
+        for unit in selected {
+            let path = unit.canonical_path().to_path_buf();
+            sources.insert(path.clone(), unit.text().to_owned());
+            source_descriptors.insert(path, (unit.raw_sha256().to_owned(), unit.decoded_utf16le_sha256().to_owned(), unit.encoding().name().to_owned()));
         }
         std::fs::create_dir_all(&request.workspace).map_err(|e| e.to_string())?;
         let workspace = request
@@ -790,6 +938,9 @@ impl VerifiedOriginalEnvironment {
             );
         }
         let mut frame = Vec::new();
+        if plan.is_some() {
+            frame.extend_from_slice(&0x4a325332u32.to_be_bytes());
+        }
         frame.extend_from_slice(
             &u32::try_from(sources.len())
                 .map_err(|_| "too many source units")?
@@ -801,7 +952,9 @@ impl VerifiedOriginalEnvironment {
                 .ok_or("non-UTF8 original source path")?
                 .as_bytes();
             let bytes = inputs.get(path).ok_or("source snapshot missing")?;
-            for blob in [name, bytes.as_ref()] {
+            let codec = source_descriptors.get(path).ok_or("source descriptor missing")?.2.as_bytes();
+            let blobs = if plan.is_some() { vec![name, codec, bytes.as_ref()] } else { vec![name, bytes.as_ref()] };
+            for blob in blobs {
                 frame.extend_from_slice(
                     &u32::try_from(blob.len())
                         .map_err(|_| "original source snapshot too large")?
@@ -810,11 +963,12 @@ impl VerifiedOriginalEnvironment {
                 frame.extend_from_slice(blob);
             }
         }
+        let encoding_arg = if plan.is_some() { "--per-source-v2" } else { request.encoding.name() };
         let mut child = owned_java_command(jdk.join("bin/java"))
             .arg("-cp")
             .arg(&classes)
             .arg("OwnedBindingAnalysis")
-            .arg(request.encoding.name())
+            .arg(encoding_arg)
             .arg(&empty)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -831,7 +985,7 @@ impl VerifiedOriginalEnvironment {
         if pipe_error.is_some() || !output.status.success() {
             return Err(owned_analysis_failure(
                 &workspace,
-                request.encoding.name(),
+                encoding_arg,
                 &frame,
                 &output,
                 pipe_error.as_deref(),
@@ -853,6 +1007,10 @@ impl VerifiedOriginalEnvironment {
             return Err("analysis class/source path changed".into());
         }
         let observations = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+        loaded.validate_unchanged().map_err(|e| e.to_string())?;
+        if plan.is_some() {
+            validate_source_v2_observations(&observations, &source_descriptors)?;
+        }
         let mut bindings = Vec::new();
         let mut type_bindings = Vec::new();
         let mut formal_bindings = Vec::new();
@@ -957,7 +1115,8 @@ impl VerifiedOriginalEnvironment {
         Ok(Self {
             // Only completed, validated actual execution mints this witness.
             execution: OwnedAnalysisExecution(Arc::new(())),
-            encoding: request.encoding,
+            encoding: if plan.is_some() { OwnedEncodingPolicy::PerSourceV2 } else { OwnedEncodingPolicy::UniformV1(request.encoding) },
+            source_plan: plan.cloned(),
             observations,
             input_bytes: inputs,
             sources,
@@ -971,6 +1130,9 @@ impl VerifiedOriginalEnvironment {
         })
     }
     pub fn validate_unchanged(&self) -> Result<(), String> {
+        if let Some(plan) = &self.source_plan {
+            plan.validate_unchanged().map_err(|e| e.to_string())?;
+        }
         for (path, bytes) in &self.input_bytes {
             if std::fs::read(path).map_err(|e| e.to_string())?.as_slice() != bytes.as_ref() {
                 return Err(format!("verified environment stale: {}", path.display()));
@@ -1061,6 +1223,12 @@ mod tests {
             Ok("java.util.List".into())
         );
         assert!(decode64("bad!").is_err());
+        for invalid in ["VVRGLTg=!garbage", "VVRGLTg", "Zg==AAAA", "Zh==", "Zm9=", "====", "Zg=", "Zg==="] {
+            assert!(decode64(invalid).is_err(), "{invalid}");
+        }
+        for (encoded, decoded) in [("", ""), ("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("w6k=", "é")] {
+            assert_eq!(decode64(encoded).unwrap(), decoded);
+        }
     }
 }
 
@@ -1080,6 +1248,68 @@ mod owned_execution_tests {
         ));
         std::fs::create_dir(&p).unwrap();
         p
+    }
+    #[test]
+    fn original_authority_mixed_inputs_keep_one_execution_and_decoded_spans() {
+        use crate::source_input::SourceInputSpec;
+        let root = scratch();
+        let latin = root.join("Latin.java");
+        let utf = root.join("Utf.java");
+        let excluded = root.join("Excluded.java");
+        let latin_text = "class Latin { /* é */ Utf other; String café = \"é\"; }";
+        let utf_text = "class Utf { /* 😀 */ Latin other; }";
+        std::fs::write(&latin, latin_text.chars().map(|c| u8::try_from(c as u32).unwrap()).collect::<Vec<_>>()).unwrap();
+        std::fs::write(&utf, utf_text).unwrap();
+        std::fs::write(&excluded, "class Excluded {} ").unwrap();
+        let files = vec![latin.clone(), utf.clone(), excluded.clone()];
+        let specs = [
+            SourceInputSpec::new(latin.clone(), SourceEncoding::Iso8859_1, None).unwrap(),
+            SourceInputSpec::new(utf.clone(), SourceEncoding::Utf8, None).unwrap(),
+            SourceInputSpec::new(excluded.clone(), SourceEncoding::Utf8, None).unwrap(),
+        ];
+        let plan = LoadedSourcePlan::load_specs(&files, &specs).unwrap();
+        let compiled = vec![latin.clone(), utf.clone()];
+        let jdk = Path::new("/usr/lib/jvm/java-19-openjdk-amd64");
+        let env = Arc::new(VerifiedOriginalEnvironment::analyze_inputs(jdk, &plan, &compiled, &root.join("owned")).unwrap());
+        assert_eq!(env.sources.len(), 2);
+        assert_eq!(env.input_bytes[&excluded], plan.unit(&excluded).unwrap().raw_snapshot());
+        assert_eq!(env.observations.lines().filter(|l| l.starts_with("SOURCEv2\t")).count(), 2);
+        env.validate_input_plan(&plan, &compiled).unwrap();
+        assert!(env.validate_input_plan(&plan, &[latin.clone()]).is_err());
+        let latin_parsed = crate::parser::parse_java_source(latin_text);
+        let utf_parsed = crate::parser::parse_java_source(utf_text);
+        for (path, parsed, text, selected_name) in [
+            (&latin, &latin_parsed, latin_text, "Utf"),
+            (&utf, &utf_parsed, utf_text, "Latin"),
+        ] {
+            let bindings = env.bind_index(path, &parsed.original_syntax).unwrap();
+            let selected = bindings.iter().find(|b| b.original.original_slice() == selected_name).unwrap();
+            assert_eq!(&text[selected.original.original_byte_range()], selected_name);
+            assert!(selected.selected_type().contains("origin=SOURCE"));
+        }
+        let units = [
+            (latin.clone(), OriginalTypeUnitRole::Primary, &latin_parsed),
+            (utf.clone(), OriginalTypeUnitRole::Context, &utf_parsed),
+        ];
+        let types = env.type_selection_context(&units).unwrap();
+        let general = env.object_equals_context(&[(latin.clone(), &latin_parsed), (utf.clone(), &utf_parsed)]).unwrap();
+        assert!(Arc::ptr_eq(&types.environment, &general.environment));
+        let mut ascii_relabel = specs.to_vec();
+        ascii_relabel[2] = SourceInputSpec::new(excluded.clone(), SourceEncoding::Iso8859_1, None).unwrap();
+        let relabeled = LoadedSourcePlan::load_specs(&files, &ascii_relabel).unwrap();
+        assert_eq!(plan.unit(&excluded).unwrap().text(), relabeled.unit(&excluded).unwrap().text());
+        assert!(env.validate_input_plan(&relabeled, &compiled).is_err());
+        let legacy = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: jdk.to_path_buf(), source_files: vec![excluded.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: root.join("legacy"),
+        }).unwrap();
+        legacy.validate_input_plan(&plan, &[excluded.clone()]).unwrap();
+        assert!(legacy.validate_input_plan(&relabeled, &[excluded.clone()]).is_err());
+        assert!(legacy.observations.lines().any(|line| line.starts_with("SOURCE\t")));
+        assert!(!legacy.observations.lines().any(|line| line.starts_with("SOURCEv2\t")));
+        std::fs::write(&excluded, "class Excluded { int changed; }").unwrap();
+        assert!(env.validate_unchanged().is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn original_authority_initializer_owners_decode_without_becoming_callables() {
@@ -3014,5 +3244,64 @@ mod original_hierarchy_owner_contracts {
         std::fs::write(&paths[3],sources[3].replace("Parent<T>","Parent<T[]>" )).unwrap();
         assert!(raw.prepare(&prepared_inputs).is_err(),"unchanged in-memory headers cannot outlive changed owned inputs");
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod mixed_source_receipt_contracts {
+    use super::*;
+    fn encoded(value: &str) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in value.as_bytes().chunks(3) {
+            let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+            out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+            out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 { ALPHABET[((n >> 6) & 63) as usize] as char } else { '=' });
+            out.push(if chunk.len() > 2 { ALPHABET[(n & 63) as usize] as char } else { '=' });
+        }
+        out
+    }
+    fn receipt(kind: &str, fields: &[&str]) -> String {
+        std::iter::once(kind.to_owned()).chain(fields.iter().map(|field| encoded(field))).collect::<Vec<_>>().join("\t")
+    }
+    #[test]
+    fn source_v2_census_rejects_forged_missing_duplicate_and_mixed_receipts() {
+        let expected = BTreeMap::from([
+            (PathBuf::from("/input/A.java"), ("raw-a".into(), "text-a".into(), "UTF-8".into())),
+            (PathBuf::from("/input/B.java"), ("raw-b".into(), "text-b".into(), "ISO-8859-1".into())),
+        ]);
+        let a = receipt("SOURCEv2", &["file:///input/A.java", "raw-a", "text-a", "UTF-8"]);
+        let b = receipt("SOURCEv2", &["file:///input/B.java", "raw-b", "text-b", "ISO-8859-1"]);
+        let dep = receipt("DEPENDENCY", &["java.lang.Object", "jrt:/java.base/java/lang/Object.class", "digest"]);
+        let summary = receipt("SUMMARY", &["2", "1", "0"]);
+        let valid = [&a, &b, &dep, &summary].map(String::as_str).join("\n");
+        assert!(validate_source_v2_observations(&valid, &expected).is_ok());
+        let mut invalid = vec![
+            [&a, &dep, &summary].map(String::as_str).join("\n"),
+            [&a, &a, &b, &dep, &summary].map(String::as_str).join("\n"),
+            [&a, &b, &dep].map(String::as_str).join("\n"),
+            format!("{valid}\n{summary}"),
+            format!("{valid}\n{dep}"),
+            valid.replacen("SOURCEv2", "SOURCE", 1),
+            valid.replacen("VVRGLTg=", "VVRGLTg=!garbage", 1),
+            format!("{}\n{}\n{}\n{}\n{}", a, b, receipt("SOURCEv3", &["unlisted"]), dep, summary),
+            format!("{}\n{}\n{}\n{}\n{}", a, b, receipt("SUMMARYv2", &["2", "1", "0"]), dep, summary),
+            format!("{}\n{}\n{}", a, b, receipt("SUMMARY", &["2", "0", "1"])),
+            format!("{}\n{}\n{}", a, b, receipt("SUMMARY", &["2", "1", "0"])),
+            format!("{}\n{}\n{}\n{}", a, b, receipt("DIAGNOSTIC", &["ERROR", "code", "message"]), receipt("SUMMARY", &["2", "0", "0"])),
+        ];
+        for fields in [
+            ["file:///input/A.java", "changed", "text-a", "UTF-8"],
+            ["file:///input/A.java", "raw-a", "changed", "UTF-8"],
+            ["file:///input/A.java", "raw-a", "text-a", "ISO-8859-1"],
+            ["file:///input/C.java", "raw-a", "text-a", "UTF-8"],
+            ["file:///input/%41.java", "raw-a", "text-a", "UTF-8"],
+        ] {
+            invalid.push([receipt("SOURCEv2", &fields), b.clone(), dep.clone(), summary.clone()].join("\n"));
+        }
+        for observations in invalid {
+            assert!(validate_source_v2_observations(&observations, &expected).is_err(), "{observations}");
+        }
     }
 }

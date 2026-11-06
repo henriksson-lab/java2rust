@@ -8,11 +8,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use new_java2rust::output_markers;
-use new_java2rust::source_input::SourceEncoding;
+use new_java2rust::source_input::{LoadedSourcePlan, SourceEncoding};
 use new_java2rust::original_java_authority::OriginalTypeUnitRole;
 
 fn main() -> ExitCode {
-    let Some((args, source_encoding)) = parse_args_with_encoding(env::args().skip(1)) else {
+    let Some((args, source_policy)) = parse_args_with_source_inputs(env::args().skip(1)) else {
         eprintln!(
             "usage: new-java2rust [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt] <file.java>\n       new-java2rust translate-batch --primary dir [--primary-file relative/or/absolute.java ...] [--emit-primary-file relative/or/absolute.java ...] --out-dir dir [--generated-dir dir] [--jobs n, default 10] [--phase-events path] [--worker-events path] [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt]\n       new-java2rust resolver-bench [--source-root mode:path] [--source-root-package mode:path:package.prefix] [--no-builtin-external-packs] [--builtin-external-pack name] [--facts facts.txt] [--external-pack-manifest pack.txt] <dir>\n       new-java2rust count-invalid-patterns <file.rs>"
         );
@@ -24,9 +24,11 @@ fn main() -> ExitCode {
         eprintln!(
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
         );
-        eprintln!("Java source option: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8)");
+        eprintln!("Java source options: --source-encoding <UTF-8|ISO-8859-1> (default UTF-8), or --source-encodings-manifest <file> (complete discovery codec map)");
         return ExitCode::from(2);
     };
+
+    let source_encoding = match &source_policy { CliSourceInputPolicy::Uniform(value) => *value, CliSourceInputPolicy::Manifest(_) => SourceEncoding::default() };
 
     if let Args::RepresentationCost {
         path,
@@ -124,6 +126,7 @@ fn main() -> ExitCode {
             }
         }
         config.set_source_encoding(source_encoding);
+        if let CliSourceInputPolicy::Manifest(path) = &source_policy { config.set_source_encodings_manifest(path.clone()); }
         config.set_builtin_external_packs_enabled(external_inputs.enable_builtin_external_packs);
         let fact_diagnostics = match load_external_fact_providers(&external_inputs, &mut config) {
             Ok(diagnostics) => diagnostics,
@@ -178,7 +181,7 @@ fn main() -> ExitCode {
             jobs,
             phase_events_path.as_deref(),
             worker_events_path.as_deref(),
-            source_encoding,
+            &source_policy,
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -200,14 +203,10 @@ fn main() -> ExitCode {
         unreachable!();
     };
 
-    let source = match source_encoding.read(&source_path) {
-        Ok(source) => source,
-        Err(err) => {
-            eprintln!("failed to read {}: {err}", source_path);
-            return ExitCode::from(1);
-        }
+    let inputs = match load_translation_source_inputs(&[source_path.clone()], &context_dirs, &context_summary_dirs, &context_dir_packages, &source_policy) {
+        Ok(inputs) => inputs, Err(error) => { eprintln!("{error}"); return ExitCode::from(1); }
     };
-
+    let source = inputs.primary[0].source().to_owned();
     let (mut external_facts, fact_diagnostics) = match load_external_inputs(&external_inputs) {
         Ok(inputs) => inputs,
         Err(err) => {
@@ -216,30 +215,18 @@ fn main() -> ExitCode {
         }
     };
 
-    let context_units = match load_context_source_units(&context_dirs, &[], source_encoding) {
-        Ok(sources) => sources,
-        Err(err) => {
-            eprintln!("{err}");
-            return ExitCode::from(1);
-        }
-    };
-    let summary_units =
-        match load_context_source_units(&context_summary_dirs, &context_dir_packages, source_encoding) {
-            Ok(sources) => sources,
-            Err(err) => {
-                eprintln!("{err}");
-                return ExitCode::from(1);
-            }
-        };
+    let context_units = inputs.context;
+    let summary_units = inputs.summaries;
+    let input_plan = inputs.plan;
     let context_sources = context_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
     let context_summary_sources = summary_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
-    let shared_environment = match install_owned_original_analysis(&mut external_facts, &[source_path.clone()], &context_dirs, &context_summary_dirs, &context_dir_packages, source_encoding) {
+    let shared_environment = match install_owned_original_analysis(&mut external_facts, &inputs.compiled_paths, &input_plan, &source_policy, !context_summary_dirs.is_empty() || !context_dir_packages.is_empty()) {
         Ok(environment) => environment,
         Err(error) => { eprintln!("{error}"); return ExitCode::from(1); }
     };
     let original_types = match load_owned_original_type_selection(
         &[(PathBuf::from(&source_path), source.as_str())], &context_units, &summary_units,
-        source_encoding, &external_facts, shared_environment.as_ref(),
+        &input_plan, &source_policy, &external_facts, shared_environment.as_ref(),
     ) {
         Ok(context) => context,
         Err(error) => { eprintln!("{error}"); return ExitCode::from(1); }
@@ -263,6 +250,7 @@ fn main() -> ExitCode {
             &source, &context_sources, &context_summary_sources, context_dirs_are_emitted, &external_facts,
         )
     };
+    if let Err(error) = input_plan.validate_unchanged() { eprintln!("source input changed: {error}"); return ExitCode::from(1); }
     print_diagnostics(&fact_diagnostics);
     print_diagnostics(&translation.diagnostics);
     println!("{}", translation.rust);
@@ -359,14 +347,126 @@ fn parse_args(args: impl Iterator<Item = String>) -> Option<Args> {
 }
 
 fn parse_args_with_encoding(args: impl Iterator<Item = String>) -> Option<(Args, SourceEncoding)> {
-    let mut encoding = None;
-    let command = parse_args_inner(args, &mut encoding)?;
-    Some((command, encoding.unwrap_or_default()))
+    let (command, policy) = parse_args_with_source_inputs(args)?;
+    match policy { CliSourceInputPolicy::Uniform(encoding) => Some((command, encoding)), CliSourceInputPolicy::Manifest(_) => None }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CliSourceInputPolicy {
+    Uniform(SourceEncoding),
+    Manifest(PathBuf),
+}
+
+fn parse_args_with_source_inputs(args: impl Iterator<Item = String>) -> Option<(Args, CliSourceInputPolicy)> {
+    let (mut encoding, mut manifest) = (None, None);
+    let command = parse_args_inner(args, &mut encoding, &mut manifest)?;
+    if encoding.is_some() && manifest.is_some() { return None; }
+    let policy = manifest.map(CliSourceInputPolicy::Manifest)
+        .unwrap_or_else(|| CliSourceInputPolicy::Uniform(encoding.unwrap_or_default()));
+    Some((command, policy))
+}
+
+struct TranslationSourceInputs {
+    plan: Arc<LoadedSourcePlan>,
+    primary: Vec<new_java2rust::BatchSource>,
+    context: Vec<(PathBuf, String)>,
+    summaries: Vec<(PathBuf, String)>,
+    compiled_paths: Vec<PathBuf>,
+}
+
+fn selected_primary_paths(root: &str, selected: &[String]) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    if selected.is_empty() { collect_java_paths(root, &mut paths)?; }
+    else {
+        for path in selected {
+            let path = Path::new(path);
+            let path = if path.is_absolute() { path.to_path_buf() } else { Path::new(root).join(path) };
+            if path.extension().and_then(|s| s.to_str()) != Some("java") {
+                return Err(format!("selected primary is not a Java source file: {}", path.display()));
+            }
+            paths.push(path.to_str().ok_or("non-UTF8 selected source path")?.to_owned());
+        }
+    }
+    paths.sort(); paths.dedup(); Ok(paths)
+}
+
+fn package_discovery_candidates(spec: &ContextDirPackage) -> Result<Vec<String>, String> {
+    let package_dir = spec.package_prefix.split('.').fold(Path::new(&spec.path).to_path_buf(), |mut dir, part| { dir.push(part); dir });
+    let root = if package_dir.is_dir() { package_dir.to_str().ok_or("non-UTF8 package path")? } else { &spec.path };
+    let mut paths = Vec::new(); collect_java_paths(root, &mut paths)?; Ok(paths)
+}
+
+fn load_translation_source_inputs(
+    primary_paths: &[String], context_dirs: &[String], summary_dirs: &[String],
+    packages: &[ContextDirPackage], policy: &CliSourceInputPolicy,
+) -> Result<TranslationSourceInputs, String> {
+    load_translation_source_inputs_with_discovery(primary_paths, &[], context_dirs, summary_dirs, packages, policy)
+}
+
+fn load_translation_source_inputs_with_discovery(
+    primary_paths: &[String], primary_discovery: &[String], context_dirs: &[String], summary_dirs: &[String],
+    packages: &[ContextDirPackage], policy: &CliSourceInputPolicy,
+) -> Result<TranslationSourceInputs, String> {
+    let mut context = Vec::new(); let mut summaries = Vec::new();
+    for root in context_dirs { collect_java_paths(root, &mut context)?; }
+    for root in summary_dirs { collect_java_paths(root, &mut summaries)?; }
+    let package_candidates = packages.iter().map(package_discovery_candidates).collect::<Result<Vec<_>,_>>()?;
+    let mut manifest_discovery = Vec::new();
+    if matches!(policy, CliSourceInputPolicy::Manifest(_)) {
+        // Preserve the existing path/package selector for compiler inputs,
+        // while the explicit manifest covers every declared discovery root.
+        for package in packages { collect_java_paths(&package.path, &mut manifest_discovery)?; }
+    }
+    // The discovery census is independent of the encoding manifest. Decode
+    // every candidate before package selection, including excluded candidates.
+    let mut candidates = std::collections::BTreeSet::new();
+    for path in primary_paths.iter().chain(primary_discovery).chain(&context).chain(&summaries).chain(package_candidates.iter().flatten()).chain(&manifest_discovery) {
+        candidates.insert(Path::new(path).canonicalize().map_err(|e| format!("source {path}: {e}"))?);
+    }
+    let candidates = candidates.into_iter().collect::<Vec<_>>();
+    let plan = Arc::new(match policy {
+        CliSourceInputPolicy::Uniform(encoding) => LoadedSourcePlan::load_uniform(&candidates, *encoding),
+        CliSourceInputPolicy::Manifest(path) => LoadedSourcePlan::load_manifest(path, &candidates),
+    }.map_err(|e| format!("source encoding input plan: {e}"))?);
+    for (spec, paths) in packages.iter().zip(&package_candidates) {
+        for path in paths {
+            if java_source_package_matches(plan.unit(path).map_err(|e|e.to_string())?.text(), &spec.package_prefix) { summaries.push(path.clone()); }
+        }
+    }
+    context.sort(); context.dedup(); summaries.sort(); summaries.dedup();
+    let mut compiled_paths = Vec::new(); let mut seen = std::collections::BTreeSet::new();
+    for path in primary_paths.iter().chain(&context).chain(&summaries) {
+        let unit = plan.unit(path).map_err(|e|e.to_string())?;
+        if !seen.insert(unit.canonical_path().to_path_buf()) { return Err(format!("duplicate canonical original input across roles: {}", unit.canonical_path().display())); }
+        compiled_paths.push(unit.canonical_path().to_path_buf());
+    }
+    plan.validate_subset(&compiled_paths).map_err(|e|e.to_string())?;
+    let primary = primary_paths.iter().map(|path| plan.unit(path).map(|u|new_java2rust::BatchSource::new(path.clone(),u.text())).map_err(|e|e.to_string())).collect::<Result<Vec<_>,_>>()?;
+    let decode = |paths: Vec<String>| paths.into_iter().map(|path|plan.unit(&path).map(|u|(PathBuf::from(&path),u.text().to_owned())).map_err(|e|e.to_string())).collect::<Result<Vec<_>,_>>();
+    let context = decode(context)?; let summaries = decode(summaries)?;
+    plan.validate_unchanged().map_err(|e|e.to_string())?;
+    Ok(TranslationSourceInputs { plan, primary, context, summaries, compiled_paths })
+}
+
+fn cached_emission_paths(primary_root: &str, selected: &[String], primary: &[new_java2rust::BatchSource]) -> Result<Vec<String>,String> {
+    let mut paths = Vec::new();
+    for selected in selected {
+        let selected = Path::new(selected);
+        let path = if selected.is_absolute() { selected.to_path_buf() } else { Path::new(primary_root).join(selected) };
+        let canonical = path.canonicalize().map_err(|e|e.to_string())?;
+        let mut found = primary.iter().filter(|unit|Path::new(unit.path()).canonicalize().ok().as_ref()==Some(&canonical));
+        let unit = found.next().ok_or_else(||format!("selected emission file is not in the analyzed primary set: {}",path.display()))?;
+        if found.next().is_some() { return Err("ambiguous cached primary emission identity".into()); }
+        paths.push(unit.path().to_owned());
+    }
+    paths.sort(); paths.dedup(); Ok(paths)
+}
+
 
 fn parse_args_inner(
     args: impl Iterator<Item = String>,
     source_encoding: &mut Option<SourceEncoding>,
+    source_manifest: &mut Option<PathBuf>,
 ) -> Option<Args> {
     let mut source_path = None;
     let mut external_inputs = ExternalInputPaths::default();
@@ -447,6 +547,9 @@ fn parse_args_inner(
             if arg == "--source-encoding" {
                 if source_encoding.is_some() { return None; }
                 *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+            } else if arg == "--source-encodings-manifest" {
+                if source_manifest.is_some() { return None; }
+                *source_manifest = Some(PathBuf::from(args.next()?));
             } else if arg == "--primary" {
                 primary_path = Some(args.next()?);
             } else if arg == "--primary-file" {
@@ -507,6 +610,9 @@ fn parse_args_inner(
             if arg == "--source-encoding" {
                 if source_encoding.is_some() { return None; }
                 *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+            } else if arg == "--source-encodings-manifest" {
+                if source_manifest.is_some() { return None; }
+                *source_manifest = Some(PathBuf::from(args.next()?));
             } else if arg == "--facts" {
                 external_inputs.facts_paths.push(args.next()?);
             } else if arg == "--external-pack-manifest" {
@@ -535,6 +641,9 @@ fn parse_args_inner(
         if arg == "--source-encoding" {
             if source_encoding.is_some() { return None; }
             *source_encoding = Some(SourceEncoding::from_name(&args.next()?)?);
+        } else if arg == "--source-encodings-manifest" {
+            if source_manifest.is_some() { return None; }
+            *source_manifest = Some(PathBuf::from(args.next()?));
         } else if arg == "--facts" {
             external_inputs.facts_paths.push(args.next()?);
         } else if arg == "--external-pack-manifest" {
@@ -726,7 +835,7 @@ fn run_translate_batch(
     jobs: usize,
     phase_events_path: Option<&str>,
     worker_events_path: Option<&str>,
-    source_encoding: SourceEncoding,
+    source_policy: &CliSourceInputPolicy,
 ) -> Result<(), String> {
     let command_start = Instant::now();
     fs::create_dir_all(out_dir).map_err(|err| format!("failed to create {out_dir}: {err}"))?;
@@ -739,7 +848,14 @@ fn run_translate_batch(
     )?;
 
     let input_start = Instant::now();
-    let primary_sources = load_selected_batch_sources(primary_path, primary_files, source_encoding)?;
+    let primary_paths = selected_primary_paths(primary_path, primary_files)?;
+    let mut primary_discovery = Vec::new();
+    if matches!(source_policy, CliSourceInputPolicy::Manifest(_)) && Path::new(primary_path).exists() {
+        collect_java_paths(primary_path, &mut primary_discovery)?;
+    }
+    let inputs = load_translation_source_inputs_with_discovery(&primary_paths, &primary_discovery,
+        context_dirs, context_summary_dirs, context_dir_packages, source_policy)?;
+    let primary_sources = inputs.primary;
     if primary_sources.is_empty() {
         return Err(format!("no Java files found under: {primary_path}"));
     }
@@ -762,14 +878,15 @@ fn run_translate_batch(
     )?;
 
     let context_load_start = Instant::now();
-    let context_units = load_context_source_units(context_dirs, &[], source_encoding)?;
-    let summary_units = load_context_source_units(context_summary_dirs, context_dir_packages, source_encoding)?;
+    let context_units = inputs.context;
+    let summary_units = inputs.summaries;
+    let input_plan = inputs.plan;
     let context_sources = context_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
     let context_summary_sources = summary_units.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
-    let shared_environment = install_owned_original_analysis(&mut external_facts, &primary_sources.iter().map(|source| source.path().to_owned()).collect::<Vec<_>>(), context_dirs, context_summary_dirs, context_dir_packages, source_encoding)?;
+    let shared_environment = install_owned_original_analysis(&mut external_facts, &inputs.compiled_paths, &input_plan, source_policy, !context_summary_dirs.is_empty() || !context_dir_packages.is_empty())?;
     let original_types = load_owned_original_type_selection(
         &primary_sources.iter().map(|source| (PathBuf::from(source.path()), source.source())).collect::<Vec<_>>(),
-        &context_units, &summary_units, source_encoding, &external_facts, shared_environment.as_ref(),
+        &context_units, &summary_units, &input_plan, source_policy, &external_facts, shared_environment.as_ref(),
     )?;
     let type_identities = original_types.as_ref().map(|owned| owned.units.iter()
         .map(|(path, role)| (Some(path.as_path()), *role)).collect::<Vec<_>>());
@@ -848,10 +965,7 @@ fn run_translate_batch(
     let emission_paths = if emit_primary_files.is_empty() {
         None
     } else {
-        let paths = load_selected_batch_sources(primary_path, emit_primary_files, source_encoding)?
-            .into_iter()
-            .map(|source| source.path().to_string())
-            .collect::<Vec<_>>();
+        let paths = cached_emission_paths(primary_path, emit_primary_files, &primary_sources)?;
         let primary_paths = primary_sources
             .iter()
             .map(new_java2rust::BatchSource::path)
@@ -1053,6 +1167,7 @@ fn run_translate_batch(
         primary_path,
     )?;
     print_diagnostics(&fact_diagnostics);
+    input_plan.validate_unchanged().map_err(|e| format!("source input changed: {e}"))?;
     Ok(())
 }
 
@@ -3513,85 +3628,41 @@ pub fn multiply(
 
 /// Optional authority is minted by this process from the actual original input
 /// universe. No text facts/JSON file can manufacture a verified binding.
+fn analyze_original_source_inputs(
+    jdk: &Path, plan: &LoadedSourcePlan, compiled_paths: &[PathBuf], workspace: &Path, policy: &CliSourceInputPolicy,
+) -> Result<new_java2rust::original_java_authority::VerifiedOriginalEnvironment,String> {
+    use new_java2rust::original_java_authority::{VerifiedOriginalEnvironment,OwnedOriginalAnalysisRequest,OriginalEncoding};
+    plan.validate_unchanged().map_err(|e|e.to_string())?;
+    let environment = match policy {
+        CliSourceInputPolicy::Uniform(encoding) => VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home:jdk.to_path_buf(),source_files:compiled_paths.to_vec(),workspace:workspace.to_path_buf(),
+            encoding:match encoding { SourceEncoding::Utf8=>OriginalEncoding::Utf8,SourceEncoding::Iso8859_1=>OriginalEncoding::Iso8859_1 },
+        }),
+        CliSourceInputPolicy::Manifest(_) => VerifiedOriginalEnvironment::analyze_inputs(jdk,plan,compiled_paths,workspace),
+    }?;
+    environment.validate_input_plan(plan,compiled_paths)?;
+    Ok(environment)
+}
+
 fn install_owned_original_analysis(
     facts: &mut new_java2rust::facts::FactSet,
-    primary_paths: &[String],
-    context_dirs: &[String],
-    summary_dirs: &[String],
-    packages: &[ContextDirPackage],
-    encoding: SourceEncoding,
+    compiled_paths: &[PathBuf],
+    plan: &LoadedSourcePlan,
+    policy: &CliSourceInputPolicy,
+    has_unmapped_summaries: bool,
 ) -> Result<Option<Arc<new_java2rust::original_java_authority::VerifiedOriginalEnvironment>>, String> {
-    let Some(jdk) = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_JDK") else {
-        return Ok(None);
-    };
-    if !summary_dirs.is_empty() || !packages.is_empty() {
+    let Some(jdk) = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_JDK") else { return Ok(None); };
+    if has_unmapped_summaries {
         return Err("original_java_authority_summary_requires_original_mapping: caller-supplied summaries cannot certify original inherited member scope; provide an independent original compilation universe".into());
     }
-    let mut paths = primary_paths.to_vec();
-    for root in context_dirs.iter().chain(summary_dirs) {
-        collect_java_paths(root, &mut paths)?;
-    }
-    for package in packages {
-        collect_java_paths_for_package(
-            &package.path,
-            &package.package_prefix,
-            &mut paths,
-            encoding,
-        )?;
-    }
-    let mut paths = paths
-        .into_iter()
-        .map(|path| {
-            PathBuf::from(path)
-                .canonicalize()
-                .map_err(|error| error.to_string())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    paths.sort();
-    paths.dedup();
-    let parsed = paths
-        .iter()
-        .map(|path| {
-            encoding
-                .read(path)
-                .map(|source| {
-                    (
-                        path.clone(),
-                        new_java2rust::parser::parse_java_source(&source),
-                    )
-                })
-                .map_err(|error| format!("original source {}: {error}", path.display()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let workspace = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::temp_dir().join(format!(
-                "java2rust-owned-original-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ))
-        });
-    let environment = Arc::new(
-        new_java2rust::original_java_authority::VerifiedOriginalEnvironment::analyze(
-            &new_java2rust::original_java_authority::OwnedOriginalAnalysisRequest {
-                jdk_home: PathBuf::from(jdk),
-                source_files: paths,
-                encoding: match encoding {
-                    SourceEncoding::Utf8 => {
-                        new_java2rust::original_java_authority::OriginalEncoding::Utf8
-                    }
-                    SourceEncoding::Iso8859_1 => {
-                        new_java2rust::original_java_authority::OriginalEncoding::Iso8859_1
-                    }
-                },
-                workspace,
-            },
-        )?,
-    );
+    plan.validate_unchanged().map_err(|e|e.to_string())?;
+    let parsed = plan.select(compiled_paths).map_err(|e|e.to_string())?.into_iter()
+        .map(|unit|(unit.canonical_path().to_path_buf(),new_java2rust::parser::parse_java_source(unit.text())))
+        .collect::<Vec<_>>();
+    let workspace = env::var_os("JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE").map(PathBuf::from)
+        .unwrap_or_else(|| env::temp_dir().join(format!("java2rust-owned-original-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())));
+    let environment = Arc::new(analyze_original_source_inputs(Path::new(&jdk), plan, compiled_paths, &workspace, policy)?);
     facts.original_anonymous_class_context = Some(environment.anonymous_class_context(
         &parsed.iter().map(|(path,unit)|(path.clone(),unit)).collect::<Vec<_>>()
     )?);
@@ -3636,11 +3707,27 @@ fn canonical_original_type_unit_inputs<'a>(
     }).collect()
 }
 
+fn canonical_original_type_unit_inputs_with_plan<'a>(
+    units: &[(PathBuf, OriginalTypeUnitRole, &'a str)], plan: &LoadedSourcePlan,
+) -> Result<Vec<(PathBuf, OriginalTypeUnitRole, &'a str)>, String> {
+    plan.validate_unchanged().map_err(|e|e.to_string())?;
+    let paths = units.iter().map(|(path,_,_)|path.clone()).collect::<Vec<_>>();
+    plan.validate_subset(&paths).map_err(|e|e.to_string())?;
+    let mut seen = std::collections::BTreeSet::new();
+    units.iter().map(|(path, role, source)| {
+        let unit = plan.unit(path).map_err(|e|e.to_string())?;
+        if !seen.insert(unit.canonical_path().to_path_buf()) { return Err("original TYPE duplicate canonical input across roles".into()); }
+        if unit.text() != *source { return Err(format!("original TYPE decoded source changed: {}",unit.canonical_path().display())); }
+        Ok((unit.canonical_path().to_path_buf(),*role,*source))
+    }).collect()
+}
+
 fn load_owned_original_type_selection(
     primary: &[(PathBuf, &str)],
     context: &[(PathBuf, String)],
     summaries: &[(PathBuf, String)],
-    encoding: SourceEncoding,
+    plan: &LoadedSourcePlan,
+    policy: &CliSourceInputPolicy,
     facts: &new_java2rust::facts::FactSet,
     shared_environment: Option<&Arc<new_java2rust::original_java_authority::VerifiedOriginalEnvironment>>,
 ) -> Result<Option<OwnedOriginalTypeSelection>, String> {
@@ -3653,7 +3740,7 @@ fn load_owned_original_type_selection(
         (path.clone(), OriginalTypeUnitRole::Context, source.as_str())));
     inputs.extend(summaries.iter().map(|(path, source)|
         (path.clone(), OriginalTypeUnitRole::Summary, source.as_str())));
-    let inputs = canonical_original_type_unit_inputs(&inputs, encoding)?;
+    let inputs = canonical_original_type_unit_inputs_with_plan(&inputs, plan)?;
     let parsed = inputs.iter().map(|(path, role, source)|
         (path.clone(), *role, new_java2rust::parser::parse_java_source(source))).collect::<Vec<_>>();
     let environment = if let Some(environment) = shared_environment {
@@ -3671,6 +3758,7 @@ fn load_owned_original_type_selection(
                 return Err("original TYPE and companion contexts require the same actual analysis workspace".into());
             }
         }
+        environment.validate_input_plan(plan, &inputs.iter().map(|(path,_,_)|path.clone()).collect::<Vec<_>>())?;
         Arc::clone(environment)
     } else {
         let workspace = env::var_os("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE")
@@ -3678,17 +3766,8 @@ fn load_owned_original_type_selection(
                 "java2rust-owned-original-type-{}-{}", std::process::id(),
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
             )));
-        Arc::new(new_java2rust::original_java_authority::VerifiedOriginalEnvironment::analyze(
-            &new_java2rust::original_java_authority::OwnedOriginalAnalysisRequest {
-                jdk_home: PathBuf::from(jdk),
-                source_files: inputs.iter().map(|(path, _, _)| path.clone()).collect(),
-                encoding: match encoding {
-                    SourceEncoding::Utf8 => new_java2rust::original_java_authority::OriginalEncoding::Utf8,
-                    SourceEncoding::Iso8859_1 => new_java2rust::original_java_authority::OriginalEncoding::Iso8859_1,
-                },
-                workspace,
-            },
-        )?)
+        Arc::new(analyze_original_source_inputs(Path::new(&jdk), plan,
+            &inputs.iter().map(|(path,_,_)|path.clone()).collect::<Vec<_>>(), &workspace, policy)?)
     };
     let context = environment.type_selection_context(&parsed.iter()
         .map(|(path, role, unit)| (path.clone(), *role, unit)).collect::<Vec<_>>())?;
@@ -3749,5 +3828,56 @@ mod original_type_input_contracts {
         fs::write(&path, "class Changed {}").unwrap();
         let stale = vec![(path, OriginalTypeUnitRole::Primary, source)];
         assert!(canonical_original_type_unit_inputs(&stale, SourceEncoding::Utf8).unwrap_err().contains("decoded source changed"));
+    }
+}
+
+#[cfg(test)]
+mod per_source_cli_input_contracts {
+    use super::*;
+    #[test]
+    fn manifest_option_is_explicit_mutually_exclusive_and_reaches_all_source_commands() {
+        for args in [
+            vec!["--source-encodings-manifest","inputs.json","One.java"],
+            vec!["translate-batch","--primary","src","--out-dir","out","--source-encodings-manifest","inputs.json"],
+            vec!["resolver-bench","--source-encodings-manifest","inputs.json","src"],
+        ] {
+            let (_,policy)=parse_args_with_source_inputs(args.into_iter().map(str::to_owned)).unwrap();
+            assert_eq!(policy,CliSourceInputPolicy::Manifest(PathBuf::from("inputs.json")));
+        }
+        for args in [
+            vec!["--source-encoding","UTF-8","--source-encodings-manifest","inputs.json","One.java"],
+            vec!["--source-encodings-manifest","inputs.json","--source-encoding","UTF-8","One.java"],
+            vec!["--source-encodings-manifest","a","--source-encodings-manifest","b","One.java"],
+            vec!["--source-encodings-manifest"],
+        ] { assert!(parse_args_with_source_inputs(args.into_iter().map(str::to_owned)).is_none()); }
+        assert_eq!(parse_args_with_encoding(["One.java".to_owned()].into_iter()).unwrap().1,SourceEncoding::Utf8);
+    }
+    #[test]
+    fn mixed_discovery_keeps_excluded_candidates_roles_and_cached_emission_identity() {
+        let root=env::temp_dir().join(format!("java2rust-mixed-cli-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir_all(root.join("dependencies")).unwrap();
+        let primary=root.join("Primary.java");let context=root.join("Context.java");
+        let included=root.join("dependencies/Included.java");let excluded=root.join("dependencies/Excluded.java");
+        fs::write(&primary,"class Primary {} // 😀").unwrap();
+        fs::write(&context,b"class Context {} // caf\xe9").unwrap();
+        fs::write(&included,"package chosen;\nclass Included {}").unwrap();
+        fs::write(&excluded,"package other; class Excluded {}").unwrap();
+        let manifest=root.join("inputs.json");
+        let rows=[&primary,&context,&included,&excluded].into_iter().map(|path|
+            serde_json::json!([path.to_str().unwrap(),if path==&context {"ISO-8859-1"}else{"UTF-8"},null])
+        ).collect::<Vec<_>>();
+        fs::write(&manifest,serde_json::to_vec(&serde_json::json!(["java2rust-source-encodings",2,rows])).unwrap()).unwrap();
+        let packages=[ContextDirPackage{path:root.join("dependencies").to_str().unwrap().into(),package_prefix:"chosen".into()}];
+        let units=load_translation_source_inputs(&[primary.to_str().unwrap().into()],&[context.to_str().unwrap().into()],&[],&packages,&CliSourceInputPolicy::Manifest(manifest)).unwrap();
+        assert_eq!(units.plan.units().len(),4);assert_eq!(units.compiled_paths.len(),3);
+        assert!(units.context[0].1.contains("café"));assert_eq!(units.summaries.len(),1);assert!(units.summaries[0].1.contains("package chosen"));
+        let type_inputs=[(primary.clone(),OriginalTypeUnitRole::Primary,units.primary[0].source()),(context.clone(),OriginalTypeUnitRole::Context,units.context[0].1.as_str()),(included.clone(),OriginalTypeUnitRole::Summary,units.summaries[0].1.as_str())];
+        let selected=canonical_original_type_unit_inputs_with_plan(&type_inputs,&units.plan).unwrap();
+        assert_eq!(selected.iter().map(|u|u.1).collect::<Vec<_>>(),vec![OriginalTypeUnitRole::Primary,OriginalTypeUnitRole::Context,OriginalTypeUnitRole::Summary]);
+        assert_eq!(cached_emission_paths(root.to_str().unwrap(),&["Primary.java".into()],&units.primary).unwrap(),vec![primary.to_str().unwrap().to_owned()]);
+        assert!(cached_emission_paths(root.to_str().unwrap(),&["Context.java".into()],&units.primary).is_err());
+        fs::write(&excluded,"package other; class Excluded {int changed;}").unwrap();
+        assert!(units.plan.validate_unchanged().is_err(),"excluded discovery candidate remains an integrity input");
+        fs::remove_dir_all(root).unwrap();
     }
 }
