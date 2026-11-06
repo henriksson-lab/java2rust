@@ -148,3 +148,74 @@ fn main() { translated::NativeBulkPolicyProbe::main(&[]).unwrap(); }
     assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
 }
 #[test] fn full_six_production() { production("NativeBulkPolicyProbe", FULL_SIX); }
+
+
+const IDENTITY_SET: &str = include_str!("fixtures/IdentitySetSnapshotProbe.java");
+
+fn verify_certified_identity_set_snapshot(source: &str, sync_domain: bool) {
+    use new_java2rust::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    };
+    use std::{path::PathBuf, sync::Arc};
+    let expected = original("IdentitySetSnapshotProbe", source);
+    assert_eq!(expected, "0\n");
+    let root = std::env::temp_dir().join(format!("java2rust-identity-set-owned-{}-{}",
+        std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("IdentitySetSnapshotProbe.java");
+    std::fs::write(&path, source).unwrap();
+    let parsed = new_java2rust::parser::parse_java_source(source);
+    assert!(!parsed.diagnostics.has_errors());
+    // The opt-in owned universe is explicit. translate_source's default route
+    // remains JVM-free; no test or translator-wide environment mutation.
+    let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+        jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+        source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8,
+        workspace: root.join("analysis"),
+    }).unwrap());
+    let mut facts = new_java2rust::facts::FactSet::default();
+    facts.original_object_equals_context = Some(environment.object_equals_context(&[(path.clone(), &parsed)]).unwrap());
+    facts.original_anonymous_class_context = Some(environment.anonymous_class_context(&[(path.clone(), &parsed)]).unwrap());
+    let context = environment.type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+    let units = [(Some(path.as_path()), OriginalTypeUnitRole::Primary)];
+    let translated = new_java2rust::translate_source_with_facts_and_original_type_context(source, &facts,
+        new_java2rust::OriginalTypeSelectionBinding { context: &context, units: &units });
+    assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+    assert!(translated.rust.contains("__java_identity_set_hash_witness"), "selected Set path must not be vacuous");
+    assert!(translated.rust.contains("__java_identity_set_equals_witness"));
+    assert!(translated.rust.contains(if sync_domain { "JavaSyncNativeCollection::set(" } else { "JavaNativeCollection::set(" }),
+        "selected birth must use its actual final allocation domain");
+    assert!(!translated.rust.contains("collect::<std::collections::HashSet"));
+    let owner = translated.rust.find("impl IdentitySetSnapshotProbe").expect("actual source owner implementation");
+    let owner_methods = &translated.rust[owner..];
+    let forward = owner_methods.find("pub fn forward").expect("actual generic source forwarder");
+    let forward_header = owner_methods[forward..].split('{').next().unwrap();
+    assert!(!forward_header.contains("Clone"), "a retained header forwarder must not clone its generic payload: {forward_header}");
+    common::cargo_test_generated_modules("identity_set_snapshot", vec![common::GeneratedCrateModule {
+        name: "fixture", rust: translated.rust,
+        tests: r#"
+mod identity_set_snapshot_observer {
+    use super::*;
+    #[test] fn original_checks_all_retained_paths() { assert_eq!(IdentitySetSnapshotProbe::run().unwrap(), 0); }
+}
+"#,
+    }]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+
+#[test]
+fn certified_identity_set_snapshot_retains_collection_aliases_and_cursor_policy() {
+    verify_certified_identity_set_snapshot(IDENTITY_SET, false);
+}
+
+#[test]
+fn certified_identity_set_snapshot_joins_static_domain_without_rewrapping_aliases() {
+    // A separate original Java program changes only where the collection root
+    // is retained. Its unchanged checks still define the behavioral oracle.
+    let source = IDENTITY_SET.replace("Collection<Key> saved;", "static Collection<Key> saved;")
+        .replace("holder.saved", "IdentitySetSnapshotProbe.saved");
+    assert_ne!(source, IDENTITY_SET);
+    verify_certified_identity_set_snapshot(&source, true);
+}

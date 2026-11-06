@@ -40468,6 +40468,8 @@ fn lower_new_expr_variant_with_refinements(
             if let Some(unsupported) = unsupported_source_constructor_call_expr(ty, args, ctx) {
                 return unsupported;
             }
+            if let Some((_,actual,_))=certified_identity_set_birth_shape(expr,env,ctx)
+                &&let Some(value)=lower_certified_identity_set_for_slot(expr,env,&Slot::Assignment(actual),ctx,refinements){return value;}
             if body.is_none()
                 && crate::effective_facts::EffectiveFacts::new(ctx.facts)
                     .native_collection_requires_runtime_policy(ty)
@@ -66299,6 +66301,7 @@ fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Rust
 }
 
 fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some((_,actual,_))=certified_identity_set_birth_shape(expr,env,ctx){return actual;}
     if let Some(actual)=native_string_concat_result_shape(expr,env,ctx){return actual;}
     if let Some((_, actual)) = lower_source_string_constant_value(expr, env, ctx) {
         return actual;
@@ -70611,7 +70614,17 @@ fn lower_map_insert_args(
                         .unwrap_or(inferred_actual),
                     _ => inferred_actual,
                 };
-                let lowered = if let Some(subtype) =
+                let lowered = if let Some(completed) =
+                    lower_non_optional_argument_for_optional_target(
+                        source, env, &shape, &actual_shape, ctx,
+                    )
+                {
+                    // Map insertion uses the same completed owned/null-shell
+                    // producer as ordinary arguments. Generic slot lowering
+                    // followed by reuse adaptation still sees the old actual
+                    // shape and can otherwise construct a second Some.
+                    completed
+                } else if let Some(subtype) =
                     lower_source_subtype_argument_as_actual(source, env, &shape, &actual_shape, ctx)
                 {
                     // Map insertion is still an ordinary owned argument
@@ -70841,7 +70854,15 @@ fn lower_non_optional_argument_for_optional_target(
     } else {
         recovered
     };
-    Some(construct_optional_value_for_target(recovered, construction))
+    // Allocation and the sole Java-null shell are complete here. Later
+    // argument adapters still receive the producer's pre-conversion shape;
+    // retain the full constructed destination so they cannot add Some again.
+    let completed_target = construction.target().clone();
+    Some(RustExpr::shaped_as(
+        RustExprShape::SlotAdapted,
+        Some(completed_target),
+        construct_optional_value_for_target(recovered, construction),
+    ))
 }
 
 fn lower_optional_argument_for_borrowed_target(
@@ -93774,7 +93795,8 @@ fn native_collection_copy_source_payload_shape(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
-    let shape = source_method_param_shape(source, ctx)
+    let shape = certified_identity_set_birth_shape(source,env,ctx).map(|(_,shape,_)|shape)
+        .or_else(|| source_method_param_shape(source, ctx))
         .or_else(|| source_constructor_param_shape(source, ctx))
         .or_else(|| match source {
             Expr::Var(name) => optional_equals_local_shape(name, env).cloned(),
@@ -98883,7 +98905,11 @@ fn lower_retained_collection_construction(
 ) -> Option<RustExpr> {
     if !crate::call_plan::new_expression_is_plain(expr){return None;}
 
+    if let Some(value)=lower_certified_identity_set_for_slot(expr,env,slot,ctx,refinements){return Some(value);}
     let target = slot_target_shape(slot)?;
+    // An Iterable owns a forwarding protocol over the original collection
+    // header. Its factory, below, is not a Collection payload constructor.
+    if crate::effective_facts::EffectiveFacts::new(ctx.facts).native_iterable_element_type(&target.java_ty).is_some(){return None;}
     if !target.native_allocation.shared() {
         return None;
     }
@@ -100126,8 +100152,10 @@ fn lower_retained_collection_as_iterable(
             },
         ));
     }
-    let mut actual = preferred_planned_or_external_call_result_shape(expr, env, ctx)
+    let fresh_identity=certified_identity_set_birth_shape(expr,env,ctx).map(|(_,actual,_)|actual);
+    let mut actual = fresh_identity.clone().or_else(||preferred_planned_or_external_call_result_shape(expr, env, ctx))
         .unwrap_or_else(|| infer_expr_shape_with_context(expr, env, ctx.expr_shape_context()));
+    if fresh_identity.is_some(){actual.native_allocation=actual.native_allocation.join(target.native_allocation);}
     if let Some([array]) = direct_arrays_as_list_view_args(expr, env, ctx) {
         let backing = native_array_call_target_shape(array, env, ctx);
         let ty = backing
@@ -118257,6 +118285,340 @@ fn lower_native_collection_constructor_from_map_view_for_set_slot(
     ))
 }
 
+
+/// A Map.values copy source is a selected native operation, not permission to
+/// reinterpret an arbitrary physical Array as a Java Collection. The snapshot
+/// owns copies of its stored child headers; it never owns or rewraps the Map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdentitySetMapCopyCapture { LocalBorrow, RetainedHeader, Temporary }
+struct IdentitySetMapValuesCopySource<'a> {
+    receiver: &'a Expr,
+    parent: RustSlotShape,
+    payload: RustSlotShape,
+    capture: IdentitySetMapCopyCapture,
+}
+
+fn selected_identity_set_map_values_copy_source<'a>(
+    source: &'a Expr, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<IdentitySetMapValuesCopySource<'a>> {
+    if planned_native_map_view_method(source, env, ctx) != Some(NativeCollectionMethod::MapValues) {
+        return None;
+    }
+    let Expr::Call { receiver: Some(receiver), .. } = source else { return None; };
+    let parent = physical_call_value_shape(receiver, env, ctx);
+    let map = parent.optional_element_type().unwrap_or_else(|| parent.java_ty.clone());
+    let JavaType::Named { name, args } = &map else { return None; };
+    if args.len() != 2 || env.type_env().type_parameter_names().iter()
+        .any(|binder| name.split('.').next() == Some(binder.as_str())) { return None; }
+    // Import aliases are the actual current lexical namespace. A foreign Map
+    // import is not a native owner merely because its leaf is spelled Map.
+    let canonical = if name.contains('.') { name.as_str() }
+        else { env.type_env().static_type_alias(name)? };
+    if !matches!(canonical, "java.util.Map" | "java.util.HashMap" | "java.util.LinkedHashMap") {
+        return None;
+    }
+    if !name.contains('.') {
+        // A merged peer import table is not the original declaration scope.
+        // This bounded route admits only a unique explicit owner import in
+        // the actual current callable's original unit; wildcard-only cases
+        // remain on the prior path until their exact owner proof is carried.
+        let original = ctx.current_method_decl?.original_type_context.as_ref()?;
+        let raw = crate::parser::parse_java_source(original.original_source_text());
+        if raw.diagnostics.has_errors() { return None; }
+        let imports = raw.program.imports.iter().filter(|import| !import.is_static
+            && !import.is_wildcard && import.path.rsplit('.').next() == Some(name.as_str()))
+            .collect::<Vec<_>>();
+        if imports.len() != 1 || imports[0].path != canonical { return None; }
+    }
+    fn source_owner(types: &[TypeDecl], name: &str) -> bool {
+        types.iter().any(|owner| owner.name == name
+            || owner.source_names.as_ref().is_some_and(|n| n.canonical == name || n.binary == name)
+            || owner.members.iter().any(|m| matches!(m, Member::Type(child)
+                if source_owner(std::slice::from_ref(child), name))))
+    }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    effective.retained_native_map_kind(&map)?;
+    for owner in [name.as_str(), canonical] {
+        if source_owner(&ctx.support_local_type_program.types, owner)
+            || !effective.allows_platform_hierarchy_fallback(owner)
+            || effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+            || effective.external_crate_rust_type_name_for(owner).is_some()
+            || ctx.facts.type_capability_overrides.iter().any(|f|
+                f.provenance == crate::facts::FactProvenance::UserOverride
+                    && crate::facts::external_type_name_matches(&f.type_name, owner))
+            || ctx.representations.type_representations().any(|r|
+                r.provenance() == crate::representation::RepresentationProvenance::UserOverride
+                    && crate::facts::external_type_name_matches(r.java_name(), owner))
+        { return None; }
+    }
+    let capture = if parent.native_allocation.shared() {
+        IdentitySetMapCopyCapture::RetainedHeader
+    } else if matches!(receiver.as_ref(), Expr::Var(name) if env.type_env().local_type(name).is_some()) {
+        IdentitySetMapCopyCapture::LocalBorrow
+    } else if matches!(receiver.as_ref(), Expr::Call { .. }) {
+        IdentitySetMapCopyCapture::Temporary
+    } else {
+        // A structural field/array projection may borrow through a temporary
+        // source guard. No retained header exists to copy for that frontier.
+        return None;
+    };
+    let child = native_collection_child_result_shape(&parent, 1, ctx)?;
+    if child.view != ViewShape::Native { return None; }
+    let mut payload = RustSlotShape::for_storage(JavaType::Named {
+        name: "java.util.Collection".into(), args: vec![child.java_ty.clone()],
+    });
+    let nominal_map = crate::types::optional_element_type(parent.nominal_java_type())
+        .unwrap_or_else(|| parent.nominal_java_type().clone());
+    let nominal = crate::stdlib::java_map_type_args(&nominal_map)?.1.clone();
+    payload.retain_nominal_java_type(&JavaType::Named {
+        name: "java.util.Collection".into(), args: vec![nominal],
+    });
+    // Rebase only Map value path 1 to snapshot item path 0. The Map's root
+    // allocation, keys and other domains do not belong to the copied items.
+    if child.native_allocation.shared() {
+        payload.require_native_allocation_at(&[0], child.native_allocation);
+    }
+    for (path, placement) in &child.nested_native_allocations {
+        let mut item = vec![0]; item.extend_from_slice(path);
+        payload.require_native_allocation_at(&item, *placement);
+    }
+    payload.erased_reference_storage = child.erased_reference_storage.prefix(&[0]);
+    payload.nested_collection_views = child.nested_collection_views.clone();
+    payload.ownership = OwnershipShape::Owned;
+    Some(IdentitySetMapValuesCopySource { receiver, parent, payload, capture })
+}
+
+fn lower_identity_set_map_values_copy_source(
+    source: &IdentitySetMapValuesCopySource<'_>, env: &ShapeEnv, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    let slot = match source.capture {
+        IdentitySetMapCopyCapture::LocalBorrow => {
+            let mut borrow = source.parent.clone(); borrow.ownership = OwnershipShape::SharedBorrow;
+            Slot::Assignment(borrow)
+        }
+        IdentitySetMapCopyCapture::RetainedHeader => {
+            // Copy the actual Rc/Arc header out of a field/guard first. An
+            // Option<&Map> tied to a temporary parent loan is not an owner.
+            let mut header = source.parent.clone(); header.ownership = OwnershipShape::Owned;
+            Slot::Assignment(header)
+        }
+        // Keep a producer's actual carrier alive before any nullable as_ref.
+        IdentitySetMapCopyCapture::Temporary => Slot::Value,
+    };
+    let value = lower_expr_for_slot_with_refinements(
+        source.receiver, env, slot, ctx, refinements,
+    );
+    let value = if source.capture == IdentitySetMapCopyCapture::RetainedHeader {
+        // An identity slot conversion can return a raw live Var. Explicitly
+        // copy its certified native header rather than moving that Java alias.
+        clone_native_allocation_reference_for_evaluation(value, &source.parent)
+    } else { value };
+    let name = env.fresh_local_name("__java_identity_set_map_source");
+    let receiver = native_allocation_sequence_receiver(
+        RustExpr::Var(name.clone()), &source.parent, false, ctx,
+    );
+    let items = crate::coercion::owned_map_values_vec_projection(receiver);
+    // All source loans end at this block before destination key operations.
+    RustExpr::Block { stmts: vec![ordered_assignment_let_stmt(&name, value)], tail: Some(Box::new(items)) }
+}
+
+/// Shape and operation selection are paired: an expression-valued birth has
+/// the same retained header that its slot-valued consumer will construct.
+fn certified_identity_set_birth_shape(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<(
+    crate::call_lowering::CertifiedIdentitySetKey,
+    RustSlotShape,
+    RustSlotShape,
+)> {
+    let Expr::New {
+        ty,
+        args,
+        body: None,
+        resolved,
+        ..
+    } = expr
+    else {
+        return None;
+    };
+    if !crate::call_plan::new_expression_is_plain(expr) {
+        return None;
+    }
+    let binders = env
+        .type_env()
+        .type_parameter_names()
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    if !crate::call_lowering::default_identity_hash_set_constructor(
+        ty,
+        resolved.as_ref(),
+        ctx.support_local_type_program,
+        ctx.facts,
+        ctx.representations,
+        &binders,
+    ) {
+        return None;
+    }
+    let [source] = args.as_slice() else {
+        return None;
+    };
+    let payload = selected_identity_set_map_values_copy_source(source, env, ctx)
+        .map(|source| source.payload)
+        .or_else(|| native_collection_copy_source_payload_shape(source, env, ctx))?;
+    let nominal = crate::types::sequence_element_type(payload.nominal_java_type())?;
+    let mut child = native_collection_child_result_shape(&payload, 0, ctx)?;
+    child.ownership = OwnershipShape::Owned;
+    child.retain_nominal_java_type(&nominal);
+    let key = crate::call_lowering::CertifiedIdentitySetKey::select(
+        &child,
+        ctx.support_local_type_program,
+        ctx.source_summary_type_program,
+        ctx.prepared_original_types?,
+        ctx.source_emission,
+        ctx.facts,
+        ctx.representations,
+        ctx.signatures,
+        &binders,
+    )?;
+    let JavaType::Named { name, args } = ty else {
+        return None;
+    };
+    if !args.is_empty() && args.len() != 1 {
+        return None;
+    }
+    // Explicit constructor arguments remain descriptor obligations. Diamond
+    // takes the selected source element, never a guessed Source leaf.
+    if let [declared] = args.as_slice() {
+        let mut declared_child = child.clone();
+        declared_child.java_ty = declared.clone();
+        declared_child.retain_nominal_java_type(declared);
+        let explicit = crate::call_lowering::CertifiedIdentitySetKey::select(
+            &declared_child,
+            ctx.support_local_type_program,
+            ctx.source_summary_type_program,
+            ctx.prepared_original_types?,
+            ctx.source_emission,
+            ctx.facts,
+            ctx.representations,
+            ctx.signatures,
+            &binders,
+        )?;
+        if !key.same_source_header(&explicit) {
+            return None;
+        }
+    }
+    let mut actual = payload.clone();
+    actual.java_ty = JavaType::Named {
+        name: name.clone(),
+        args: vec![child.java_ty.clone()],
+    };
+    actual.nominal_java_ty = Some(JavaType::Named {
+        name: name.clone(),
+        args: vec![nominal],
+    });
+    actual.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, false);
+    actual.ownership = OwnershipShape::Owned;
+    actual.view = ViewShape::Native;
+    actual.dispatch = DispatchShape::Concrete;
+    Some((key, actual, payload))
+}
+
+fn lower_certified_identity_set_for_slot(
+    expr: &Expr,
+    env: &ShapeEnv,
+    slot: &Slot,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let (source_key, actual, source_payload) = certified_identity_set_birth_shape(expr, env, ctx)?;
+    let binders = env
+        .type_env()
+        .type_parameter_names()
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let target = slot_target_shape(slot)?;
+    if crate::effective_facts::EffectiveFacts::new(ctx.facts)
+        .retained_native_collection_kind(&target.java_ty)
+        .is_none()
+    {
+        return None;
+    }
+    if !target.native_allocation.shared() || !target.native_allocation.is_implemented() {
+        return Some(crate::unsupported::compile_error_expr(
+            "identity-key Set birth requires its retained allocation contract at the destination",
+        ));
+    }
+    let nominal = crate::types::sequence_element_type(target.nominal_java_type())
+        .or_else(|| crate::types::sequence_element_type(&target.java_ty))?;
+    let mut target_child = native_collection_child_result_shape(target, 0, ctx)?;
+    target_child.ownership = OwnershipShape::Owned;
+    target_child.retain_nominal_java_type(&nominal);
+    let target_key = crate::call_lowering::CertifiedIdentitySetKey::select(
+        &target_child,
+        ctx.support_local_type_program,
+        ctx.source_summary_type_program,
+        ctx.prepared_original_types?,
+        ctx.source_emission,
+        ctx.facts,
+        ctx.representations,
+        ctx.signatures,
+        &binders,
+    )?;
+    if !source_key.same_source_header(&target_key) {
+        return Some(crate::unsupported::compile_error_expr(
+            "identity Set source and destination key headers disagree",
+        ));
+    }
+    let Expr::New { args, .. } = expr else {
+        return None;
+    };
+    let [source] = args.as_slice() else {
+        return None;
+    };
+    let mut items = if let Some(map) = selected_identity_set_map_values_copy_source(source, env, ctx) {
+        lower_identity_set_map_values_copy_source(&map, env, ctx, refinements)
+    } else if source_payload.native_allocation.shared() {
+        receiver_method_call_projection_exact(
+            lower_read_sequence_receiver(source, env, ctx, refinements),
+            "cloned_items",
+            vec![],
+        )
+    } else {
+        lower_expr_for_slot_with_refinements(
+            source,
+            env,
+            Slot::Assignment(source_payload),
+            ctx,
+            refinements,
+        )
+    };
+    if !source_key.agrees(&target_key) {
+        let source_vec = RustType::Vec(Box::new(source_key.stored_type().clone()));
+        let target_vec = RustType::Vec(Box::new(target_key.stored_type().clone()));
+        if !native_sequence_lifts_elements_to_optional(&source_vec, &target_vec) {
+            return Some(crate::unsupported::compile_error_expr(
+                "identity Set key nullability conversion has no proof",
+            ));
+        }
+        items = owned_sequence_elements_to_optional_collection_projection(
+            items,
+            &emit::emit_type(&target_vec),
+        );
+    }
+    let _ = actual; // actual selection above proves this birth, not a slot guess.
+    let payload = crate::coercion::certified_identity_set_payload(
+        items,
+        &target_key,
+        target.native_allocation,
+    );
+    Some(retained_native_collection_payload_for_slot(
+        payload, target, slot, ctx,
+    ))
+}
+
 fn lower_native_collection_constructor_for_abstract_collection_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -128326,6 +128688,279 @@ mod tests {
             assert!(!owned_run.contains("borrow().clone()"),"never duplicate Cell payload state");
 
         }
+    // Use the unchanged preservation originals. These rows traverse the
+    // producer, optional construction, ownership recovery and final native
+    // argument ABI; a direct transport-helper test misses their firstloss.
+    const SOURCE_RETURN: &str = include_str!("../tests/fixtures/TypedBulkSourceReturnProbe.java");
+    const REFERENCE_ALIASES: &str =
+        include_str!("../tests/fixtures/TypedBulkReferenceAliasingProbe.java");
+
+    fn check_real_optional_argument_pipeline(
+        source: &str,
+        receiver_name: &str,
+        argument_name: Option<&str>,
+        nullable_live: bool,
+    ) {
+        let ctx = planned(source);
+        let owner = &ctx.program.types[0];
+        let method = ctx.current_method_decl.unwrap();
+        let signature = ctx.signatures.required_method_signature(owner, method);
+        let ctx = LowerCtx {
+            current_method: Some(&method.name),
+            current_receiver: Some(signature.receiver()),
+            current_local_shapes: signature.locals(),
+            ..ctx
+        };
+        let mut env = shape_env_for_method(owner, method, signature, ctx.signatures);
+        let mut selected = 0;
+        for statement in &method.body.as_ref().unwrap().statements {
+            // The same planned binding IDs/local shapes as real body
+            // lowering, not a fabricated shape on an unrelated Var.
+            learn_stmt_shapes(
+                statement,
+                &mut env,
+                ctx.current_local_shapes,
+                ctx.signatures,
+            );
+            let Stmt::Expr(
+                call @ Expr::Call {
+                    receiver: Some(receiver),
+                    name,
+                    args,
+                    resolved,
+                    ..
+                },
+            ) = statement
+            else {
+                continue;
+            };
+            if name != "add"
+                || !matches!(receiver.as_ref(), Expr::Var(name) if name == receiver_name)
+            {
+                continue;
+            }
+            let [argument] = args.as_slice() else {
+                continue;
+            };
+            let wanted = match argument_name {
+                Some(written) => matches!(argument, Expr::Var(name) if name == written),
+                None => matches!(argument, Expr::New { .. }),
+            };
+            if !wanted {
+                continue;
+            }
+            selected += 1;
+            let ctx = LowerCtx {
+                current_stmt: Some(statement),
+                ..ctx
+            };
+            let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
+                Some(receiver),
+                name,
+                args,
+                resolved.as_ref(),
+                ctx,
+                &env,
+            ) else {
+                panic!("actual preservation List.add must select a target: {call:?}");
+            };
+            let ArgumentLoweringPlan::Shaped(shapes) = native_collection_argument_plan_for_target(
+                &target,
+                Some(receiver),
+                args,
+                &env,
+                ctx,
+            )
+            .expect("actual native stored-child argument ABI") else {
+                panic!("expected solved argument shapes");
+            };
+            let [destination] = shapes.as_slice() else {
+                panic!("exact one selected argument");
+            };
+            assert_eq!(destination.ownership, OwnershipShape::Owned);
+            assert!(
+                destination.optional_element_type().is_some(),
+                "stored reference child has one Java-null shell: {destination:?}"
+            );
+            let actual = infer_expr_shape_with_context(argument, &env, ctx.expr_shape_context());
+            let (source_header, destination_header) =
+                same_current_source_reference_headers(&actual, destination, ctx).expect(
+                    "actual current original source identity and canonical physical header",
+                );
+            assert_eq!(source_header.header, destination_header.header);
+            assert_eq!(
+                actual.optional_element_type().is_some(),
+                nullable_live,
+                "retain actual original source-local/fresh-constructor premise"
+            );
+            if let Some(name) = argument_name {
+                assert_eq!(
+                    MoveUseContext::new(ctx).copy_before_consume(name, &env),
+                    Some(nullable_live),
+                    "real statement liveness must distinguish the live nullable first from dead required other"
+                );
+            }
+            for plan in [
+                ArgumentLoweringPlan::Shaped(shapes.clone()),
+                ArgumentLoweringPlan::Slotted(shapes.iter().cloned().map(argument_slot).collect()),
+            ] {
+                let values = lower_args_with_plan(args, &env, plan, ctx);
+                let [value] = values.as_slice() else {
+                    panic!("one lowered value");
+                };
+                let rendered = emit::emit_expr(value);
+                assert!(
+                    !rendered.contains("Some(Some("),
+                    "native child already has its completed null shell: {rendered}"
+                );
+                assert!(
+                    !rendered.contains("borrow().clone()")
+                        && !rendered.contains("borrow_mut().clone()"),
+                    "argument copying never clones a source payload: {rendered}"
+                );
+                if nullable_live {
+                    assert_eq!(
+                        rendered.matches("Some(").count(),
+                        0,
+                        "copy the existing nullable carrier rather than reconstructing it: {rendered}"
+                    );
+                    assert!(
+                        crate::coercion::rust_expr_has_clone_recovery(value),
+                        "live source header must be copied before consumption: {rendered}"
+                    );
+                    assert!(
+                        !rendered.contains("::new("),
+                        "copying an existing header cannot allocate a replacement: {rendered}"
+                    );
+                } else {
+                    assert_eq!(
+                        value.recorded_slot_shape(),
+                        Some(destination),
+                        "optional producer records the entire selected destination, not only its logical owner"
+                    );
+                    assert_eq!(
+                        rendered.matches("Some(").count(),
+                        1,
+                        "one required-to-nullable conversion: {rendered}"
+                    );
+                    assert!(
+                        !crate::coercion::rust_expr_has_clone_recovery(value),
+                        "dead/fresh source must not acquire payload/header clone recovery: {rendered}"
+                    );
+                    if argument_name.is_some() {
+                        assert!(
+                            !rendered.contains("::new("),
+                            "dead existing header is moved once without reallocation: {rendered}"
+                        );
+                    } else {
+                        assert_eq!(
+                            rendered.matches("std::rc::Rc::new(").count(),
+                            1,
+                            "fresh source receives exactly one owning header: {rendered}"
+                        );
+                        assert_eq!(
+                            rendered.matches("std::cell::RefCell::new(").count(),
+                            1,
+                            "fresh mutable source receives exactly one physical cell: {rendered}"
+                        );
+                        let null_shell = rendered.find("Some(").unwrap();
+                        let header = rendered.find("std::rc::Rc::new(").unwrap();
+                        let cell = rendered.find("std::cell::RefCell::new(").unwrap();
+                        assert!(
+                            null_shell < header && header < cell,
+                            "null shell contains the single owning mutable header: {rendered}"
+                        );
+                        assert_eq!(
+                            rendered.matches("::new(11)").count(),
+                            1,
+                            "actual original constructor evaluated once: {rendered}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            selected,
+            if nullable_live { 2 } else { 1 },
+            "all exact preservation rows must be exercised"
+        );
+    }
+
+    #[test]
+    fn required_source_argument_completion_survives_shaped_and_slotted_pipelines() {
+        check_real_optional_argument_pipeline(SOURCE_RETURN, "sources", Some("other"), false);
+        check_real_optional_argument_pipeline(SOURCE_RETURN, "sources", Some("first"), true);
+    }
+
+    #[test]
+    fn fresh_mutable_source_argument_completion_keeps_one_header_and_null_shell() {
+        check_real_optional_argument_pipeline(REFERENCE_ALIASES, "cells", None, false);
+    }
+
+    #[test]
+    fn map_insert_completion_keeps_one_stored_null_shell_and_fresh_header() {
+        let source = include_str!("../tests/fixtures/IdentitySetSnapshotProbe.java");
+        let ctx = planned(source);
+        let owner = &ctx.program.types[0];
+        let method = ctx.current_method_decl.unwrap();
+        let signature = ctx.signatures.required_method_signature(owner, method);
+        let ctx = LowerCtx { current_method: Some(&method.name), current_receiver: Some(signature.receiver()),
+            current_local_shapes: signature.locals(), ..ctx };
+        let mut env = shape_env_for_method(owner, method, signature, ctx.signatures);
+        let mut selected = 0;
+        let mut fresh = 0;
+        for statement in &method.body.as_ref().unwrap().statements {
+            learn_stmt_shapes(statement, &mut env, ctx.current_local_shapes, ctx.signatures);
+            let Stmt::Expr(Expr::Call { receiver: Some(receiver), name, args, resolved, .. }) = statement else { continue; };
+            if name != "put" || !matches!(receiver.as_ref(), Expr::Var(name) if name == "values") { continue; }
+            selected += 1;
+            let ctx = LowerCtx { current_stmt: Some(statement), ..ctx };
+            let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
+                Some(receiver), name, args, resolved.as_ref(), ctx, &env) else { panic!("actual native Map.put target"); };
+            assert!(matches!(&target, CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::MapInsert, .. }));
+            let ArgumentLoweringPlan::Shaped(shapes) = native_collection_argument_plan_for_target(
+                &target, Some(receiver), args, &env, ctx).expect("actual Map.put stored child ABI") else { panic!("shaped native Map ABI"); };
+            assert_eq!(shapes.len(), 2);
+            let destination = shapes[1].clone();
+            assert!(destination.optional_element_type().is_some());
+            // Source references use the type-wide source placement. The
+            // slot's native_allocation axis describes native containers.
+            let header = current_source_reference_header_copy(&destination, ctx)
+                .expect("actual current emitted source Key header");
+            assert!(header.nullable);
+            let placement = crate::storage_strategy::effective_storage_placement(
+                ctx.facts.storage_placement_for(&header.owner),
+                ctx.representations.storage_placement_for(&header.owner));
+            assert!(placement.shared() && placement.interior_mutable());
+            assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                &destination, ctx.facts, ctx.representations)), format!("Option<{}>", header.header));
+            let values = lower_map_insert_args(args, &env, ArgumentLoweringPlan::Shaped(shapes), ctx);
+            assert_eq!(values.len(), 2);
+            let value = &values[1];
+            let rendered = emit::emit_expr(value);
+            assert!(!rendered.contains("Some(Some("), "a completed stored value cannot acquire another null shell: {rendered}");
+            assert!(!rendered.contains("borrow().clone()") && !rendered.contains("borrow_mut().clone()"));
+            if matches!(&args[1], Expr::Literal(Literal::Null)) {
+                assert_eq!(rendered.matches("Some(").count(), 0);
+                assert!(rendered.contains("None"));
+            } else {
+                assert_eq!(value.recorded_slot_shape(), Some(&destination));
+                assert_eq!(rendered.matches("Some(").count(), 1);
+                if matches!(&args[1], Expr::New { .. }) {
+                    fresh += 1;
+                    assert_eq!(rendered.matches("std::rc::Rc::new(").count(), 1);
+                    assert_eq!(rendered.matches("std::cell::RefCell::new(").count(), 1);
+                    assert_eq!(rendered.matches("::new(8)").count(), 1);
+                    assert!(!crate::coercion::rust_expr_has_clone_recovery(value));
+                } else {
+                    assert!(!rendered.contains("::new("), "an existing Java reference is transported, never reallocated: {rendered}");
+                }
+            }
+        }
+        assert_eq!(selected, 6, "all real Map.put reference/null/fresh rows are exercised");
+        assert_eq!(fresh, 1, "the diagnosed fresh Map value is not bypassed");
+    }
+
     }
 
     mod current_source_checked_cast_completion_contracts {
@@ -149175,6 +149810,149 @@ class NullableBulkSet {
                 let mut env=ShapeEnv::new();env.insert_local_shape("value",actual.clone());
                 assert!(lower_erased_object_cast_to_reference_carrier(&JavaType::String,&Expr::Var("value".into()),&actual,&env,ctx,&ExprRefinements::default()).is_none(),"no canonical header proof: {actual:?}");
             }
+        }
+    }
+
+    mod identity_set_map_values_copy_contracts {
+        use super::*;
+        const SOURCE: &str = "import java.util.Map; class MapCopy { static class Token { int value; Token(int n){value=n;} } static boolean same(Token a,Token b){return a==b;} static int calls; static Map<Integer,Token> readMap(Map<Integer,Token> values){calls++;return values;} static void run(Map<Integer,Token> values){values.put(1,null); values.values();} }";
+        fn planned(source: &str) -> LowerCtx<'static> {
+            let mut parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors());
+            let census = crate::original_string_type_binding::bind_raw_units_with_receipt(
+                &mut [(&mut parsed.program, source)]).expect("actual original TYPE census");
+            crate::prepare_program_after_parse(&mut parsed.program, source);
+            crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+            crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+            let prepared = census.seal_prepared(&parsed.program, &[&parsed.program],
+                crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+            let symbols = crate::resolve::source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+            let external = crate::effective_external_facts_with_stdlib(&FactSet::default(), None);
+            let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &parsed.program, parsed.diagnostics, &symbols, &external);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let mut semantic = crate::semantic_analysis::analyze_program_with_config(
+                &resolved.program, &resolved.facts, &external, crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program, &semantic.usage, &resolved.facts);
+            let lease = symbols.current_prepared_source_aliases(&resolved.program).expect("current exact source aliases");
+            let mut reps = crate::representation::plan_representations_with_prepared_source_aliases(
+                &resolved.program, &semantic.facts, Some(&lease));
+            let signatures = crate::signature::solve_signatures_and_provider_storage(
+                &resolved.program, &mut reps, &semantic.usage, &mut semantic.facts, &resolved.program, None).into_parts().0;
+            let mut emission = crate::source_emission::SourceEmissionPlan::default(); emission.add_program(&resolved.program);
+            let program = Box::leak(Box::new(resolved.program));
+            let owner = program.types.iter().find(|ty| ty.name == "MapCopy").unwrap();
+            let method = owner.members.iter().find_map(|m| match m { Member::Method(m) if m.name == "run" => Some(m), _ => None }).unwrap();
+            LowerCtx { program, support_local_type_program: program, current_type: Some(&owner.name), current_method_decl: Some(method),
+                prepared_original_types: None, facts: Box::leak(Box::new(semantic.facts)), representations: Box::leak(Box::new(reps)),
+                signatures: Box::leak(Box::new(signatures)), source_symbols: Box::leak(Box::new(symbols)),
+                source_emission: Box::leak(Box::new(std::sync::Arc::new(emission))), ..super::lower_test_ctx() }
+        }
+        fn source() -> Expr { Expr::Call { receiver: Some(Box::new(Expr::Var("actual_map".into()))), name: "values".into(), args: vec![], type_args: vec![], resolved: None } }
+        fn env(parent: RustSlotShape, ctx: LowerCtx) -> ShapeEnv {
+            let mut env = ShapeEnv::new(); seed_imported_static_type_aliases(&mut env, ctx.program);
+            env.insert_local_shape("actual_map", parent); env
+        }
+        #[test]
+        fn selected_map_values_copy_rebases_stored_child_without_retaining_source_map() {
+            let ctx = planned(SOURCE);
+            let actual = source_method_param_shape(&Expr::Var("values".into()), ctx).expect("actual solved Map formal");
+            assert!(!actual.native_allocation.shared(), "this must exercise the measured structural Map path");
+            let child = native_collection_child_result_shape(&actual, 1, ctx).unwrap();
+            assert!(child.optional_element_type().is_some(), "actual inserted null is a stored child null shell");
+            assert!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations)).contains("RefCell")
+                || emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations)).contains("Rc<"),
+                "actual Token reference identity must select an owning header");
+            for allocation in [Default::default(), crate::storage_strategy::StoragePlacement::new(true,true,false), crate::storage_strategy::StoragePlacement::new(true,true,true)] {
+                let mut parent = actual.clone(); parent.native_allocation = allocation;
+                for nullable in [false, true] {
+                    let mut parent = parent.clone();
+                    if nullable { parent.java_ty = crate::types::nullable_java_type(parent.java_ty); }
+                    let env = env(parent.clone(), ctx); let expr = source();
+                    let selected = selected_identity_set_map_values_copy_source(&expr, &env, ctx).expect("selected actual native Map.values copy source");
+                    assert_eq!(selected.parent.native_allocation, allocation);
+                    assert_eq!(selected.capture, if allocation.shared() { IdentitySetMapCopyCapture::RetainedHeader } else { IdentitySetMapCopyCapture::LocalBorrow });
+                    assert!(!selected.payload.native_allocation.shared(), "a snapshot never grants the source Map's retained allocation to its new root");
+                    let projected = native_collection_child_result_shape(&selected.payload, 0, ctx).unwrap();
+                    assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&projected, ctx.facts, ctx.representations)),
+                        emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations)), "Map child1 becomes snapshot child0 with exact nullable header");
+                    let text = emit::emit_expr(&lower_identity_set_map_values_copy_source(&selected, &env, ctx, &ExprRefinements::default()));
+                    assert_eq!(text.matches("actual_map").count(), 1, "evaluate the receiver exactly once: {text}");
+                    assert!(text.contains(".values().cloned().collect::<Vec<_>>()"), "copy existing headers into the constructor snapshot: {text}");
+                    assert!(!text.contains("HashSet") && !text.contains("JavaNativeCollection::"), "key operations happen only after the source snapshot: {text}");
+                    if allocation.shared() {
+                        assert!(text.contains("as std::clone::Clone>::clone"), "copy only the live source Rc/Arc header before snapshot: {text}");
+                        assert!(text.contains(if allocation.sync() { "lock()" } else { "borrow()" }), "borrow the original retained Map: {text}");
+                    }
+                    if nullable { assert!(text.contains("Java null receiver"), "null receiver is checked inside the single evaluation frame: {text}"); }
+                }
+            }
+            // Use a separately resolved original body, not a fabricated Call
+            // with no selected return type or original argument identity.
+            let effect_source = SOURCE.replace("values.values();", "readMap(values).values();");
+            assert_ne!(effect_source, SOURCE);
+            let effect_ctx = planned(&effect_source);
+            let run = effect_ctx.current_method_decl.unwrap();
+            let mut actual_calls = Vec::new();
+            crate::semantic_analysis::walk_block_exprs(run.body.as_ref().unwrap(), &mut |expr| {
+                if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+                    && name == "values" && args.is_empty()
+                    && matches!(receiver.as_ref(), Expr::Call { name, .. } if name == "readMap") {
+                    actual_calls.push(expr.clone());
+                }
+            });
+            assert_eq!(actual_calls.len(), 1, "one genuine resolved source Map call");
+            let effectful = actual_calls.pop().unwrap();
+            let Expr::Call { receiver: Some(receiver), .. } = &effectful else { unreachable!() };
+            let Expr::Call { name, args, resolved: Some(call), .. } = receiver.as_ref()
+                else { panic!("actual selected source Map producer"); };
+            assert_eq!(name, "readMap");
+            assert!(matches!(args.as_slice(), [Expr::Var(name)] if name == "values"));
+            let owner = effect_ctx.program.types.iter().find(|ty| ty.name == "MapCopy").unwrap();
+            let methods = owner.members.iter().filter_map(|member| match member {
+                Member::Method(method) if method.name == "readMap" => Some(method), _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(methods.len(), 1);
+            let method = methods[0];
+            assert!(method.type_params.is_empty());
+            assert_eq!(call.declaring_type, owner.name);
+            assert_eq!(call.kind, crate::java_ir::CallKind::Static);
+            assert_eq!(call.rust_name, crate::java_signature::source_method_rust_name(method));
+            assert_eq!(call.return_type, method.return_type);
+            assert_eq!(call.arg_target_types, vec![method.params[0].ty.clone()]);
+            let returned = crate::types::optional_element_type(&call.return_type)
+                .unwrap_or_else(|| call.return_type.clone());
+            assert!(crate::stdlib::java_map_type_args(&returned).is_some());
+            let param = run.params.iter().find(|param| param.name == "values").unwrap();
+            let parent = source_method_param_shape(&Expr::Var(param.name.clone()), effect_ctx).unwrap();
+            let mut environment = ShapeEnv::new();
+            seed_imported_static_type_aliases(&mut environment, effect_ctx.program);
+            environment.insert_param_shape_with_java_type_and_binding(
+                param.name.clone(), parent, param.ty.clone(), param.binding.clone());
+            let selected = selected_identity_set_map_values_copy_source(&effectful, &environment, effect_ctx)
+                .expect("actual source Map producer feeds selected native values operation");
+            let text = emit::emit_expr(&lower_identity_set_map_values_copy_source(&selected, &environment, effect_ctx, &ExprRefinements::default()));
+            assert_eq!(text.matches("read_map(").count(), 1, "source producer side effect is evaluated once: {text}");
+            assert!(text.find("read_map(").unwrap() < text.find(".values()").unwrap(), "receiver completes before values snapshot: {text}");
+        }
+        #[test]
+        fn map_values_copy_requires_selected_default_native_owner_and_preserves_other_sources() {
+            let ctx = planned(SOURCE); let parent = source_method_param_shape(&Expr::Var("values".into()), ctx).unwrap();
+            let expr = source(); let valid = env(parent.clone(), ctx);
+            assert!(selected_identity_set_map_values_copy_source(&expr, &valid, ctx).is_some());
+            let mut foreign = parent.clone(); if let JavaType::Named { name, .. } = &mut foreign.java_ty { *name = "foreign.Map".into(); }
+            assert!(selected_identity_set_map_values_copy_source(&expr, &env(foreign, ctx), ctx).is_none());
+            let mut hidden = valid.clone(); hidden.insert_static_type_alias("Map", "foreign.Map");
+            assert!(selected_identity_set_map_values_copy_source(&expr, &hidden, ctx).is_none(), "opaque explicit import never borrows the Map leaf");
+            let array = RustSlotShape::for_storage(JavaType::Array(Box::new(JavaType::Named { name:"MapCopy.Token".into(), args:vec![] })));
+            assert!(selected_identity_set_map_values_copy_source(&expr, &env(array, ctx), ctx).is_none(), "arbitrary arrays acquire no Collection permission");
+            let mut override_facts = ctx.facts.clone(); override_facts.hierarchy_overrides.push(crate::facts::HierarchyOverride {
+                type_name:"java.util.Map".into(), strategy:crate::facts::HierarchyStrategy::ConcreteStruct, provenance:crate::facts::FactProvenance::UserOverride });
+            assert!(selected_identity_set_map_values_copy_source(&expr, &valid, LowerCtx { facts:&override_facts, ..ctx }).is_none());
+            let source_ctx = planned("class Map<K,V>{java.util.Collection<V> values(){return null;}} class MapCopy { static class Token{} static void run(Map<Integer,Token> values){values.values();} }");
+            let source_parent = source_method_param_shape(&Expr::Var("values".into()), source_ctx).unwrap();
+            assert!(selected_identity_set_map_values_copy_source(&expr, &env(source_parent,source_ctx), source_ctx).is_none(), "source-defined values() is not a native copy operation");
         }
     }
 

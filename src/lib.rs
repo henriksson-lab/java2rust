@@ -4353,6 +4353,66 @@ mod current_source_alias_contracts {
         (resolved.program, semantic.facts, symbols, representations)
     }
 
+    #[test]
+    fn packaged_source_alias_uses_exact_saved_emitted_owner_and_preserves_carrier_axes() {
+        let source = "package identitykeys; class Key { int value; } class AliasOwner { Key first; identitykeys.Key second; static <Key> Key echo(Key value){return value;} }";
+        let (program, facts, symbols, reps) = planned(source);
+        let key = program.types.iter().find(|ty| ty.source_names.as_ref()
+            .is_some_and(|names| names.canonical == "identitykeys.Key")).unwrap();
+        assert_eq!(key.name, "Key", "the real packaged declaration retains a simple wire owner");
+        assert_eq!(reps.current_parsed_source_owner("identitykeys.Key"), Some("Key"));
+        assert_eq!(reps.current_parsed_source_owner("Key"), Some("Key"));
+        assert!(reps.current_parsed_source_owner("foreign.Key").is_none());
+        let owner = program.types.iter().find(|ty| ty.name == "AliasOwner").unwrap();
+        let binder = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "echo" => Some(method), _ => None,
+        }).unwrap();
+        assert_ne!(binder.type_params[0], "Key");
+        assert!(reps.current_parsed_source_owner(&binder.type_params[0]).is_none());
+        for ownership in [slot_shape::OwnershipShape::Owned, slot_shape::OwnershipShape::SharedBorrow, slot_shape::OwnershipShape::MutableBorrow] {
+            for sync in [false, true] {
+                let nominal = JavaType::Nullable(Box::new(JavaType::Named {
+                    name: "identitykeys.Key".into(), args: vec![],
+                }));
+                let mut slot = slot_shape::RustSlotShape::for_storage(nominal.clone());
+                slot.nominal_java_ty = Some(nominal);
+                slot.ownership = ownership;
+                slot.native_allocation = storage_strategy::StoragePlacement::new(true, true, sync);
+                slot.borrow_target = slot_shape::BorrowTarget::Carrier;
+                let mut expected = slot.clone();
+                expected.java_ty = JavaType::Nullable(Box::new(JavaType::Named {
+                    name: "Key".into(), args: vec![],
+                }));
+                expected.nominal_java_ty = Some(expected.java_ty.clone());
+                assert_eq!(reps.current_source_slot_view(&slot, &facts), Some(expected.clone()));
+                assert_eq!(slot_render::rust_type_for_slot_with_facts_and_representations(&slot, &facts, &reps),
+                    slot_render::rust_type_for_slot_with_facts_and_representations(&expected, &facts, &reps));
+            }
+        }
+        let mut renamed = program.clone();
+        renamed.types.iter_mut().find(|ty| ty.name == "Key").unwrap().name = "InventedKey".into();
+        assert!(symbols.current_prepared_source_aliases(&renamed).is_none());
+        let mut omitted = program.clone();
+        omitted.types.retain(|ty| ty.name != "Key");
+        assert!(symbols.current_prepared_source_aliases(&omitted).is_none());
+        let mut swapped = program.clone();
+        let other_origin = swapped.types.iter().find(|ty| ty.name == "AliasOwner").unwrap()
+            .source_names.as_ref().unwrap().original_declaration.clone();
+        swapped.types.iter_mut().find(|ty| ty.name == "Key").unwrap()
+            .source_names.as_mut().unwrap().original_declaration = other_origin;
+        assert!(symbols.current_prepared_source_aliases(&swapped).is_none());
+        let receipt = symbols.current_prepared_source_aliases(&program).unwrap();
+        let mut mapped_facts = facts.clone();
+        mapped_facts.external_crate_type_mapping_facts.push(facts::ExternalCrateTypeMappingFact {
+            type_name: "identitykeys.Key".into(), rust_type_name: "CustomKeyCarrier".into(),
+            reference_identity_method: None, provenance: facts::FactProvenance::UserOverride,
+        });
+        assert_eq!(mapped_facts.external_crate_rust_type_name_for("identitykeys.Key"), Some("CustomKeyCarrier"));
+        let mapped = representation::plan_representations_with_prepared_source_aliases(
+            &program, &mapped_facts, Some(&receipt));
+        assert!(mapped.current_parsed_source_owner("identitykeys.Key").is_none());
+    }
+
     fn owner_method<'a>(rust: &'a str, owner: &str, name: &str) -> &'a str {
         // Locate the actual source impl first. Both impl and method may carry
         // generics/lifetimes; do not select a same-named runtime helper.

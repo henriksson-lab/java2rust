@@ -137,6 +137,43 @@ pub(crate) fn without_shadowed_binders<'a>(
 // A private key keeps source syntax rebinding separate from type-variable
 // substitution. Only the raw-original caller can install it; value names and
 // literal inferred types are never visited as TYPE positions by this walker.
+// Original nominal TYPE rebinding is distinct from generic substitution. A
+// selected base retains its actual arguments/ranks, so malformed generic uses
+// cannot acquire a nongeneric native representation by losing their arguments.
+const ORIGINAL_NAMED_TYPE: &str = "\0original-named-type:";
+const ORIGINAL_NAMED_PENDING: &str = "\0PendingOriginalPlatformType";
+const SCAN_ORIGINAL_NAMED_PENDING: &str = "\0scan-pending-original-named-type";
+pub(crate) fn unproved_original_named_type() -> JavaType { JavaType::Unknown(ORIGINAL_NAMED_PENDING.into()) }
+pub(crate) fn original_named_type_member_is_pending(item: &Member) -> bool {
+    let mut probe=item.clone();
+    member(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+    probe!=*item
+}
+pub(crate) fn original_named_type_block_is_pending(body: &Block) -> bool {
+    let mut probe=body.clone();
+    block(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+    probe!=*body
+}
+
+pub(crate) fn bind_original_named_type_member(item: &mut Member, written: &str, selected: &JavaType) {
+    bind_original_named_type_member_in_value_scope(item, written, selected, &crate::types::TypeEnv::new());
+}
+pub(crate) fn bind_original_named_type_member_in_value_scope(item: &mut Member, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
+    if !matches!(item, Member::Type(_)) { member(item, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values); }
+}
+pub(crate) fn bind_original_named_type_residual(item: &mut Member, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
+    original_string_member_residual_in_value_scope(item, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values);
+}
+pub(crate) fn bind_original_named_type(declared: &mut JavaType, written: &str, selected: &JavaType) {
+    ty(declared, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]));
+}
+pub(crate) fn bind_original_named_type_block(body: &mut Block, written: &str, selected: &JavaType) {
+    bind_original_named_type_block_in_value_scope(body, written, selected, &crate::types::TypeEnv::new());
+}
+pub(crate) fn bind_original_named_type_block_in_value_scope(body: &mut Block, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
+    block(body, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values);
+}
+
 const PARSED_STRING_TYPE: &str = "\0original-parsed-String-type";
 const QUALIFIED_STRING_TYPE: &str = "\0original-qualified-String-type";
 const TAINT_STRING_TYPES: &str = "\0unproved-original-String-types";
@@ -187,22 +224,27 @@ pub(crate) fn taint_unproved_original_string_residual(member: &mut Member) {
     original_string_member_residual(member, &HashMap::from([(TAINT_STRING_TYPES.into(), JavaType::Void)]));
 }
 fn original_string_member_residual(item: &mut Member, substitutions: &Substitutions) {
-    let mut values = crate::types::TypeEnv::new();
+    original_string_member_residual_in_value_scope(item, substitutions, &crate::types::TypeEnv::new());
+}
+fn original_string_member_residual_in_value_scope(item: &mut Member, substitutions: &Substitutions, outer: &crate::types::TypeEnv) {
+    let mut values = outer.clone();
     match item {
         Member::Field(field) => {
             if let Some(value) = &mut field.initializer { expr(value, substitutions, &values); }
         }
         Member::Method(method) => {
-            for bound in method.type_param_bounds.iter_mut().flatten().chain(method.throws.iter_mut()) {
-                ty(bound, substitutions);
+            if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
+                for bound in method.type_param_bounds.iter_mut().flatten() { ty(bound, substitutions); }
             }
+            for bound in &mut method.throws { ty(bound, substitutions); }
             for param in &method.params { insert_value_binding(&mut values, &param.name, &param.source_name, &param.ty); }
             if let Some(body) = &mut method.body { block(body, substitutions, &values); }
         }
         Member::Constructor(ctor) => {
-            for bound in ctor.type_param_bounds.iter_mut().flatten().chain(ctor.throws.iter_mut()) {
-                ty(bound, substitutions);
+            if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
+                for bound in ctor.type_param_bounds.iter_mut().flatten() { ty(bound, substitutions); }
             }
+            for bound in &mut ctor.throws { ty(bound, substitutions); }
             for param in &ctor.params { insert_value_binding(&mut values, &param.name, &param.source_name, &param.ty); }
             if let Some(body) = &mut ctor.body { block(body, substitutions, &values); }
         }
@@ -218,6 +260,39 @@ fn member_types_for_original_string(item: &mut Member, substitutions: &Substitut
 }
 
 fn ty(ty: &mut JavaType, substitutions: &Substitutions) {
+    if let Some(replacement)=substitutions.get(SCAN_ORIGINAL_NAMED_PENDING) {
+        fn scan(value:&mut JavaType,replacement:&JavaType) {
+            match value {
+                JavaType::Unknown(name) if name==ORIGINAL_NAMED_PENDING=>*value=replacement.clone(),
+                JavaType::Named{args,..}|JavaType::Intersection(args)=>for child in args{scan(child,replacement);},
+                JavaType::Array(child)|JavaType::Nullable(child)=>scan(child,replacement),
+                JavaType::Wildcard(Some(WildcardBound::Extends(child)|WildcardBound::Super(child)))=>scan(child,replacement),
+                _=>{}
+            }
+        }
+        scan(ty,replacement);return;
+    }
+    if let Some((key, selected)) = substitutions.iter().find(|(key, _)| key.starts_with(ORIGINAL_NAMED_TYPE)) {
+        fn named(value: &mut JavaType, written: &str, selected: &JavaType) {
+            match value {
+                JavaType::Named { name, args } => {
+                    if name == written {
+                        if let JavaType::Named { name: chosen, args: chosen_args } = selected {
+                            if chosen_args.is_empty() { *name = chosen.clone(); }
+                            else { *value = selected.clone(); return; }
+                        } else { *value = selected.clone(); return; }
+                    }
+                    for arg in args { named(arg, written, selected); }
+                }
+                JavaType::Array(child) | JavaType::Nullable(child) => named(child, written, selected),
+                JavaType::Intersection(items) => for child in items { named(child, written, selected); },
+                JavaType::Wildcard(Some(WildcardBound::Extends(child) | WildcardBound::Super(child))) => named(child, written, selected),
+                _ => {}
+            }
+        }
+        named(ty, &key[ORIGINAL_NAMED_TYPE.len()..], selected);
+        return;
+    }
     if substitutions.contains_key(TAINT_STRING_TYPES) {
         fn taint(ty: &mut JavaType) {
             match ty {
@@ -302,14 +377,10 @@ fn method_types(
     for param in &mut method.params {
         ty(&mut param.ty, &substitutions);
     }
-    for bound in method
-        .type_param_bounds
-        .iter_mut()
-        .flatten()
-        .chain(method.throws.iter_mut())
-    {
-        ty(bound, &substitutions);
+    if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
+        for bound in method.type_param_bounds.iter_mut().flatten() { ty(bound, &substitutions); }
     }
+    for bound in &mut method.throws { ty(bound, &substitutions); }
     let mut callable_values = values.clone();
     for param in &method.params {
         insert_value_binding(
@@ -349,14 +420,10 @@ fn constructor_types(
     for param in &mut constructor.params {
         ty(&mut param.ty, &substitutions);
     }
-    for bound in constructor
-        .type_param_bounds
-        .iter_mut()
-        .flatten()
-        .chain(constructor.throws.iter_mut())
-    {
-        ty(bound, &substitutions);
+    if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
+        for bound in constructor.type_param_bounds.iter_mut().flatten() { ty(bound, &substitutions); }
     }
+    for bound in &mut constructor.throws { ty(bound, &substitutions); }
     let mut callable_values = values.clone();
     for param in &constructor.params {
         insert_value_binding(
@@ -377,7 +444,7 @@ fn declaration_types(
     substitutions: &Substitutions,
     values: &crate::types::TypeEnv,
 ) {
-    if substitutions.contains_key(PARSED_STRING_TYPE) || substitutions.contains_key(QUALIFIED_STRING_TYPE) { return; }
+    if substitutions.contains_key(PARSED_STRING_TYPE) || substitutions.contains_key(QUALIFIED_STRING_TYPE) || substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) { return; }
     let mut binders = declaration.type_params.clone();
     binders.push(
         declaration
@@ -424,19 +491,20 @@ fn declaration_contents(
     }
 }
 
+fn shadow_original_local_type(scope:&mut Cow<'_,Substitutions>,declaration:&TypeDecl) {
+    let name=declaration.name.rsplit('.').next().unwrap_or(&declaration.name);
+    if scope.contains_key(name){scope.to_mut().remove(name);}
+    let affected=scope.keys().filter(|key|key.strip_prefix(ORIGINAL_NAMED_TYPE)
+        .is_some_and(|written|written.split('.').next()==Some(name))).cloned().collect::<Vec<_>>();
+    for key in affected {scope.to_mut().insert(key,unproved_original_named_type());}
+}
+
 fn block(body: &mut Block, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
     let mut scope = Cow::Borrowed(substitutions);
     let mut block_values = values.clone();
     for statement in &mut body.statements {
         if let Stmt::LocalType(declaration) = statement {
-            let name = declaration
-                .name
-                .rsplit('.')
-                .next()
-                .unwrap_or(&declaration.name);
-            if scope.contains_key(name) {
-                scope.to_mut().remove(name);
-            }
+            shadow_original_local_type(&mut scope,declaration);
         }
         if let Stmt::VarDecl {
             name,
@@ -535,13 +603,17 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
         Stmt::Switch { selector, cases } => {
             expr(selector, substitutions, values);
             let mut case_values = values.clone();
+            let mut case_scope=Cow::Borrowed(substitutions);
             for case in cases {
                 for label in &mut case.labels {
                     if let SwitchLabel::Expr(value) = label {
-                        expr(value, substitutions, values);
+                        expr(value, &case_scope, values);
                     }
                 }
                 for statement in &mut case.statements {
+                    if case_scope.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE)) {
+                        if let Stmt::LocalType(declaration)=statement {shadow_original_local_type(&mut case_scope,declaration);}
+                    }
                     if let Stmt::VarDecl {
                         name,
                         source_name,
@@ -551,7 +623,7 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
                     {
                         insert_value_binding(&mut case_values, name, source_name, ty);
                     }
-                    stmt(statement, substitutions, &case_values);
+                    stmt(statement, &case_scope, &case_values);
                 }
             }
         }
@@ -701,7 +773,12 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             resolved,
             ..
         } => {
-            ty(declared, substitutions);
+            if qualifier.is_some() && substitutions.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE)) {
+                // `receiver.new Inner<T>()` selects Inner from the receiver's
+                // owner, not the enclosing unit's imports. Keep that base;
+                // explicit arguments and value expressions stay outer-scoped.
+                if let JavaType::Named{args,..}=declared {for argument in args{ty(argument,substitutions);}}
+            } else { ty(declared, substitutions); }
             if let Some(value) = qualifier {
                 expr(value, substitutions, values);
             }
@@ -751,16 +828,20 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             }
         }
         Expr::MethodReference {
-            target, receiver, ..
+            target, receiver, method,
         } => {
             if let Some(receiver) = receiver {
                 expr(receiver, substitutions, values);
             }
-            if values
-                .method_reference_value_binding(target, true)
-                .is_none()
-            {
+            let original_named=substitutions.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE));
+            let value_prefix=original_named&&target.split_once('.').is_some_and(|(head,_)|values.method_reference_value_binding(head,true).is_some());
+            if (method=="new" && original_named) || (!value_prefix&&values.method_reference_value_binding(target, true).is_none()) {
+                if target==ORIGINAL_NAMED_PENDING {
+                    if let Some(replacement)=substitutions.get(SCAN_ORIGINAL_NAMED_PENDING) {*target=java_type_text(replacement);return;}
+                }
                 if let Some(declared) = substitutions.get(target) {
+                    *target = java_type_text(declared);
+                } else if let Some(declared) = substitutions.get(&format!("{ORIGINAL_NAMED_TYPE}{target}")) {
                     *target = java_type_text(declared);
                 }
             }

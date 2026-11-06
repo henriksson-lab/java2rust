@@ -1903,6 +1903,13 @@ impl<'a> OriginalTypeNameScopes<'a> {
         let selected=match original_name_selected_owner(written,&scope,&visible_sources,&self.package_types,&self.scopes,&self.frames) {
             Ok(owner)=>owner,
             Err(BindError::UnresolvedQualifiedTypeScope(_)) if written=="java.lang.String" && original_unshadowed_java_prefix(&scope,&visible_sources,&self.package_types)=>BoundOwner::External(written.into()),
+            // Exact public platform owner, selected in the original raw scope.
+            // This is name authority only: native storage/calls separately
+            // require the canonical owner and their own backend/header proof.
+            Err(BindError::UnresolvedQualifiedTypeScope(_))
+                if written == "java.util.HashSet"
+                    && matches!(jdk_package_type_names::public_top_level_name("java.util", written.rsplit('.').next().expect("fixed platform owner")), Some(jdk_package_type_names::PackageTypeName::Present(owner)) if owner == written)
+                    && original_unshadowed_java_prefix(&scope, &visible_sources, &self.package_types) => BoundOwner::External(written.into()),
             Err(error)=>return Err(error),
         };
         match selected {

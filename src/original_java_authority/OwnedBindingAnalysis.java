@@ -76,11 +76,68 @@ public final class OwnedBindingAnalysis {
             this.trees=trees; this.elements=elements; this.types=types; this.unit=unit;
             source=unit.getSourceFile().getCharContent(true).toString(); positions=trees.getSourcePositions();
         }
+        String initializerOwner(VariableElement declaration) {
+            TreePath path=trees.getPath(declaration);
+            if(path==null || path.getCompilationUnit()!=unit || trees.getElement(path)!=declaration)
+                throw new IllegalStateException("local declaration has no current original path");
+            TypeElement declaringClass=null;
+            for(Element e=declaration.getEnclosingElement();e!=null;e=e.getEnclosingElement())
+                if(e instanceof TypeElement){declaringClass=(TypeElement)e;break;}
+            for(TreePath cursor=path;cursor!=null;cursor=cursor.getParentPath()) {
+                Tree member=cursor.getLeaf();
+                if(member instanceof MethodTree) return null; // actual method/constructor lexical scope
+                TreePath parent=cursor.getParentPath();
+                if(parent!=null && parent.getLeaf() instanceof ClassTree) {
+                    String kind;
+                    if(member instanceof BlockTree) kind=((BlockTree)member).isStatic()?"STATIC_BLOCK":"INSTANCE_BLOCK";
+                    else if(member instanceof VariableTree && ((VariableTree)member).getInitializer()!=null) {
+                        Tree initializer=((VariableTree)member).getInitializer();
+                        boolean inside=false;
+                        for(TreePath nested=path;nested!=cursor;nested=nested.getParentPath()) {
+                            if(nested==null)throw new IllegalStateException("initializer path disconnected");
+                            if(nested.getLeaf()==initializer)inside=true;
+                        }
+                        if(!inside)throw new IllegalStateException("local is not within field initializer");
+                        Element field=trees.getElement(cursor);
+                        if(!(field instanceof VariableElement) || (field.getKind()!=ElementKind.FIELD && field.getKind()!=ElementKind.ENUM_CONSTANT)
+                                || !field.getEnclosingElement().equals(declaringClass))
+                            throw new IllegalStateException("initializer is not a current field of its declaring class");
+                        kind=field.getModifiers().contains(Modifier.STATIC)?"STATIC_FIELD":"INSTANCE_FIELD";
+                    } else return null; // do not cross a nested source class boundary
+                    Element selectedClass=trees.getElement(parent);
+                    if(!(selectedClass instanceof TypeElement) || !selectedClass.equals(declaringClass))
+                        throw new IllegalStateException("initializer declaring class mismatch");
+                    long start=positions.getStartPosition(unit,member),end=positions.getEndPosition(unit,member);
+                    long classStart=positions.getStartPosition(unit,parent.getLeaf()),classEnd=positions.getEndPosition(unit,parent.getLeaf());
+                    if(start<classStart || end<=start || end>classEnd || classEnd>source.length())
+                        throw new IllegalStateException("initializer original span unavailable");
+                    int ordinal=0;boolean found=false;
+                    for(Tree candidate:((ClassTree)parent.getLeaf()).getMembers()) {
+                        long a=positions.getStartPosition(unit,candidate),b=positions.getEndPosition(unit,candidate);
+                        if(a<classStart || b<=a || b>classEnd)continue; // original source members only
+                        if(candidate==member){found=true;break;}ordinal++;
+                    }
+                    if(!found)throw new IllegalStateException("initializer not an original class member");
+                    String uri=Base64.getEncoder().encodeToString(unit.getSourceFile().toUri().toString().getBytes(StandardCharsets.UTF_8));
+                    return elements.getBinaryName((TypeElement)selectedClass)+"#INITIALIZER_V1["+kind+";uri64="+uri+";utf16="+start+":"+end+";member="+ordinal+"]";
+                }
+                if(member instanceof ClassTree)return null;
+            }
+            throw new IllegalStateException("local declaration lexical scope unavailable");
+        }
         String owner(Element element) {
             if (element == null) return "<none>";
             if (element instanceof TypeElement) return elements.getBinaryName((TypeElement)element).toString();
             if (element instanceof PackageElement) return ((PackageElement)element).getQualifiedName().toString();
-            if (element instanceof ExecutableElement) return owner(element.getEnclosingElement())+"#"+element.getSimpleName()+types.erasure(element.asType());
+            if(element instanceof VariableElement && Set.of(ElementKind.LOCAL_VARIABLE,ElementKind.RESOURCE_VARIABLE,ElementKind.EXCEPTION_PARAMETER,ElementKind.PARAMETER,ElementKind.BINDING_VARIABLE).contains(element.getKind())) {
+                String initializer=initializerOwner((VariableElement)element);
+                if(initializer!=null)return initializer+"#"+element.getKind()+":"+element.getSimpleName();
+            }
+            if (element instanceof ExecutableElement) {
+                if((element.getKind()!=ElementKind.METHOD && element.getKind()!=ElementKind.CONSTRUCTOR) || element.asType()==null)
+                    throw new IllegalStateException("executable is not an original callable or anchored initializer: "+element.getKind());
+                return owner(element.getEnclosingElement())+"#"+element.getSimpleName()+types.erasure(element.asType());
+            }
             return owner(element.getEnclosingElement())+"#"+element.getKind()+":"+element.getSimpleName();
         }
         String describe(TypeMirror type) {

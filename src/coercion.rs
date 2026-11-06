@@ -32320,3 +32320,53 @@ mod nullable_native_optional_identity_contracts {
         assert_eq!(rendered, "Some(None)");
     }
 }
+
+
+/// One selected Set birth for ordinary, map-view and retained construction.
+/// The first let stages input before any generated witness binding is in
+/// scope. Both operation witnesses use the exact non-null emitted header.
+pub(crate) fn certified_identity_set_payload(
+    items: RustExpr,
+    key: &crate::call_lowering::CertifiedIdentitySetKey,
+    placement: crate::storage_strategy::StoragePlacement,
+) -> RustExpr {
+    let header = crate::emit::emit_type(key.header_type());
+    let runtime = crate::slot_render::retained_native_collection_runtime_name(placement);
+    RustExpr::Block {
+        stmts: vec![
+            RustStmt::Let {
+                mutable: false,
+                name: "__java_identity_set_items".into(),
+                ty: Some(RustType::Vec(Box::new(key.stored_type().clone()))),
+                value: Some(items),
+            },
+            RustStmt::Let {
+                mutable: false,
+                name: "__java_identity_set_hash_witness".into(),
+                ty: Some(RustType::Raw(format!(
+                    "fn(&{header}) -> Result<i32, JavaException>"
+                ))),
+                value: Some(RustExpr::raw_leaf(format!(
+                    "<{header} as JavaHashCode>::java_hash_code_result"
+                ))),
+            },
+            RustStmt::Let {
+                mutable: false,
+                name: "__java_identity_set_equals_witness".into(),
+                ty: Some(RustType::Raw(format!(
+                    "fn(&{header}, Option<&JavaErasedValue>) -> Result<bool, JavaException>"
+                ))),
+                value: Some(RustExpr::raw_leaf(format!(
+                    "<{header} as JavaCanonicalObjectEquals>::java_canonical_object_equals_result"
+                ))),
+            },
+        ],
+        tail: Some(Box::new(function_call_projection(
+            RustExpr::path([runtime, "set"]),
+            vec![
+                RustExpr::Var("__java_identity_set_items".into()),
+                RustExpr::path(["JavaMapKey", "java_map_key_eq"]),
+            ],
+        ))),
+    }
+}

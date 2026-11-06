@@ -4732,3 +4732,652 @@ mod tests {
         }
     }
 }
+
+
+/// New identity-key admission is distinct from legacy structural collection
+/// kinds. It closes both Object operations for one current physical header;
+/// neither source naming nor equality alone grants hashing permission.
+#[derive(Debug, Clone)]
+pub(crate) struct CertifiedIdentitySetKey {
+    original: crate::java_ir::SourceTypeNames,
+    stored: crate::rust_ir::RustType,
+    non_null_header: crate::rust_ir::RustType,
+}
+impl CertifiedIdentitySetKey {
+    pub(crate) fn stored_type(&self) -> &crate::rust_ir::RustType {
+        &self.stored
+    }
+    pub(crate) fn header_type(&self) -> &crate::rust_ir::RustType {
+        &self.non_null_header
+    }
+    pub(crate) fn same_source_header(&self, other: &Self) -> bool {
+        self.original == other.original && self.non_null_header == other.non_null_header
+    }
+    pub(crate) fn agrees(&self, other: &Self) -> bool {
+        self.original == other.original
+            && self.stored == other.stored
+            && self.non_null_header == other.non_null_header
+    }
+    pub(crate) fn select(
+        key: &crate::slot_shape::RustSlotShape,
+        program: &crate::java_ir::Program,
+        summary: &crate::java_ir::Program,
+        prepared: &crate::original_string_type_binding::PreparedOriginalTypeReplay,
+        emission: &crate::source_emission::SourceEmissionPlan,
+        facts: &crate::facts::FactSet,
+        reps: &crate::representation::RepresentationPlan,
+        signatures: &crate::signature::SignaturePlan,
+        binders: &std::collections::BTreeSet<String>,
+    ) -> Option<Self> {
+        use crate::java_ir::{JavaType, Member, Modifier, TypeDecl, TypeKind};
+        if !prepared.matches_current_declaration_census(program) {
+            return None;
+        }
+        // A genuine semantic Optional is not a nullable source-key wrapper.
+        let JavaType::Named {
+            name: logical,
+            args,
+        } = key.nominal_java_type()
+        else {
+            return None;
+        };
+        let in_lexical_binder_frame =
+            |name: &str| binders.contains(name.split('.').next().unwrap_or(name));
+        let physical_name = match &key.java_ty {
+            JavaType::Named { name, .. } => Some(name.as_str()),
+            JavaType::Nullable(inner) => match inner.as_ref() {
+                JavaType::Named { name, .. } => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if !args.is_empty()
+            || in_lexical_binder_frame(logical)
+            || physical_name.is_none_or(in_lexical_binder_frame)
+        {
+            return None;
+        }
+        fn visit<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+            for ty in types {
+                out.push(ty);
+                for m in &ty.members {
+                    if let Member::Type(child) = m {
+                        visit(std::slice::from_ref(child), out);
+                    }
+                }
+            }
+        }
+        let mut owners = Vec::new();
+        visit(&program.types, &mut owners);
+        // The selected function witnesses refer to the generated runtime's
+        // module-local type namespace. A source type with that emitted name
+        // is a collision, never a replacement runtime witness.
+        if owners.iter().any(|ty| {
+            let Some(names) = &ty.source_names else {
+                return false;
+            };
+            emission.rust_owner(&names.canonical).is_some_and(|name| {
+                matches!(
+                    name,
+                    "JavaNativeCollection"
+                        | "JavaSyncNativeCollection"
+                        | "JavaMapKey"
+                        | "JavaHashCode"
+                        | "JavaCanonicalObjectEquals"
+                        | "JavaErasedValue"
+                        | "JavaException"
+                        | "Vec"
+                        | "Option"
+                        | "Result"
+                )
+            })
+        }) {
+            return None;
+        }
+        let mut hits = owners.into_iter().filter(|ty| {
+            ty.name == *logical
+                || ty
+                    .source_names
+                    .as_ref()
+                    .is_some_and(|n| n.canonical == *logical || n.binary == *logical)
+        });
+        let owner = hits.next()?;
+        if hits.next().is_some() {
+            return None;
+        }
+        let names = owner.source_names.as_ref()?;
+        let origin = names.original_declaration.as_ref()?;
+        if owner.kind != TypeKind::Class
+            || owner.compiler_anonymous_origin.is_some()
+            || !owner.type_params.is_empty()
+            || owner.modifiers.contains(&Modifier::Abstract)
+            || owner.extends.is_some()
+            || !emission.contains_declaration(owner)
+        {
+            return None;
+        }
+        let raw = crate::parser::parse_java_source(&origin.original_source_arc());
+        if raw.diagnostics.has_errors() {
+            return None;
+        }
+        fn find<'a>(
+            types: &'a [TypeDecl],
+            wanted: &crate::java_ir::SourceTypeNames,
+            parents: &mut Vec<&'a TypeDecl>,
+            out: &mut Vec<(&'a TypeDecl, Vec<&'a TypeDecl>)>,
+        ) {
+            for ty in types {
+                if ty.source_names.as_ref() == Some(wanted) {
+                    out.push((ty, parents.clone()));
+                }
+                parents.push(ty);
+                for m in &ty.members {
+                    if let Member::Type(child) = m {
+                        find(std::slice::from_ref(child), wanted, parents, out);
+                    }
+                }
+                parents.pop();
+            }
+        }
+        let mut raw_hits = Vec::new();
+        find(&raw.program.types, names, &mut Vec::new(), &mut raw_hits);
+        let [(original, parents)] = raw_hits.as_slice() else {
+            return None;
+        };
+        let closed_header = |a: &TypeDecl, b: &TypeDecl| {
+            a.source_names == b.source_names
+                && a.kind == b.kind
+                && a.type_params == b.type_params
+                && a.type_param_bounds == b.type_param_bounds
+                && a.modifiers == b.modifiers
+                && a.extends == b.extends
+                && a.implements == b.implements
+                && a.permits == b.permits
+        };
+        if !closed_header(original, owner)
+            || original.extends.is_some()
+            || parents.iter().any(|p| !p.type_params.is_empty())
+        {
+            return None;
+        }
+        // Raw and current exact method inventories both matter: removing an
+        // override during preparation cannot create default-Object authority.
+        let no_hash = |ty: &TypeDecl| {
+            ty.members.iter().all(|m| match m {
+                Member::Method(method) => {
+                    !method.params.is_empty()
+                        || !matches!(method.name.as_str(), "hashCode" | "hash_code")
+                }
+                Member::Unsupported { .. } => false,
+                _ => true,
+            })
+        };
+        // A newly inserted equals implementation cannot borrow the raw
+        // default operation's owner receipt. This first slice excludes even
+        // harmless source equals overloads rather than guessing descriptors.
+        let no_equals = |ty: &TypeDecl| {
+            ty.members.iter().all(|member| !matches!(member,
+            Member::Method(method) if matches!(method.name.as_str(), "equals" | "equals_with_outer")))
+        };
+        if !no_hash(original)
+            || !no_hash(owner)
+            || !no_equals(original)
+            || !no_equals(owner)
+            || crate::stdlib::source_java_hash_method_for_type(owner, program).is_some()
+        {
+            return None;
+        }
+        use crate::original_java_authority::VerifiedObjectEqualsDispatch;
+        if !matches!(
+            facts
+                .original_object_equals_context
+                .as_ref()?
+                .dispatch_for_type(owner),
+            Some(VerifiedObjectEqualsDispatch::ObjectIdentity)
+        ) {
+            return None;
+        }
+        let effective = crate::effective_facts::EffectiveFacts::new(facts);
+        for name in [&owner.name, &names.canonical, &names.binary] {
+            if effective
+                .external_rust_crate_mapping_pack_for_type(name)
+                .is_some()
+                || effective.external_crate_rust_type_name_for(name).is_some()
+                || facts.type_capability_overrides.iter().any(|f| {
+                    f.provenance == crate::facts::FactProvenance::UserOverride
+                        && crate::facts::external_type_name_matches(&f.type_name, name)
+                })
+                || reps.type_representations().any(|r| {
+                    r.provenance() == crate::representation::RepresentationProvenance::UserOverride
+                        && crate::facts::external_type_name_matches(r.java_name(), name)
+                })
+            {
+                return None;
+            }
+        }
+        if !effective.allows_platform_hierarchy_fallback("java.lang.Object")
+            || !crate::stdlib::source_java_hash_protocol_is_supported(
+                owner, program, facts, reps, signatures,
+            )
+        {
+            return None;
+        }
+        let header=crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(owner,program,summary,facts,reps)?;
+        if !header.placement.shared() || !header.placement.is_implemented() {
+            return None;
+        }
+        let rust_owner = emission.rust_owner(&names.canonical)?;
+        if header.physical_header != header.placement.wrap(rust_owner.to_owned()) {
+            return None;
+        }
+        let mut required = key.clone();
+        required.java_ty = key
+            .optional_element_type()
+            .unwrap_or_else(|| key.java_ty.clone());
+        required.ownership = crate::slot_shape::OwnershipShape::Owned;
+        let actual = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+            &required, facts, reps,
+        );
+        if crate::emit::emit_type(&actual) != header.physical_header {
+            return None;
+        }
+        let mut stored = key.clone();
+        stored.ownership = crate::slot_shape::OwnershipShape::Owned;
+        Some(Self {
+            original: names.clone(),
+            stored: crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+                &stored, facts, reps,
+            ),
+            non_null_header: actual,
+        })
+    }
+}
+
+/// Exact current default backend gate, shared with allocation seeding. The
+/// allocation requirement itself never grants a key-operation capability.
+pub(crate) fn default_identity_hash_set_constructor(
+    ty: &crate::java_ir::JavaType,
+    resolved: Option<&crate::java_ir::ResolvedConstructor>,
+    program: &crate::java_ir::Program,
+    facts: &crate::facts::FactSet,
+    reps: &crate::representation::RepresentationPlan,
+    binders: &std::collections::BTreeSet<String>,
+) -> bool {
+    use crate::java_ir::{JavaType, Member, TypeDecl};
+    let JavaType::Named {
+        name: requested, ..
+    } = ty
+    else {
+        return false;
+    };
+    if requested != "java.util.HashSet"
+        || binders.contains(requested.split('.').next().unwrap_or(requested))
+        || [
+            "JavaNativeCollection",
+            "JavaSyncNativeCollection",
+            "JavaMapKey",
+            "JavaHashCode",
+            "JavaCanonicalObjectEquals",
+            "JavaErasedValue",
+            "JavaException",
+            "Option",
+            "Result",
+            "Vec",
+            "std",
+        ]
+        .iter()
+        .any(|n| binders.contains(*n))
+    {
+        return false;
+    }
+    if let Some(resolved) = resolved {
+        if !matches!(
+            resolved.declaring_type.as_str(),
+            "HashSet" | "java.util.HashSet"
+        ) {
+            return false;
+        }
+        if !matches!(&resolved.constructed_type,JavaType::Named{name,..}if matches!(name.as_str(),"HashSet"|"java.util.HashSet"))
+        {
+            return false;
+        }
+    }
+    fn source(types: &[TypeDecl], name: &str) -> bool {
+        types.iter().any(|ty| {
+            ty.name == name
+                || ty
+                    .source_names
+                    .as_ref()
+                    .is_some_and(|n| n.canonical == name || n.binary == name)
+                || ty.members.iter().any(
+                    |m| matches!(m,Member::Type(child)if source(std::slice::from_ref(child),name)),
+                )
+        })
+    }
+    if source(&program.types, requested) {
+        return false;
+    }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    for name in [requested.as_str(), "java.util.HashSet"] {
+        if !effective.allows_platform_hierarchy_fallback(name)
+            || effective
+                .external_rust_crate_mapping_pack_for_type(name)
+                .is_some()
+            || effective.external_crate_rust_type_name_for(name).is_some()
+            || facts.type_capability_overrides.iter().any(|f| {
+                f.provenance == crate::facts::FactProvenance::UserOverride
+                    && crate::facts::external_type_name_matches(&f.type_name, name)
+            })
+            || reps.type_representations().any(|r| {
+                matches!(
+                    r.provenance(),
+                    crate::representation::RepresentationProvenance::ParsedSource
+                        | crate::representation::RepresentationProvenance::UserOverride
+                ) && r.java_name() == name
+            })
+        {
+            return false;
+        }
+    }
+    crate::instantiated_native_ancestry::positive_public_jdk_type_name("java.util", "HashSet")
+        .as_deref()
+        == Some("java.util.HashSet")
+}
+
+#[cfg(test)]
+mod certified_identity_set_owner_contracts {
+    use super::*;
+    use crate::{
+        facts::{FactProvenance, TypeCapabilityOverride},
+        representation::RepresentationPlan,
+    };
+    use std::collections::BTreeSet;
+    fn named(name: &str) -> JavaType {
+        JavaType::Named {
+            name: name.into(),
+            args: vec![],
+        }
+    }
+    fn selected(
+        name: &str,
+        program: &crate::java_ir::Program,
+        facts: &FactSet,
+        binders: &[&str],
+    ) -> bool {
+        default_identity_hash_set_constructor(
+            &named(name),
+            None,
+            program,
+            facts,
+            &RepresentationPlan::default(),
+            &binders
+                .iter()
+                .map(|v| v.to_string())
+                .collect::<BTreeSet<_>>(),
+        )
+    }
+    #[test]
+    fn identity_set_birth_requires_canonical_default_backend_without_owner_or_binder_substitution()
+    {
+        let empty = crate::java_ir::Program::default();
+        let facts = FactSet::default();
+        assert!(selected("java.util.HashSet", &empty, &facts, &[]));
+        for owner in [
+            "HashSet",
+            "foreign.HashSet",
+            "foreign.java.util.HashSet",
+            "java.util.Owner.HashSet",
+        ] {
+            assert!(
+                !selected(owner, &empty, &facts, &[]),
+                "unproved constructor owner {owner}"
+            );
+        }
+        // Fully qualified spelling does not beat a lexical Java prefix or the
+        // actual emitted runtime type namespace used by the selected factory.
+        for binder in [
+            "java",
+            "JavaNativeCollection",
+            "JavaSyncNativeCollection",
+            "JavaMapKey",
+            "JavaHashCode",
+            "JavaCanonicalObjectEquals",
+            "JavaErasedValue",
+            "JavaException",
+            "Option",
+            "Result",
+            "Vec",
+            "std",
+        ] {
+            assert!(!selected("java.util.HashSet", &empty, &facts, &[binder]));
+        }
+        let source = crate::parser::parse_java_source("package java.util; class HashSet {}");
+        assert!(!source.diagnostics.has_errors());
+        assert!(!selected("java.util.HashSet", &source.program, &facts, &[]));
+        let mut overridden = facts.clone();
+        overridden
+            .type_capability_overrides
+            .push(TypeCapabilityOverride {
+                type_name: "java.util.HashSet".into(),
+                copy: None,
+                clone: None,
+                string_like: None,
+                sequence_like: None,
+                implements: vec![],
+                extends: Some(named("foreign.Parent")),
+                final_type: None,
+                object_safe_trait: None,
+                provenance: FactProvenance::UserOverride,
+            });
+        assert!(!selected("java.util.HashSet", &empty, &overridden, &[]));
+        let mut mapped = facts.clone();
+        mapped
+            .external_crate_type_mapping_facts
+            .push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.util.HashSet".into(),
+                rust_type_name: "HashSet".into(),
+                reference_identity_method: None,
+                provenance: FactProvenance::UserOverride,
+            });
+        assert!(
+            !selected("java.util.HashSet", &empty, &mapped, &[]),
+            "matching Rust leaf never cancels a mapped-backend veto"
+        );
+        assert!(
+            selected("java.util.HashSet", &empty, &facts, &["HashSet"]),
+            "the native FQName is independent from an unrelated simple binder; raw simple TYPEs still decline"
+        );
+        let wrong_constructor = crate::java_ir::ResolvedConstructor {
+            declaring_type: "foreign.HashSet".into(),
+            rust_name: "new".into(),
+            constructed_type: named("java.util.HashSet"),
+            params: vec![],
+            arg_coercions: vec![],
+        };
+        assert!(!default_identity_hash_set_constructor(
+            &named("java.util.HashSet"),
+            Some(&wrong_constructor),
+            &empty,
+            &facts,
+            &RepresentationPlan::default(),
+            &BTreeSet::new()
+        ));
+        // Disabling fact packs never disables the default native backend.
+        let mut no_packs = facts.clone();
+        no_packs.disable_builtin_external_packs = true;
+        assert!(selected("java.util.HashSet", &empty, &no_packs, &[]));
+    }
+}
+
+#[cfg(test)]
+mod certified_identity_set_operation_contracts {
+    use super::*;
+    use crate::original_java_authority::{
+        OriginalEncoding, OriginalTypeUnitRole, OwnedOriginalAnalysisRequest,
+        VerifiedOriginalEnvironment,
+    };
+    use std::{path::PathBuf, sync::Arc};
+    fn owned(source: &str) -> (crate::Translation, String) {
+        let root = std::env::temp_dir().join(format!(
+            "java2rust-identity-set-operation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("IdentityBirth.java");
+        std::fs::write(&path, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let env = Arc::new(
+            VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+                source_files: vec![path.clone()],
+                encoding: OriginalEncoding::Utf8,
+                workspace: root.join("analysis"),
+            })
+            .unwrap(),
+        );
+        let context = env
+            .type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)])
+            .unwrap();
+        let units = [(Some(path.as_path()), OriginalTypeUnitRole::Primary)];
+        let mut facts = FactSet::default();
+        facts.original_object_equals_context = Some(
+            env.object_equals_context(&[(path.clone(), &parsed)])
+                .unwrap(),
+        );
+        let output = crate::translate_source_with_facts_and_original_type_context(
+            source,
+            &facts,
+            crate::OriginalTypeSelectionBinding {
+                context: &context,
+                units: &units,
+            },
+        );
+        let changed = source.replace("class Key {", "class Key { int changedHeader;");
+        let stale = crate::translate_source_with_facts_and_original_type_context(
+            &changed,
+            &facts,
+            crate::OriginalTypeSelectionBinding {
+                context: &context,
+                units: &units,
+            },
+        );
+        assert!(
+            stale.diagnostics.has_errors(),
+            "changed raw source cannot borrow the original scope/census"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+        (output, changed)
+    }
+    #[test]
+    fn identity_set_constructor_requires_both_default_object_operations_on_the_current_header() {
+        let base = "import java.util.Collection; class IdentityBirth { static class Key { int value; Key(int n){value=n;} } static Collection<Key> copy(Collection<Key> input){return new java.util.HashSet<Key>(input);} static Key alias(Key key){return key;} static boolean same(Key a,Key b){return a==b;} }";
+        let (positive, _) = owned(base);
+        assert!(
+            !positive.diagnostics.has_errors(),
+            "{:?}",
+            positive.diagnostics
+        );
+        assert!(
+            positive.rust.contains("__java_identity_set_hash_witness"),
+            "actual selected constructor must be nonvacuous"
+        );
+        assert!(positive.rust.contains("__java_identity_set_equals_witness"));
+        // Object.equals identity does not certify an overridden hashCode,
+        // including its effects/exceptions. No hash is invoked or bypassed by
+        // this new Set selector for the custom-key domain.
+        for method in [
+            "public int hashCode(){throw new IllegalStateException();}",
+            "public boolean equals(Object other){return true;}",
+        ] {
+            let source = base.replace("int value;", &format!("{method} int value;"));
+            let (negative, _) = owned(&source);
+            assert!(
+                !negative.rust.contains("__java_identity_set_hash_witness"),
+                "custom operation acquired identity Set authority: {method}"
+            );
+            assert!(!negative.rust.contains("__java_identity_set_equals_witness"));
+        }
+        let shadow_source = "package identitykeys; import java.util.Collection; class Key { int value; Key(int n){value=n;} } class IdentityBirth { static Key alias(Key key){return key;} static boolean same(Key a,Key b){return a==b;} static Collection<identitykeys.Key> concrete(Collection<identitykeys.Key> xs){return new java.util.HashSet<identitykeys.Key>(xs);} static <Key> Collection<Key> shadow(Collection<Key> xs){return new java.util.HashSet<Key>(xs);} static <Key> Collection<identitykeys.Key> qualified(Collection<identitykeys.Key> xs){return new java.util.HashSet<identitykeys.Key>(xs);} }";
+        let mut raw = crate::parser::parse_java_source(shadow_source).program;
+        assert!(
+            crate::original_string_type_binding::bind_raw_units_with_receipt(&mut [(
+                &mut raw,
+                shadow_source
+            )])
+            .is_ok()
+        );
+        crate::prepare_program_after_parse(&mut raw, shadow_source);
+        let catalogue = crate::scoped_type_parameters::BinderCatalog::collect(&mut raw);
+        catalogue.normalize(&mut raw);
+        let owner = raw
+            .types
+            .iter()
+            .find(|ty| {
+                ty.source_names
+                    .as_ref()
+                    .is_some_and(|n| n.canonical == "identitykeys.IdentityBirth")
+            })
+            .unwrap();
+        let shadow = owner
+            .members
+            .iter()
+            .find_map(|member| match member {
+                crate::java_ir::Member::Method(method) if method.name == "shadow" => Some(method),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(shadow.type_params.len(), 1);
+        assert_ne!(
+            shadow.type_params[0], "Key",
+            "the real reserved source-name collision must be normalized before admission"
+        );
+        assert_eq!(
+            crate::types::sequence_element_type(&shadow.params[0].ty),
+            Some(JavaType::Named {
+                name: shadow.type_params[0].clone(),
+                args: vec![]
+            }),
+            "normalization keeps the generic argument bound to its own original method ordinal"
+        );
+        let (shadowed, _) = owned(shadow_source);
+        assert!(
+            !shadowed.diagnostics.has_errors(),
+            "{:?}",
+            shadowed.diagnostics
+        );
+        let methods = &shadowed.rust[shadowed
+            .rust
+            .find("impl IdentityBirth")
+            .expect("actual source owner implementation")..];
+        let method = |name: &str| {
+            let start = methods
+                .find(&format!("pub fn {name}"))
+                .expect("actual current source method");
+            let body = &methods[start..];
+            let end = body.find("\n    }\n").expect("source method terminator");
+            &body[..end]
+        };
+        assert!(
+            method("concrete").contains("__java_identity_set_hash_witness"),
+            "the unrelated concrete source Key has an actual positive Eq+hash/header path"
+        );
+        assert!(
+            !method("shadow").contains("__java_identity_set_hash_witness"),
+            "a method TYPEVAR cannot borrow the unrelated source Key's operation receipt"
+        );
+        assert!(
+            method("qualified").contains("__java_identity_set_hash_witness"),
+            "a qualified genuine source owner remains independent from the same-leaf method binder"
+        );
+        let no_context = crate::translate_source(base);
+        assert!(
+            !no_context.rust.contains("__java_identity_set_hash_witness"),
+            "legacy JVM-free call cannot mint owned equals authority"
+        );
+    }
+}

@@ -244,11 +244,15 @@ impl SourceSymbols {
                             && saved.binary == names.binary
                     })
             });
-            let (saved_index, _) = matching.next()?;
+            let (saved_index, saved) = matching.next()?;
             if used[saved_index] || matching.next().is_some() || !self.has_source_type(&ty.name)
-                || ![names.canonical.as_str(), names.binary.as_str()]
-                    .contains(&ty.name.as_str())
+                || (ty.name != saved.name
+                    && ![names.canonical.as_str(), names.binary.as_str()]
+                        .contains(&ty.name.as_str()))
             { return None; }
+            // A packaged top-level declaration can retain its simple emitted
+            // name. Only this exact sealed declaration's saved name is another
+            // valid wire owner; do not synthesize aliases from matching leaves.
             used[saved_index] = true;
             for alias in [&ty.name, &names.canonical, &names.binary] {
                 // A real source nested java.lang.String has a binary identity

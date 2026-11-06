@@ -2978,6 +2978,7 @@ fn collect_signature_constraints_with_optional_representations(
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
     seed_native_appendable_overrides(program, facts, &mut constraints);
     seed_native_sequence_slice_domains(program, facts, &mut constraints);
+    if let Some(representations)=representations { seed_identity_set_birth_allocations(program,facts,representations,&mut constraints); }
     constraints.initializer_storage_edges = initializer_storage_edges(program, &constraints);
     constraints.method_generic_bounds = method_generic_bounds::collect(program, facts);
     constraints.method_generic_bound_edges = method_generic_bounds::edges(&constraints, usage);
@@ -44144,5 +44145,548 @@ mod derived_source_header_domain_transfer_contracts {
         install_source_generic_allocation_edges_with_representations(&empty, &usage, &facts, Some(&reps), &mut state);
         assert!(state.source_reference_domains.is_empty());
         assert!(native_reference_allocation_transfer_allowed(&state, &node, &requested), "unrelated context cannot retain an old source identity");
+    }
+}
+
+
+/// Retaining a concrete Set birth is a storage law, not an equality/hash
+/// capability. The lowering selector must independently prove both emitted
+/// operations on its actual current element header.
+fn seed_identity_set_birth_allocations(
+    program: &Program,
+    facts: &FactSet,
+    reps: &RepresentationPlan,
+    state: &mut SignatureConstraintState,
+) {
+    use crate::java_ir::{Block, Expr, JavaType, Member, Modifier, Stmt, TypeDecl, TypeKind};
+    use crate::types::TypeEnv;
+    #[derive(Clone)]
+    enum Target {
+        Return,
+        Local(crate::binding_id::BindingId),
+        Param(usize),
+        Field(FieldKey),
+    }
+    fn types<'a>(input: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+        for ty in input {
+            out.push(ty);
+            for member in &ty.members {
+                if let Member::Type(child) = member {
+                    types(std::slice::from_ref(child), out);
+                }
+            }
+        }
+    }
+    let mut owners = Vec::new();
+    types(&program.types, &mut owners);
+    fn eligible_key(
+        ty: &JavaType,
+        program: &Program,
+        facts: &FactSet,
+        reps: &RepresentationPlan,
+        binders: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let Some(JavaType::Named { name, args }) = crate::types::sequence_element_type(ty) else {
+            return false;
+        };
+        if !args.is_empty() || binders.contains(&name) {
+            return false;
+        }
+        let mut all = Vec::new();
+        types(&program.types, &mut all);
+        let mut found = all.into_iter().filter(|t| {
+            t.name == name
+                || t.source_names
+                    .as_ref()
+                    .is_some_and(|n| n.canonical == name || n.binary == name)
+        });
+        let Some(key) = found.next() else {
+            return false;
+        };
+        if found.next().is_some()
+            || key.kind != TypeKind::Class
+            || !key.type_params.is_empty()
+            || key.extends.is_some()
+            || key.modifiers.contains(&Modifier::Abstract)
+        {
+            return false;
+        }
+        if !matches!(
+            facts
+                .original_object_equals_context
+                .as_ref()
+                .and_then(|c| c.dispatch_for_type(key)),
+            Some(crate::original_java_authority::VerifiedObjectEqualsDispatch::ObjectIdentity)
+        ) || crate::stdlib::source_java_hash_method_for_type(key, program).is_some()
+        {
+            return false;
+        }
+        let Some(names) = &key.source_names else {
+            return false;
+        };
+        let effective = EffectiveFacts::new(facts);
+        for n in [&key.name, &names.canonical, &names.binary] {
+            if effective
+                .external_rust_crate_mapping_pack_for_type(n)
+                .is_some()
+                || effective.external_crate_rust_type_name_for(n).is_some()
+                || reps.type_representations().any(|r| {
+                    r.provenance() == crate::representation::RepresentationProvenance::UserOverride
+                        && crate::facts::external_type_name_matches(r.java_name(), n)
+                })
+            {
+                return false;
+            }
+        }
+        crate::storage_strategy::effective_storage_placement(
+            facts.storage_placement_for(&key.name),
+            reps.storage_placement_for(&key.name),
+        )
+        .shared()
+    }
+    fn is_birth(
+        expr: &Expr,
+        target: &JavaType,
+        env: &TypeEnv,
+        program: &Program,
+        facts: &FactSet,
+        reps: &RepresentationPlan,
+        binders: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        match expr {
+            Expr::Cast { expr, .. } => is_birth(expr, target, env, program, facts, reps, binders),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                is_birth(then_expr, target, env, program, facts, reps, binders)
+                    || is_birth(else_expr, target, env, program, facts, reps, binders)
+            }
+            Expr::New {
+                ty,
+                args,
+                body: None,
+                resolved,
+                ..
+            } if args.len() == 1 => {
+                if !crate::call_lowering::default_identity_hash_set_constructor(
+                    ty,
+                    resolved.as_ref(),
+                    program,
+                    facts,
+                    reps,
+                    binders,
+                ) || !eligible_key(target, program, facts, reps, binders)
+                {
+                    return false;
+                }
+                let source = crate::types::infer_expr_type(&args[0], env);
+                crate::stdlib::java_collection_kind_for_type(&source).is_some()
+            }
+            _ => false,
+        }
+    }
+    fn env_for(owner: &TypeDecl, all: &[&TypeDecl], params: &[crate::java_ir::Param]) -> TypeEnv {
+        let mut env = TypeEnv::new();
+        env.set_this_type(JavaType::Named {
+            name: owner.name.clone(),
+            args: vec![],
+        });
+        for ty in all {
+            for m in &ty.members {
+                if let Member::Field(field) = m {
+                    env.insert_type_field(&ty.name, &field.name, field.ty.clone());
+                }
+            }
+        }
+        for m in &owner.members {
+            if let Member::Field(field) = m {
+                env.insert_field(&field.name, field.ty.clone());
+            }
+        }
+        for param in params {
+            env.insert_param(&param.name, param.ty.clone());
+        }
+        env
+    }
+    fn body(
+        block: &Block,
+        owner: &TypeDecl,
+        params: &[crate::java_ir::Param],
+        return_ty: Option<&JavaType>,
+        env: &TypeEnv,
+        active: &std::collections::HashMap<String, crate::binding_id::BindingId>,
+        program: &Program,
+        facts: &FactSet,
+        reps: &RepresentationPlan,
+        binders: &std::collections::BTreeSet<String>,
+        out: &mut Vec<Target>,
+    ) {
+        let mut env = env.clone();
+        let mut active = active.clone();
+        for stmt in &block.statements {
+            match stmt {
+                Stmt::VarDecl {
+                    ty,
+                    name,
+                    initializer,
+                    binding,
+                    ..
+                } => {
+                    if initializer
+                        .as_ref()
+                        .is_some_and(|e| is_birth(e, ty, &env, program, facts, reps, binders))
+                        && let Some(binding) = binding
+                    {
+                        out.push(Target::Local(binding.clone()));
+                    }
+                    env.insert_local(name, ty.clone());
+                    // An unbound local still shadows a parameter/field; its
+                    // missing BindingId cannot reuse the previous slot lease.
+                    active.remove(name);
+                    if let Some(binding) = binding {
+                        active.insert(name.clone(), binding.clone());
+                    }
+                }
+                Stmt::Return(Some(expr)) => {
+                    if return_ty
+                        .is_some_and(|ty| is_birth(expr, ty, &env, program, facts, reps, binders))
+                    {
+                        out.push(Target::Return);
+                    }
+                }
+                Stmt::Assign { target, value } => match target {
+                    Expr::Var(name) => {
+                        if let Some(binding) = active.get(name) {
+                            if let Some(ty) = env.local_type(name)
+                                && is_birth(value, ty, &env, program, facts, reps, binders)
+                            {
+                                if let Some(index) = params
+                                    .iter()
+                                    .position(|p| p.binding.as_ref() == Some(binding))
+                                {
+                                    out.push(Target::Param(index));
+                                } else {
+                                    out.push(Target::Local(binding.clone()));
+                                }
+                            }
+                        } else if env.local_type(name).is_none()
+                            && let Some(field) = owner.members.iter().find_map(|m| match m {
+                                Member::Field(field) if field.name == *name => Some(field),
+                                _ => None,
+                            })
+                            && is_birth(value, &field.ty, &env, program, facts, reps, binders)
+                        {
+                            out.push(Target::Field(FieldKey::rust_identity(&owner.name, name)));
+                        }
+                    }
+                    Expr::FieldAccess(receiver, name)
+                        if matches!(receiver.as_ref(), Expr::This) =>
+                    {
+                        if let Some(field) = owner.members.iter().find_map(|m| match m {
+                            Member::Field(field) if field.name == *name => Some(field),
+                            _ => None,
+                        }) && is_birth(value, &field.ty, &env, program, facts, reps, binders)
+                        {
+                            out.push(Target::Field(FieldKey::rust_identity(&owner.name, name)));
+                        }
+                    }
+                    _ => {}
+                },
+                Stmt::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    body(
+                        then_block, owner, params, return_ty, &env, &active, program, facts, reps,
+                        binders, out,
+                    );
+                    if let Some(b) = else_block {
+                        body(
+                            b, owner, params, return_ty, &env, &active, program, facts, reps,
+                            binders, out,
+                        );
+                    }
+                }
+                Stmt::EnhancedFor {
+                    var_type,
+                    var_name,
+                    binding,
+                    body: b,
+                    ..
+                } => {
+                    let mut scoped = env.clone();
+                    scoped.insert_local(var_name, var_type.clone());
+                    let mut bindings = active.clone();
+                    bindings.remove(var_name);
+                    if let Some(binding) = binding {
+                        bindings.insert(var_name.clone(), binding.clone());
+                    }
+                    body(
+                        b, owner, params, return_ty, &scoped, &bindings, program, facts, reps,
+                        binders, out,
+                    );
+                }
+                Stmt::While { body: b, .. }
+                | Stmt::DoWhile { body: b, .. }
+                | Stmt::Block(b)
+                | Stmt::LabeledBlock { body: b, .. } => body(
+                    b, owner, params, return_ty, &env, &active, program, facts, reps, binders, out,
+                ),
+                Stmt::For { init, body: b, .. } => {
+                    let mut stmts = init.clone();
+                    stmts.extend(b.statements.clone());
+                    body(
+                        &Block { statements: stmts },
+                        owner,
+                        params,
+                        return_ty,
+                        &env,
+                        &active,
+                        program,
+                        facts,
+                        reps,
+                        binders,
+                        out,
+                    )
+                }
+                Stmt::Switch { cases, .. } => {
+                    for case in cases {
+                        body(
+                            &Block {
+                                statements: case.statements.clone(),
+                            },
+                            owner,
+                            params,
+                            return_ty,
+                            &env,
+                            &active,
+                            program,
+                            facts,
+                            reps,
+                            binders,
+                            out,
+                        )
+                    }
+                }
+                Stmt::Try {
+                    resources,
+                    body: b,
+                    catches,
+                    finally_block,
+                } => {
+                    let mut stmts = resources.clone();
+                    stmts.extend(b.statements.clone());
+                    body(
+                        &Block { statements: stmts },
+                        owner,
+                        params,
+                        return_ty,
+                        &env,
+                        &active,
+                        program,
+                        facts,
+                        reps,
+                        binders,
+                        out,
+                    );
+                    for catch in catches {
+                        let mut scoped = env.clone();
+                        if let Some(ty) = catch.types.first() {
+                            scoped.insert_local(&catch.name, ty.clone());
+                        }
+                        let mut bindings = active.clone();
+                        bindings.remove(&catch.name);
+                        if let Some(binding) = &catch.binding {
+                            bindings.insert(catch.name.clone(), binding.clone());
+                        }
+                        body(
+                            &catch.body,
+                            owner,
+                            params,
+                            return_ty,
+                            &scoped,
+                            &bindings,
+                            program,
+                            facts,
+                            reps,
+                            binders,
+                            out,
+                        );
+                    }
+                    if let Some(b) = finally_block {
+                        body(
+                            b, owner, params, return_ty, &env, &active, program, facts, reps,
+                            binders, out,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let requirement = SignatureConstraint::RequiredNativeAllocation(
+        crate::storage_strategy::StoragePlacement::new(true, true, false),
+    );
+    for owner in &owners {
+        let class_binders = owner
+            .type_params
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        for member in &owner.members {
+            match member {
+                Member::Field(field) => {
+                    if let Some(expr) = &field.initializer
+                        && is_birth(
+                            expr,
+                            &field.ty,
+                            &env_for(owner, &owners, &[]),
+                            program,
+                            facts,
+                            reps,
+                            &class_binders,
+                        )
+                    {
+                        if let Some(constraints) = state
+                            .fields
+                            .get_mut(&FieldKey::rust_identity(&owner.name, &field.name))
+                        {
+                            push_unique_signature_constraints(
+                                constraints,
+                                std::slice::from_ref(&requirement),
+                            );
+                        }
+                    }
+                }
+                Member::Method(method) => {
+                    if let Some(block) = &method.body {
+                        let mut binders = class_binders.clone();
+                        binders.extend(method.type_params.iter().cloned());
+                        let mut requests = Vec::new();
+                        let active = method
+                            .params
+                            .iter()
+                            .filter_map(|p| p.binding.as_ref().map(|b| (p.name.clone(), b.clone())))
+                            .collect();
+                        body(
+                            block,
+                            owner,
+                            &method.params,
+                            Some(&method.return_type),
+                            &env_for(owner, &owners, &method.params),
+                            &active,
+                            program,
+                            facts,
+                            reps,
+                            &binders,
+                            &mut requests,
+                        );
+                        if let Some(set) = state
+                            .methods
+                            .get_mut(&MethodKey::source_method(owner, method))
+                        {
+                            for target in requests {
+                                match target {
+                                    Target::Return => push_unique_signature_constraints(
+                                        &mut set.return_constraints,
+                                        std::slice::from_ref(&requirement),
+                                    ),
+                                    Target::Local(binding) => {
+                                        if let Some(local) =
+                                            set.locals.iter_mut().find(|l| l.binding == binding)
+                                        {
+                                            push_unique_signature_constraints(
+                                                &mut local.constraints,
+                                                std::slice::from_ref(&requirement),
+                                            );
+                                        }
+                                    }
+                                    Target::Param(index) => {
+                                        if let Some(param) = set.params.get_mut(index) {
+                                            push_unique_signature_constraints(
+                                                param,
+                                                std::slice::from_ref(&requirement),
+                                            );
+                                        }
+                                    }
+                                    Target::Field(field) => {
+                                        if let Some(slot) = state.fields.get_mut(&field) {
+                                            push_unique_signature_constraints(
+                                                slot,
+                                                std::slice::from_ref(&requirement),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Member::Constructor(ctor) => {
+                    let Some(block) = &ctor.body else {
+                        continue;
+                    };
+                    let mut requests = Vec::new();
+                    let active = ctor
+                        .params
+                        .iter()
+                        .filter_map(|p| p.binding.as_ref().map(|b| (p.name.clone(), b.clone())))
+                        .collect();
+                    body(
+                        block,
+                        owner,
+                        &ctor.params,
+                        None,
+                        &env_for(owner, &owners, &ctor.params),
+                        &active,
+                        program,
+                        facts,
+                        reps,
+                        &class_binders,
+                        &mut requests,
+                    );
+                    if let Some(set) = state
+                        .constructors
+                        .get_mut(&ConstructorKey::source_constructor(owner, ctor))
+                    {
+                        for target in requests {
+                            match target {
+                                Target::Local(binding) => {
+                                    if let Some(local) =
+                                        set.locals.iter_mut().find(|l| l.binding == binding)
+                                    {
+                                        push_unique_signature_constraints(
+                                            &mut local.constraints,
+                                            std::slice::from_ref(&requirement),
+                                        );
+                                    }
+                                }
+                                Target::Param(index) => {
+                                    if let Some(param) = set.params.get_mut(index) {
+                                        push_unique_signature_constraints(
+                                            param,
+                                            std::slice::from_ref(&requirement),
+                                        );
+                                    }
+                                }
+                                Target::Field(field) => {
+                                    if let Some(slot) = state.fields.get_mut(&field) {
+                                        push_unique_signature_constraints(
+                                            slot,
+                                            std::slice::from_ref(&requirement),
+                                        );
+                                    }
+                                }
+                                Target::Return => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }

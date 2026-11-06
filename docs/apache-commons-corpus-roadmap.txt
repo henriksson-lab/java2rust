@@ -1,49 +1,98 @@
-Current checkpoint — 2026-11-06, committed A84 batch and optimized verification running
+Current checkpoint — 2026-11-06, verified source-identity and Set batch
 
-Goal ACTIVE. Commit c003124 contains the coherent source ownership, original
-method-owner replay and unused static method-binder projection batch. At that commit, all2957
-source files matched frozen manifest7002795a... (1767 Java files).
-No pinned corpus inputs or existing runtime oracle bytes changed.
+Goal ACTIVE. This checkpoint accompanies the coherent translator batch based on
+35132902. Full ALL-EIGHT acceptance is incomplete; use git log for this commit ID.
+No corpus sources, resource bytes or existing runtime oracle assertions changed.
 
-Verification: all-tests metadata compiled408 artifacts with no compiler errors;
-DEV27 passed25 library and2 binary tests. Independent DEV seal53ad16e8... and
-custodya9502ae1... are under a84-development-positive-independent-C-postseal-r1
-and a84-development-positive-independent-C-owner-r1. Private source1e6f9df4... /
-OPT0 normalef5f5515... additionally passed6 CFG groups and6 real runtime routes.
+Corrected frozen A90 sourcef13f5dfb (2958 files/1768 Java) passed ALL17 library
+contracts: root75238 CLOSED/reaped0, no failed/ignoredselected cases. Exact all+
+ignored listings, actualOPT0 libtest artifact and fullsource/registry/JDK/control/
+archives/censuses retained under a90-corrected-library-root-r1. This libtest-only
+stage has no normal CLI/integration/runtime credit. Currentmain2958bytes matched
+this tested source before this documentation checkpoint; saved correspondence in
+that entry. Metadata95238 CLOSED/reaped0 PASS408/0errors (405integration+libnormal/
+libtest+binTEST); independent77030 seal37b518a9/custody7620b245 confirms all408
+metadata files, whole2958 main/source correspondences and archives/censuses.
 
-Root65598 owns the LIVE optimized broad329 controller under
- a84-broad329-preservation-B-dev27-bound-pending-r1; stdout is under
- a84-broad329-root-owner/controller.stdout. Its source is frozen7002795a...;
-main integration can proceed independently. Do not restart a live handle.
-No new optimized producer or broad outcome is yet claimed. A75 normal6e0c35ca...
-remains the last broadly verified producer; Numbers7/5171-row preservation is
-historical A75 evidence until freshly measured with the new producer.
+Production validation is a distinct immutable cohort: frozen A89 source654972b0
+produced OPT0 normal7b4ddd22 with matchedrlib437b698f and8 integration executables.
+Root53029 CLOSED/reaped0 ALL26 runtime PASS/0semanticFAIL/0infrastructure, including
+old20, fouroriginal bulk double-Option regressions and newLocal/Sync identity Set
+snapshot/alias/keymutation/null/callback/iterator checks. Independent94084 seal
+6467ff76/custodyb9fb3539 verifies all26/12TSVs/logs/13Cargo/12physical artifacts/
+source/registry/archives/censuses. Laterf13 changes onlytwo cfg-test premises and
+documentation; never relabel7b4 as a different full-source snapshot. A fresh optimized
+producer from the committed batch is next for common full-corpus measurements.
 
-RNG private A85 repairs exact original hierarchy-parent authority. Separate
-actual full9 header diagnostic PASS: all4 previously blocked owners resolve,
-no collector rejection/blocked set remains. This is not body/compilation/parity
-acceptance. Initial lib4 preserved2PASS/1FAIL/ignoredUNRUN from a false negative
-fixture premise; corrected CFG-only R3 passed all3 ordinary tests plus the full9
-header test. A22045 reaped0; all10 guards/archive/census passed, receipt68adb291...
-under a85-hierarchy-owner-focused-A-owner-r3. Root integrated the seven portable
-A85 files. Portable sourcebe342426... compiled all408 metadata artifacts,
-including405 integration targets and the binary test target, with no errors.
-A13092 reaped0; all4 guards and source/archive/output/target censuses passed.
-Receipt022d5791... is under a85-metadata-A-owner. Independent metadata checking
-is pending with B; no new normal CLI or full9 body/parity is claimed. Production
-matches testedc696; only the scratch-specific ignored diagnostic suffix stays
-private. This checkpoint retains the three ordinary regression groups.
+Failed attempts remain immutable: source594 compilednormal but3 newExpr::Call test
+constructors lackedtype_args; corrected withthree emptyVec fields. Source654 library
+was15PASS/2FAIL: MapInsert asserted native-containerallocation for a sourceKey;
+MapValues fabricated an unresolved sourceCall absent fromoriginalbody. Corrected
+contexts now positively prove SOURCE typewide shared/interior/header/fullrender,
+and extract a separately parsed/resolved actualreadMap(values).values() with real
+owner/kind/return/formal bindings. All6putrows/fresh1/header/null/evalonce and the
+original structuralMap matrix remain. No production gate/fixture/assertion weakened.
 
-CLI untouched26 Java sources compile; private A83 translation has zero generation
-quality failures but83 Rust compile errors,3 invalid-pattern files and3 no-op
-facade calls. Rust57-row behavior is UNRUN. Whole-path audit43d7d622... identifies
-Properties, erased converters/Class, identity collections and related ABI
-contracts; independent original Java57 rows already pass twice. Next fixes must
-preserve full scope and be general translator/runtime changes.
+General fixes: exact original/canonical/binary/census-backed source aliases admit
+the sealed saved emittedowner; optionalargument construction records full completed
+target and MapInsert uses that sameproducer; selectedMap.values copy-source preserves
+child1→snapshot0/carrier/null/domain, clones owning headers, ends source loans before
+existing certifiedidentitySet factory; HashSet TYPE registration respects local/
+source/value/binder namespaces and qualifiedinner construction. Initializer owners
+are distinct anchored rawsource identities rather than synthetic method erasures;
+owned analysis failures retain frame/stdout/stderr/status. No generated-body edits
+are deliverables. Scratch wholepath rewrites remain explicitly diagnostic only.
 
-Canonical live owners/results: .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json at
-current_authoritative_checkpoint.resume_2026_11_05.latest_resume. Scratch, pins
-and build outputs stay outside commits. All eight corpus gates remain required.
+No root build/test handle remains from these completed stages. Keep all frozen
+sources/producers/receipts unchanged. Stage/commit excludes .tmp, pins and outputs.
+Next fullmeasurements must include actualCLI26 OptionGroup field path and freshly
+baseline Codec80, RNGfull9, Numbers and later targets, with one common producer.
+All17/408/26 are focused verification, not complete corpus acceptance.
+
+Historical A88 f8cd/ebf2 runtime26 CLOSED10058:24PASS2Set-no-witnessFAIL0infra;
+all prior20 plus all4original bulk double-Option regressions PASS. Independent95684
+CLOSED/reaped0, seal57b0f014/custody5a10c3ad preserves full26/12TSVs/source/registry/
+artifact/archives/censuses and prior80391 library10/1. New Map.values first loss was
+structural MapValues producing legacy Array shape before key certification. V4
+pairs selected-native copy shape/emission, preserves actual child1→0/null/domain,
+snapshots owning headers and releases source loans before existing Set factory.
+No arbitrary array/native-map/key authority granted. Actual historical CLI Options
+map field is already retained, so should use V4 header-copy branch if that layout
+persists; only fresh CLI26 measurement can establish it.
+
+Numbers7/5171 rows preserved on A84 c2b6/source700; root60665 and independent98539
+both reaped0. Seal49ef87f4/custody8c1b5978 retain Field-only TYPE distinction. New
+producer Numbers preservation remains required. A84 broad204lib+2bin/111runtimePASS
+12FAIL preserved independently2d96a496; four new bulk failures are fixed on f8cd,
+eight old array/interface/format/CSV families remain open. RNG A85 full9 header
+resolution passed, body/streams/behavior remain open. CSV12 currently15crateerrors/
+2invalidfiles/behavior32UNRUN. CLI26 currently83errors/3invalid/3noop/Rust57UNRUN.
+
+Java initializer helperab37 passed small12 commands and complete helper-only
+Codec80/Lang249. Full fresh Rust generation still pending. Codec128 resources
+exactly match released1.17.1 JAR bytes:0missing/extra/mismatch; addendum61202e25/
+comparison9d979029. Exact commons-parent71→Apache32 acquired/authenticated in NEW
+auxiliary capsules, original8pins4257trackedfiles unchanged. Full closure7114ddd3
+separates runtime platform/module/packaging obligations from source census proof.
+
+Material next frontend contract: effective Lang317/Lang314 compiler UTF8 despite
+project propertyISO; nonASCII in3files each is comments. Text107 contains genuine
+Latin1; dependencyLang314246 is UTF8. Full353 requires per-source authenticated
+encoding descriptors in ONE owned JavacTask/sameArc for GENERAL+TYPE. Preserve old
+uniform API/receipts; reject duplicate/missing descriptors and validate SOURCE raw/
+UTF16 hashes. Bplan d4d3f7d; cachedsha2=0.10.9 exactpin/defaultfeaturesfalse candidate
+991c1c84 needs fresh registered dependency closure later, no current Cargo change.
+IO253ASCII decodes equally underUTF8/inheritedISO, recorded separately.
+
+Separate original CLI boundary oracle24PASS twice/javac0, handoffe3e533d4/
+custodyf4bf75f2; old57 unchanged. Full API coverage remains open. Properties needs
+retained bucket/node/resize/tree state, exact Comparable operation capability and
+Throwable identity contracts (C dffee005). RNG sequential primitive factories/
+mapToLong are a bounded next batch; true parallel needs split-preserving traversal
+and execution/storage policy. Preserve bulk vs advance exception-state semantics.
+
+Canonical scratch .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json includes
+resume_2026_11_06_current_batch. Scratch, pins and build outputs stay out of commits.
 
 OLDER CHECKPOINT (historical):
 

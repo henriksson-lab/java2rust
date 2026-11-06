@@ -90,6 +90,9 @@ pub(crate) fn bind_raw_units_with_original_type_context(
         let selected_unit = selections.as_ref().and_then(|census| census.unit(index));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
+            for canonical in ["java.util.HashSet"] {
+                bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical);
+            }
         }
     }
     pending
@@ -118,6 +121,163 @@ fn selected(
             Some(JavaType::String)
         }
         OriginalTypeNameBinding::External(name) => Some(nominal(name)),
+    }
+}
+
+/// Fixed implemented platform families use this same raw original namespace. This
+/// pass publishes Java owner identity, never a native layout or call permission.
+fn bind_platform_nominal_declaration(
+    current: &mut TypeDecl, original: &TypeDecl, hierarchy: &OriginalTypeNameScopes<'_>,
+    selected_unit: Option<&OriginalTypeSelectionUnit<'_>>, source_names: &HashMap<String, Option<String>>,
+    pending: &mut Vec<String>, canonical: &str,
+) {
+    let Some(names) = original.source_names.as_ref().filter(|names| names.original_declaration.is_some()) else { return; };
+    let owner = &names.canonical;
+    let short = canonical.rsplit('.').next().expect("fixed platform owner");
+    let mut values = crate::types::TypeEnv::new();
+    for item in &original.members { if let Member::Field(field) = item { values.insert_field(field.name.clone(), field.ty.clone()); } }
+
+    for (current, original) in current.members.iter_mut().zip(&original.members) {
+        if let (Member::Type(current), Member::Type(original)) = (&mut *current, original) {
+            bind_platform_nominal_declaration(current, original, hierarchy, selected_unit, source_names, pending, canonical);
+            continue;
+        }
+        for written in [short, canonical] {
+            let chosen = match original {
+                Member::Method(method) => selected(hierarchy, owner, Some(method), None, written, OriginalTypeNameRole::Body),
+                Member::Constructor(ctor) => selected(hierarchy, owner, None, Some(ctor), written, OriginalTypeNameRole::Body),
+                _ => selected(hierarchy, owner, None, None, written, OriginalTypeNameRole::Body),
+            };
+            let mut probe = original.clone();
+            crate::java_type_substitution::bind_original_named_type_member_in_value_scope(&mut probe, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
+            let local_scope = named_type_nested_scope_has_demand(original, written);
+            if probe == *original && !local_scope { continue; }
+            // Local/anonymous declarations have distinct original lexical frames.
+            // The outer selection may not be borrowed to grant their TYPE uses.
+            let taint = crate::java_type_substitution::unproved_original_named_type();
+            crate::java_type_substitution::bind_original_named_type_residual(current, written, if local_scope { &taint } else { chosen.as_ref().unwrap_or(&taint) }, &values);
+            if local_scope { pending.push(format!("{canonical} TYPE local/anonymous scope requires its own original owner in {owner}")); }
+            if crate::java_type_substitution::original_named_type_member_is_pending(current) {
+                pending.push(format!("{canonical} TYPE use has an unresolved local declaration scope in {owner}"));
+            }
+            let mut residual = original.clone();
+            crate::java_type_substitution::bind_original_named_type_residual(&mut residual, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
+            if chosen.is_none() && residual != *original {
+                pending.push(format!("{canonical} TYPE body namespace is unresolved in {owner}"));
+            }
+            bind_platform_nominal_slots(current, original, selected_unit, written, chosen.as_ref(), source_names, owner, pending, canonical);
+        }
+    }
+    for (current, original) in current.static_init_blocks.iter_mut().zip(&original.static_init_blocks) {
+        for written in [short, canonical] {
+            let chosen = selected(hierarchy, owner, None, None, written, OriginalTypeNameRole::Body);
+            let taint = crate::java_type_substitution::unproved_original_named_type();
+            let mut probe = original.block.clone();
+            crate::java_type_substitution::bind_original_named_type_block_in_value_scope(&mut probe, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
+            let local = named_type_block_has_unbound_scope(&original.block,written);
+            if probe != original.block || local {
+                crate::java_type_substitution::bind_original_named_type_block_in_value_scope(&mut current.block, written, if local { &taint } else { chosen.as_ref().unwrap_or(&taint) }, &values);
+                if local || chosen.is_none() || crate::java_type_substitution::original_named_type_block_is_pending(&current.block) { pending.push(format!("{canonical} TYPE initializer namespace is unresolved in {owner}")); }
+            }
+        }
+    }
+}
+
+fn named_type_member_has_demand(item:&Member,written:&str)->bool {
+    if let Member::Type(ty)=item {return named_type_declaration_has_demand(ty,written);}
+    let mut probe=item.clone();
+    crate::java_type_substitution::bind_original_named_type_member(&mut probe,written,&nominal("__OriginalPlatformTypeBindingProbe".into()));
+    probe!=*item || named_type_nested_scope_has_demand(item,written)
+}
+fn named_type_declaration_has_demand(ty:&TypeDecl,written:&str)->bool {
+    ty.members.iter().any(|item|named_type_member_has_demand(item,written))
+        || ty.extends.iter().chain(&ty.implements).chain(&ty.permits).any(|header|{
+            let mut probe=header.clone();rewrite_header_type_names(&mut probe,&[(written,&nominal("__OriginalPlatformTypeBindingProbe".into()))])
+        })
+        || ty.type_param_bounds.iter().flatten().any(|bound|{
+            let mut probe=bound.clone();crate::java_type_substitution::bind_original_named_type(&mut probe,written,&nominal("__OriginalPlatformTypeBindingProbe".into()));probe!=*bound
+        })
+        || ty.static_init_blocks.iter().any(|init|{
+            let mut probe=init.block.clone();crate::java_type_substitution::bind_original_named_type_block(&mut probe,written,&nominal("__OriginalPlatformTypeBindingProbe".into()));
+            probe!=init.block || named_type_block_has_unbound_scope(&init.block,written)
+        })
+}
+fn named_type_expression_has_unbound_scope(expr:&Expr,written:&str)->bool {
+    let mut pending=false;
+    crate::semantic_analysis::walk_expr(expr,&mut|value|match value{
+        Expr::New{body:Some(body),..}=>pending|=body.iter().any(|item|named_type_member_has_demand(item,written)),
+        Expr::Lambda{body:LambdaBody::Block(body),..}=>pending|=named_type_block_has_unbound_scope(body,written),
+        _=>{}
+    });pending
+}
+fn named_type_block_has_unbound_scope(body:&Block,written:&str)->bool {
+    let mut pending=false;
+    crate::semantic_analysis::walk_block_stmts(body,&mut|stmt|{
+        if let Stmt::LocalType(ty)=stmt {pending|=named_type_declaration_has_demand(ty,written);}
+    });
+    // The expression walker enters lambda bodies; scan their statement TYPE
+    // declarations too. These are read-only demand checks, not owner leases.
+    crate::semantic_analysis::walk_block_exprs(body,&mut|value|match value{
+        Expr::New{body:Some(members),..}=>pending|=members.iter().any(|item|named_type_member_has_demand(item,written)),
+        Expr::Lambda{body:LambdaBody::Block(body),..}=>pending|=named_type_block_has_unbound_scope(body,written),
+        _=>{}
+    });pending
+}
+fn named_type_nested_scope_has_demand(item:&Member,written:&str)->bool {
+    match item {
+        Member::Method(method)=>method.body.as_ref().is_some_and(|body|named_type_block_has_unbound_scope(body,written)),
+        Member::Constructor(ctor)=>ctor.body.as_ref().is_some_and(|body|named_type_block_has_unbound_scope(body,written)),
+        Member::Field(field)=>field.initializer.as_ref().is_some_and(|expr|named_type_expression_has_unbound_scope(expr,written)),
+        Member::Type(ty)=>named_type_declaration_has_demand(ty,written),
+        _=>false,
+    }
+}
+
+fn bind_platform_nominal_slots(current: &mut Member, original: &Member, unit: Option<&OriginalTypeSelectionUnit<'_>>,
+    written: &str, lexical: Option<&JavaType>, source_names: &HashMap<String, Option<String>>, owner: &str, pending: &mut Vec<String>, canonical: &str) {
+    fn project(current: &mut JavaType, original: &JavaType, graph: Option<&OriginalJavaTypeSelection>, written: &str,
+        lexical: Option<&JavaType>, source_names: &HashMap<String, Option<String>>, canonical: &str) -> bool {
+        match (current, original) {
+            (JavaType::Named { name, args }, JavaType::Named { name: raw, args: raw_args }) => {
+                let selected_args = match graph { Some(OriginalJavaTypeSelection::Declared { arguments, .. }) if arguments.len() == raw_args.len() => Some(arguments), _ => None };
+                let mut unresolved = false;
+                for (index, (child, raw_child)) in args.iter_mut().zip(raw_args).enumerate() {
+                    unresolved |= project(child, raw_child, selected_args.and_then(|args| args.get(index)), written, lexical, source_names, canonical);
+                }
+                if raw == written {
+                    let owned = match graph {
+                        Some(OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments })
+                            if binary_name == canonical && module == "java.base" && arguments.len() == raw_args.len() => Some(nominal(binary_name.clone())),
+                        Some(OriginalJavaTypeSelection::Declared { binary_name, origin: OriginalSelectedTypeOrigin::Source, enclosing: None, arguments, .. }) if arguments.len() == raw_args.len() => source_names.get(binary_name).and_then(|value| value.clone()).map(nominal),
+                        _ => None,
+                    };
+                    if let Some(JavaType::Named { name: chosen, args: selected_args }) = lexical.cloned().or(owned) {
+                        if selected_args.is_empty() { *name = chosen; } else { unresolved = true; }
+                    } else { unresolved = true; }
+                }
+                unresolved
+            }
+            (JavaType::Array(child), JavaType::Array(raw)) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Array(value)) => Some(value), _ => None }, written, lexical, source_names, canonical),
+            (JavaType::Wildcard(Some(WildcardBound::Extends(child))), JavaType::Wildcard(Some(WildcardBound::Extends(raw)))) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: Some(value), lower: None }) => Some(value), _ => None }, written, lexical, source_names, canonical),
+            (JavaType::Wildcard(Some(WildcardBound::Super(child))), JavaType::Wildcard(Some(WildcardBound::Super(raw)))) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: None, lower: Some(value) }) => Some(value), _ => None }, written, lexical, source_names, canonical),
+            (JavaType::Intersection(children), JavaType::Intersection(raw)) => children.iter_mut().zip(raw).fold(false, |missing, (child, raw)| project(child, raw, None, written, lexical, source_names, canonical) || missing),
+            _ => false,
+        }
+    }
+    let mut slot = |current: &mut JavaType, original: &JavaType, receipt: Option<&VerifiedDeclaredTypeSelection>| {
+        if project(current, original, receipt.filter(|receipt| receipt.declared_type() == original).map(|receipt| receipt.selected()), written, lexical, source_names, canonical) {
+            pending.push(format!("{canonical} TYPE declaration is unresolved in {owner}"));
+            crate::java_type_substitution::bind_original_named_type(current, written, &crate::java_type_substitution::unproved_original_named_type());
+        }
+    };
+    match (current, original) {
+        (Member::Field(current), Member::Field(original)) => slot(&mut current.ty, &original.ty, unit.and_then(|unit| unit.field(original))),
+        (Member::Method(current), Member::Method(original)) => {
+            slot(&mut current.return_type, &original.return_type, unit.and_then(|unit| unit.method_return(original)));
+            for (position, (current, original_param)) in current.params.iter_mut().zip(&original.params).enumerate() { slot(&mut current.ty, &original_param.ty, unit.and_then(|unit| unit.method_parameter(original, position))); }
+        }
+        (Member::Constructor(current), Member::Constructor(original)) => for (position, (current, original_param)) in current.params.iter_mut().zip(&original.params).enumerate() { slot(&mut current.ty, &original_param.ty, unit.and_then(|unit| unit.constructor_parameter(original, position))); },
+        _ => {}
     }
 }
 
@@ -1667,5 +1827,95 @@ mod prepared_original_replay_contracts {
         assert!(crate::resolve::source_symbols_from_program(&namespace).prepared_original_type_replay().is_none());
         let mut stale_namespace=namespace.clone();stale_namespace.package=Some("changed".into());
         assert!(crate::resolve::source_symbols_from_prepared_original_types(&stale_namespace,prepared).is_err());
+    }
+}
+
+#[cfg(test)]
+mod platform_named_registration_contracts {
+    use super::*;
+    #[test]
+    fn fixed_platform_family_registration_preserves_arity_and_original_header_graphs() {
+        for source in [
+            "import java.util.HashSet; class P<T> {HashSet<T[]> set; HashSet<T> make(){return new HashSet<T>();}}",
+            "class P<T> {java.util.HashSet<T[]> set; java.util.HashSet<T> make(){return new java.util.HashSet<T>();}}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            let raw=program.clone();
+            assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
+            for (current,original) in program.types[0].members.iter().zip(&raw.types[0].members) {
+                let mut expected=original.clone();
+                crate::java_type_substitution::bind_original_named_type_member(&mut expected,"HashSet",&nominal("java.util.HashSet".into()));
+                assert_eq!(*current,expected,"registration publishes Java owner only, never changes generic arguments");
+            }
+        }
+        for source in [
+            "import foreign.HashSet; class P<T> {HashSet<T> set;}",
+            "class HashSet<T> {} class P {HashSet<Object> set;}",
+            "import java.util.HashSet; class P<HashSet> {HashSet value; <HashSet> HashSet f(HashSet x){return x;}}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
+            for ty in &program.types { for item in &ty.members {
+                if let Member::Field(field)=item { assert!(!matches!(&field.ty,JavaType::Named{name,..}if name=="java.util.HashSet")); }
+            } }
+        }
+        for source in [
+            "import java.util.HashSet; class P extends HashSet<Object> {int value;}",
+            "import java.util.HashSet; class P<T extends HashSet<?>> {<U extends HashSet<?>> U f(U x){return x;}}",
+            "import java.util.*; import unknown.*; class P {int value;}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            let raw=program.clone();
+            assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
+            assert_eq!(program,raw,"namespace registration does not rewrite original header/bound graphs or add a HashSet layout policy");
+        }
+        for source in [
+            "import java.util.HashSet; class P {Object f(){class HashSet{} return new HashSet();}}",
+            "import java.util.HashSet; class P {Object f(){return (java.util.function.Supplier<Object>)()->{class HashSet{} return new HashSet();};}}",
+            "class P {Object f(){class java {static class util {static class HashSet {}}} return new java.util.HashSet();}}",
+            "import java.util.HashSet; class P {Object f(int x){switch(x){case 0:class HashSet{} case 1:return new HashSet();default:return null;}}}",
+            "class P {static {Runnable r=()->{class Local {java.util.HashSet<Object> set;}};}}",
+            "class P {Object f(){class Local {static {Object value=new java.util.HashSet<Object>();}} return null;}}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            assert!(!bind_raw_units(&mut[(&mut program,source)]).is_empty(),"a local TYPE frame cannot borrow enclosing import/package authority: {source}");
+        }
+        for source in [
+            "import java.util.HashSet; class P {Object f(){Object value=new HashSet<Object>(); class Unrelated{} return value;}}",
+            "import java.util.HashSet; class P {Object f(){Object value=new HashSet<Object>(); class HashSet{} return value;}}",
+            "import java.util.HashSet; class P {static {Object value=new HashSet<Object>(); class Unrelated{}}}",
+            "import java.util.HashSet; class P {java.util.function.Supplier<HashSet<Object>> f(HashSet<?> HashSet){return HashSet::new;}}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty(),"unused local TYPE names create no following demand: {source}");
+        }
+        let value_prefix="class Leaf {int size(){return 7;}} class Middle {Leaf HashSet;} class Head {Middle util;} class P<java>{Head java; interface Count{int get();} Count f(){return java.util.HashSet::size;}}";
+        let mut program=crate::parser::parse_java_source(value_prefix).program;
+        let raw=program.clone();
+        assert!(bind_raw_units(&mut[(&mut program,value_prefix)]).is_empty());
+        assert_eq!(program,raw,"ordinary bound-value methodref prefix is not a TYPE demand even when its text matches a registered FQName");
+        let qualified="import java.util.HashSet; class Host {class HashSet {}} class P {Object f(Host h){return h.new HashSet();}}";
+        let mut program=crate::parser::parse_java_source(qualified).program;
+        let raw=program.clone();
+        assert!(bind_raw_units(&mut[(&mut program,qualified)]).is_empty());
+        assert_eq!(program,raw,"qualified inner constructor owner is selected by its actual qualifier, never enclosing imports");
+        let Member::Method(method)=&program.types[1].members[0]else{panic!()};
+        assert!(matches!(&method.body.as_ref().unwrap().statements[0],Stmt::Return(Some(Expr::New{qualifier:Some(_),ty:JavaType::Named{name,..},..}))if name=="HashSet"));
+        let qualified_args="import java.util.HashSet; class Host {class HashSet<T>{HashSet(T value){}}} class P {Object f(Host h){return h.new HashSet<HashSet<Object>>(new HashSet<Object>());}}";
+        let mut program=crate::parser::parse_java_source(qualified_args).program;
+        assert!(bind_raw_units(&mut[(&mut program,qualified_args)]).is_empty());
+        let Member::Method(method)=&program.types[1].members[0]else{panic!()};
+        let Stmt::Return(Some(Expr::New{qualifier:Some(_),ty:JavaType::Named{name,args},args:values,..}))=&method.body.as_ref().unwrap().statements[0]else{panic!()};
+        assert_eq!(name,"HashSet");
+        assert!(matches!(&args[0],JavaType::Named{name,..}if name=="java.util.HashSet"));
+        assert!(matches!(&values[0],Expr::New{ty:JavaType::Named{name,..},qualifier:None,..}if name=="java.util.HashSet"));
+        let local="import java.util.HashSet; class P {Object f(){return (Runnable)()->{class Local {java.util.HashSet<Object> set;}};}}";
+        let mut program=crate::parser::parse_java_source(local).program;
+        assert!(!bind_raw_units(&mut[(&mut program,local)]).is_empty(),"a lambda-local declaration cannot borrow its enclosing owner's TYPE proof");
+        let source="import java.util.Properties; class P {Properties p;}";
+        let mut program=crate::parser::parse_java_source(source).program;
+        let raw=program.clone();
+        assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
+        assert_eq!(program,raw,"Properties canonicalization stays inactive until its new physical runtime contract lands");
     }
 }

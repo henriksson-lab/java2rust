@@ -631,6 +631,91 @@ fn decode64(value: &str) -> Result<String, String> {
     }
     String::from_utf8(output).map_err(|e| e.to_string())
 }
+fn owned_analysis_failure(
+    workspace: &Path,
+    encoding: &str,
+    frame: &[u8],
+    output: &std::process::Output,
+    pipe_error: Option<&str>,
+) -> String {
+    // A failed analyzer grants no authority. Preserve its exact binary input
+    // and both output streams so failures before SUMMARY can be reproduced.
+    let mut capture_errors = Vec::new();
+    for (name, bytes) in [
+        ("analysis-input.bin", frame),
+        ("analysis-stdout.bin", output.stdout.as_slice()),
+        ("analysis-stderr.bin", output.stderr.as_slice()),
+    ] {
+        if let Err(error) = std::fs::write(workspace.join(name), bytes) {
+            capture_errors.push(format!("{name}: {error}"));
+        }
+    }
+    let status = format!(
+        "encoding: {encoding}\nexit status: {}\nsource pipe error: {}\n",
+        output.status,
+        pipe_error.unwrap_or("<none>"),
+    );
+    if let Err(error) = std::fs::write(workspace.join("analysis-status.txt"), status) {
+        capture_errors.push(format!("analysis-status.txt: {error}"));
+    }
+    format!(
+        "original Java analysis failed: status={}; source pipe error={}; diagnostics={}{}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        pipe_error.unwrap_or("<none>"),
+        workspace.display(),
+        if capture_errors.is_empty() { String::new() } else { format!("; diagnostic capture errors: {}", capture_errors.join("; ")) },
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    )
+}
+
+#[cfg(all(test, unix))]
+mod owned_analysis_failure_contracts {
+    use super::owned_analysis_failure;
+    use std::os::unix::process::ExitStatusExt;
+
+    fn workspace() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "java2rust-owned-analysis-failure-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ))
+    }
+    fn failed_output() -> std::process::Output {
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(7 << 8),
+            stdout: vec![b'S', 0xff, b'\n'],
+            stderr: b"java.lang.NullPointerException: analyzer failure\n".to_vec(),
+        }
+    }
+
+    #[test]
+    fn failed_analyzer_keeps_binary_frame_streams_status_and_pipe_error() {
+        let root = workspace();
+        std::fs::create_dir(&root).unwrap();
+        let frame = [0, 0, 0, 1, 0xff, 0, b'\n'];
+        let output = failed_output();
+        let message = owned_analysis_failure(&root, "UTF-8", &frame, &output, Some("Broken pipe"));
+        assert_eq!(std::fs::read(root.join("analysis-input.bin")).unwrap(), frame);
+        assert_eq!(std::fs::read(root.join("analysis-stdout.bin")).unwrap(), output.stdout);
+        assert_eq!(std::fs::read(root.join("analysis-stderr.bin")).unwrap(), output.stderr);
+        let status = std::fs::read_to_string(root.join("analysis-status.txt")).unwrap();
+        assert!(status.contains("UTF-8") && status.contains('7') && status.contains("Broken pipe"));
+        assert!(message.contains("java.lang.NullPointerException") && message.contains("Broken pipe"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_capture_does_not_mask_the_original_analyzer_failure() {
+        let root = workspace();
+        let message = owned_analysis_failure(&root, "ISO-8859-1", &[0xff], &failed_output(), None);
+        assert!(message.contains("java.lang.NullPointerException"));
+        assert!(message.contains("diagnostic capture errors") && message.contains("analysis-input.bin"));
+        assert!(!root.exists());
+    }
+}
+
 fn owned_java_command(binary: impl AsRef<Path>) -> Command {
     let mut command = Command::new(binary.as_ref());
     // Environment options can install agents/plugins despite -proc:none.
@@ -742,11 +827,14 @@ impl VerifiedOriginalEnvironment {
         };
         // Always reap the owned analyzer, including a failed source-pipe write.
         let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        sent?;
-        if !output.status.success() {
-            return Err(format!(
-                "original Java analysis failed: {}",
-                String::from_utf8_lossy(&output.stdout)
+        let pipe_error = sent.err();
+        if pipe_error.is_some() || !output.status.success() {
+            return Err(owned_analysis_failure(
+                &workspace,
+                request.encoding.name(),
+                &frame,
+                &output,
+                pipe_error.as_deref(),
             ));
         }
         if std::fs::read(&helper).map_err(|e| e.to_string())? != owned {
@@ -992,6 +1080,70 @@ mod owned_execution_tests {
         ));
         std::fs::create_dir(&p).unwrap();
         p
+    }
+    #[test]
+    fn original_authority_initializer_owners_decode_without_becoming_callables() {
+        let source = r#"class Initializers {
+ // café: original offsets must survive both declared encodings.
+ static { String first = "é"; }
+ static { String second = "é";
+   try (java.io.Reader resource = new java.io.StringReader("")) {
+     String inside = "";
+   } catch (java.io.IOException caught) { String handled = ""; }
+ }
+ { String instance = ""; }
+ static java.util.function.IntSupplier supplier = () -> { String fieldLocal = ""; return 1; };
+ java.util.function.IntSupplier other = () -> { String instanceFieldLocal = ""; return 2; };
+ Initializers(String argument) { String constructorLocal = argument; }
+ String ordinary(String parameter) { String methodLocal = parameter; return methodLocal; }
+}"#;
+        for encoding in [OriginalEncoding::Utf8, OriginalEncoding::Iso8859_1] {
+            let root = scratch();
+            let file = root.join("Initializers.java");
+            let bytes = match encoding {
+                OriginalEncoding::Utf8 => source.as_bytes().to_vec(),
+                OriginalEncoding::Iso8859_1 => source.chars()
+                    .map(|c| u8::try_from(u32::from(c)).unwrap()).collect(),
+            };
+            std::fs::write(&file, bytes).unwrap();
+            let verified = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+                source_files: vec![file.clone()], encoding, workspace: root.join("owned"),
+            }).unwrap();
+            let variable = |name: &str| verified.bindings.iter()
+                .find(|binding| binding.role == format!("VARIABLE:{name}")).unwrap();
+            for (name, kind) in [
+                ("first", "STATIC_BLOCK"), ("second", "STATIC_BLOCK"),
+                ("resource", "STATIC_BLOCK"), ("inside", "STATIC_BLOCK"),
+                ("caught", "STATIC_BLOCK"), ("handled", "STATIC_BLOCK"),
+                ("instance", "INSTANCE_BLOCK"), ("fieldLocal", "STATIC_FIELD"),
+                ("instanceFieldLocal", "INSTANCE_FIELD"),
+            ] {
+                let binding = variable(name);
+                assert!(binding.java_declaration.starts_with(
+                    &format!("Initializers#INITIALIZER_V1[{kind};")), "{binding:?}");
+                let start = utf16_to_original_utf8(source, binding.start_utf16).unwrap();
+                let end = utf16_to_original_utf8(source, binding.end_utf16).unwrap();
+                assert_eq!(&source[start..end], binding.slice);
+            }
+            let owner = |name| variable(name).java_declaration.split("]#").next().unwrap();
+            assert_ne!(owner("first"), owner("second"));
+            assert_eq!(owner("second"), owner("resource"));
+            assert!(variable("constructorLocal").java_declaration
+                .starts_with("Initializers#<init>(java.lang.String)void#"));
+            assert!(variable("methodLocal").java_declaration
+                .starts_with("Initializers#ordinary(java.lang.String)java.lang.String#"));
+            assert!(verified.bindings.iter().any(|binding|
+                binding.java_declaration.starts_with("java.io.StringReader#<init>")));
+            let parsed = crate::parser::parse_java_source(source);
+            let indexed = verified.bind_index(&file, &parsed.original_syntax).unwrap();
+            for name in ["first", "second", "instance", "fieldLocal", "instanceFieldLocal"] {
+                let binding = indexed.iter().find(|binding|
+                    binding.original.declaration.raw_name == name).unwrap();
+                assert_eq!(binding.java_declaration(), variable(name).java_declaration);
+            }
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
     #[test]
     fn original_authority_original_syntax_keeps_raw_name_and_type_use_spans() {
