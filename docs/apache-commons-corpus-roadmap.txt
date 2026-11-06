@@ -1,3 +1,59 @@
+Apache Commons corpus roadmap — current evidence, 2026-11-06
+
+Goal ACTIVE: all eight full pinned production scopes remain required.
+Current tracked translator checkpoint: e0ab74c (owned original TYPE authority,
+String declaration slots, completed Class comparison results, and native JDK
+interface Object fallback ownership). All ten focused contracts PASS and all
+408 test targets compile; independent preservation checks PASS. No normal CLI
+has been built from this source yet, so these are not new corpus acceptances.
+
+Actual common baseline producer remains A67 source16d / CLI ceb84c46a47cf1be179e46a0afb1ea06dafef38c7858d2d1aaa07991a6be0c64:
+- CLI1.9.0: all26 Java compile/translate; generated crate77 errors,
+  2 invalid-pattern files and3 no-op call sites. Parity remains unrun.
+- RNG1.6 client API: full8 production units generate/compile. The complete
+  9-unit client protocol fails generation at5 original String formal slots.
+  Original JVM references134/70/20/10 are preserved; no Rust parity yet.
+- Numbers1.3 Gamma:333 behavioral rows PASS. Combinatorics:58 units generate,
+  generated crate6 duplicate/ambiguous Object-toString errors; no current
+  parity. Historical Gamma/Combinatorics acceptance is a milestone, not proof
+  that both pass under the current producer. Core/Fraction preservation has
+  PASS evidence; Field retains6 unresolved String declaration slots.
+- Codec1.17.1:80 units plus128 resources retained; original javac PASS,
+  generation blocked by3 anonymous String scopes in Languages/Rule. Empty
+  generated crate compiling is not translation success or acceptance.
+- Lang3.17.0: all249 units original javac PASS, generation249 errors at
+  missing original declaration identity for annotation DiffExclude.
+- Text1.12.0: exact107 units plus declared Lang3.14.0 dependency246 units;
+  all353 original javac PASS, generation353 errors at the same annotation
+  boundary. ISO-8859-1 bytes are retained, including non-UTF-8 EntityArrays.
+- IO2.16.1: all253 units original javac PASS, generation253 errors with25
+  owner-level unresolved String namespace messages. CloseableURLConnection
+  exposes declaration slots that require genuine owned original TYPE input.
+  Default-mode Pending is not grounds for bypassing the proof requirement.
+
+All later scopes have now been measured with the same frozen producer. Exact
+pins, source/dependency/resource/encoding censuses, inherited POM chains and
+released module/manifest/LICENSE/NOTICE metadata are preserved. Named-module,
+OSGi/JAR packaging and release8 equivalence remain unmeasured. Every corpus
+still needs the full acceptance gates in the goal, including meaningful full
+behavioral parity and zero generation/unsupported/stub/no-op/invalid errors.
+
+Next batch: exact annotation declaration/member provenance (A71), independently
+reviewed; all-tests metadata PASS and all12 focused contracts PASS.
+Independent executable preservation verification PASS (seal8af9c200...).
+Then one optimized producer build with189 library,2 binary and119 runtime
+preservation cases (explicit20 integration targets). Fresh corpus measurements
+must use the actual new normal CLI hash and matching library. Enable general
+owned TYPE analysis explicitly where needed, with an authentic per-invocation
+JDK analysis workspace. Audit the next generation boundary before further fixes.
+
+Evidence index: HANDOVER.txt and .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json
+(current_authoritative_checkpoint.resume_2026_11_05.latest_resume). Scratch
+outputs and pinned inputs are not deliverable source changes. Historical
+checkpoints below retain their original producer-specific observations.
+
+HISTORICAL CHECKPOINTS:
+
 Apache Commons corpus roadmap — 2026-11-04
 
 LATEST VERIFIED CHECKPOINT — TYPED NULL BULK SOURCE

@@ -203,7 +203,7 @@ impl OriginalSyntaxIndex {
             if let Some(names) = &mut ty.source_names {
                 names.original_declaration = index.named_declarations.iter().find(|d|
                     d.start == ty.span.start() && d.end == ty.span.end()
-                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration")
+                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration" | "annotation_type_declaration")
                 ).cloned();
             }
             for value in &mut ty.members{member(value,index);}
@@ -252,9 +252,11 @@ impl OriginalSyntaxIndex {
                 node.kind(),
                 "class_declaration"
                     | "interface_declaration"
+                    | "annotation_type_declaration"
                     | "record_declaration"
                     | "enum_declaration"
                     | "method_declaration"
+                    | "annotation_type_element_declaration"
                     | "constructor_declaration"
             );
             if owner {
@@ -283,7 +285,7 @@ impl OriginalSyntaxIndex {
                             while let Some(node) = at {
                                 if matches!(
                                     node.kind(),
-                                    "method_declaration" | "constructor_declaration"
+                                    "method_declaration" | "annotation_type_element_declaration" | "constructor_declaration"
                                 ) {
                                     result = Some((node.start_byte(), node.end_byte()));
                                     break;
@@ -301,7 +303,7 @@ impl OriginalSyntaxIndex {
                 original
             };
             match node.kind() {
-                "field_declaration" | "local_variable_declaration" => {
+                "field_declaration" | "constant_declaration" | "local_variable_declaration" => {
                     if let Some(ty) = node.child_by_field_name("type") {
                         let mut cursor = node.walk();
                         for decl in node
@@ -334,7 +336,7 @@ impl OriginalSyntaxIndex {
                         }
                     }
                 }
-                "method_declaration" => {
+                "method_declaration" | "annotation_type_element_declaration" => {
                     if let Some(ty) = node.child_by_field_name("type") {
                         add(node, ty, name.into(), format!("RETURN:{name}"));
                     }
@@ -2391,6 +2393,126 @@ mod typed_type_selection_contracts {
         let mut foreign_facts=crate::facts::FactSet::default();let compatible=environment.raw_collection_context(&paths.iter().zip(&parsed).map(|(path,parsed)|(path.clone(),parsed)).collect::<Vec<_>>()).unwrap();foreign_facts.original_raw_collection_context=Some(compatible);assert!(context.validate_companion_contexts(&foreign_facts).is_ok());
         let mut different=environment.as_ref().clone();different.execution=OwnedAnalysisExecution(Arc::new(()));let other=Arc::new(different).raw_collection_context(&paths.iter().zip(&parsed).map(|(path,parsed)|(path.clone(),parsed)).collect::<Vec<_>>()).unwrap();foreign_facts.original_raw_collection_context=Some(other);assert!(context.validate_companion_contexts(&foreign_facts).is_err());
         std::fs::write(&paths[1],"package p; public class Changed {} ").unwrap();assert!(context.validate_raw_units(&inputs).is_err(),"live source/JDK/helper freshness remains mandatory");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod annotation_original_owner_contracts {
+    use super::*;
+    use crate::java_ir::{JavaType, Member, TypeDecl, TypeKind};
+
+    fn nested<'a>(owner: &'a TypeDecl, name: &str) -> &'a TypeDecl {
+        let mut candidates = owner.members.iter().filter_map(|member| match member {
+            Member::Type(value) if value.name == name => Some(value),
+            _ => None,
+        });
+        let value = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        value
+    }
+
+    fn method<'a>(owner: &'a TypeDecl, name: &str) -> &'a crate::java_ir::MethodDecl {
+        let mut candidates = owner.members.iter().filter_map(|member| match member {
+            Member::Method(value) if value.name == name => Some(value),
+            _ => None,
+        });
+        let value = candidates.next().unwrap();
+        assert!(candidates.next().is_none());
+        value
+    }
+
+    #[test]
+    fn annotation_owners_keep_exact_original_kind_span_and_nested_namespace() {
+        for name in ["DiffExclude", "EqualsExclude", "HashCodeExclude", "ToStringExclude", "ToStringSummary"] {
+            let source = format!("package p; @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target(java.lang.annotation.ElementType.FIELD) public @interface {name} {{}}");
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors());
+            let declaration = &parsed.program.types[0];
+            assert_eq!(declaration.kind, TypeKind::Interface);
+            let origin = declaration.source_names.as_ref().unwrap().original_declaration.as_ref().unwrap();
+            assert_eq!(origin.kind, "annotation_type_declaration");
+            assert_eq!(origin.raw_name, name);
+            assert_eq!((origin.start, origin.end), (declaration.span.start(), declaration.span.end()));
+            assert_eq!(&origin.unit[origin.start..origin.end], &source[declaration.span.start()..declaration.span.end()]);
+            assert!(crate::instantiated_native_ancestry::OriginalTypeNameScopes::from_original_units(&[&parsed.program]).is_ok());
+        }
+        let source = "package p; class Outer { @interface Mark {} } @interface Mark {} interface Plain {}";
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let inner = nested(&parsed.program.types[0], "Mark");
+        let outer = &parsed.program.types[1];
+        let inner_names = inner.source_names.as_ref().unwrap();
+        let outer_names = outer.source_names.as_ref().unwrap();
+        assert_eq!(inner_names.binary, "p.Outer$Mark");
+        assert_eq!(outer_names.binary, "p.Mark");
+        assert_ne!(inner_names.original_declaration, outer_names.original_declaration);
+        assert!(inner_names.original_declaration.as_ref().unwrap().lexical_owners.iter().any(|name| name.starts_with("class_declaration:Outer@")));
+        assert!(crate::instantiated_native_ancestry::OriginalTypeNameScopes::from_original_units(&[&parsed.program]).is_ok());
+        let mut forged = parsed.program.clone();
+        let plain_origin = forged.types[2].source_names.as_ref().unwrap().original_declaration.clone();
+        forged.types[1].source_names.as_mut().unwrap().original_declaration = plain_origin;
+        assert!(crate::instantiated_native_ancestry::OriginalTypeNameScopes::from_original_units(&[&forged]).is_err(), "TypeKind::Interface cannot exchange annotation and ordinary-interface syntax identity");
+        let mut renamed = parsed.program.clone();
+        renamed.types[1].name = "Changed".into();
+        assert!(crate::instantiated_native_ancestry::OriginalTypeNameScopes::from_original_units(&[&renamed]).is_err());
+    }
+
+    #[test]
+    fn annotation_member_type_receipts_use_original_elements_constants_and_current_census() {
+        let root = std::env::temp_dir().join(format!("java2rust-annotation-original-types-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = "// 😀 exact UTF16 origin\npackage p; @interface Top { String[] values() default {}; String TEXT = \"value\"; int count() default 1; } class Outer { @interface Nested { String value() default \"ok\"; } }";
+        let path = root.join("Annotations.java");
+        std::fs::write(&path, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let top = &parsed.program.types[0];
+        let values = method(top, "values");
+        let index = &parsed.original_syntax;
+        let origin = index.return_at(values.span).unwrap();
+        assert_eq!(origin.declaration.kind, "annotation_type_element_declaration");
+        assert_eq!(origin.declaration.raw_name, "values");
+        assert_eq!(origin.role, "RETURN:values");
+        assert_eq!(&source[origin.start..origin.end], "String[]");
+        assert_eq!(origin.declaration.enclosing_callable, Some((values.span.start(), values.span.end())));
+        let named = index.named_declaration_at(values.span, "annotation_type_element_declaration").unwrap();
+        assert_eq!((named.start, named.end, named.kind.as_str(), named.raw_name.as_str()), (origin.declaration.start, origin.declaration.end, origin.declaration.kind.as_str(), origin.declaration.raw_name.as_str()));
+        assert_eq!(named.lexical_owners, origin.declaration.lexical_owners);
+        assert!(index.named_declaration_at(values.span, "method_declaration").is_none());
+        assert!(matches!(values.return_type, JavaType::Array(_)));
+        let constant = top.members.iter().find_map(|member| match member { Member::Field(value) => Some(value), _ => None }).unwrap();
+        let constant_origin = constant.original_type_use.as_ref().unwrap();
+        assert_eq!(constant_origin.role, "VARIABLE:TEXT");
+        assert_eq!(&source[constant_origin.start..constant_origin.end], "String");
+        let request = OwnedOriginalAnalysisRequest { jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8, workspace: root.join("analysis") };
+        let environment = Arc::new(VerifiedOriginalEnvironment::analyze(&request).unwrap());
+        let context = environment.type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+        let inputs = [OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Primary, source, program: &parsed.program }];
+        let census = context.validate_raw_units(&inputs).unwrap();
+        let unit = census.unit(0).unwrap();
+        let selected = unit.method_return(values).unwrap();
+        assert!(matches!(selected.selected(), OriginalJavaTypeSelection::Array(child) if child.is_jdk_string()));
+        assert_eq!(selected.original(), origin);
+        assert!(unit.field(constant).unwrap().selected().is_jdk_string());
+        let inner = nested(&parsed.program.types[1], "Nested");
+        let inner_method = method(inner, "value");
+        assert!(unit.method_return(inner_method).unwrap().selected().is_jdk_string());
+        assert_ne!(index.return_at(inner_method.span).unwrap().declaration.lexical_owners, origin.declaration.lexical_owners);
+        let mut wrong_span = values.clone();
+        wrong_span.span = inner_method.span;
+        assert!(unit.method_return(&wrong_span).is_none());
+        let mut wrong_rank = values.clone();
+        wrong_rank.return_type = JavaType::String;
+        assert!(unit.method_return(&wrong_rank).is_none());
+        let mut wrong_field = constant.clone();
+        wrong_field.ty = JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        assert!(unit.field(&wrong_field).is_none());
+        let mut changed_program = parsed.program.clone();
+        changed_program.types[0].name = "Changed".into();
+        assert!(context.validate_raw_units(&[OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Primary, source, program: &changed_program }]).is_err());
+        std::fs::write(&path, source.replace("default {}", "default {\"changed\"}")).unwrap();
+        assert!(context.validate_raw_units(&inputs).is_err(), "annotation defaults remain exact source-census bytes, without claiming runtime default semantics");
         std::fs::remove_dir_all(root).unwrap();
     }
 }

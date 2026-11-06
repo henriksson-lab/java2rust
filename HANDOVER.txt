@@ -1,3 +1,65 @@
+LATEST CHECKPOINT — 2026-11-06, A71 annotation provenance / DEV12 PASS
+
+Goal ACTIVE. Read .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+A70 prior batch committed e0ab74c. New main source change is only
+src/original_java_authority.rs; code bytes match tested frozen A71. The two
+checkpoint documents differ from the frozen source. Scratch/pins stay out ofgit.
+
+A71 source a71-annotation-original-authority-root-draft/source,
+manifest ea4aee7c31ec0e4e2b44df6e3a8de82799b2792f72b7d9a105916cb1a879bdec;
+2954files/1765Java, allJava unchanged vsA70. Exact annotation declaration
+kind/span/owner identity plus supported annotation element RETURN and constant
+TYPE origins. Existing proof/current-census/source-mutation gates remain.
+No annotation runtime/retention/default/reflection support claim. Ccut84063,
+Asemanticpeer672c8 and BmemberpeerA6baa CLEAR. Main group-write mode retained.
+
+All-tests metadata PASS408/0errors, root20997 reaped0; independent freshB22792
+seal1f8a5e8c... custodye6f42e0e... verifies23source roots/reg762/5992claims.
+Actual DEV12 root42018 terminal/reaped0:10library+2binary PASS, all guards,
+4listing ledger/suite checks, archives/censuses/currentCargo artifacts clean.
+Receipt902e7028..., resultsd91634a5..., census4387a79b.... C independent
+positive postseal PASS, C26584 terminal/reaped0; seal8af9c200...,
+custody6bcddb8c.... The source+handover+roadmap batch is verified for commit.
+
+Next: ONE OPT1 normal+matchinglibrary/test build from A71, broad310 selection
+(189lib+2bin+119runtime; explicit20integrationtargets). Proposal
+ a71-broad-preservation-A-unbound/HANDOFF.json SHA80e9977e...
+uses reviewed835c control fix: authenticate once-read support source bytes,
+avoid stalepycache, batch44list commands under fullsuite pre/post guards with
+eachactualexe SHA/mode beforeafter; substantive/body/worker guards unchanged.
+Source/count/producer peers CLEAR C30b79590/Bf70a4542. Fresh binding uses actualDEV12 seal,
+not just these test logs. No normalA71 CLI yet. Never use DEVtestexe as CLI.
+Actual-normal-library-early-observation.json appears only after actual Cargo
+success/derived physical artifact map, before tests; diagnostic corpus runs
+can use that provenance while broad preservation continues, with no PASSclaim.
+
+All3 later source baselines completed under actualA67 normalceb84/source16d:
+Lang249/Text107+exactLang314246/IO253 javac0, generation249/353/253failures,
+allgeneratedprimaryRust empty; cargo0 is NOT translation success. Root50050
+reaped0; independentC52913 seal25c8d331..., custody4c85b555... verifies allpins,
+475private source/script/runtime closure/fullmetadata/provenance/census.
+Lang/Text share MissingSourceOwner(DiffExclude), addressed by A71's producer.
+IO25ownerPending includes CloseableURLConnection14declarationStringslots;
+try genuine explicit original TYPE context before extending authority.
+RNG9/Field26 similarly need this general mode. Sealed TYPEplan f50b6f8b...:
+set only JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK aftercontroller scrub; leave
+WORKSPACE unset for fresh per-CLI ownTMP analysis, preserve genuineworkspace,
+JDK/source/producer/logs. Successful TYPE graph is in-memory, not a serialized
+receipt. Actual new output/ABI audit must precede residual fixes or thin callers.
+
+Current full-scope failures and historical milestones are now recorded at top
+of docs/apache-commons-corpus-roadmap.txt. Lang reflection lookahead6e55c7f3...
+proves retained annotations/member queries need metadata across existingClass
+runtime, member descriptors/handles and typed value projections. No newgenerated
+failure claimed; actualA71 output gates any implementation campaign.
+
+Interrupted independent attempts29511/58739 remain unattested, separately
+preserved, never relabeledPASS; fresh actual attempts22792/52913 passed.
+Poll actual live owners from canonical JSON; do not restart from observationtimeout.
+
+OLDER CHECKPOINTS (historical):
+
 LATEST CHECKPOINT — 2026-11-06, A70 executable contracts PASS
 
 Goal ACTIVE. Canonical scratch checkpoint:
