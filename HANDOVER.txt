@@ -1,3 +1,64 @@
+LATEST CHECKPOINT — 2026-11-06T08:39:34.015522+00:00, A75 broad321 independently preserved
+
+Goal ACTIVE, all eight pinned scopes/acceptance requirements unchanged. Main
+production code is commit17a6a7c. The latest verified NORMAL producer is NOW A75:
+.tmp/commons-sweep/s41/a75-broad321-preservation-B-dev21-bound-pending-r1/target/debug/new-java2rust
+SHA256 6e0c35cad4f8df778a985242fc6403d48d3473033810461c09561d561f59ed1a
+Source a75-factory-key-correction-root-draft/source, manifest743d1a12...,
+2955files/1766Java; OPT1/debug0/assertions+overflow ON. Matching library and all
+24Cargo/23executables/25physical artifacts are verified in
+ a75-broad321-root-owner/NORMAL-PRODUCER-VERIFIED.json (SHAf91a829b...).
+
+Broad321 CLOSED: root24088 reaped0,198library+2binary PASS, all121runtime cases
+drained109PASS/12FAIL. The exact same12 failures as A71 remain; both new floating
+bits direct/reference standalone+production tests PASS. Independent C21125
+reaped0, seal6509a0ab... in a75-broad321-preservation-B-dev21-bound-pending-r1-postreap,
+custodyc52035d4... in a75-broad321-independent-C-owner. No full-corpus acceptance.
+
+Fresh RNG GENERAL+TYPE same-JDK baseline CLOSED: originaljavac and allfour JVM
+oracles twice match134/70/20/10 rows. Production8 generates all8 with zero
+translation/parse/unsupported/stub/invalid/noop errors; crate has3E0308 at
+SplittableUniformRandomProvider.rs341/346/351. FULLCLIENT9 UNRUN due strict first
+loss gate. Do not compare this as 32->3 progress: A71's32 errors were full9 under
+TYPE-only; current code/mode effects remain confounded. Old production8 emitted
+managed source-owner/action-erasure/owned-traversal bridge; current signatures
+already lack managed WRITE/typedConsumer, then rawRc reaches iterator-only birth.
+Item itself remains Box<dyn Splittable...>. Framework can express old bridge;
+exact first decline needs ordered observer, not guessed permission relaxation.
+Audit3f6f8afc..., independent trace72c83e8b.... A17293 reaped0; independent ROOT30550
+reaped0, seal300be3e7... and custody06f4d4b5.... Rust parity UNRUN.
+
+Fresh CSV12 CLOSED: all12 generate cleanly; crate15errors/invalid2, exactly same
+15messages+locations as A71 and relevant source-owner bodies byteexact. Actual
+wholepath audit6d230e8d.... Behavior32 UNRUN, BuilderB1-B4 OPEN. C43885 reaped1;
+ROOT62737 independent negative preservation reaped0, seal7dc5042a... and custody
+dae2b253.... Retain source-domain/array-view/Reader/Files writer+encoding plans.
+
+Fresh Numbers7 preservation is RUNNING as of this checkpoint; root70584 sole
+owner. Gamma/Combinatorics/Field/Core already STEP_PASS; remaining Fraction
+translation/behavior/BigFraction still pending. Prior A71 whole7/5171 rows remain
+historical until this complete run and independent preservation close.
+
+PRIVATE NEXT WORK, NOT IN MAIN: unused-method physical generic projection V3
+(static concrete source methods only, original Java IR retained) passed two CFG
+regression groups on frozen private source593da38e... (2956/1766); root32565
+reaped0, receipt3db42a36.... Both stale-owner/static-getter-reference review gaps
+were fixed; B added positive partial-ordinal reference/call checks. Four UNCHANGED
+old failing runtime routes are now being checked with a separate private OPT0
+CLI/library (root77784); this is diagnostic, never the A75 normal replacement.
+A prepares a separate exact-A75 observer feature for RNG WRITE admission; no
+binder changes in that copy. Observer must preserve all predicates and raw8 output
+byte-for-byte; no build/emission before bounded peer/root authorization.
+
+Canonical LIVE state/owners/actual paths/hashes:
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json,
+current_authoritative_checkpoint.resume_2026_11_05.latest_resume.
+Check it and list_agents before polling; use followup_task for completed agents.
+Only process owners can poll/reap. All original pins/Java inputs unchanged;
+.tmp evidence/targets/capsules stay out of commits. No goal completion or pause.
+
+OLDER CHECKPOINT (historical):
+
 LATEST CHECKPOINT — 2026-11-06, A75 production batch / focused21 independently verified PASS
 
 The verified source batch matches frozen A75 (manifest743d1a12...): retain the

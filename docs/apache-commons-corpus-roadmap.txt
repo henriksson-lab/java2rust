@@ -1,3 +1,28 @@
+Current checkpoint — 2026-11-06T08:39:34.015522+00:00, verified A75 normal/broad321
+
+Main source17a6a7c / frozen743d1a12... / actual normal6e0c35ca... is now verified
+OPT1 with matching library. Broad321 independently closed:198lib+2bin PASS,
+109runtime PASS/12FAIL, exact same12 failures as A71; new floating-bits routes
+both PASS. See HANDOVER.txt and canonical ROOT-RESUMED-STATE.json for provenance.
+
+Fresh RNG GENERAL+TYPE same-JDK: production8 clean generation but3 stream-birth
+E0308 errors; fullclient9 and Rust parity UNRUN. These are a different scope/mode
+from historical A71 TYPE-only full9/32errors. Managed WRITE/typedConsumer view is
+lost before stream lowering; existing historical bridge is expressible, first
+failed predicate still requires diagnostic observation. No new architecture or
+permission expansion inferred from counts. Four original Java oracles match twice.
+Fresh CSV12: clean generation, same15crate errors/invalid2 as A71; behavior32
+UNRUN and BuilderB1-B4 OPEN. Both first-loss capsules independently preserved.
+Fresh Numbers7 is running: Gamma/Combinatorics/Field/Core STEP_PASS, remaining
+three steps pending; historical A71 whole7/5171 is not this run's completion.
+
+Private static-method generic projection has2CFG tests PASS; four unchanged
+historical runtime failures are under focused diagnostic verification. Private
+RNG observer is being reviewed. Neither is integrated or accepted. All eight
+original scopes/pins/encodings/resources and full acceptance gates remain intact.
+
+OLDER CHECKPOINT (historical):
+
 Current checkpoint — 2026-11-06, verified A75 shared source-contract batch
 
 The verified batch adds exact original-unit TYPE replay, atomic cross-unit
