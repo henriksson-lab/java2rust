@@ -1,3 +1,222 @@
+Latest verified checkpoint — 2026-11-12, source-interface/erased-override batch PASS
+
+Goal ACTIVE; all eight full acceptance remains incomplete. This coherent batch
+compiled and passed60 unique library contracts +all11 actual Java/Rust cases.
+Earlysix header tests alsoPASS (duplicates, no extrauniquecredit). Root77335
+DIRECTREAP0; source2976files/1780Java manifest79d45f7626c56ef808f73a13eb93ac1c23652c0dcca7ec47b2b87d148d519782.
+Actual8Cargo roles9physical, OPT0/debug0/assertions+overflowON.
+ a99-interface-contract-batch-root-r3/results.json SHA3104d7b91d8f7734109b51f2e408146fb7f5e63fa86fcde6e2ef767808017e2f
+ OWNER-ROOT.json SHAb0ee35f83bc04ba00124ffda2ad2e537b1fda183c913ebedcfbd22304eda4fd7
+IndependentC POSTSEAL CLEAR23f74c29f1283545f36d457c737228346a70f2cc03aa0eeffcdf1beda9ab4411 under
+ a99-interface-contract-batch-C-postseal/POSTSEAL.json. Fullfrozen+main namespace/
+SHA/modes matched BEFOREthisdocupdate; registry1739/40+currentmarkers, all9files,
+8profiles,12logs/rawJSON andexact60/11 sets/listings verified. Guardreleased.
+Actualnormale8b0b2ef2b174509d7b52b0bf35a4632d0d57577c8f2b1c92826989c5356bd4e;
+matchingrlib0aab612484c382d2a546f8e5f38bf4a0d190b0037b55e62e9063eda6abc38878/metada1e5b68.
+
+General fixes: join actualnativeJDKObject allocation domains across source
+interface overrides without forcingSync or promoting already-erasedAny; certify
+narrowowning raw-root interfaceheader copies using current originalsource/actual
+emission/carrier/physicalslot evidence; replay borrowed source/signature/emission
+context in distinct frames, revokinggrantwhenouterframeends. Sourceownership is
+independentfrom strategyprovenance. GeneralClosedEnum castpolicy unchanged.
+NamedTYPEreceipts ruleout differentname/span BEFOREretainedfullexactASTEq, keeping
+ambiguity/changedcontext rejection; actualArrayUtils primitive191–383x narrowing
+measurement only, no end-to-endclaim. AddedTYPEbind/anonymous/context worker phases.
+Allpreviousfocusedfield/constructor/type/cachecontracts preserved. R1/R2 failures
+remainimmutable: R2productionpassed butmanualunit mislabeledfullbodyassummary;
+R3 fixesONLYunitsetup and retains explicit summary-exclusion negative.
+OPEN: generalJavaerased→Parentcasts, nominalCoreValue conversions, sourcegeneric/
+Sync reentry/platform families andwholecorpusgates. No newcorpusacceptance inferred.
+
+NextoptimizednormalONLY2roles3physical build prepared (not launched yet) under
+ a100-optimized-interface-root-r2, sourceSAMEimmutable79d45; configrequiresactual
+R3PASS/owner/postseal/RootGO. No selectedtestprofile1credit. Old03templateR1 remains
+unadmitted. NewNumbers adapter preparedUNBOUND a99-numbers-preservation-map-controller-r2
+(controller49534828/config944f4ee9),65cheapcontrols+finalBpeer596d5ff5 CLEAR; bindonly
+actualoptimizedproducer/proofs. Original7commands/5171rows/Field-onlyTYPE/oldguards
+andalloldsource/retiredregistry namespaces retained; no weakerbookendcadence.
+Completecache1861/javaMath4 offline resolution verified, activeoldcache untouched.
+Oldcollector93717 CLOSED DIRECTREAP0 diagnostic ONLY:5dependency-cache failures,
+2blockedbehaviorcases,161cleanemittedrows,0Rustparity. Resultscc2c9a9d/ownerb6cc19bc;
+Cclassification948fdffd andJavaoraclesplitf53cb02d. FieldJava121only, Gamma/Combi
+javac0; cannotclaimnumericalregression orpreservationPASS. ROOT2228+25685 later3
+baselines remainLIVE; pollsamehandles. LatestROOT-CURRENT-STATE.json overrides
+stale future-job notes here afterlaunch. Alltemp/pinned/build inputs stayuncommitted.
+
+Historical checkpoints follow; conflictingstatuses below superseded above.
+
+Current checkpoint — 2026-11-12, R3 test-frame correction READY / verification
+
+Goal ACTIVE; whole-eight incomplete, code UNCOMMITTED. R2 root18440 directly
+reaped1: compile8roles9physical PASS,60lib57PASS3FAIL; samepositivecertificate
+assertions asR1, no guarddrift. R2 source03f48d5e/result80c7653f/owner7323fa8f;
+actualnormale8b0b2ef/rlib3557599d/meta2eba1cb2. PreservefailedR2 unchanged.
+RootSINGLE actualproductionRNGintegration41677 directlyreaped0: Javaoracle plus
+all3Rust runtimeobservations PASS on SAME R2 binaries, source/registry/artifact
+bookends clear. Resultaad55013/owner97beed36 undera99-r2-raw-root-integration-
+diagnostic-root. This doesnotturnfailedR2 intoPASS.
+
+Exactunitpremise defect: finalized_source passed FULL bodyprogram as declaration
+summaries; existingflattenedLeaf proof correctly rejects owneroverlap. Publication
+discards temporaryRootcerts whenLeafblocks; finalemptylist didnotproveRootNone.
+B TESTSETUP ONLY fix c16a61af: projection7c8ddd5a, productionprefix52,057bytes
+EXACTR2; rep0972/fixture570a/harness29f4 unchanged. Use actualempty summaries and
+record certifiedflattenedstateedges beforepub, matchingproduction. Allassertions
+retained; newexplicitfullbody-summary negative checks Leafblocker/no partialgrant.
+Csealedpeerd030ad4e andAread-onlypeerCLEAR. No new eligibility/provenance change.
+
+Root a99-interface-contract-batch-root-r3 prepared for2976source/1780Java,
+8Cargo roles9physical. Run SIX newheader contracts FIRST; onlyonPASS runall60
+library checks andall11JavaRust cases. No extra countscreditedforrepeatedsix.
+ROOT-CURRENT-STATE.json underR3 recordsactualhandle/sourcehash once launched.
+All MAIN/source/tests/docs READONLY duringR3guards; no commitsuntilwholebatch
+passes+postseal. PriorR2 productionpass is narrow, generalJava erased-Parentcast
+andnominalCoreValue conversions remainOPEN.
+
+Numbers oldcollector93717 stillusesoldcache andsourcefd9dc/f4b11. Observedall7
+rows:5commandfailures/2fractiondependencyblocked, preciseinfraclassification C
+pending; no semantic/numericparity credit. Completeprivatecache1861 +offline
+metadata4dependency resolution proven asbelow. Never mutateactiveoldcache/config.
+
+Earlier checkpoints follow; explicit R1/R2 evidence remains preserved.
+
+Newest checkpoint — 2026-11-12, A99 R2 correction READY / pending verification
+
+Goal ACTIVE; newbatch UNCOMMITTED, no new full-corpus acceptance. A99R1 failed
+3certificate checks, all57others +10/11separateJavaRust cases passed asbelow.
+B corrected strategy-vs-source ownership: genuine ConservativeFallback admitted
+ONLYwith exactcurrentnamedOriginalID +uniqueParsedSource declaration metadata,
+exactrepresentation.java_name, existingcarrier/rawvariant/placement/slot/emission
+and overrideveto/snapshot/frame checks. No fixture/assertion relaxation, no global
+provenance relabel/generalClosedEnum policy change. READY27ca13d9: rep0972dc31,
+projectionac346e43; fixture570a1e84/integration29f448f2 unchanged. Asealedpeer
+CLEARae27c9f1. All6Bunitcontracts retained; combinedcounts60library/11JavaRust.
+Root preparing a99-interface-contract-batch-root-r2 frozen verification;
+ROOT-CURRENT-STATE.json inthatdirectory willrecordactualhandle/sourcehash.
+Allmain/code/docs READONLY once rootR2 starts, untilterminal/postseal.
+
+C prepared completePRIVATEexecutionCargoHome under
+ a99-numbers-complete-execution-cache-C-preparation/cargo-home,40packages and
+1861registryfiles (1739source+40markers+40archives+41index/config+CACHEDIR).
+All sourcefilepayloads matchactualarchives/indexchecksum, old20/762subset same.
+PREPARATION-R2be22dfeb/fullmanifestcc679d80. OfflineCargo METADATA ONLY resolved
+actualGamma javaMath4deps innewcache; receipt437c4b0e undera99-numbers-complete-
+cache-C-metadata. Cargo0, wrapperpostcheck originally1 onsourceNone; corrected
+readonlypostcheck sealedactualCargoresult, no rerun/build/network. Registryall
+1861rows unchanged, onlydeclaredrootbookkeepingadded. Activeoldcache unchanged;
+oldNumberscollector93717 remainsdiagnosticdependencyfailure, not Rustregression.
+
+Previous detailed checkpoints follow; R1evidence remainsimmutable.
+
+Latest checkpoint — 2026-11-12, A99 compiled / three certificate checks FAIL
+
+Goal ACTIVE, all-eight acceptance incomplete. Newbatch UNCOMMITTED. Root77107
+DIRECTREAP1 under a99-interface-contract-batch-root-r1: build8roles9physical PASS,
+60library checks ran57PASS/3FAIL, all11JavaRust cases UNRUN by thatcontroller.
+Frozen2976/1780Java manifest9327f345; results e3b1f04c, owner eff95508. Actualnormal
+7a2912393de12113172a4479bd78f68ecfcdf34389eb9ba402882f3a95a1a875;
+matchingrlibc4f544d2/rmeta7badb8bf. Finalguards true, no guarderror. PreserveR1.
+
+All3failures in new rawroot projection unitcontracts: positive rawcertificate
+vector EMPTY (line956); inheriteddefault Parentcanonicalcopy missing (1238);
+omitted-emission frame incorrectlyavailable (998), likelysecondaryemptycerts.
+B owns exactproducer/storage/signature/emission predicate correction; C/A peers
+independentreadonly. C publicprobe DISPROVED nested-owner hypothesis. Concrete
+firstNone boundary: inferred source RootHierarchyCarrier legitimately has strategy
+provenance ConservativeFallback, not ParsedSource. Strategy label does not prove
+declaration ownership. Preserve exact current parseddeclaration/OriginalID +
+sourcecapability/emittedowner/carrier/rawvariant/physicalABI proof and reject all
+user/external overrides; no global relabel or blanketfallbackgrant. C diagnosis
+0d901d04 undera99-raw-root-unit-premise-C-probe. No predicate/shapeassert waivers.
+Signature Object override2, root namedmethodreceipt1 and oldpreservation checks
+passed. Rootlib worker subevents (TYPEbind/anonymous/contextprepare) compiled.
+Main guard released afterterminal; only B editsrep/projection/newRNGtest+fixture.
+
+Root separate all11 integration diagnostic SAME frozen R1 artifacts10037 CLOSED
+DIRECTREAP0 undera99-r1-integration-diagnostic-root:10PASS/1FAIL, allguards true.
+New erasedObject override actualJava/Rust PASS, all9previous cases PASS; newRNG
+case fails expected missingParent capability. Resultb7872914/owner6bd125d7, not
+batchacceptance: R1 stillFAIL. No mainguard whileBcorrects ownfiles.
+
+Numbers PREPARE4222 directlyreaped0; capsule2972/1778 independentlyrehashed,
+preparedSHA2e9cda46f7077ce740ac39c3ba30831ac1363a741d7194b4ab976413e488c431.
+Collector ROOT93717 LIVE, oldcommittedverified sourcefd9dc/OPT1normalf4b11. Same
+immutable R3controller, 5171expectedrows/sevencommands, Field-onlyTYPE unchanged.
+Gamma original48-source translation finished0generation/parse/unsupported/invalid
+failures but offlineCargo cannotfind num-bigint index in /tmp/java2rust-csv-cargo.
+This is DEPENDENCY_CACHE infrastructure failure, not measuredRustsemantic error;
+Gamma333row parityUNRUN. Activecollector continues preservedoldsemantics. C
+read-onlycacheclosureaudit planned: newprivatecompletecache epoch, no mutation
+ofactiveprotectedcache. Later3 ROOT2228+25685 alsoLIVE, not restarted. Pollsame
+handles, notagenthandles.
+
+Guard costaudit:21594historical/current descriptors40.7GB/pass, ~2.3TBscheduled
+replays in old7stepcollector. Qualifiedbookend-onlydesign NOT authorized because
+it losesoldintermediatehistorical observations; retainactivechecks. Realimmutable
+barrier feasibility is separateprivatefuturework, no actualhistoricalmodifications.
+CSVBuilder originalJava78rows passed; supplementarywholeAPI/SQL gaps explicit,
+privateplans undera98-csv-builder-map-preparation. No currentCSVacceptance.
+
+Historical checkpoints below are superseded where their statuses conflict.
+
+In-progress checkpoint — 2026-11-12, next interface-contract batch
+
+Committed verified checkpoint is5db0493 below. MAIN now has a NEW UNVERIFIED
+batch in progress: root owns lib.rs/lower.rs emission-aware publisher/lease
+wiring; B owns source_interface_projection.rs +representation_lowering.rs for
+raw-root header-copy certificates and current-context replay; C owns signature.rs
+for exact native Object allocation requirements across override groups. Do not
+commit until APIs integrate, focused regressions compile/run and batch verifies.
+B new tests: raw_root_header_certificate_contracts.rs and fixture
+RawRootHeaderCertificateProbe.java; C new tests: erased_override_header_contracts.rs
+and fixture ErasedOverrideHeaderProbe.java. No pinned-body edits.
+
+Current R4 OPT0 minimal Codec diagnostic reproduces inherited Object ABI mismatch:
+interface Box<dynAny> vs concrete JavaSyncErasedReference (26diagnostics overall,
+not current full80 count). Receipt/result b302f50b under C private evidence;
+source native erased Object requirements currently omitted by override join.
+Use exact native identity/shadow+typeparameter guards, propagate actual storage
+requirements only. RNG current minimal diagnostic pending; historical failure
+and current static plan5aab7200 under a98-rng-header-certificate-B-review.
+
+Optimized SAME verified source fd9dc completed: root41279 DIRECTREAP0 under
+ a98-optimized-anonymous-contracts-root-r1; all31lib9JavaRust PASS, six Cargo
+roles/sevenphysical OPT1/debug0/assertions+overflowON. Results68b8b7ee, ownercd1bdcfc,
+normalf4b11ffc; independentpostseal CLEAR ea6e0eef under
+ a98-optimized-anonymous-contracts-C-postseal/POSTSEAL.json. This is the committed previous
+batch, not this new main source. Never retag old OPT0 artifact. Root later-three
+baseline handles2228 and25685 also still LIVE; poll same handles.
+Numbers seven-step derivative prepared/unbound under
+ a97-numbers-preservation-map-controller-r3; actual optimized proof bound in
+ a98-numbers-preservation-map-binding-r2. Root PREPARE4222 DIRECTREAP0. Independently rehashed execution capsule2972/1778
+and exact links/config+producer; preparedSHA2e9cda46f7077ce740ac39c3ba30831ac1363a741d7194b4ab976413e488c431.
+Collector ROOT93717 LIVE; poll samehandle. ROOT-PREPARE-OWNER.json records finite
+root verification and corrected separate config receipt (PRES config is not in
+prepared protectedlist; PREP config is). No corpus acceptance yet.
+R3 guards1739registry sources +40 separately pinned current markers; R2 namespace
+comparison omitted markers and is superseded, not run for acceptance. Exact seven prior commands/5171rows/Field-only TYPE and
+all previous guard/parity/failure policies retained. Complete CSV remains required;
+A is locating its broader lineage. No new whole-corpus acceptance.
+
+
+Root also owns original_java_authority.rs minimal named-method receipt candidate
+filter: exact name/span before unchanged fullAST equality, no stored cache or
+new authority. One query-only identity/duplicate regression added. Actual pinned
+ArrayUtils equality primitive measured372methods/373rows (one duplicate), legacy
+9.22–9.36seconds/query vs narrowed24–48milliseconds with exactsameindices/order.
+OBSERVATIONS92331c63 under a98-arrayutils-method-equality-C-primitive, no whole
+pipeline speed claim. Both liveLang logs are at batch_context_parse (after625ms
+fresh/1783ms old primaryparse), before globalanalysis. Existing livebaselines
+remain untouched. Prepared nextbatch controller a99-interface-contract-batch-root-r1/
+run.PREPARED-NOT-READY.py expects60lib/11JavaRust,8roles9physical, NOT launched;
+B READY-R2 a3e90ae1 sealed, C finalpeer pending; all mainowners must freeze
+before finalcopy. B sixunitcontracts (5projection+1snapshot); C2newunit plus
+root1candidate unit, with existing51preservation units. BcurrentrawParentcapacity
+proof stays separate from OPEN general Java erased-to-Parent cast/nominalcarrier.
+Root lib also adds TYPEbind/anonymous/contextprepare worker subevents, leaving
+existing context/global timings unchanged. Source count expected2976/1780Java.
+
 Newest checkpoint — 2026-11-12, anonymous-field/constructor batch VERIFIED
 
 Goal ACTIVE; acceptance of all eight full corpora remains incomplete. This

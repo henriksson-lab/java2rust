@@ -1067,6 +1067,11 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         .iter()
         .map(|source| parser::parse_java_source(source))
         .collect::<Vec<_>>();
+    let original_type_binding_start = Instant::now();
+    emit_batch_phase_progress(
+        event_sink, "batch_original_type_bind", "running",
+        batch_start.elapsed().as_millis(), "validate and bind original TYPE census",
+    );
     let type_census = {
         let mut units = parsed_primary.iter_mut().zip(primary_sources).map(|((_, unit), source)| (&mut unit.program, source.source())).collect::<Vec<_>>();
         units.extend(parsed_context.iter_mut().zip(context_sources).map(|(unit, text)| (&mut unit.program, text.as_str())));
@@ -1074,6 +1079,11 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut units, original_type_context_binding(original_type_binding)) {
             Ok(receipt) => receipt,
             Err(pending) => {
+                emit_batch_phase_progress(
+                    event_sink, "batch_original_type_bind", "error",
+                    original_type_binding_start.elapsed().as_millis(),
+                    &format!("{} pending original TYPE bindings", pending.len()),
+                );
                 for reason in pending {context_diagnostics.error("original_string_type_binding_pending",reason);}
                 let translations=parsed_primary.into_iter().map(|(path,parsed)|{
                     let mut diagnostics=parsed.diagnostics;diagnostics.extend(context_diagnostics.clone());
@@ -1083,6 +1093,15 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
             }
         }
     };
+    emit_batch_phase_progress(
+        event_sink, "batch_original_type_bind", "ok",
+        original_type_binding_start.elapsed().as_millis(), "original TYPE census bound",
+    );
+    let anonymous_preparation_start = Instant::now();
+    emit_batch_phase_progress(
+        event_sink, "batch_anonymous_preparation", "running",
+        batch_start.elapsed().as_millis(), "prepare original anonymous declarations",
+    );
     let anonymous_preparation = {
         use original_java_authority::OriginalTypeUnitRole as Role;
         let mut units = parsed_primary.iter_mut().zip(primary_sources).map(|((_, unit), source)| (&mut unit.program, source.source(), Role::Primary)).collect::<Vec<_>>();
@@ -1091,6 +1110,10 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         anonymous_lifting::lift_stateless_anonymous_units(&mut units, &type_census, external_facts.original_anonymous_class_context.as_ref())
     };
     if let Err(reason) = anonymous_preparation {
+        emit_batch_phase_progress(
+            event_sink, "batch_anonymous_preparation", "error",
+            anonymous_preparation_start.elapsed().as_millis(), &reason,
+        );
         context_diagnostics.error("original_anonymous_preparation_mismatch", reason);
         let translations = parsed_primary.into_iter().map(|(path, parsed)| {
             let mut diagnostics = parsed.diagnostics; diagnostics.extend(context_diagnostics.clone());
@@ -1098,6 +1121,15 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         }).collect();
         return BatchTranslationReport { translations, timings, analysis_profile: Default::default(), events: Vec::new() };
     }
+    emit_batch_phase_progress(
+        event_sink, "batch_anonymous_preparation", "ok",
+        anonymous_preparation_start.elapsed().as_millis(), "original anonymous declarations prepared",
+    );
+    let context_preparation_start = Instant::now();
+    emit_batch_phase_progress(
+        event_sink, "batch_context_prepare", "running",
+        batch_start.elapsed().as_millis(), "normalize binders and assemble source context",
+    );
     for ((_, unit), source) in parsed_primary.iter_mut().zip(primary_sources) {
         prepare_program_after_parse(&mut unit.program, source.source());
     }
@@ -1145,6 +1177,10 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
             &summary_facts,
         ));
     }
+    emit_batch_phase_progress(
+        event_sink, "batch_context_prepare", "ok",
+        context_preparation_start.elapsed().as_millis(), "source context assembled",
+    );
     timings.context_parse_ms = context_parse_start.elapsed().as_millis();
     emit_batch_phase_progress(
         event_sink,
@@ -1595,7 +1631,10 @@ fn build_batch_translation_context(
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
     representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
-    source_interface_projection::publish_with_signature_context(&support_program, &summary_program, &mut semantic.facts, &representations, &signature_plan);
+    source_interface_projection::publish_with_signature_context_and_emission_plan(
+        &support_program, &summary_program, &mut semantic.facts,
+        &representations, &signature_plan, source_emission,
+    );
     analysis_profile.signature = signature_profile;
     emit_batch_phase_progress(
         event_sink,
@@ -2098,7 +2137,10 @@ fn translate_parsed_source_with_context(
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
     representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
-    source_interface_projection::publish_with_signature_context(support_program, summary_program, &mut semantic.facts, &representations, &signatures);
+    source_interface_projection::publish_with_signature_context_and_emission_plan(
+        support_program, summary_program, &mut semantic.facts,
+        &representations, &signatures, &source_emission,
+    );
     let mut callable_context=lower::plan_lowering_callable_context_with_original_types(support_program,summary_program,context_sources_are_emitted,&semantic.facts,&signatures,&representations,source_symbols.prepared_original_type_replay().cloned());
     callable_context.source_emission=std::sync::Arc::new(source_emission);
     let mut lowered = lower::lower_program_with_semantic_plans_support_context_and_callable_context(

@@ -8112,6 +8112,13 @@ struct SharedTraitAdapter {
     interior_mutable: bool,
 }
 
+fn shared_trait_adapter_for_placement(
+    placement: crate::storage_strategy::StoragePlacement, companion_only: bool,
+) -> Option<SharedTraitAdapter> {
+    (placement.shared() && (placement.interior_mutable() || companion_only))
+        .then_some(SharedTraitAdapter { sync: placement.sync(), interior_mutable: placement.interior_mutable() })
+}
+
 pub(crate) fn specialized_interface_contract_method(
     contract: &SpecializedInterfaceContract<'_>,
 ) -> MethodDecl {
@@ -8178,11 +8185,7 @@ fn trait_impl_for_type(
     });
     // A borrowed payload cannot recover the Java owning reference. Use the
     // already emitted ABI inventory, not a second analysis of method bodies.
-    let shared_adapter = (placement.shared() && (placement.interior_mutable() || companion_only))
-        .then_some(SharedTraitAdapter {
-            sync: placement.sync(),
-            interior_mutable: placement.interior_mutable(),
-        });
+    let shared_adapter = shared_trait_adapter_for_placement(placement, companion_only);
     let concrete_is_clone = crate::item_assembly::source_type_supports_struct_derive_clone(
         ty,
         signatures,
@@ -14590,6 +14593,348 @@ pub(crate) fn source_interface_canonical_header_impl_policy_with_context(
     Some(header)
 }
 
+/// A planned raw variant's owning interface adapter. This does not certify
+/// conversions from the nominal hierarchy carrier or complete method effects.
+/// Immutable exact source snapshot. Identity is a reflexive fast path; fresh
+/// replay snapshots must compare every structured declaration field. A
+/// non-reflexive floating literal in distinct snapshots conservatively fails.
+#[derive(Clone, Debug)]
+struct RawRootSourceDeclarationSnapshot(std::sync::Arc<TypeDecl>);
+impl PartialEq for RawRootSourceDeclarationSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.as_ref() == other.0.as_ref()
+    }
+}
+impl Eq for RawRootSourceDeclarationSnapshot {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RawRootInterfaceHeaderCertificate {
+    pub root_name: String,
+    pub interface_name: String,
+    pub header: CanonicalSourceHeaderImpl,
+    carrier: String,
+    variants: Vec<String>,
+    owners: Vec<(String, String, String, RawRootSourceDeclarationSnapshot)>,
+    methods: Vec<(String, String, crate::signature::MethodSignaturePlan)>,
+}
+
+fn raw_root_declaration_stamp(declaration: &TypeDecl) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut state = std::collections::hash_map::DefaultHasher::new();
+    format!("{declaration:?}").hash(&mut state);
+    format!("{:016x}", state.finish())
+}
+
+/// Source ownership and strategy-selection provenance are independent. An
+/// inferred open source hierarchy can legitimately end in a fallback strategy.
+fn current_named_source_declaration(owner: &TypeDecl, facts: &FactSet) -> bool {
+    let Some(names) = &owner.source_names else {
+        return false;
+    };
+    let Some(origin) = &names.original_declaration else {
+        return false;
+    };
+    let kind = match owner.kind {
+        TypeKind::Class => "class_declaration",
+        TypeKind::Interface => "interface_declaration",
+        _ => return false,
+    };
+    let mut current_indexes = owner
+        .members
+        .iter()
+        .filter_map(|member| match member {
+            Member::Method(method) => method.original_type_context.as_deref(),
+            Member::Constructor(constructor) => constructor.original_type_context.as_deref(),
+            _ => None,
+        })
+        .filter_map(|index| index.named_declaration_at(owner.span, kind))
+        .filter(|selected| selected.original_name() == origin.original_name());
+    let origin_matches = if let Some(selected) = current_indexes.next() {
+        selected == origin && current_indexes.all(|selected| selected == origin)
+    } else {
+        // Empty declarations have no method context. Reparse only the private
+        // immutable parser-owned bytes; this grants syntax identity, not JVM
+        // selection, emission permission, or a successful emitted-method claim.
+        let raw = crate::parser::parse_java_source(&origin.original_source_arc());
+        fn matching_original_owner(
+            types: &[TypeDecl],
+            owner: &TypeDecl,
+            names: &crate::java_ir::SourceTypeNames,
+        ) -> bool {
+            types.iter().any(|ty| {
+                (ty.span == owner.span
+                    && ty.kind == owner.kind
+                    && ty.source_names.as_ref() == Some(names))
+                    || ty.members.iter().any(|member| {
+                        matches!(member,Member::Type(nested)
+                    if matching_original_owner(std::slice::from_ref(nested),owner,names))
+                    })
+            })
+        }
+        !raw.diagnostics.has_errors()
+            && raw.original_syntax.named_declaration_at(owner.span, kind) == Some(origin)
+            && matching_original_owner(&raw.program.types, owner, names)
+    };
+    if !origin_matches {
+        return false;
+    }
+    let mut declarations = facts.type_capability_overrides.iter().filter(|fact| {
+        fact.provenance == crate::facts::FactProvenance::ParsedSource
+            && fact.type_name == owner.name
+    });
+    let Some(declaration) = declarations.next() else {
+        return false;
+    };
+    declarations.next().is_none()
+        && declaration.copy.is_none()
+        && declaration.clone.is_none()
+        && declaration.string_like.is_none()
+        && declaration.sequence_like.is_none()
+        && declaration.implements
+            == owner
+                .implements
+                .iter()
+                .map(|name| crate::parser::parse_hierarchy_type(name))
+                .collect::<Vec<_>>()
+        && declaration.extends
+            == owner
+                .extends
+                .as_ref()
+                .map(|name| crate::parser::parse_hierarchy_type(name))
+}
+
+pub(crate) fn certify_emitted_closed_root_interface_header(
+    root: &TypeDecl,
+    interface: &TypeDecl,
+    program: &Program,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+    signatures: &SignaturePlan,
+    emission: &crate::source_emission::SourceEmissionPlan,
+) -> Option<RawRootInterfaceHeaderCertificate> {
+    fn inventory<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+        for ty in types {
+            out.push(ty);
+            for member in &ty.members {
+                if let Member::Type(nested) = member {
+                    inventory(std::slice::from_ref(nested), out);
+                }
+            }
+        }
+    }
+    let mut current = Vec::new();
+    inventory(&program.types, &mut current);
+    for selected in [root, interface] {
+        if !current.iter().any(|ty| std::ptr::eq(*ty, selected))
+            || current.iter().filter(|ty| ty.name == selected.name).count() != 1
+        {
+            return None;
+        }
+    }
+    if root.kind != TypeKind::Class
+        || root.extends.is_some()
+        || !root.type_params.is_empty()
+        || root.compiler_anonymous_origin.is_some()
+        || root.modifiers.contains(&Modifier::Abstract)
+        || interface.kind != TypeKind::Interface
+        || !interface.type_params.is_empty()
+        || interface.compiler_anonymous_origin.is_some()
+    {
+        return None;
+    }
+    let representation = representations.type_representation(&root.name)?;
+    if representation.java_name() != root.name
+        || !matches!(
+            representation.provenance(),
+            crate::representation::RepresentationProvenance::ParsedSource
+                | crate::representation::RepresentationProvenance::ConservativeFallback
+        )
+        || !current_named_source_declaration(root, facts)
+    {
+        return None;
+    }
+    let crate::representation::ObjectRepresentation::SourceHierarchyCarrier {
+        carrier_name,
+        variants,
+    } = representation.representation()
+    else {
+        return None;
+    };
+    let root_type = JavaType::Named {
+        name: root.name.clone(),
+        args: Vec::new(),
+    };
+    if !matches!(representations.dispatch_for(&root_type),
+        DispatchShape::ClosedEnum { enum_name } if &enum_name==carrier_name)
+    {
+        return None;
+    }
+    let raw_owner = crate::item_assembly::rust_use_name_for_source_type(root);
+    if carrier_name == &raw_owner || !variants.contains(&raw_owner) {
+        return None;
+    }
+    let placement = crate::storage_strategy::effective_storage_placement(
+        facts.storage_placement_for(&root.name),
+        representations.storage_placement_for(&root.name),
+    );
+    let adapter = shared_trait_adapter_for_placement(placement, false)?;
+    if !placement.is_implemented()
+        || facts.storage_placement_for(&root.name) != placement
+        || adapter.sync
+        || !adapter.interior_mutable
+    {
+        return None;
+    }
+    let symbols = crate::resolve::source_symbols_from_canonical_program(program);
+    if !implemented_interfaces_for_type(program, root)
+        .iter()
+        .any(|name| symbols.source_type_name(name) == symbols.source_type_name(&interface.name))
+    {
+        return None;
+    }
+    let mut owners = Vec::new();
+    let mut add_owner = |owner: &TypeDecl| -> Option<()> {
+        if owner.compiler_anonymous_origin.is_some()
+            || !current_named_source_declaration(owner, facts)
+            || !owner.type_params.is_empty()
+            || !current.iter().any(|ty| std::ptr::eq(*ty, owner))
+            || current.iter().filter(|ty| ty.name == owner.name).count() != 1
+        {
+            return None;
+        }
+        let java_owner = owner
+            .source_names
+            .as_ref()
+            .map(|names| names.canonical.as_str())
+            .unwrap_or(&owner.name);
+        let rust_owner = crate::item_assembly::rust_use_name_for_source_type(owner);
+        if emission.rust_owner(java_owner) != Some(rust_owner.as_str())
+            || emission.rust_owner(&owner.name) != Some(rust_owner.as_str())
+            || emission.rust_owner(&rust_owner) != Some(rust_owner.as_str())
+            || owner.source_names.as_ref().is_some_and(|names| {
+                emission.rust_owner(&names.binary) != Some(rust_owner.as_str())
+            })
+            || facts
+                .external_crate_rust_type_name_for(&owner.name)
+                .is_some()
+            || facts
+                .external_crate_rust_type_name_for(java_owner)
+                .is_some()
+        {
+            return None;
+        }
+        let names = [
+            owner.name.as_str(),
+            java_owner,
+            owner
+                .source_names
+                .as_ref()
+                .map(|names| names.binary.as_str())
+                .unwrap_or(java_owner),
+            rust_owner.as_str(),
+        ];
+        if names
+            .iter()
+            .any(|name| facts.external_crate_rust_type_name_for(name).is_some())
+            || facts.type_capability_overrides.iter().any(|fact| {
+                fact.provenance != crate::facts::FactProvenance::ParsedSource
+                    && names.iter().any(|name| fact.type_name.as_str() == *name)
+            })
+            || facts.hierarchy_overrides.iter().any(|fact| {
+                !fact.is_source_fallback()
+                    && names.iter().any(|name| fact.type_name.as_str() == *name)
+            })
+            || facts
+                .owned_recovery_capability_facts
+                .iter()
+                .any(|fact| names.iter().any(|name| fact.type_name.as_str() == *name))
+        {
+            return None;
+        }
+        let row = (
+            java_owner.to_string(),
+            rust_owner,
+            raw_root_declaration_stamp(owner),
+            RawRootSourceDeclarationSnapshot(std::sync::Arc::new(owner.clone())),
+        );
+        if !owners.contains(&row) {
+            owners.push(row);
+        }
+        Some(())
+    };
+    add_owner(root)?;
+    add_owner(interface)?;
+    let mut methods = Vec::new();
+    for contract in specialized_interface_instance_contracts(program, interface, &HashMap::new()) {
+        if !contract.method.type_params.is_empty() {
+            return None;
+        }
+        add_owner(contract.owner)?;
+        let declared = signatures.method_signature(contract.owner, contract.method)?;
+        methods.push((
+            contract.owner.name.clone(),
+            format!(
+                "{:?}",
+                crate::java_signature::JavaCallableSlotKey::source_method(contract.method)
+            ),
+            declared.clone(),
+        ));
+        let method = specialized_interface_contract_method(&contract);
+        if let Some((owner, implementation)) =
+            selected_interface_implementation(root, &method, program)
+        {
+            if implementation.body.is_none()
+                || implementation.modifiers.contains(&Modifier::Abstract)
+            {
+                return None;
+            }
+            add_owner(owner)?;
+            let selected = signatures.method_signature(owner, implementation)?;
+            // Header copying never adapts parameter/result value storage.
+            // Preserve the emitter's receiver/exception decisions separately.
+            if declared
+                .params()
+                .iter()
+                .map(|p| p.shape())
+                .collect::<Vec<_>>()
+                != selected
+                    .params()
+                    .iter()
+                    .map(|p| p.shape())
+                    .collect::<Vec<_>>()
+                || declared.return_shape() != selected.return_shape()
+            {
+                return None;
+            }
+            methods.push((
+                owner.name.clone(),
+                format!(
+                    "{:?}",
+                    crate::java_signature::JavaCallableSlotKey::source_method(implementation)
+                ),
+                selected.clone(),
+            ));
+        } else if contract.method.body.is_none() {
+            return None;
+        }
+    }
+    owners.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    Some(RawRootInterfaceHeaderCertificate {
+        root_name: root.name.clone(),
+        interface_name: interface.name.clone(),
+        header: CanonicalSourceHeaderImpl {
+            java_owner: root.name.clone(),
+            physical_header: placement.wrap(raw_owner),
+            placement,
+            implementation: CanonicalSourceHeaderImplKind::SharedCellAdapter,
+        },
+        carrier: carrier_name.clone(),
+        variants: variants.clone(),
+        owners,
+        methods,
+    })
+}
+
 fn source_interface_canonical_reference_abi_documentation()->&'static str {
     "/// Java source-interface reference ABI.\n/// clone_box must copy an owning canonical Java reference header, preserving\n/// identity and shared mutable state. clone_any must expose the same original\n/// Java object header. Neither operation may clone a source payload or perform\n/// a Java user call. External Rust implementations must honor this contract.\n/// This reference-copy contract does not weaken Java null semantics.\n"
 }
@@ -15185,5 +15530,61 @@ class Use {{
         shape.java_ty = object;
         assert_eq!(source_class_bound_field_read_from_shape(&shape, "self.__base.value"),
             "java_clone_erased_object_ref(&self.__base.value)");
+    }
+}
+
+#[cfg(test)]
+mod raw_root_header_snapshot_contracts {
+    use super::*;
+    fn root(source: &str) -> TypeDecl {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        parsed.program.types[0]
+            .members
+            .iter()
+            .find_map(|member| match member {
+                Member::Type(ty) => Some(ty.clone()),
+                _ => None,
+            })
+            .unwrap()
+    }
+    #[test]
+    fn exact_declaration_snapshot_is_reflexive_without_treating_equal_debug_as_source_identity() {
+        let source = "class SnapshotOwner { static int other(){return 1;} static class Root { double value=1.0; int next(){return 1;} } }";
+        let declaration = root(source);
+        let finite = RawRootSourceDeclarationSnapshot(std::sync::Arc::new(declaration.clone()));
+        assert_eq!(finite, finite);
+        assert_eq!(finite, finite.clone());
+        assert_eq!(
+            finite,
+            RawRootSourceDeclarationSnapshot(std::sync::Arc::new(declaration.clone()))
+        );
+        let changed = root(&source.replace("other(){return 1;}", "other(){return 2;}"));
+        assert_eq!(
+            format!("{declaration:?}"),
+            format!("{changed:?}"),
+            "diagnostic formatting omits original unit bytes"
+        );
+        assert_ne!(
+            finite,
+            RawRootSourceDeclarationSnapshot(std::sync::Arc::new(changed))
+        );
+        let mut nan = declaration;
+        let field = nan
+            .members
+            .iter_mut()
+            .find_map(|member| match member {
+                Member::Field(field) => Some(field),
+                _ => None,
+            })
+            .unwrap();
+        field.initializer = Some(Expr::Literal(crate::java_ir::Literal::Double(f64::NAN)));
+        let snapshot = RawRootSourceDeclarationSnapshot(std::sync::Arc::new(nan.clone()));
+        assert_eq!(snapshot, snapshot);
+        assert_eq!(snapshot, snapshot.clone());
+        assert_ne!(
+            snapshot,
+            RawRootSourceDeclarationSnapshot(std::sync::Arc::new(nan))
+        );
     }
 }

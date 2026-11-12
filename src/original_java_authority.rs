@@ -2858,7 +2858,12 @@ impl<'a> OriginalTypeSelectionUnit<'a> {
         self.method(original)?.result.as_ref()
     }
     fn method(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a OriginalMethodTypeSelections> {
-        let mut matches=self.snapshot.methods.iter().filter(|method|&method.original==original);
+        // A reparsed method carries a separately allocated whole-unit syntax
+        // context. Rule out other declarations before comparing that context;
+        // these keys only narrow candidates, never replace exact identity.
+        let mut matches=self.snapshot.methods.iter().filter(|method|
+            method.original.name==original.name && method.original.span==original.span
+                && &method.original==original);
         let value=matches.next()?;matches.next().is_none().then_some(value)
     }
     pub fn method_parameter(&self, original: &crate::java_ir::MethodDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
@@ -3692,5 +3697,45 @@ mod source_type_observation_index_contracts {
         let mut altered = parsed.original_syntax.clone(); altered.formals.reverse();
         let indexed = SourceTypeObservationIndex::new(path, &altered, &env.type_bindings, &env.formal_bindings);
         assert_eq!(indexed.selected_formals(method.span, &method.params), env.selected_formals(path, &altered, method.span, &method.params));
+    }
+}
+
+#[cfg(test)]
+mod named_method_receipt_contracts {
+    use super::*;
+    use crate::java_ir::Member;
+    #[test]
+    fn named_method_candidates_keep_full_original_identity_and_duplicate_rejection() {
+        const SOURCE: &str = "class Receipts { int first(int x) { return x; } int second(int x) { return x + 1; } }";
+        let parsed = crate::parser::parse_java_source(SOURCE);
+        let reparsed = crate::parser::parse_java_source(SOURCE);
+        assert!(!parsed.diagnostics.has_errors() && !reparsed.diagnostics.has_errors());
+        let methods = |program: &crate::java_ir::Program| program.types[0].members.iter()
+            .filter_map(|member| match member { Member::Method(method) => Some(method.clone()), _ => None })
+            .collect::<Vec<_>>();
+        let originals = methods(&parsed.program);
+        let queries = methods(&reparsed.program);
+        assert!(!Arc::ptr_eq(originals[0].original_type_context.as_ref().unwrap(), queries[0].original_type_context.as_ref().unwrap()));
+        // Query-only snapshots contain no selected TYPE evidence or execution.
+        let mut snapshot = OriginalTypeSelectionUnitSnapshot {
+            path: "/query/Receipts.java".into(), role: OriginalTypeUnitRole::Primary,
+            source: SOURCE.into(), program: parsed.program, fields: vec![],
+            methods: originals.into_iter().map(|original| OriginalMethodTypeSelections {
+                original, result: None, parameters: vec![], locals: BTreeMap::new(),
+            }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], hierarchy_anonymous: vec![],
+        };
+        for query in &queries {
+            assert_eq!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(query).unwrap().original, *query);
+        }
+        let mut changed = queries[0].clone(); changed.body = queries[1].body.clone();
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&changed).is_none(), "matching name/span cannot authorize a changed body");
+        let other = crate::parser::parse_java_source(&SOURCE.replace("x + 1", "x + 2"));
+        let changed = methods(&other.program).remove(0);
+        assert_eq!(changed.name, queries[0].name); assert_eq!(changed.span, queries[0].span);
+        assert_eq!(changed.body, queries[0].body);
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&changed).is_none(), "unchanged method still needs the exact original whole-unit context");
+        snapshot.methods.push(snapshot.methods[0].clone());
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[0]).is_none(), "duplicate exact snapshots must remain ambiguous");
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[1]).is_some(), "an unrelated unique receipt remains available");
     }
 }

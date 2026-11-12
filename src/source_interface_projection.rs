@@ -181,13 +181,13 @@ pub(crate) fn plan(
 /// Rebuild after the complete canonical source/storage/representation context
 /// settles. Ordinary clones retain this published proof; extend_from clears it.
 pub(crate) fn publish(program: &Program, facts: &mut FactSet, representations: &RepresentationPlan) {
-    publish_in_context(program, None, facts, representations, None);
+    publish_in_context(program, None, facts, representations, None, None);
 }
 
 pub(crate) fn publish_with_body_context(
     program: &Program, summaries: &Program, facts: &mut FactSet, representations: &RepresentationPlan,
 ) {
-    publish_in_context(program, Some(summaries), facts, representations, None);
+    publish_in_context(program, Some(summaries), facts, representations, None, None);
 }
 
 /// Actual emission publication, after signatures and representations settle.
@@ -195,12 +195,22 @@ pub(crate) fn publish_with_signature_context(
     program: &Program, summaries: &Program, facts: &mut FactSet,
     representations: &RepresentationPlan, signatures: &crate::signature::SignaturePlan,
 ) {
-    publish_in_context(program, Some(summaries), facts, representations, Some(signatures));
+    publish_in_context(program, Some(summaries), facts, representations, Some(signatures), None);
+}
+
+/// Raw-root evidence is published only with actual current source emission.
+pub(crate) fn publish_with_signature_context_and_emission_plan(
+    program: &Program, summaries: &Program, facts: &mut FactSet,
+    representations: &RepresentationPlan, signatures: &crate::signature::SignaturePlan,
+    emission: &crate::source_emission::SourceEmissionPlan,
+) {
+    publish_in_context(program, Some(summaries), facts, representations, Some(signatures), Some(emission));
 }
 
 fn publish_in_context(
     program: &Program, summaries: Option<&Program>, facts: &mut FactSet, representations: &RepresentationPlan,
     signatures: Option<&crate::signature::SignaturePlan>,
+    emission: Option<&crate::source_emission::SourceEmissionPlan>,
 ) {
     facts.invalidate_source_interface_projection_catalog();
     let mut plans=plan(program,facts,representations);
@@ -211,9 +221,11 @@ fn publish_in_context(
     let representation_stamp=current_representation_stamp(&representation_dependencies,representations);
     let context_digest=digest(&format!("{program:?}|{summaries:?}|{fact_stamp}|{representation_stamp}"));
     let mut evidence=Vec::new();
+    let mut raw_root_certificates=Vec::new();
     for candidate in &mut plans {
         let JavaType::Named{name,..}=&candidate.target else {continue};
         let mut known=Vec::new();let mut blockers=Vec::new();
+        let mut raw_certificates=Vec::new();
         for source in all.iter().copied().filter(|ty|ty.kind!=TypeKind::Interface) {
             if !crate::representation_lowering::implemented_interfaces_for_type(program,source)
                 .iter().any(|parent|symbols.source_type_name(parent)==name.as_str()) {continue}
@@ -221,6 +233,14 @@ fn publish_in_context(
             let copy = summaries.and_then(|summary| crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
                 source, program, summary, facts, representations,
             )).or_else(|| crate::representation_lowering::source_interface_canonical_header_impl_policy(source,facts,representations));
+            let copy = copy.or_else(|| {
+                let interface = all.iter().copied().find(|ty|ty.name == *name)?;
+                let certificate = crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                    source, interface, program, facts, representations, signatures?, emission?)?;
+                let header = certificate.header.clone();
+                raw_certificates.push(certificate);
+                Some(header)
+            });
             match copy {
                 Some(copy)=>known.push(copy),
                 None=>blockers.push(format!("{} has no canonical nongeneric concrete source-header implementation",source.name)),
@@ -243,7 +263,7 @@ fn publish_in_context(
             version:1,
         };
         if blockers.is_empty() {
-            candidate.canonical_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}")));
+            candidate.canonical_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}|{raw_certificates:?}")));
         }
         // Keep the broad capability conservative. Only the signature-aware
         // consumers below may use this narrower original-header proof.
@@ -252,14 +272,17 @@ fn publish_in_context(
             && let Some(recipe)=callback_recipe
             && !has_known_uncanonical_creation(program,name,&all,&symbols,Some(&recipe))
         {
-            candidate.typed_callback_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}|{recipe:?}")));
+            candidate.typed_callback_copy_contract=Some(digest(&format!("{context_digest}|{external_abi:?}|{known:?}|{recipe:?}|{raw_certificates:?}")));
             callback_recipes.push(recipe);
+        }
+        if candidate.canonical_copy_contract.is_some() || candidate.typed_callback_copy_contract.is_some() {
+            raw_root_certificates.extend(raw_certificates);
         }
         evidence.push(SourceInterfaceCopyEvidence{target:candidate.target.clone(),known_implementors:known,external_abi,blockers,callback_recipes});
         candidate.negative_coverage=SourceInterfaceNegativeCoverage::Unknown{reason:"positive capability catalog does not certify erased Object origins".into()};
     }
     facts.source_interface_projection_plans=plans;
-    facts.source_interface_projection_context=Some(PublishedSourceInterfaceContext{context_digest,fact_stamp,representation_stamp,representation_dependencies,copy_evidence:evidence});
+    facts.source_interface_projection_context=Some(PublishedSourceInterfaceContext{context_digest,fact_stamp,representation_stamp,representation_dependencies,raw_root_certificates,copy_evidence:evidence});
 }
 
 pub(crate) fn selected_capability_plan<'a>(target:&RustSlotShape,facts:&'a FactSet)
@@ -272,6 +295,7 @@ pub(crate) fn selected_capability_plan<'a>(target:&RustSlotShape,facts:&'a FactS
     let candidate=facts.source_interface_projection_plans.iter().find(|plan|
         plan.target_aliases.contains(ty)&&plan.target_dispatch==target.dispatch)?;
     let publication=facts.source_interface_projection_context.as_ref()?;
+    if !publication.raw_root_certificates.is_empty() && !catalog_has_source_frame(facts) {return None}
     if !catalog_is_leased(facts)&&publication.fact_stamp!=current_fact_stamp(facts) {return None}
     Some(candidate)
 }
@@ -380,6 +404,7 @@ pub struct PublishedSourceInterfaceContext {
     pub representation_stamp:String,
     pub representation_dependencies:Vec<JavaType>,
     pub copy_evidence:Vec<SourceInterfaceCopyEvidence>,
+    pub(crate) raw_root_certificates:Vec<crate::representation_lowering::RawRootInterfaceHeaderCertificate>,
 }
 fn digest(value:&str)->String {
     use std::hash::{Hash,Hasher};
@@ -531,6 +556,8 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
 thread_local! {
     static ACTIVE_CATALOG_LEASES:std::cell::RefCell<std::collections::HashMap<usize,usize>>=
         std::cell::RefCell::new(std::collections::HashMap::new());
+    static ACTIVE_SOURCE_CATALOG_FRAMES:std::cell::RefCell<std::collections::HashMap<(usize,usize),usize>>=
+        std::cell::RefCell::new(std::collections::HashMap::new());
     #[cfg(test)] static CATALOG_FACT_STAMP_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }
 /// Its immutable borrow makes mutation/move of this exact FactSet impossible
@@ -539,10 +566,21 @@ thread_local! {
 pub(crate) struct SourceInterfaceCatalogLease<'a> {
     facts:&'a FactSet,
     _representations:&'a RepresentationPlan,
+    _source_context:Option<(&'a Program, &'a crate::signature::SignaturePlan,
+        &'a crate::source_emission::SourceEmissionPlan)>,
     _not_send:std::marker::PhantomData<std::rc::Rc<()>>,
 }
 impl Drop for SourceInterfaceCatalogLease<'_> {
     fn drop(&mut self) {
+        if self._source_context.is_some() {
+            ACTIVE_SOURCE_CATALOG_FRAMES.with(|frames| {
+                let mut frames=frames.borrow_mut();
+                let key=(self.facts as *const FactSet as usize,self._representations as *const RepresentationPlan as usize);
+                if let Some(count)=frames.get_mut(&key) {
+                    *count-=1;if *count==0 {frames.remove(&key);}
+                }
+            });
+        }
         ACTIVE_CATALOG_LEASES.with(|leases| {
             let mut leases=leases.borrow_mut();let key=self.facts as *const FactSet as usize;
             if let Some(count)=leases.get_mut(&key) {
@@ -554,6 +592,46 @@ impl Drop for SourceInterfaceCatalogLease<'_> {
 fn catalog_is_leased(facts:&FactSet)->bool {
     ACTIVE_CATALOG_LEASES.with(|leases|leases.borrow().contains_key(&(facts as *const FactSet as usize)))
 }
+fn catalog_has_source_frame(facts:&FactSet)->bool {
+    let key=facts as *const FactSet as usize;
+    ACTIVE_SOURCE_CATALOG_FRAMES.with(|frames|frames.borrow().keys().any(|(fact,_)|*fact==key))
+}
+fn catalog_has_source_frame_for(facts:&FactSet,representations:&RepresentationPlan)->bool {
+    let key=(facts as *const FactSet as usize,representations as *const RepresentationPlan as usize);
+    ACTIVE_SOURCE_CATALOG_FRAMES.with(|frames|frames.borrow().contains_key(&key))
+}
+
+/// Revalidate the structured raw-header recipe before lending this exact
+/// immutable source/signature/emission context to expression-level consumers.
+/// Ordinary facts-only leases never bootstrap this source-dependent frame.
+pub(crate) fn acquire_catalog_lease_with_source_context<'a>(
+    facts:&'a FactSet, representations:&'a RepresentationPlan, program:&'a Program,
+    signatures:&'a crate::signature::SignaturePlan,
+    emission:&'a crate::source_emission::SourceEmissionPlan,
+)->Option<SourceInterfaceCatalogLease<'a>> {
+    let publication=facts.source_interface_projection_context.as_ref()?;
+    let mut all=Vec::new();declarations(&program.types,&mut all);
+    for certificate in &publication.raw_root_certificates {
+        let unique=|name:&str| {
+            let mut selected=all.iter().copied().filter(|ty|ty.name==name);
+            let owner=selected.next()?;selected.next().is_none().then_some(owner)
+        };
+        let current=crate::representation_lowering::certify_emitted_closed_root_interface_header(
+            unique(&certificate.root_name)?,unique(&certificate.interface_name)?,program,
+            facts,representations,signatures,emission)?;
+        if &current!=certificate {return None;}
+    }
+    // This check still runs for a new supplied context inside an existing
+    // frame. A valid outer borrow never blesses an omitted/changed emission.
+    let mut lease=acquire_catalog_lease_checked(facts,representations,true)?;
+    ACTIVE_SOURCE_CATALOG_FRAMES.with(|frames| {
+        *frames.borrow_mut().entry((facts as *const FactSet as usize,
+            representations as *const RepresentationPlan as usize)).or_default()+=1;
+    });
+    lease._source_context=Some((program,signatures,emission));
+    Some(lease)
+}
+
 fn current_representation_stamp(types:&[JavaType],representations:&RepresentationPlan)->String {
     let mut rows=types.iter().map(|ty|format!("{ty:?}:{:?}:{:?}",
         representations.dispatch_for(ty),match ty {JavaType::Named{name,..}=>Some(representations.storage_placement_for(name)),_=>None})).collect::<Vec<_>>();
@@ -564,15 +642,21 @@ fn current_representation_stamp(types:&[JavaType],representations:&Representatio
 /// final representation dependencies are checked here, never per expression.
 pub(crate) fn acquire_catalog_lease<'a>(facts:&'a FactSet,representations:&'a RepresentationPlan)
     ->Option<SourceInterfaceCatalogLease<'a>> {
+    acquire_catalog_lease_checked(facts,representations,false)
+}
+fn acquire_catalog_lease_checked<'a>(facts:&'a FactSet,representations:&'a RepresentationPlan,
+    source_context_replayed:bool)->Option<SourceInterfaceCatalogLease<'a>> {
     if facts.source_interface_projection_plans.is_empty(){return None}
     let context=facts.source_interface_projection_context.as_ref()?;
+    if !context.raw_root_certificates.is_empty() && !source_context_replayed
+        && !catalog_has_source_frame_for(facts,representations) {return None;}
     if context.representation_stamp!=current_representation_stamp(&context.representation_dependencies,representations)
         || (!catalog_is_leased(facts) && context.fact_stamp!=current_fact_stamp(facts))
     {return None}
     ACTIVE_CATALOG_LEASES.with(|leases| {
         *leases.borrow_mut().entry(facts as *const FactSet as usize).or_default()+=1;
     });
-    Some(SourceInterfaceCatalogLease{facts,_representations:representations,_not_send:std::marker::PhantomData})
+    Some(SourceInterfaceCatalogLease{facts,_representations:representations,_source_context:None,_not_send:std::marker::PhantomData})
 }
 #[cfg(test)]
 mod source_interface_positive_catalog_contracts {
@@ -774,5 +858,590 @@ mod typed_source_callback_header_contracts {
             let (_,facts,_reps,_signatures)=finalized(source);
             assert!(entry(&facts,"P").typed_callback_copy_contract.is_none(),"unproved/ambiguous creation must remain blocked: {source}");
         }
+    }
+}
+
+#[cfg(test)]
+mod raw_root_header_certificate_contracts {
+    use super::*;
+    const SOURCE: &str = include_str!("../tests/fixtures/RawRootHeaderCertificateProbe.java");
+    fn finalized() -> (
+        Program,
+        FactSet,
+        RepresentationPlan,
+        crate::signature::SignaturePlan,
+        crate::source_emission::SourceEmissionPlan,
+    ) {
+        finalized_source(SOURCE)
+    }
+    fn finalized_source(
+        source: &str,
+    ) -> (
+        Program,
+        FactSet,
+        RepresentationPlan,
+        crate::signature::SignaturePlan,
+        crate::source_emission::SourceEmissionPlan,
+    ) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(
+            !resolved.diagnostics.has_errors(),
+            "{:?}",
+            resolved.diagnostics
+        );
+        let program = resolved.program;
+        // This fixture has complete body-bearing inputs and no declaration-
+        // only summaries, matching the real single-source translation path.
+        let summaries = Program::default();
+        let semantic = crate::semantic_analysis::analyze_program(
+            &program,
+            &resolved.facts,
+            &FactSet::default(),
+        );
+        let mut facts = semantic.facts;
+        facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+            &program,
+            &semantic.usage,
+            &resolved.facts,
+        );
+        let mut reps = crate::representation::plan_representations(&program, &facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures = crate::signature::solve_signatures_and_provider_storage(
+            &program,
+            &mut reps,
+            &semantic.usage,
+            &mut facts,
+            &program,
+            None,
+        )
+        .into_parts()
+        .0;
+        reps.source_generic_allocations = signatures.source_generic_allocations.clone();
+        reps.install_hierarchy_products(&program, &signatures);
+        reps.record_certified_flattened_state_base_edges(&program, &summaries, &facts);
+        let mut emission = crate::source_emission::SourceEmissionPlan::default();
+        emission.add_program(&program);
+        publish_with_signature_context_and_emission_plan(
+            &program,
+            &summaries,
+            &mut facts,
+            &reps,
+            &signatures,
+            &emission,
+        );
+        (program, facts, reps, signatures, emission)
+    }
+    fn owner<'a>(program: &'a Program, leaf: &str) -> &'a TypeDecl {
+        let mut all = Vec::new();
+        declarations(&program.types, &mut all);
+        let mut matches = all
+            .into_iter()
+            .filter(|ty| ty.name == leaf || ty.name.ends_with(&format!(".{leaf}")));
+        let selected = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        selected
+    }
+    fn entry<'a>(facts: &'a FactSet, leaf: &str) -> &'a SourceInterfaceProjectionPlan {
+        facts.source_interface_projection_plans.iter().find(|plan|
+            matches!(&plan.target,JavaType::Named{name,..}if name==leaf||name.ends_with(&format!(".{leaf}")))).unwrap()
+    }
+    #[test]
+    fn genuine_raw_root_copy_requires_borrowed_source_frame_and_preserves_parent_gates() {
+        let (program, facts, reps, signatures, emission) = finalized();
+        let root = owner(&program, "Root");
+        assert_eq!(
+            reps.type_representation(&root.name).unwrap().provenance(),
+            crate::representation::RepresentationProvenance::ConservativeFallback,
+            "the real source hierarchy's fallback strategy is not source-ownership provenance"
+        );
+        assert!(
+            crate::representation_lowering::source_interface_canonical_header_impl_policy(
+                root, &facts, &reps
+            )
+            .is_none()
+        );
+        assert!(
+            !facts
+                .source_interface_projection_context
+                .as_ref()
+                .unwrap()
+                .raw_root_certificates
+                .is_empty()
+        );
+        let parent = entry(&facts, "Parent");
+        let child = entry(&facts, "Child");
+        assert!(parent.canonical_copy_contract.is_some());
+        assert!(selected_capability_plan(&parent.owned_shape, &facts).is_none());
+        assert!(acquire_catalog_lease(&facts, &reps).is_none());
+        let outer = acquire_catalog_lease_with_source_context(
+            &facts,
+            &reps,
+            &program,
+            &signatures,
+            &emission,
+        )
+        .unwrap();
+        let nested = acquire_catalog_lease(&facts, &reps).unwrap();
+        assert!(selected_capability_plan(&parent.owned_shape, &facts).is_some());
+        let mut erased = RustSlotShape::for_storage(JavaType::Named {
+            name: "java.lang.Object".into(),
+            args: vec![],
+        });
+        erased.dispatch = DispatchShape::ErasedObject;
+        assert!(matches!(
+            crate::source_interface_erasure::plan(&child.owned_shape, &erased, &facts),
+            crate::source_interface_erasure::TypedInterfaceErasure::Admitted(_)
+        ));
+        drop(outer);
+        assert!(
+            selected_capability_plan(&parent.owned_shape, &facts).is_none(),
+            "an ordinary nested lease cannot extend the source-frame grant"
+        );
+        assert!(acquire_catalog_lease(&facts, &reps).is_none());
+        drop(nested);
+    }
+    #[test]
+    fn source_frame_replays_each_current_context_and_cannot_transfer_to_facts_or_repr_clones() {
+        let (program, facts, reps, signatures, emission) = finalized();
+        let omitted = crate::source_emission::SourceEmissionPlan::default();
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &program,
+                &signatures,
+                &omitted
+            )
+            .is_none()
+        );
+        let outer = acquire_catalog_lease_with_source_context(
+            &facts,
+            &reps,
+            &program,
+            &signatures,
+            &emission,
+        )
+        .unwrap();
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &program,
+                &signatures,
+                &omitted
+            )
+            .is_none()
+        );
+        let cloned = facts.clone();
+        let cloned_reps = reps.clone();
+        assert!(selected_capability_plan(&entry(&cloned, "Parent").owned_shape, &cloned).is_none());
+        assert!(acquire_catalog_lease(&cloned, &reps).is_none());
+        assert!(acquire_catalog_lease(&facts, &cloned_reps).is_none());
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &cloned,
+                &reps,
+                &program,
+                &signatures,
+                &omitted
+            )
+            .is_none()
+        );
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &program,
+                &crate::signature::SignaturePlan::default(),
+                &emission
+            )
+            .is_none()
+        );
+        let (_, _, _, changed_signatures, _) =
+            finalized_source(&SOURCE.replace("int next()", "long next()"));
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &program,
+                &changed_signatures,
+                &emission
+            )
+            .is_none(),
+            "a matching owner name cannot lend a changed actual method ABI"
+        );
+        let mut changed = program.clone();
+        fn change(types: &mut [TypeDecl]) {
+            for ty in types {
+                if ty.name.ends_with("Root") {
+                    ty.modifiers.push(Modifier::Abstract);
+                }
+                for member in &mut ty.members {
+                    if let Member::Type(nested) = member {
+                        change(std::slice::from_mut(nested));
+                    }
+                }
+            }
+        }
+        change(&mut changed.types);
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &changed,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        let extra = crate::parser::parse_java_source("class UnrelatedHeaderContext {}").program;
+        let mut expanded = program.clone();
+        expanded.types.extend(extra.types);
+        let mut expanded_emission = emission.clone();
+        expanded_emission.add_program(&expanded);
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &expanded,
+                &signatures,
+                &expanded_emission
+            )
+            .is_some()
+        );
+        drop(outer);
+    }
+    #[test]
+    fn conservative_publication_and_wrong_emission_or_mapper_do_not_certify_raw_root() {
+        let (program, mut facts, reps, signatures, emission) = finalized();
+        let summaries = Program::default();
+        let mut mislabeled = facts.clone();
+        publish_with_signature_context_and_emission_plan(
+            &program,
+            &program,
+            &mut mislabeled,
+            &reps,
+            &signatures,
+            &emission,
+        );
+        assert!(
+            entry(&mislabeled, "Parent")
+                .canonical_copy_contract
+                .is_none(),
+            "body-bearing inputs mislabeled as summaries cannot certify inherited header replay"
+        );
+        assert!(
+            mislabeled
+                .source_interface_projection_context
+                .as_ref()
+                .unwrap()
+                .raw_root_certificates
+                .is_empty(),
+            "one blocked implementor prevents publishing a partial raw-root copy grant"
+        );
+        let leaf = owner(&program, "Leaf");
+        assert!(
+            mislabeled
+                .source_interface_projection_context
+                .as_ref()
+                .unwrap()
+                .copy_evidence
+                .iter()
+                .filter(|e| e.target == entry(&mislabeled, "Parent").target)
+                .any(|e| e.blockers.iter().any(|reason| reason.contains(&leaf.name)))
+        );
+        publish_with_signature_context(&program, &summaries, &mut facts, &reps, &signatures);
+        assert!(
+            facts
+                .source_interface_projection_context
+                .as_ref()
+                .unwrap()
+                .raw_root_certificates
+                .is_empty()
+        );
+        assert!(entry(&facts, "Parent").canonical_copy_contract.is_none());
+        publish_with_signature_context_and_emission_plan(
+            &program,
+            &summaries,
+            &mut facts,
+            &reps,
+            &signatures,
+            &crate::source_emission::SourceEmissionPlan::default(),
+        );
+        assert!(entry(&facts, "Parent").canonical_copy_contract.is_none());
+        let root = owner(&program, "Root");
+        let interface = owner(&program, "Parent");
+        let mut mapped = facts.clone();
+        mapped
+            .external_crate_type_mapping_facts
+            .push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: root.name.clone(),
+                rust_type_name: "ForeignRoot".into(),
+                reference_identity_method: None,
+                provenance: crate::facts::FactProvenance::UserOverride,
+            });
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &mapped,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+    }
+    #[test]
+    fn raw_root_producer_rejects_bodyless_selected_method_wrong_variant_and_ambiguous_owner() {
+        let (program, facts, reps, signatures, emission) = finalized();
+        let root = owner(&program, "Root");
+        let interface = owner(&program, "Parent");
+        let mut missing_source = facts.clone();
+        missing_source.type_capability_overrides.retain(|fact| {
+            !(fact.provenance == crate::facts::FactProvenance::ParsedSource
+                && fact.type_name == root.name)
+        });
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &missing_source,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        let actual_source = facts
+            .type_capability_overrides
+            .iter()
+            .find(|fact| {
+                fact.provenance == crate::facts::FactProvenance::ParsedSource
+                    && fact.type_name == root.name
+            })
+            .unwrap()
+            .clone();
+        let mut ambiguous_source = facts.clone();
+        ambiguous_source
+            .type_capability_overrides
+            .push(actual_source.clone());
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &ambiguous_source,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        let mut false_source = missing_source.clone();
+        let mut incorrect = actual_source;
+        incorrect.implements.clear();
+        false_source.type_capability_overrides.push(incorrect);
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &false_source,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        let mut foreign_source = missing_source.clone();
+        let mut foreign = facts
+            .type_capability_overrides
+            .iter()
+            .find(|fact| {
+                fact.provenance == crate::facts::FactProvenance::ParsedSource
+                    && fact.type_name == root.name
+            })
+            .unwrap()
+            .clone();
+        foreign.type_name = "foreign.Root".into();
+        foreign_source.type_capability_overrides.push(foreign);
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &foreign_source,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        fn alter_origin(
+            types: &mut [TypeDecl],
+            replacement: Option<crate::original_java_authority::OriginalDeclarationId>,
+        ) {
+            for ty in types {
+                if ty.name.ends_with(".Root") {
+                    ty.source_names.as_mut().unwrap().original_declaration = replacement.clone();
+                }
+                for member in &mut ty.members {
+                    if let Member::Type(nested) = member {
+                        alter_origin(std::slice::from_mut(nested), replacement.clone());
+                    }
+                }
+            }
+        }
+        for replacement in [
+            None,
+            interface
+                .source_names
+                .as_ref()
+                .unwrap()
+                .original_declaration
+                .clone(),
+        ] {
+            let mut forged = program.clone();
+            alter_origin(&mut forged.types, replacement);
+            assert!(
+                crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                    owner(&forged, "Root"),
+                    owner(&forged, "Parent"),
+                    &forged,
+                    &facts,
+                    &reps,
+                    &signatures,
+                    &emission
+                )
+                .is_none()
+            );
+        }
+        let copied_root = root.clone();
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                &copied_root,
+                interface,
+                &program,
+                &facts,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none(),
+            "a structurally cloned declaration is not current selected membership"
+        );
+        let mut changed = program.clone();
+        fn erase_body(types: &mut [TypeDecl]) {
+            for ty in types {
+                for member in &mut ty.members {
+                    match member {
+                        Member::Method(method)
+                            if ty.name.ends_with("Root") && method.name == "next" =>
+                        {
+                            method.body = None
+                        }
+                        Member::Type(nested) => erase_body(std::slice::from_mut(nested)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        erase_body(&mut changed.types);
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                owner(&changed, "Root"),
+                owner(&changed, "Parent"),
+                &changed,
+                &facts,
+                &reps,
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+        let mut ambiguous = emission.clone();
+        let raw = crate::item_assembly::rust_use_name_for_source_type(root);
+        let foreign = crate::parser::parse_java_source(&format!("class {raw} {{}}"));
+        ambiguous.add_program(&foreign.program);
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &facts,
+                &reps,
+                &signatures,
+                &ambiguous
+            )
+            .is_none()
+        );
+        // A representation with no current raw-root variant cannot borrow a
+        // source owner's naming/emission certificate from another context.
+        assert!(
+            crate::representation_lowering::certify_emitted_closed_root_interface_header(
+                root,
+                interface,
+                &program,
+                &facts,
+                &RepresentationPlan::default(),
+                &signatures,
+                &emission
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn inherited_default_contract_is_replayed_from_actual_emitted_owner() {
+        let source = SOURCE.replace(
+            "interface Parent { int next(); }",
+            "interface Parent { int next(); default int twice(){return next()+next();} }",
+        );
+        let (program, facts, reps, signatures, emission) = finalized_source(&source);
+        assert!(entry(&facts, "Parent").canonical_copy_contract.is_some());
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &program,
+                &signatures,
+                &emission
+            )
+            .is_some()
+        );
+        let mut changed = program.clone();
+        fn change_default(types: &mut [TypeDecl]) {
+            for ty in types {
+                for member in &mut ty.members {
+                    match member {
+                        Member::Method(method) if method.name == "twice" => {
+                            method.throws.push(JavaType::Named {
+                                name: "java.lang.Exception".into(),
+                                args: vec![],
+                            })
+                        }
+                        Member::Type(nested) => change_default(std::slice::from_mut(nested)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        change_default(&mut changed.types);
+        assert!(
+            acquire_catalog_lease_with_source_context(
+                &facts,
+                &reps,
+                &changed,
+                &signatures,
+                &emission
+            )
+            .is_none(),
+            "changed selected default declaration cannot replay its old header recipe"
+        );
     }
 }

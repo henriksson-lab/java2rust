@@ -6021,6 +6021,16 @@ fn source_override_native_paths(
             {
                 paths.native.insert(path.clone());
             }
+            JavaType::Named { name, args }
+                if !(args.is_empty() && type_params.contains(name))
+                    && EffectiveFacts::new(facts).native_erased_object_carrier(&ty) =>
+            {
+                // Object's allocation domain selects its erased reference
+                // header. Join an actual producer requirement across the
+                // override slot before erasure loses the original Send/Sync
+                // proof; never promote arbitrary already-erased Any here.
+                paths.native.insert(path.clone());
+            }
             JavaType::Named { name, args } if args.is_empty() && type_params.contains(name) => {
                 // Specialization can make this value (or a child below it)
                 // a native allocation. Keep the declaration's physical
@@ -44913,5 +44923,99 @@ mod binding_call_result_resolver_cache_contracts {
         assert!(internal_call_return_constraints_for_binding(&state, body, assigned.call.name(), assigned.call.boundary(), binding, Some("Use"), None,
             &mut BindingCallResultResolverCache::default()).is_empty(),
             "a nonempty canonical assignment witness suppresses compatibility fallback even when its callee is absent");
+    }
+}
+
+#[cfg(test)]
+mod erased_override_allocation_contracts {
+    use super::*;
+
+    #[test]
+    fn erased_object_paths_require_native_identity_and_keep_exact_nested_and_binder_paths() {
+        let facts = FactSet::default();
+        for spelling in ["Object", "java.lang.Object"] {
+            let ty = crate::parser::parse_hierarchy_type(spelling);
+            let paths = source_override_native_paths(&ty, &facts, &[]);
+            assert!(paths.contains(&[]), "native erased header {spelling}");
+            assert!(!paths.contains(&[0]), "Object is not an arbitrary generic subtree");
+        }
+        let nested = crate::parser::parse_hierarchy_type("List<java.lang.Object>");
+        let paths = source_override_native_paths(&nested, &facts, &[]);
+        assert!(paths.contains(&[]) && paths.contains(&[0]));
+        assert!(!paths.contains(&[0, 0]) && !paths.contains(&[1]));
+        let binder = source_override_native_paths(
+            &crate::parser::parse_hierarchy_type("Object"), &facts, &["Object".into()],
+        );
+        assert!(binder.type_variables.contains(&Vec::new()));
+        assert!(!binder.native.contains(&Vec::new()));
+        assert!(binder.contains(&[0, 1]), "declared binder retains specialization paths");
+
+        let parsed = crate::parser::parse_java_source("class Object {} class Uses { Object value; }");
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let semantic = crate::semantic_analysis::analyze_program(
+            &resolved.program, &resolved.facts, &FactSet::default(),
+        );
+        let source = crate::parser::parse_hierarchy_type("Object");
+        assert!(!EffectiveFacts::new(&semantic.facts).native_erased_object_carrier(&source),
+            "actual parsed source Object must own its name");
+        assert!(!source_override_native_paths(&source, &semantic.facts, &[]).contains(&[]));
+        assert!(source_override_native_paths(
+            &crate::parser::parse_hierarchy_type("java.lang.Object"), &semantic.facts, &[],
+        ).contains(&[]), "explicit original JDK owner remains distinct");
+    }
+
+    #[test]
+    fn erased_override_topology_joins_actual_param_and_nullable_return_demands_without_forcing_sync() {
+        let parsed = crate::parser::parse_java_source(r#"
+interface Parent { Object encode(Object value); }
+interface Child extends Parent { Object encode(Object value); }
+class Retaining implements Child { public Object encode(Object value) { return value; } }
+class Plain implements Parent { public Object encode(Object value) { return value; } }
+"#);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let facts = FactSet::default();
+        let mut state = collect_signature_constraints(&resolved.program, &UsageFacts::default(), &facts);
+        let topology = build_source_override_constraint_topology(&state, &resolved.program, &facts);
+        let keys = resolved.program.types.iter().map(|owner| {
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) => Some(method), _ => None,
+            }).unwrap();
+            MethodKey::source_method(owner, method)
+        }).collect::<Vec<_>>();
+        assert_eq!(keys.len(), 4);
+        let allocation = SignatureConstraint::RequiredNativeAllocation(
+            crate::storage_strategy::StoragePlacement::new(true, true, true),
+        );
+        let nullable = SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull);
+        let mut no_demand = state.clone();
+        while equalize_source_override_nullability_constraints_with_topology(&mut no_demand, &topology) {}
+        for key in &keys {
+            let method = no_demand.methods.get(key).unwrap();
+            assert!(!method.params[0].contains(&allocation));
+            assert!(!method.return_constraints.contains(&allocation));
+        }
+        let retaining = keys.iter().find(|key| key.type_name() == "Retaining").unwrap();
+        let method = state.methods.get_mut(retaining).unwrap();
+        method.params[0].extend([allocation.clone(), nullable.clone()]);
+        method.return_constraints.extend([allocation.clone(), nullable.clone()]);
+        let mut rounds = 0;
+        while equalize_source_override_nullability_constraints_with_topology(&mut state, &topology) {
+            rounds += 1; assert!(rounds < 8, "finite monotone override closure");
+        }
+        assert!(rounds > 0);
+        for key in &keys {
+            let method = state.methods.get(key).unwrap();
+            for constraints in [&method.params[0], &method.return_constraints] {
+                assert!(constraints.contains(&allocation), "same inherited erased slot {key:?}");
+                assert!(constraints.contains(&nullable), "Java null envelope remains joined {key:?}");
+                assert_eq!(constraints.iter().filter(|value| *value == &allocation).count(), 1);
+            }
+        }
+        let sealed = state.clone();
+        assert!(!equalize_source_override_nullability_constraints_with_topology(&mut state, &topology));
+        assert_eq!(state, sealed, "stable saturated contract, no emission-time widening");
     }
 }

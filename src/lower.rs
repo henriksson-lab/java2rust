@@ -679,10 +679,15 @@ pub(crate) fn lower_program_with_semantic_plans_support_context_and_callable_con
         let mut diagnostics=diagnostics;diagnostics.error("original_string_type_binding_pending",reason);
         return LoweredProgram::new(RustFile::default(),diagnostics);
     }
-    // Private pipeline contract: facts, support source and representations
-    // belong to the same final canonical context published by lib.rs.
+    // Validate source-dependent interface copy contracts against the same
+    // immutable context that published them. Do this before the per-file
+    // emission inventory is extended below: omitted owners cannot gain proof
+    // merely because this file happens to be lowered now.
     let _source_interface_catalog_lease =
-        crate::source_interface_projection::acquire_catalog_lease(facts, representations);
+        crate::source_interface_projection::acquire_catalog_lease_with_source_context(
+            facts, representations, support_local_type_program, signatures,
+            callable_context.source_emission.as_ref(),
+        );
     let mut untrusted_catalog_facts=None;
     if facts.source_interface_projection_context.is_some()
         && !facts.source_interface_projection_plans.is_empty()
