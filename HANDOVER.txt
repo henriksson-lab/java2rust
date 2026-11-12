@@ -1,3 +1,39 @@
+Current checkpoint — 2026-11-12, captured inherited camelCase field locations verified
+
+Goal ACTIVE; ALL EIGHT acceptance remains incomplete. General source-field
+assignment capture now matches original Java declaration spelling through the
+complete known source-class lineage. It preserves nearest same-name hiding,
+including static declarations, and rejects distinct Java spellings that collide
+in downstream storage naming. Missing original syntax cannot invent a camelCase
+alias. This repairs inherited compound statements, compound result expressions
+and chained assignment locations while retaining receiver identity and aliases.
+A broader declaration-receipt storage naming contract remains future work;
+normalization collisions are not claimed as supported by this batch.
+
+Fresh frozen source c1abaae7 has2964 files/1771Java. Root39588 directly reaped0:
+Cargo compile plus6 focused library tests and2 executable original-Java/generated-
+Rust2021 integration tests PASS. Fixtures exercise actual Local borrow_mut and
+shared Sync lock storage, inherited bodies, aliases and assignment result values.
+Actual OPT0/debug0 producer b1353bca, matchingrlib a289200f/rmeta06f84f73. Frozen,
+main tracked+explicit new files, registry and artifact bookends match. Root owner
+bd419e60 and results e7138309 are undera95-captured-field-root-r1. Independent
+postseal verified2964 source descriptors,1739 registry files,6 physical artifacts,
+5 actual Cargo roles and exact observed test sets. No full Codec support inferred.
+
+R7 runtime125 completed:117PASS/8semanticFAIL/0infra/0unrun, all workers joined.
+Root60039 directly reaped0; result8620df32/rootowner ec5ec5da. Known remaining
+families: interface headers/clone casts4, formatter behavior3, erased-array access1.
+Independent review checked125 saved case reports/logs and55 producer snapshots;
+the4116-row whole-output census was not independently rehashed. Acceptance false.
+
+Codec80 frozen801a emission completed (all80); generated crate assembly remains
+live under B-owned17010, with no Rust compiler result yet. Actual signature arm
+profile: call_result_to_binding444734ms of449742ms propagation (~98.9%); call_site
+2028ms. Optimize from this evidence, not an earlier call-site static hypothesis.
+The old later3 baseline remains root-owned25685; do not replace its frozen epoch.
+
+Previous checkpoint follows; its pending field/runtime status is superseded above.
+
 Current checkpoint — 2026-11-12, indexed original TYPE observations
 
 Goal ACTIVE; ALL EIGHT acceptance remains incomplete. This commit is an

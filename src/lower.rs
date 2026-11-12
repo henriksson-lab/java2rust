@@ -48303,6 +48303,90 @@ fn lower_assignment_place_for_stmt(
 }
 
 
+/// Read-only original spelling is syntax evidence, not a field capability.
+/// A stale/current declaration rename may not borrow another raw field token.
+fn captured_source_field_original_name(field: &FieldDecl) -> Option<&str> {
+    let original = field.original_type_use.as_ref()?.declaration().original_name();
+    (crate::parser::expression_identifier_name(original) == field.name).then_some(original)
+}
+
+/// Match the original Java token as well as its parser declaration identifier.
+/// Never mistake a differently spelled Java field for a hiding declaration.
+/// Static declarations are included so genuine Java hiding still wins first.
+fn captured_source_direct_field<'a>(
+    owner: &'a TypeDecl, original_name: &str,
+) -> Result<Option<&'a FieldDecl>, ()> {
+    if original_name.contains('.') { return Ok(None); }
+    let declared_name = crate::parser::expression_identifier_name(original_name);
+    let candidates = owner.members.iter().filter_map(|member| match member {
+        Member::Field(field) if field.name == declared_name => Some(field),
+        _ => None,
+    }).collect::<Vec<_>>();
+    // Distinct source fields sharing one physical declaration key need a
+    // separate naming/layout contract. A raw name alone cannot repair it.
+    if candidates.len() > 1 { return Err(()); }
+    let Some(field) = candidates.first().copied() else { return Ok(None); };
+    match captured_source_field_original_name(field) {
+        Some(original) => Ok((original == original_name).then_some(field)),
+        // Legacy synthetic fields retain only their literal identity. They
+        // cannot acquire a new camelCase alias without an original syntax ID.
+        None => Ok((field.original_type_use.is_none() && field.name == original_name).then_some(field)),
+    }
+}
+
+/// Existing projection consumers still allocate a name from the receiver and
+/// token. Until they carry the declaring-field receipt end to end, reject a
+/// cross-lineage normalized collision even when raw selection is unambiguous.
+fn captured_source_field_lineage_names_are_unambiguous(lineage: &[&TypeDecl], original_name: &str) -> bool {
+    let normalized = crate::parser::to_snake_case(original_name);
+    let mut spelling: Option<&str> = None;
+    let mut count = 0;
+    let mut missing_origin = false;
+    for owner in lineage {
+        for member in &owner.members {
+            let Member::Field(field) = member else { continue };
+            if crate::parser::to_snake_case(&field.name) != normalized { continue; }
+            count += 1;
+            match captured_source_field_original_name(field) {
+                Some(original) => {
+                    if spelling.is_some_and(|old| old != original) { return false; }
+                    spelling = Some(original);
+                },
+                None => missing_origin = true,
+            }
+        }
+    }
+    !missing_origin || count <= 1
+}
+
+fn captured_source_field_lineage<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<Vec<&'a TypeDecl>> {
+    captured_source_field_lineage_in_programs(owner,
+        &source_super_constructor_inherited_context_programs(ctx),
+        |name| find_preferred_emitted_context_type_by_key(ctx, name))
+}
+fn captured_source_field_lineage_in_programs<'a>(owner: &'a TypeDecl, programs: &[&'a Program],
+    preferred: impl Fn(&str) -> Option<&'a TypeDecl>) -> Option<Vec<&'a TypeDecl>> {
+    let mut lineage = vec![owner];
+    let mut visited = std::collections::HashSet::from([owner.name.clone()]);
+    let mut current = owner;
+    while let Some(parent_ref) = current.extends.as_deref() {
+        let mut found: Option<&TypeDecl> = None;
+        for program in programs {
+            let Some(candidate) = crate::inherited_members::find_type_decl_for_owner_context(program, &current.name, parent_ref) else { continue };
+            if found.is_some_and(|old| old.name != candidate.name || old.source_names != candidate.source_names) { return None; }
+            found = Some(candidate);
+        }
+        // No source declaration means there is no further captured source
+        // field candidate. External fields remain outside this source route.
+        let Some(found) = found else { break };
+        let parent = preferred(&found.name)?;
+        if parent.kind != TypeKind::Class || !visited.insert(parent.name.clone()) { return None; }
+        lineage.push(parent);
+        current = parent;
+    }
+    Some(lineage)
+}
+
 /// Capture only a genuine source instance-field location. No field read/null
 /// check happens in this prelude: Plain stores check after the RHS; Compound
 /// dispatch reads this captured target before the RHS in a separate short scope.
@@ -48345,35 +48429,18 @@ fn capture_source_field_assignment_place(
         name: &str,
         ctx: LowerCtx<'a>,
     ) -> Option<(&'a TypeDecl, &'a FieldDecl)> {
-        // A directly declared static field hides an inherited instance field.
-        // Return it here, then decline below so the common static branch owns it.
-        let mut direct = owner.members.iter().filter_map(|member| match member {
-            Member::Field(field) if field.name == name => Some(field),
-            _ => None,
-        });
-        if let Some(field) = direct.next() {
-            return direct.next().is_none().then_some((owner, field));
+        if name.contains('.') { return None; }
+        let lineage = captured_source_field_lineage(owner, ctx)?;
+        if !captured_source_field_lineage_names_are_unambiguous(&lineage, name) { return None; }
+        // Walk nearest to farthest, including static declarations. The first
+        // same-Java-name declaration owns hiding; the instance-only gate below
+        // must decline a selected static field rather than reach past it.
+        for declaring in lineage {
+            if let Some(field) = captured_source_direct_field(declaring, name).ok()? {
+                return Some((declaring, field));
+            }
         }
-        let programs = source_super_constructor_inherited_context_programs(ctx);
-        let inherited =
-            crate::inherited_members::inherited_instance_field_refs_for_type_in_programs(
-                owner, &programs,
-            );
-        let mut selected = inherited.iter().filter(|entry| entry.field().name == name);
-        let entry = selected.next()?;
-        if selected.next().is_some() {
-            return None;
-        }
-        let declaring = find_preferred_emitted_context_type_by_key(ctx, entry.declaring_type())?;
-        let mut current = declaring.members.iter().filter_map(|member| match member {
-            Member::Field(field) if field.name == name => Some(field),
-            _ => None,
-        });
-        let field = current.next()?;
-        if current.next().is_some() || field != entry.field() {
-            return None;
-        }
-        Some((declaring, field))
+        None
     }
     fn matching_header_loan(
         actual: &RustType,
@@ -150814,5 +150881,107 @@ mod prepared_original_callable_replay_contracts {
         assert!(detached.prepared_original_types.is_none(),"legacy/raw entry points retain no replay authority");
         let mut changed=prepared.namespace().clone();changed.imports.clear();
         assert!(crate::resolve::source_symbols_from_prepared_original_types(&changed,prepared.clone()).is_err(),"do not relax exact original namespace matching to make transport succeed");
+    }
+}
+
+#[cfg(test)]
+mod captured_source_field_name_contracts {
+    use super::*;
+    fn owner(source: &str) -> TypeDecl {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        parsed.program.types.into_iter().next().unwrap()
+    }
+    #[test]
+    fn captured_field_query_uses_declaration_identifier_and_preserves_hiding_and_collisions() {
+        let ty = owner("class Fields { int readPos; int readOther; int otherReadPos; static int READ_POS; int ReadPos; int type; }");
+        assert_eq!(captured_source_direct_field(&ty, "readPos").unwrap().unwrap().name, "read_pos");
+        assert_eq!(captured_source_direct_field(&ty, "readOther").unwrap().unwrap().name, "read_other");
+        assert_eq!(captured_source_direct_field(&ty, "READ_POS").unwrap().unwrap().name, "READ_POS");
+        assert!(captured_source_direct_field(&ty, "READ_POS").unwrap().unwrap().modifiers.contains(&Modifier::Static),
+            "a declared static field must be selected before the instance-only gate, never bypassed for an inherited field");
+        assert_eq!(captured_source_direct_field(&ty, "ReadPos").unwrap().unwrap().name, "ReadPos");
+        assert_eq!(captured_source_direct_field(&ty, "type").unwrap().unwrap().name, "type");
+        assert!(captured_source_direct_field(&ty, "missingField").unwrap().is_none());
+        assert!(captured_source_direct_field(&ty, "other.readPos").unwrap().is_none(), "a foreign owner-qualified path is not a declaration token");
+        let collision = owner("class Fields { int readPos; int read_pos; }");
+        for name in ["readPos", "read_pos"] { assert!(captured_source_direct_field(&collision, name).is_err(),
+            "normalization collision cannot select a first declaration: {name}"); }
+        let hidden = owner("class Hidden { static int readPos; }");
+        assert!(captured_source_direct_field(&hidden, "readPos").unwrap().unwrap().modifiers.contains(&Modifier::Static));
+    }
+    #[test]
+    fn captured_field_query_rejects_cross_lineage_aliases_and_keeps_java_hiding() {
+        for source in [
+            "class Base { int readPos; } class Derived extends Base { int read_pos; }",
+            "class Base { int read_pos; } class Derived extends Base { int readPos; }",
+            "class Base { static int readPos; } class Derived extends Base { int read_pos; }",
+            "class Base { int readPos; } class Derived extends Base { static int read_pos; }",
+            "class Grand { static int readPos; } class Base extends Grand {} class Derived extends Base { int read_pos; }",
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors());
+            let child = parsed.program.types.iter().find(|ty| ty.name == "Derived").unwrap();
+            let lineage = captured_source_field_lineage_in_programs(child, &[&parsed.program],
+                |name| parsed.program.types.iter().find(|ty| ty.name == name))
+                .expect("complete source class lineage including static-only ancestors");
+            for query in ["readPos", "read_pos"] {
+                assert!(!captured_source_field_lineage_names_are_unambiguous(&lineage, query),
+                    "projection consumers cannot re-select another raw field by a coincidentally equal Rust key: {source} / {query}");
+            }
+            let direct = captured_source_direct_field(child, "readPos").unwrap();
+            if source.ends_with("{ int read_pos; }") || source.ends_with("{ static int read_pos; }") {
+                assert!(direct.is_none(), "a raw-different direct declaration must not hide the base Java field");
+            }
+        }
+        for source in [
+            "class Base { int readPos; } class Derived extends Base { int readPos; }",
+            "class Base { int readPos; } class Derived extends Base { static int readPos; }",
+            "class Grand { int readPos; } class Base extends Grand { static int readPos; } class Derived extends Base {}",
+        ] {
+            let parsed = crate::parser::parse_java_source(source);
+            let child = parsed.program.types.iter().find(|ty| ty.name == "Derived").unwrap();
+            let lineage = captured_source_field_lineage_in_programs(child, &[&parsed.program],
+                |name| parsed.program.types.iter().find(|ty| ty.name == name)).unwrap();
+            assert!(captured_source_field_lineage_names_are_unambiguous(&lineage, "readPos"), "same raw Java name preserves genuine hiding");
+            let (declaring, selected) = lineage.iter().find_map(|owner| captured_source_direct_field(owner, "readPos").unwrap().map(|field| (*owner, field))).unwrap();
+            assert_eq!(declaring.name, if child.members.is_empty() { "Base" } else { "Derived" });
+            assert_eq!(captured_source_field_original_name(selected), Some("readPos"));
+            assert_eq!(selected.modifiers.contains(&Modifier::Static), source.contains("static"), "static hiding cannot be skipped to an instance ancestor");
+        }
+        let mut synthetic = owner("class Fields { int readPos; }");
+        let Member::Field(field) = &mut synthetic.members[0] else { unreachable!() };
+        field.original_type_use = None;
+        assert!(captured_source_direct_field(&synthetic, "readPos").unwrap().is_none(), "missing origin cannot create a new camelCase alias");
+        assert!(captured_source_direct_field(&synthetic, "read_pos").unwrap().is_some(), "literal legacy identity remains available");
+    }
+    #[test]
+    fn captured_camel_case_compound_and_chained_inherited_bodies_keep_writable_locations() {
+        for source in [
+            include_str!("../tests/fixtures/CapturedCamelCaseLocationProbe.java"),
+            include_str!("../tests/fixtures/CapturedCamelCaseSyncLocationProbe.java"),
+        ] {
+            let output = crate::translate_source(source);
+            assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+            assert!(!output.rust.contains("compound statement lacks a proved captured Java location/storage contract"));
+            // Locate the inherited destination owner, not an identically named
+            // runtime helper or the original base method implementation.
+            let owner = if source.contains("class CapturedCamelCaseSyncLocationProbe") {
+                "CapturedCamelCaseSyncLocationProbe_Derived"
+            } else { "CapturedCamelCaseLocationProbe_Derived" };
+            let header = format!("impl {owner} {{");
+            let derived = output.rust.find(&header).expect("actual inherited source owner implementation");
+            let text = &output.rust[derived + header.len()..];
+            let consume = text.find("pub fn consume(").expect("actual inherited method");
+            let text = &text[consume..];
+            let end = text.find("\n    pub fn ").unwrap_or(text.len());
+            let method = &text[..end];
+            assert!(method.contains("__java_assignment_source_owner"), "capture the owning Java receiver before updating its camelCase field: {method}");
+            assert!(method.contains("read_pos") && method.contains("__java_compound_old"), "{method}");
+            assert!(method.contains(if source.contains("class CapturedCamelCaseSyncLocationProbe") { ".lock()" } else { ".borrow_mut()" }),
+                "exercise the actual Sync/Local source storage domain rather than merely two source labels: {method}");
+            assert!(!method.contains("compile_error!"), "{method}");
+            assert!(!output.rust.contains(".read_pos }) ="), "a completed field read cannot be reused as an assignment place");
+        }
     }
 }
