@@ -5,6 +5,8 @@ use crate::java_ir::*;
 use std::{borrow::Cow, collections::HashMap};
 
 type Substitutions = HashMap<String, JavaType>;
+// Not a legal Java identifier; it can never substitute a user declaration.
+const ORIGINAL_SCOPE_BOUNDARY: &str = "\0original-anonymous-scope-boundary";
 
 pub(crate) fn rename_class_parameter(declaration: &mut TypeDecl, index: usize, new_name: String) {
     rename_class_parameter_in_value_scope(
@@ -222,6 +224,63 @@ pub(crate) fn bind_original_qualified_string_residual(member: &mut Member, selec
 }
 pub(crate) fn taint_unproved_original_string_residual(member: &mut Member) {
     original_string_member_residual(member, &HashMap::from([(TAINT_STRING_TYPES.into(), JavaType::Void)]));
+}
+/// An enclosing proof never enters an independently owned anonymous body.
+/// Constructor bases/qualifiers/arguments remain in the enclosing scope.
+pub(crate) fn bind_original_string_residual_scoped(member: &mut Member, selected: &JavaType, qualified: bool) {
+    let key = if qualified { QUALIFIED_STRING_TYPE } else { PARSED_STRING_TYPE };
+    original_string_member_residual(member, &HashMap::from([
+        (key.into(), selected.clone()), (ORIGINAL_SCOPE_BOUNDARY.into(), JavaType::Void),
+    ]));
+}
+pub(crate) fn taint_unproved_original_string_residual_scoped(member: &mut Member) {
+    original_string_member_residual(member, &HashMap::from([
+        (TAINT_STRING_TYPES.into(), JavaType::Void), (ORIGINAL_SCOPE_BOUNDARY.into(), JavaType::Void),
+    ]));
+}
+
+/// Visit construction roots in this lexical member only. Each callback owns
+/// its body; walking it again with the enclosing member's context is forbidden.
+pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &mut impl FnMut(&mut Expr)) {
+    fn expression(value: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
+        if matches!(value, Expr::New { body: Some(_), .. }) { visit(value); }
+        match value {
+            Expr::FieldAccess(v, _) | Expr::Unary { expr: v, .. } | Expr::Cast { expr: v, .. } | Expr::InstanceOf { expr: v, .. } => expression(v, visit),
+            Expr::ArrayAccess(a, b) | Expr::Binary { left: a, right: b, .. } => { expression(a, visit); expression(b, visit); },
+            Expr::ArrayCreation { dimensions, initializer, .. } => { for v in dimensions { expression(v, visit); } if let Some(values) = initializer { for v in values { expression(v, visit); } } },
+            Expr::ArrayInitializer(values) => for v in values { expression(v, visit); },
+            Expr::Ternary { condition, then_expr, else_expr } => { expression(condition, visit); expression(then_expr, visit); expression(else_expr, visit); },
+            Expr::Switch { selector, cases } => { expression(selector, visit); for case in cases { for label in &mut case.labels { if let SwitchLabel::Expr(v) = label { expression(v, visit); } } expression(&mut case.value, visit); } },
+            Expr::Call { receiver, args, .. } => { if let Some(v) = receiver { expression(v, visit); } for v in args { expression(v, visit); } },
+            Expr::New { qualifier, args, .. } => { if let Some(v) = qualifier { expression(v, visit); } for v in args { expression(v, visit); } },
+            Expr::Lambda { body, .. } => match body { LambdaBody::Expr(v) => expression(v, visit), LambdaBody::Block(b) => block_roots(b, visit) },
+            Expr::MethodReference { receiver, .. } => if let Some(v) = receiver { expression(v, visit); },
+            Expr::Literal(_) | Expr::Var(_) | Expr::This | Expr::Super | Expr::ClassLiteral(_) | Expr::Unsupported { .. } | Expr::Raw(_) => {},
+        }
+    }
+    fn statement(value: &mut Stmt, visit: &mut impl FnMut(&mut Expr)) {
+        match value {
+            Stmt::VarDecl { initializer, .. } | Stmt::Return(initializer) => if let Some(v) = initializer { expression(v, visit); },
+            Stmt::Assign { target, value } => { expression(target, visit); expression(value, visit); },
+            Stmt::Expr(v) | Stmt::Throw(v) => expression(v, visit),
+            Stmt::If { condition, then_block, else_block } => { expression(condition, visit); block_roots(then_block, visit); if let Some(b) = else_block { block_roots(b, visit); } },
+            Stmt::While { condition, body, .. } | Stmt::DoWhile { condition, body, .. } => { expression(condition, visit); block_roots(body, visit); },
+            Stmt::For { init, condition, update, body, .. } => { for v in init { statement(v, visit); } if let Some(v) = condition { expression(v, visit); } for v in update { expression(v, visit); } block_roots(body, visit); },
+            Stmt::EnhancedFor { iterable, body, .. } => { expression(iterable, visit); block_roots(body, visit); },
+            Stmt::Switch { selector, cases } => { expression(selector, visit); for case in cases { for label in &mut case.labels { if let SwitchLabel::Expr(v) = label { expression(v, visit); } } for v in &mut case.statements { statement(v, visit); } } },
+            Stmt::Try { resources, body, catches, finally_block } => { for v in resources { statement(v, visit); } block_roots(body, visit); for c in catches { block_roots(&mut c.body, visit); } if let Some(b) = finally_block { block_roots(b, visit); } },
+            Stmt::ConstructorInvocation { args, .. } => for v in args { expression(v, visit); },
+            Stmt::Block(b) | Stmt::LabeledBlock { body: b, .. } => block_roots(b, visit),
+            Stmt::LocalType(_) | Stmt::Break(_) | Stmt::Continue(_) | Stmt::Unsupported(_) => {},
+        }
+    }
+    fn block_roots(body: &mut Block, visit: &mut impl FnMut(&mut Expr)) { for v in &mut body.statements { statement(v, visit); } }
+    match member {
+        Member::Field(f) => if let Some(v) = &mut f.initializer { expression(v, visit); },
+        Member::Method(m) => if let Some(b) = &mut m.body { block_roots(b, visit); },
+        Member::Constructor(c) => if let Some(b) = &mut c.body { block_roots(b, visit); },
+        Member::Type(_) | Member::Unsupported { .. } => {},
+    }
 }
 fn original_string_member_residual(item: &mut Member, substitutions: &Substitutions) {
     original_string_member_residual_in_value_scope(item, substitutions, &crate::types::TypeEnv::new());
@@ -785,7 +844,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             for value in args {
                 expr(value, substitutions, values);
             }
-            if let Some(body) = body {
+            if let Some(body) = body.as_mut().filter(|_| !substitutions.contains_key(ORIGINAL_SCOPE_BOUNDARY)) {
                 let anonymous_values = value_scope_for_members(body, values);
                 for item in body {
                     member(item, substitutions, &anonymous_values);
@@ -993,5 +1052,33 @@ mod tests {
             panic!()
         };
         assert_eq!(specialized_method(shadowed, &substitutions), *shadowed);
+    }
+}
+
+#[cfg(test)]
+mod original_anonymous_residual_boundary_contracts {
+    use super::*;
+    #[test]
+    fn enclosing_residual_rewrites_arguments_but_never_anonymous_members() {
+        let source = "class Boundary { Object make(){ return new Parent((String)null) { String field; String method(String input){ return input; } }; } }";
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let mut item = parsed.program.types[0].members.iter().find(|m| matches!(m, Member::Method(_))).unwrap().clone();
+        let original = item.clone();
+        let selected = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
+        bind_original_string_residual_scoped(&mut item, &selected, false);
+        let construction = |item: &Member| {
+            let Member::Method(method) = item else { panic!("source method") };
+            let Stmt::Return(Some(creation)) = &method.body.as_ref().unwrap().statements[0] else { panic!("construction return") };
+            creation.clone()
+        };
+        let (Expr::New { args, body, .. }, Expr::New { args: original_args, body: original_body, .. }) = (construction(&item), construction(&original)) else { panic!("anonymous source construction") };
+        assert_ne!(args, original_args, "constructor arguments stay in enclosing lexical scope");
+        assert!(matches!(&args[0], Expr::Cast { ty, .. } if ty == &selected));
+        assert_eq!(body, original_body, "no enclosing receipt enters anonymous declaration/body slots");
+        let before = construction(&item);
+        taint_unproved_original_string_residual_scoped(&mut item);
+        let (Expr::New { body: after, .. }, Expr::New { body: before, .. }) = (construction(&item), before) else { unreachable!() };
+        assert_eq!(after, before, "enclosing taint cannot destroy independently completed anonymous slots");
     }
 }

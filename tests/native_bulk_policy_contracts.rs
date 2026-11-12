@@ -192,15 +192,19 @@ fn verify_certified_identity_set_snapshot(source: &str, sync_domain: bool) {
     let forward = owner_methods.find("pub fn forward").expect("actual generic source forwarder");
     let forward_header = owner_methods[forward..].split('{').next().unwrap();
     assert!(!forward_header.contains("Clone"), "a retained header forwarder must not clone its generic payload: {forward_header}");
-    common::cargo_test_generated_modules("identity_set_snapshot", vec![common::GeneratedCrateModule {
-        name: "fixture", rust: translated.rust,
+    // Full production crates currently use 2021. Its tail-expression drop
+    // order must work as well as the suite's default 2024 behavior.
+    for edition in ["2021", "2024"] {
+    common::cargo_verify_generated_modules_with_edition("identity_set_snapshot", vec![common::GeneratedCrateModule {
+        name: "fixture", rust: translated.rust.clone(),
         tests: r#"
 mod identity_set_snapshot_observer {
     use super::*;
     #[test] fn original_checks_all_retained_paths() { assert_eq!(IdentitySetSnapshotProbe::run().unwrap(), 0); }
 }
 "#,
-    }]);
+    }], "test", edition);
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -215,7 +219,8 @@ fn certified_identity_set_snapshot_joins_static_domain_without_rewrapping_aliase
     // A separate original Java program changes only where the collection root
     // is retained. Its unchanged checks still define the behavioral oracle.
     let source = IDENTITY_SET.replace("Collection<Key> saved;", "static Collection<Key> saved;")
-        .replace("holder.saved", "IdentitySetSnapshotProbe.saved");
+        .replace("holder.saved", "IdentitySetSnapshotProbe.saved")
+        .replace("private final Map<Integer, Key> retained;", "private static Map<Integer, Key> retained;");
     assert_ne!(source, IDENTITY_SET);
     verify_certified_identity_set_snapshot(&source, true);
 }

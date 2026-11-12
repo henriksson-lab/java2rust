@@ -118409,9 +118409,13 @@ fn lower_identity_set_map_values_copy_source(
     let value = lower_expr_for_slot_with_refinements(
         source.receiver, env, slot, ctx, refinements,
     );
-    let value = if source.capture == IdentitySetMapCopyCapture::RetainedHeader {
+    let value = if source.capture == IdentitySetMapCopyCapture::RetainedHeader
+        && !crate::coercion::rust_expr_has_clone_recovery(&value) {
         // An identity slot conversion can return a raw live Var. Explicitly
         // copy its certified native header rather than moving that Java alias.
+        // A borrowed formal/field may already have completed that recovery at
+        // the assignment boundary. Reuse it instead of applying the original
+        // borrowed shape to a newly owned Rc/Arc expression a second time.
         clone_native_allocation_reference_for_evaluation(value, &source.parent)
     } else { value };
     let name = env.fresh_local_name("__java_identity_set_map_source");
@@ -118419,8 +118423,15 @@ fn lower_identity_set_map_values_copy_source(
         RustExpr::Var(name.clone()), &source.parent, false, ctx,
     );
     let items = crate::coercion::owned_map_values_vec_projection(receiver);
+    let snapshot = env.fresh_local_name("__java_identity_set_map_snapshot");
     // All source loans end at this block before destination key operations.
-    RustExpr::Block { stmts: vec![ordered_assignment_let_stmt(&name, value)], tail: Some(Box::new(items)) }
+    // In Rust 2021 a borrowed tail-expression temporary can outlive `name`.
+    // Finish collection in a statement so its Ref/MutexGuard drops while the
+    // retained source header is still alive, then move only the owned Vec out.
+    RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&name, value), ordered_assignment_let_stmt(&snapshot, items)],
+        tail: Some(Box::new(RustExpr::Var(snapshot))),
+    }
 }
 
 /// Shape and operation selection are paired: an expression-valued birth has
@@ -149877,12 +149888,19 @@ class NullableBulkSet {
                     let projected = native_collection_child_result_shape(&selected.payload, 0, ctx).unwrap();
                     assert_eq!(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&projected, ctx.facts, ctx.representations)),
                         emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations)), "Map child1 becomes snapshot child0 with exact nullable header");
-                    let text = emit::emit_expr(&lower_identity_set_map_values_copy_source(&selected, &env, ctx, &ExprRefinements::default()));
+                    let lowered = lower_identity_set_map_values_copy_source(&selected, &env, ctx, &ExprRefinements::default());
+                    let RustExpr::Block { stmts, tail: Some(tail) } = &lowered else { panic!("owned snapshot frame") };
+                    assert_eq!(stmts.len(), 2, "receiver and completed snapshot have separate statement lifetimes");
+                    assert!(matches!(tail.as_ref(), RustExpr::Var(name) if name.starts_with("__java_identity_set_map_snapshot")),
+                        "a borrowed projection cannot escape as the block tail");
+                    let text = emit::emit_expr(&lowered);
                     assert_eq!(text.matches("actual_map").count(), 1, "evaluate the receiver exactly once: {text}");
                     assert!(text.contains(".values().cloned().collect::<Vec<_>>()"), "copy existing headers into the constructor snapshot: {text}");
                     assert!(!text.contains("HashSet") && !text.contains("JavaNativeCollection::"), "key operations happen only after the source snapshot: {text}");
                     if allocation.shared() {
                         assert!(text.contains("as std::clone::Clone>::clone"), "copy only the live source Rc/Arc header before snapshot: {text}");
+                        assert_eq!(text.matches("as std::clone::Clone>::clone").count(), 1,
+                            "consume an already completed header copy without cloning its owned result as a loan: {text}");
                         assert!(text.contains(if allocation.sync() { "lock()" } else { "borrow()" }), "borrow the original retained Map: {text}");
                     }
                     if nullable { assert!(text.contains("Java null receiver"), "null receiver is checked inside the single evaluation frame: {text}"); }

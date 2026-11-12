@@ -2618,6 +2618,16 @@ struct OriginalConstructorTypeSelections {
     original: crate::java_ir::ConstructorDecl,
     parameters: Vec<Option<VerifiedDeclaredTypeSelection>>,
 }
+/// TYPE-only ownership of one original anonymous body. This is deliberately
+/// separate from ScopeA's Ready/emission snapshot: constructors with arguments
+/// and captured fields may have TYPE receipts without becoming lifted objects.
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalAnonymousTypeSelections {
+    original: crate::java_ir::Expr,
+    owner: OriginalAnonymousClassId,
+    fields: Vec<(crate::java_ir::FieldDecl, Option<VerifiedDeclaredTypeSelection>)>,
+    methods: Vec<OriginalMethodTypeSelections>,
+}
 #[derive(Debug, Clone, PartialEq)]
 struct OriginalTypeSelectionUnitSnapshot {
     path: PathBuf,
@@ -2627,6 +2637,7 @@ struct OriginalTypeSelectionUnitSnapshot {
     fields: Vec<(crate::java_ir::FieldDecl, Option<VerifiedDeclaredTypeSelection>)>,
     methods: Vec<OriginalMethodTypeSelections>,
     constructors: Vec<OriginalConstructorTypeSelections>,
+    anonymous: Vec<OriginalAnonymousTypeSelections>,
     hierarchy:Vec<OriginalHierarchyHeader>,
     hierarchy_anonymous:Vec<OriginalAnonymousClassId>,
 }
@@ -2735,6 +2746,29 @@ pub struct OriginalTypeSelectionCensus<'a> {
     association: Vec<usize>,
 }
 pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUnitSnapshot }
+pub(crate) struct OriginalAnonymousTypeSelectionUnit<'a> {
+    snapshot: &'a OriginalAnonymousTypeSelections,
+}
+impl<'a> OriginalAnonymousTypeSelectionUnit<'a> {
+    pub(crate) fn owner(&self) -> &OriginalAnonymousClassId { &self.snapshot.owner }
+    pub(crate) fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        let mut matches = self.snapshot.fields.iter().filter(|(field, _)| field == original);
+        let value = matches.next()?;
+        if matches.next().is_some() { return None; }
+        value.1.as_ref()
+    }
+    fn method(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a OriginalMethodTypeSelections> {
+        let mut matches = self.snapshot.methods.iter().filter(|method| &method.original == original);
+        let value = matches.next()?;
+        matches.next().is_none().then_some(value)
+    }
+    pub(crate) fn method_return(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        self.method(original)?.result.as_ref()
+    }
+    pub(crate) fn method_parameter(&self, original: &crate::java_ir::MethodDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        self.method(original)?.parameters.get(position)?.as_ref()
+    }
+}
 impl<'a> OriginalTypeSelectionCensus<'a> {
     pub(crate) fn hierarchy_owners(&self)->Arc<VerifiedOriginalHierarchyOwners>{
         Arc::new(VerifiedOriginalHierarchyOwners{environment:self.context.environment.clone(),units:self.association.iter().map(|index|{
@@ -2747,6 +2781,13 @@ impl<'a> OriginalTypeSelectionCensus<'a> {
     }
 }
 impl<'a> OriginalTypeSelectionUnit<'a> {
+    /// The whole original construction, not an attributed/cloned site ID alone,
+    /// must match. Per-body selections never leak into the named-member lookup.
+    pub(crate) fn anonymous_scope(&self, original: &crate::java_ir::Expr) -> Option<OriginalAnonymousTypeSelectionUnit<'a>> {
+        let mut matches = self.snapshot.anonymous.iter().filter(|scope| &scope.original == original);
+        let value = matches.next()?;
+        matches.next().is_none().then_some(OriginalAnonymousTypeSelectionUnit { snapshot: value })
+    }
     pub fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
         let mut matches=self.snapshot.fields.iter().filter(|(field,_)|field==original);
         let value=matches.next()?;if matches.next().is_some(){return None;}value.1.as_ref()
@@ -2869,7 +2910,7 @@ impl VerifiedOriginalEnvironment {
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone()};
             fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,out:&mut OriginalTypeSelectionUnitSnapshot){
                 use crate::java_ir::Member;
                 for member in &ty.members {match member {
@@ -2881,6 +2922,54 @@ impl VerifiedOriginalEnvironment {
                 }}
             }
             for ty in &unit.program.types{collect(self,&path,&unit.original_syntax,ty,&mut snapshot);}
+            let mut creations = Vec::new();
+            fn find_creations(ty: &crate::java_ir::TypeDecl, out: &mut Vec<crate::java_ir::Expr>) {
+                use crate::java_ir::{Expr, Member};
+                let mut visit = |value: &Expr| { if matches!(value, Expr::New { body: Some(_), .. }) { out.push(value.clone()); } };
+                for member in &ty.members {
+                    match member {
+                        Member::Field(field) => if let Some(value) = &field.initializer { crate::semantic_analysis::walk_expr(value, &mut visit); },
+                        Member::Method(method) => if let Some(body) = &method.body { crate::semantic_analysis::walk_block_exprs(body, &mut visit); },
+                        Member::Constructor(ctor) => if let Some(body) = &ctor.body { crate::semantic_analysis::walk_block_exprs(body, &mut visit); },
+                        _ => {},
+                    }
+                }
+                for init in &ty.static_init_blocks { crate::semantic_analysis::walk_block_exprs(&init.block, &mut visit); }
+                for member in &ty.members { if let Member::Type(child) = member { find_creations(child, out); } }
+            }
+            for ty in &unit.program.types { find_creations(ty, &mut creations); }
+            for original in creations {
+                use crate::java_ir::{Expr, Member};
+                let Expr::New { origin, body: Some(members), .. } = &original else { unreachable!() };
+                let Some(owner) = origin.anonymous_class() else { continue };
+                // Same actual execution, same source and all four original
+                // ranges. No independent Equals/Ready capability is consumed.
+                let mut attributed = self.anonymous_classes.iter().filter(|entry| entry.source == path
+                    && utf16_to_original_utf8(source, entry.new_start_utf16) == Some(owner.construction_start)
+                    && utf16_to_original_utf8(source, entry.new_end_utf16) == Some(owner.construction_end)
+                    && utf16_to_original_utf8(source, entry.body_start_utf16) == Some(owner.body_start)
+                    && utf16_to_original_utf8(source, entry.body_end_utf16) == Some(owner.body_end)
+                    && !entry.binary_owner.is_empty());
+                if attributed.next().is_none() { continue; }
+                if attributed.next().is_some() { return Err("duplicate anonymous TYPE owner observation".into()); }
+                if snapshot.anonymous.iter().any(|scope| &scope.owner == owner) { return Err("duplicate original anonymous TYPE scope".into()); }
+                let mut scope = OriginalAnonymousTypeSelections { original: original.clone(), owner: owner.clone(), fields: Vec::new(), methods: Vec::new() };
+                for member in members {
+                    match member {
+                        Member::Field(field) => {
+                            let selected = field.original_type_use.as_ref().and_then(|id| self.selected_type_use(&path, &unit.original_syntax, id, &field.ty));
+                            scope.fields.push((field.clone(), selected));
+                        },
+                        Member::Method(method) => {
+                            let result = unit.original_syntax.return_at(method.span).and_then(|id| self.selected_type_use(&path, &unit.original_syntax, id, &method.return_type));
+                            let parameters = self.selected_formals(&path, &unit.original_syntax, method.span, &method.params);
+                            scope.methods.push(OriginalMethodTypeSelections { original: method.clone(), result, parameters });
+                        },
+                        _ => {},
+                    }
+                }
+                snapshot.anonymous.push(scope);
+            }
             self.collect_hierarchy_headers(&path,&unit.original_syntax,&unit.program.types,&mut Vec::new(),units,&mut snapshot.hierarchy);
             snapshots.push(snapshot);
         }

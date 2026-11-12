@@ -9,7 +9,7 @@ use crate::java_ir::*;
 use crate::original_java_authority::{
     OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, OriginalTypeSelectionInput,
     OriginalTypeSelectionUnit, OriginalTypeUnitRole, VerifiedDeclaredTypeSelection,
-    VerifiedOriginalTypeSelectionContext,
+    VerifiedOriginalTypeSelectionContext, OriginalAnonymousClassId,
 };
 use std::{collections::HashMap, path::Path};
 
@@ -351,21 +351,24 @@ fn bind_declaration(
             _ => qualified_body.clone(),
         };
         bind_member_declaration_slots(item, original, selected_unit, bare.as_ref(), qualified.as_ref(), source_names, owner, pending);
-        if unbound_nested_scope(original) {
-            crate::java_type_substitution::taint_unproved_original_string_residual(item);
+        let anonymous = bind_anonymous_declaration_scopes(item, selected_unit, source_names, pending);
+        let scoped = !anonymous.is_empty();
+        if unbound_nested_scope_except(original, &anonymous) {
+            if scoped { crate::java_type_substitution::taint_unproved_original_string_residual_scoped(item); }
+            else { crate::java_type_substitution::taint_unproved_original_string_residual(item); }
             pending.push(format!("local or anonymous String TYPE scope requires its own original owner in {owner}"));
             continue;
         }
-        if member_residual_has_qualified_string(original) {
-            crate::java_type_substitution::bind_original_qualified_string_residual(
-                item, qualified.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())),
-            );
+        if member_residual_has_string_in_scope(original, true, scoped) {
+            let selected = qualified.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
+            if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(item, &selected, true); }
+            else { crate::java_type_substitution::bind_original_qualified_string_residual(item, &selected); }
             if qualified.is_none() { pending.push(format!("qualified String TYPE residual scope is unresolved in {owner}")); }
         }
-        if member_residual_has_string(original) {
-            crate::java_type_substitution::bind_original_string_residual(
-                item, bare.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())),
-            );
+        if member_residual_has_string_in_scope(original, false, scoped) {
+            let selected = bare.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
+            if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(item, &selected, false); }
+            else { crate::java_type_substitution::bind_original_string_residual(item, &selected); }
             if bare.is_none() { pending.push(format!("original String TYPE residual scope is unresolved in {owner}")); }
         }
     }
@@ -581,6 +584,80 @@ fn member_residual_has_string(member: &Member) -> bool {
     let mut probe = member.clone();
     crate::java_type_substitution::bind_original_string_residual(&mut probe, &nominal("__OriginalStringBindingProbe".into()));
     probe != *member
+}
+fn member_residual_has_string_in_scope(member: &Member, qualified: bool, scoped: bool) -> bool {
+    if !scoped { return if qualified { member_residual_has_qualified_string(member) } else { member_residual_has_string(member) }; }
+    let mut probe = member.clone();
+    crate::java_type_substitution::bind_original_string_residual_scoped(&mut probe, &nominal("__OriginalStringBindingProbe".into()), qualified);
+    probe != *member
+}
+
+/// Bind only complete original declaration slots of a genuinely attributed
+/// anonymous construction. No outer lexical proof enters this body, and this
+/// lease conveys neither a Ready lift nor a native/storage/capture policy.
+fn bind_anonymous_declaration_scopes(
+    member: &mut Member, unit: Option<&OriginalTypeSelectionUnit<'_>>,
+    source_names: &HashMap<String, Option<String>>, pending: &mut Vec<String>,
+) -> Vec<OriginalAnonymousClassId> {
+    let mut completed = Vec::new();
+    // None deliberately retains the existing default/JVM-free gate.
+    let Some(unit) = unit else { return completed };
+    crate::java_type_substitution::visit_original_anonymous_scope_roots(member, &mut |expression| {
+        let original = expression.clone();
+        let Expr::New { body: Some(body), .. } = &original else { return };
+        if !body.iter().any(|m| member_has_string(m) || member_has_qualified_string(m)) { return; }
+        let lease = unit.anonymous_scope(&original);
+        // This first TYPE slice handles declaration slots, not arbitrary body
+        // TYPE uses or local-class/lambda namespaces. Opaque syntax cannot
+        // manufacture absence merely because the TYPE walker cannot see it.
+        let covered = body.iter().all(|m| {
+            if !matches!(m, Member::Field(_) | Member::Method(_))
+                || unbound_nested_scope(m) || member_residual_has_string(m) || member_residual_has_qualified_string(m) { return false; }
+            let mut opaque = false;
+            if let Member::Method(method) = m {
+                let Some(body) = &method.body else { return false };
+                crate::semantic_analysis::walk_block_stmts(body, &mut |statement| {
+                    opaque |= matches!(statement, Stmt::Unsupported(_) | Stmt::LocalType(_));
+                });
+                crate::semantic_analysis::walk_block_exprs(body, &mut |expr| opaque |= matches!(expr, Expr::Unsupported { .. } | Expr::Raw(_)));
+            }
+            if let Member::Field(field) = m {
+                if let Some(value) = &field.initializer { crate::semantic_analysis::walk_expr(value, &mut |expr| opaque |= matches!(expr, Expr::Unsupported { .. } | Expr::Raw(_))); }
+            }
+            !opaque
+        });
+        let mut candidate = body.clone();
+        let mut unresolved = !covered || lease.is_none();
+        if let Some(lease) = &lease {
+            let mut slot = |current: &mut JavaType, declared: &JavaType, receipt: Option<&VerifiedDeclaredTypeSelection>| {
+                let selected = receipt.filter(|r| r.declared_type() == declared).map(|r| r.selected());
+                let (value, missing) = project_declaration_type(declared, selected, None, None, source_names);
+                *current = value; unresolved |= missing;
+            };
+            for (current, original) in candidate.iter_mut().zip(body) {
+                match (current, original) {
+                    (Member::Field(current), Member::Field(original)) => slot(&mut current.ty, &original.ty, lease.field(original)),
+                    (Member::Method(current), Member::Method(original)) => {
+                        slot(&mut current.return_type, &original.return_type, lease.method_return(original));
+                        for (position, (param, raw)) in current.params.iter_mut().zip(&original.params).enumerate() {
+                            slot(&mut param.ty, &raw.ty, lease.method_parameter(original, position));
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        if unresolved {
+            pending.push("anonymous String TYPE scope lacks complete original declaration/body coverage".into());
+            if let Expr::New { body: Some(body), .. } = expression {
+                for item in body { crate::java_type_substitution::taint_unproved_original_string_member(item); }
+            }
+        } else if let Some(lease) = lease {
+            if let Expr::New { body, .. } = expression { *body = Some(candidate); }
+            completed.push(lease.owner().clone());
+        }
+    });
+    completed
 }
 fn member_residual_has_qualified_string(member: &Member) -> bool {
     let mut probe = member.clone();
@@ -1299,11 +1376,15 @@ fn block_has_local_scope(block: &Block) -> bool {
     pending
 }
 fn unbound_nested_scope(member: &Member) -> bool {
+    unbound_nested_scope_except(member, &[])
+}
+fn unbound_nested_scope_except(member: &Member, completed: &[OriginalAnonymousClassId]) -> bool {
     let mut pending = false;
     let mut expression = |expr: &Expr| match expr {
         Expr::New {
-            body: Some(body), ..
+            origin, body: Some(body), ..
         } => {
+            if origin.anonymous_class().is_some_and(|id| completed.contains(id)) { return; }
             pending |= body.iter().any(|member| match member {
                 Member::Type(ty) => declaration_has_string(ty),
                 _ => member_has_string(member) || member_has_qualified_string(member),
@@ -1917,5 +1998,129 @@ mod platform_named_registration_contracts {
         let raw=program.clone();
         assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
         assert_eq!(program,raw,"Properties canonicalization stays inactive until its new physical runtime contract lands");
+    }
+}
+
+#[cfg(test)]
+mod owned_anonymous_type_contracts {
+    use super::*;
+    use crate::original_java_authority::{OriginalEncoding, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment};
+    use std::{path::PathBuf, sync::Arc};
+
+    const SOURCE: &str = r#"
+abstract class LanguageSet { abstract boolean contains(String name); abstract String getAny(); }
+class Rule { Rule(String pattern) {} }
+class AnonymousTypes {
+    static final LanguageSet NONE = new LanguageSet() {
+        boolean contains(String name) { return false; }
+        String getAny() { return "none"; }
+        public String toString() { return "none"; }
+    };
+    static final LanguageSet ANY = new LanguageSet() {
+        boolean contains(String name) { return true; }
+        String getAny() { return "any"; }
+        public String toString() { return "any"; }
+    };
+    static Rule parse(String pattern, String location) {
+        return new Rule(pattern) {
+            private final String loc = location;
+            public String toString() { return loc; }
+        };
+    }
+}
+"#;
+    struct Fixture { root: PathBuf, path: PathBuf, source: String, parsed: crate::parser::ParsedProgram, env: Arc<VerifiedOriginalEnvironment> }
+    impl Fixture {
+        fn new(source: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("owned-anonymous-types-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir(&root).unwrap();
+            let path = root.join("AnonymousTypes.java"); std::fs::write(&path, source).unwrap();
+            let parsed = crate::parser::parse_java_source(source); assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let env = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8, workspace: root.join("analysis"),
+            }).unwrap());
+            Self { root, path, source: source.into(), parsed, env }
+        }
+        fn context(&self) -> VerifiedOriginalTypeSelectionContext {
+            self.env.type_selection_context(&[(self.path.clone(), OriginalTypeUnitRole::Primary, &self.parsed)]).unwrap()
+        }
+    }
+    impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); } }
+    fn creations(program: &Program) -> Vec<Expr> {
+        let mut result = Vec::new();
+        for ty in &program.types { for member in &ty.members {
+            let mut member = member.clone();
+            crate::java_type_substitution::visit_original_anonymous_scope_roots(&mut member, &mut |value| result.push(value.clone()));
+        } }
+        result
+    }
+    #[test]
+    fn anonymous_type_slots_keep_exact_owner_and_do_not_grant_ready_lifting() {
+        let f = Fixture::new(SOURCE); let context = f.context();
+        let mut facts = crate::facts::FactSet::default();
+        facts.original_anonymous_class_context = Some(f.env.anonymous_class_context(&[(f.path.clone(), &f.parsed)]).unwrap());
+        context.clone().validate_companion_contexts(&facts).unwrap();
+        let independent = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![f.path.clone()],
+            encoding: OriginalEncoding::Utf8, workspace: f.root.join("independent-analysis"),
+        }).unwrap());
+        facts.original_anonymous_class_context = Some(independent.anonymous_class_context(&[(f.path.clone(), &f.parsed)]).unwrap());
+        assert!(context.validate_companion_contexts(&facts).is_err(), "equal bytes cannot combine independent owned executions");
+        let identities = [(Some(f.path.as_path()), OriginalTypeUnitRole::Primary)];
+        let mut raw = f.parsed.program.clone();
+        assert!(!bind_raw_units(&mut [(&mut raw, SOURCE)]).is_empty(), "default route cannot borrow owned anonymous receipts");
+        let mut bound = f.parsed.program.clone();
+        bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut bound, SOURCE)], Some(OriginalTypeContextBinding { context: &context, units: &identities })).unwrap();
+        let before = creations(&f.parsed.program); let after = creations(&bound); assert_eq!(before.len(), 3); assert_eq!(after.len(), 3);
+        for (before, after) in before.iter().zip(&after) {
+            let (Expr::New { origin: old_origin, args: old_args, qualifier: old_qualifier, body: Some(old_members), .. }, Expr::New { origin, args, qualifier, body: Some(members), .. }) = (before, after) else { panic!("anonymous source construction") };
+            assert_eq!(origin, old_origin, "TYPE binding never widens Ready/origin capabilities");
+            assert_eq!(args, old_args); assert_eq!(qualifier, old_qualifier);
+            for (old, current) in old_members.iter().zip(members) {
+                match (old, current) {
+                    (Member::Field(old), Member::Field(current)) => { assert_eq!(current.ty, nominal("java.lang.String".into())); assert_eq!(current.initializer, old.initializer); }
+                    (Member::Method(old), Member::Method(current)) => {
+                        if old.return_type == JavaType::String { assert_eq!(current.return_type, nominal("java.lang.String".into())); }
+                        for (old, current) in old.params.iter().zip(&current.params) { if old.ty == JavaType::String { assert_eq!(current.ty, nominal("java.lang.String".into())); } }
+                        assert_eq!(current.body, old.body, "declaration authority does not rewrite method values/captures");
+                    }
+                    _ => panic!("unexpected anonymous member"),
+                }
+            }
+        }
+        // Full construction equality, not merely origin identity, owns the lease.
+        let inputs = [OriginalTypeSelectionInput { path: Some(f.path.as_path()), role: OriginalTypeUnitRole::Primary, source: SOURCE, program: &f.parsed.program }];
+        let census = context.validate_raw_units(&inputs).unwrap(); let unit = census.unit(0).unwrap();
+        assert!(unit.anonymous_scope(&before[0]).is_some()); assert!(unit.anonymous_scope(&before[1]).is_some());
+        let mut swapped = before[0].clone();
+        if let (Expr::New { origin, .. }, Expr::New { origin: other, .. }) = (&mut swapped, &before[1]) { *origin = other.clone(); }
+        assert!(unit.anonymous_scope(&swapped).is_none(), "another exact site cannot certify this body");
+        let mut changed = before[2].clone();
+        if let Expr::New { args, .. } = &mut changed { args.clear(); }
+        assert!(unit.anonymous_scope(&changed).is_none(), "attribution cannot certify changed constructor arguments");
+        let mut changed = before[0].clone();
+        if let Expr::New { body: Some(body), .. } = &mut changed { body.clear(); }
+        assert!(unit.anonymous_scope(&changed).is_none(), "attribution cannot certify changed members");
+        std::fs::write(&f.path, format!("{}\n// changed", f.source)).unwrap();
+        let mut stale = f.parsed.program.clone();
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut stale, SOURCE)], Some(OriginalTypeContextBinding { context: &context, units: &identities })).is_err());
+        for creation in creations(&stale) { if let Expr::New { body: Some(body), .. } = creation { for member in body {
+            if let Member::Field(field) = member { assert_ne!(field.ty, nominal("java.lang.String".into()), "stale census never publishes owned JDK slots"); }
+        } } }
+    }
+    #[test]
+    fn anonymous_type_scope_rejects_unproved_binders_body_types_and_nested_namespaces() {
+        for source in [
+            "class AnonymousTypes { Object value = new Object() { <String> String identity(String input) { return input; } }; }",
+            "class AnonymousTypes { Object value = new Object() { String value() { String local = \"x\"; return local; } }; }",
+            "class AnonymousTypes { Object value = new Object() { class String {} String value; }; }",
+        ] {
+            let f = Fixture::new(source); let context = f.context(); let identities = [(Some(f.path.as_path()), OriginalTypeUnitRole::Primary)];
+            let mut current = f.parsed.program.clone();
+            assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut current, source)], Some(OriginalTypeContextBinding { context: &context, units: &identities })).is_err(), "unsupported anonymous lexical scope must stay pending: {source}");
+            for creation in creations(&current) { if let Expr::New { body: Some(body), .. } = creation { for member in body {
+                if let Member::Field(field) = member { assert_ne!(field.ty, nominal("java.lang.String".into())); }
+            } } }
+        }
     }
 }

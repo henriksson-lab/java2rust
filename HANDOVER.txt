@@ -1,3 +1,73 @@
+Current checkpoint — 2026-11-12, Map snapshot and anonymous TYPE contracts
+
+Goal ACTIVE; all-eight acceptance remains incomplete. Batch based on b3b95da.
+Map.values-to-Set snapshots now finish collection in a separate statement before
+returning the owned Vec. This releases Ref/MutexGuard before its retained Map
+header under Rust2021 as well as2024. Existing completed header recovery is
+consumed once rather than applying the original borrowed formal shape to an
+already owned Rc/Arc. Actual retained-field Java regression preserves aliasing,
+nullable values, mutation, callbacks and cursor checks in Local/Sync domains.
+
+Map-only frozen146416f6 deliberately restores the three Codec TYPE files to HEAD,
+so its result isolates the Map change. Root37686 directly reaped0: 2 focused
+library +2 integration tests PASS; each integration compiles/runs generated Rust
+in both2021 and2024. Independent postseal aad4ea40 verifies full source and
+1739-file registry namespace, actual5Cargo roles/6physical artifacts and all four
+results (verifier9828 directly reaped0). Immutable old A92normal7326bccc/matchedlib84a506c4 diagnostic
+67011 directly reaped0 reproduced2E0597 and3E0308 with the same new Java fixture;
+old-producer evidence is not a current-fix measurement.
+
+Codec: added TYPE-only anonymous declaration leases, keyed by exact original
+construction/member snapshot and actual same-execution anonymous owner. Existing
+syntax/TYPE rows supply field/return/formal selections; enclosing residual
+substitution stops at independently owned anonymous bodies. No Ready lifting,
+capture layout, native storage or inherited-member permission is granted.
+Default/JVM-free paths remain conservative. Unproved local/binder/body scopes
+remain Pending. Three tests cover Languages/Rule-shaped slots, captured field,
+full construction tampering/stale atomic rejection/equal-byte separate execution,
+and residual scope boundaries. Root77624 directly reaped0/all3PASS using actual
+compiled libtest; root64298 explicitly built normal CLI and directly reaped0.
+Initial9960 controller compiled but failed its assumption that test-only Cargo
+would also emit normal CLI. Preserve this failure; later build is separate.
+
+Combined frozen49e95900 (2961files/1769Java) contains all six changed code/test
+files and matches main bytes/modes before this documentation checkpoint:
+a93-codec-type-root-r1/MAIN-CORRESPONDENCE-BEFORE-CHECKPOINT.json833d8757.
+ActualOPT0/debug0 normal801a86ff/matchingrlibb87da71a/rmeta721519c9 verified by
+NORMAL-PRODUCER-VERIFIED.json34ac0b16. Independent combined postseal e2c58a22
+(verifier25850/reaped0) confirms source/1739registry namespace, actual2normal
+Cargo roles and3physical files, exact3selected test results and original3role
+test-only compile absence ofCLI. New Codec80+128 full generation must use
+this actual producer and be audited immediately; tests alone do not establish
+Codec generation or behavior support. Old A91 baseline81CLI Rust errors and
+3Codec anonymous-scope Pending errors remain historical measurements.
+
+Numbers A91source77d30/normal8c530 preservation completed all7STEP_PASS and5171
+Java/Rust rows (333/1837/121/2/1560/1318; Fraction translation separately17files).
+Independent bounded review904325cb verifies seven results/seals/logs, all exact
+rows and15collector census descriptors. COLLECTOR-CHILD-EXIT records child exit0,
+reaped and clean before/afterguards. Parent58673 handle is now missing; do not
+invent a parent-owner reap receipt or full independent postseal completion.
+
+RNG A91baseline root49613 directly reaped0 diagnostic: production8 complete
+real declarations and zero generation/whole-crate ERROR gates; fullclient9 still
+25Rust errors/unsupportedexpression1/invalidfile1. All four JVM oracles twice
+exact134/70/20/10; Rust parity remains unrun. Owner receipt5dea9990 preserves this.
+
+Runtime R5 root86332 directly reaped1 BEFOREworkers because old /tmp dependency
+roots had lost their files. No runtime output existed. Exact lost-input recovery
+was authorized and restored762sourcefiles including20cargo-ok plus26lock-matched
+archives/27newlypinnedindexfiles; no existing files overwritten. Recovery result
+d3632e2a/custody90996232 undera93-old-cache-recovery-map-review verifies exactold
+20root/762SHA+rawmodes and freshcache unchanged. R5 failure stays preserved;
+fresh R6 can reuse byteexact reviewed R5 controller and all125 cases/guards.
+Never treat transient TSV cleanup as permission to ignore missing immutable
+inputs. Review98f130a8 independently exercised25lifetime/failure/queue contracts.
+
+Read current_runtime_state in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json for
+new active handles/results; latest checkouts/resources/pins remain untouched.
+Previous checkpoint follows; source/profile cohorts must remain distinct.
+
 Current checkpoint — 2026-11-06, verified mixed source encodings
 
 Goal ACTIVE; ALL EIGHT full-component acceptance remains incomplete. This batch

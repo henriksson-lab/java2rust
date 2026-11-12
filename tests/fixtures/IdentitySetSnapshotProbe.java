@@ -10,6 +10,11 @@ public class IdentitySetSnapshotProbe {
         Key(int value) { this.value = value; }
     }
     Collection<Key> saved;
+    private final Map<Integer, Key> retained;
+    IdentitySetSnapshotProbe(Map<Integer, Key> values) { retained = values; }
+    Collection<Key> snapshotField() {
+        return new java.util.HashSet<Key>(retained.values());
+    }
     static <T> Collection<T> forward(Collection<T> values) { return values; }
     static Collection<Key> snapshot(Map<Integer, Key> values) {
         return new java.util.HashSet<Key>(values.values());
@@ -40,7 +45,9 @@ public class IdentitySetSnapshotProbe {
         values.put(6, new Key(8));
         if (keys.size() != 3 || snapshot(values).size() != 4 || snapshot(values) == keys) return 5;
         if (new java.util.HashSet<Key>(values.values()).size() != 4) return 6;
-        IdentitySetSnapshotProbe holder = new IdentitySetSnapshotProbe();
+        IdentitySetSnapshotProbe holder = new IdentitySetSnapshotProbe(values);
+        Collection<Key> fieldSnapshot = holder.snapshotField();
+        if (fieldSnapshot.size() != 4 || !fieldSnapshot.contains(first) || !fieldSnapshot.contains(null)) return 12;
         holder.remember(values);
         Collection<Key> fieldAlias = forward(holder.saved);
         if (fieldAlias != holder.saved || fieldAlias.add(first) || holder.saved.size() != 4) return 7;
@@ -55,6 +62,8 @@ public class IdentitySetSnapshotProbe {
         if (!keys.contains(observed)) return 10;
         cursor.remove();
         if (alias.size() != 2 || alias.contains(observed)) return 11;
+        values.put(7, new Key(12));
+        if (fieldSnapshot.size() != 4 || holder.snapshotField().size() != 5) return 13;
         return 0;
     }
     public static void main(String[] args) {
