@@ -20,6 +20,8 @@ pub struct OriginalDeclarationId {
 impl OriginalDeclarationId {
     /// Immutable parser-owned unit bytes; not an analysis/owner certificate.
     pub(crate) fn original_source_arc(&self)->Arc<str> { self.unit.clone() }
+    /// Original declaration spelling; this syntax identity grants no authority.
+    pub(crate) fn original_name(&self)->&str { &self.raw_name }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginalTypeUseId {
@@ -2833,7 +2835,95 @@ impl VerifiedOriginalTypeSelectionContext {
         }Ok(())
     }
 }
+/// Exact UTF-16 scalar boundaries of one immutable decoded source. A low
+/// surrogate interior and an out-of-range offset remain unrepresentable.
+struct OriginalUtf16BoundaryIndex {
+    bytes: Vec<Option<usize>>,
+}
+impl OriginalUtf16BoundaryIndex {
+    fn new(source: &str) -> Self {
+        let mut bytes = Vec::with_capacity(source.len() + 1);
+        for (offset, scalar) in source.char_indices() {
+            bytes.push(Some(offset));
+            if scalar.len_utf16() == 2 { bytes.push(None); }
+        }
+        bytes.push(Some(source.len()));
+        Self { bytes }
+    }
+    fn byte(&self, utf16: usize) -> Option<usize> {
+        self.bytes.get(utf16).copied().flatten()
+    }
+}
+
+/// Query acceleration only. Rebuilt from the CURRENT observation vectors for
+/// each context construction, so cloned/mutated observations are never hidden
+/// by a cache minted during analyze(). All rows, including duplicates and
+/// malformed selected descriptors, survive until the legacy uniqueness check.
+struct SourceTypeObservationIndex<'a> {
+    syntax: &'a OriginalSyntaxIndex,
+    type_rows: BTreeMap<(String, usize, usize), Vec<&'a OwnedBinding>>,
+    formal_rows: BTreeMap<(usize, usize, usize, usize, String), Vec<&'a OwnedFormalBinding>>,
+    syntax_formals: BTreeMap<(usize, usize), Vec<&'a OriginalFormalTypeUse>>,
+}
+impl<'a> SourceTypeObservationIndex<'a> {
+    fn new(
+        path: &Path,
+        syntax: &'a OriginalSyntaxIndex,
+        type_rows: impl IntoIterator<Item = &'a OwnedBinding>,
+        formal_rows: impl IntoIterator<Item = &'a OwnedFormalBinding>,
+    ) -> Self {
+        let boundaries = OriginalUtf16BoundaryIndex::new(&syntax.unit);
+        let mut indexed_types: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for row in type_rows {
+            if row.source != path { continue; }
+            let (Some(start), Some(end)) = (boundaries.byte(row.start_utf16), boundaries.byte(row.end_utf16)) else { continue };
+            indexed_types.entry((row.role.clone(), start, end)).or_default().push(row);
+        }
+        let mut indexed_formals: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for row in formal_rows {
+            if row.source != path { continue; }
+            let (Some(a), Some(b), Some(c), Some(d)) = (
+                boundaries.byte(row.callable.0), boundaries.byte(row.callable.1),
+                boundaries.byte(row.declaration.0), boundaries.byte(row.declaration.1),
+            ) else { continue };
+            indexed_formals.entry((a, b, c, d, row.raw_name.clone())).or_default().push(row);
+        }
+        let mut syntax_formals: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for formal in &syntax.formals { syntax_formals.entry(formal.callable).or_default().push(formal); }
+        Self { syntax, type_rows: indexed_types, formal_rows: indexed_formals, syntax_formals }
+    }
+    fn selected_type_use(&self, origin: &OriginalTypeUseId, declared: &crate::java_ir::JavaType) -> Option<VerifiedDeclaredTypeSelection> {
+        let candidates = self.type_rows.get(&(origin.role.clone(), origin.start, origin.end))?;
+        let mut matches = candidates.iter().copied().filter(|row| row.slice == origin.original_slice());
+        let binding = matches.next()?;
+        if matches.next().is_some() { return None; }
+        let selected = decode_original_type_selection(&binding.selected_type)?;
+        selected_type_matches_declared_shape(declared, &selected).then(|| VerifiedDeclaredTypeSelection {
+            original: origin.clone(), declared: declared.clone(), selected,
+        })
+    }
+    fn selected_formals(&self, span: crate::diagnostics::Span, params: &[crate::java_ir::Param]) -> Vec<Option<VerifiedDeclaredTypeSelection>> {
+        let originals = self.syntax_formals.get(&(span.start(), span.end())).map(Vec::as_slice).unwrap_or(&[]);
+        if originals.len() != params.len() { return vec![None; params.len()]; }
+        originals.iter().zip(params).map(|(formal, param)| {
+            if formal.parameter.name != param.name || formal.parameter.source_name != param.source_name
+                || formal.parameter.is_varargs != param.is_varargs || param.binding.is_some() { return None; }
+            let origin = &formal.original;
+            let candidates = self.formal_rows.get(&(span.start(), span.end(), origin.declaration.start,
+                origin.declaration.end, origin.declaration.raw_name.clone()))?;
+            let mut matches = candidates.iter().copied().filter(|row|
+                row.slice == self.syntax.unit[origin.declaration.start..origin.declaration.end]);
+            let binding = matches.next()?;
+            if matches.next().is_some() { return None; }
+            let selected = decode_original_type_selection(&binding.selected_type)?;
+            selected_type_matches_declared_shape(&param.ty, &selected).then(|| VerifiedDeclaredTypeSelection {
+                original: origin.clone(), declared: param.ty.clone(), selected,
+            })
+        }).collect()
+    }
+}
 impl VerifiedOriginalEnvironment {
+    #[cfg(test)]
     fn selected_type_use(&self,path:&Path,index:&OriginalSyntaxIndex,origin:&OriginalTypeUseId,declared:&crate::java_ir::JavaType)->Option<VerifiedDeclaredTypeSelection>{
         let mut matches=self.type_bindings.iter().filter(|binding|binding.source==path&&binding.role==origin.role
             &&utf16_to_original_utf8(&index.unit,binding.start_utf16)==Some(origin.start)
@@ -2842,6 +2932,7 @@ impl VerifiedOriginalEnvironment {
         let selected=decode_original_type_selection(&binding.selected_type)?;
         selected_type_matches_declared_shape(declared,&selected).then(||VerifiedDeclaredTypeSelection{original:origin.clone(),declared:declared.clone(),selected})
     }
+    #[cfg(test)]
     fn selected_formals(&self,path:&Path,index:&OriginalSyntaxIndex,span:crate::diagnostics::Span,params:&[crate::java_ir::Param])->Vec<Option<VerifiedDeclaredTypeSelection>>{
         let originals=index.formals.iter().filter(|formal|formal.callable==(span.start(),span.end())).collect::<Vec<_>>();
         if originals.len()!=params.len(){return vec![None;params.len()];}
@@ -2901,6 +2992,10 @@ impl VerifiedOriginalEnvironment {
     pub fn type_selection_context(self:&Arc<Self>,units:&[(PathBuf,OriginalTypeUnitRole,&crate::parser::ParsedProgram)])->Result<VerifiedOriginalTypeSelectionContext,String>{
         self.validate_unchanged()?;
         if self.source_request_count!=self.sources.len()||units.len()!=self.sources.len(){return Err("original TYPE source census has duplicate or missing units".into());}
+        let mut type_rows: BTreeMap<&Path, Vec<&OwnedBinding>> = BTreeMap::new();
+        for row in &self.type_bindings { type_rows.entry(row.source.as_path()).or_default().push(row); }
+        let mut formal_rows: BTreeMap<&Path, Vec<&OwnedFormalBinding>> = BTreeMap::new();
+        for row in &self.formal_bindings { formal_rows.entry(row.source.as_path()).or_default().push(row); }
         let mut used=std::collections::BTreeSet::new();let mut snapshots=Vec::new();
         for (path,role,unit) in units {
             let path=path.canonicalize().map_err(|e|e.to_string())?;
@@ -2911,17 +3006,20 @@ impl VerifiedOriginalEnvironment {
                 return Err("original TYPE context requires exact raw parser products".into());
             }
             let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone()};
-            fn collect(environment:&VerifiedOriginalEnvironment,path:&Path,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,out:&mut OriginalTypeSelectionUnitSnapshot){
+            let lookup = SourceTypeObservationIndex::new(&path, &unit.original_syntax,
+                type_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()),
+                formal_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()));
+            fn collect(lookup:&SourceTypeObservationIndex<'_>,index:&OriginalSyntaxIndex,ty:&crate::java_ir::TypeDecl,out:&mut OriginalTypeSelectionUnitSnapshot){
                 use crate::java_ir::Member;
                 for member in &ty.members {match member {
-                    Member::Field(field)=>{let selected=field.original_type_use.as_ref().and_then(|origin|environment.selected_type_use(path,index,origin,&field.ty));out.fields.push((field.clone(),selected));},
-                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|environment.selected_type_use(path,index,origin,&method.return_type));let parameters=environment.selected_formals(path,index,method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters});},
-                    Member::Constructor(ctor)=>{let parameters=environment.selected_formals(path,index,ctor.span,&ctor.params);out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters});},
-                    Member::Type(child)=>collect(environment,path,index,child,out),
+                    Member::Field(field)=>{let selected=field.original_type_use.as_ref().and_then(|origin|lookup.selected_type_use(origin,&field.ty));out.fields.push((field.clone(),selected));},
+                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters});},
+                    Member::Constructor(ctor)=>{let parameters=lookup.selected_formals(ctor.span,&ctor.params);out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters});},
+                    Member::Type(child)=>collect(lookup,index,child,out),
                     Member::Unsupported{..}=>{},
                 }}
             }
-            for ty in &unit.program.types{collect(self,&path,&unit.original_syntax,ty,&mut snapshot);}
+            for ty in &unit.program.types{collect(&lookup,&unit.original_syntax,ty,&mut snapshot);}
             let mut creations = Vec::new();
             fn find_creations(ty: &crate::java_ir::TypeDecl, out: &mut Vec<crate::java_ir::Expr>) {
                 use crate::java_ir::{Expr, Member};
@@ -2957,12 +3055,12 @@ impl VerifiedOriginalEnvironment {
                 for member in members {
                     match member {
                         Member::Field(field) => {
-                            let selected = field.original_type_use.as_ref().and_then(|id| self.selected_type_use(&path, &unit.original_syntax, id, &field.ty));
+                            let selected = field.original_type_use.as_ref().and_then(|id| lookup.selected_type_use(id, &field.ty));
                             scope.fields.push((field.clone(), selected));
                         },
                         Member::Method(method) => {
-                            let result = unit.original_syntax.return_at(method.span).and_then(|id| self.selected_type_use(&path, &unit.original_syntax, id, &method.return_type));
-                            let parameters = self.selected_formals(&path, &unit.original_syntax, method.span, &method.params);
+                            let result = unit.original_syntax.return_at(method.span).and_then(|id| lookup.selected_type_use(id, &method.return_type));
+                            let parameters = lookup.selected_formals(method.span, &method.params);
                             scope.methods.push(OriginalMethodTypeSelections { original: method.clone(), result, parameters });
                         },
                         _ => {},
@@ -3392,5 +3490,122 @@ mod mixed_source_receipt_contracts {
         for observations in invalid {
             assert!(validate_source_v2_observations(&observations, &expected).is_err(), "{observations}");
         }
+    }
+}
+
+#[cfg(test)]
+mod source_type_observation_index_contracts {
+    use super::*;
+    use crate::java_ir::Member;
+    const SOURCE: &str = "// 😀 é \\u0061 raw escape\r\nclass Query { String field; String echo(String value, String... rest){return value;} }";
+    const STRING: &str = "DECLARED[java.lang.String;module=java.base;origin=CLASS;enclosing=<none>;args=[]]";
+    fn environment(path: &Path, types: Vec<OwnedBinding>, formals: Vec<OwnedFormalBinding>) -> VerifiedOriginalEnvironment {
+        // Query-only test data. No owned execution/context is minted or used.
+        VerifiedOriginalEnvironment {
+            execution: OwnedAnalysisExecution(Arc::new(())), encoding: OwnedEncodingPolicy::UniformV1(OriginalEncoding::Utf8),
+            source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
+            sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,
+            bindings: vec![], type_bindings: types, formal_bindings: formals, hierarchy_bindings: vec![],
+            object_equals: vec![], anonymous_classes: vec![],
+        }
+    }
+    fn utf16(offset: usize) -> usize { SOURCE[..offset].encode_utf16().count() }
+    fn type_row(path: &Path, origin: &OriginalTypeUseId) -> OwnedBinding {
+        OwnedBinding { source: path.to_path_buf(), role: origin.role.clone(), start_utf16: utf16(origin.start),
+            end_utf16: utf16(origin.end), slice: origin.original_slice().into(), selected_type: STRING.into(),
+            java_declaration: "Query#field".into(), binder_kind: "CLASS".into() }
+    }
+    fn formal_rows(path: &Path, index: &OriginalSyntaxIndex) -> Vec<OwnedFormalBinding> {
+        index.formals.iter().map(|formal| OwnedFormalBinding {
+            source: path.to_path_buf(), callable: (utf16(formal.callable.0), utf16(formal.callable.1)),
+            declaration: (utf16(formal.original.declaration.start), utf16(formal.original.declaration.end)),
+            slice: SOURCE[formal.original.declaration.start..formal.original.declaration.end].into(),
+            raw_name: formal.original.declaration.raw_name.clone(),
+            selected_type: if formal.parameter.is_varargs { format!("ARRAY[{STRING}]") } else { STRING.into() },
+            java_declaration: "Query#echo".into(), binder_kind: "PARAMETER".into(),
+        }).collect()
+    }
+    #[test]
+    fn utf16_boundary_index_matches_legacy_for_every_scalar_surrogate_and_invalid_offset() {
+        for source in ["", "ascii", "😀é\r\n\\uu0061𝄞", SOURCE] {
+            let index = OriginalUtf16BoundaryIndex::new(source);
+            for offset in 0..=source.encode_utf16().count() + 3 {
+                assert_eq!(index.byte(offset), utf16_to_original_utf8(source, offset), "{source:?}/{offset}");
+            }
+            assert_eq!(index.byte(usize::MAX), None);
+        }
+    }
+    #[test]
+    fn indexed_type_rows_preserve_legacy_slice_role_source_range_and_duplicate_law() {
+        let parsed = crate::parser::parse_java_source(SOURCE); assert!(!parsed.diagnostics.has_errors());
+        let field = parsed.program.types[0].members.iter().find_map(|m| match m { Member::Field(f) => Some(f), _ => None }).unwrap();
+        let origin = field.original_type_use.as_ref().unwrap(); let path = Path::new("/query/Query.java");
+        let valid = type_row(path, origin); let mut cases = vec![vec![], vec![valid.clone()], vec![valid.clone(), valid.clone()]];
+        for kind in 0..8 {
+            let mut row = valid.clone();
+            match kind {
+                0 => row.source = "/foreign/Query.java".into(), 1 => row.role = "RETURN:foreign".into(),
+                2 => row.start_utf16 = SOURCE[..SOURCE.find('😀').unwrap()].encode_utf16().count() + 1,
+                3 => row.end_utf16 = usize::MAX, 4 => row.slice = "wrong slice".into(),
+                5 => row.selected_type = "INVALID".into(), 6 => row.start_utf16 += 1,
+                _ => row.selected_type = format!("ARRAY[{STRING}]"),
+            }
+            cases.push(vec![row.clone()]); cases.push(vec![valid.clone(), row]);
+        }
+        for rows in cases {
+            let env = environment(path, rows, vec![]);
+            let indexed = SourceTypeObservationIndex::new(path, &parsed.original_syntax, &env.type_bindings, &env.formal_bindings);
+            assert_eq!(indexed.selected_type_use(origin, &field.ty), env.selected_type_use(path, &parsed.original_syntax, origin, &field.ty));
+        }
+        let env = environment(path, vec![valid.clone(), valid], vec![]);
+        let indexed = SourceTypeObservationIndex::new(path, &parsed.original_syntax, &env.type_bindings, &env.formal_bindings);
+        assert!(indexed.selected_type_use(origin, &field.ty).is_none(), "duplicate witnesses are not first-match authority");
+    }
+    #[test]
+    fn indexed_formal_rows_preserve_order_param_guards_and_current_mutated_observations() {
+        let parsed = crate::parser::parse_java_source(SOURCE); assert!(!parsed.diagnostics.has_errors());
+        let method = parsed.program.types[0].members.iter().find_map(|m| match m { Member::Method(m) if m.name == "echo" => Some(m), _ => None }).unwrap();
+        let path = Path::new("/query/Query.java"); let valid = formal_rows(path, &parsed.original_syntax); assert_eq!(valid.len(), 2);
+        let mut cases = vec![vec![], valid.clone(), {let mut v=valid.clone();v.reverse();v}];
+        for kind in 0..11 {
+            let mut changed = valid[0].clone();
+            match kind {
+                0 => changed.source = "/foreign/Query.java".into(), 1 => changed.callable.0 += 1,
+                2 => changed.callable.1 = usize::MAX, 3 => changed.declaration.0 += 1, 4 => changed.declaration.1 += 1,
+                5 => changed.raw_name = "different".into(), 6 => changed.slice = "wrong slice".into(),
+                7 => changed.selected_type = "INVALID".into(), 8 => changed.selected_type = format!("ARRAY[{STRING}]"),
+                9 => changed.callable.0 = SOURCE[..SOURCE.find('😀').unwrap()].encode_utf16().count() + 1,
+                _ => {}, // An exact duplicate must remain an ambiguity.
+            }
+            let mut replaced=valid.clone();replaced[0]=changed.clone();cases.push(replaced);
+            let mut appended=valid.clone();appended.push(changed);cases.push(appended);
+        }
+        for rows in cases {
+            let env = environment(path, vec![], rows);
+            let indexed = SourceTypeObservationIndex::new(path, &parsed.original_syntax, &env.type_bindings, &env.formal_bindings);
+            for kind in 0..6 {
+                let mut params = method.params.clone();
+                match kind {
+                    1 => params[0].name.push_str("wrong"), 2 => params[0].source_name.push_str("wrong"),
+                    3 => params[1].is_varargs = false,
+                    4 => params[0].binding = Some(crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Param, "value", 0)),
+                    5 => { params.pop(); }, _ => {},
+                }
+                assert_eq!(indexed.selected_formals(method.span, &params), env.selected_formals(path, &parsed.original_syntax, method.span, &params));
+            }
+        }
+        let mut env = environment(path, vec![], valid);
+        let positive = SourceTypeObservationIndex::new(path, &parsed.original_syntax, &env.type_bindings, &env.formal_bindings)
+            .selected_formals(method.span, &method.params);
+        assert!(positive.iter().all(Option::is_some));
+        env.formal_bindings.push(env.formal_bindings[0].clone());
+        let duplicated = SourceTypeObservationIndex::new(path, &parsed.original_syntax, &env.type_bindings, &env.formal_bindings)
+            .selected_formals(method.span, &method.params);
+        assert!(duplicated[0].is_none() && duplicated[1].is_some(), "each new context sees mutations to the current vector");
+        // A raw declaration with the same callable range but reordered formal
+        // rows preserves the legacy positional parameter matching behavior.
+        let mut altered = parsed.original_syntax.clone(); altered.formals.reverse();
+        let indexed = SourceTypeObservationIndex::new(path, &altered, &env.type_bindings, &env.formal_bindings);
+        assert_eq!(indexed.selected_formals(method.span, &method.params), env.selected_formals(path, &altered, method.span, &method.params));
     }
 }

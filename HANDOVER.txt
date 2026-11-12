@@ -1,3 +1,82 @@
+Current checkpoint — 2026-11-12, indexed original TYPE observations
+
+Goal ACTIVE; ALL EIGHT acceptance remains incomplete. This commit is an
+independent performance/correctness-preserving frontend batch based on bf0be3c;
+the captured-field fix in the working tree is a separate unverified batch and
+must not be included in this commit. No original corpus bytes/resources changed.
+
+Original TYPE context construction now groups the CURRENT observation vectors
+by source once, builds one transient exact UTF16-scalar-to-UTF8 boundary table
+per unit, and uses duplicate-preserving multimaps for type/formal queries.
+Named and anonymous declaration slots use the same index. Raw source/census/
+freshness checks remain; role/path/range/raw-slice matching, duplicate rejection
+BEFORE selected-type decoding, declared-shape/parameter-order/name/source-name/
+varargs/current-binding checks are unchanged. No index is stored in the minted
+environment: tests that clone and alter observation vectors still see duplicates.
+Legacy scan queries remain cfg(test) differential oracles. A readonly crate-private
+OriginalDeclarationId::original_name exposes syntax only for the later field fix.
+
+Frozen independent source0b8b1bc9 (2961tracked/1769Java) deliberately restores
+lower.rs to bf0be3c and excludes the three new captured-field fixture/test files.
+Root12132 directly reaped0: Cargo compile,7 selected library tests and1 mixed
+GENERAL/TYPE Java/Rust ingress integration PASS. ActualOPT0/debug0 normal e1dc6de8,
+matchingrlib45701b22/rmeta496d4465; raw5Cargo roles/6physical. Independent postseal
+c3df2461 and ownerffbf6b28 verify complete frozen namespace+bytes/modes, all1739
+registry files/namespaces, raw logs/listings/artifacts and current tracked source
+relation (only separate lower.rs differed). Rootowner d33a99ab and correspondence
+8803a43f are saved undera95-type-index-root-r1. No corpus support inferred.
+
+Primitive-only performance benchmark68ffe03b on pinned381927-byte ArrayUtils:
+256 spread actual TYPE boundaries, five rounds, identical answers. Median old
+scalar scanner1.17115sec versus11.8853ms for index BUILD+lookups (~98.54x for THIS
+primitive); index allocated6.11MB. Parsing/offset preparation excluded, no timing
+threshold. This is not a live Lang-context or whole-pipeline speedup claim.
+Actual parse-only Lang249 census has5767 named formals/12797 TYPE uses; the old
+nested repeated scans motivated this acceleration. Tests cover supplementary
+Unicode/surrogate-interior/OOB/escaped text/CRLF, wrong role/source/ranges/slices,
+malformed selected types, duplicate ambiguity and mutated current vectors.
+
+Separate field batch: peer review caught a real raw-name collision before build:
+Base.readPos versus Derived.read_pos normalize alike but are different Java
+fields. New captured lookup must preserve original declaration spelling and
+reject ALL ambiguous downstream storage-key collisions across source lineage,
+including static-only ancestors, while preserving same-Java-name hiding. Current
+B replacement8298f004 has bounded peer cfe12662; actual crate tests remain next.
+Old publicproducer801a reproduced the real new Java fixture failure (root69231/
+reaped0) undera94-captured-field-old-producer-root-diagnostic. Do not claim the
+unverified field change from this TYPE index proof or commit it accidentally.
+
+R7 runtime125 fresh controller is now ROOT-owned60039; all125 lifecycle rules
+were reviewed (root70536c0c),250 PASS/semanticFAIL route checks and14 contract
+groups passed, including actual53/115 cleanup snapshots. Config6af28769 preserves
+old934controls and old A91source77d30/normal8c53. Earlier failed attempts stay
+immutable; new aggregate result is pending. Older8known semantic failures are
+not waived. Root25685 old later3 baseline and B17010 Codec80 still run frozen801a
+cohort; original3 one-task release8/ct.sym proofs819971b6 remain separate.
+
+RNG diagnostics now closed R1/R2/R3 private epochs, never acceptance producers.
+R3 normal9c1091ab/sourcee9aac6c5 proves full9 Uniform parent copy blocker specifically
+RngClientApiOracle.Core (closed root), while source8 admits the same factory.
+The actual raw Rc root adapter already exists; a new catalogue header-copy
+certificate must bind the emitted raw variant, mapper/representation/signature
+slots and source-emission frame. Facts-only copied catalogues must not replay it
+under omitted owners or changed ABI. A private API/lease design7e4bd808 exists;
+no such new admission has landed. General header gate/parent copy gate unchanged.
+Separate CoreValue cast/interface bridge errors and parallel streams stay open.
+
+Codec generated audits now distinguish declaration TYPE completion from body
+support: ANY_LANGUAGE anonymous adapter emits, NO_LANGUAGES returns this and
+requires original owning-header dispatch (c0c5f94c); Sync reentry additionally
+needs short-loan dispatch instead of holding Mutex across a virtual callback.
+Comparable checked-operation erasure19efa7c8, Context field locationsd3df96d0 and
+real JCE MessageDigest state/array ABI placeholderse6c87217 remain measured
+frontiers. Full80 generation/wholecrate counts still pending; no fabricated
+compile success from partial Rust or facades. All128 resources remain pinned.
+
+Latest live handles and file ownership are in current_runtime_state under
+.tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json. Previous checkpoints follow;
+source/profile/proof epochs must remain distinct.
+
 Current checkpoint — 2026-11-12, live solver timings and later-three entry gates
 
 Goal ACTIVE; full ALL-EIGHT acceptance remains incomplete. This batch adds
