@@ -1,3 +1,62 @@
+Latest verified checkpoint — parser shapes and shared carrier assembly PASS
+
+Goal ACTIVE; no new corpus acceptance. Named-local batch remains committed98482ed.
+Current batch preserves every ordered intersection-cast bound and rejects switch
+expression groups whose statements cannot fit value-only IR. Three new contracts
+cover bounds/ranks, dropped TYPE/effect sites and simple label/yield compatibility.
+Actual oldparser all-eight census1026unique/1073closure inputs:89 statement switches,
+0IR expression switches/0yield/arrow rules, exactly1multi-bound cast (RegexFileFilter).
+A full statement-arm redesign is not required by these observed production scopes;
+rejecting unrepresented prefixes prevents silent semantic loss in other inputs.
+
+General shared-support merger58520767 preserves traits through explicit standard
+Rc/Arc and cell/lock wrappers, retains opaque source Rc/alien::Rc outer ownership,
+and keeps rawfulltarget/trait globaldedup. No equality/coercion eligibility change.
+The first23a6proposal was REJECTED on the opaqueRc counterexample; its failure and
+originalf9c failure controls remain private evidence. New durable regression:
+ scripts/verify-shared-carrier-impls.py
+Runs the real caller-selected merger, with probe-local helper traits, nonClone
+payload/headeralias mutations, generic hoisted/local carriers, opaque/foreignRc,
+dualselectedowners and repeatedmerge; bothRust2021/2024. Default scratch is /tmp.
+
+Root86258 DIRECTREAP0 all36 librarycontracts +11standalone subprocesscontrols PASS.
+ .tmp/commons-sweep/s41/a102-parser-and-carrier-contracts-root-r1/results.json
+ ROOT-OWNER.json SHAb4223e5a5e25a76d7d96c4494706ae7076b49d999a868dbbdaa90f6c379cc41d
+Frozen2977files/1780Java (2976tracked+explicitpendingregressionscript) source manifest
+0b7330a0461ee7f7b9b9fb4c97e71a124721fdd9aca87d4677ffca592b439d30.
+Actual1Cargo libtest role/1physical executable, OPT0/debug0/assertions+overflowON;
+NO new normalproducer/JavaRust parity/corpus acceptance credit. Eleven controls
+are3merger calls+4standaloneRust compilations+4executions; fourparentcommandlogs.
+Actualfrozen merger585/harness6dc/controlsreceipt1486cf4a verified independently:
+ a102-parser-carrier-postseal-C/POSTSEAL.json
+ SHA05a43e62672afd793048c7916d54d935b087d611cb27ae852ceff3fb178d12f8
+Cchecker40017 DIRECTREAP0: exactmain tracked+pending/frozennamespace/SHA/modes,
+rawCargo/profile/package/source/buildfinished,36exactsets,4logs,actualfrozen11records
+andcomplete1861registry verified BEFOREthisdocupdate; main guard released.
+
+Next coherent work: complete owned expression-site equivalence-class evidence.
+Actualrepeatedcasts/qualifiers make unique-only matching insufficient. C private
+prototype requires complete source/IRoccurrence counts, disjointpaths/uniqueIDs,
+allTYPE/VALUE/unresolved observations and identicalcompleteTYPEgraphs BEFORE any
+filtering; no invented individualpairing/firstmatch. Mixed frames/graphs/missing
+sites reject. Root retains parser ownership for required integration API changes.
+RNG current20-error rewrite audit split: B handles ownedstreams/realparallel design;
+A found lower_current_self_cast_for_slot hierarchy selection preceding an existing
+implemented-interface header boxing route. Private nextpatch moves the EXACT
+existing gated route beforehierarchy selection (no blanket enumAsRef/payloadclone),
+with focused identity/borrowed/owned/wrong-interface regression drafts pending.
+Codec327 nine-family audit ee20d4f9 under a101-codec-postreap-B-audit records exact
+source/storage/signature/consumer plans, substantial hierarchy/nativeIO/provider
+limits and measured emission+assembly bottlenecks; policy guards remain active.
+
+Numbers root73573 remains LIVE: Gamma,Combinatorics,Field,Core STEP_PASS on actual180d
+with originalcounts/parity; Fraction translation/behavior andBigFraction behavior
+stillpending at this note. Finalparent/postreap required. Existing180d corpus proofs
+remain immutable and separate from currenttest-onlyproducer. Scratch/pins/builds
+stayuncommitted; stage/commit only coherent verified source and documentation.
+
+Earlier checkpoints below are historical where superseded above.
+
 Latest verified checkpoint — 2026-11-12, named callable local TYPE batch PASS
 
 Goal ACTIVE; all eight whole-corpus acceptances remain incomplete. General fix

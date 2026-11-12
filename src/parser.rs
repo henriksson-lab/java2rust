@@ -1,6 +1,83 @@
 use crate::diagnostics::{DiagnosticBag, Span};
 use crate::java_ir::*;
 
+#[cfg(test)]
+mod expression_type_site_shape_contracts {
+    use super::*;
+
+    fn returned(source: &str) -> Expr {
+        let parsed = parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let method = parsed.program.types[0].members.iter().find_map(|member| {
+            if let Member::Method(method) = member {
+                if method.name == "run" { return Some(method); }
+            }
+            None
+        }).expect("original run method");
+        let Stmt::Return(Some(value)) = &method.body.as_ref().unwrap().statements[0] else {
+            panic!("original returned expression");
+        };
+        value.clone()
+    }
+
+    #[test]
+    fn cast_preserves_all_ordered_intersection_bounds_and_generic_components() {
+        let value = returned("class Probe { Object run(Object value) { return (java.util.function.Function<java.nio.file.Path, String[]> & java.io.Serializable & Cloneable) value; } }");
+        let Expr::Cast { ty: JavaType::Intersection(bounds), expr } = value else {
+            panic!("all original cast bounds must survive");
+        };
+        assert_eq!(bounds, vec![
+            JavaType::Named { name: "java.util.function.Function".into(), args: vec![
+                JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] },
+                JavaType::Array(Box::new(JavaType::String)),
+            ] },
+            JavaType::Named { name: "java.io.Serializable".into(), args: vec![] },
+            JavaType::Named { name: "Cloneable".into(), args: vec![] },
+        ]);
+        assert_eq!(*expr, Expr::Var("value".into()));
+
+        let single = returned("class Probe { Object run(Object value) { return (java.util.List<? extends String[]>[]) value; } }");
+        let Expr::Cast { ty, .. } = single else { panic!("single array cast") };
+        assert_eq!(ty, JavaType::Array(Box::new(JavaType::Named {
+            name: "java.util.List".into(), args: vec![JavaType::Wildcard(Some(
+                WildcardBound::Extends(Box::new(JavaType::Array(Box::new(JavaType::String)))),
+            ))],
+        })));
+    }
+
+    #[test]
+    fn switch_yield_group_cannot_erase_a_statement_or_its_type_sites() {
+        for statement in [
+            "consume((String) value);",
+            "String local = (String) value;",
+            "{ consume((String) value); }",
+            "if (n == 0) { consume((String) value); }",
+            "class String {}",
+        ] {
+            let source = format!("class Probe {{ void consume(Object value) {{}} Object run(int n, Object value) {{ return switch (n) {{ default: {statement} yield (String) value; }}; }} }}");
+            let Expr::Switch { cases, .. } = returned(&source) else { panic!("original switch") };
+            assert_eq!(cases.len(), 1);
+            let Expr::Unsupported { reason, span } = &cases[0].value else {
+                panic!("statement prefix cannot be replaced by its later yield: {statement}");
+            };
+            assert!(reason.contains("statement-arm lowering"));
+            assert!(span.end() > span.start());
+            assert!(source[span.start()..span.end()].contains(statement.trim_end_matches(';')));
+        }
+    }
+
+    #[test]
+    fn switch_single_yield_and_label_only_fallthrough_remain_representable() {
+        let value = returned("class Probe { Object run(int n, Object value) { return switch (n) { case 0: case 1: /* label */ yield /* value */ (String) value; default: yield null; }; } }");
+        let Expr::Switch { cases, .. } = value else { panic!("original switch") };
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[0].labels.len(), 2);
+        assert!(matches!(&cases[0].value, Expr::Cast { ty: JavaType::String, expr }
+            if matches!(expr.as_ref(), Expr::Var(name) if name == "value")));
+        assert!(matches!(cases[1].value, Expr::Literal(Literal::Null)));
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedProgram {
     pub program: Program,
@@ -2592,37 +2669,40 @@ fn parse_switch_expr_yield_group(
 ) -> ParsedSwitchExprYieldGroup {
     let mut labels = Vec::new();
     let mut value = None;
+    let mut unrepresented = None;
     for child in named_children(node) {
         match child.kind() {
             "switch_label" => labels.extend(parse_switch_labels(child, source)),
             "statement" => {
-                if let Some(stmt) = first_named_child(child)
+                if let Some(stmt) = first_named_non_comment_child(child)
                     && stmt.kind() == "yield_statement"
                 {
-                    value = parse_yield_statement_value(stmt, source);
+                    if value.is_some() { unrepresented = Some(child); }
+                    else { value = parse_yield_statement_value(stmt, source); }
+                } else {
+                    unrepresented = Some(child);
                 }
             }
-            "yield_statement" => value = parse_yield_statement_value(child, source),
-            "throw_statement" => {
-                value = Some(unsupported_expr_node(
-                    child,
-                    "unsupported switch expression throw arm",
-                ));
+            "yield_statement" => {
+                if value.is_some() { unrepresented = Some(child); }
+                else { value = parse_yield_statement_value(child, source); }
             }
-            "block" => {
-                value = Some(unsupported_expr_node(
-                    child,
-                    "unsupported switch expression block arm",
-                ));
-            }
-            _ => {}
+            "line_comment" | "block_comment" => {},
+            _ => unrepresented = Some(child),
         }
+    }
+    // A case currently stores only its yielded value. Do not discard effects,
+    // declarations or abrupt control flow and then publish a later yield as if
+    // it represented the whole original group. In particular, source TYPE sites
+    // in a discarded statement must never borrow the retained value's identity.
+    if let Some(child) = unrepresented {
+        value = Some(unsupported_expr_node(child, "switch expression group requires statement-arm lowering"));
     }
     ParsedSwitchExprYieldGroup { labels, value }
 }
 
 fn parse_yield_statement_value(node: tree_sitter::Node, source: &str) -> Option<Expr> {
-    first_named_child(node).map(|expr| parse_expr_node(expr, source))
+    first_named_non_comment_child(node).map(|expr| parse_expr_node(expr, source))
 }
 
 fn parse_array_creation_expr(node: tree_sitter::Node, source: &str) -> Expr {
@@ -2731,12 +2811,15 @@ fn parse_cast_type_node(node: tree_sitter::Node, source: &str) -> JavaType {
     // generic type, because `parse_array_type_node` dropped a dimension on
     // `int[][]` — a workaround for that bug, not a reason to parse types from
     // text. With the dimension bug fixed the tree and the text agree on every
-    // shape the probes cover, so the text path is gone.
-    field_children(node, "type")
-        .into_iter()
-        .next()
-        .map(|ty| parse_type_node(ty, source))
-        .unwrap_or_else(|| JavaType::Unknown("cast".to_string()))
+    // shape the probes cover, so the text path is gone. The grammar repeats
+    // this field for intersection bounds; every ordered bound is semantic.
+    let bounds = field_children(node, "type").into_iter()
+        .map(|ty| parse_type_node(ty, source)).collect::<Vec<_>>();
+    match bounds.len() {
+        0 => JavaType::Unknown("cast".to_string()),
+        1 => bounds.into_iter().next().expect("one original cast type"),
+        _ => JavaType::Intersection(bounds),
+    }
 }
 
 fn parse_array_initializer_elements(node: tree_sitter::Node, source: &str) -> Vec<Expr> {

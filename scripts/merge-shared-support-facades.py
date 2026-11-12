@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-from rust_item_utils import attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
+from rust_item_utils import attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
 
 
 # Private helper types can be representation dependencies of a public support
@@ -50,24 +50,61 @@ STATIC_METHOD_CALL_RE_TEMPLATE = r"\b{}\s*::\s*{}\s*(?:<|\()"
 INSTANCE_METHOD_CALL_RE_TEMPLATE = r"\.\s*{}\s*(?:<|\()"
 
 
-def impl_target_wraps_type(raw_target: str, type_name: str) -> bool:
-    """Whether an Rc/Arc impl target is owned by the wrapped source type.
+def carrier_shadow_names(text: str) -> set[str]:
+    # A source/facade declaration or alias named Rc is not std::rc::Rc.
+    return declared_type_names_from_text(text) | {
+        match.group(1) for line in text.splitlines()
+        if (match := ALIAS_RE.match(line)) is not None
+    }
 
-    The outer target name is useful for shared-facade coherence, but it loses
-    ownership information for generated polymorphic adapters such as
-    `impl Trait for Rc<ConcreteSource>`.  Those impls belong beside the
-    concrete source declaration just as `impl Trait for ConcreteSource` does.
+
+def retained_impl_owner(raw_target: str) -> str | None:
+    """Project only explicitly canonical identity-preserving carriers.
+
+    The original outer owner remains a separate association. This projection
+    never turns alien::Rc<T> or a source-defined Rc<T> into std::rc::Rc<T>.
+    Qualified terminal owners are not assigned to an unrelated local leaf.
     """
     target = raw_target.strip()
-    target = target.removeprefix("&mut ").removeprefix("&")
-    target = target.removeprefix("dyn ")
-    if "<" not in target or not target.endswith(">"):
-        return False
-    outer, inner = target.split("<", 1)
-    if outer.strip().rsplit("::", 1)[-1] not in {"Rc", "Arc"}:
-        return False
-    inner = inner[:-1].strip()
-    return impl_target_name(inner) == type_name and "<" not in inner
+    while target.startswith("&"):
+        target = re.sub(r"^&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?", "", target).strip()
+    native_paths = {
+        "std::rc::Rc", "alloc::rc::Rc", "std::sync::Arc", "alloc::sync::Arc",
+        "std::cell::RefCell", "core::cell::RefCell", "std::cell::Cell", "core::cell::Cell",
+        "std::sync::Mutex", "std::sync::RwLock",
+    }
+    traversed = False
+    while True:
+        match = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_:]*)\s*<(.+)>", target)
+        path = (match.group(1) if match else target).strip()
+        native = path in native_paths
+        if match and native:
+            arguments = split_rust_type_arguments(match.group(2))
+            if len(arguments) != 1:
+                return None
+            target = arguments[0].strip()
+            traversed = True
+            continue
+        if not traversed:
+            return None
+        # Generic arguments do not change the local nominal declaration, but
+        # an arbitrary namespace does: alien::Owner is not local Owner.
+        return path if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", path) else None
+
+
+def impl_target_wraps_type(raw_target: str, type_name: str, shadowed: set[str] | None = None) -> bool:
+    target = raw_target.strip().removeprefix("&mut ").removeprefix("&").removeprefix("dyn ")
+    # A source-defined generic Rc<T> owns its own impls; its spelling must
+    # never be reinterpreted as a standard reference-counted carrier.
+    nominal = target.split("<", 1)[0].strip()
+    if nominal == type_name:
+        return True
+    if retained_impl_owner(target) == type_name:
+        return True
+    # Preserve the old direct, nongeneric bare Rc/Arc compatibility route,
+    # but never widen it to a source-defined or foreign qualified Rc/Arc.
+    match = re.fullmatch(r"(Rc|Arc)\s*<\s*([A-Za-z_][A-Za-z0-9_]*)\s*>", target)
+    return bool(match and match.group(1) not in (set() if shadowed is None else shadowed) and match.group(2) == type_name)
 
 
 def trait_impl_name(raw_trait: str) -> str:
@@ -507,6 +544,7 @@ def parse_items(
         else known_source_owned_nested_types
     )
     lines = path.read_text().splitlines(keepends=True)
+    carrier_shadows = carrier_shadow_names("".join(lines)) | selected
     items = []
     depth = 0
     index = 0
@@ -588,6 +626,7 @@ def parse_items(
             trait_match = TRAIT_IMPL_RE.match(header)
             if trait_match and (
                 impl_target_name(trait_match.group(2)) in selected
+                or retained_impl_owner(trait_match.group(2)) in selected
                 or boxed_dyn_trait_target_name(trait_match.group(2)) in selected
                 or trait_impl_name(trait_match.group(1)) in selected
                 or (
@@ -606,9 +645,9 @@ def parse_items(
                 target_name = impl_target_name(raw_target)
                 from_match = FROM_TRAIT_RE.match(raw_trait)
                 source_owned_wrapper = impl_target_wraps_type(
-                    raw_target, source_type
+                    raw_target, source_type, carrier_shadows
                 ) or any(
-                    impl_target_wraps_type(raw_target, owned_type)
+                    impl_target_wraps_type(raw_target, owned_type, carrier_shadows)
                     for owned_type in source_owned_nested_types
                     if owns_source_name(owned_type)
                 )
@@ -641,6 +680,7 @@ def parse_items(
                         "prelude": not after_primary,
                         "source_owned_nested": source_owned_nested,
                         "source_owned_wrapper": source_owned_wrapper,
+                        "retained_owner": retained_impl_owner(raw_target),
                     }
                 )
                 index = end
@@ -679,6 +719,7 @@ def select_catalog_items(items: list[dict], selected: set[str]) -> list[dict]:
             include = include or item["target"] in selected
         elif kind == "trait_impl":
             include = include or item.get("trait") in selected
+            include = include or item.get("retained_owner") in selected
             include = include or boxed_dyn_trait_target_name(
                 item.get("target", "")
             ) in selected
@@ -766,6 +807,7 @@ def parse_shared_items_from_text(text: str, selected: set[str]) -> list[dict]:
             trait_match = TRAIT_IMPL_RE.match(header)
             if trait_match and (
                 impl_target_name(trait_match.group(2)) in selected
+                or retained_impl_owner(trait_match.group(2)) in selected
                 or boxed_dyn_trait_target_name(trait_match.group(2)) in selected
                 or trait_impl_name(trait_match.group(1)) in selected
                 or (
@@ -1806,6 +1848,7 @@ def restore_source_owned_wrapper_impls(
     source_type = source_type_for(merge_input_path)
     source_owned = prelude_source_owned_nested_types(merge_input_path)
     lines = merge_input_path.read_text().splitlines(keepends=True)
+    carrier_shadows = carrier_shadow_names("".join(lines))
     wrappers = []
     depth = 0
     index = 0
@@ -1815,8 +1858,8 @@ def restore_source_owned_wrapper_impls(
             trait_match = TRAIT_IMPL_RE.match(impl_header_text(lines, index))
             if trait_match:
                 raw_target = trait_match.group(2).strip()
-                if impl_target_wraps_type(raw_target, source_type) or any(
-                    impl_target_wraps_type(raw_target, owned_type)
+                if impl_target_wraps_type(raw_target, source_type, carrier_shadows) or any(
+                    impl_target_wraps_type(raw_target, owned_type, carrier_shadows)
                     for owned_type in source_owned
                 ):
                     end = item_end(lines, index)
@@ -2971,7 +3014,9 @@ def main() -> int:
         for (type_name, trait_raw), variants in sorted(trait_impls.items()):
             trait_name = trait_impl_name(trait_raw)
             from_match = FROM_TRAIT_RE.match(trait_raw)
-            belongs_to_type = item_targets_name(impl_target_name(type_name), name, alias_targets)
+            belongs_to_type = item_targets_name(impl_target_name(type_name), name, alias_targets) or item_targets_name(
+                retained_impl_owner(type_name) or "", name, alias_targets
+            )
             belongs_to_from_source = from_match is not None and item_targets_name(
                 impl_target_name(from_match.group(1)), name, alias_targets
             )
