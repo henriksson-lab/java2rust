@@ -1,3 +1,161 @@
+Latest verified checkpoint — 2026-11-12, named callable local TYPE batch PASS
+
+Goal ACTIVE; all eight whole-corpus acceptances remain incomplete. General fix
+captures exact original TYPE selections for named-method and constructor local
+declarations, alongside existing anonymous-method selections. Binding consumes
+only its unchanged original callable/slot receipts; private per-slot masks prevent
+selected canonical types from being reinterpreted as raw source. String/HashSet
+children, arrays, source shadows, value names/method references and prior lexical
+proofs retain their identities. Remaining expression/lambda/anonymous TYPE gates
+stay active; no storage/native/Ready capability is granted by these receipts.
+
+R2 root7074 DIRECTREAP0: fresh compilation and all33 library contracts PASS.
+Actual1Cargo libtest role/1physical executable, OPT0/debug0/assertions+overflowON;
+NO new normal producer or Java/Rust parity credit. Frozen2976files/1780Java source
+manifest7f9a3a0ea0a52235682be7f5d365e2f54ed5ba8a50ed81b50b5c36d0221a9e38.
+ .tmp/commons-sweep/s41/a101-named-local-contract-batch-root-r2/results.json
+ ROOT-OWNER.json SHA91b6fd7613a0a719e9881414bc3131c81e22380ec070911a4f1dca846d845a25
+ actual libtestb8095547c1da5451ee8cb9a94e76ae973f261909ffe276ab7143252622161e41.
+Independent C checker95183 DIRECTREAP0, POSTSEAL CLEAR
+ a101-named-local-postseal-C/POSTSEAL.json
+ SHA35f80d3efb31f9e376b210a730e432f6471891381f15228d0e44aba8f4fe63f9.
+Verified full frozen+current tracked namespace/SHA/modes BEFORE this documentation
+update, actual Cargo JSON/profile/package/source, three logs/exact33 sets, actual
+binary and complete1861-file execution registry. Main guard released. R1 remains
+FAIL: compilationPASS,32/33 testsPASS; test-only premise correction added unresolved
+MessageFormat ancestry and separate lexical-positive control. Production prefix
+and all prior tests remained byte-exact R1; no eligibility relaxation.
+
+Fresh current180d RNG baseline CLOSED root82837 DIRECTREAP0: complete production8
+compiles with zero translation/parse/unsupported/stub/invalid/noop-call errors;
+complete client9 generates but has20Rusterrors,unsupportedexpression1,invalid1.
+Four original JVM oracles134/70/20/10 rows each passed twice. No Rust parity or RNG
+acceptance. Root owner9d012174; independent root postreap84578 DIRECTREAP0 validates
+all old/current source/cache/proof/physical/output/target/oracle/scope guards:
+ a101-rng-independent-root-postreap (JSON file, not directory)
+ SHA1b6d3baf872d2d93ca8b43455740dce5358f56d382398a8464f36c0d698b384b.
+Fresh whole-path client audit a101-rng-current-client-root-audit/AUDIT.json d2597f7e:
+12 missing stored-stream primitive maps;1parallel;2CoreValue as_ref;3type mismatches;
+1Arrays;1retained anonymous state body. Mapping requires owned lazy mapper/terminal/
+exception/array allocation contracts, not surface aliases. Parallel source/factory
+currently remains local Rc/RefCell; runtime explicitly rejects parallel iterator
+streams despite separate Sync traversal support. Needs a real storage/traversal/
+scheduler design; a parallel no-op is not acceptance.
+
+Fresh current180d Codec baseline CLOSED root97554 DIRECTREAP0: independentrelease8
+originaljavacPASS, all80 fresh units attempted +all128resources retained. Zero
+translation/parse/stub failures; actual327Rusterrors,invalid20,unsupportedmembers2,
+unsupportedexpressions3,noopcalls9. Original423 error measurement is historical,
+not a current count. Root ownerec3ab20b; independent B postreap30994 DIRECTREAP0:
+ a101-codec-postreap-B-audit/POSTSEAL.json
+ SHAf477b768090885ac03ee9f6f3dde13a8ae9b6462ca9eaa961e727bde3d61bcbe.
+Full959output files/71target files,73ordinarydecls+7metadata, current/retired source/
+cache/proofs/pins/resources checked. Parent created no source archive; independent
+verifier made and tagged a NEW2976-member snapshot, not a fabricated parent claim.
+Fresh architecture review underway; source inputs/generated bodies untouched.
+Numbers collector73573 and historical later-three2228/25685 last root-polledLIVE.
+Use their existing handles and ROOT-CURRENT-STATE files; never restart on stale logs.
+
+Next coherent work: expression TYPE-site frontend contract, parser/source→IR census
+and RNG stored/parallel streams, plus general shared-support assembly fix. Independent
+expression review2b1ffe89 found per-site uniqueness alone insufficient: parser switch
+yield handling can drop one source cast and leave an equal one; complete injective
+source-site→IR-path census is mandatory. Cast parser also currently selects only
+first intersection child; repair full ordered bound parsing before TYPE projection.
+Private all-eight parse-only census/prototype authorized, no translator rebuild or
+new full corpus emission yet. Assembly proposal23a6fe25 was REJECTED after a source
+Rc/alien::Rc counterexample; A prepares stricter canonical-wrapper association with
+raw-target/trait dedup and executable controls. No assembly patch integrated yet.
+All scratch/pinned inputs/build outputs remain uncommitted. Only coherent verified
+source/docs changes should be staged and committed under standing user instruction.
+
+Earlier checkpoints below are historical where superseded above.
+
+Current checkpoint — 2026-11-12, fresh later-three generation boundary measured
+
+Goal ACTIVE; all eight full acceptances remain incomplete. The eight are CLI,
+RNG client API, Numbers Gamma, Numbers Combinatorics, Codec, Lang, Text and IO.
+CSV/Field/Core/Fraction and previous sweep milestones remain preservation scopes.
+Committed implementation checkpoint is 6e3e872; current named-callable local TYPE
+batch is READY FOR FOCUSED VERIFICATION / UNVERIFIED. Do not treat its edits as a new producer.
+
+Actual frozen OPT1 producer for current measurements:
+ .tmp/commons-sweep/s41/a100-optimized-interface-root-r2/target/debug/new-java2rust
+ SHA180d9ba62560b48243d3ee9ede6bc3905bf0d906971975c22a039b7197cb9527
+ source79d45f7626c56ef808f73a13eb93ac1c23652c0dcca7ec47b2b87d148d519782.
+Actual normal build has two Cargo records / three physical files. Original build
+controller60896 reaped1 after Cargo0 due an incorrect same-stem rlib/rmeta check;
+that failure remains preserved. Independent postcheck71180 reaped0 authenticates
+exported rlib + hashed rmeta from the SAME Cargo record, with no rebuild or tests.
+Postcheck result a4b4586e; independent POSTSEAL aae3647b under
+ a100-optimized-interface-postcheck-C-postseal/POSTSEAL.json.
+Focused test credit remains OPT0 60 unique library +11 Java/Rust cases, not OPT1.
+Complete execution CargoHome is a99-numbers-complete-execution-cache-C-preparation/
+cargo-home, with all1861 immutable registry files /40 packages guarded; do not use
+old incomplete javaMath sparse-index cache for current preservation.
+
+Fresh Lang/Text/IO baseline CLOSED: root61666 DIRECTREAP0, diagnostic only.
+ a100-later-three-opt1-B-preparation/outputs/results.json
+ ROOT-OWNER.json SHA626805ebabb4f112e88cee6c0d4f60e366b43e26cfcdab8a16c209787df148e9
+ independent a100-later-three-map-postreap/POSTREAP.json
+ SHA3cd31ce12d1aef5857f22ccaa532a71406b793adf54b9fcb0095e713cd0b7319.
+Original independent release8 compilation passed249/353/253 units, emitting
+377/537/331 classfiles (major52). Text uses its actual Lang3.14.0 dependency;
+per-source UTF8/ISO-8859-1 bytes preserved. Four non-error javac NOTEs each retained.
+ALL855 generated source files are empty after TYPE binding rejects8/13/12 pending
+uses respectively. Cargo succeeds on placeholder/runtime modules only: NO corpus
+compilation, parity or acceptance credit. Exact raw scopes, producer, source/cache,
+retired namespaces,3250 output/target files and owner bookends independently checked.
+Root boundary audit d31691ea / body-family addendum3cb73502 under
+ a101-later-three-type-boundary-root-audit.
+
+Coherent next fix: expose exact named-method/constructor local declaration TYPE
+receipts, using existing structured VARIABLE observations and original callable/
+slot identity. Named methods previously stored empty local maps; constructors had
+none, although anonymous methods already supported them. This accounts for six
+IO pending members plus several Lang/Text locals. Authority file owned by C,
+binder file by B; root coordinates and freezes only after both ready. Other IO
+uses (new String, new String arrays, intersection cast), HashSet allocations and
+String qualifiers require separate original expression-site evidence; existing
+helper has no structured TYPE_BIND producer for those sites. Preserve these gates.
+R1 root2451 DIRECTREAP1: compilation PASS; focused32PASS/1FAIL, final guards equal.
+Negative fixture lacked an unresolved inherited namespace, so old lexical String
+proof legitimately remained available. Test-only correction adds MessageFormat
+ancestor plus explicit no-parent lexical-positive coverage; production prefix
+byte-exact R1. R1 evidence preserved, no overall PASS claim.
+Fresh R2 runner a101-named-local-contract-batch-root-r2 selects33 library tests
+(27 String TYPE binding +6 authority contracts), libtest-only1role/1physicalfile.
+Latest ROOT-CURRENT-STATE.json records actual launch/exit; no normalproducer credit.
+
+Current root-owned measurements (latest ROOT-CURRENT-STATE.json is authoritative;
+poll exact handles, never restart on observation timeout):
+ Numbers collector73573: a100-numbers-preservation-map-binding-r1; actual run
+ a100-numbers-preservation-current-180d-root-r1, seven commands/5171 oracle rows.
+ CLI28789: a100-cli-current-180d-root-r1. Pipeline finished26 units: zero translation/
+ parse/unsupported/stub failures, but79 Rust errors, invalid3 and no-op callsites3.
+ Original boundary24 passed; root28789 DIRECTREAP0; postseal51482 DIRECTREAP0,
+ independent final seal577bda5ab6b48ce0727b1450e09e23f59c082854dd53afabfa1e1fd4f9c8a64a
+ under a100-cli-current-180d-root-r1-postreap. Diagnostic baseline, no acceptance.
+ RNG82837: a100-rng-full9-opt1-C-preparation, full8+9 plus four JVM oracles twice.
+ RootGO142d4460/config355d447d, peer1929fb28. Independent postreap TEMPLATE ready
+ a101-rng-postreap-B-template/HANDOFF.json be53b00b; bind only actual terminal
+ root owner/results and execute fresh verification. No Rust parity inferred.
+ Codec97554: a100-codec80-opt1-C-preparation, full80+128resources. Controlleraa7d0d96,
+ amended pending0a862d18/HANDOFFa0863a46, peer4aaa914a, RootGO9318f00f/confige5cf02f5.
+ Amendment adds physically guarded old ROOTGO omitted in first candidate; originals
+ preserved under before-rootgo-preservation. Independent postreap still required.
+ Historical later-three2228/25685 last root-polled LIVE, own old frozen producers;
+ do not relabel them current evidence or kill/restart from stale phase logs.
+
+Private cold-SHA keeper prototype is PARKED, undeployed. Real forced-break and
+concurrency tests passed, but warm synthetic guards were slower (.508s vs .418s)
+and independent review found two API cleanup holes. No deployment/speed claim;
+no actual historical/cache leases or weakened guard cadence. Prioritize TYPE and
+fresh corpus architecture audits. All scratch, pinned inputs and build outputs
+remain outside commits. Stage/commit coherent source changes only after checks.
+
+Earlier checkpoints below are historical where superseded above.
+
 Latest verified checkpoint — 2026-11-12, source-interface/erased-override batch PASS
 
 Goal ACTIVE; all eight full acceptance remains incomplete. This coherent batch

@@ -10,6 +10,7 @@ use crate::original_java_authority::{
     OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, OriginalTypeSelectionInput,
     OriginalTypeSelectionUnit, OriginalTypeUnitRole, VerifiedDeclaredTypeSelection,
     VerifiedOriginalTypeSelectionContext, OriginalAnonymousClassId, OriginalAnonymousTypeSelectionUnit,
+    OriginalCallableLocalTypeSelectionUnit,
 };
 use std::{collections::HashMap, path::Path};
 
@@ -142,31 +143,40 @@ fn bind_platform_nominal_declaration(
             bind_platform_nominal_declaration(current, original, hierarchy, selected_unit, source_names, pending, canonical);
             continue;
         }
+        let member_pending = pending.len();
+        let mut candidate = current.clone();
+        let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::Platform(canonical));
+        if !aligned { pending.push(format!("{canonical} TYPE local declaration alignment is unresolved in {owner}")); }
         for written in [short, canonical] {
             let chosen = match original {
                 Member::Method(method) => selected(hierarchy, owner, Some(method), None, written, OriginalTypeNameRole::Body),
                 Member::Constructor(ctor) => selected(hierarchy, owner, None, Some(ctor), written, OriginalTypeNameRole::Body),
                 _ => selected(hierarchy, owner, None, None, written, OriginalTypeNameRole::Body),
             };
-            let mut probe = original.clone();
+            let mut probe = coverage.clone();
             crate::java_type_substitution::bind_original_named_type_member_in_value_scope(&mut probe, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
-            let local_scope = named_type_nested_scope_has_demand(original, written);
-            if probe == *original && !local_scope { continue; }
+            let local_scope = named_type_nested_scope_has_demand(&coverage, written);
+            if probe == coverage && !local_scope { continue; }
             // Local/anonymous declarations have distinct original lexical frames.
             // The outer selection may not be borrowed to grant their TYPE uses.
             let taint = crate::java_type_substitution::unproved_original_named_type();
-            crate::java_type_substitution::bind_original_named_type_residual(current, written, if local_scope { &taint } else { chosen.as_ref().unwrap_or(&taint) }, &values);
+            crate::java_type_substitution::bind_original_named_type_residual(&mut candidate, written, if local_scope { &taint } else { chosen.as_ref().unwrap_or(&taint) }, &values);
             if local_scope { pending.push(format!("{canonical} TYPE local/anonymous scope requires its own original owner in {owner}")); }
-            if crate::java_type_substitution::original_named_type_member_is_pending(current) {
+            if crate::java_type_substitution::original_named_type_member_is_pending(&candidate) {
                 pending.push(format!("{canonical} TYPE use has an unresolved local declaration scope in {owner}"));
             }
-            let mut residual = original.clone();
+            let mut residual = coverage.clone();
             crate::java_type_substitution::bind_original_named_type_residual(&mut residual, written, &nominal("__OriginalPlatformTypeBindingProbe".into()), &values);
-            if chosen.is_none() && residual != *original {
+            if chosen.is_none() && residual != coverage {
                 pending.push(format!("{canonical} TYPE body namespace is unresolved in {owner}"));
             }
-            bind_platform_nominal_slots(current, original, selected_unit, written, chosen.as_ref(), source_names, owner, pending, canonical);
+            bind_platform_nominal_slots(&mut candidate, original, selected_unit, written, chosen.as_ref(), source_names, owner, pending, canonical);
         }
+        let complete = aligned && pending.len() == member_pending;
+        if !restore_named_local_types(&mut candidate, &locals, complete, &crate::java_type_substitution::unproved_original_named_type()) {
+            pending.push(format!("{canonical} TYPE local declaration replay is unresolved in {owner}"));
+        }
+        *current = candidate;
     }
     for (current, original) in current.static_init_blocks.iter_mut().zip(&original.static_init_blocks) {
         for written in [short, canonical] {
@@ -233,39 +243,40 @@ fn named_type_nested_scope_has_demand(item:&Member,written:&str)->bool {
     }
 }
 
+fn project_platform_declaration_type(current: &mut JavaType, original: &JavaType, graph: Option<&OriginalJavaTypeSelection>, written: &str,
+    lexical: Option<&JavaType>, source_names: &HashMap<String, Option<String>>, canonical: &str) -> bool {
+    match (current, original) {
+        (JavaType::Named { name, args }, JavaType::Named { name: raw, args: raw_args }) => {
+            let selected_args = match graph { Some(OriginalJavaTypeSelection::Declared { arguments, .. }) if arguments.len() == raw_args.len() => Some(arguments), _ => None };
+            let mut unresolved = false;
+            for (index, (child, raw_child)) in args.iter_mut().zip(raw_args).enumerate() {
+                unresolved |= project_platform_declaration_type(child, raw_child, selected_args.and_then(|args| args.get(index)), written, lexical, source_names, canonical);
+            }
+            if raw == written {
+                let owned = match graph {
+                    Some(OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments })
+                        if binary_name == canonical && module == "java.base" && arguments.len() == raw_args.len() => Some(nominal(binary_name.clone())),
+                    Some(OriginalJavaTypeSelection::Declared { binary_name, origin: OriginalSelectedTypeOrigin::Source, enclosing: None, arguments, .. }) if arguments.len() == raw_args.len() => source_names.get(binary_name).and_then(|value| value.clone()).map(nominal),
+                    _ => None,
+                };
+                if let Some(JavaType::Named { name: chosen, args: selected_args }) = lexical.cloned().or(owned) {
+                    if selected_args.is_empty() { *name = chosen; } else { unresolved = true; }
+                } else { unresolved = true; }
+            }
+            unresolved
+        }
+        (JavaType::Array(child), JavaType::Array(raw)) => project_platform_declaration_type(child, raw, match graph { Some(OriginalJavaTypeSelection::Array(value)) => Some(value), _ => None }, written, lexical, source_names, canonical),
+        (JavaType::Wildcard(Some(WildcardBound::Extends(child))), JavaType::Wildcard(Some(WildcardBound::Extends(raw)))) => project_platform_declaration_type(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: Some(value), lower: None }) => Some(value), _ => None }, written, lexical, source_names, canonical),
+        (JavaType::Wildcard(Some(WildcardBound::Super(child))), JavaType::Wildcard(Some(WildcardBound::Super(raw)))) => project_platform_declaration_type(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: None, lower: Some(value) }) => Some(value), _ => None }, written, lexical, source_names, canonical),
+        (JavaType::Intersection(children), JavaType::Intersection(raw)) => children.iter_mut().zip(raw).fold(false, |missing, (child, raw)| project_platform_declaration_type(child, raw, None, written, lexical, source_names, canonical) || missing),
+        _ => false,
+    }
+}
+
 fn bind_platform_nominal_slots(current: &mut Member, original: &Member, unit: Option<&OriginalTypeSelectionUnit<'_>>,
     written: &str, lexical: Option<&JavaType>, source_names: &HashMap<String, Option<String>>, owner: &str, pending: &mut Vec<String>, canonical: &str) {
-    fn project(current: &mut JavaType, original: &JavaType, graph: Option<&OriginalJavaTypeSelection>, written: &str,
-        lexical: Option<&JavaType>, source_names: &HashMap<String, Option<String>>, canonical: &str) -> bool {
-        match (current, original) {
-            (JavaType::Named { name, args }, JavaType::Named { name: raw, args: raw_args }) => {
-                let selected_args = match graph { Some(OriginalJavaTypeSelection::Declared { arguments, .. }) if arguments.len() == raw_args.len() => Some(arguments), _ => None };
-                let mut unresolved = false;
-                for (index, (child, raw_child)) in args.iter_mut().zip(raw_args).enumerate() {
-                    unresolved |= project(child, raw_child, selected_args.and_then(|args| args.get(index)), written, lexical, source_names, canonical);
-                }
-                if raw == written {
-                    let owned = match graph {
-                        Some(OriginalJavaTypeSelection::Declared { binary_name, module, origin: OriginalSelectedTypeOrigin::Class, enclosing: None, arguments })
-                            if binary_name == canonical && module == "java.base" && arguments.len() == raw_args.len() => Some(nominal(binary_name.clone())),
-                        Some(OriginalJavaTypeSelection::Declared { binary_name, origin: OriginalSelectedTypeOrigin::Source, enclosing: None, arguments, .. }) if arguments.len() == raw_args.len() => source_names.get(binary_name).and_then(|value| value.clone()).map(nominal),
-                        _ => None,
-                    };
-                    if let Some(JavaType::Named { name: chosen, args: selected_args }) = lexical.cloned().or(owned) {
-                        if selected_args.is_empty() { *name = chosen; } else { unresolved = true; }
-                    } else { unresolved = true; }
-                }
-                unresolved
-            }
-            (JavaType::Array(child), JavaType::Array(raw)) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Array(value)) => Some(value), _ => None }, written, lexical, source_names, canonical),
-            (JavaType::Wildcard(Some(WildcardBound::Extends(child))), JavaType::Wildcard(Some(WildcardBound::Extends(raw)))) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: Some(value), lower: None }) => Some(value), _ => None }, written, lexical, source_names, canonical),
-            (JavaType::Wildcard(Some(WildcardBound::Super(child))), JavaType::Wildcard(Some(WildcardBound::Super(raw)))) => project(child, raw, match graph { Some(OriginalJavaTypeSelection::Wildcard { upper: None, lower: Some(value) }) => Some(value), _ => None }, written, lexical, source_names, canonical),
-            (JavaType::Intersection(children), JavaType::Intersection(raw)) => children.iter_mut().zip(raw).fold(false, |missing, (child, raw)| project(child, raw, None, written, lexical, source_names, canonical) || missing),
-            _ => false,
-        }
-    }
     let mut slot = |current: &mut JavaType, original: &JavaType, receipt: Option<&VerifiedDeclaredTypeSelection>| {
-        if project(current, original, receipt.filter(|receipt| receipt.declared_type() == original).map(|receipt| receipt.selected()), written, lexical, source_names, canonical) {
+        if project_platform_declaration_type(current, original, receipt.filter(|receipt| receipt.declared_type() == original).map(|receipt| receipt.selected()), written, lexical, source_names, canonical) {
             pending.push(format!("{canonical} TYPE declaration is unresolved in {owner}"));
             crate::java_type_substitution::bind_original_named_type(current, written, &crate::java_type_substitution::unproved_original_named_type());
         }
@@ -334,6 +345,7 @@ fn bind_declaration(
             bind_declaration(child, original, unit, hierarchy, pending, selected_unit, source_names);
             continue;
         }
+        let member_pending = pending.len();
         if member_has_pending_string_qualifier(original,declared,hierarchy,owner) {
             pending.push(format!("String TYPE qualifier has unresolved original scope in {owner}"));
         }
@@ -351,26 +363,34 @@ fn bind_declaration(
             _ => qualified_body.clone(),
         };
         bind_member_declaration_slots(item, original, selected_unit, bare.as_ref(), qualified.as_ref(), source_names, owner, pending);
-        let anonymous = bind_anonymous_declaration_scopes(item, selected_unit, source_names, pending);
+        let mut candidate = item.clone();
+        let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::String);
+        if !aligned { pending.push(format!("original String TYPE local declaration alignment is unresolved in {owner}")); }
+        let anonymous = bind_anonymous_declaration_scopes(&mut candidate, selected_unit, source_names, pending);
         let scoped = !anonymous.is_empty();
         if unbound_nested_scope_except(original, &anonymous) {
-            if scoped { crate::java_type_substitution::taint_unproved_original_string_residual_scoped(item); }
-            else { crate::java_type_substitution::taint_unproved_original_string_residual(item); }
+            if scoped { crate::java_type_substitution::taint_unproved_original_string_residual_scoped(&mut candidate); }
+            else { crate::java_type_substitution::taint_unproved_original_string_residual(&mut candidate); }
             pending.push(format!("local or anonymous String TYPE scope requires its own original owner in {owner}"));
-            continue;
+        } else {
+            if member_residual_has_string_in_scope(&coverage, true, scoped) {
+                let selected = qualified.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
+                if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(&mut candidate, &selected, true); }
+                else { crate::java_type_substitution::bind_original_qualified_string_residual(&mut candidate, &selected); }
+                if qualified.is_none() { pending.push(format!("qualified String TYPE residual scope is unresolved in {owner}")); }
+            }
+            if member_residual_has_string_in_scope(&coverage, false, scoped) {
+                let selected = bare.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
+                if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(&mut candidate, &selected, false); }
+                else { crate::java_type_substitution::bind_original_string_residual(&mut candidate, &selected); }
+                if bare.is_none() { pending.push(format!("original String TYPE residual scope is unresolved in {owner}")); }
+            }
         }
-        if member_residual_has_string_in_scope(original, true, scoped) {
-            let selected = qualified.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
-            if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(item, &selected, true); }
-            else { crate::java_type_substitution::bind_original_qualified_string_residual(item, &selected); }
-            if qualified.is_none() { pending.push(format!("qualified String TYPE residual scope is unresolved in {owner}")); }
+        let complete = aligned && pending.len() == member_pending;
+        if !restore_named_local_types(&mut candidate, &locals, complete, &JavaType::Unknown("__PendingOriginalStringType".into())) {
+            pending.push(format!("original String TYPE local declaration replay is unresolved in {owner}"));
         }
-        if member_residual_has_string_in_scope(original, false, scoped) {
-            let selected = bare.as_ref().unwrap_or(&JavaType::Unknown("__PendingOriginalStringType".into())).clone();
-            if scoped { crate::java_type_substitution::bind_original_string_residual_scoped(item, &selected, false); }
-            else { crate::java_type_substitution::bind_original_string_residual(item, &selected); }
-            if bare.is_none() { pending.push(format!("original String TYPE residual scope is unresolved in {owner}")); }
-        }
+        *item = candidate;
     }
     let values=crate::java_type_substitution::value_scope_for_members(&declared.members,&crate::types::TypeEnv::new());
     if declared.static_init_blocks.iter().any(|init|block_has_pending_string_qualifier(&init.block,&values,hierarchy,owner,None,None)) {
@@ -618,6 +638,134 @@ fn visit_callable_local_declarations(statements: &mut [Stmt], visit: &mut impl F
             _ => {},
         }
     }
+}
+
+/// Temporary per-callable declaration masks. These never leave this pass or
+/// grant TYPE authority to an initializer, qualifier, lambda or nested owner.
+const VERIFIED_NAMED_LOCAL_MASK: &str = "\0verified-original-named-local:";
+#[derive(Clone, Copy)]
+enum NamedLocalTypeFamily<'a> { String, Platform(&'a str) }
+struct VerifiedNamedLocalSlot { ordinal: usize, original: Stmt, prior: JavaType, selected: JavaType }
+fn callable_body_mut(member: &mut Member) -> Option<&mut Block> {
+    match member { Member::Method(method) => method.body.as_mut(), Member::Constructor(ctor) => ctor.body.as_mut(), _ => None }
+}
+fn callable_local_snapshots(member: &Member) -> Vec<Stmt> {
+    let mut member = member.clone(); let mut slots = Vec::new();
+    if let Some(body) = callable_body_mut(&mut member) {
+        visit_callable_local_declarations(&mut body.statements, &mut |statement| slots.push(statement.clone()));
+    }
+    slots
+}
+fn local_declaration_identity_matches(current: &Stmt, original: &Stmt) -> bool {
+    match (current, original) {
+        (Stmt::VarDecl { original_span: a, is_final: af, name: an, source_name: asn, binding: ab, .. },
+         Stmt::VarDecl { original_span: b, is_final: bf, name: bn, source_name: bsn, binding: bb, .. }) =>
+            a == b && af == bf && an == bn && asn == bsn && ab == bb,
+        _ => false,
+    }
+}
+fn named_local_mask(ordinal: usize) -> JavaType {
+    JavaType::Unknown(format!("{VERIFIED_NAMED_LOCAL_MASK}{ordinal}"))
+}
+fn mask_verified_named_locals(member: &mut Member, plan: &[VerifiedNamedLocalSlot], raw: bool) -> bool {
+    let mut ordinal = 0; let mut applied = 0; let mut position = 0; let mut valid = true;
+    if let Some(body) = callable_body_mut(member) {
+        visit_callable_local_declarations(&mut body.statements, &mut |statement| {
+            if let Some(slot) = plan.get(position).filter(|slot| slot.ordinal == ordinal) {
+                position += 1;
+                let Stmt::VarDecl { ty: original_ty, .. } = &slot.original else { unreachable!() };
+                if !local_declaration_identity_matches(statement, &slot.original) { valid = false; }
+                else if let Stmt::VarDecl { ty, .. } = statement {
+                    if ty != if raw { original_ty } else { &slot.prior } { valid = false; }
+                    else { *ty = named_local_mask(ordinal); applied += 1; }
+                }
+            }
+            ordinal += 1;
+        });
+    }
+    valid && applied == plan.len()
+}
+fn named_local_type_demand(ty: &JavaType, family: NamedLocalTypeFamily<'_>) -> bool {
+    let mut demand = ty.clone();
+    let probe = nominal("__OriginalNamedLocalDemandProbe".into());
+    match family {
+        NamedLocalTypeFamily::String => {
+            crate::java_type_substitution::bind_original_string_type(&mut demand, &probe);
+            crate::java_type_substitution::bind_original_qualified_string_type(&mut demand, &probe);
+        },
+        NamedLocalTypeFamily::Platform(canonical) => for written in [canonical.rsplit('.').next().unwrap(), canonical] {
+            crate::java_type_substitution::bind_original_named_type(&mut demand, written, &probe);
+        },
+    }
+    demand != *ty
+}
+fn prepare_named_local_types(
+    current: &mut Member, original: &Member, unit: Option<&OriginalTypeSelectionUnit<'_>>,
+    source_names: &HashMap<String, Option<String>>, family: NamedLocalTypeFamily<'_>,
+) -> (Member, Vec<VerifiedNamedLocalSlot>, bool) {
+    let mut coverage = original.clone();
+    let raw = callable_local_snapshots(original);
+    if !raw.iter().any(|statement| matches!(statement, Stmt::VarDecl { ty, .. } if named_local_type_demand(ty, family))) {
+        return (coverage, Vec::new(), true);
+    }
+    let view: Option<OriginalCallableLocalTypeSelectionUnit<'_>> = match original {
+        Member::Method(method) => unit.and_then(|unit| unit.method_locals(method)),
+        Member::Constructor(ctor) => unit.and_then(|unit| unit.constructor_locals(ctor)),
+        _ => None,
+    };
+    let Some(view) = view else { return (coverage, Vec::new(), true) };
+    let actual = callable_local_snapshots(current);
+    if raw.len() != actual.len() || raw.iter().zip(&actual).any(|(raw, actual)| !local_declaration_identity_matches(actual, raw)) {
+        return (coverage, Vec::new(), false);
+    }
+    let mut plan = Vec::new();
+    for (ordinal, (original, current)) in raw.into_iter().zip(actual).enumerate() {
+        let (Stmt::VarDecl { ty, .. }, Stmt::VarDecl { ty: prior, .. }) = (&original, &current) else { unreachable!() };
+        if !named_local_type_demand(ty, family) { continue; }
+        let Some(receipt) = view.local(&original).filter(|receipt| receipt.declared_type() == ty) else { continue };
+        let (selected, missing) = match family {
+            NamedLocalTypeFamily::String => project_declaration_type(ty, Some(receipt.selected()), None, None, source_names),
+            NamedLocalTypeFamily::Platform(canonical) => {
+                // Retain previously selected String children. The original
+                // spelling, not generated output, controls BOTH family passes.
+                let mut selected = prior.clone(); let mut missing = false;
+                for written in [canonical.rsplit('.').next().unwrap(), canonical] {
+                    missing |= project_platform_declaration_type(&mut selected, ty, Some(receipt.selected()), written, None, source_names, canonical);
+                }
+                (selected, missing)
+            },
+        };
+        if !missing { plan.push(VerifiedNamedLocalSlot { ordinal, original, prior: prior.clone(), selected }); }
+    }
+    // The residual walk consults TypeEnv ONLY for presence of exact value
+    // names in method references; insert_local is keyed insertion, never type
+    // equality/alias merging. Distinct opaque masks preserve every name and
+    // binding while preventing generated TYPE outputs becoming source input.
+    let valid = mask_verified_named_locals(current, &plan, false) && mask_verified_named_locals(&mut coverage, &plan, true);
+    (coverage, plan, valid)
+}
+fn restore_named_local_types(member: &mut Member, plan: &[VerifiedNamedLocalSlot], complete: bool, taint: &JavaType) -> bool {
+    let mut ordinal = 0; let mut restored = 0; let mut position = 0; let mut valid = true;
+    if let Some(body) = callable_body_mut(member) {
+        visit_callable_local_declarations(&mut body.statements, &mut |statement| {
+            if let Some(slot) = plan.get(position).filter(|slot| slot.ordinal == ordinal) {
+                position += 1;
+                if !local_declaration_identity_matches(statement, &slot.original) { valid = false; }
+                else if let Stmt::VarDecl { ty, .. } = statement {
+                    if *ty != named_local_mask(ordinal) { valid = false; }
+                    else { *ty = if complete { slot.selected.clone() } else { taint.clone() }; restored += 1; }
+                }
+            }
+            ordinal += 1;
+        });
+        // A failed internal alignment can never publish a coverage placeholder.
+        visit_callable_local_declarations(&mut body.statements, &mut |statement| {
+            if let Stmt::VarDecl { ty, .. } = statement {
+                if matches!(ty, JavaType::Unknown(name) if name.starts_with(VERIFIED_NAMED_LOCAL_MASK)) { *ty = taint.clone(); valid = false; }
+            }
+        });
+    }
+    valid && restored == plan.len()
 }
 
 fn bind_anonymous_local_declaration_types(
@@ -1888,7 +2036,7 @@ mod owned_type_declaration_contracts {
         assert!(bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut changed, source), (&mut changed_peer, peer)], Some(binding)).is_err(), "stale peer invalidates entire installed universe");
         std::fs::write(&other, peer).unwrap();
 
-        let residual = "import p.*; class X { String work(String input){String local=input;return local;} }";
+        let residual = "import p.*; class X { String work(String input){String local=input;return (String)local;} }";
         std::fs::write(&path, residual).unwrap();
         let residual_parsed = crate::parser::parse_java_source(residual);
         let residual_environment = Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
@@ -2260,5 +2408,145 @@ class AnonymousTypes {
                 if let Member::Field(field) = member { assert_ne!(field.ty, nominal("java.lang.String".into())); }
             } } }
         }
+    }
+}
+
+#[cfg(test)]
+mod owned_named_local_type_contracts {
+    use super::*;
+    use crate::original_java_authority::{OriginalEncoding, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment};
+    use std::{path::PathBuf, sync::Arc};
+    struct Fixture { root: PathBuf, path: PathBuf, source: String, parsed: crate::parser::ParsedProgram, environment: Arc<VerifiedOriginalEnvironment> }
+    impl Fixture {
+        fn new(source: &str) -> Self {
+            let root=std::env::temp_dir().join(format!("named-local-types-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir(&root).unwrap();let path=root.join("NamedLocalTypes.java");std::fs::write(&path,source).unwrap();
+            let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+            let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:vec![path.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("analysis"),
+            }).unwrap());
+            Self{root,path,source:source.into(),parsed,environment}
+        }
+        fn context(&self)->VerifiedOriginalTypeSelectionContext {
+            self.environment.type_selection_context(&[(self.path.clone(),OriginalTypeUnitRole::Primary,&self.parsed)]).unwrap()
+        }
+        fn bind(&self,context:&VerifiedOriginalTypeSelectionContext)->Result<Program,Vec<String>> {
+            let mut current=self.parsed.program.clone();let identities=[(Some(self.path.as_path()),OriginalTypeUnitRole::Primary)];
+            bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,&self.source)],Some(OriginalTypeContextBinding{context,units:&identities})).map(|_|current)
+        }
+    }
+    impl Drop for Fixture {fn drop(&mut self){let _=std::fs::remove_dir_all(&self.root);}}
+    fn members(program:&Program)->&[Member] {
+        &program.types.iter().find(|ty|ty.name=="NamedLocalTypes").unwrap().members
+    }
+    fn method<'a>(program:&'a Program,name:&str)->&'a Member {
+        members(program).iter().find(|member|matches!(member,Member::Method(method)if method.name==name)).unwrap()
+    }
+    fn local_types(member:&Member)->Vec<JavaType> {
+        callable_local_snapshots(member).into_iter().map(|local|if let Stmt::VarDecl{ty,..}=local{ty}else{unreachable!()}).collect()
+    }
+    fn no_masks(member:&Member){assert!(!format!("{member:?}").contains("verified-original-named-local"));}
+    const POSITIVE:&str=r#"/* astral UTF16 boundary: 🌍 */
+import java.util.*;
+import java.util.function.*;
+class NamedLocalTypes {
+    NamedLocalTypes(String input) { String local=input; String[] array={input}; HashSet<String> values=null; }
+    static String named(String input) {
+        String String=input; int string=1;
+        Supplier<String> reference=String::trim;
+        Object java=input; Supplier<String> head=java::toString;
+        if(string==0){String branch=input;}else{String branch="branch";}
+        String[] array={input};
+        HashSet<String> values=null; java.util.HashSet<String> fully=null;
+        return input;
+    }
+}
+"#;
+    #[test]
+    fn named_method_constructor_locals_bind_exact_slots_and_keep_value_method_references() {
+        let fixture=Fixture::new(POSITIVE);let context=fixture.context();
+        let bound=fixture.bind(&context).unwrap();
+        let raw=method(&fixture.parsed.program,"named");let current=method(&bound,"named");
+        let originals=callable_local_snapshots(raw);let selected=callable_local_snapshots(current);assert_eq!(originals.len(),10);assert_eq!(selected.len(),10);
+        for(raw,current)in originals.iter().zip(&selected){
+            assert!(local_declaration_identity_matches(current,raw));
+            let(Stmt::VarDecl{initializer:a,..},Stmt::VarDecl{initializer:b,..})=(current,raw)else{unreachable!()};
+            assert_eq!(a,b,"declaration TYPE lease never rewrites initializer/value targets");
+        }
+        let types=local_types(current);
+        assert_eq!(types[0],nominal("java.lang.String".into()));assert_eq!(types[1],JavaType::Primitive(PrimitiveType::Int));
+        for index in [2,4]{let JavaType::Named{args,..}=&types[index]else{panic!()};assert_eq!(args,&vec![nominal("java.lang.String".into())]);}
+        for index in [5,6]{assert_eq!(types[index],nominal("java.lang.String".into()));}
+        assert_eq!(types[7],JavaType::Array(Box::new(nominal("java.lang.String".into()))));
+        for index in [8,9]{assert_eq!(types[index],JavaType::Named{name:"java.util.HashSet".into(),args:vec![nominal("java.lang.String".into())]});}
+        let ctor=members(&bound).iter().find(|member|matches!(member,Member::Constructor(_))).unwrap();
+        assert_eq!(local_types(ctor),vec![nominal("java.lang.String".into()),JavaType::Array(Box::new(nominal("java.lang.String".into()))),JavaType::Named{name:"java.util.HashSet".into(),args:vec![nominal("java.lang.String".into())]}]);
+        for member in members(&bound){no_masks(member);}
+        let mut default=fixture.parsed.program.clone();assert!(!bind_raw_units(&mut[(&mut default,POSITIVE)]).is_empty(),"owned local receipts never leak into JVM-free wildcard lookup");
+    }
+    #[test]
+    fn named_local_source_shadow_never_acquires_platform_identity() {
+        let source="import java.util.*; class String {} class HashSet<T>{} class NamedLocalTypes { NamedLocalTypes(){String text=null;HashSet<String> values=null;} String named(){String text=null;HashSet<String> values=null;return text;} }";
+        let fixture=Fixture::new(source);let bound=fixture.bind(&fixture.context()).unwrap();
+        for member in members(&bound){
+            for ty in local_types(member){match ty{
+                JavaType::Named{name,args}if name=="HashSet"=>assert_eq!(args,vec![nominal("String".into())]),
+                value=>assert_eq!(value,nominal("String".into())),
+            }}no_masks(member);
+        }
+    }
+    #[test]
+    fn named_local_receipts_do_not_erase_allocations_casts_qualifiers_or_nested_scope_demands() {
+        let source=r#"import java.util.*; class NamedLocalTypes extends java.text.MessageFormat {
+            NamedLocalTypes(String input){super(input);String local=input;Object value=new String(input);}
+            String allocation(String input){String local=input;return new String(input);}
+            Object array(String input){String local=input;return new String[]{input};}
+            String cast(String input){String local=input;return (String)input;}
+            String qualifier(String input){String local=input;return String.valueOf(input);}
+            String lambda(String input){String local=input;Runnable value=()->{String nested=input;};return input;}
+            String anonymous(String input){String local=input;Object value=new Object(){String text(){String nested=input;return new String(nested);}};return input;}
+        }"#;
+        let fixture=Fixture::new(source);let context=fixture.context();let identities=[(Some(fixture.path.as_path()),OriginalTypeUnitRole::Primary)];
+        let mut current=fixture.parsed.program.clone();
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,source)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
+        for member in members(&current){
+            if matches!(member,Member::Method(_)|Member::Constructor(_)){
+                assert!(matches!(local_types(member).first(),Some(JavaType::Unknown(name))if name=="__PendingOriginalStringType"),"unproved body cannot publish isolated local authority: {member:?}");no_masks(member);
+            }
+        }
+        // A uniform, proved lexical frame remains an independent route for
+        // expression TYPE uses. The negative above needs the actually unknown
+        // inherited namespace, not merely another pending member in the file.
+        let lexical_source=r#"class NamedLocalTypes {
+            NamedLocalTypes(String input){String local=input;Object value=new String(input);}
+            String lexical(String input){String local=input;String[] array=new String[]{input};return (String)String.valueOf(local);}
+        }"#;
+        let lexical=Fixture::new(lexical_source);let bound=lexical.bind(&lexical.context()).unwrap();
+        for member in members(&bound){
+            if matches!(member,Member::Method(_)|Member::Constructor(_)){
+                assert_eq!(local_types(member).first(),Some(&nominal("java.lang.String".into())),"existing lexical expression proof stays valid");no_masks(member);
+            }
+        }
+
+    }
+    #[test]
+    fn named_local_plan_preserves_exact_current_census_identity_and_slot_alignment() {
+        let fixture=Fixture::new(POSITIVE);let context=fixture.context();let identities=[(Some(fixture.path.as_path()),OriginalTypeUnitRole::Primary)];
+        let inputs=[OriginalTypeSelectionInput{path:Some(fixture.path.as_path()),role:OriginalTypeUnitRole::Primary,source:POSITIVE,program:&fixture.parsed.program}];
+        let census=context.validate_raw_units(&inputs).unwrap();let unit=census.unit(0).unwrap();let original=method(&fixture.parsed.program,"named");
+        let source_names=original_source_type_names(&[fixture.parsed.program.clone()]);
+        let mut changed=original.clone();let body=callable_body_mut(&mut changed).unwrap();
+        let mut slots=0;visit_callable_local_declarations(&mut body.statements,&mut|statement|{
+            if slots==0{if let Stmt::VarDecl{source_name,..}=statement{source_name.push_str("Changed");}}slots+=1;
+        });
+        let before=changed.clone();let(_,plan,aligned)=prepare_named_local_types(&mut changed,original,Some(&unit),&source_names,NamedLocalTypeFamily::String);
+        assert!(!aligned&&plan.is_empty());assert_eq!(changed,before,"an ordinal cannot replace exact local declaration identity");
+        for bad in [vec![(Some(fixture.path.as_path()),OriginalTypeUnitRole::Context)],vec![identities[0],identities[0]]]{
+            let mut current=fixture.parsed.program.clone();assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,POSITIVE)],Some(OriginalTypeContextBinding{context:&context,units:&bad})).is_err());
+        }
+        let mut current=fixture.parsed.program.clone();if let Member::Method(method)=current.types[0].members.iter_mut().find(|member|matches!(member,Member::Method(_))).unwrap(){method.name.push_str("Changed");}
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,POSITIVE)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
+        std::fs::write(&fixture.path,format!("{POSITIVE}\n// stale")).unwrap();let mut current=fixture.parsed.program.clone();
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,POSITIVE)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
     }
 }

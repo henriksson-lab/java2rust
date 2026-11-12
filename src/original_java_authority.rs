@@ -2661,6 +2661,7 @@ mod anonymous_local_type_selection_contracts {
 struct OriginalConstructorTypeSelections {
     original: crate::java_ir::ConstructorDecl,
     parameters: Vec<Option<VerifiedDeclaredTypeSelection>>,
+    locals: BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>>,
 }
 /// TYPE-only ownership of one original anonymous body. This is deliberately
 /// separate from ScopeA's Ready/emission snapshot: constructors with arguments
@@ -2793,13 +2794,13 @@ pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUn
 pub(crate) struct OriginalAnonymousTypeSelectionUnit<'a> {
     snapshot: &'a OriginalAnonymousTypeSelections,
 }
-pub(crate) struct OriginalAnonymousMethodTypeSelectionUnit<'a> {
-    snapshot: &'a OriginalMethodTypeSelections,
+pub(crate) struct OriginalCallableLocalTypeSelectionUnit<'a> {
+    locals: &'a BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>>,
 }
-impl<'a> OriginalAnonymousMethodTypeSelectionUnit<'a> {
+impl<'a> OriginalCallableLocalTypeSelectionUnit<'a> {
     pub(crate) fn local(&self, original: &crate::java_ir::Stmt) -> Option<&'a VerifiedDeclaredTypeSelection> {
         let crate::java_ir::Stmt::VarDecl { original_span, .. } = original else { return None };
-        let mut matches = self.snapshot.locals.get(&(original_span.start(), original_span.end()))?
+        let mut matches = self.locals.get(&(original_span.start(), original_span.end()))?
             .iter().filter(|local| &local.original == original);
         let value = matches.next()?;
         if matches.next().is_some() { return None; }
@@ -2827,8 +2828,8 @@ impl<'a> OriginalAnonymousTypeSelectionUnit<'a> {
     }
     /// Only one exact original local declaration in this exact original method.
     /// This is TYPE authority; it conveys no local storage or emission policy.
-    pub(crate) fn method_locals(&self, method: &crate::java_ir::MethodDecl) -> Option<OriginalAnonymousMethodTypeSelectionUnit<'a>> {
-        Some(OriginalAnonymousMethodTypeSelectionUnit { snapshot: self.method(method)? })
+    pub(crate) fn method_locals(&self, method: &crate::java_ir::MethodDecl) -> Option<OriginalCallableLocalTypeSelectionUnit<'a>> {
+        Some(OriginalCallableLocalTypeSelectionUnit { locals: &self.method(method)?.locals })
     }
 }
 impl<'a> OriginalTypeSelectionCensus<'a> {
@@ -2869,9 +2870,22 @@ impl<'a> OriginalTypeSelectionUnit<'a> {
     pub fn method_parameter(&self, original: &crate::java_ir::MethodDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
         self.method(original)?.parameters.get(position)?.as_ref()
     }
+    fn constructor(&self, original: &crate::java_ir::ConstructorDecl) -> Option<&'a OriginalConstructorTypeSelections> {
+        let mut matches = self.snapshot.constructors.iter().filter(|ctor|
+            ctor.original.span == original.span && &ctor.original == original);
+        let value = matches.next()?;
+        matches.next().is_none().then_some(value)
+    }
     pub fn constructor_parameter(&self, original: &crate::java_ir::ConstructorDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
-        let mut matches=self.snapshot.constructors.iter().filter(|ctor|&ctor.original==original);
-        let value=matches.next()?;if matches.next().is_some(){return None;}value.parameters.get(position)?.as_ref()
+        self.constructor(original)?.parameters.get(position)?.as_ref()
+    }
+    /// Exact declaration-slot TYPE evidence within this unchanged original callable.
+    /// This grants neither a lexical body namespace nor a nested callable's slots.
+    pub(crate) fn method_locals(&self, method: &crate::java_ir::MethodDecl) -> Option<OriginalCallableLocalTypeSelectionUnit<'a>> {
+        Some(OriginalCallableLocalTypeSelectionUnit { locals: &self.method(method)?.locals })
+    }
+    pub(crate) fn constructor_locals(&self, constructor: &crate::java_ir::ConstructorDecl) -> Option<OriginalCallableLocalTypeSelectionUnit<'a>> {
+        Some(OriginalCallableLocalTypeSelectionUnit { locals: &self.constructor(constructor)?.locals })
     }
 }
 impl VerifiedOriginalTypeSelectionContext {
@@ -2970,9 +2984,11 @@ impl<'a> SourceTypeObservationIndex<'a> {
             original: origin.clone(), declared: declared.clone(), selected,
         })
     }
-    fn selected_locals(&self, method: &crate::java_ir::MethodDecl) -> BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>> {
+    fn selected_callable_locals(&self, span: crate::diagnostics::Span, body: Option<&crate::java_ir::Block>) -> BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>> {
         let mut result: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        if let Some(body) = &method.body {
+        // This statement walk does not enter expression lambdas, local types or
+        // anonymous bodies. Their enclosing callable must never be borrowed.
+        if let Some(body) = body {
             crate::semantic_analysis::walk_block_stmts(body, &mut |statement| {
                 let crate::java_ir::Stmt::VarDecl { original_span, ty, name, source_name, binding, .. } = statement else { return };
                 let mut origins = self.syntax_declarations.get(&(original_span.start(), original_span.end()))
@@ -2981,7 +2997,7 @@ impl<'a> SourceTypeObservationIndex<'a> {
                 let unique = origins.next().is_none();
                 let selected = origin.filter(|origin| unique && binding.is_none()
                     && origin.declaration.kind == "variable_declarator"
-                    && origin.declaration.enclosing_callable == Some((method.span.start(), method.span.end()))
+                    && origin.declaration.enclosing_callable == Some((span.start(), span.end()))
                     && crate::parser::to_snake_case(&origin.declaration.raw_name) == *name
                     && crate::parser::expression_identifier_name(&origin.declaration.raw_name) == *source_name)
                     .and_then(|origin| self.selected_type_use(origin, ty));
@@ -3102,8 +3118,8 @@ impl VerifiedOriginalEnvironment {
                 use crate::java_ir::Member;
                 for member in &ty.members {match member {
                     Member::Field(field)=>{let selected=field.original_type_use.as_ref().and_then(|origin|lookup.selected_type_use(origin,&field.ty));out.fields.push((field.clone(),selected));},
-                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters,locals:BTreeMap::new()});},
-                    Member::Constructor(ctor)=>{let parameters=lookup.selected_formals(ctor.span,&ctor.params);out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters});},
+                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);let locals=lookup.selected_callable_locals(method.span,method.body.as_ref());out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters,locals});},
+                    Member::Constructor(ctor)=>{let parameters=lookup.selected_formals(ctor.span,&ctor.params);let locals=lookup.selected_callable_locals(ctor.span,ctor.body.as_ref());out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters,locals});},
                     Member::Type(child)=>collect(lookup,index,child,out),
                     Member::Unsupported{..}=>{},
                 }}
@@ -3150,7 +3166,7 @@ impl VerifiedOriginalEnvironment {
                         Member::Method(method) => {
                             let result = unit.original_syntax.return_at(method.span).and_then(|id| lookup.selected_type_use(id, &method.return_type));
                             let parameters = lookup.selected_formals(method.span, &method.params);
-                            let locals = lookup.selected_locals(method);
+                            let locals = lookup.selected_callable_locals(method.span, method.body.as_ref());
                             scope.methods.push(OriginalMethodTypeSelections { original: method.clone(), result, parameters, locals });
                         },
                         _ => {},
@@ -3737,5 +3753,83 @@ mod named_method_receipt_contracts {
         snapshot.methods.push(snapshot.methods[0].clone());
         assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[0]).is_none(), "duplicate exact snapshots must remain ambiguous");
         assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[1]).is_some(), "an unrelated unique receipt remains available");
+    }
+}
+
+#[cfg(test)]
+mod named_callable_local_type_selection_contracts {
+    use super::*;
+    use crate::java_ir::{Member, Stmt};
+
+    fn locals(body: &crate::java_ir::Block) -> Vec<Stmt> {
+        let mut result = Vec::new();
+        crate::semantic_analysis::walk_block_stmts(body, &mut |statement| {
+            if matches!(statement, Stmt::VarDecl { .. }) { result.push(statement.clone()); }
+        });
+        result
+    }
+
+    #[test]
+    fn named_method_and_constructor_locals_require_exact_owned_callable_and_slot() {
+        let source = "/* 🌍 */ class NamedLocals extends java.util.ArrayList<String> { NamedLocals() { String[] temp = new String[]{\"x\"}; } String pick(boolean b) { String LocalName = \"value\"; if (b) { String branch = \"yes\"; } else { String branch = \"no\"; } Runnable action = () -> { String nested = \"lambda\"; }; Object inner = new Object() { String text() { String nested = \"anonymous\"; return nested; } }; return LocalName; } String other() { String LocalName = \"other\"; return LocalName; } }";
+        let root = std::env::temp_dir().join(format!("owned-named-locals-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("NamedLocals.java"); std::fs::write(&path, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let environment = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8, workspace: root.join("analysis"),
+        }).unwrap();
+        let ty = &parsed.program.types[0];
+        let method = ty.members.iter().find_map(|member| match member { Member::Method(method) if method.name == "pick" => Some(method), _ => None }).unwrap();
+        let other = ty.members.iter().find_map(|member| match member { Member::Method(method) if method.name == "other" => Some(method), _ => None }).unwrap();
+        let constructor = ty.members.iter().find_map(|member| match member { Member::Constructor(constructor) => Some(constructor), _ => None }).unwrap();
+        let method_locals = locals(method.body.as_ref().unwrap());
+        let constructor_locals = locals(constructor.body.as_ref().unwrap());
+        assert_eq!(method_locals.len(), 5, "statement collector must not enter lambda or anonymous methods");
+        assert_eq!(constructor_locals.len(), 1);
+        let Stmt::VarDecl { original_span, .. } = &method_locals[0] else { unreachable!() };
+        let origin = parsed.original_syntax.declaration_at(*original_span).unwrap();
+        let row = environment.type_bindings.iter().find(|row| row.source == path && row.role == origin.role
+            && utf16_to_original_utf8(source, row.start_utf16) == Some(origin.start)
+            && utf16_to_original_utf8(source, row.end_utf16) == Some(origin.end)).unwrap().clone();
+        for duplicate in [false, true] {
+            let mut current = environment.clone();
+            if duplicate { current.type_bindings.push(row.clone()); }
+            let context = Arc::new(current).type_selection_context(&[(path.clone(), OriginalTypeUnitRole::Primary, &parsed)]).unwrap();
+            let census = context.validate_raw_units(&[OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Primary, source, program: &parsed.program }]).unwrap();
+            let unit = census.unit(0).unwrap();
+            let selected_method = unit.method_locals(method).unwrap();
+            assert_eq!(selected_method.local(&method_locals[0]).is_none(), duplicate, "duplicate current TYPE row remains ambiguous");
+            assert!(method_locals[1..].iter().all(|statement| selected_method.local(statement).is_some()));
+            assert!(unit.constructor_locals(constructor).unwrap().local(&constructor_locals[0]).is_some());
+            assert!(unit.constructor_locals(constructor).unwrap().local(&method_locals[0]).is_none());
+            assert!(unit.method_locals(other).unwrap().local(&method_locals[0]).is_none());
+            assert!(unit.method_return(method).is_some(), "a duplicate local cannot erase unrelated return evidence");
+            for mutation in 0..6 {
+                let mut changed = constructor_locals[0].clone();
+                let Stmt::VarDecl { ty, name, source_name, original_span, binding, initializer, .. } = &mut changed else { unreachable!() };
+                match mutation {
+                    0 => *original_span = crate::diagnostics::Span::new(original_span.start() + 1, original_span.end()),
+                    1 => name.push_str("_changed"),
+                    2 => source_name.push_str("Changed"),
+                    3 => *ty = crate::java_ir::JavaType::String,
+                    4 => *binding = Some(crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Local, name.clone(), 0)),
+                    _ => *initializer = None,
+                }
+                assert!(unit.constructor_locals(constructor).unwrap().local(&changed).is_none(), "changed local {mutation}");
+            }
+            let mut changed_method = method.clone(); changed_method.body = None;
+            assert!(unit.method_locals(&changed_method).is_none());
+            let mut changed_constructor = constructor.clone(); changed_constructor.body = None;
+            assert!(unit.constructor_locals(&changed_constructor).is_none());
+            let reparsed = crate::parser::parse_java_source(source);
+            let reparsed_method = reparsed.program.types[0].members.iter().find_map(|member| match member { Member::Method(method) if method.name == "pick" => Some(method), _ => None }).unwrap();
+            assert!(unit.method_locals(reparsed_method).is_some(), "independently allocated equal original syntax is accepted");
+            assert!(context.validate_raw_units(&[OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Context, source, program: &parsed.program }]).is_err());
+            let changed_source = format!("{source} ");
+            assert!(context.validate_raw_units(&[OriginalTypeSelectionInput { path: Some(&path), role: OriginalTypeUnitRole::Primary, source: &changed_source, program: &parsed.program }]).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
