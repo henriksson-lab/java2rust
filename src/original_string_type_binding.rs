@@ -9,7 +9,7 @@ use crate::java_ir::*;
 use crate::original_java_authority::{
     OriginalJavaTypeSelection, OriginalSelectedTypeOrigin, OriginalTypeSelectionInput,
     OriginalTypeSelectionUnit, OriginalTypeUnitRole, VerifiedDeclaredTypeSelection,
-    VerifiedOriginalTypeSelectionContext, OriginalAnonymousClassId,
+    VerifiedOriginalTypeSelectionContext, OriginalAnonymousClassId, OriginalAnonymousTypeSelectionUnit,
 };
 use std::{collections::HashMap, path::Path};
 
@@ -592,6 +592,61 @@ fn member_residual_has_string_in_scope(member: &Member, qualified: bool, scoped:
     probe != *member
 }
 
+/// Visit local declaration slots of this callable only. In particular, never
+/// borrow its TYPE receipts for a lambda, local class or nested anonymous body.
+fn visit_callable_local_declarations(statements: &mut [Stmt], visit: &mut impl FnMut(&mut Stmt)) {
+    for statement in statements {
+        if matches!(statement, Stmt::VarDecl { .. }) { visit(statement); }
+        match statement {
+            Stmt::If { then_block, else_block, .. } => {
+                visit_callable_local_declarations(&mut then_block.statements, visit);
+                if let Some(body) = else_block { visit_callable_local_declarations(&mut body.statements, visit); }
+            },
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::EnhancedFor { body, .. }
+            | Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => visit_callable_local_declarations(&mut body.statements, visit),
+            Stmt::For { init, body, .. } => {
+                visit_callable_local_declarations(init, visit);
+                visit_callable_local_declarations(&mut body.statements, visit);
+            },
+            Stmt::Switch { cases, .. } => for case in cases { visit_callable_local_declarations(&mut case.statements, visit); },
+            Stmt::Try { resources, body, catches, finally_block, .. } => {
+                visit_callable_local_declarations(resources, visit);
+                visit_callable_local_declarations(&mut body.statements, visit);
+                for catch in catches { visit_callable_local_declarations(&mut catch.body.statements, visit); }
+                if let Some(body) = finally_block { visit_callable_local_declarations(&mut body.statements, visit); }
+            },
+            _ => {},
+        }
+    }
+}
+
+fn bind_anonymous_local_declaration_types(
+    target: &mut MethodDecl, original: &MethodDecl, lease: &OriginalAnonymousTypeSelectionUnit<'_>,
+    source_names: &HashMap<String, Option<String>>, coverage_probe: bool,
+) -> bool {
+    let Some(body) = &mut target.body else { return false };
+    let method = lease.method_locals(original);
+    let mut missing = false;
+    visit_callable_local_declarations(&mut body.statements, &mut |statement| {
+        let raw = statement.clone();
+        let Stmt::VarDecl { ty, .. } = statement else { unreachable!() };
+        let mut demand = ty.clone();
+        let probe = nominal("__OriginalLocalTypeDemandProbe".into());
+        crate::java_type_substitution::bind_original_string_type(&mut demand, &probe);
+        crate::java_type_substitution::bind_original_qualified_string_type(&mut demand, &probe);
+        if demand == *ty { return; }
+        let receipt = method.as_ref().and_then(|method| method.local(&raw)).filter(|receipt| receipt.declared_type() == ty);
+        let (selected, unresolved) = project_declaration_type(ty, receipt.map(|receipt| receipt.selected()), None, None, source_names);
+        missing |= unresolved;
+        if !unresolved {
+            // This separate probe erases only the exact, successfully verified
+            // TYPE slot from the residual-demand check. It is never published.
+            *ty = if coverage_probe { JavaType::Primitive(PrimitiveType::Int) } else { selected };
+        }
+    });
+    missing
+}
+
 /// Bind only complete original declaration slots of a genuinely attributed
 /// anonymous construction. No outer lexical proof enters this body, and this
 /// lease conveys neither a Ready lift nor a native/storage/capture policy.
@@ -610,7 +665,35 @@ fn bind_anonymous_declaration_scopes(
         // This first TYPE slice handles declaration slots, not arbitrary body
         // TYPE uses or local-class/lambda namespaces. Opaque syntax cannot
         // manufacture absence merely because the TYPE walker cannot see it.
-        let covered = body.iter().all(|m| {
+        let mut coverage_body = body.clone();
+        let mut candidate = body.clone();
+        let mut unresolved = lease.is_none();
+        if let Some(lease) = &lease {
+            let mut local_unresolved = false;
+            let mut slot = |current: &mut JavaType, declared: &JavaType, receipt: Option<&VerifiedDeclaredTypeSelection>| {
+                let selected = receipt.filter(|r| r.declared_type() == declared).map(|r| r.selected());
+                let (value, missing) = project_declaration_type(declared, selected, None, None, source_names);
+                *current = value; unresolved |= missing;
+            };
+            for (index, (current, original)) in candidate.iter_mut().zip(body).enumerate() {
+                match (current, original) {
+                    (Member::Field(current), Member::Field(original)) => slot(&mut current.ty, &original.ty, lease.field(original)),
+                    (Member::Method(current), Member::Method(original)) => {
+                        slot(&mut current.return_type, &original.return_type, lease.method_return(original));
+                        for (position, (param, raw)) in current.params.iter_mut().zip(&original.params).enumerate() {
+                            slot(&mut param.ty, &raw.ty, lease.method_parameter(original, position));
+                        }
+                        local_unresolved |= bind_anonymous_local_declaration_types(current, original, lease, source_names, false);
+                        let Member::Method(coverage) = &mut coverage_body[index] else { unreachable!() };
+                        local_unresolved |= bind_anonymous_local_declaration_types(coverage, original, lease, source_names, true);
+                    },
+                    _ => {},
+                }
+            }
+            drop(slot);
+            unresolved |= local_unresolved;
+        }
+        let covered = coverage_body.iter().all(|m| {
             if !matches!(m, Member::Field(_) | Member::Method(_))
                 || unbound_nested_scope(m) || member_residual_has_string(m) || member_residual_has_qualified_string(m) { return false; }
             let mut opaque = false;
@@ -626,27 +709,7 @@ fn bind_anonymous_declaration_scopes(
             }
             !opaque
         });
-        let mut candidate = body.clone();
-        let mut unresolved = !covered || lease.is_none();
-        if let Some(lease) = &lease {
-            let mut slot = |current: &mut JavaType, declared: &JavaType, receipt: Option<&VerifiedDeclaredTypeSelection>| {
-                let selected = receipt.filter(|r| r.declared_type() == declared).map(|r| r.selected());
-                let (value, missing) = project_declaration_type(declared, selected, None, None, source_names);
-                *current = value; unresolved |= missing;
-            };
-            for (current, original) in candidate.iter_mut().zip(body) {
-                match (current, original) {
-                    (Member::Field(current), Member::Field(original)) => slot(&mut current.ty, &original.ty, lease.field(original)),
-                    (Member::Method(current), Member::Method(original)) => {
-                        slot(&mut current.return_type, &original.return_type, lease.method_return(original));
-                        for (position, (param, raw)) in current.params.iter_mut().zip(&original.params).enumerate() {
-                            slot(&mut param.ty, &raw.ty, lease.method_parameter(original, position));
-                        }
-                    },
-                    _ => {},
-                }
-            }
-        }
+        unresolved |= !covered;
         if unresolved {
             pending.push("anonymous String TYPE scope lacks complete original declaration/body coverage".into());
             if let Expr::New { body: Some(body), .. } = expression {
@@ -2109,10 +2172,85 @@ class AnonymousTypes {
         } } }
     }
     #[test]
+    fn anonymous_local_types_require_exact_original_method_and_local_receipts() {
+        let source = r#"/* supplementary UTF16 boundary: 🌍 */ class AnonymousTypes { Object value = new Object() {
+            String helper(String input) {
+                String text = input;
+                if (input.isEmpty()) { String branch = "empty"; } else { String branch = input; }
+                String[] values = { input };
+                return text;
+            }
+        }; }"#;
+        let f = Fixture::new(source); let context = f.context();
+        let identities = [(Some(f.path.as_path()), OriginalTypeUnitRole::Primary)];
+        let census = context.validate_raw_units(&[OriginalTypeSelectionInput {
+            path: Some(f.path.as_path()), role: OriginalTypeUnitRole::Primary,
+            source, program: &f.parsed.program,
+        }]).unwrap();
+        let unit = census.unit(0).unwrap();
+        let creation = creations(&f.parsed.program).remove(0);
+        let lease = unit.anonymous_scope(&creation).unwrap();
+        let Expr::New { body: Some(members), .. } = &creation else { unreachable!() };
+        let method = members.iter().find_map(|member| if let Member::Method(method) = member { Some(method) } else { None }).unwrap();
+        let mut locals = Vec::new();
+        crate::semantic_analysis::walk_block_stmts(method.body.as_ref().unwrap(), &mut |statement| {
+            if matches!(statement, Stmt::VarDecl { .. }) { locals.push(statement.clone()); }
+        });
+        assert_eq!(locals.len(), 4);
+        for local in &locals {
+            assert!(lease.method_locals(method).unwrap().local(local).is_some());
+            for mutation in 0..6 {
+                let mut changed = local.clone();
+                let Stmt::VarDecl { original_span, source_name, name, ty, initializer, binding, .. } = &mut changed else { unreachable!() };
+                match mutation {
+                    0 => source_name.push_str("Changed"),
+                    1 => name.push_str("Changed"),
+                    2 => *original_span = Default::default(),
+                    3 => *ty = JavaType::Primitive(PrimitiveType::Int),
+                    4 => *initializer = None,
+                    _ => *binding = Some(crate::binding_id::BindingId::new(crate::binding_id::BindingKind::Local, name.clone(), 0)),
+                }
+                assert!(lease.method_locals(method).unwrap().local(&changed).is_none(), "mutated raw local must not reuse TYPE selection: {mutation}");
+            }
+            let mut changed_method = method.clone(); changed_method.name.push_str("Changed");
+            assert!(lease.method_locals(&changed_method).is_none());
+        }
+        let mut current = f.parsed.program.clone();
+        bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut current, source)],
+            Some(OriginalTypeContextBinding { context: &context, units: &identities })).unwrap();
+        let creation = creations(&current).remove(0);
+        let Expr::New { body: Some(members), .. } = creation else { unreachable!() };
+        let method = members.iter().find_map(|member| if let Member::Method(method) = member { Some(method) } else { None }).unwrap();
+        let mut observed = Vec::new();
+        crate::semantic_analysis::walk_block_stmts(method.body.as_ref().unwrap(), &mut |statement| {
+            if let Stmt::VarDecl { ty, .. } = statement { observed.push(ty.clone()); }
+        });
+        assert_eq!(observed, vec![nominal("java.lang.String".into()), nominal("java.lang.String".into()),
+            nominal("java.lang.String".into()), JavaType::Array(Box::new(nominal("java.lang.String".into())))]);
+        assert!(matches!(crate::call_plan::NewConstructionKind::for_expression(&creations(&current)[0]),
+            crate::call_plan::NewConstructionKind::Anonymous(_)), "TYPE receipts never grant Ready lifting");
+    }
+    #[test]
+    fn anonymous_local_string_spelling_keeps_its_selected_source_class() {
+        let source = "class String {} class AnonymousTypes { Object value = new Object() { String value() { String local = null; return local; } }; }";
+        let f = Fixture::new(source); let context = f.context();
+        let identities = [(Some(f.path.as_path()), OriginalTypeUnitRole::Primary)];
+        let mut current = f.parsed.program.clone();
+        bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut current, source)],
+            Some(OriginalTypeContextBinding { context: &context, units: &identities })).unwrap();
+        let creation = creations(&current).remove(0);
+        let Expr::New { body: Some(members), .. } = creation else { unreachable!() };
+        let Member::Method(method) = &members[0] else { unreachable!() };
+        let Stmt::VarDecl { ty, .. } = &method.body.as_ref().unwrap().statements[0] else { unreachable!() };
+        assert_eq!(ty, &nominal("String".into()), "selected source class cannot acquire JDK String identity");
+        assert_ne!(ty, &nominal("java.lang.String".into()));
+    }
+    #[test]
     fn anonymous_type_scope_rejects_unproved_binders_body_types_and_nested_namespaces() {
         for source in [
             "class AnonymousTypes { Object value = new Object() { <String> String identity(String input) { return input; } }; }",
-            "class AnonymousTypes { Object value = new Object() { String value() { String local = \"x\"; return local; } }; }",
+            "class AnonymousTypes { Object value = new Object() { String value() { return (String) null; } }; }",
+            "class AnonymousTypes { Object value = new Object() { String value() { Runnable action = () -> { String local = \"x\"; }; return \"x\"; } }; }",
             "class AnonymousTypes { Object value = new Object() { class String {} String value; }; }",
         ] {
             let f = Fixture::new(source); let context = f.context(); let identities = [(Some(f.path.as_path()), OriginalTypeUnitRole::Primary)];

@@ -23,6 +23,133 @@ pub(crate) enum ImmutableCollectionViewMutationProfile {
     NonEmpty,
 }
 
+#[cfg(test)]
+mod source_binding_alias_contracts {
+    use super::*;
+
+    fn local_id(name: &str, ordinal: usize) -> BindingId {
+        BindingId::new(BindingKind::Local, name, ordinal)
+    }
+    fn slot(ty: PrimitiveType) -> RustSlotShape {
+        RustSlotShape::for_storage(JavaType::Primitive(ty))
+    }
+    use crate::java_ir::PrimitiveType;
+
+    #[test]
+    fn parameter_source_keys_keep_shapes_ids_and_access_names_in_both_orders() {
+        for declaration in ["int read_pos, long ReadPos", "long ReadPos, int read_pos"] {
+            let parsed = crate::parser::parse_java_source(&format!("class Parameters {{ void call({declaration}) {{}} }}"));
+            assert!(!parsed.diagnostics.has_errors());
+            let Member::Method(method) = &parsed.program.types[0].members[0] else { unreachable!() };
+            let mut params = method.params.clone();
+            for (index, param) in params.iter_mut().enumerate() {
+                param.binding = Some(BindingId::new(BindingKind::Param, &param.source_name, index));
+            }
+            let plans = params.iter().map(|param| ParamPlan::new(
+                param.name.clone(), param.ty.clone(), false, RustSlotShape::for_storage(param.ty.clone()), false,
+            )).collect::<Vec<_>>();
+            let mut env = ShapeEnv::new();
+            insert_param_shapes(&mut env, &params, &plans);
+            for param in &params {
+                assert_eq!(env.local_shape(&param.source_name).unwrap().java_ty, param.ty, "{declaration}");
+                assert_eq!(env.binding_id(&param.source_name), param.binding.as_ref(), "{declaration}");
+                assert_eq!(env.binding_access_name(&param.source_name), Some(if param.source_name == "ReadPos" {
+                    "__java_value_ReadPos"
+                } else { "read_pos" }), "{declaration}");
+            }
+            assert_ne!(env.binding_id("ReadPos"), env.binding_id("read_pos"));
+        }
+
+        let parsed = crate::parser::parse_java_source("class Names { int self__=7; void call(int self) {} }");
+        assert!(!parsed.diagnostics.has_errors());
+        let Member::Field(field) = &parsed.program.types[0].members[0] else { unreachable!() };
+        let Member::Method(method) = &parsed.program.types[0].members[1] else { unreachable!() };
+        let mut params = method.params.clone();
+        params[0].binding = Some(BindingId::new(BindingKind::Param, "self", 0));
+        let plans = vec![ParamPlan::new(params[0].name.clone(), params[0].ty.clone(), false,
+            slot(PrimitiveType::Int), false)];
+        let mut env = ShapeEnv::new();
+        env.insert_field_shape(field.name.clone(), slot(PrimitiveType::Int));
+        let field_id = env.binding_id(&field.name).unwrap().clone();
+        insert_param_shapes(&mut env, &params, &plans);
+        assert_eq!(env.binding_access_name("self"), Some("self__"));
+        assert_eq!(env.binding_id("self__"), Some(&field_id), "a Rust access alias is not a Java parameter declaration");
+        assert_eq!(env.binding_access_name("self__"), None);
+        assert!(env.local_shape("self__").is_none());
+        assert_eq!(env.field_shape("self__").unwrap().java_ty, JavaType::Primitive(PrimitiveType::Int));
+
+        let names = crate::java_naming::source_binding_rust_names(["self", "self__"]);
+        assert_ne!(names["self"], names["self__"], "one callable naming plan covers signature and later local declarations");
+        let mut env = ShapeEnv::new();
+        insert_param_shapes_with_access_names(&mut env, &params, &plans, &names);
+        let param_id = env.binding_id("self").unwrap().clone();
+        assert!(env.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "self__".into(), "self__".into(), names["self__"].clone(), slot(PrimitiveType::Int),
+            JavaType::Primitive(PrimitiveType::Int), Some(local_id("self__", 0)),
+        ));
+        assert_eq!(env.binding_access_name("self"), Some(names["self"].as_str()));
+        assert_eq!(env.binding_id("self"), Some(&param_id));
+    }
+
+    #[test]
+    fn sequential_source_locals_preserve_other_bindings_fields_reservations_and_block_scopes() {
+        let integer = JavaType::Primitive(PrimitiveType::Int);
+        let long = JavaType::Primitive(PrimitiveType::Long);
+        let outer_id = local_id("read_pos", 0);
+        let inner_id = local_id("ReadPos", 1);
+        let mut outer = ShapeEnv::new();
+        assert!(outer.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "read_pos".into(), "read_pos".into(), "read_pos".into(), slot(PrimitiveType::Int), integer.clone(), Some(outer_id.clone()),
+        ));
+        let mut inner = outer.clone();
+        // Initializers see the old scope; declaration registration is explicit
+        // and sequential, not a prebinding of the whole nested block.
+        assert!(inner.local_shape("ReadPos").is_none());
+        assert_eq!(inner.local_type("read_pos"), Some(&integer));
+        assert!(!inner.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "ReadPos".into(), "read_pos".into(), "__java_value_ReadPos".into(), slot(PrimitiveType::Long), long.clone(), Some(inner_id.clone()),
+        ));
+        assert_eq!(inner.local_shape("read_pos").unwrap().java_ty, integer);
+        assert_eq!(inner.binding_id("read_pos"), Some(&outer_id));
+        assert_eq!(inner.binding_access_name("read_pos"), Some("read_pos"));
+        assert_eq!(inner.local_shape("ReadPos").unwrap().java_ty, long);
+        assert_eq!(inner.binding_id("ReadPos"), Some(&inner_id));
+        assert_eq!(inner.binding_access_name("ReadPos"), Some("__java_value_ReadPos"));
+        assert!(outer.local_shape("ReadPos").is_none());
+        assert_eq!(outer.binding_id("read_pos"), Some(&outer_id));
+
+        let mut field_scope = ShapeEnv::new();
+        field_scope.insert_field_shape("read_pos", slot(PrimitiveType::Int));
+        let field_id = field_scope.binding_id("read_pos").unwrap().clone();
+        assert!(!field_scope.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "ReadPos".into(), "read_pos".into(), "__java_value_ReadPos".into(), slot(PrimitiveType::Long), long.clone(), Some(inner_id.clone()),
+        ));
+        assert!(field_scope.local_shape("read_pos").is_none());
+        assert_eq!(field_scope.field_shape("read_pos").unwrap().java_ty, integer);
+        assert_eq!(field_scope.binding_id("read_pos"), Some(&field_id));
+
+        let mut future = ShapeEnv::new();
+        future.insert_binding_access_name("read_pos", "read_pos");
+        assert!(!future.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "ReadPos".into(), "read_pos".into(), "__java_value_ReadPos".into(), slot(PrimitiveType::Long), long.clone(), Some(inner_id.clone()),
+        ));
+        assert!(future.local_shape("read_pos").is_none());
+        assert!(future.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "read_pos".into(), "read_pos".into(), "read_pos".into(), slot(PrimitiveType::Int), integer, Some(outer_id),
+        ));
+        assert_eq!(future.binding_id("ReadPos"), Some(&inner_id));
+
+        let mut same = ShapeEnv::new();
+        same.insert_local_shape_with_java_type_and_binding("read_pos", slot(PrimitiveType::Int),
+            JavaType::Primitive(PrimitiveType::Int), Some(inner_id.clone()));
+        assert!(same.insert_source_local_shape_with_access_name_java_type_and_binding(
+            "ReadPos".into(), "read_pos".into(), "__java_value_ReadPos".into(), slot(PrimitiveType::Long), long, Some(inner_id.clone()),
+        ));
+        assert_eq!(same.binding_id("read_pos"), Some(&inner_id));
+        assert_eq!(same.local_shape("read_pos").unwrap().java_ty, JavaType::Primitive(PrimitiveType::Long));
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ShapeEnv {
     types: TypeEnv,
@@ -371,7 +498,9 @@ impl ShapeEnv {
 
     fn clear_local_side_facts_for_access_name(&mut self, name: &str, access_name: &str) {
         self.clear_local_side_facts(name);
-        if access_name != name {
+        if access_name != name
+            && self.source_compatibility_alias_available(access_name, self.binding_id(name))
+        {
             self.clear_local_side_facts(access_name);
         }
     }
@@ -527,12 +656,9 @@ impl ShapeEnv {
     ) {
         let name = name.into();
         let access_name = access_name.into();
-        self.clear_local_side_facts(&access_name);
+        self.clear_local_side_facts_for_access_name(&name, &access_name);
         self.insert_local_shape_with_java_type(name.clone(), shape, java_ty);
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
     }
 
     pub(crate) fn insert_local_shape_with_access_name_java_type_and_binding(
@@ -545,7 +671,7 @@ impl ShapeEnv {
     ) {
         let name = name.into();
         let access_name = access_name.into();
-        self.clear_local_side_facts(&access_name);
+        self.clear_local_side_facts_for_access_name(&name, &access_name);
         self.insert_local_shape_with_java_type_and_binding(
             name.clone(),
             shape,
@@ -553,10 +679,51 @@ impl ShapeEnv {
             binding.clone(),
         );
         self.bind_access_name_alias(&name, &access_name, binding);
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
+    }
+
+    /// Register a declaration after its initializer has been lowered. The
+    /// source spelling owns the binding; the parser's compatibility key must
+    /// never replace another source local, parameter, field or reserved name.
+    pub(crate) fn insert_source_local_shape_with_access_name_java_type_and_binding(
+        &mut self,
+        source_name: String,
+        parser_name: String,
+        access_name: String,
+        shape: RustSlotShape,
+        java_ty: JavaType,
+        binding: Option<BindingId>,
+    ) -> bool {
+        let same_name = parser_name == source_name;
+        let install_alias = !same_name
+            && self.source_compatibility_alias_available(&parser_name, binding.as_ref());
+        self.insert_local_shape_with_access_name_java_type_and_binding(
+            source_name.clone(), access_name.clone(), shape.clone(), java_ty.clone(), binding,
+        );
+        if install_alias {
+            let binding = self.binding_id(&source_name).cloned();
+            self.insert_local_shape_with_access_name_java_type_and_binding(
+                parser_name, access_name, shape, java_ty, binding,
+            );
+        }
+        same_name || install_alias
+    }
+
+    fn source_compatibility_alias_available(&self, alias: &str, binding: Option<&BindingId>) -> bool {
+        if let Some(existing) = self.binding_id(alias) {
+            return binding.is_some_and(|binding| existing == binding);
+        }
+        !self.local_shapes.contains_key(alias)
+            && !self.field_shapes.contains_key(alias)
+            && self.types.local_type(alias).is_none()
+            && self.types.field_type_exact(alias).is_none()
+            && self.types.static_member_import_owner(alias).is_none()
+            && !self.binding_access_names.contains_key(alias)
+            && !self.instance_field_names.contains(alias)
+            && !self.static_field_names.contains_key(alias)
+            && !self.static_storage_field_names.contains_key(alias)
+            && !self.ambiguous_static_field_owners.contains(alias)
+            && !self.ambiguous_static_storage_field_owners.contains(alias)
     }
 
     pub fn insert_param_shape_with_java_type(
@@ -598,10 +765,7 @@ impl ShapeEnv {
         let name = name.into();
         let access_name = access_name.into();
         self.insert_param_shape_with_java_type(name.clone(), shape, java_ty);
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
     }
 
     pub(crate) fn insert_param_shape_with_access_name_java_type_and_binding(
@@ -621,10 +785,7 @@ impl ShapeEnv {
             binding.clone(),
         );
         self.bind_access_name_alias(&name, &access_name, binding);
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
     }
 
     pub(crate) fn insert_loop_variable_shape_with_access_name_and_binding(
@@ -645,10 +806,7 @@ impl ShapeEnv {
         } else {
             self.bind_name(BindingKind::LoopVariable, name.clone());
         }
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
     }
 
     fn bind_access_name_alias(
@@ -659,8 +817,18 @@ impl ShapeEnv {
     ) {
         if name != access_name
             && let Some(binding) = binding
+            && self.source_compatibility_alias_available(access_name, Some(&binding))
         {
             self.binding_ids.insert(access_name.to_string(), binding);
+        }
+    }
+
+    fn record_binding_access_names(&mut self, name: &str, access_name: &str) {
+        let alias_available = name == access_name
+            || self.source_compatibility_alias_available(access_name, self.binding_id(name));
+        self.binding_access_names.insert(name.to_string(), access_name.to_string());
+        if alias_available {
+            self.binding_access_names.insert(access_name.to_string(), access_name.to_string());
         }
     }
 
@@ -694,10 +862,7 @@ impl ShapeEnv {
         self.clear_local_side_facts_for_access_name(&name, &access_name);
         self.insert_catch_param_with_binding(name.clone(), ty, binding.clone());
         self.bind_access_name_alias(&name, &access_name, binding);
-        self.binding_access_names
-            .insert(name.clone(), access_name.clone());
-        self.binding_access_names
-            .insert(access_name.clone(), access_name);
+        self.record_binding_access_names(&name, &access_name);
     }
 
     pub fn insert_static_type_alias(
@@ -3603,6 +3768,22 @@ pub(crate) fn insert_param_shapes(
     let access_names = crate::java_naming::source_binding_rust_names(
         source_params.iter().map(|param| param.source_name.as_str()),
     );
+    insert_param_shapes_with_access_names(env, source_params, params, &access_names);
+}
+
+/// Share a caller's naming-only callable plan between the signature and its
+/// parameter environment. Local shapes still enter at their declarations.
+pub(crate) fn insert_param_shapes_with_access_names(
+    env: &mut ShapeEnv,
+    source_params: &[Param],
+    params: &[ParamPlan],
+    access_names: &HashMap<String, String>,
+) {
+    let source_names = source_params.iter().map(|param| param.source_name.as_str())
+        .collect::<HashSet<_>>();
+    // Install all real source keys before compatibility aliases. Otherwise
+    // `(int read_pos, long ReadPos)` lets the second parser key steal the first
+    // parameter's shape, identity and emitted access name.
     for (source_param, param) in source_params.iter().zip(params.iter()) {
         let access_name = access_names
             .get(&source_param.source_name)
@@ -3615,13 +3796,21 @@ pub(crate) fn insert_param_shapes(
             param.java_ty().clone(),
             source_param.binding.clone(),
         );
-        if param.name() != source_param.source_name {
+    }
+    for (source_param, param) in source_params.iter().zip(params.iter()) {
+        if param.name() != source_param.source_name
+            && !source_names.contains(param.name())
+            && env.source_compatibility_alias_available(param.name(), env.binding_id(&source_param.source_name))
+        {
+            let access_name = access_names.get(&source_param.source_name).cloned()
+                .unwrap_or_else(|| param.name().to_string());
+            let binding = env.binding_id(&source_param.source_name).cloned();
             env.insert_param_shape_with_access_name_java_type_and_binding(
                 param.name().to_string(),
                 access_name,
                 param.shape().clone(),
                 param.java_ty().clone(),
-                source_param.binding.clone(),
+                binding,
             );
         }
     }

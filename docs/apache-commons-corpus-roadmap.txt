@@ -1,3 +1,207 @@
+Newest checkpoint — 2026-11-12, anonymous-field/constructor batch VERIFIED
+
+Goal ACTIVE; acceptance of all eight full corpora remains incomplete. This
+coherent source batch compiled and passed 31 focused library contracts and all
+nine executable original-Java/generated-Rust comparisons. Root session89488
+was directly reaped0; independent C postseal is CLEAR. Commit authorization is
+standing user instruction; commit contains general sources, tests and ledger only.
+
+Evidence: .tmp/commons-sweep/s41/a97-anonymous-field-type-cache-root-r4/
+results.json SHA ec73483554354d529472abd20df6eaba596a1a98734c75a1812c6c2989b9c60c
+OWNER-ROOT.json SHA 5e0507bec26208f11ffa36320c2e9ee2466e5eb7d41ea3b4e133900a94f6242a
+source-manifest.json SHA fd9dc1ca6da62b53d65c657c5c510388eae0c18b96b5fa56bd603379029705c7
+Frozen2972files/1778Java; actual six Cargo roles/seven physical artifacts,
+OPT0/debug0/assertions+overflow ON. Normal producer3a8a933afd41b9687b93eb60aca48a1032390f828ca2b09206be1eb8bd4fd171;
+matching rlibd62740dec44aed3a45b0ddbec55f1605e8f693e778716fdee3e6e3dba6749d54.
+Independent receipt: a97-anonymous-field-type-cache-C-postseal/POSTSEAL.json
+SHA f4106675cd3f0ab141e162a740a52b8a451cc44bf03c936c02af838e11ed0570.
+Full frozen/main correspondence BEFORE docs, exact source namespace, registry,
+artifacts/profiles, logs and exact nonvacuous test sets verified. No broad corpus
+acceptance follows; historical registry-marker/temp-helper custody limits recorded.
+
+General changes: exact anonymous-own field shapes/storage and original names;
+source binding aliases cannot overwrite distinct real locals/parameters; hygienic
+public/virtual field getter names preserve legal Java methods; anonymous local
+TYPE selection requires original method/local receipts and preserves duplicates;
+source constructors reuse solved overload/argument/varargs/exception contracts;
+qualified-new evaluates/nullchecks its outer once before arguments and retains
+actual outer identity; qualifier usage/effects and nested assignment producer
+facts flow through shared analyses. Per-gather signature call-result resolution
+cache preserves exact existing selection/ambiguity semantics and current facts.
+
+Executable PASS: own Pattern field Local/Sync, escaping field helper Local/Sync,
+named nullable field getter Local/Sync, constructor protocol and two prior
+inherited camelCase preservation cases. Protocol covers overloads, packed/explicit
+varargs, exception ordering, qualified outer identity/null ordering and field vs
+method/generated-prefix naming collisions. No pinned/generated bodies edited.
+OPEN: nullable anonymous-own field effects/general Sync reentry; external-owner
+qualified constructor resolution gap; whole-library Codec platform/representation
+families, RNG interface ownership, remaining full scopes and behavioral gates.
+
+Next: fresh OPT1 producer from SAME immutable R4 source, then broader Numbers
+preservation (Gamma/Combinatorics/Field/Core/Fraction) using newly reviewed runner
+bindings, not old A91 provenance retagging. Prepared Numbers packet is under
+ a97-numbers-preservation-map-prepared-r1/PREPARED-RUN-PACKET.json (3852980e...).
+Root handles2228 (fresh855-source later-three baseline,6d70/c1ab OPT1) and25685
+(old801a baseline) were polled LIVE this turn; no restart or relabel. Lang original
+249-source compilation/context load passed; translation still running. Neither
+baseline nor their historical producers validate this newer source batch.
+
+Historical checkpoints follow; conflicting statuses below are superseded above.
+
+Latest checkpoint — 2026-11-12, R2 compiled / constructor-boundary repair underway
+
+Goal ACTIVE; all eight acceptance remains incomplete. HEAD9711c46 unchanged;
+current code/test changes are UNCOMMITTED. R2/root83269 directlyreaped1 AFTER
+successful Cargo build6roles/7physical:25library contracts ran,23PASS/2FAIL.
+Source333c00a4/result9268bf76/owner eb6f3a2f undera97-anonymous-field-type-cache-root-r2.
+Failures: B full-fixture code assertion used unbound translate_source despite
+new anonymous String locals needing owned TYPE; C getter assertion selected the
+first constructor-only impl. Both are corrected TEST-ONLY in main and UNRUN:
+B owned ingress172320bc (lower78117e9d/integration178a9c53), C exact-owner selector
+5591d8e7 (rep33569159). All root new TYPE/duplicate tests, source-index3, shared
+binding2, signature-cache3, clone policy and remaining lower tests PASS.
+
+Root then ran SAME frozen R2 binaries separately:46380 directlyreaped0,
+a97-r2-integration-diagnostic-root result520c5f47/owner1b864c28, all guards equal.
+8cases completed:4PASS/4FAIL/0infra. Actual new Pattern own-field Local+Sync and
+previous inherited camelCase Local+Sync all Java/Rust PASS. Helper2 fail known
+unbound TYPE ingress; named-base getter2 reach Rust and FAIL ctor arguments:
+make(view:Option<&dyn View>) passes raw Base::new(view,text), which expects
+Option<Box<dyn View>>. Independent C owned GENERAL+TYPE run81170reaped0 reproduces
+this; f6356c44, no parity claimed. Borrowed factory ABI is not inherently wrong.
+
+Audits99fe37c1/73098a41 identify exact emitter gap: anonymous entry drops selected
+ResolvedConstructor, raw subclass emitter plain-lowers args/hardcodesnew instead
+of ordinary solved constructor slots/varargs/target/effects. Class resolution
+preserves selected ctor (syntheticanonymous marker is interface-only). B owns
+lower/test repair reusing ordinary adaptation while embedding RAW Base payload,
+no extra BaseValue/Rc/Arc header or payloadclone, no arity waiver/globalOwnedforcing.
+Qualifier/refinements must thread through; evaluate qualifier once+nullcheck BEFORE
+arg effects even if unused outer capture omitted; reuse ordinary outer/local
+capture augmentation and preserve completion markers. Framework APIs identified.
+
+A now additionally OWNS MAIN usage.rs + exception_plan.rs for same qualifier
+prerequisite: usageNew ignored qualifier; nullable-new own dereference was missing
+from NPE effect/try ABI planning. Signature1666 cache remains READONLY/PASS. B owns
+lower +existingtesttarget +NEW one fixture AnonymousSourceConstructorProtocolProbe
+(overloads/varargs/fallible ctor/argorder/qualified-null order). Expected next scope
+2972source/1778Java; existingnewintegration6→7 (+captured2=9); existinglowerunit4→5;
+Anewtestmodule/count TBD. C expr8f4c remains ready; rep test-only33569 ready; root
+TYPE83d/eacd ready/PASS. No source exclusions/ordinary helper grammar widening.
+New R3 verification controller not launched; wait all owners Ready and bounded
+whole-path review. Preserve R1/R2 failures, do not retag their artifacts/results.
+
+Root LIVE handles only2228 (fresh full855 later3 baseline OPT1normal6d70/c1ab) and
+25685 (old frozen801a baseline). Both last polled LIVE; no restart/relabel. Lang249
+fresh original compile and159249ms context load passed; global translation still
+running. Other agent ctor diagnostic/oracle/syntax handles reported CLOSED.
+Newest private root state remainsa97-anonymous-field-type-cache-root-r2/
+ROOT-CURRENT-STATE.json; inspect top checkpoint + actual handles before relying
+on older pending/live status paragraphs below. No current main source guard while
+A/B edit; all frozen source namespaces/producers MUST stay immutable.
+
+Previous checkpoint follows; conflicting statuses below are superseded above.
+
+Current checkpoint — 2026-11-12, anonymous-field/name-contract batch IN PROGRESS
+
+Goal ACTIVE, all eight full pinned scopes unchanged; acceptance remains incomplete.
+HEAD9711c46 is the last compiling committed field batch. Current six translator
+files plus seven new test/fixture files are UNCOMMITTED, not verified deliverables.
+Do not stage/commit them until the combined executable checks pass.
+
+Latest root state: .tmp/commons-sweep/s41/a97-anonymous-field-type-cache-root-r2/
+ROOT-CURRENT-STATE.json (private evidence, not a tracked deliverable). Root R2
+controller is prepared only, not launched: wait B's coherent local-binding fix.
+The first combined attempt R1/root49526 directly reaped1 at compile: unqualified
+optional_element_type in lower.rs85552; tests UNRUN. Source1331767d/result298567a7/
+owner188424ad preserved undera97-anonymous-field-type-cache-root-r1. Main guard
+released after terminal; B is correcting the qualified helper and actual binding
+access names. Do not edit any frozen attempt or retag its result after fixes.
+
+Latest binding refinement: C additionally owns expr_shape.rs. The shared
+insert_param_shapes canonical-alias overwrite is real in reverse parameter
+order; lower_stmt compatibility alias registration can corrupt another source
+binding's metadata too. Reserve all actual parameter source_names, and use a
+shared sequential local registration API that never overwrites a distinct live
+source binding (including fields) with a compatibility alias. B lower raw and
+ordinary local paths share it. A independently reviews block-entry/exit/future-
+declaration ordering. No new spelling exclusions and no helper grammar widening.
+R2 remains PREPARED ONLY until these source contracts and tests are ready.
+
+Current file ownership: B lower.rs + tests/anonymous_field_owner_contracts.rs and
+six explicit Anonymous{FieldOwner,EscapedFieldHelper,NamedFieldGetter}{Local,Sync}
+Java fixtures; C representation_lowering.rs (readydce2488e); A signature.rs (ready
+1666a2ff); root original_java_authority.rs and original_string_type_binding.rs.
+B/C must finish coherent sequential source-local binding before R2 freeze: no
+new source-name exclusions or helper eligibility broadening as a substitute.
+A direct helper return ReadPos lost allocated Rust access names; actual primitive
+arithmetic already used ordinary operand lowering, so do not claim that arithmetic
+fixture was proved wrong. More importantly, admitted source-class OVERRIDES with
+local String ReadPos can shadow their own field: raw locals previously registered
+only normalized name. Helpers with local declarations have different eligibility;
+trace actual call paths. Reuse source_name/name/BindingId/physical-name contracts,
+render initializer in the old environment, register only after declaration, and
+preserve lexical block scopes and other legitimate source names. C is reviewing.
+
+Implemented WIP semantics: per-site exact anonymous-own-field identity/physical
+slot precedes enclosing lexical field shape, with original spelling/collision
+checks; source-class receiver staging retains an owned header and ends cell loans
+before arguments. Genuine named-base virtual trait/carrier/adapter getters share
+the actual solved field type. Do not mint anonymous-own slots from a fake named
+base SignaturePlan. Nullable own-field effect propagation and interface mutable-
+reference reentry remain OPEN; this batch claims neither generalization.
+
+Root TYPE extension: exact anonymous method-local VarDecl receipts using original
+span/raw name/callable/whole raw method+Stmt and selected type/slice. Duplicate-
+preserving span indexes and one method lease prevent new quadratic scans. Only
+verified local TYPE slots are removed in a private residual-coverage probe; actual
+candidate publication stays all-or-nothing. Casts, lambda/local-class namespaces,
+non-VarDecl body types and type-variable binders retain existing pending gates.
+No Ready/native/storage/capture authority is granted. New owned-JDK local/branch/
+array/source-String-shadow and mutated/duplicate/astral-offset tests are UNRUN.
+
+Signature measurement CLOSED: private full80 checkpoint79704 directlyreaped0,
+result36169e5c/owner017bdd42/measurementf44d36c3. Exactly8sweeps, all source/JDK/
+registry/80Java+128resource guards equal; NO emission/translation acceptance.
+Callee resolution412.022sec,660687496 fallback method rows; allocation4.39ms.
+Main cache stores only Option<MethodKey> during one read-only binding gather,
+uses unchanged legacy resolver on misses, reads live return constraints on hits,
+then drops before apply. Canonical alias/exact lanes/order/duplicates unchanged.
+Three differential unit contracts await combined compile/execution.
+
+OPT1 producer root29737 directlyreaped0: same immutable c1ab source2964/1771,
+6lib+2 executable Java/Rust PASS; normal6d70fc6f/rlibe32df089/rmeta0c15fb88,
+resultba5280d1/rootowner318c9525/independentpostseal0a81be75. Fresh full later3
+baseline ROOT-owned2228 now LIVE in a96-later-three-indexed-opt1-C-preparation,
+config69f14bc4/GO bf916209, ct.sym included, exact855 inputs and all four pins.
+Lang249 original compile passed and context load159249ms completed; global
+analysis/translation ongoing. Text353 (107ISO +exact Lang3.14's246UTF8) and IO253ISO
+remain sequential next. Old root25685 baseline remains LIVE801a epoch; do not
+restart/replace/relabel it. Poll only root-owned handles; these are distinct runs.
+
+Codec80 baseline B17010 is CLOSED, not live: controller0/corpuschild1,
+result1feb97f8/owner52337456; original80+128 passed javac, all80 emitted with zero
+translation/parse failures, but full Rust423errors and behavior parityUNRUN.
+Architecture1f89ad7b and ABI pairsd9456e47 group actual causes; 48erased Object
+header mismatches,21digest array schema mismatches,12Stringref ABI symptoms, plus
+anonymous/capture/getter/hierarchy/JCE/locale/control-flow/volatile obligations.
+General JCE/state/platform/Sync reentry redesign evidence was surfaced to user.
+
+Runtime125 R7 CLOSED117PASS/8semantic/0infra/0unrun/alljoined, result8620df32,
+rootowner ec5ec5da/independent68f26bf4. Four header/clone,3formatter,1erased-array
+cases remain failures. The4116-row output census was not independently rehashed.
+
+Next: B coherent binding fix + final read-only peer, freeze ALL main files,
+root R2 controller (samea8713b34) copies2971files/1777Java, builds6Cargo roles/
+7physical, runs23selectedlib +6new/2old Java/Rust integration cases. If failure,
+preserve/reap and diagnose real contract before fresh epoch. No broad Codec
+repeat per fix. New lower lease plan a47d901b is STATIC lookahead, not a measured
+hotspot: repeated representation stamps even under nested lease; only exact
+borrowed-frame reuse could be considered after proper timing.
+
+Earlier checkpoint follows; pending/live statuses below are superseded above.
+
 Current checkpoint — 2026-11-12, captured inherited camelCase field locations verified
 
 Goal ACTIVE; ALL EIGHT acceptance remains incomplete. General source-field

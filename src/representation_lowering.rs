@@ -560,8 +560,10 @@ pub(crate) fn source_hierarchy_virtual_dispatch_trait_item_for_type(
                 return None;
             };
             (!field.modifiers.contains(&Modifier::Static)).then(|| {
-                let getter = source_hierarchy_virtual_dispatch_field_getter_name(&field.name);
-                let return_ty = emit_type(&rust_type_for_java_type_with_facts(&field.ty, facts));
+                let getter = source_hierarchy_virtual_dispatch_field_getter_name(ty, &field.name, support_program);
+                let return_ty = emit_type(&source_hierarchy_virtual_dispatch_field_type(
+                    ty, field, signatures, facts, representations,
+                ));
                 format!("    fn {getter}(&self) -> {return_ty};")
             })
         })
@@ -582,8 +584,100 @@ pub(crate) fn source_hierarchy_virtual_dispatch_trait_name(type_name: &str) -> S
     )
 }
 
-pub(crate) fn source_hierarchy_virtual_dispatch_field_getter_name(field_name: &str) -> String {
-    format!("__java_field_{}", crate::parser::to_snake_case(field_name))
+/// Field accessors share Rust's method namespace with real Java methods.
+/// Allocate the whole visible field surface together, using emitted source
+/// method names as reservations; Java's separate field namespace stays intact.
+fn source_hierarchy_field_getter_names(
+    ty: &TypeDecl, program: &Program, virtual_dispatch: bool,
+) -> HashMap<String, String> {
+    let mut occupied = HashSet::new();
+    let mut pending = vec![ty];
+    let mut seen_owners = HashSet::new();
+    while let Some(owner) = pending.pop() {
+        if !seen_owners.insert(owner.name.clone()) { continue; }
+        for method in owner.members.iter().filter_map(|member| match member {
+            Member::Method(method) => Some(method), _ => None,
+        }) {
+            occupied.insert(method.name.clone());
+            occupied.insert(method.rust_name.as_deref().unwrap_or(&method.name).to_string());
+        }
+        // Static-only ancestors must participate too: instance-method
+        // inventories alone omit exactly those owners.
+        for parent in owner.extends.iter().chain(owner.implements.iter()) {
+            if let JavaType::Named { name, .. } = crate::parser::parse_hierarchy_type(parent)
+                && let Some(parent) = find_type_decl_for_owner_context(program, &owner.name, &name)
+            { pending.push(parent); }
+        }
+    }
+    let mut fields = ty.members.iter().filter_map(|member| match member {
+        Member::Field(field) if !field.modifiers.contains(&Modifier::Static) =>
+            Some(crate::java_naming::source_instance_field_rust_name(ty, &field.name)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    fields.extend(crate::inherited_members::inherited_instance_field_refs_for_type(ty, program)
+        .into_iter().map(|entry|
+            crate::inherited_members::inherited_instance_field_rust_name_for_type_in_programs(
+                ty, &entry, &[program])));
+    fields.sort();
+    fields.dedup();
+    // Existing setters are a separate generated method surface. Reserving
+    // them also prevents one field's getter from occupying another's setter.
+    for name in &fields {
+        occupied.insert(source_hierarchy_carrier_field_setter_name(name));
+    }
+    occupied.extend(["__java_clone_to_any", "java_identity_eq", "get_class",
+        "__java_reference_identity", "clone_box", "clone_any", "as_any"]
+        .into_iter().map(str::to_string));
+    let source_methods = occupied.clone();
+    // A compatibility getter cannot steal another field's original public
+    // name, even when that field is visited later in sorted order.
+    occupied.extend(fields.iter().cloned());
+    let mut public = HashMap::new();
+    for storage in &fields {
+        let getter = if !source_methods.contains(storage) {
+            storage.clone()
+        } else {
+            let mut getter = format!("__java_field_{}", storage.trim_start_matches("r#"));
+            while occupied.contains(&getter) { getter.push('_'); }
+            getter
+        };
+        occupied.insert(getter.clone());
+        public.insert(storage.clone(), getter);
+    }
+    if !virtual_dispatch { return public; }
+    let mut names = HashMap::new();
+    for storage in fields {
+        let mut getter = format!("__java_field_{}", storage.trim_start_matches("r#"));
+        while occupied.contains(&getter) { getter.push('_'); }
+        occupied.insert(getter.clone());
+        names.insert(storage, getter);
+    }
+    names
+}
+
+pub(crate) fn source_hierarchy_virtual_dispatch_field_getter_name(
+    owner: &TypeDecl, field_name: &str, program: &Program,
+) -> String {
+    let storage = source_hierarchy_carrier_field_storage_name(
+        owner, SourceCarrierFieldName::Java(field_name), program,
+    ).expect("virtual field getter requires a current source field");
+    source_hierarchy_field_getter_names(owner, program, true).remove(&storage)
+        .expect("visible field must have one allocated getter")
+}
+
+/// The virtual getter copies a genuine named declaration's solved storage
+/// value. Syntax alone does not retain its nullable/interface/header ABI.
+/// Anonymous own fields have a separate adapter contract, not this owner key.
+pub(crate) fn source_hierarchy_virtual_dispatch_field_type(
+    owner: &TypeDecl,
+    field: &FieldDecl,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> RustType {
+    rust_type_for_slot_with_facts_and_representations(
+        &signatures.required_declared_field_shape(owner, field), facts, representations,
+    )
 }
 
 pub(crate) fn source_hierarchy_carrier_field_setter_name(field_name: &str) -> String {
@@ -3274,6 +3368,15 @@ pub(crate) fn source_hierarchy_carrier_field_access_name(
     query: SourceCarrierFieldName<'_>,
     program: &Program,
 ) -> Option<String> {
+    let storage = source_hierarchy_carrier_field_storage_name(ty, query, program)?;
+    source_hierarchy_field_getter_names(ty, program, false).remove(&storage)
+}
+
+fn source_hierarchy_carrier_field_storage_name(
+    ty: &TypeDecl,
+    query: SourceCarrierFieldName<'_>,
+    program: &Program,
+) -> Option<String> {
     if let SourceCarrierFieldName::Java(name) = query
         && let Some(field) = crate::java_naming::source_instance_field_decl(ty, name)
     {
@@ -3338,6 +3441,7 @@ fn source_hierarchy_carrier_field_accessors(
                 facts,
                 signatures,
                 ty,
+                ty,
                 field,
                 &rust_name,
                 support_program,
@@ -3378,6 +3482,7 @@ fn source_hierarchy_carrier_field_accessors(
             representations,
             facts,
             signatures,
+            ty,
             declaring_ty,
             inherited.field(),
             &rust_name,
@@ -3397,6 +3502,7 @@ fn source_hierarchy_carrier_field_accessor(
     representations: &RepresentationPlan,
     facts: &FactSet,
     signatures: &SignaturePlan,
+    carrier_owner: &TypeDecl,
     ty: &TypeDecl,
     field: &FieldDecl,
     rust_name: &str,
@@ -3408,18 +3514,13 @@ fn source_hierarchy_carrier_field_accessor(
     if field.modifiers.contains(&Modifier::Static) {
         return None;
     }
-    let rust_name = rust_identifier_token(rust_name);
-    let field_shape = signatures
-        .field_shape(&ty.name, &rust_name)
-        .cloned()
-        .unwrap_or_else(|| signatures.required_declared_field_shape(ty, field));
-    let return_ty = emit_type(
-        &crate::slot_render::rust_type_for_slot_with_facts_and_representations(
-            &field_shape,
-            facts,
-            representations,
-        ),
-    );
+    let getter_name = source_hierarchy_field_getter_names(carrier_owner, support_program, false)
+        .remove(rust_name).expect("emitted carrier field must have one allocated getter");
+    let rust_name = rust_identifier_token(&getter_name);
+    let field_shape = signatures.required_declared_field_shape(ty, field);
+    let return_ty = emit_type(&source_hierarchy_virtual_dispatch_field_type(
+        ty, field, signatures, facts, representations,
+    ));
     let mut arms = variants
         .iter()
         .map(|variant| {
@@ -3440,7 +3541,7 @@ fn source_hierarchy_carrier_field_accessor(
         })
         .collect::<Vec<_>>();
     if has_anonymous_variant {
-        let getter = source_hierarchy_virtual_dispatch_field_getter_name(&field.name);
+        let getter = source_hierarchy_virtual_dispatch_field_getter_name(ty, &field.name, support_program);
         let receiver = if anonymous_sync {
             "value.lock().unwrap()"
         } else {
@@ -5272,7 +5373,7 @@ fn source_class_bound_field_contracts_in_frame<'a>(
                 facts,
                 representations,
             ));
-            let getter = source_hierarchy_virtual_dispatch_field_getter_name(&field.name);
+            let getter = source_hierarchy_virtual_dispatch_field_getter_name(bound, &field.name, program);
             let setter = source_hierarchy_carrier_field_setter_name(&field.name);
             // Generic value fields need the same copy capability as an owned
             // field projection. Reference-handle fields do not require the object
@@ -5314,7 +5415,7 @@ fn source_class_bound_field_contracts_in_frame<'a>(
         .collect()
 }
 
-fn source_class_bound_field_read_from_shape(shape: &RustSlotShape, place: &str) -> String {
+pub(crate) fn source_class_bound_field_read_from_shape(shape: &RustSlotShape, place: &str) -> String {
     if source_hierarchy_carrier_field_accessor_returns_copy(&shape.java_ty) {
         place.to_string()
     } else if crate::shape_projection::shape_is_erased_object_boundary(shape) {
@@ -11755,7 +11856,7 @@ class Use {
         assert_eq!(
             super::source_hierarchy_carrier_field_access_name(
                 child,
-                super::SourceCarrierFieldName::Rust(&escaped),
+                super::SourceCarrierFieldName::Rust(&crate::java_naming::source_instance_field_rust_name(child, "self")),
                 &parsed.program,
             ),
             Some(escaped.clone())
@@ -11763,7 +11864,7 @@ class Use {
         assert_eq!(
             super::source_hierarchy_carrier_field_access_name(
                 child,
-                super::SourceCarrierFieldName::Rust(&literal),
+                super::SourceCarrierFieldName::Rust(&crate::java_naming::source_instance_field_rust_name(child, "self__")),
                 &parsed.program,
             ),
             Some(literal.clone())
@@ -14930,5 +15031,159 @@ mod anonymous_sync_primitive_cell_contracts {
 impl crate::runtime_support::RuntimeCommit for SourceInterfaceForwardedArgumentPlan {
     fn with_runtime(mut self, needs: crate::runtime_support::RuntimeNeeds) -> Self {
         self.argument = needs.preserve(self.argument); self
+    }
+}
+
+#[cfg(test)]
+mod source_virtual_field_slot_contracts {
+    use super::*;
+
+    #[test]
+    fn field_getter_namespace_preserves_methods_inherited_reservations_and_storage_queries() {
+        let mut program = crate::parser::parse_java_source(r#"
+class Parent { static int __java_field_value() { return 20; } int inherited; }
+class Base extends Parent {
+    int value; int plain;
+    int value() { return 10; }
+    int __java_field_value_() { return 30; }
+}
+"#).program;
+        let base = program.types.iter().find(|ty| ty.name == "Base").unwrap();
+        let parent = program.types.iter().find(|ty| ty.name == "Parent").unwrap();
+        let occupied = [base, parent].into_iter().flat_map(|ty| ty.members.iter())
+            .filter_map(|member| match member { Member::Method(method) =>
+                Some(method.rust_name.as_deref().unwrap_or(&method.name).to_string()), _ => None })
+            .collect::<HashSet<_>>();
+        let mut allocated = HashSet::new();
+        for field in ["value", "plain", "inherited"] {
+            let storage = source_hierarchy_carrier_field_storage_name(
+                base, SourceCarrierFieldName::Java(field), &program,
+            ).unwrap();
+            let public = source_hierarchy_carrier_field_access_name(
+                base, SourceCarrierFieldName::Java(field), &program,
+            ).unwrap();
+            let virtual_name = source_hierarchy_virtual_dispatch_field_getter_name(base, field, &program);
+            assert!(!occupied.contains(&public) && !occupied.contains(&virtual_name));
+            assert!(allocated.insert(public.clone()));
+            assert!(allocated.insert(virtual_name.clone()));
+            assert_eq!(source_hierarchy_carrier_field_access_name(
+                base, SourceCarrierFieldName::Rust(&storage), &program,
+            ), Some(public.clone()));
+            if field == "plain" { assert_eq!(public, storage, "noncolliding public API is stable"); }
+            if field == "value" { assert_ne!(public, storage, "field and Java method need distinct Rust names"); }
+        }
+        let before = source_hierarchy_field_getter_names(base, &program, true);
+        // Allocation depends on the namespace, never member traversal order.
+        program.types.iter_mut().for_each(|ty| ty.members.reverse());
+        let base = program.types.iter().find(|ty| ty.name == "Base").unwrap();
+        assert_eq!(before, source_hierarchy_field_getter_names(base, &program, true));
+    }
+
+    #[test]
+    fn named_base_virtual_getters_share_solved_nullable_storage_in_local_and_sync_domains() {
+        for sync in [false, true] {
+            let source = format!(r#"
+interface View {{ int code(); }}
+class Concrete implements View {{ public int code() {{ return 7; }} }}
+class Base {{
+    View view; String text; int number;
+    Base(View view, String text) {{ this.view = view; this.text = text; }}
+    public View getView() {{ return view; }}
+    public String getText() {{ return text; }}
+    public int tag() {{ return 0; }}
+}}
+class Use {{
+    {shared}
+    static Base make(View view, String text) {{
+        return new Base(view, text) {{ public int tag() {{ return 9; }} }};
+    }}
+    static boolean run() {{
+        View view = new Concrete();
+        Base first = make(view, "yes"); Base second = make(null, null);
+        {publish}
+        return first.getView() == view && second.getView() == null
+            && first.getText() != null && second.getText() == null;
+    }}
+}}
+"#, shared = if sync { "static Base shared;" } else { "" },
+                publish = if sync { "shared = first;" } else { "" });
+            let parsed = crate::parser::parse_java_source(&source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let program = resolved.program;
+            let semantic = crate::semantic_analysis::analyze_program(
+                &program, &resolved.facts, &FactSet::default(),
+            );
+            let mut facts = semantic.facts;
+            facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+                &program, &semantic.usage, &resolved.facts,
+            );
+            let mut representations = crate::representation::plan_representations(&program, &facts);
+            representations.project_source_hierarchy_carriers_into_facts(&mut facts);
+            let signatures = crate::signature::solve_signatures_and_provider_storage(
+                &program, &mut representations, &semantic.usage, &mut facts, &program, None,
+            ).into_parts().0;
+            representations.source_generic_allocations = signatures.source_generic_allocations.clone();
+            representations.install_hierarchy_products(&program, &signatures);
+            crate::source_interface_projection::publish(&program, &mut facts, &representations);
+            let base = program.types.iter().find(|ty| ty.name == "Base").unwrap();
+            assert_eq!(representations.storage_placement_for("Base").sync(), sync,
+                "exercise actual inferred domains, not two identical source labels");
+            let exceptions = ProgramExceptionPlan::default();
+            let virtual_trait = source_hierarchy_virtual_dispatch_trait_item_for_type(
+                &representations, base, &signatures, &facts, &exceptions, &program, None,
+            ).expect("actual Base anonymous dispatch trait");
+            let trait_owner = virtual_trait.split("pub trait BaseAnonymousDispatch:").nth(1)
+                .expect("actual source Base trait, excluding clone support traits");
+            let carrier = source_hierarchy_carrier_item_for_type(
+                &representations, base, &signatures, &facts, &exceptions, &program, None,
+                &crate::runtime_support::FragmentBuilder::new(None),
+            ).expect("actual Base carrier");
+            // Constructor factories and field accessors occupy separate
+            // inherent impls. Inspect only complete blocks for this owner.
+            let carrier_owners = carrier.split("impl BaseValue {").skip(1)
+                .map(|body| body.split_once("\n}").expect("complete generated carrier impl").0)
+                .collect::<Vec<_>>();
+            assert!(!carrier_owners.is_empty(), "actual source Base carrier implementations");
+            for member in &base.members {
+                let Member::Field(field) = member else { continue; };
+                let shape = signatures.required_declared_field_shape(base, field);
+                let expected = emit_type(&rust_type_for_slot_with_facts_and_representations(
+                    &shape, &facts, &representations,
+                ));
+                assert_eq!(emit_type(&source_hierarchy_virtual_dispatch_field_type(
+                    base, field, &signatures, &facts, &representations,
+                )), expected);
+                if field.name != "number" {
+                    assert!(shape.optional_element_type().is_some(), "nullable field {}: {shape:?}", field.name);
+                    assert_ne!(expected, emit_type(&rust_type_for_java_type_with_facts(&field.ty, &facts)),
+                        "the raw syntax renderer must not accidentally satisfy this regression");
+                }
+                let getter = source_hierarchy_virtual_dispatch_field_getter_name(base, &field.name, &program);
+                assert!(trait_owner.contains(&format!("fn {getter}(&self) -> {expected};")), "{virtual_trait}");
+                let public_getter = source_hierarchy_carrier_field_access_name(
+                    base, SourceCarrierFieldName::Java(&field.name), &program,
+                ).unwrap();
+                let signature = format!("pub fn {public_getter}(&self) -> {expected}");
+                let matching_owners = carrier_owners.iter().filter(|body| body.contains(&signature))
+                    .collect::<Vec<_>>();
+                assert_eq!(matching_owners.len(), 1, "one exact source Base field getter: {carrier}");
+                let carrier_owner = matching_owners[0];
+                assert!(carrier_owner.contains(&format!(".{getter}()")), "anonymous arm must use that same ABI: {carrier}");
+            }
+        }
+    }
+
+    #[test]
+    fn virtual_field_reference_reads_keep_erased_reference_clone_policy() {
+        let object = JavaType::Named { name: "java.lang.Object".into(), args: vec![] };
+        let mut shape = RustSlotShape::for_storage(crate::types::nullable_java_type(object.clone()));
+        shape.dispatch = DispatchShape::ErasedObject;
+        shape.view = ViewShape::ErasedObjectView;
+        assert_eq!(source_class_bound_field_read_from_shape(&shape, "self.__base.value"),
+            "self.__base.value.as_ref().map(java_clone_erased_object_ref)");
+        shape.java_ty = object;
+        assert_eq!(source_class_bound_field_read_from_shape(&shape, "self.__base.value"),
+            "java_clone_erased_object_ref(&self.__base.value)");
     }
 }

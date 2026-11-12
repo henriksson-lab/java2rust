@@ -364,6 +364,8 @@ struct LowerCtx<'a> {
     /// Anonymous adapter bodies retain the enclosing lexical source type,
     /// but Rust `Self` denotes the generated adapter, not that source owner.
     self_is_anonymous_adapter: bool,
+    /// Fields of this exact anonymous body, never fields of its lexical owner.
+    anonymous_adapter_fields: Option<&'a AnonymousAdapterFieldPlan<'a>>,
     anonymous_outer_captures: &'a [(String, String)],
     anonymous_helper_methods: &'a [&'a MethodDecl],
     anonymous_receiver: Option<(&'a JavaType, &'a [&'a MethodDecl])>,
@@ -827,6 +829,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         signatures,
         current_type: None,
         self_is_anonymous_adapter: false,
+        anonymous_adapter_fields: None,
         anonymous_outer_captures: &[],
         anonymous_helper_methods: &[],
         anonymous_receiver: None,
@@ -20756,8 +20759,8 @@ fn lower_stmt(
             let env_binding = binding
                 .clone()
                 .or_else(|| Some(local_plan.binding().clone()));
-            env.insert_local_shape_with_access_name_java_type_and_binding(
-                source_name.clone(),
+            let parser_alias_installed = env.insert_source_local_shape_with_access_name_java_type_and_binding(
+                source_name.clone(), name.clone(),
                 access_name.clone(),
                 env_shape.clone(),
                 partial_array_storage_ty
@@ -20823,23 +20826,7 @@ fn lower_stmt(
                     env.insert_simple_immutable_map_entry_local(access_name.clone());
                 }
             }
-            if name != source_name {
-                if env.binding_access_name(name).is_some() {
-                    env.insert_local_shape_with_java_type_and_binding(
-                        name.clone(),
-                        env_shape,
-                        local_plan.java_ty().clone(),
-                        env_binding,
-                    );
-                } else {
-                    env.insert_local_shape_with_access_name_java_type_and_binding(
-                        name.clone(),
-                        access_name,
-                        env_shape,
-                        local_plan.java_ty().clone(),
-                        env_binding,
-                    );
-                }
+            if name != source_name && parser_alias_installed {
                 if let Some(plan) = &row_projection {
                     env.insert_array_row_projection_owner(name.clone(), plan.owner.clone());
                 }
@@ -22195,6 +22182,12 @@ fn current_instance_field_shape_with_env(
         || matches!(expr, Expr::Var(name) if bare_name_looks_like_static_owner(name, env))
     {
         return None;
+    }
+    if let Some(plan) = ctx.anonymous_adapter_fields
+        && let Some(field) = current_instance_field_name(expr)
+        && let Some(slot) = plan.field_named(field)
+    {
+        return Some(slot.shape.clone());
     }
     current_instance_field_shape(expr, ctx)
         .or_else(|| {
@@ -40456,6 +40449,99 @@ fn lower_new_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    let Expr::New {
+        qualifier: Some(qualifier),
+        ..
+    } = expr
+    else {
+        return lower_new_expr_variant_with_staged_qualifier(expr, env, ctx, refinements, None);
+    };
+    let mut argument_env = env.clone();
+    let mut temporaries = Vec::new();
+    let (qualifier, completion) = stage_qualified_constructor_receiver(
+        qualifier,
+        env,
+        &mut argument_env,
+        &mut temporaries,
+        ctx,
+        refinements,
+    );
+    let value = lower_new_expr_variant_with_staged_qualifier(
+        expr,
+        &argument_env,
+        ctx,
+        refinements,
+        Some(&qualifier),
+    );
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        completion
+    };
+    let value = wrap_call_expr_with_argument_temporaries(value, temporaries);
+    match completion {
+        Some(shape) => RustExpr::shaped(shape, value),
+        None => value,
+    }
+}
+
+fn stage_qualified_constructor_receiver(
+    qualifier: &Expr,
+    env: &ShapeEnv,
+    argument_env: &mut ShapeEnv,
+    temporaries: &mut Vec<CallArgumentTemporary>,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> (Expr, Option<RustExprShape>) {
+    let mut shape = physical_call_value_shape(qualifier, env, ctx);
+    shape.ownership = OwnershipShape::Owned;
+    let may_be_null = crate::exception_plan::qualified_new_qualifier_may_be_null(
+        qualifier,
+        env,
+        ctx.expr_shape_context(),
+    );
+    if may_be_null && shape.optional_element_type().is_none() {
+        shape.java_ty = crate::types::optional_java_type(shape.java_ty.clone());
+    }
+    let mut value = lower_expr_for_slot_with_refinements(
+        qualifier,
+        env,
+        Slot::Assignment(shape.clone()),
+        ctx,
+        refinements,
+    );
+    value = apply_result_propagation_policy_from_ctx(value, qualifier, env, ctx);
+    let completion = if shape.optional_element_type().is_some() {
+        value = make_java_null_expect_catchable_in_propagating_ctx(
+            unwrap_java_null_receiver_projection(value),
+            ctx,
+        );
+        shape.java_ty = shape.optional_element_type().unwrap();
+        Some(
+            if ctx.result_propagation_mode == ResultPropagationMode::Propagate {
+                RustExprShape::ResultPropagated
+            } else {
+                RustExprShape::ResultPanicRecovered
+            },
+        )
+    } else {
+        None
+    };
+    let name = argument_env.fresh_local_name("__java_anonymous_outer_qualifier");
+    argument_env.insert_local_shape(name.clone(), shape);
+    temporaries.push(CallArgumentTemporary::new(name.clone(), value));
+    (Expr::Var(name), completion)
+}
+
+fn lower_new_expr_variant_with_staged_qualifier(
+    expr: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+    prepared_qualifier: Option<&Expr>,
+) -> RustExpr {
     match expr {
         Expr::New {
             ty,
@@ -40465,11 +40551,23 @@ fn lower_new_expr_variant_with_refinements(
             resolved,
             ..
         } => {
+            // The original New retains its origin/proof identity. Only this
+            // lowering operand is replaced by the evaluated, nonnull value.
+            let qualifier = prepared_qualifier.or(qualifier.as_deref());
             if let Some(unsupported) = unsupported_source_constructor_call_expr(ty, args, ctx) {
                 return unsupported;
             }
-            if let Some((_,actual,_))=certified_identity_set_birth_shape(expr,env,ctx)
-                &&let Some(value)=lower_certified_identity_set_for_slot(expr,env,&Slot::Assignment(actual),ctx,refinements){return value;}
+            if let Some((_, actual, _)) = certified_identity_set_birth_shape(expr, env, ctx)
+                && let Some(value) = lower_certified_identity_set_for_slot(
+                    expr,
+                    env,
+                    &Slot::Assignment(actual),
+                    ctx,
+                    refinements,
+                )
+            {
+                return value;
+            }
             if body.is_none()
                 && crate::effective_facts::EffectiveFacts::new(ctx.facts)
                     .native_collection_requires_runtime_policy(ty)
@@ -40497,16 +40595,17 @@ fn lower_new_expr_variant_with_refinements(
             }
             if crate::call_plan::new_expression_is_plain(expr)
                 && let Some(lowered) = lower_priority_queue_anonymous_comparator_constructor_expr(
-                ty,
-                args,
-                body.as_ref(),
-                ctx,
-            ) {
+                    ty,
+                    args,
+                    body.as_ref(),
+                    ctx,
+                )
+            {
                 return lowered;
             }
             if crate::call_plan::new_expression_is_plain(expr)
                 && let Some(lowered) =
-                lower_priority_queue_lambda_comparator_constructor_expr(ty, args, env, ctx)
+                    lower_priority_queue_lambda_comparator_constructor_expr(ty, args, env, ctx)
             {
                 return lowered;
             }
@@ -40515,16 +40614,27 @@ fn lower_new_expr_variant_with_refinements(
                 args,
                 body.as_ref(),
                 resolved.as_ref(),
+                qualifier,
+                prepared_qualifier.is_some(),
                 env,
                 ctx,
+                refinements,
             ) {
                 return anonymous;
             }
-            if !crate::call_plan::new_expression_has_source_constructor_proof(expr){
-                return crate::unsupported::compile_error_expr("unsupported Java expression: anonymous class body requires a lifted object and emitted method inventory");
+            if !crate::call_plan::new_expression_has_source_constructor_proof(expr) {
+                return crate::unsupported::compile_error_expr(
+                    "unsupported Java expression: anonymous class body requires a lifted object and emitted method inventory",
+                );
             }
-            if resolved.as_ref().is_none_or(|constructor| crate::effective_facts::EffectiveFacts::new(ctx.facts).native_jdk_string_owner(&constructor.constructed_type).is_some()) {
-                if let Some(lowered) = lower_java_string_constructor_expr(ty, args, env, ctx, refinements) {
+            if resolved.as_ref().is_none_or(|constructor| {
+                crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                    .native_jdk_string_owner(&constructor.constructed_type)
+                    .is_some()
+            }) {
+                if let Some(lowered) =
+                    lower_java_string_constructor_expr(ty, args, env, ctx, refinements)
+                {
                     return lowered;
                 }
             }
@@ -40789,7 +40899,7 @@ fn lower_new_expr_variant_with_refinements(
                 &mut rust_args,
             );
             let qualified_outer_arg = qualified_inner_constructor_outer_this_handle_arg(
-                qualifier.as_deref(),
+                qualifier,
                 &target,
                 resolved.as_ref(),
                 env,
@@ -43652,9 +43762,9 @@ fn qualified_inner_constructor_outer_this_handle_arg(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let qualifier = qualifier?;
-    if inner_constructor_outer_this_handle_source_in_ctx(target, resolved, ctx)
-        != OuterThisHandleSource::CurrentOuterReceiverNeedsSharedHandle
-    {
+    // An explicit Java qualifier supplies the enclosing instance itself,
+    // including in a static factory with no current receiver.
+    if target.external_crate().is_some() || target.native_collection().is_some() {
         return None;
     }
     let constructed_type = resolved
@@ -43666,18 +43776,89 @@ fn qualified_inner_constructor_outer_this_handle_arg(
         .outer_this_type_for_type(constructed_type)?;
     let qualifier_ty =
         infer_expr_shape_with_context(qualifier, env, ctx.expr_shape_context()).java_ty;
-    if !concrete_java_type_name(&qualifier_ty)
-        .is_some_and(|name| canonical_java_type_names_match(name, outer_type))
-    {
+    if !concrete_java_type_name(&qualifier_ty).is_some_and(|name| {
+        canonical_java_type_names_match(name, outer_type)
+            || source_or_jdk_subtype_reaches_in_lower_ctx(name, outer_type, ctx)
+    }) {
         return None;
     }
-    let outer_arg = apply_clone_projection(lower_expr_with_refinements(
-        qualifier,
-        env,
-        ctx,
-        refinements,
+    let actual = physical_call_value_shape(qualifier, env, ctx);
+    let mut owning = actual.clone();
+    owning.ownership = OwnershipShape::Owned;
+    let header = current_source_reference_header_copy(&owning, ctx)
+        .map(|receipt| receipt.header)
+        .or_else(|| {
+            let owner = concrete_java_type_name(&owning.java_ty)?;
+            let declaration = find_context_type_decl_by_erased_name(ctx, owner)?;
+            if !ctx.source_emission.contains_declaration(declaration)
+                || ctx.representations.type_representation(owner)?.provenance()
+                    != crate::representation::RepresentationProvenance::ParsedSource
+                || !crate::representation_lowering::source_hierarchy_carrier_uses_only_interior_mutable_handles(
+                    &owning.java_ty, ctx.representations)
+            { return None; }
+            Some(emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                &owning, ctx.facts, ctx.representations)))
+        });
+    let Some(header) = header else {
+        return Some(crate::unsupported::compile_error_expr(
+            "qualified source constructor requires the original enclosing-instance header",
+        ));
+    };
+    let actual_type = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &actual,
+        ctx.facts,
+        ctx.representations,
     ));
+    let loan = match actual.ownership {
+        OwnershipShape::Owned if actual_type == header => false,
+        OwnershipShape::SharedBorrow
+            if actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier
+                && actual_type == format!("&{header}") =>
+        {
+            true
+        }
+        _ => {
+            return Some(crate::unsupported::compile_error_expr(
+                "qualified source constructor cannot retain an enclosing-instance payload loan",
+            ));
+        }
+    };
+    let value = lower_expr_with_refinements(qualifier, env, ctx, refinements);
+    let outer_arg = function_call_projection(
+        RustExpr::raw_leaf(format!("<{header} as std::clone::Clone>::clone")),
+        vec![if loan {
+            value
+        } else {
+            force_shared_borrow_projection(value)
+        }],
+    );
     let qualifier_name = concrete_java_type_name(&qualifier_ty)?;
+    if let Some(crate::representation::ObjectRepresentation::SourceHierarchyCarrier {
+        carrier_name,
+        ..
+    }) = ctx
+        .representations
+        .type_representation(qualifier_name)
+        .map(|r| r.representation())
+    {
+        if ctx.representations.type_representation(outer_type).is_some_and(|r|
+            matches!(r.representation(), crate::representation::ObjectRepresentation::SourceHierarchyCarrier {
+                carrier_name: target, .. } if target == carrier_name))
+        { return Some(outer_arg); }
+        return Some(
+            lower_nested_source_hierarchy_carrier_upcast(
+                outer_arg,
+                qualifier_name,
+                outer_type,
+                ctx,
+            )
+            .unwrap_or_else(|| {
+                crate::unsupported::compile_error_expr(
+                    "qualified source constructor requires an enclosing-instance carrier upcast",
+                )
+            }),
+        );
+    }
     Some(
         source_hierarchy_outer_capture_projection(
             outer_arg.clone(),
@@ -43688,7 +43869,6 @@ fn qualified_inner_constructor_outer_this_handle_arg(
         .unwrap_or(outer_arg),
     )
 }
-
 fn source_hierarchy_outer_capture_projection(
     handle: RustExpr,
     actual_type: &str,
@@ -82271,11 +82451,14 @@ fn lower_anonymous_interface_new_expr(
     args: &[Expr],
     body: Option<&Vec<Member>>,
     resolved: Option<&ResolvedConstructor>,
+    qualifier: Option<&Expr>,
+    qualifier_is_prepared: bool,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     if let Some(body) = body
-        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, env, ctx)
+        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, resolved, qualifier, qualifier_is_prepared, env, ctx, refinements)
     {
         return Some(lowered);
     }
@@ -82306,12 +82489,112 @@ fn lower_anonymous_interface_new_expr(
     Some(crate::unsupported::compile_error_expr(&format!("unsupported Java expression: anonymous class body for {trait_name} requires a lifted object and emitted method inventory")))
 }
 
+fn lower_anonymous_source_base_constructor_payload(
+    ty: &JavaType,
+    args: &[Expr],
+    resolved: Option<&ResolvedConstructor>,
+    qualifier: Option<&Expr>,
+    qualifier_is_prepared: bool,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    let mut target = plan_new_target_for_args_with_facts(
+        ty,
+        resolved,
+        ctx.representations,
+        ctx.facts,
+        args,
+        env.type_env(),
+    );
+    refine_source_constructor_target(&mut target, ty, args, resolved, env, ctx);
+    let mut argument_env = env.clone();
+    let mut temporaries = Vec::new();
+    let mut qualifier_completion = None;
+    let staged_qualifier = qualifier.map(|qualifier| {
+        if qualifier_is_prepared { return qualifier.clone(); }
+        let (qualifier, completion) = stage_qualified_constructor_receiver(
+            qualifier,
+            env,
+            &mut argument_env,
+            &mut temporaries,
+            ctx,
+            refinements,
+        );
+        qualifier_completion = completion;
+        qualifier
+    });
+    let argument_plan = plan_constructor_arguments_with_signature_fallback(
+        resolved,
+        args,
+        &argument_env,
+        ctx.signatures,
+        &target.owner_shape().java_ty,
+        target.rust_name(),
+        ctx.facts,
+    );
+    let mut lowered_args = resolved
+        .and_then(|resolved| {
+            lower_resolved_constructor_varargs_args(args, &argument_env, resolved, ctx)
+        })
+        .unwrap_or_else(|| {
+            lower_constructor_args_with_plan(args, &argument_env, argument_plan, ctx)
+        });
+    let qualified_outer = qualified_inner_constructor_outer_this_handle_arg(
+        staged_qualifier.as_ref(),
+        &target,
+        resolved,
+        &argument_env,
+        ctx,
+        refinements,
+    );
+    if qualified_outer.is_none()
+        && let Some(unsupported) =
+            unsupported_inner_constructor_outer_this_handle_expr(&target, resolved, ctx)
+    {
+        return wrap_call_expr_with_argument_temporaries(unsupported, temporaries);
+    }
+    if let Some(outer) =
+        qualified_outer.or_else(|| inner_constructor_outer_this_handle_arg(&target, resolved, ctx))
+    {
+        target.rename_constructor(outer_this_companion_constructor_name(target.rust_name()));
+        lowered_args.insert(0, outer);
+    }
+    if let Some(mut captures) = local_capture_constructor_args(ty, resolved, &argument_env, ctx) {
+        captures.extend(lowered_args);
+        lowered_args = captures;
+    }
+    // The adapter owns the only Java allocation/header. Construct its composed
+    // base payload using the ordinary source ABI, never BaseValue/Rc<Base>.
+    let mut payload = apply_new_target_with_facts(&target, lowered_args, ctx.facts);
+    if planned_source_constructor_expr_returns_result(ty, args, &resolved.cloned(), env, ctx)
+        == Some(true)
+    {
+        payload = apply_result_value_policy_from_ctx(payload, ctx);
+    }
+    let completion = if crate::coercion::expr_is_result_propagated(&payload) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&payload) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        qualifier_completion
+    };
+    let payload = wrap_call_expr_with_argument_temporaries(payload, temporaries);
+    match completion {
+        Some(shape) => RustExpr::shaped(shape, payload),
+        None => payload,
+    }
+}
 fn lower_anonymous_source_class_object_expr(
     ty: &JavaType,
     constructor_args: &[Expr],
     body: &[Member],
+    resolved: Option<&ResolvedConstructor>,
+    qualifier: Option<&Expr>,
+    qualifier_is_prepared: bool,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let runtime_builder = crate::runtime_support::FragmentBuilder::new(ctx.runtime_frame);
     let runtime_fragments = &runtime_builder;
@@ -82351,6 +82634,14 @@ fn lower_anonymous_source_class_object_expr(
         return None;
     }
     let mutated_fields = anonymous_source_class_mutated_field_names(body, &object_fields)?;
+    let field_plan = AnonymousAdapterFieldPlan::new(&object_fields, body, &mutated_fields, env, ctx,
+        Some(base), ctx.representations.storage_placement_for(&base.name).sync())?;
+    let adapter_ctx = LowerCtx {
+        anonymous_adapter_fields: Some(&field_plan),
+        self_is_anonymous_adapter: true,
+        current_self_handle: None,
+        ..ctx
+    };
     let mut captured_names = HashSet::new();
     for method in body.iter().filter_map(|member| match member {
         Member::Method(method) => Some(method),
@@ -82459,6 +82750,14 @@ fn lower_anonymous_source_class_object_expr(
     } else {
         "std::fmt::Display::fmt(&self.__base, f)".to_string()
     };
+    let adapter_helper_declarations = body.iter().filter_map(|member| match member {
+        Member::Method(method) if !is_base_override(method) => Some(method),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let adapter_ctx = LowerCtx {
+        anonymous_helper_methods: &adapter_helper_declarations,
+        ..adapter_ctx
+    };
     let overridden_methods = body
         .iter()
         .filter(|member| matches!(member, Member::Method(method) if is_base_override(method)))
@@ -82478,7 +82777,7 @@ fn lower_anonymous_source_class_object_expr(
                     &mutated_fields,
                     &method_captures,
                     env,
-                    ctx,
+                    adapter_ctx,
                  runtime_fragments)
             }
             _ => None,
@@ -82503,7 +82802,7 @@ fn lower_anonymous_source_class_object_expr(
                 &mutated_fields,
                 &method_captures,
                 env,
-                ctx,
+                adapter_ctx,
              runtime_fragments)
         })
         .collect::<Option<Vec<_>>>()?;
@@ -82576,14 +82875,21 @@ fn lower_anonymous_source_class_object_expr(
                 return None;
             };
             (!field.modifiers.contains(&Modifier::Static)).then(|| {
-                let getter = source_hierarchy_virtual_dispatch_field_getter_name(&field.name);
+                let getter = source_hierarchy_virtual_dispatch_field_getter_name(
+                    base, &field.name, ctx.support_local_type_program,
+                );
                 let field_name = crate::parser::to_snake_case(&field.name);
-                let return_ty = emit::emit_type(&rust_type_for_java_type_with_facts(
-                    &field.ty,
-                    ctx.facts,
-                ));
+                let shape = ctx.signatures.required_declared_field_shape(base, field);
+                let return_ty = emit::emit_type(
+                    &crate::representation_lowering::source_hierarchy_virtual_dispatch_field_type(
+                        base, field, ctx.signatures, ctx.facts, ctx.representations,
+                    ),
+                );
+                let value = crate::representation_lowering::source_class_bound_field_read_from_shape(
+                    &shape, &format!("self.__base.{field_name}"),
+                );
                 format!(
-                    "        fn {getter}(&self) -> {return_ty} {{ self.__base.{field_name}.clone() }}"
+                    "        fn {getter}(&self) -> {return_ty} {{ {value} }}"
                 )
             })
         })
@@ -82595,7 +82901,7 @@ fn lower_anonymous_source_class_object_expr(
         .iter()
         .map(|field| {
             let name = crate::parser::to_snake_case(&field.name);
-            let shape = anonymous_source_class_adapter_field_shape(field);
+            let shape = field_plan.slot(field).shape.clone();
             let ty = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
                 &shape,
                 ctx.facts,
@@ -82627,7 +82933,7 @@ fn lower_anonymous_source_class_object_expr(
         .iter()
         .map(|field| {
             let name = crate::parser::to_snake_case(&field.name);
-            let shape = anonymous_source_class_adapter_field_shape(field);
+            let shape = field_plan.slot(field).shape.clone();
             // A named anonymous field retaining an existing factory local is
             // a second Java reference, not a Rust move.  Preserve the same
             // planned shared handle so the factory may observe it after
@@ -82641,7 +82947,7 @@ fn lower_anonymous_source_class_object_expr(
                 && let Expr::Var(source) = initializer
                 && env
                     .local_shape(source)
-                    .is_some_and(|actual| actual.java_ty == field.ty)
+                    .is_some_and(|actual| actual == &shape)
             {
                 format!("{}.clone()", crate::parser::to_snake_case(source))
             } else {
@@ -82678,20 +82984,21 @@ fn lower_anonymous_source_class_object_expr(
             format!(", {name}: {name}.clone()")
         }))
         .collect::<String>();
-    let constructor_args = constructor_args
-        .iter()
-        .map(|arg| runtime_fragments.render_expr(&lower_expr(arg, env, ctx)))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let base_payload = lower_anonymous_source_base_constructor_payload(
+        ty, constructor_args, resolved, qualifier, qualifier_is_prepared, env, ctx, refinements,
+    );
+    let propagated = crate::coercion::expr_is_result_propagated(&base_payload);
+    let recovered = crate::coercion::rust_expr_is_result_panic_recovered(&base_payload);
+    let base_payload = runtime_fragments.render_expr(&base_payload);
     let adapter_value = format!(
-        "{adapter_name} {{ __base: {base_rust_name}::new({constructor_args}){adapter_initializers} }}"
+        "{adapter_name} {{ __base: {base_payload}{adapter_initializers} }}"
     );
     let dispatch_handle = if ctx.representations.storage_placement_for(&base.name).sync() {
         format!("std::sync::Arc::new(std::sync::Mutex::new({adapter_value}))")
     } else {
         format!("std::rc::Rc::new({adapter_value})")
     };
-    Some(RustExpr::raw_leaf(format!(
+    let value = RustExpr::raw_leaf(format!(
         "{{\n    #[derive(Clone)]\n    struct {adapter_name} {{ __base: {base_rust_name}{adapter_fields} }}\n\n    {helper_impl}\n\n    impl std::fmt::Display for {adapter_name} {{\n        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{ {display_body} }}\n    }}\n\n    impl {dispatch_trait} for {adapter_name} {{\n{}\n    }}\n\n    {carrier_name}::Anonymous({dispatch_handle})\n}}",
         impl_items.join("\n"),
         helper_impl = (!helper_methods.is_empty())
@@ -82700,10 +83007,26 @@ fn lower_anonymous_source_class_object_expr(
                 helper_methods.join("\n")
             ))
             .unwrap_or_default(),
-    )))
+    ));
+    Some(if propagated { RustExpr::shaped(RustExprShape::ResultPropagated, value) }
+        else if recovered { RustExpr::shaped(RustExprShape::ResultPanicRecovered, value) }
+        else { value })
 
     })();
     runtime_builder.finish(runtime_value)
+}
+
+fn anonymous_source_class_method_binding_names(method: &MethodDecl) -> HashMap<String, String> {
+    let mut names = method.params.iter().map(|param| param.source_name.clone()).collect::<Vec<_>>();
+    if let Some(body) = &method.body {
+        crate::semantic_analysis::walk_block_stmts(body, &mut |statement| match statement {
+            Stmt::VarDecl { source_name, .. } => names.push(source_name.clone()),
+            Stmt::EnhancedFor { source_var_name, .. } => names.push(source_var_name.clone()),
+            Stmt::Try { catches, .. } => names.extend(catches.iter().map(|catch| catch.source_name.clone())),
+            _ => {}
+        });
+    }
+    crate::java_naming::source_binding_rust_names(names.iter().map(String::as_str))
 }
 
 fn lower_anonymous_source_class_override_method(
@@ -82745,12 +83068,14 @@ fn lower_anonymous_source_class_override_method(
         (inherited.method(), inherited.declaring_ty())
     };
     let rust_name = crate::java_signature::source_method_rust_name(method);
+    let parameter_names = anonymous_source_class_method_binding_names(method);
     let params = method
         .params
         .iter()
         .enumerate()
         .map(|(index, param)| {
-            let name = crate::parser::to_snake_case(&param.name);
+            let name = parameter_names.get(&param.source_name).cloned()
+                .unwrap_or_else(|| param.name.clone());
             let ty = crate::representation_lowering::source_hierarchy_virtual_param_type(
                 base,
                 contract_method,
@@ -82790,16 +83115,31 @@ fn lower_anonymous_source_class_override_method(
             .method_return_shape(exception_owner, contract_method)
             .unwrap_or_else(|| RustSlotShape::for_storage(contract_method.return_type.clone()))
     });
-    let mut method_env = env.clone();
+    let mut method_env = env.without_local_scope();
+    for (source, access) in &parameter_names {
+        method_env.insert_binding_access_name(source.clone(), access.clone());
+    }
+    for field in object_fields {
+        method_env.insert_field_shape(field.name.clone(),
+            anonymous_source_class_adapter_field_shape(field, ctx));
+    }
+    for (name, shape) in captured_locals {
+        method_env.insert_field_shape(name.clone(), shape.clone());
+    }
     if let Some(param_plans) = ctx.signatures.method_param_plans(base, contract_method) {
-        for (param, plan) in method.params.iter().zip(param_plans) {
-            method_env.insert_local_shape(param.name.clone(), plan.shape().clone());
-        }
+        crate::expr_shape::insert_param_shapes_with_access_names(&mut method_env, &method.params, param_plans, &parameter_names);
     }
     let method_ctx = LowerCtx {
         current_type: Some(&base.name),
         current_method: Some(&method.name),
         current_method_decl: Some(method),
+        current_method_contract: None,
+        current_local_shapes: &[],
+        current_stmt: None,
+        current_constructor: None,
+        current_constructor_decl: None,
+        constructor_frame_owner: None,
+        current_field_initializer: None,
         current_return_shape: return_shape.as_ref(),
         result_propagation_mode: if exceptions.wrap_returns_in_result() {
             ResultPropagationMode::Propagate
@@ -82808,9 +83148,17 @@ fn lower_anonymous_source_class_override_method(
         },
         ..ctx
     };
+    let mut scoped_body = method.body.as_ref()?.clone();
+    for field in object_fields {
+        if !method.params.iter().any(|param| param.name == field.name || param.source_name == field.name) {
+            scoped_body = bind_anonymous_field_reads_in_block(scoped_body, &field.name)?;
+        }
+    }
+    let method_liveness = crate::liveness::LivenessAnalysis::for_body(&scoped_body);
+    let method_ctx = LowerCtx { liveness: &method_liveness, ..method_ctx };
     let body = if exceptions.wrap_returns_in_result() {
         anonymous_source_class_local_statement_body(
-            method.body.as_ref()?,
+            &scoped_body,
             &super_call,
             object_fields,
             mutated_fields,
@@ -82821,7 +83169,7 @@ fn lower_anonymous_source_class_override_method(
          runtime_fragments)?
     } else {
         anonymous_source_class_method_body(
-            method.body.as_ref()?,
+            &scoped_body,
             &super_call,
             object_fields,
             mutated_fields,
@@ -82858,12 +83206,17 @@ fn lower_anonymous_source_class_helper_method(
     if method.modifiers.contains(&Modifier::Static) || !method.type_params.is_empty() {
         return None;
     }
+    // Helper effects need their own emitted ABI, not an Err inside a plain
+    // return type. Keep this route non-fallible until that contract is planned.
+    if anonymous_method_returns_result(method, ctx) { return None; }
     let rust_name = crate::java_signature::source_method_rust_name(method);
+    let parameter_names = anonymous_source_class_method_binding_names(method);
     let params = method
         .params
         .iter()
         .map(|param| {
-            let name = crate::parser::to_snake_case(&param.name);
+            let name = parameter_names.get(&param.source_name).cloned()
+                .unwrap_or_else(|| param.name.clone());
             let ty = emit::emit_type(&rust_type_for_java_type_with_facts(&param.ty, ctx.facts));
             (name, ty)
         })
@@ -82872,14 +83225,56 @@ fn lower_anonymous_source_class_helper_method(
         .iter()
         .map(|(name, ty)| format!(", {name}: {ty}"))
         .collect::<String>();
+    let mut scoped_body = method.body.as_ref()?.clone();
+    for name in captured_locals.iter().map(|(name, _)| name.as_str())
+        .chain(object_fields.iter().map(|field| field.name.as_str()))
+    {
+        if !method.params.iter().any(|param| param.name == name || param.source_name == name) {
+            scoped_body = bind_anonymous_field_reads_in_block(scoped_body, name)?;
+        }
+    }
+    let mut helper_env = env.without_local_scope();
+    for (source, access) in &parameter_names {
+        helper_env.insert_binding_access_name(source.clone(), access.clone());
+    }
+    for field in object_fields {
+        helper_env.insert_field_shape(field.name.clone(),
+            anonymous_source_class_adapter_field_shape(field, ctx));
+    }
+    for (name, shape) in captured_locals {
+        helper_env.insert_field_shape(name.clone(), shape.clone());
+    }
+    let helper_params = method.params.iter().map(|param| crate::signature::ParamPlan::new(
+        param.name.clone(), param.ty.clone(), param.is_varargs,
+        RustSlotShape::for_storage(param.ty.clone()), false,
+    )).collect::<Vec<_>>();
+    crate::expr_shape::insert_param_shapes_with_access_names(&mut helper_env, &method.params, &helper_params, &parameter_names);
+    let helper_liveness = crate::liveness::LivenessAnalysis::for_body(&scoped_body);
+    let helper_return = RustSlotShape::for_storage(method.return_type.clone());
+    let helper_ctx = LowerCtx {
+        liveness: &helper_liveness,
+        current_return_shape: Some(&helper_return),
+        result_propagation_mode: ResultPropagationMode::UncaughtPanic,
+        current_method: Some(&method.name),
+        current_method_decl: Some(method),
+        current_method_contract: None,
+        current_local_shapes: &[],
+        current_stmt: None,
+        current_constructor: None,
+        current_constructor_decl: None,
+        constructor_frame_owner: None,
+        current_field_initializer: None,
+        current_self_handle: None,
+        ..ctx
+    };
     let body = anonymous_source_class_method_body(
-        method.body.as_ref()?,
+        &scoped_body,
         "__unsupported_anonymous_helper_super()",
         object_fields,
         mutated_fields,
         captured_locals,
-        env,
-        ctx,
+        &helper_env,
+        helper_ctx,
      runtime_fragments)?;
     let return_ty = emit::emit_type(&rust_type_for_java_type_with_facts(
         &method.return_type,
@@ -82968,6 +83363,9 @@ fn anonymous_source_class_method_body(
     ctx: LowerCtx,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
+    let mut named_env = env.clone();
+    seed_anonymous_source_class_binding_access_names(&body.statements, &mut named_env);
+    let env = &named_env;
 
     if let [
         Stmt::Expr(Expr::Call {
@@ -83109,10 +83507,9 @@ fn anonymous_source_class_method_body(
                 &local_env,
                 ctx,
              runtime_fragments)?;
-            let name = crate::parser::to_snake_case(name);
+            let name = register_anonymous_source_class_local(statement, &mut local_env)?;
             let rendered_ty = emit::emit_type(&rust_type_for_java_type_with_facts(ty, ctx.facts));
             rendered_locals.push_str(&format!("let {name}: {rendered_ty} = {initializer}; "));
-            local_env.insert_local_shape(name, RustSlotShape::for_storage(ty.clone()));
         }
         let value = anonymous_source_class_adapter_operand(
             value,
@@ -83215,6 +83612,7 @@ fn anonymous_source_class_method_body(
         })
     {
         let mut rendered_locals = Vec::with_capacity(locals.len());
+        let mut local_env = env.clone();
         for statement in locals {
             let Stmt::VarDecl {
                 name, initializer, ..
@@ -83233,14 +83631,12 @@ fn anonymous_source_class_method_body(
                     object_fields,
                     mutated_fields,
                     captured_locals,
-                    env,
+                    &local_env,
                     ctx,
                  runtime_fragments)?
             };
-            rendered_locals.push(format!(
-                "let {} = {initializer};",
-                crate::parser::to_snake_case(name)
-            ));
+            let access = register_anonymous_source_class_local(statement, &mut local_env)?;
+            rendered_locals.push(format!("let {access} = {initializer};"));
         }
         let returned = anonymous_source_class_return_expr(
             returned,
@@ -83248,7 +83644,7 @@ fn anonymous_source_class_method_body(
             object_fields,
             mutated_fields,
             captured_locals,
-            env,
+            &local_env,
             ctx,
          runtime_fragments)?;
         return Some(format!("{} {returned}", rendered_locals.join(" ")));
@@ -83279,7 +83675,7 @@ fn anonymous_source_class_method_body(
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -83328,7 +83724,7 @@ fn anonymous_source_class_method_body(
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -83386,7 +83782,7 @@ fn anonymous_source_class_method_body(
         let field = crate::parser::to_snake_case(then_assigned);
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if field != crate::parser::to_snake_case(else_assigned)
@@ -83434,13 +83830,13 @@ fn anonymous_source_class_method_body(
         && matches!(receiver.as_ref(), Expr::This)
     {
         let field = crate::parser::to_snake_case(assigned);
-        let local = crate::parser::to_snake_case(name);
-        if !mutated_fields.contains(&field) || crate::parser::to_snake_case(value_name) != local {
+        let local = anonymous_source_class_local_access_name(&body.statements[0], env)?;
+        if !mutated_fields.contains(&field) || anonymous_source_class_binding_access_name(value_name, env) != local {
             return None;
         }
         let returned_field = anonymous_source_class_adapter_field_read(returned, object_fields)
             .or_else(|| match returned {
-                Expr::Var(name) => Some(crate::parser::to_snake_case(name)),
+                Expr::Var(name) if env.local_shape(name).is_none() => Some(crate::parser::to_snake_case(name)),
                 _ => None,
             });
         if returned_field.as_deref() != Some(field.as_str()) {
@@ -83453,6 +83849,8 @@ fn anonymous_source_class_method_body(
             env,
             ctx,
          runtime_fragments)?;
+        let mut local_env = env.clone();
+        register_anonymous_source_class_local(&body.statements[0], &mut local_env)?;
         let is_string = anonymous_source_class_adapter_field_is_string(&field, object_fields)?;
         return Some(if is_string {
             format!(
@@ -83480,8 +83878,8 @@ fn anonymous_source_class_method_body(
         Stmt::Return(Some(returned)),
     ] = body.statements.as_slice()
     {
-        let first = crate::parser::to_snake_case(first_name);
-        let second = crate::parser::to_snake_case(second_name);
+        let first = anonymous_source_class_local_access_name(&body.statements[0], env)?;
+        let second = anonymous_source_class_local_access_name(&body.statements[1], env)?;
         if !anonymous_source_class_is_direct_super_call(first_initializer) {
             let first_initializer = anonymous_source_class_adapter_operand(
                 first_initializer,
@@ -83491,20 +83889,25 @@ fn anonymous_source_class_method_body(
                 env,
                 ctx,
              runtime_fragments)?;
+            let mut first_env = env.clone();
+            register_anonymous_source_class_local(&body.statements[0], &mut first_env)?;
             let second_initializer = match second_initializer {
-                Expr::Var(name) if crate::parser::to_snake_case(name) == first => first.clone(),
+                Expr::Var(name) if anonymous_source_class_binding_access_name(name, &first_env) == first => first.clone(),
                 _ => anonymous_source_class_adapter_operand(
                     second_initializer,
                     object_fields,
                     mutated_fields,
                     captured_locals,
-                    env,
+                    &first_env,
                     ctx,
                  runtime_fragments)?,
             };
+            let mut second_env = first_env;
+            register_anonymous_source_class_local(&body.statements[1], &mut second_env)?;
+            let env = &second_env;
             let returned = match returned {
-                Expr::Var(name) if crate::parser::to_snake_case(name) == second => second.clone(),
-                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if crate::parser::to_snake_case(name) == second) =>
+                Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == second => second.clone(),
+                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == second) =>
                 {
                     let rhs = anonymous_source_class_adapter_operand(
                         right,
@@ -83544,7 +83947,7 @@ fn anonymous_source_class_method_body(
             // The composed-base form below owns this grammar, including the
             // special `super.method(...)` receiver rewrite.
         } else {
-            let local = crate::parser::to_snake_case(name);
+            let local = anonymous_source_class_local_access_name(&body.statements[0], env)?;
             let initializer = anonymous_source_class_adapter_operand(
                 initializer,
                 object_fields,
@@ -83553,9 +83956,12 @@ fn anonymous_source_class_method_body(
                 env,
                 ctx,
              runtime_fragments)?;
+            let mut local_env = env.clone();
+            register_anonymous_source_class_local(&body.statements[0], &mut local_env)?;
+            let env = &local_env;
             let returned = match returned {
-                Expr::Var(name) if crate::parser::to_snake_case(name) == local => local.clone(),
-                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if crate::parser::to_snake_case(name) == local) =>
+                Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
+                Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local) =>
                 {
                     let rhs = anonymous_source_class_adapter_operand(
                         right,
@@ -83594,10 +84000,13 @@ fn anonymous_source_class_method_body(
     if !anonymous_source_class_is_direct_super_call(initializer) {
         return None;
     }
-    let local = crate::parser::to_snake_case(name);
+    let local = anonymous_source_class_local_access_name(&body.statements[0], env)?;
+    let mut local_env = env.clone();
+    register_anonymous_source_class_local(&body.statements[0], &mut local_env)?;
+    let env = &local_env;
     let returned = match returned {
-        Expr::Var(name) if crate::parser::to_snake_case(name) == local => local.clone(),
-        Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if crate::parser::to_snake_case(name) == local) =>
+        Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local => local.clone(),
+        Expr::Binary { op, left, right } if matches!(left.as_ref(), Expr::Var(name) if anonymous_source_class_binding_access_name(name, env) == local) =>
         {
             let rhs = anonymous_source_class_adapter_operand(
                 right,
@@ -83622,6 +84031,48 @@ fn anonymous_source_class_method_body(
     Some(format!("let {local} = {super_call}; {returned}"))
 
     })
+}
+
+fn seed_anonymous_source_class_binding_access_names(statements: &[Stmt], env: &mut ShapeEnv) {
+    let declared = statements.iter().filter_map(|stmt| match stmt {
+        Stmt::VarDecl { source_name, .. } => Some(source_name.clone()),
+        Stmt::EnhancedFor { source_var_name, .. } => Some(source_var_name.clone()),
+        _ => None,
+    }).collect::<Vec<_>>();
+    // Reserve spellings, not bindings: initializers still see the previous
+    // lexical environment until their own declaration has completed.
+    let occupied = env.local_shapes().flat_map(|(name, _)| {
+        [name.to_string(), env.binding_access_name(name).unwrap_or(name).to_string()]
+    }).chain(declared.iter().cloned()).collect::<Vec<_>>();
+    let access_names = crate::java_naming::source_binding_rust_names(occupied.iter().map(String::as_str));
+    for source in declared {
+        if env.binding_access_name(&source).is_none()
+            && let Some(access) = access_names.get(&source) {
+            env.insert_binding_access_name(source, access.clone());
+        }
+    }
+}
+
+fn anonymous_source_class_local_access_name(statement: &Stmt, env: &ShapeEnv) -> Option<String> {
+    let Stmt::VarDecl { source_name, .. } = statement else { return None; };
+    Some(env.binding_access_name(source_name).map(str::to_owned)
+        .unwrap_or_else(|| crate::java_naming::source_binding_rust_names([source_name.as_str()])
+            .remove(source_name).expect("source local has an allocated name")))
+}
+
+fn register_anonymous_source_class_local(statement: &Stmt, env: &mut ShapeEnv) -> Option<String> {
+    let Stmt::VarDecl { name, source_name, ty, binding, .. } = statement else { return None; };
+    let access = anonymous_source_class_local_access_name(statement, env)?;
+    env.insert_source_local_shape_with_access_name_java_type_and_binding(
+        source_name.clone(), name.clone(), access.clone(), RustSlotShape::for_storage(ty.clone()),
+        ty.clone(), binding.clone(),
+    );
+    Some(access)
+}
+
+fn anonymous_source_class_binding_access_name(name: &str, env: &ShapeEnv) -> String {
+    env.binding_access_name(name).map(str::to_owned)
+        .unwrap_or_else(|| crate::parser::to_snake_case(name))
 }
 
 fn anonymous_source_class_return_expr(
@@ -83679,6 +84130,11 @@ fn anonymous_source_class_return_expr(
          runtime_fragments);
     }
     if let Expr::Var(name) = expr
+        && env.local_shape(name).is_some()
+    {
+        return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
+    }
+    if let Expr::Var(name) = expr
         && captured_locals.iter().any(|(capture, _)| capture == name)
     {
         return Some(format!(
@@ -83688,6 +84144,7 @@ fn anonymous_source_class_return_expr(
     }
     if let Expr::FieldAccess(receiver, _) = expr
         && let Expr::Var(capture) = receiver.as_ref()
+        && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
@@ -83703,6 +84160,7 @@ fn anonymous_source_class_return_expr(
         ..
     } = expr
         && let Expr::Var(capture) = receiver.as_ref()
+        && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
@@ -83718,6 +84176,7 @@ fn anonymous_source_class_return_expr(
         return Some(runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx)));
     }
     if let Expr::Var(name) = expr
+        && env.local_shape(name).is_none()
         && object_fields.iter().any(|candidate| {
             crate::parser::to_snake_case(&candidate.name) == crate::parser::to_snake_case(name)
         })
@@ -83730,7 +84189,8 @@ fn anonymous_source_class_return_expr(
             &field,
             object_fields,
             mutated_fields,
-            true,
+            true, ctx,
+
         ));
     }
     if let Expr::Var(name) = expr {
@@ -83738,14 +84198,15 @@ fn anonymous_source_class_return_expr(
         // ordinary method parameter (or an already-approved local). It must
         // remain in the generated helper/override scope rather than forcing
         // anonymous-object lowering to abandon the class carrier.
-        return Some(crate::parser::to_snake_case(name));
+        return Some(anonymous_source_class_binding_access_name(name, env));
     }
     if let Some(field) = anonymous_source_class_adapter_field_read(expr, object_fields) {
         return Some(anonymous_source_class_adapter_field_value(
             &field,
             object_fields,
             mutated_fields,
-            true,
+            true, ctx,
+
         ));
     }
     if let Some(rendered) = anonymous_source_class_adapter_field_receiver_member_expr(
@@ -83929,6 +84390,11 @@ fn anonymous_source_class_adapter_operand(
     runtime_fragments.transaction(|runtime_fragments| {
 
     if let Expr::Var(name) = expr
+        && env.local_shape(name).is_some()
+    {
+        return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
+    }
+    if let Expr::Var(name) = expr
         && captured_locals.iter().any(|(capture, _)| capture == name)
     {
         return Some(format!(
@@ -83938,6 +84404,7 @@ fn anonymous_source_class_adapter_operand(
     }
     if let Expr::FieldAccess(receiver, _) = expr
         && let Expr::Var(capture) = receiver.as_ref()
+        && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
@@ -83953,6 +84420,7 @@ fn anonymous_source_class_adapter_operand(
         ..
     } = expr
         && let Expr::Var(capture) = receiver.as_ref()
+        && env.local_shape(capture).is_none()
         && let Some((_, shape)) = captured_locals.iter().find(|(name, _)| name == capture)
     {
         let mut adapter_env = env.clone();
@@ -83972,7 +84440,8 @@ fn anonymous_source_class_adapter_operand(
             &field,
             object_fields,
             mutated_fields,
-            false,
+            false, ctx,
+
         ));
     }
     if let Some(rendered) = anonymous_source_class_adapter_field_receiver_member_expr(
@@ -84092,7 +84561,8 @@ fn anonymous_source_class_adapter_operand(
             &field,
             object_fields,
             mutated_fields,
-            false,
+            false, ctx,
+
         ));
     }
     Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)))
@@ -84331,7 +84801,7 @@ fn anonymous_source_class_local_statement_body(
                 let Expr::Var(name) = expr.as_ref() else {
                     unreachable!()
                 };
-                let name = crate::parser::to_snake_case(name);
+                let name = anonymous_source_class_binding_access_name(name, env);
                 Some(format!("{name} = {name}.wrapping_add(1);"))
             }
             Expr::Unary {
@@ -84341,7 +84811,7 @@ fn anonymous_source_class_local_statement_body(
                 let Expr::Var(name) = expr.as_ref() else {
                     unreachable!()
                 };
-                let name = crate::parser::to_snake_case(name);
+                let name = anonymous_source_class_binding_access_name(name, env);
                 Some(format!("{name} = {name}.wrapping_sub(1);"))
             }
             Expr::Binary {
@@ -84360,7 +84830,7 @@ fn anonymous_source_class_local_statement_body(
                     env,
                     ctx,
                  runtime_fragments)?;
-                Some(format!("{} = {value};", crate::parser::to_snake_case(name)))
+                Some(format!("{} = {value};", anonymous_source_class_binding_access_name(name, env)))
             }
             _ => None,
         }
@@ -84387,7 +84857,9 @@ fn anonymous_source_class_local_statement_body(
         // receiver/member lowering sees the same shared handle that was used
         // for the declaration initializer.
         let mut local_env = env.clone();
+        seed_anonymous_source_class_binding_access_names(&block.statements, &mut local_env);
         for statement in &block.statements {
+            let ctx = LowerCtx { current_stmt: Some(statement), ..ctx };
             match statement {
                 Stmt::VarDecl {
                     name,
@@ -84423,7 +84895,7 @@ fn anonymous_source_class_local_statement_body(
                                     && matches!(shape.java_ty, JavaType::Named { .. })
                             })
                         {
-                            format!("{}.clone()", crate::parser::to_snake_case(source))
+                            format!("{}.clone()", anonymous_source_class_binding_access_name(source, &local_env))
                         } else {
                             anonymous_source_class_adapter_field_read(initializer, object_fields)
                                 .filter(|source| {
@@ -84437,7 +84909,8 @@ fn anonymous_source_class_local_statement_body(
                                         &source,
                                         object_fields,
                                         mutated_fields,
-                                        true,
+                                        true, ctx,
+
                                     )
                                 })
                                 .unwrap_or_else(|| {
@@ -84459,9 +84932,9 @@ fn anonymous_source_class_local_statement_body(
                             ctx,
                          runtime_fragments)?
                     };
-                    let name = crate::parser::to_snake_case(name);
-                    let mutable = assigned
-                        .contains(&name)
+                    let assigned_here = assigned.contains(&crate::parser::to_snake_case(name));
+                    let name = register_anonymous_source_class_local(statement, &mut local_env)?;
+                    let mutable = assigned_here
                         .then_some("mut ")
                         .unwrap_or_default();
                     let rendered_ty = if matches!(ty, JavaType::Named { .. }) {
@@ -84476,13 +84949,13 @@ fn anonymous_source_class_local_statement_body(
                     rendered.push_str(&format!(
                         "let {mutable}{name}: {rendered_ty} = {initializer}; "
                     ));
-                    local_env.insert_local_shape(name, RustSlotShape::for_storage(ty.clone()));
+
                 }
                 Stmt::Assign {
                     target: Expr::Var(name),
                     value,
                 } => {
-                    let name = crate::parser::to_snake_case(name);
+                    let name = anonymous_source_class_binding_access_name(name, &local_env);
                     let value = if let Some(shape) = local_env
                         .local_shape(&name)
                         .filter(|shape| matches!(shape.java_ty, JavaType::Named { .. }))
@@ -84493,7 +84966,7 @@ fn anonymous_source_class_local_statement_body(
                                     && matches!(actual.java_ty, JavaType::Named { .. })
                             })
                         {
-                            format!("{}.clone()", crate::parser::to_snake_case(source))
+                            format!("{}.clone()", anonymous_source_class_binding_access_name(source, &local_env))
                         } else {
                             runtime_fragments.render_expr(&lower_expr_for_slot(
                                 value,
@@ -84613,7 +85086,8 @@ fn anonymous_source_class_local_statement_body(
                                     &source,
                                     object_fields,
                                     mutated_fields,
-                                    true,
+                                    true, ctx,
+
                                 )
                             })
                             .unwrap_or_else(|| {
@@ -84621,7 +85095,7 @@ fn anonymous_source_class_local_statement_body(
                                     value,
                                     &local_env,
                                     Slot::Assignment(anonymous_source_class_adapter_field_shape(
-                                        declared,
+                                        declared, ctx,
                                     )),
                                     ctx,
                                 ))
@@ -84649,7 +85123,7 @@ fn anonymous_source_class_local_statement_body(
                          runtime_fragments)?;
                         rendered.push_str(&format!(
                             "{} = {value}; ",
-                            crate::parser::to_snake_case(name)
+                            anonymous_source_class_binding_access_name(name, &local_env)
                         ));
                         continue;
                     }
@@ -84962,15 +85436,7 @@ fn anonymous_source_class_local_statement_body(
                     // Rust has no C-style `for`; retain Java's evaluation
                     // order explicitly: initializer, checked condition, body,
                     // then updates.
-                    let mut for_env = local_env.clone();
-                    for statement in init {
-                        if let Stmt::VarDecl { name, ty, .. } = statement {
-                            for_env.insert_local_shape(
-                                crate::parser::to_snake_case(name),
-                                RustSlotShape::for_storage(ty.clone()),
-                            );
-                        }
-                    }
+                    let init_statements = init;
                     let init = render_block(
                         &Block {
                             statements: init.clone(),
@@ -84988,6 +85454,13 @@ fn anonymous_source_class_local_statement_body(
                         label_continue_actions,
                         loop_depth,
                      runtime_fragments,)?;
+                    let mut for_env = local_env.clone();
+                    seed_anonymous_source_class_binding_access_names(init_statements, &mut for_env);
+                    for statement in init_statements {
+                        if matches!(statement, Stmt::VarDecl { .. }) {
+                            register_anonymous_source_class_local(statement, &mut for_env)?;
+                        }
+                    }
                     let condition = match condition {
                         Some(condition) => anonymous_source_class_adapter_operand(
                             condition,
@@ -85045,17 +85518,22 @@ fn anonymous_source_class_local_statement_body(
                 Stmt::EnhancedFor {
                     var_type,
                     var_name,
+                    source_var_name,
+                    binding,
                     iterable: Expr::Var(iterable),
                     body,
                     label,
-                    ..
                 } if matches!(var_type, JavaType::Primitive(_)) => {
+                    let iterable = anonymous_source_class_binding_access_name(iterable, &local_env);
+                    let assigned_here = assigned.contains(&crate::parser::to_snake_case(var_name));
                     let mut for_env = local_env.clone();
-                    let var_name = crate::parser::to_snake_case(var_name);
-                    for_env.insert_local_shape(
-                        var_name.clone(),
-                        RustSlotShape::for_storage(var_type.clone()),
+                    let access = for_env.binding_access_name(source_var_name).map(str::to_owned)
+                        .unwrap_or_else(|| source_var_name.clone());
+                    for_env.insert_source_local_shape_with_access_name_java_type_and_binding(
+                        source_var_name.clone(), var_name.clone(), access.clone(),
+                        RustSlotShape::for_storage(var_type.clone()), var_type.clone(), binding.clone(),
                     );
+                    let var_name = access;
                     let rust_loop_label = label
                         .as_ref()
                         .map(|label| crate::parser::to_snake_case(label))
@@ -85081,9 +85559,7 @@ fn anonymous_source_class_local_statement_body(
                         &loop_actions,
                         loop_depth + 1,
                      runtime_fragments,)?;
-                    let iterable = crate::parser::to_snake_case(iterable);
-                    let mutable = assigned
-                        .contains(&var_name)
+                    let mutable = assigned_here
                         .then_some("mut ")
                         .unwrap_or_default();
                     rendered.push_str(&format!(
@@ -85146,12 +85622,17 @@ fn anonymous_source_class_mutable_field_expr(
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
+    if let Expr::Var(name) = expr
+        && env.local_shape(name).is_some() {
+        return Some(runtime_fragments.render_expr(&lower_expr(expr, env, ctx)));
+    }
     if let Some(field) = anonymous_source_class_adapter_field_read(expr, object_fields) {
         return Some(anonymous_source_class_adapter_field_value(
             &field,
             object_fields,
             mutated_fields,
-            false,
+            false, ctx,
+
         ));
     }
     if let Expr::Var(name) = expr {
@@ -85164,7 +85645,8 @@ fn anonymous_source_class_mutable_field_expr(
                 &field,
                 object_fields,
                 mutated_fields,
-                false,
+                false, ctx,
+
             ));
         }
     }
@@ -85301,8 +85783,137 @@ fn anonymous_source_class_adapter_field_is_string(
 /// chooses a shared handle for a mutable named source object, and lowering an
 /// initializer into `Slot::Assignment(shape)` performs the matching
 /// construction/conversion.
-fn anonymous_source_class_adapter_field_shape(field: &crate::java_ir::FieldDecl) -> RustSlotShape {
-    RustSlotShape::for_storage(field.ty.clone())
+#[derive(Debug)]
+struct AnonymousAdapterFieldSlot<'a> {
+    declaration: &'a crate::java_ir::FieldDecl,
+    shape: RustSlotShape,
+    mutated: bool,
+}
+
+#[derive(Debug)]
+struct AnonymousAdapterFieldPlan<'a> {
+    fields: Vec<AnonymousAdapterFieldSlot<'a>>,
+}
+
+impl<'a> AnonymousAdapterFieldPlan<'a> {
+    fn new(
+        fields: &[&'a crate::java_ir::FieldDecl],
+        body: &'a [Member],
+        mutated: &HashSet<String>,
+        env: &ShapeEnv,
+        ctx: LowerCtx,
+        base: Option<&TypeDecl>,
+        sync: bool,
+    ) -> Option<Self> {
+        let mut slots = Vec::new();
+        let mut inventory = HashSet::new();
+        for member in body {
+            if let Member::Field(field) = member
+                && !inventory.insert(crate::parser::to_snake_case(&field.name)) {
+                return None;
+            }
+        }
+        if fields.iter().any(|field| !body.iter().any(|member|
+            matches!(member, Member::Field(candidate) if std::ptr::eq(candidate, *field)))) {
+            return None;
+        }
+        let mut keys = HashSet::new();
+        for &field in fields {
+            if !keys.insert(crate::parser::to_snake_case(&field.name)) {
+                return None;
+            }
+            if let Some(initializer) = &field.initializer {
+                let mut needs_construction_receiver = false;
+                crate::semantic_analysis::walk_expr(initializer, &mut |expr| {
+                    needs_construction_receiver |= match expr {
+                        Expr::This | Expr::Super => true,
+                        Expr::Var(name) => body.iter().any(|member| matches!(member,
+                            Member::Field(candidate) if candidate.name == *name
+                                || captured_source_field_original_name(candidate) == Some(name.as_str()))),
+                        Expr::Call { receiver: None, name, .. } => body.iter().any(|member|
+                            matches!(member, Member::Method(method) if method.name == *name)),
+                        _ => false,
+                    };
+                });
+                if needs_construction_receiver { return None; }
+            }
+            if sync && mutated.contains(&crate::parser::to_snake_case(&field.name))
+                && !matches!(field.ty, JavaType::Primitive(_)) {
+                // RefCell is not a synchronized reference-field update contract.
+                return None;
+            }
+            if let Some(base) = base {
+                for owner in captured_source_field_lineage(base, ctx)? {
+                    for member in &owner.members {
+                        let Member::Field(inherited) = member else { continue; };
+                        if crate::parser::to_snake_case(&inherited.name) == crate::parser::to_snake_case(&field.name)
+                            && !matches!((captured_source_field_original_name(inherited),
+                                captured_source_field_original_name(field)),
+                                (Some(left), Some(right)) if left == right)
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
+            // Anonymous own fields have no named-owner SignaturePlan FieldKey.
+            // Nullable reference initialization needs a complete anonymous
+            // effect/signature plan before it may enter this non-null route.
+            let shape = RustSlotShape::for_storage(field.ty.clone());
+            let physical = rust_type_for_slot_with_facts_and_representations(
+                &shape, ctx.facts, ctx.representations,
+            );
+            if !matches!(field.ty, JavaType::Primitive(_))
+                && !matches!(physical, RustType::Option(_))
+                && (matches!(field.ty, JavaType::Nullable(_))
+                    || field.initializer.as_ref().is_some_and(|initializer| {
+                        fn has_null_arm(expr: &Expr) -> bool {
+                            match expr {
+                                Expr::Literal(Literal::Null) => true,
+                                Expr::Ternary { then_expr, else_expr, .. } =>
+                                    has_null_arm(then_expr) || has_null_arm(else_expr),
+                                _ => false,
+                            }
+                        }
+                        has_null_arm(initializer)
+                            || matches!(infer_expr_shape_with_context(initializer, env,
+                                ctx.expr_shape_context()).java_ty, JavaType::Nullable(_))
+                    }))
+            {
+                return None;
+            }
+            slots.push(AnonymousAdapterFieldSlot {
+                declaration: field,
+                shape,
+                mutated: mutated.contains(&crate::parser::to_snake_case(&field.name)),
+            });
+        }
+        Some(Self { fields: slots })
+    }
+
+    fn field_named(&self, name: &str) -> Option<&AnonymousAdapterFieldSlot<'a>> {
+        if name.contains('.') { return None; }
+        let key = crate::parser::expression_identifier_name(name);
+        let mut matches = self.fields.iter().filter(|slot| {
+            slot.declaration.name == key && (slot.declaration.name == name
+                || captured_source_field_original_name(slot.declaration) == Some(name))
+        });
+        let field = matches.next()?;
+        matches.next().is_none().then_some(field)
+    }
+
+    fn slot(&self, field: &crate::java_ir::FieldDecl) -> &AnonymousAdapterFieldSlot<'a> {
+        self.fields.iter().find(|slot| std::ptr::eq(slot.declaration, field))
+            .expect("anonymous field slot belongs to this exact body")
+    }
+}
+
+fn anonymous_source_class_adapter_field_shape(
+    field: &crate::java_ir::FieldDecl,
+    ctx: LowerCtx,
+) -> RustSlotShape {
+    ctx.anonymous_adapter_fields.expect("anonymous body has its field plan")
+        .slot(field).shape.clone()
 }
 
 /// Lower a member expression whose Java receiver is an anonymous adapter field through the
@@ -85314,7 +85925,7 @@ fn anonymous_source_class_adapter_field_shape(field: &crate::java_ir::FieldDecl)
 fn anonymous_source_class_adapter_field_receiver_member_expr(
     expr: &Expr,
     object_fields: &[&crate::java_ir::FieldDecl],
-    mutated_fields: &HashSet<String>,
+    _mutated_fields: &HashSet<String>,
     env: &ShapeEnv,
     ctx: LowerCtx,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
@@ -85338,14 +85949,15 @@ fn anonymous_source_class_adapter_field_receiver_member_expr(
     let declared = object_fields
         .iter()
         .find(|candidate| crate::parser::to_snake_case(&candidate.name) == field_name)?;
-    if !matches!(declared.ty, JavaType::Named { .. }) {
+    if !matches!(crate::types::optional_element_type(&declared.ty).unwrap_or_else(|| declared.ty.clone()), JavaType::Named { .. }) {
         return None;
     }
-    let synthetic = "__java_anonymous_adapter_field_receiver";
+    let slot = ctx.anonymous_adapter_fields?.slot(declared);
+    let synthetic = env.fresh_local_name("__java_anonymous_adapter_field_receiver");
     let mut adapter_env = env.clone();
     adapter_env.insert_local_shape(
-        synthetic,
-        anonymous_source_class_adapter_field_shape(declared),
+        synthetic.clone(),
+        slot.shape.clone(),
     );
     let mut rebound = expr.clone();
     match &mut rebound {
@@ -85354,44 +85966,48 @@ fn anonymous_source_class_adapter_field_receiver_member_expr(
             ..
         }
         | Expr::FieldAccess(receiver, _) => {
-            *receiver = Box::new(Expr::Var(synthetic.to_string()));
+            *receiver = Box::new(Expr::Var(synthetic.clone()));
         }
         _ => unreachable!("cloned receiver-bearing expression keeps its receiver"),
     }
-    let rendered = runtime_fragments.render_expr(&lower_expr(&rebound, &adapter_env, ctx));
-    let receiver = if mutated_fields.contains(&field_name) {
-        format!("self.{field_name}.borrow().clone()")
+    let place = if slot.mutated {
+        format!("*self.{field_name}.borrow()")
     } else {
         format!("self.{field_name}")
     };
-    Some(rendered.replace(synthetic, &receiver))
+    let receiver = RustExpr::raw_leaf(
+        crate::representation_lowering::source_class_bound_field_read_from_shape(&slot.shape, &place),
+    );
+    let call = lower_expr(&rebound, &adapter_env, ctx);
+    Some(runtime_fragments.render_expr(&wrap_call_expr_with_argument_temporaries(
+        call, vec![CallArgumentTemporary::new(synthetic, receiver)],
+    )))
 
     })
 }
 
 fn anonymous_source_class_adapter_field_value(
     field: &str,
-    object_fields: &[&crate::java_ir::FieldDecl],
-    mutated_fields: &HashSet<String>,
-    clone_immutable: bool,
+    _object_fields: &[&crate::java_ir::FieldDecl],
+    _mutated_fields: &HashSet<String>,
+    _clone_immutable: bool,
+    ctx: LowerCtx,
 ) -> String {
-    if !mutated_fields.contains(field) {
-        return if clone_immutable {
-            format!("self.{field}.clone()")
-        } else {
-            format!("self.{field}")
-        };
+    let plan = ctx.anonymous_adapter_fields.expect("anonymous field read has its body plan");
+    let slot = plan.fields.iter().find(|slot|
+        crate::parser::to_snake_case(&slot.declaration.name) == field)
+        .expect("anonymous field read selects its physical declaration");
+    if slot.mutated && matches!(slot.shape.java_ty, JavaType::Primitive(_)) {
+        return format!("self.{field}.get()");
     }
-    if anonymous_source_class_adapter_field_is_string(field, object_fields).unwrap_or(false)
-        || object_fields.iter().any(|candidate| {
-            crate::parser::to_snake_case(&candidate.name) == field
-                && matches!(candidate.ty, JavaType::Named { .. })
-        })
-    {
-        format!("self.{field}.borrow().clone()")
-    } else {
-        format!("self.{field}.get()")
-    }
+    let place = if slot.mutated { format!("*self.{field}.borrow()") }
+        else { format!("self.{field}") };
+    let value = crate::representation_lowering::source_class_bound_field_read_from_shape(&slot.shape, &place);
+    if slot.mutated {
+        // The owned Java reference leaves this block after the field's Ref
+        // temporary has ended, before an enclosing call can invoke user code.
+        format!("{{ let __java_anonymous_field_value = {value}; __java_anonymous_field_value }}")
+    } else { value }
 }
 
 fn anonymous_source_class_is_direct_super_call(expr: &Expr) -> bool {
@@ -86449,6 +87065,7 @@ fn lower_object_backed_anonymous_interface_expr(
         .filter_map(|method| method)
         .collect::<Vec<_>>();
     let mutated_fields = anonymous_source_class_mutated_field_names(body, &fields)?;
+    let field_plan = AnonymousAdapterFieldPlan::new(&fields, body, &mutated_fields, env, ctx, None, sync_trait)?;
     let helper_methods = implementations
         .iter()
         .copied()
@@ -86470,7 +87087,7 @@ fn lower_object_backed_anonymous_interface_expr(
             for field in &fields {
                 receiver_env.insert_field_shape(
                     field.name.clone(),
-                    RustSlotShape::for_storage(field.ty.clone()),
+                    field_plan.slot(field).shape.clone(),
                 );
             }
             for param in &implementation.params {
@@ -86842,7 +87459,7 @@ fn lower_object_backed_anonymous_interface_expr(
         for field in &fields {
             method_env.insert_field_shape(
                 field.name.clone(),
-                RustSlotShape::for_storage(field.ty.clone()),
+                field_plan.slot(field).shape.clone(),
             );
         }
         for (capture, shape) in &method_captures {
@@ -86883,6 +87500,7 @@ fn lower_object_backed_anonymous_interface_expr(
             current_method: Some(&trait_method.name),
             current_method_decl: Some(trait_method),
             self_is_anonymous_adapter: true,
+            anonymous_adapter_fields: Some(&field_plan),
             anonymous_outer_captures: &outer_captures,
             anonymous_helper_methods: &helper_methods,
             anonymous_receiver: Some((ty, &implementations)),
@@ -87218,6 +87836,7 @@ fn lower_object_backed_anonymous_interface_expr(
             current_method: Some(&helper.name),
             current_method_decl: Some(helper),
             self_is_anonymous_adapter: true,
+            anonymous_adapter_fields: Some(&field_plan),
             anonymous_outer_captures: &outer_captures,
             anonymous_helper_methods: &helper_methods,
             anonymous_receiver: Some((ty, &implementations)),
@@ -87234,7 +87853,7 @@ fn lower_object_backed_anonymous_interface_expr(
         for field in &fields {
             helper_env.insert_field_shape(
                 field.name.clone(),
-                RustSlotShape::for_storage(field.ty.clone()),
+                field_plan.slot(field).shape.clone(),
             );
         }
         for (capture, shape) in &captured_locals {
@@ -87338,7 +87957,7 @@ fn lower_object_backed_anonymous_interface_expr(
                         format!(
                             "std::cell::RefCell<{}>",
                             emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
-                                &RustSlotShape::for_storage(field.ty.clone()),
+                                &field_plan.slot(field).shape.clone(),
                                 ctx.facts,
                                 ctx.representations,
                             ))
@@ -87353,7 +87972,7 @@ fn lower_object_backed_anonymous_interface_expr(
                     }
                 } else {
                     emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
-                        &RustSlotShape::for_storage(field.ty.clone()),
+                        &field_plan.slot(field).shape.clone(),
                         ctx.facts,
                         ctx.representations,
                     ))
@@ -87378,7 +87997,7 @@ fn lower_object_backed_anonymous_interface_expr(
         .map(|field| {
             let lowered_initializer = if field.initializer.is_none() {
                 runtime_fragments.render_expr(&crate::slot_render::default_expr_for_slot_with_facts(
-                    &RustSlotShape::for_storage(field.ty.clone()),
+                    &field_plan.slot(field).shape.clone(),
                     ctx.facts,
                 ))
             } else if matches!(field.ty, JavaType::Named { .. })
@@ -87386,7 +88005,7 @@ fn lower_object_backed_anonymous_interface_expr(
                 && let Expr::Var(source) = initializer
                 && env
                     .local_shape(source)
-                    .is_some_and(|actual| actual.java_ty == field.ty)
+                    .is_some_and(|actual| actual == &field_plan.slot(field).shape)
             {
                 format!("{}.clone()", crate::parser::to_snake_case(source))
             } else {
@@ -87396,7 +88015,7 @@ fn lower_object_backed_anonymous_interface_expr(
                         .as_ref()
                         .expect("initialized non-default field"),
                     env,
-                    Slot::Assignment(RustSlotShape::for_storage(field.ty.clone())),
+                    Slot::Assignment(field_plan.slot(field).shape.clone()),
                     ctx,
                 ))
             };
@@ -91669,9 +92288,11 @@ fn lower_expr_for_slot_with_refinements_impl(
         ty,
         args,
         body: Some(body),
+        resolved,
+        qualifier,
         ..
     } = expr
-        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, env, ctx)
+        && let Some(lowered) = lower_anonymous_source_class_object_expr(ty, args, body, resolved.as_ref(), qualifier.as_deref(), false, env, ctx, refinements)
     {
         return if let Some(target) = slot_target_shape(&slot) {
             crate::slot_render::shared_handle_construction_expr_with_representations(
@@ -102211,7 +102832,9 @@ fn lower_type_param_bound_field_access(
         adapt_optional_instance_receiver_with_slot_plan(receiver, lowered, env, ctx, false, true);
     Some(receiver_method_call_projection_exact(
         lowered,
-        &source_hierarchy_virtual_dispatch_field_getter_name(field),
+        &source_hierarchy_virtual_dispatch_field_getter_name(
+            owner, field, ctx.support_local_type_program,
+        ),
         Vec::new(),
     ))
 }
@@ -134611,6 +135234,7 @@ class CallbackHolder {
             signatures,
             current_type: None,
             self_is_anonymous_adapter: false,
+            anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
             anonymous_helper_methods: &[],
             anonymous_receiver: None,
@@ -147190,6 +147814,7 @@ class NumericBox {
             signatures,
             current_type: None,
             self_is_anonymous_adapter: false,
+            anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
             anonymous_helper_methods: &[],
             anonymous_receiver: None,
@@ -149519,8 +150144,11 @@ class NullableBulkSet {
             &[],
             None,
             Some(&resolved),
+            None,
+            false,
             &env,
             ctx,
+            &ExprRefinements::default(),
         )
         .expect("anonymous constructor");
 
@@ -150038,6 +150666,163 @@ class NullableBulkSet {
             let source_ctx = planned("class Map<K,V>{java.util.Collection<V> values(){return null;}} class MapCopy { static class Token{} static void run(Map<Integer,Token> values){values.values();} }");
             let source_parent = source_method_param_shape(&Expr::Var("values".into()), source_ctx).unwrap();
             assert!(selected_identity_set_map_values_copy_source(&expr, &env(source_parent,source_ctx), source_ctx).is_none(), "source-defined values() is not a native copy operation");
+        }
+    }
+    mod anonymous_field_owner_contracts {
+        use super::*;
+        fn owned_translation(class: &str, source: &str) -> crate::Translation {
+            use crate::original_java_authority::{OwnedOriginalAnalysisRequest, OriginalEncoding,
+                OriginalTypeUnitRole, VerifiedOriginalEnvironment};
+            let root = std::env::temp_dir().join(format!("java2rust-anonymous-field-owned-{}-{}-{}",
+                class, std::process::id(), std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir(&root).unwrap();
+            let path = root.join(format!("{class}.java"));
+            std::fs::write(&path, source).unwrap();
+            let parsed = crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let environment = std::sync::Arc::new(VerifiedOriginalEnvironment::analyze(
+                &OwnedOriginalAnalysisRequest {
+                    jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(),
+                    source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8,
+                    workspace: root.join("owned"),
+                }).unwrap());
+            let context = environment.type_selection_context(&[
+                (path.clone(), OriginalTypeUnitRole::Primary, &parsed),
+            ]).unwrap();
+            let identities = [(Some(path.as_path()), OriginalTypeUnitRole::Primary)];
+            let output = crate::translate_source_with_facts_and_original_type_context(source,
+                &crate::facts::FactSet::default(),
+                crate::OriginalTypeSelectionBinding { context: &context, units: &identities });
+            std::fs::remove_dir_all(root).unwrap();
+            output
+        }
+        fn fields(body: &[Member]) -> Vec<&crate::java_ir::FieldDecl> {
+            body.iter().filter_map(|member| match member {
+                Member::Field(field) if !field.modifiers.contains(&Modifier::Static) => Some(field),
+                _ => None,
+            }).collect()
+        }
+        #[test]
+        fn exact_own_slot_precedes_lexical_shape_without_granting_foreign_body_or_receiver() {
+            let parsed = crate::parser::parse_java_source("class Own { int pattern = 7; }");
+            let body = &parsed.program.types[0].members;
+            let selected = fields(body);
+            let mut env = ShapeEnv::new();
+            env.insert_field_shape("pattern", RustSlotShape::for_storage(JavaType::String));
+            let ctx = lower_test_ctx();
+            let plan = AnonymousAdapterFieldPlan::new(&selected, body, &HashSet::new(), &env, ctx, None, false).unwrap();
+            let own = Expr::FieldAccess(Box::new(Expr::This), "pattern".into());
+            assert_eq!(current_instance_field_shape_with_env(&own, &env, ctx).unwrap().java_ty, JavaType::String);
+            let adapter = LowerCtx { anonymous_adapter_fields: Some(&plan), self_is_anonymous_adapter: true, ..ctx };
+            assert_eq!(current_instance_field_shape_with_env(&own, &env, adapter).unwrap().java_ty,
+                JavaType::Primitive(PrimitiveType::Int));
+            let foreign = Expr::FieldAccess(Box::new(Expr::Var("other".into())), "pattern".into());
+            assert!(current_instance_field_shape_with_env(&foreign, &env, adapter).is_none());
+            assert!(plan.field_named("Pattern").is_none());
+            assert!(plan.field_named("other.pattern").is_none());
+            let stale = crate::parser::parse_java_source("class Own { int pattern = 7; }");
+            assert!(AnonymousAdapterFieldPlan::new(&fields(&stale.program.types[0].members), body,
+                &HashSet::new(), &env, ctx, None, false).is_none(), "equal text is not the same field/body receipt");
+        }
+        #[test]
+        fn body_static_and_inherited_alias_collisions_fail_closed_but_java_hiding_remains() {
+            let parsed = crate::parser::parse_java_source("class Own { static int read_pos = 9; int readPos = 2; }");
+            let body = &parsed.program.types[0].members;
+            assert!(AnonymousAdapterFieldPlan::new(&fields(body), body, &HashSet::new(), &ShapeEnv::new(),
+                lower_test_ctx(), None, false).is_none());
+            for (base_field, own_field, allowed) in [("read_pos", "readPos", false),
+                ("readPos", "read_pos", false), ("readPos", "readPos", true)] {
+                let source = format!("class Base {{ static int {base_field}; }} class Own {{ int {own_field}=2; }}");
+                let parsed = crate::parser::parse_java_source(&source);
+                let base = &parsed.program.types[0];
+                let body = &parsed.program.types[1].members;
+                let mut emission = crate::source_emission::SourceEmissionPlan::default();
+                emission.add_program(&parsed.program);
+                let emission = std::sync::Arc::new(emission);
+                let ctx = LowerCtx { program: &parsed.program, support_local_type_program: &parsed.program,
+                    source_emission: &emission, ..lower_test_ctx() };
+                assert_eq!(AnonymousAdapterFieldPlan::new(&fields(body), body, &HashSet::new(), &ShapeEnv::new(),
+                    ctx, Some(base), false).is_some(), allowed, "{source}");
+            }
+        }
+        #[test]
+        fn nullable_effects_sync_reference_mutation_and_construction_receiver_remain_gated() {
+            for source in ["class Own { Pattern pattern = null; }",
+                "class Own { Pattern pattern = flag ? null : Pattern.compile(\"a\"); }",
+                "class Own { int first=1; int second=this.first; }",
+                "class Own { int first=1; int second=first; }"] {
+                let parsed = crate::parser::parse_java_source(source);
+                let body = &parsed.program.types[0].members;
+                let ctx = lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+                assert!(AnonymousAdapterFieldPlan::new(&fields(body), body, &HashSet::new(), &ShapeEnv::new(),
+                    ctx, None, false).is_none(), "{source}");
+            }
+            let parsed = crate::parser::parse_java_source("class Own { String text=\"a\"; }");
+            let body = &parsed.program.types[0].members;
+            assert!(AnonymousAdapterFieldPlan::new(&fields(body), body, &HashSet::from(["text".to_string()]),
+                &ShapeEnv::new(), lower_test_ctx(), None, true).is_none());
+
+        }
+        #[test]
+        fn anonymous_source_constructor_uses_selected_raw_payload_and_qualifier_protocol() {
+            let output = owned_translation("AnonymousSourceConstructorProtocolProbe",
+                include_str!("../tests/fixtures/AnonymousSourceConstructorProtocolProbe.java"));
+            assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+            let owner = output.rust.split("impl AnonymousSourceConstructorProtocolProbe {")
+                .nth(1).expect("actual source factory owner");
+            assert!(owner.contains("__java_anonymous_outer_qualifier"), "qualifier must be staged before arguments: {owner}");
+            assert!(owner.contains("_with_outer"), "selected inner constructor retains actual enclosing header: {owner}");
+            assert!(!owner.contains("unsupported_inner_constructor"), "{owner}");
+            assert!(owner.contains("__base:"), "anonymous carrier must compose raw source base payload: {owner}");
+            for payload in owner.split("__base:").skip(1) {
+                let payload = payload.split(", __").next().unwrap_or(payload);
+                assert!(!payload.starts_with(" AnonymousSourceConstructorProtocolProbe_BaseValue::"),
+                    "base payload must not allocate a second source hierarchy carrier: {payload}");
+            }
+        }
+        #[test]
+        fn actual_pattern_and_escaped_helper_owners_keep_their_own_physical_fields() {
+            for (class, source, sync) in [
+                ("AnonymousFieldOwnerLocalProbe", include_str!("../tests/fixtures/AnonymousFieldOwnerLocalProbe.java"), false),
+                ("AnonymousFieldOwnerSyncProbe", include_str!("../tests/fixtures/AnonymousFieldOwnerSyncProbe.java"), true),
+            ] {
+                let output = owned_translation(class, source);
+                assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+                let name = format!("struct __JavaAnonymous{class}_Matcher_object");
+                let body = &output.rust[output.rust.find(&name).expect("actual anonymous source owner")..];
+                assert!(body.contains("pattern: Pattern"), "{body}");
+                assert!(!body.contains("self.pattern.as_ref()"), "outer String slot cannot describe own Pattern");
+                assert!(body.contains("matcher_sequence_result"));
+                assert!(body.contains(if sync { "std::sync::Arc::new(std::sync::Mutex::new(" } else { "std::rc::Rc::new(" }));
+            }
+            for (class, source) in [
+                ("AnonymousEscapedFieldHelperLocalProbe", include_str!("../tests/fixtures/AnonymousEscapedFieldHelperLocalProbe.java")),
+                ("AnonymousEscapedFieldHelperSyncProbe", include_str!("../tests/fixtures/AnonymousEscapedFieldHelperSyncProbe.java")),
+            ] {
+                let output = owned_translation(class, source);
+                assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+                let name = format!("struct __JavaAnonymous{class}_BaseClassObject");
+                let body = &output.rust[output.rust.find(&name).expect("actual class adapter source owner")..];
+                let start = body.find("fn helper(").expect("actual adapter helper");
+                let helper = &body[start..];
+                let helper = &helper[..helper.find("\n    }").unwrap_or(helper.len())];
+                assert!(helper.contains("self.stored"), "{helper}");
+                assert!(!helper.contains("fn helper(&self, read_pos: i32, read_pos: i32)"), "distinct Java parameters keep distinct physical bindings");
+                let identity = &body[body.find("fn identity(").expect("direct parameter-return helper")..];
+                let (signature, rest) = identity.split_once('{').expect("identity method body");
+                let mut depth = 1usize;
+                let end = rest.char_indices().find_map(|(index, ch)| {
+                    match ch { '{' => depth += 1, '}' => depth -= 1, _ => {} }
+                    (depth == 0).then_some(index)
+                }).expect("identity method closing brace");
+                let signature = signature.split_whitespace().collect::<String>();
+                assert!(signature.contains("__java_value_ReadPos:i32") && signature.contains("read_pos:i32"),
+                    "distinct source parameters retain distinct allocated bindings: {signature}");
+                let returned = rest[..end].split_whitespace().collect::<String>();
+                assert!(matches!(returned.as_str(), "__java_value_ReadPos" | "return__java_value_ReadPos;"),
+                    "direct return must select the allocated source parameter: {returned}");
+            }
         }
     }
 
@@ -150882,6 +151667,7 @@ mod prepared_original_callable_replay_contracts {
         let mut changed=prepared.namespace().clone();changed.imports.clear();
         assert!(crate::resolve::source_symbols_from_prepared_original_types(&changed,prepared.clone()).is_err(),"do not relax exact original namespace matching to make transport succeed");
     }
+
 }
 
 #[cfg(test)]

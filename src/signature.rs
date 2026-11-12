@@ -10938,6 +10938,7 @@ fn propagate_call_result_constraints_to_bindings(
     if scope.is_some_and(|scope| !scope.has_method_binding_target()) {
         return false;
     }
+    let mut resolver_cache=BindingCallResultResolverCache::default();
     let mut pending = Vec::new();
     for (usage_key, method_usage) in usage.method_entries() {
         let Some(method_key) = method_key_for_usage(constraints, usage_key) else {
@@ -10956,12 +10957,14 @@ fn propagate_call_result_constraints_to_bindings(
                     binding,
                     Some(method_key.type_name()),
                     method_binding_fact_dependency_node(constraints, &method_key, binding).as_ref(),
+                    &mut resolver_cache,
                 ) {
                     pending.push((method_key.clone(), binding.clone(), constraint.clone()));
                 }
             }
         }
     }
+    drop(resolver_cache);
     let mut changed = false;
     for (method_key, binding, constraint) in pending {
         let applied = add_method_binding_fact_constraint_scoped(
@@ -10994,6 +10997,7 @@ fn propagate_constructor_call_result_constraints_to_bindings(
     if scope.is_some_and(|scope| !scope.has_constructor_binding_target()) {
         return false;
     }
+    let mut resolver_cache=BindingCallResultResolverCache::default();
     let mut pending = Vec::new();
     for (constructor_key, constructor_usage) in usage.constructor_entries() {
         let key = ConstructorKey::from_usage_key(constructor_key);
@@ -11010,12 +11014,14 @@ fn propagate_constructor_call_result_constraints_to_bindings(
                     binding,
                     Some(key.type_name()),
                     constructor_binding_fact_dependency_node(constraints, &key, binding).as_ref(),
+                    &mut resolver_cache,
                 ) {
                     pending.push((key.clone(), binding.clone(), constraint.clone()));
                 }
             }
         }
     }
+    drop(resolver_cache);
     let mut changed = false;
     for (constructor_key, binding, constraint) in pending {
         changed |= add_constructor_binding_fact_constraint_scoped(
@@ -11214,6 +11220,7 @@ fn internal_call_return_constraints_for_binding<'a>(
     binding: &BindingUseFacts,
     caller_type: Option<&str>,
     target: Option<&SignatureDependencyNode>,
+    resolver_cache: &mut BindingCallResultResolverCache,
 ) -> Vec<&'a SignatureConstraint> {
     let assigned = usage
         .assigned_call_results()
@@ -11232,7 +11239,7 @@ fn internal_call_return_constraints_for_binding<'a>(
             .iter()
             .filter(|call| call.name() == name && call.boundary() == boundary)
             .filter_map(|call| {
-                internal_call_site_method_constraints(constraints, call, caller_type)
+                binding_call_site_method_constraints(constraints, call, caller_type, resolver_cache)
             })
             .collect::<Vec<_>>()
     } else {
@@ -11255,7 +11262,7 @@ fn internal_call_return_constraints_for_binding<'a>(
                             && call.receiver_type() == assigned.call.receiver_type()
                     })
                     .filter_map(|call| {
-                        internal_call_site_method_constraints(constraints, call, caller_type)
+                        binding_call_site_method_constraints(constraints, call, caller_type, resolver_cache)
                     })
                     .collect::<Vec<_>>()
             })
@@ -11316,6 +11323,39 @@ fn internal_call_return_constraints_for_binding<'a>(
             )
         })
         .collect()
+}
+
+/// Unresolved legacy calls select only from declaration keys and arities.
+/// One gather pass immutably borrows those declarations; the cache is discarded
+/// before applying pending constraints. Store keys rather than return-slot
+/// contents so every use reads the current callee constraints.
+#[derive(Default)]
+struct BindingCallResultResolverCache {
+    unresolved: HashMap<(String, String, usize), Option<MethodKey>>,
+}
+
+fn binding_call_site_method_constraints<'a>(
+    constraints: &'a SignatureConstraintState,
+    call_site: &crate::usage::CallSiteUse,
+    caller_type: Option<&str>,
+    cache: &mut BindingCallResultResolverCache,
+) -> Option<(&'a MethodKey, &'a MethodConstraintSet)> {
+    // This exact-call lane deliberately differs from alias-aware resolution
+    // of a canonical assigned call in the caller above.
+    if call_site.resolved().is_some() {
+        return internal_call_site_method_constraints(constraints, call_site, caller_type);
+    }
+    let receiver_type = call_site.receiver_type()
+        .and_then(java_type_name_for_signature_dispatch)
+        .or_else(|| call_site.receiver_is_self().then_some(caller_type).flatten())?;
+    let key = (receiver_type.to_string(), crate::parser::to_snake_case(call_site.name()), call_site.arg_count());
+    let selected = cache.unresolved.entry(key).or_insert_with(|| {
+        // Preserve the original owner predicate and first/second uniqueness
+        // check, including negative lookup results and overload ambiguity.
+        internal_call_site_method_constraints(constraints, call_site, caller_type)
+            .map(|(method, _)| method.clone())
+    }).as_ref()?;
+    constraints.methods.get_key_value(selected)
 }
 
 fn internal_call_site_method_constraints<'a>(
@@ -44723,5 +44763,155 @@ fn seed_identity_set_birth_allocations(
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod binding_call_result_resolver_cache_contracts {
+    use super::*;
+
+    fn raw_usage(source: &str) -> UsageFacts {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        crate::usage::analyze_usage(&parsed.program)
+    }
+    fn method(arity: usize, returns: Vec<SignatureConstraint>) -> MethodConstraintSet {
+        MethodConstraintSet {
+            params: vec![Vec::new(); arity], return_constraints: returns,
+            ..MethodConstraintSet::default()
+        }
+    }
+    fn selection(value: Option<(&MethodKey, &MethodConstraintSet)>) -> Option<MethodKey> {
+        value.map(|(key, _)| key.clone())
+    }
+    fn compare(
+        state: &SignatureConstraintState, call: &crate::usage::CallSiteUse,
+        caller: Option<&str>, cache: &mut BindingCallResultResolverCache,
+    ) -> Option<MethodKey> {
+        let reference = selection(internal_call_site_method_constraints(state, call, caller));
+        assert_eq!(selection(binding_call_site_method_constraints(state, call, caller, cache)), reference);
+        assert_eq!(selection(binding_call_site_method_constraints(state, call, caller, cache)), reference,
+            "a cached hit or miss must preserve the original uniqueness decision");
+        reference
+    }
+
+    #[test]
+    fn legacy_binding_cache_preserves_owner_arity_ambiguity_self_and_missing_receiver() {
+        let usage = raw_usage("class Use { void run(Target target){ target.pick(); target.pick(1); this.pick(); ghost.pick(); } }");
+        let (_, body) = usage.method_entries().find(|(key, _)| key.method_name() == "run").unwrap();
+        assert_eq!(body.call_sites().len(), 4);
+        assert!(body.call_sites().iter().all(|call| call.resolved().is_none()));
+        let target = MethodKey::rust_identity("Target", "pick");
+        let overloaded = MethodKey::rust_identity("Target", "pick_int");
+        let own = MethodKey::rust_identity("Use", "pick");
+        let other = MethodKey::rust_identity("Other", "pick");
+        let mut state = SignatureConstraintState::default()
+            .with_method_constraints(target.clone(), method(0, vec![]))
+            .with_method_constraints(overloaded.clone(), method(1, vec![]))
+            .with_method_constraints(own.clone(), method(0, vec![]))
+            .with_method_constraints(other.clone(), method(0, vec![]));
+        let mut cache = BindingCallResultResolverCache::default();
+        assert_eq!(compare(&state, &body.call_sites()[0], Some("Use"), &mut cache), Some(target));
+        assert_eq!(compare(&state, &body.call_sites()[1], Some("Use"), &mut cache), Some(overloaded));
+        let self_call = &body.call_sites()[2];
+        assert!(self_call.receiver_type().is_none() && self_call.receiver_is_self());
+        assert_eq!(compare(&state, self_call, Some("Use"), &mut cache), Some(own));
+        assert_eq!(compare(&state, self_call, Some("Other"), &mut cache), Some(other));
+        assert_eq!(compare(&state, self_call, None, &mut cache), None);
+        let no_receiver = &body.call_sites()[3];
+        assert!(no_receiver.receiver_type().is_none() && !no_receiver.receiver_is_self());
+        assert_eq!(compare(&state, no_receiver, Some("Use"), &mut cache), None);
+        // The legacy predicate considers underscore-suffixed names too. Do
+        // not turn a second compatible overload into a first-match cache hit.
+        state.methods.insert(MethodKey::rust_identity("Target", "pick_other"), method(0, vec![]));
+        let mut next_gather = BindingCallResultResolverCache::default();
+        assert_eq!(compare(&state, &body.call_sites()[0], Some("Use"), &mut next_gather), None);
+        assert!(next_gather.unresolved.values().all(Option::is_none));
+        let peers = SignatureConstraintState::default()
+            .with_method_constraints(MethodKey::rust_identity("a.Target", "pick"), method(0, vec![]))
+            .with_method_constraints(MethodKey::rust_identity("b.Target", "pick"), method(0, vec![]));
+        assert_eq!(compare(&peers, &body.call_sites()[0], Some("Use"), &mut BindingCallResultResolverCache::default()), None);
+    }
+
+    #[test]
+    fn binding_cache_keeps_duplicate_callees_and_reads_current_return_constraints() {
+        let usage = raw_usage("class Use { Use(Target target){Object value=target.pick();value=target.pick();} void run(Target target){Object value=target.pick();value=target.pick();} }");
+        let producer = MethodKey::rust_identity("Target", "pick");
+        for body in usage.method_entries().map(|(_, body)| body)
+            .chain(usage.constructor_entries().map(|(_, body)| body))
+        {
+            let bindings = body.all_binding_facts();
+            let binding = bindings.into_iter().find(|binding| binding.name() == "value").unwrap();
+            let (name, boundary) = binding.uses().iter().find_map(|usage| match usage {
+                BindingUse::AssignedFromCall { name, boundary, .. } => Some((name.as_str(), *boundary)),
+                _ => None,
+            }).unwrap();
+            assert!(body.call_sites().iter().all(|call| call.resolved().is_none()));
+            let mut state = SignatureConstraintState::default().with_method_constraints(producer.clone(), method(0, vec![
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::DefinitelyNonNull),
+            ]));
+            let mut cache = BindingCallResultResolverCache::default();
+            let initial = internal_call_return_constraints_for_binding(&state, body, name, boundary, binding, Some("Use"), None, &mut cache)
+                .into_iter().cloned().collect::<Vec<_>>();
+            assert!(initial.len() > 1, "repeated assignment/call witnesses retain their existing multiplicity");
+            assert_eq!(cache.unresolved.len(), 1, "repeated lookup does not deduplicate selected callees");
+            state.methods.get_mut(&producer).unwrap().return_constraints.push(
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull));
+            let nullable = internal_call_return_constraints_for_binding(&state, body, name, boundary, binding, Some("Use"), None, &mut cache)
+                .into_iter().cloned().collect::<Vec<_>>();
+            assert_eq!(nullable.len(), initial.len());
+            assert!(nullable.iter().all(|constraint| matches!(constraint,
+                SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull))));
+            state.methods.get_mut(&producer).unwrap().return_constraints.push(
+                SignatureConstraint::RequiredDispatch(DispatchShape::ErasedObject));
+            let erased = internal_call_return_constraints_for_binding(&state, body, name, boundary, binding, Some("Use"), None, &mut cache);
+            assert!(erased.iter().any(|constraint| matches!(constraint,
+                SignatureConstraint::RequiredDispatch(DispatchShape::ErasedObject))));
+            // A new gather cannot retain a previous negative or positive
+            // topology decision after a declaration universe is replaced.
+            state.methods.clear();
+            assert!(internal_call_return_constraints_for_binding(&state, body, name, boundary, binding, Some("Use"), None,
+                &mut BindingCallResultResolverCache::default()).is_empty());
+            state.methods.insert(producer.clone(), method(0, vec![SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)]));
+            assert!(!internal_call_return_constraints_for_binding(&state, body, name, boundary, binding, Some("Use"), None,
+                &mut BindingCallResultResolverCache::default()).is_empty());
+        }
+    }
+
+    #[test]
+    fn canonical_assignment_alias_lane_never_becomes_legacy_exact_or_missing_fallback() {
+        let parsed = crate::parser::parse_java_source("class Outer { static class Inner { Object pick(){return null;} } } class Other {Object pick(){return null;}} class Use { void run(Outer.Inner target, Other other){Object left=target.pick();Object right=other.pick();} }");
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let usage = crate::usage::analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        let (_, body) = usage.method_entries().find(|(key, _)| key.method_name() == "run").unwrap();
+        let assigned = body.assigned_call_results().iter().find(|assigned| assigned.binding.name() == "left").unwrap();
+        let binding = body.binding_facts_for_declaration_id(&assigned.binding).unwrap();
+        let selected = assigned.call.resolved().expect("actual canonical assigned call");
+        let exact = MethodKey::resolved_call(selected);
+        let alias_owner = selected.declaring_type.replace('.', "_");
+        let alias = MethodKey::rust_identity(&alias_owner, &selected.rust_name);
+        assert_ne!(alias, exact, "the actual nested declaration must exercise the alias lane");
+        let other_call = body.assigned_call_results().iter().find(|assigned| assigned.binding.name() == "right").unwrap()
+            .call.resolved().unwrap();
+        let mut state = SignatureConstraintState::default()
+            .with_method_constraints(alias.clone(), method(0, vec![SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)]))
+            .with_method_constraints(MethodKey::resolved_call(other_call), method(0, vec![SignatureConstraint::RequiredStorageNullability(NullabilityState::DefinitelyNonNull)]));
+        assert_eq!(method_key_for_resolved_call(&state, selected), Some(alias.clone()));
+        let site = body.call_sites().iter().find(|call| call.resolved() == Some(selected)).unwrap();
+        let mut cache = BindingCallResultResolverCache::default();
+        assert_eq!(compare(&state, site, Some("Use"), &mut cache), None,
+            "legacy resolved calls still use only the exact MethodKey");
+        assert!(cache.unresolved.is_empty(), "resolved calls bypass the legacy cache");
+        let result = internal_call_return_constraints_for_binding(&state, body, assigned.call.name(), assigned.call.boundary(), binding, Some("Use"), None, &mut cache);
+        assert!(!result.is_empty(), "canonical assigned calls retain alias-aware resolution");
+        state.methods.remove(&alias);
+        assert!(body.call_sites().iter().any(|call|
+            internal_call_site_method_constraints(&state, call, Some("Use")).is_some()),
+            "a broad fallback would find the other same-named call");
+        assert!(internal_call_return_constraints_for_binding(&state, body, assigned.call.name(), assigned.call.boundary(), binding, Some("Use"), None,
+            &mut BindingCallResultResolverCache::default()).is_empty(),
+            "a nonempty canonical assignment witness suppresses compatibility fallback even when its callee is absent");
     }
 }

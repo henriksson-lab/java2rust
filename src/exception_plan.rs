@@ -3112,6 +3112,37 @@ fn block_has_unhandled_nullable_boolean_unboxing(
     })
 }
 
+fn is_null_reference_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(crate::java_ir::Literal::Null) => true,
+        Expr::Cast { expr, .. } => is_null_reference_literal(expr),
+        _ => false,
+    }
+}
+
+/// The enclosing instance of qualified `new` is dereferenced before any
+/// constructor argument, even if the nested class stores no outer reference.
+/// This is the shared immediate-effect predicate for that receiver check;
+/// effects of evaluating the qualifier itself remain ordinary child effects.
+pub(crate) fn qualified_new_qualifier_may_be_null(
+    qualifier: &Expr,
+    env: &crate::expr_shape::ShapeEnv,
+    ctx: crate::expr_shape::ExprShapeContext<'_>,
+) -> bool {
+    fn present(expr: &Expr, env: &crate::expr_shape::ShapeEnv) -> bool {
+        match expr {
+            Expr::This | Expr::Super | Expr::New { .. } => true,
+            Expr::Var(name) => env.local_is_proven_non_null(name),
+            Expr::Cast { expr, .. } => present(expr, env),
+            _ => false,
+        }
+    }
+    is_null_reference_literal(qualifier)
+        || (!present(qualifier, env)
+            && crate::expr_shape::infer_expr_shape_with_context(qualifier, env, ctx)
+                .optional_element_type().is_some())
+}
+
 fn block_has_unhandled_shaped_call_null_check(
     body: &Block,
     env: &crate::expr_shape::ShapeEnv,
@@ -3268,8 +3299,14 @@ fn block_has_unhandled_shaped_call_null_check(
                     (args, shapes)
                 }
                 Expr::New {
-                    ty, args, resolved, ..
+                    ty, qualifier, args, resolved, ..
                 } => {
+                    if qualifier.as_deref().is_some_and(|qualifier|
+                        qualified_new_qualifier_may_be_null(qualifier, env, ctx))
+                    {
+                        found = true;
+                        return;
+                    }
                     if let [source] = args.as_slice()
                         && (nullable(source, env)
                             || matches!(source, Expr::Literal(crate::java_ir::Literal::Null)))
@@ -4911,7 +4948,9 @@ fn expr_has_nullable_receiver_deref(expr: &Expr, names: &HashSet<String>) -> boo
         } => {
             qualifier
                 .as_ref()
-                .is_some_and(|qualifier| expr_has_nullable_receiver_deref(qualifier, names))
+                .is_some_and(|qualifier| is_null_reference_literal(qualifier)
+                    || expr_is_nullable_param_ref(qualifier, names)
+                    || expr_has_nullable_receiver_deref(qualifier, names))
                 || args
                     .iter()
                     .any(|arg| expr_has_nullable_receiver_deref(arg, names))
@@ -8335,5 +8374,79 @@ mod typed_source_field_npe_contracts {
         malformed.nominal_java_ty = None;
         env.insert_local_shape("malformed", malformed);
         assert!(!nullable_source_instance_field_deref(&Expr::Var("malformed".into()), "value", &env, ctx, &symbols, &types), "raw double shell must not normalize into admission");
+    }
+}
+
+#[cfg(test)]
+mod qualified_new_receiver_effect_contracts {
+    use super::*;
+    #[test]
+    fn qualified_new_null_predicate_keeps_nullable_literal_and_present_distinct() {
+        let facts=FactSet::default();
+        let mut env=crate::expr_shape::ShapeEnv::new();
+        let outer=JavaType::Named{name:"Outer".into(),args:vec![]};
+        env.insert_local_shape("outer",crate::slot_shape::RustSlotShape::for_storage(
+            crate::types::nullable_java_type(outer.clone())));
+        let ctx=crate::expr_shape::ExprShapeContext::new(None,None,Some(&facts));
+        let variable=Expr::Var("outer".into());
+        assert!(qualified_new_qualifier_may_be_null(&variable,&env,ctx));
+        assert!(qualified_new_qualifier_may_be_null(&Expr::Literal(crate::java_ir::Literal::Null),&env,ctx));
+        let null=Expr::Cast{ty:outer,expr:Box::new(Expr::Literal(crate::java_ir::Literal::Null))};
+        assert!(qualified_new_qualifier_may_be_null(&null,&env,ctx),"cast-null retains intrinsic receiver NPE");
+        assert!(!qualified_new_qualifier_may_be_null(&Expr::This,&env,ctx));
+        env.set_local_proven_non_null("outer",true);
+        assert!(!qualified_new_qualifier_may_be_null(&variable,&env,ctx),"existing positive local proof is honored");
+    }
+    #[test]
+    fn qualified_new_null_effect_uses_current_shapes_handlers_and_result_abi() {
+        let source=r#"
+class Outer { class Inner { Inner(int value) {} } }
+class QualifiedEffects {
+    static int mark() { return 1; }
+    static Outer.Inner literal() { return ((Outer)null).new Inner(mark()) {}; }
+    static Outer.Inner nullable(Outer outer) { return outer.new Inner(mark()) {}; }
+    static Outer.Inner caught(Outer outer) {
+        try { return outer.new Inner(mark()) {}; }
+        catch (NullPointerException e) { return null; }
+    }
+    static Outer.Inner wrongCatch(Outer outer) {
+        try { return outer.new Inner(mark()) {}; }
+        catch (IllegalArgumentException e) { return null; }
+    }
+    static Outer.Inner present() { return new Outer().new Inner(mark()) {}; }
+    static void seed() { nullable(null); caught(null); wrongCatch(null); }
+}
+"#;
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let program=resolved.program;
+        let semantic=crate::semantic_analysis::analyze_program(&program,&resolved.facts,&FactSet::default());
+        let mut facts=semantic.facts;
+        facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&program,&semantic.usage,&resolved.facts);
+        let mut reps=crate::representation::plan_representations(&program,&facts);
+        reps.project_source_hierarchy_carriers_into_facts(&mut facts);
+        let signatures=crate::signature::solve_signatures_and_provider_storage(&program,&mut reps,&semantic.usage,&mut facts,&program,None).into_parts().0;
+        let graph=crate::usage::build_call_graph_with_facts(&program,&facts);
+        let plan=plan_program_fallibility_with_cast_context(&program,&graph,&facts,Some(&signatures),Some(&reps));
+        let exceptions=plan_program_exceptions_with_fallibility(&program,&facts,&plan);
+        let owner=program.types.iter().find(|ty|ty.name=="QualifiedEffects").unwrap();
+        let mut checked=Vec::new();
+        for member in &owner.members {
+            let Member::Method(method)=member else{continue};
+            if !matches!(method.name.as_str(),"literal"|"nullable"|"caught"|"wrongCatch"|"present"){continue;}
+            checked.push(method.name.as_str());
+            let expected=matches!(method.name.as_str(),"literal"|"nullable"|"wrongCatch");
+            let key=CallableKey::source_method_for_type(owner,method);
+            let effect=plan.callable(&key).unwrap();
+            assert_eq!(effect.reasons().contains(&FallibilityReason::NullReceiverThrow),expected,"{}: {effect:?}",method.name);
+            assert_eq!(exceptions.method_plan(owner,method).wrap_returns_in_result(),expected,"{}",method.name);
+            if method.name=="nullable" {
+                assert!(signatures.method_signature(owner,method).unwrap().params()[0].shape().optional_element_type().is_some(),
+                    "actual null caller must reach the qualifier's current solved shape");
+            }
+        }
+        assert_eq!(checked,vec!["literal","nullable","caught","wrongCatch","present"]);
     }
 }

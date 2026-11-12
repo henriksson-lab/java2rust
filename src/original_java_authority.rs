@@ -2614,6 +2614,48 @@ struct OriginalMethodTypeSelections {
     original: crate::java_ir::MethodDecl,
     result: Option<VerifiedDeclaredTypeSelection>,
     parameters: Vec<Option<VerifiedDeclaredTypeSelection>>,
+    locals: BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>>,
+}
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalLocalTypeSelection {
+    original: crate::java_ir::Stmt,
+    selected: Option<VerifiedDeclaredTypeSelection>,
+}
+
+#[cfg(test)]
+mod anonymous_local_type_selection_contracts {
+    use super::*;
+    #[test]
+    fn current_local_type_observation_duplicates_are_not_hidden_by_indexes() {
+        use crate::java_ir::{Expr, Member, Stmt};
+        let source = "/* 🌍 */ class LocalTypes { Object value = new Object() { String text() { String local = \"x\"; return local; } }; }";
+        let root = std::env::temp_dir().join(format!("owned-local-types-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap(); let path = root.join("LocalTypes.java"); std::fs::write(&path,source).unwrap();
+        let parsed = crate::parser::parse_java_source(source); assert!(!parsed.diagnostics.has_errors());
+        let env = VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+            jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"), source_files: vec![path.clone()], encoding: OriginalEncoding::Utf8, workspace: root.join("analysis"),
+        }).unwrap();
+        let Member::Field(field) = &parsed.program.types[0].members[0] else { unreachable!() };
+        let creation = field.initializer.as_ref().unwrap();
+        let Expr::New { body: Some(members), .. } = creation else { unreachable!() };
+        let Member::Method(method) = &members[0] else { unreachable!() };
+        let local = &method.body.as_ref().unwrap().statements[0];
+        let Stmt::VarDecl { original_span, .. } = local else { unreachable!() };
+        let origin = parsed.original_syntax.declaration_at(*original_span).unwrap();
+        let selected_row = env.type_bindings.iter().find(|row| row.source == path && row.role == origin.role
+            && utf16_to_original_utf8(source,row.start_utf16) == Some(origin.start)
+            && utf16_to_original_utf8(source,row.end_utf16) == Some(origin.end)).unwrap().clone();
+        for duplicate in [false,true] {
+            let mut current = env.clone(); if duplicate { current.type_bindings.push(selected_row.clone()); }
+            let context = Arc::new(current).type_selection_context(&[(path.clone(),OriginalTypeUnitRole::Primary,&parsed)]).unwrap();
+            let census = context.validate_raw_units(&[OriginalTypeSelectionInput { path:Some(&path),role:OriginalTypeUnitRole::Primary,source,program:&parsed.program }]).unwrap();
+            let unit = census.unit(0).unwrap(); let scope = unit.anonymous_scope(creation).unwrap();
+            let locals = scope.method_locals(method).unwrap();
+            assert_eq!(locals.local(local).is_none(),duplicate,"duplicate current observation must make only this exact local TYPE selection unavailable");
+            assert!(scope.method_return(method).is_some(),"unrelated method return remains selected");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 #[derive(Debug, Clone, PartialEq)]
 struct OriginalConstructorTypeSelections {
@@ -2751,6 +2793,19 @@ pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUn
 pub(crate) struct OriginalAnonymousTypeSelectionUnit<'a> {
     snapshot: &'a OriginalAnonymousTypeSelections,
 }
+pub(crate) struct OriginalAnonymousMethodTypeSelectionUnit<'a> {
+    snapshot: &'a OriginalMethodTypeSelections,
+}
+impl<'a> OriginalAnonymousMethodTypeSelectionUnit<'a> {
+    pub(crate) fn local(&self, original: &crate::java_ir::Stmt) -> Option<&'a VerifiedDeclaredTypeSelection> {
+        let crate::java_ir::Stmt::VarDecl { original_span, .. } = original else { return None };
+        let mut matches = self.snapshot.locals.get(&(original_span.start(), original_span.end()))?
+            .iter().filter(|local| &local.original == original);
+        let value = matches.next()?;
+        if matches.next().is_some() { return None; }
+        value.selected.as_ref()
+    }
+}
 impl<'a> OriginalAnonymousTypeSelectionUnit<'a> {
     pub(crate) fn owner(&self) -> &OriginalAnonymousClassId { &self.snapshot.owner }
     pub(crate) fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
@@ -2769,6 +2824,11 @@ impl<'a> OriginalAnonymousTypeSelectionUnit<'a> {
     }
     pub(crate) fn method_parameter(&self, original: &crate::java_ir::MethodDecl, position: usize) -> Option<&'a VerifiedDeclaredTypeSelection> {
         self.method(original)?.parameters.get(position)?.as_ref()
+    }
+    /// Only one exact original local declaration in this exact original method.
+    /// This is TYPE authority; it conveys no local storage or emission policy.
+    pub(crate) fn method_locals(&self, method: &crate::java_ir::MethodDecl) -> Option<OriginalAnonymousMethodTypeSelectionUnit<'a>> {
+        Some(OriginalAnonymousMethodTypeSelectionUnit { snapshot: self.method(method)? })
     }
 }
 impl<'a> OriginalTypeSelectionCensus<'a> {
@@ -2864,6 +2924,7 @@ struct SourceTypeObservationIndex<'a> {
     type_rows: BTreeMap<(String, usize, usize), Vec<&'a OwnedBinding>>,
     formal_rows: BTreeMap<(usize, usize, usize, usize, String), Vec<&'a OwnedFormalBinding>>,
     syntax_formals: BTreeMap<(usize, usize), Vec<&'a OriginalFormalTypeUse>>,
+    syntax_declarations: BTreeMap<(usize, usize), Vec<&'a OriginalTypeUseId>>,
 }
 impl<'a> SourceTypeObservationIndex<'a> {
     fn new(
@@ -2890,7 +2951,9 @@ impl<'a> SourceTypeObservationIndex<'a> {
         }
         let mut syntax_formals: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for formal in &syntax.formals { syntax_formals.entry(formal.callable).or_default().push(formal); }
-        Self { syntax, type_rows: indexed_types, formal_rows: indexed_formals, syntax_formals }
+        let mut syntax_declarations: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for origin in &syntax.uses { syntax_declarations.entry((origin.declaration.start, origin.declaration.end)).or_default().push(origin); }
+        Self { syntax, type_rows: indexed_types, formal_rows: indexed_formals, syntax_formals, syntax_declarations }
     }
     fn selected_type_use(&self, origin: &OriginalTypeUseId, declared: &crate::java_ir::JavaType) -> Option<VerifiedDeclaredTypeSelection> {
         let candidates = self.type_rows.get(&(origin.role.clone(), origin.start, origin.end))?;
@@ -2901,6 +2964,27 @@ impl<'a> SourceTypeObservationIndex<'a> {
         selected_type_matches_declared_shape(declared, &selected).then(|| VerifiedDeclaredTypeSelection {
             original: origin.clone(), declared: declared.clone(), selected,
         })
+    }
+    fn selected_locals(&self, method: &crate::java_ir::MethodDecl) -> BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>> {
+        let mut result: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        if let Some(body) = &method.body {
+            crate::semantic_analysis::walk_block_stmts(body, &mut |statement| {
+                let crate::java_ir::Stmt::VarDecl { original_span, ty, name, source_name, binding, .. } = statement else { return };
+                let mut origins = self.syntax_declarations.get(&(original_span.start(), original_span.end()))
+                    .into_iter().flatten().copied();
+                let origin = origins.next();
+                let unique = origins.next().is_none();
+                let selected = origin.filter(|origin| unique && binding.is_none()
+                    && origin.declaration.kind == "variable_declarator"
+                    && origin.declaration.enclosing_callable == Some((method.span.start(), method.span.end()))
+                    && crate::parser::to_snake_case(&origin.declaration.raw_name) == *name
+                    && crate::parser::expression_identifier_name(&origin.declaration.raw_name) == *source_name)
+                    .and_then(|origin| self.selected_type_use(origin, ty));
+                result.entry((original_span.start(), original_span.end())).or_default()
+                    .push(OriginalLocalTypeSelection { original: statement.clone(), selected });
+            });
+        }
+        result
     }
     fn selected_formals(&self, span: crate::diagnostics::Span, params: &[crate::java_ir::Param]) -> Vec<Option<VerifiedDeclaredTypeSelection>> {
         let originals = self.syntax_formals.get(&(span.start(), span.end())).map(Vec::as_slice).unwrap_or(&[]);
@@ -3013,7 +3097,7 @@ impl VerifiedOriginalEnvironment {
                 use crate::java_ir::Member;
                 for member in &ty.members {match member {
                     Member::Field(field)=>{let selected=field.original_type_use.as_ref().and_then(|origin|lookup.selected_type_use(origin,&field.ty));out.fields.push((field.clone(),selected));},
-                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters});},
+                    Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters,locals:BTreeMap::new()});},
                     Member::Constructor(ctor)=>{let parameters=lookup.selected_formals(ctor.span,&ctor.params);out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters});},
                     Member::Type(child)=>collect(lookup,index,child,out),
                     Member::Unsupported{..}=>{},
@@ -3061,7 +3145,8 @@ impl VerifiedOriginalEnvironment {
                         Member::Method(method) => {
                             let result = unit.original_syntax.return_at(method.span).and_then(|id| lookup.selected_type_use(id, &method.return_type));
                             let parameters = lookup.selected_formals(method.span, &method.params);
-                            scope.methods.push(OriginalMethodTypeSelections { original: method.clone(), result, parameters });
+                            let locals = lookup.selected_locals(method);
+                            scope.methods.push(OriginalMethodTypeSelections { original: method.clone(), result, parameters, locals });
                         },
                         _ => {},
                     }

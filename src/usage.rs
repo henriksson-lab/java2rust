@@ -5063,71 +5063,10 @@ fn analyze_stmt(
                     }
                     analyze_stored_expr(value, facts, name);
                 } else {
-                    record_use(facts, name, BindingUse::Mutated);
-                    let local_binding = facts.visible_binding_id_for_name(name);
-                    if let Some(field_name) = self_field_name(value, facts, field_names) {
-                        facts.field_uses.push(FieldUse::AssignedToLocal {
-                            field_name: field_name.to_string(),
-                            local_name: name.clone(),
-                            local_binding: local_binding.clone(),
-                        });
-                    }
-                    if let Some(target_binding) = facts.current_visible_binding_facts_for_name(name)
-                        && let Some(actual_type) = assigned_subtype_local_actual_type(
-                            value,
-                            target_binding.java_ty(),
-                            type_env,
-                            semantic_facts,
-                            facts,
-                        )
-                    {
-                        record_use(
-                            facts,
-                            name,
-                            BindingUse::AssignedSubtypeToLocal {
-                                local_name: name.clone(),
-                                local_binding: local_binding.clone(),
-                                actual_type,
-                            },
-                        );
-                    }
-                    if let Expr::Var(source_name) = value {
-                        record_use(
-                            facts,
-                            source_name,
-                            BindingUse::AssignedToLocal {
-                                local_name: name.clone(),
-                                local_binding,
-                            },
-                        );
-                    }
-                    for policy in call_result_boundary_policies_with_context(
-                        value,
-                        internal_methods,
-                        facts,
-                        current_type,
-                        current_super_type,
-                        field_names,
-                        field_types,
-                        semantic_facts,
-                        type_env,
-                    ) {
-                        if let Some(binding) = facts.visible_binding_id_for_name(name) {
-                            facts.assigned_call_results.push(AssignedCallResultUse {
-                                binding,
-                                call: policy.clone(),
-                            });
-                        }
-                        record_use(
-                            facts,
-                            name,
-                            BindingUse::AssignedFromCall {
-                                name: policy.name,
-                                receiver_type: policy.receiver_type,
-                                boundary: policy.boundary,
-                            },
-                        );
-                    }
+                    record_local_assignment_binding_uses(
+                        name, value, facts, current_type, current_super_type,
+                        internal_methods, field_names, field_types, semantic_facts, type_env,
+                    );
                 }
             }
             if let Expr::FieldAccess(_, field_name) = target {
@@ -11171,6 +11110,88 @@ fn record_nullable_source_callback_calls(
     });
 }
 
+// Assignment expressions and assignment statements store the same reference
+// into the same live declaration. Keep their mutation, alias and call-result
+// producer facts together without visiting either child a second time.
+fn record_local_assignment_binding_uses(
+    name: &str,
+    value: &Expr,
+    facts: &mut MethodUsageFacts,
+    current_type: &str,
+    current_super_type: Option<&str>,
+    internal_methods: &HashSet<String>,
+    field_names: &HashSet<String>,
+    field_types: &HashMap<String, JavaType>,
+    semantic_facts: &UsageAnalysisContext<'_>,
+    type_env: &TypeEnv,
+) {
+    record_use(facts, name, BindingUse::Mutated);
+    let local_binding = facts.visible_binding_id_for_name(name);
+    if let Some(field_name) = self_field_name(value, facts, field_names) {
+        facts.field_uses.push(FieldUse::AssignedToLocal {
+            field_name: field_name.to_string(),
+            local_name: name.to_string(),
+            local_binding: local_binding.clone(),
+        });
+    }
+    if let Some(target_binding) = facts.current_visible_binding_facts_for_name(name)
+        && let Some(actual_type) = assigned_subtype_local_actual_type(
+            value,
+            target_binding.java_ty(),
+            type_env,
+            semantic_facts,
+            facts,
+        )
+    {
+        record_use(
+            facts,
+            name,
+            BindingUse::AssignedSubtypeToLocal {
+                local_name: name.to_string(),
+                local_binding: local_binding.clone(),
+                actual_type,
+            },
+        );
+    }
+    if let Expr::Var(source_name) = value {
+        record_use(
+            facts,
+            source_name,
+            BindingUse::AssignedToLocal {
+                local_name: name.to_string(),
+                local_binding,
+            },
+        );
+    }
+    for policy in call_result_boundary_policies_with_context(
+        value,
+        internal_methods,
+        facts,
+        current_type,
+        current_super_type,
+        field_names,
+        field_types,
+        semantic_facts,
+        type_env,
+    ) {
+        if let Some(binding) = facts.visible_binding_id_for_name(name) {
+            facts.assigned_call_results.push(AssignedCallResultUse {
+                binding,
+                call: policy.clone(),
+            });
+        }
+        record_use(
+            facts,
+            name,
+            BindingUse::AssignedFromCall {
+                name: policy.name,
+                receiver_type: policy.receiver_type,
+                boundary: policy.boundary,
+            },
+        );
+    }
+}
+
 fn analyze_expr_with_context(
     expr: &Expr,
     facts: &mut MethodUsageFacts,
@@ -11206,6 +11227,14 @@ fn analyze_expr_with_context(
             type_env,
             semantic_facts,
         );
+        if let Expr::Var(name) = left.as_ref()
+            && !is_unshadowed_field_name(facts, field_names, name)
+        {
+            record_local_assignment_binding_uses(
+                name, right, facts, current_type, current_super_type,
+                internal_methods, field_names, field_types, semantic_facts, type_env,
+            );
+        }
     }
     if let Expr::Binary {op:BinaryOp::CompoundAssign(_),left,..}=expr {
         record_assignment_selected_array_rows(left,facts,current_type,type_env,semantic_facts);
@@ -12117,8 +12146,32 @@ fn analyze_expr_with_context(
             restore_scoped_binding_uses(facts, else_pattern_bindings);
         }
         Expr::New {
-            ty, args, resolved, ..
+            ty, qualifier, args, resolved, ..
         } => {
+            // An enclosing instance is evaluated before constructor arguments,
+            // even when capture planning needs no stored outer-this field.
+            if let Some(qualifier) = qualifier {
+                analyze_expr_with_context(
+                    qualifier, facts, current_type, current_super_type,
+                    internal_methods, field_names, field_types, semantic_facts,
+                    type_env, source_return_nullability, false,
+                );
+                // Retaining a parsed inner class also retains its actual
+                // enclosing object. Its caller must supply an owning Java
+                // header rather than a borrowed payload that cannot recover
+                // the original identity. Require the selected source owner
+                // and its real capture fact; spelling/arity are not evidence.
+                if let Some(call) = resolved
+                    && let Some(symbols) = &semantic_facts.source_symbols
+                {
+                    let owner = symbols.source_type_name(&call.declaring_type);
+                    if symbols.has_source_type(owner)
+                        && semantic_facts.facts.captures.outer_this_capture_for_type(owner).is_some()
+                    {
+                        record_retained_enclosing_instance(qualifier, facts);
+                    }
+                }
+            }
             if crate::call_plan::plan_native_string_constructor(
                 ty, args.len(), Some((args, type_env)), semantic_facts,
             ).is_some_and(|plan| plan.array_runtime_function().is_some())
@@ -13817,6 +13870,25 @@ pub fn call_argument_use_boundary_policy(
         CallArgumentBoundary::KnownContentRead
     } else {
         call_boundary
+    }
+}
+
+// Only the value of the enclosing-instance expression escapes, not every
+// binding read while evaluating it. Fields already have storage slots, and
+// method/new results have their ordinary return/constructor shape contracts.
+fn record_retained_enclosing_instance(expr: &Expr, facts: &mut MethodUsageFacts) {
+    match expr {
+        Expr::Var(name) => record_use(facts, name, BindingUse::RetainedByCall),
+        Expr::Cast { expr, .. } => record_retained_enclosing_instance(expr, facts),
+        Expr::Ternary { then_expr, else_expr, .. } => {
+            record_retained_enclosing_instance(then_expr, facts);
+            record_retained_enclosing_instance(else_expr, facts);
+        }
+        Expr::Binary { op: BinaryOp::Assign, left, right } => {
+            record_retained_enclosing_instance(left, facts);
+            record_retained_enclosing_instance(right, facts);
+        }
+        _ => {}
     }
 }
 
@@ -18546,5 +18618,104 @@ mod value_field_receiver_contracts {
             let effect=semantic.facts.method_receiver_mutability_for(&owner.name,&method.name);
             assert_eq!(effect,Some(if expected{crate::facts::ReceiverMutabilityFact::MutatesReceiver}else{crate::facts::ReceiverMutabilityFact::ReadOnly}),"{}",method.name);
         }}
+    }
+}
+
+#[cfg(test)]
+mod qualified_new_usage_contracts {
+    use super::*;
+    #[test]
+    fn qualifier_reads_assignments_and_calls_precede_constructor_arguments() {
+        let source = r#"
+class Outer { class Inner { Inner(int value) {} } }
+class QualifiedUse {
+    static Outer next() { return null; }
+    static int mark() { return 1; }
+    static Outer.Inner read(Outer outer) { return outer.new Inner(mark()) {}; }
+    static Outer.Inner assigned(Outer outer) { return (outer=next()).new Inner(mark()) {}; }
+    static Outer.Inner aliased(Outer outer, Outer other) { return (outer=other).new Inner(mark()) {}; }
+}
+"#;
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let usage=analyze_usage_with_facts(&resolved.program,&resolved.facts);
+        let owner=resolved.program.types.iter().find(|ty|ty.name=="QualifiedUse").unwrap();
+        for member in &owner.members {
+            let Member::Method(method)=member else{continue};
+            if !matches!(method.name.as_str(),"read"|"assigned"){continue;}
+            let body=usage.source_method_usage(owner,method).unwrap();
+            let binding=body.binding_facts_for_param(&method.params[0]).unwrap();
+            let Stmt::Return(Some(Expr::New{qualifier:Some(_),body:Some(_),resolved:constructor,..}))=&method.body.as_ref().unwrap().statements[0]
+                else{panic!("actual qualified anonymous creation is required")};
+            assert!(constructor.is_none(),"this traversal contract explicitly lacks selected source-constructor proof");
+            let calls=body.call_sites().iter().map(CallSiteUse::name).collect::<Vec<_>>();
+            // This cross-owner syntax exercises child traversal even when
+            // resolution has no selected constructor. Positive retention
+            // admission is covered separately with a real selected source
+            // owner and capture, not inferred from the name Inner.
+            if method.name=="read" {
+                assert!(binding.uses().contains(&BindingUse::ContentRead),"qualifier is read even without an outer-field use");
+                assert_eq!(calls,vec!["mark"]);
+            } else {
+                assert_eq!(calls,vec!["next","mark"],"qualifier evaluation precedes argument side effects");
+                assert!(binding.uses().contains(&BindingUse::Mutated),"qualifier assignment writes its live parameter");
+                assert_eq!(body.assigned_call_results().iter().filter(|assigned|
+                    Some(&assigned.binding)==binding.binding() && assigned.call.name()=="next").count(),1,
+                    "assignment inside qualifier records its exact call-result binding once");
+            }
+            assert_eq!(body.constructor_call_sites().len(),1);
+        }
+        let alias=owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name=="aliased"=>Some(method),_=>None,
+        }).unwrap();
+        let body=usage.source_method_usage(owner,alias).unwrap();
+        let target=body.binding_facts_for_param(&alias.params[0]).unwrap();
+        let source=body.binding_facts_for_param(&alias.params[1]).unwrap();
+        assert!(target.uses().contains(&BindingUse::Mutated));
+        assert!(source.uses().iter().any(|usage|matches!(usage,
+            BindingUse::AssignedToLocal{local_name,local_binding}
+                if local_name=="outer" && local_binding.as_ref()==target.binding())),
+            "the qualifier assignment preserves the source-to-live-target alias edge");
+        assert!(body.assigned_call_results().is_empty(),"a Var RHS must not fabricate a call-result row");
+        assert_eq!(body.call_sites().iter().map(CallSiteUse::name).collect::<Vec<_>>(),vec!["mark"]);
+    }
+    #[test]
+    fn stored_source_outer_retention_reaches_the_existing_storage_parameter_abi() {
+        let parsed=crate::parser::parse_java_source(include_str!(
+            "../tests/fixtures/AnonymousSourceConstructorProtocolProbe.java"));
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let owner=resolved.program.types.iter().find(|ty|
+            ty.name=="AnonymousSourceConstructorProtocolProbe").unwrap();
+        let method=owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name=="retained"=>Some(method),_=>None,
+        }).unwrap();
+        let Stmt::Return(Some(Expr::New{qualifier:Some(qualifier),resolved:Some(call),..}))=
+            &method.body.as_ref().unwrap().statements[0] else{panic!("actual qualified selected source constructor")};
+        assert!(matches!(qualifier.as_ref(),Expr::Var(name) if name=="value"));
+        assert!(resolved.facts.captures.outer_this_capture_for_type(&call.declaring_type).is_some(),
+            "the selected actual inner class, not anonymous spelling, owns the outer association");
+        let semantic=crate::semantic_analysis::analyze_program(
+            &resolved.program,&resolved.facts,&FactSet::default());
+        let body=semantic.usage.source_method_usage(owner,method).unwrap();
+        let binding=body.binding_facts_for_param(&method.params[0]).unwrap();
+        assert!(binding.uses().contains(&BindingUse::RetainedByCall),"{binding:?}");
+        assert_eq!(crate::signature::binding_boundary_policy(binding).kind(),
+            Some(crate::signature::SignatureBoundaryKind::EscapingStorage));
+        let reps=crate::representation::plan_representations(&resolved.program,&semantic.facts);
+        let signatures=crate::signature::solve_signatures_with_facts(
+            &resolved.program,&reps,&semantic.usage,&semantic.facts);
+        let shape=signatures.method_signature(owner,method).unwrap().params()[0].shape();
+        assert_eq!(shape.ownership,crate::slot_shape::OwnershipShape::Owned,
+            "the retained inner must observe later mutations of the original outer: {shape:?}");
+        let mut missing_capture=resolved.facts.clone();
+        missing_capture.captures.owners.clear();
+        let unproven=analyze_usage_with_facts(&resolved.program,&missing_capture);
+        assert!(!unproven.source_method_usage(owner,method).unwrap()
+            .binding_facts_for_param(&method.params[0]).unwrap().uses().contains(&BindingUse::RetainedByCall),
+            "a source spelling without the actual capture fact cannot mint retention");
     }
 }
