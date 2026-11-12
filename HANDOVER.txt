@@ -1,3 +1,92 @@
+Current checkpoint — 2026-11-12, live solver timings and later-three entry gates
+
+Goal ACTIVE; full ALL-EIGHT acceptance remains incomplete. This batch adds
+observability only: signature state cloning and final change comparison now
+populate their existing timing fields, and each completed iteration publishes
+its equalization/clone/propagation/comparison costs plus existing per-arm timers
+through the live batch worker event stream. Global callable-context planning has
+running/ok live events. Solver constraints, propagation/equalization order,
+finite-saturation policy and changed-result logic are unchanged.
+
+Verification: R2 Cargo compile root67381 directly reaped1 because the new test
+looked for callable-context live events in the summary phase TSV. R2 production
+compiled successfully. Corrected test asserts the actual worker TSV pair and
+retains every cost/arm count assertion. Fresh R3 integration root27611 directly
+reaped0, exact translate_batch_cli_writes_phase_and_worker_events PASS. Its whole
+integration target was compiled by rustc against the actual R2 public library
+and normal CLI, with all production/current-source bytes equal to the R2 frozen
+source; only the corrected new test differed. Normal702e5982/lib50fb490b/rmeta
+1ce3e454 remain distinct from corpus producers. Independent postseal390fab77
+(review62534/reaped0) verifies rawCargo4roles/5physical, full source/1739registry
+namespace, exact test correction/actual executable and1PASS. Correspondence d1aaa0bf and owner
+f8ed2ef0 undera94-signature-timing-test-correction-root-r3. Earlier R1 compiled
+but failed because two new phase names lacked lib's batch adapter mappings;
+those mappings were fixed in R2. Failed attempts stay preserved, never relabeled.
+
+Live corpus evidence motivating measurement: A93 Codec's signature fixpoint
+completed8 iterations/7 changed in449896ms, no diagnostics; planbuild12435ms,
+fullsignature508473ms. Real Rust emission started749359ms; even small Decoder
+traits spend~26–30sec in emit_lower. Lowering lookahead e6dfaabf lists repeated
+whole-context candidates, not measured hot attribution. Existing signatures'
+~40-arm statistics were previously available only after full completion; next
+producer can expose them earlier without changing the running frozen job.
+
+Later3 root25685 is running full Lang249UTF8, Text107ISO plus exactLang314246UTF8
+(one353 compilation), IO253ISO; all855 sources are primary for emission while
+logical component/dependency roles remain explicit. No source bytes/transcoding/
+filters/version substitutions. Private driver generalization is still a later
+public deliverable. Initial original-compile packet omitted JDK lib/ct.sym from
+hot descriptors; sidecar10d19f87 records the coverage gap, not an alleged mutation.
+A SEPARATE fresh original-only epoch root76613 directly reaped0 with ct.sym pinned
+BEFORE tasks: all three original compilations pass, producing377/537/331 classes
+(all classfile major52). Exact SOURCE codec/raw/UTF16 hashes, OPTIONS, final
+SUMMARY, helper/classes/empty paths and862 current input descriptors bookended.
+Independent postseal819971b6 (review38932/reaped0) verifies this epoch. Do not retag
+the earlier original task or infer translation/behavior acceptance from classes.
+
+Current diagnostic jobs have separate sole owners; consult current_runtime_state
+in .tmp/commons-sweep/s41/ROOT-RESUMED-STATE.json and poll through their owners:
+root25685 later3; B17010 fullCodec80+128; C54933 full runtime125 after exactcache
+recovery; A45254 RNG diagnosticR2. Runtime known8 semantic failures remain open;
+case53 legitimate successful cleanup now passes strict snapshot/journal adoption.
+RNG diagnosticR1 full9/8 sameba498d producer closed61731/reaped0: original factory
+replay/header/body/formals/return plus managed/canonical-copy/read gates pass,
+then full9 rejects item_erasure_plan; source8 admits the same factory. Inherited
+copies separately reject exact replay. R2 source33185b1e/normal0c6b6e7c adds
+logging-only erasure-catalog gates to identify the precise missing parent/copy
+contract. These are private diagnostic producers, never acceptance artifacts.
+
+First real Codec generated-path audit: StringEncoderComparator casts arbitrary
+encoder result to Comparable. Current downcast to a callback carrier cannot
+recover a canonical JavaString's comparison capability; checked operation views
+must preserve actual identity/class, Java null, bridge casts and fallible or
+reentrant compareTo. Whole-crate compilation is still pending; no error count
+or full Codec support is inferred from the partial output. Existing properties/
+Comparable reviews inform the representation plan; do not replace with aliases,
+Ord, unchecked ancestry or no-op facades. Wait for complete diagnostics and audit
+representative additional families before a new semantic fix campaign.
+
+Latest runtime checkpoint: C54933 directly reaped1,120completed/111PASS/
+8knownsemantic/1coordinatorinfrastructure/5UNRUN/alljoined. Actual passingcase115
+(imported_enum_method_references_keep_all_overloads_in_complete_batch_context)
+uses the same common helper successful whole-root cleanup as53, but was not in
+the declared transient-lifetime policy. Strict rejection is preserved. BeforeR7,
+audit ALL125 selected cases to their exact frozen helper/lifecycle routes and
+bind a complete explicit policy inventory; do not keep adding single exceptions.
+No new runtime acceptance or rerun is inferred. Current8scope goal stays active.
+
+RNG diagnosticR2's precise original-factory erasure rejection is now verified:
+UniformRandomProvider parent catalog exists, boxed/local/nonnullable, but its
+canonical_copy_contract is None; childSplittable canonicalcopySome andparents
+complete. Actual copy_evidence.blockers must identify the publication cause
+before any repair. Inherited exact-replay failures remain separate. Codec also
+shows actual BaseNCodec context field compound-assignment compile_error markers
+and malformed chained-assignment lvalues. Audits19efa7c8 (Comparable) andd3df96d0
+(contextlocations) record whole-path plans and concrete uncertainties; fullcrate
+counts remain pending. Do not weaken ownership, source identity or null gates.
+
+Previous checkpoints follow; source/profile/proof epochs remain distinct.
+
 Current checkpoint — 2026-11-12, Map snapshot and anonymous TYPE contracts
 
 Goal ACTIVE; all-eight acceptance remains incomplete. Batch based on b3b95da.

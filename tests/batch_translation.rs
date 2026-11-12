@@ -4601,6 +4601,12 @@ fn translate_batch_cli_writes_phase_and_worker_events() {
     );
 
     let worker_events = fs::read_to_string(worker_events).unwrap();
+    let callable_context_statuses = worker_events.lines().filter_map(|line| {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        (fields.first() == Some(&"batch_global_callable_context")).then(|| fields[5])
+    }).collect::<Vec<_>>();
+    assert_eq!(callable_context_statuses, ["running", "ok"],
+        "live callable-context events bracket its single planning call");
     assert!(
         worker_events
             .lines()
@@ -4614,6 +4620,19 @@ fn translate_batch_cli_writes_phase_and_worker_events() {
         }),
         "{worker_events}"
     );
+    let iterations = worker_events.lines().filter(|line|
+        line.starts_with("batch_global_signature_fixpoint_iteration_live\t")).count();
+    let costs = worker_events.lines().filter(|line|
+        line.starts_with("batch_global_signature_fixpoint_iteration_cost_live\t")).collect::<Vec<_>>();
+    assert_eq!(costs.len(), iterations, "each completed iteration exposes its costs before the final profile");
+    assert!(costs.iter().all(|line| line.contains("equalization_ms=")
+        && line.contains("state_clone_ms=") && line.contains("propagation_ms=")
+        && line.contains("change_check_ms=")), "{worker_events}");
+    let call_site_arms = worker_events.lines().filter(|line|
+        line.starts_with("batch_global_signature_fixpoint_propagation_arm_live\t")
+        && line.contains(" arm=call_site ")).collect::<Vec<_>>();
+    assert_eq!(call_site_arms.len(), iterations, "the existing call-site timer is visible during solving");
+    assert!(call_site_arms.iter().all(|line| line.contains("elapsed_ns=")), "{worker_events}");
     assert!(
         worker_events
             .lines()

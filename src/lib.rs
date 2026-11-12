@@ -1608,6 +1608,11 @@ fn build_batch_translation_context(
     // The whole batch shares one call graph and one fallibility/exception ABI
     // solution. Rebuilding these plans in every file emitter repeats an
     // identical whole-program fixpoint and dominates large-corpus runtime.
+    emit_batch_phase_progress(
+        event_sink, "batch_global_callable_context", "running", 0,
+        "lower::plan_lowering_callable_context_with_original_types",
+    );
+    let callable_context_start = Instant::now();
     let mut callable_context = lower::plan_lowering_callable_context_with_original_types(
         &support_program,
         &summary_program,
@@ -1619,6 +1624,11 @@ fn build_batch_translation_context(
     );
 
     callable_context.source_emission=std::sync::Arc::new(source_emission.clone());
+    emit_batch_phase_progress(
+        event_sink, "batch_global_callable_context", "ok",
+        callable_context_start.elapsed().as_millis(),
+        "lower::plan_lowering_callable_context_with_original_types",
+    );
     BatchTranslationContextBuild {
         context: BatchTranslationContext {
             source_symbols,
@@ -1658,6 +1668,8 @@ fn signature_solver_batch_phase(phase: &'static str) -> &'static str {
         "pass_plan" => "batch_global_signature_pass_plan_live",
         "fixpoint" => "batch_global_signature_fixpoint_live",
         "fixpoint_iteration" => "batch_global_signature_fixpoint_iteration_live",
+        "fixpoint_iteration_cost" => "batch_global_signature_fixpoint_iteration_cost_live",
+        "fixpoint_propagation_arm" => "batch_global_signature_fixpoint_propagation_arm_live",
         "fixpoint_component" => "batch_global_signature_fixpoint_component_live",
         "fixpoint_component_sweep" => "batch_global_signature_fixpoint_component_sweep_live",
         "plan_build" => "batch_global_signature_plan_build_live",

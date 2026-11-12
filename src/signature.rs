@@ -2789,6 +2789,7 @@ fn solve_signature_round_with_protocol_items(
         constraints,
         |constraints| {
             current_iteration += 1;
+            let equalization_start = std::time::Instant::now();
             // Body/call propagation can discover requirements after the seed
             // constraints were collected.  Override slots are equivalence
             // classes, so re-join them on every fixpoint iteration rather
@@ -2803,6 +2804,7 @@ fn solve_signature_round_with_protocol_items(
                     constraints,
                     &owner_alias_topology,
                 );
+            let equalization_ms = equalization_start.elapsed().as_millis();
             let (propagation_changed, stats) =
                 execute_global_signature_solver_sweep_with_stats(constraints, usage);
             let changed = override_slots_changed
@@ -2816,6 +2818,34 @@ fn solve_signature_round_with_protocol_items(
             execution_stats.component_rollback_ms += stats.component_rollback_ms;
             execution_stats.component_change_check_ms += stats.component_change_check_ms;
             execution_stats.add_propagation_arm_stats(&stats.propagation_arms);
+            // Publish the already measured arm costs before convergence. A
+            // large corpus can spend minutes in each sweep; the final profile
+            // alone cannot identify that bottleneck while work is running.
+            if progress_sink.is_some() {
+                emit_signature_solver_progress(
+                    progress_sink,
+                    "fixpoint_iteration_cost",
+                    "ok",
+                    fixpoint_start.elapsed().as_millis(),
+                    &format!(
+                        "iteration={} equalization_ms={} state_clone_ms={} propagation_ms={} change_check_ms={}",
+                        current_iteration, equalization_ms, stats.state_clone_ms,
+                        stats.propagation_sweep_ms, stats.component_change_check_ms,
+                    ),
+                );
+                for (label, arm) in &stats.propagation_arms {
+                    emit_signature_solver_progress(
+                        progress_sink,
+                        "fixpoint_propagation_arm",
+                        if arm.changed_sweeps > 0 { "changed" } else { "stable" },
+                        fixpoint_start.elapsed().as_millis(),
+                        &format!(
+                            "iteration={} arm={} sweeps={} changed_sweeps={} elapsed_ns={}",
+                            current_iteration, label, arm.sweeps, arm.changed_sweeps, arm.elapsed_ns,
+                        ),
+                    );
+                }
+            }
             emit_signature_solver_progress(
                 progress_sink,
                 "fixpoint_iteration",
@@ -5414,18 +5444,23 @@ fn execute_global_signature_solver_sweep_with_stats(
     constraints: &mut SignatureConstraintState,
     usage: &UsageFacts,
 ) -> (bool, SignatureSolverExecutionStats) {
+    let clone_start = std::time::Instant::now();
     let before = constraints.clone();
+    let state_clone_ms = clone_start.elapsed().as_millis();
     let propagation_start = std::time::Instant::now();
     let (reported_changed, propagation_arms) =
         apply_signature_propagation_sweep_with_stats(constraints, usage, None);
     let mut stats = SignatureSolverExecutionStats {
         component_sweeps: 1,
         state_clones: 1,
+        state_clone_ms,
         propagation_sweep_ms: propagation_start.elapsed().as_millis(),
         propagation_arms,
         ..SignatureSolverExecutionStats::default()
     };
+    let change_check_start = std::time::Instant::now();
     let changed = reported_changed && *constraints != before;
+    stats.component_change_check_ms = change_check_start.elapsed().as_millis();
     if changed {
         stats.changed_component_sweeps = 1;
     }
