@@ -634,6 +634,40 @@ fn same_source_header_with_owned_derivation(
     true
 }
 
+/// A per-file emission may omit abstract source contracts materialized in the
+/// complete support namespace. Validate both views against independent owned
+/// inputs; neither current view is authority for the other one's extra rows.
+fn source_emission_owner_views_match(
+    emitted: &TypeDecl, current: &TypeDecl, program: &Program,
+    facts: &crate::facts::FactSet, prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
+    if same_source_header(emitted, current) { return true; }
+    source_emission_owner_views_have_owned_derivation(emitted,current,program,facts,prepared)
+}
+fn source_emission_owner_views_have_owned_derivation(
+    emitted: &TypeDecl, current: &TypeDecl, program: &Program,
+    facts: &crate::facts::FactSet, prepared: Option<&PreparedOriginalTypeReplay>,
+) -> bool {
+    let Some(names) = emitted.source_names.as_ref() else { return false; };
+    let Some(id) = names.original_declaration.as_ref() else { return false; };
+    if current.source_names.as_ref() != Some(names) { return false; }
+    let Some(prepared) = prepared else { return false; };
+    if !prepared.matches_current_declaration_census(program) { return false; }
+    let current_types = all_types(program);
+    if current_types.iter().filter(|(ty,_)| ty.source_names.as_ref()
+        .and_then(|n|n.original_declaration.as_ref()) == Some(id)).count() != 1 { return false; }
+    let Some(owned) = derive_original_header_context_with_original_types(facts,true,Some(prepared)) else { return false; };
+    let types = all_types(&owned.program);
+    let mut matching = types.iter().filter(|(ty,_)|ty.source_names.as_ref()
+        .is_some_and(|n|n.canonical==names.canonical));
+    let Some((original,_)) = matching.next() else { return false; };
+    if matching.next().is_some() || original.source_names.as_ref()!=Some(names)
+        || types.iter().filter(|(ty,_)|ty.source_names.as_ref()
+            .and_then(|n|n.original_declaration.as_ref())==Some(id)).count()!=1 { return false; }
+    same_source_header_with_owned_derivation(emitted,original,program,&owned,facts)
+        && same_source_header_with_owned_derivation(current,original,program,&owned,facts)
+}
+
 #[cfg(test)]
 fn derive_original_unit(
     context: &crate::original_java_authority::OriginalSyntaxIndex,
@@ -1414,7 +1448,7 @@ pub(crate) fn install_eager_birth_effects_with_original_types(
     let sites=facts.source_spliterator_ancestry.declarations.values()
         .flat_map(|decl|decl.known_factory_sites.iter()).filter(|site|site.factory_method=="stream").collect::<Vec<_>>();
     for (owner,method) in effective_methods_for_metadata(program,&sites) {
-            let Some(body)=select_body_for_emission(owner,&method,program,&[program])else{continue;};
+            let Some(body)=select_body_for_emission(owner,&method,program,&[program],facts,prepared)else{continue;};
             let Some(Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
             let mut selected=sites.iter().filter_map(|site|body.replay_factory(site,expr,program,facts,prepared,&[program]));
             let Some(birth)=selected.next()else{continue;};if selected.next().is_some(){continue;}

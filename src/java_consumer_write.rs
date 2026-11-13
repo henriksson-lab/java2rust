@@ -549,7 +549,7 @@ impl SelectedSourceWriteRequirement {
         let mut out=vec![];
         for(owner,method)in crate::java_source_stream_factory::effective_methods_for_metadata(program,&sites){
             let Some(crate::java_ir::Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
-            let Some(body)=crate::java_source_stream_factory::select_body_for_emission(owner,&method,program,&[program])else{continue;};
+            let Some(body)=crate::java_source_stream_factory::select_body_for_emission(owner,&method,program,&[program],facts,prepared)else{continue;};
             if sites.iter().any(|site|body.replay_factory(site,expr,program,facts,prepared,&[program]).is_some()){
                 let key=JavaCallableKey::source_method_for_type(owner,&method);if !out.contains(&key){out.push(key);}
             }

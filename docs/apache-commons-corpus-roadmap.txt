@@ -1,3 +1,57 @@
+2026-11-13 CURRENT SOURCE MILESTONE — validated emission owner views; ALL EIGHT ACTIVE.
+
+The translator now bridges a real per-file/global source-view difference:
+global resolution materializes inherited abstract methods, while per-file
+emission may omit them. RNG's SplittableUniformRandomProvider had18 versus19
+members; its method body/signature were identical. The scoped factory selector
+now validates BOTH views independently against the unique owned original source
+and declaration census, retains the actual emitted view, and rechecks that
+receipt at replay. Exact headers retain their old path. No generic lookup
+precedence, method transformation, signature, runtime algorithm or pin changed.
+
+Verification:42 focused library PASS, one unchanged historical case ignored;
+three new owned-TYPE cases exercise12 canonical and5 raw mutation negatives,
+source identity, method/body equality and retained-view replay. Actual optimized
+normal binary and paired library have opt1/debug0/assertions+overflow on:
+ /tmp/java2rust-a151-build-control/normal-target/debug/new-java2rust
+ SHAf7b1256d1a346fa423b9b6ae4cbca454dbfefc2080a6d67149e1ac897638315e.
+Tested source manifest:f20888ab1757334dd63fb826f7613e1a75136d79b528dee3e79e80c2757e4069.
+Fresh complete RNG8 now generates/compiles with ALL zero error gates. Full
+client9 generates with zero unsupported/no-op/invalid gates and exactly ONE
+remaining compile error: missing JavaStream.parallel(). No RNG acceptance or
+Rust oracle parity is claimed. Primitive stream births and real parallel
+transport/scheduling remain required. Scope evidence:
+ /tmp/java2rust-a154-rng-owner-view-measurement/results.json.
+Actual normal-producer inherited factory Java/Rust state/alias/error/close
+behavior also passes:
+ /tmp/java2rust-a155-factory-runtime-preservation-r2/results.json.
+The first runtime harness created two Python caches and correctly failed its
+source namespace guard despite a passing child. Both caches were quarantined,
+all3004 sealed rows stayed unchanged, the exact namespace was restored, and
+the separate retry disables bytecode writes. Original failure/history retained.
+
+Numbers7's5171 exact parity rows remain the preceding1e80 producer evidence.
+This scoped known-source factory change has no StreamSupport/Spliterator site
+in the selected Numbers production roots; no new f7 Numbers7 run is claimed.
+Fresh CLI26/Codec80 baselines on1e80 remain NOT ACCEPTED (81/340 Rust errors,
+2/1 translation failures). Codec's128 resources are preserved. Shared native
+String/generic constructor applicability and source-owner authority fixes are
+being prepared separately; reflection, resource/Scanner, crypto/IO and other
+runtime gaps remain open. The unchanged70-row protocol oracle depends on the
+full client helper and therefore its complete closure retains parallel support;
+no trimmed source or incomplete9-file closure was launched.
+
+Cleanup COMPLETE: about139.57GiB reclaimed, repository about281GiB. Caches were
+removed; retired artifacts remain losslessly archived. One real two-path
+hardlink group was restored and verified for bytes/mode/mtime/identity. Keep
+ .tmp/retired-build-artifacts/manifest.jsonl and restore.py.
+Final audit: /tmp/java2rust-cleanup-independent-review/CLEANUP-RESULT.json.
+Current live work/candidates: .tmp/commons-sweep/s41/CURRENT-ROOT.json.
+All eight exact scopes/dependencies/resources/encodings remain required.
+Statistics/Jahmm paused; celegans belongs to another agent.
+
+PREVIOUS CHECKPOINT BELOW — newer source and measurements above take precedence.
+
 2026-11-13 VERIFIED MEASUREMENT UPDATE — ALL EIGHT goal ACTIVE, incomplete.
 
 The exact committed translator batch (9cdb8e4, code/tests unchanged) now has

@@ -122495,7 +122495,7 @@ fn lower_known_source_stream_factory(
     let owner=find_context_type_decl_by_erased_name(ctx,ctx.current_type?)?;
     let contexts=[ctx.program,ctx.support_local_type_program,ctx.source_summary_type_program];
     let body=crate::java_source_stream_factory::select_body_for_emission(
-        owner,method,ctx.support_local_type_program,&contexts)?;
+        owner,method,ctx.support_local_type_program,&contexts,ctx.facts,ctx.prepared_original_types)?;
     if !body.matches_lexical_hint(ctx.inherited_method_declaring_type){return None;}
     if ctx.current_method_contract.is_some_and(|contract|
         !body.matches_method_contract(contract.declaration_owner,contract.declaration)){return None;}

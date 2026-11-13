@@ -9,13 +9,21 @@ pub(crate) struct SelectedSourceBodyReplay<'a> {
     emitted_method: &'a MethodDecl,
     declaration_owner: &'a TypeDecl,
     declaration_method: &'a MethodDecl,
+    emission_declaration_owner: &'a TypeDecl,
+    crossed_owner_views: bool,
 }
 fn canonical(owner:&TypeDecl)->Option<&str>{Some(&owner.source_names.as_ref()?.canonical)}
-fn unique_current_owner<'a>(owner:&TypeDecl,program:&'a Program)->Option<&'a TypeDecl>{
+fn unique_current_owner<'a>(owner:&TypeDecl,program:&'a Program,
+    facts:&crate::facts::FactSet,prepared:Option<&PreparedOriginalTypeReplay>,
+    require_owned_derivation:bool)->Option<&'a TypeDecl>{
     let name=canonical(owner)?;let types=all_types(program);
     let mut matches=types.iter().filter(|(ty,_)|canonical(ty)==Some(name));
     let(ty,_)=matches.next()?;
-    if matches.next().is_some() || ty.source_names!=owner.source_names || !same_source_header(ty,owner){return None;}
+    if matches.next().is_some() || ty.source_names!=owner.source_names{return None;}
+    let valid=if require_owned_derivation {
+        source_emission_owner_views_have_owned_derivation(owner,ty,program,facts,prepared)
+    }else{source_emission_owner_views_match(owner,ty,program,facts,prepared)};
+    if !valid{return None;}
     Some(*ty)
 }
 fn specialized_for_emission(program:&Program,target:&TypeDecl,
@@ -35,8 +43,28 @@ fn specialized_for_emission(program:&Program,target:&TypeDecl,
 pub(crate) fn select_body_for_emission<'a>(
     emitted_owner:&'a TypeDecl, emitted_method:&'a MethodDecl,
     program:&'a Program,support_contexts:&[&Program],
+    facts:&crate::facts::FactSet,prepared:Option<&PreparedOriginalTypeReplay>,
 )->Option<SelectedSourceBodyReplay<'a>>{
-    let current=unique_current_owner(emitted_owner,program)?;
+    select_body_in_validated_views(emitted_owner,emitted_method,program,support_contexts,facts,prepared,false)
+}
+fn select_body_in_validated_views<'a>(
+    emitted_owner:&'a TypeDecl,emitted_method:&'a MethodDecl,program:&'a Program,
+    support_contexts:&[&Program],facts:&crate::facts::FactSet,
+    prepared:Option<&PreparedOriginalTypeReplay>,require_owned_derivation:bool,
+)->Option<SelectedSourceBodyReplay<'a>>{
+    let current=unique_current_owner(emitted_owner,program,facts,prepared,require_owned_derivation)?;
+    let crossed_owner_views=require_owned_derivation || !same_source_header(emitted_owner,current);
+    let(declaration_owner,declaration_method)=select_body_in_owner(current,emitted_method,program,support_contexts)?;
+    let emission_declaration_owner=if crossed_owner_views {
+        let(owner,method)=select_body_in_owner(emitted_owner,emitted_method,program,support_contexts)?;
+        if owner.source_names!=declaration_owner.source_names || method!=declaration_method {return None;}
+        owner
+    }else{declaration_owner};
+    Some(SelectedSourceBodyReplay{emitted_owner,emitted_method,declaration_owner,
+        declaration_method,emission_declaration_owner,crossed_owner_views})
+}
+fn select_body_in_owner<'a>(current:&'a TypeDecl,emitted_method:&MethodDecl,
+    program:&'a Program,support_contexts:&[&Program])->Option<(&'a TypeDecl,&'a MethodDecl)>{
     let mut candidates=Vec::new();
     for member in &current.members {
         if let Member::Method(method)=member {
@@ -65,21 +93,26 @@ pub(crate) fn select_body_for_emission<'a>(
     }
     let [(declaration_owner,declaration_method)]=candidates.as_slice()else{return None;};
     if declaration_method.original_type_context.is_none(){return None;}
-    Some(SelectedSourceBodyReplay{emitted_owner,emitted_method,
-        declaration_owner:*declaration_owner,declaration_method:*declaration_method})
+    Some((*declaration_owner,*declaration_method))
 }
 impl SelectedSourceBodyReplay<'_>{
     pub(crate) fn declaration_owner(&self)->&TypeDecl{self.declaration_owner}
+    fn matches_declaration_owner(&self,owner:&TypeDecl)->bool{
+        if self.crossed_owner_views {
+            owner==self.declaration_owner || owner==self.emission_declaration_owner
+        }else{
+            owner.source_names==self.declaration_owner.source_names
+                &&same_source_header(owner,self.declaration_owner)
+        }
+    }
     pub(crate) fn matches_lexical_hint(&self,owner:Option<&TypeDecl>)->bool{
         match owner {
-            Some(owner)=>owner.source_names==self.declaration_owner.source_names
-                &&same_source_header(owner,self.declaration_owner),
+            Some(owner)=>self.matches_declaration_owner(owner),
             None=>self.emitted_owner.source_names==self.declaration_owner.source_names,
         }
     }
     pub(crate) fn matches_method_contract(&self,owner:&TypeDecl,method:&MethodDecl)->bool{
-        owner.source_names==self.declaration_owner.source_names
-            &&same_source_header(owner,self.declaration_owner)
+        self.matches_declaration_owner(owner)
             &&method==self.declaration_method
     }
 }
@@ -89,8 +122,10 @@ impl<'a> SelectedSourceBodyReplay<'a>{
         ->Option<ReplayedKnownFactory<'a>>{
         // Require this exact full current owner/body view at every use. A
         // declaration pointer or retained view cannot bless a different AST.
-        let current=unique_current_owner(self.emitted_owner,program)?;
-        let replay=select_body_for_emission(current,self.emitted_method,program,support_contexts)?;
+        // Keep the actual emitted view: canonicalizing then forgetting it
+        // would let a later replay bypass the independent two-view proof.
+        let replay=select_body_in_validated_views(self.emitted_owner,self.emitted_method,
+            program,support_contexts,facts,prepared,self.crossed_owner_views)?;
         if replay.declaration_owner.source_names!=self.declaration_owner.source_names
             || replay.declaration_method!=self.declaration_method {return None;}
         let Stmt::Return(Some(current_return))=self.emitted_method.body.as_ref()?.statements.last()?else{return None;};
@@ -148,6 +183,124 @@ mod inherited_factory_replay_contracts {
         OriginalTypeUnitRole as Role,VerifiedOriginalEnvironment};
     use crate::original_string_type_binding::{OriginalTypeContextBinding,PreparedNamespaceMerge};
     use std::{path::PathBuf,sync::Arc};
+
+    fn owned_emission_views_fixture()->(PathBuf,crate::facts::FactSet,
+        PreparedOriginalTypeReplay,Program,TypeDecl){
+        // A second real abstract declaration gives the asymmetric canonical
+        // surface checks a parameter contract; nextLong() itself is unchanged.
+        let base=include_str!("../../tests/fixtures/inherited_factory_header/Base.java")
+            .replace("long nextLong();","long nextLong(); long checked(long value);");
+        let sources=[base.as_str(),
+            include_str!("../../tests/fixtures/inherited_factory_header/Item.java"),
+            include_str!("../../tests/fixtures/inherited_factory_header/Support.java")];
+        let root=std::env::temp_dir().join(format!("java2rust-owned-emission-views-{}-{}",
+            std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let paths=[root.join("Base.java"),root.join("Item.java"),root.join("Support.java")];
+        for(path,source)in paths.iter().zip(sources){std::fs::write(path,source).unwrap();}
+        let parsed=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+        assert!(parsed.iter().all(|unit|!unit.diagnostics.has_errors()));
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),source_files:paths.to_vec(),
+            encoding:OriginalEncoding::Utf8,workspace:root.join("owned"),
+        }).unwrap());
+        let typed_units=paths.iter().cloned().zip(&parsed).map(|(path,unit)|(path,Role::Primary,unit)).collect::<Vec<_>>();
+        let typed=environment.type_selection_context(&typed_units).unwrap();
+        let identities=paths.iter().map(|path|(Some(path.as_path()),Role::Primary)).collect::<Vec<_>>();
+        let mut programs=parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let receipt={let mut units=programs.iter_mut().zip(sources).map(|(unit,source)|(unit,source)).collect::<Vec<_>>();
+            crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(
+                &mut units,Some(OriginalTypeContextBinding{context:&typed,units:&identities})).unwrap()};
+        for(unit,source)in programs.iter_mut().zip(sources){crate::prepare_program_after_parse(unit,source);}
+        {let mut units=programs.iter_mut().collect::<Vec<_>>();crate::qualify_duplicate_program_type_names(&mut units);
+            let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+            for unit in &mut units{binders.normalize(unit);}crate::resolve::normalize_native_optional_units(&mut units);}
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        facts.source_spliterator_ancestry=crate::java_spliterator_plan::collect_original_units(&programs.iter().collect::<Vec<_>>());
+        let mut namespace=Program::default();for unit in &programs{crate::merge_program_context(&mut namespace,unit.clone());}
+        let prepared=receipt.seal_prepared(&namespace,&programs.iter().collect::<Vec<_>>(),PreparedNamespaceMerge::Empty).unwrap();
+        let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared.clone()).unwrap();
+        let complete=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,Default::default(),&symbols,&facts);
+        let single=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&programs[1],Default::default(),&symbols,&facts);
+        assert!(!complete.diagnostics.has_errors(),"{:?}",complete.diagnostics);
+        assert!(!single.diagnostics.has_errors(),"{:?}",single.diagnostics);
+        let raw=single.program.types.into_iter().find(|ty|canonical(ty)==Some("p.Item")).unwrap();
+        (root,facts,prepared,complete.program,raw)
+    }
+    fn stream_method(owner:&TypeDecl)->&MethodDecl{
+        let mut methods=owner.members.iter().filter_map(|member|match member{
+            Member::Method(method)if method.name=="stream"=>Some(method),_=>None});
+        let first=methods.next().unwrap();assert!(methods.next().is_none());first
+    }
+    fn current_item_mut(program:&mut Program)->&mut TypeDecl{
+        program.types.iter_mut().find(|ty|canonical(ty)==Some("p.Item")).unwrap()
+    }
+    fn inherited_next_long_mut(owner:&mut TypeDecl)->&mut MethodDecl{
+        owner.members.iter_mut().find_map(|member|match member{
+            Member::Method(method)if method.name=="nextLong"=>Some(method),_=>None}).unwrap()
+    }
+    #[test]
+    fn cross_view_owned_source_header_selects_actual_body_and_replays_factory(){
+        let(root,facts,prepared,current,raw)=owned_emission_views_fixture();
+        let canonical_owner=all_types(&current).into_iter().find(|(ty,_)|canonical(ty)==Some("p.Item")).unwrap().0;
+        assert!(!same_source_header(&raw,canonical_owner),"real per-file view lacks the global inherited abstract contract");
+        assert_eq!(stream_method(&raw),stream_method(canonical_owner),"the emitted method itself is unchanged");
+        assert!(select_body_for_emission(&raw,stream_method(&raw),&current,&[&current],&facts,None).is_none(),"cross-view replay requires actual prepared authority");
+        let body=select_body_for_emission(&raw,stream_method(&raw),&current,&[&current],&facts,Some(&prepared)).unwrap();
+        assert!(body.matches_lexical_hint(None));assert!(body.matches_lexical_hint(Some(&raw)));
+        assert!(body.matches_method_contract(&raw,stream_method(&raw)));
+        let Stmt::Return(Some(expr))=stream_method(&raw).body.as_ref().unwrap().statements.last().unwrap()else{panic!("factory return")};
+        let sites=&facts.source_spliterator_ancestry.declarations["p.Item"].known_factory_sites;
+        assert_eq!(sites.len(),1);
+        let birth=body.replay_factory(&sites[0],expr,&current,&facts,Some(&prepared),&[&current]).unwrap();
+        assert_eq!(canonical(birth.provider),Some("p.Support.Cursor"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn cross_view_owned_source_header_rejects_forged_canonical_surface(){
+        let(root,facts,prepared,current,raw)=owned_emission_views_fixture();
+        for mode in 0..12{
+            let mut changed=current.clone();
+            match mode{
+                0=>inherited_next_long_mut(current_item_mut(&mut changed)).return_type=JavaType::Primitive(crate::java_ir::PrimitiveType::Int),
+                1=>inherited_next_long_mut(current_item_mut(&mut changed)).original_type_context=None,
+                2=>{let context=stream_method(&raw).original_type_context.clone();inherited_next_long_mut(current_item_mut(&mut changed)).original_type_context=context;},
+                3=>{let method=inherited_next_long_mut(current_item_mut(&mut changed)).clone();current_item_mut(&mut changed).members.push(Member::Method(method));},
+                4=>{let duplicate=current_item_mut(&mut changed).clone();changed.types.push(duplicate);},
+                5=>inherited_next_long_mut(current_item_mut(&mut changed)).modifiers.push(crate::java_ir::Modifier::Static),
+                6=>{let foreign=changed.types.iter().find(|ty|canonical(ty)==Some("p.Base")).unwrap().source_names.as_ref().unwrap().original_declaration.clone();current_item_mut(&mut changed).source_names.as_mut().unwrap().original_declaration=foreign;},
+                7=>{let own=current_item_mut(&mut changed).members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="split"=>Some(method),_=>None}).unwrap();own.modifiers.push(crate::java_ir::Modifier::InheritedContract);},
+                8=>{let own=current_item_mut(&mut changed).members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="stream"=>Some(method),_=>None}).unwrap();own.body.as_mut().unwrap().statements.clear();},
+                9=>{let parent=changed.types.iter_mut().find(|ty|canonical(ty)==Some("p.Base")).unwrap();inherited_next_long_mut(parent).return_type=JavaType::Primitive(crate::java_ir::PrimitiveType::Int);},
+                mode=>{let method=current_item_mut(&mut changed).members.iter_mut().find_map(|member|match member{Member::Method(method)if method.name=="checked"=>Some(method),_=>None}).unwrap();assert!(method.modifiers.contains(&crate::java_ir::Modifier::InheritedContract));assert_eq!(method.params.len(),1);if mode==10{method.params[0].ty=JavaType::Primitive(crate::java_ir::PrimitiveType::Int);}else{method.params[0].is_varargs=!method.params[0].is_varargs;}},
+            }
+            assert!(select_body_for_emission(&raw,stream_method(&raw),&changed,&[&changed],&facts,Some(&prepared)).is_none(),"forged canonical surface {mode}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn cross_view_owned_source_header_retains_raw_view_and_rechecks_replay(){
+        let(root,facts,prepared,current,raw)=owned_emission_views_fixture();
+        let method=stream_method(&raw);let body=select_body_for_emission(&raw,method,&current,&[&current],&facts,Some(&prepared)).unwrap();
+        let Stmt::Return(Some(expr))=method.body.as_ref().unwrap().statements.last().unwrap()else{panic!("factory return")};
+        let site=&facts.source_spliterator_ancestry.declarations["p.Item"].known_factory_sites[0];
+        let mut changed=current.clone();inherited_next_long_mut(current_item_mut(&mut changed)).return_type=JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        assert!(body.replay_factory(site,expr,&changed,&facts,Some(&prepared),&[&changed]).is_none(),"a retained raw view cannot bless a changed current namespace");
+        let mut omitted=current.clone();*current_item_mut(&mut omitted)=raw.clone();
+        assert!(body.replay_factory(site,expr,&omitted,&facts,None,&[&omitted]).is_none(),"a previously cross-view receipt cannot shed its owned authority requirement when headers become equal");
+        for mode in 0..5{
+            let mut changed=raw.clone();
+            match mode{
+                0=>{let m=changed.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="stream"=>Some(m),_=>None}).unwrap();m.body.as_mut().unwrap().statements.clear();},
+                1=>{let m=changed.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="stream"=>Some(m),_=>None}).unwrap();m.original_type_context=None;},
+                2=>{let duplicate=stream_method(&changed).clone();changed.members.push(Member::Method(duplicate));},
+                3=>changed.source_names.as_mut().unwrap().original_declaration=None,
+                _=>{let context=current.types.iter().find(|ty|canonical(ty)==Some("p.Base")).unwrap().members.iter().find_map(|member|match member{Member::Method(m)=>m.original_type_context.clone(),_=>None}).unwrap();let m=changed.members.iter_mut().find_map(|member|match member{Member::Method(m)if m.name=="stream"=>Some(m),_=>None}).unwrap();m.original_type_context=Some(context);},
+            }
+            assert!(select_body_for_emission(&changed,method,&current,&[&current],&facts,Some(&prepared)).is_none(),"changed emitted view {mode}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn selected_inherited_body_composes_original_site_and_current_constructor_without_relabel(){
         let source=include_str!("../../tests/fixtures/InheritedManagedFactoryProbe.java");
@@ -178,7 +331,7 @@ mod inherited_factory_replay_contracts {
         let method=specialized_for_emission(&current,child,&inherited,&[&current]).unwrap();
         let Stmt::Return(Some(expr))=method.body.as_ref().unwrap().statements.last().unwrap()else{panic!("real returned factory");};
         assert!(sites[0].replay_with_original_types(expr,child,&method,&current,&facts,Some(&prepared)).is_none(),"old original-owner checks remain strict");
-        let body=select_body_for_emission(child,&method,&current,&[&current]).unwrap();
+        let body=select_body_for_emission(child,&method,&current,&[&current],&facts,Some(&prepared)).unwrap();
         assert!(body.matches_lexical_hint(Some(api)));assert!(!body.matches_lexical_hint(None));assert!(body.matches_method_contract(api,inherited.method()));
         let original_method=inherited.method();
         let id=original_method.original_type_context.as_ref().unwrap().named_declaration_at(original_method.span,"method_declaration").unwrap();
@@ -206,8 +359,8 @@ mod inherited_factory_replay_contracts {
         ), "legacy global TYPE veto remains conservative without saved original authority");
         assert!(std::ptr::eq(birth.construction,match expr{Expr::Call{args,..}=>&args[0],_=>unreachable!()}),"consumer receives actual mapped current construction, never original replacement code");
         assert!(body.replay_factory(&sites[0],expr,&current,&facts,None,&[&current]).is_none(),"facts-only fallback cannot bootstrap inherited derivation");
-        let mut changed=method.clone();changed.body.as_mut().unwrap().statements.insert(0,Stmt::Expr(Expr::Literal(Literal::Int(123))));assert!(select_body_for_emission(child,&changed,&current,&[&current]).is_none());
-        let mut changed=method.clone();changed.original_type_context=None;assert!(select_body_for_emission(child,&changed,&current,&[&current]).is_none());
+        let mut changed=method.clone();changed.body.as_mut().unwrap().statements.insert(0,Stmt::Expr(Expr::Literal(Literal::Int(123))));assert!(select_body_for_emission(child,&changed,&current,&[&current],&facts,Some(&prepared)).is_none());
+        let mut changed=method.clone();changed.original_type_context=None;assert!(select_body_for_emission(child,&changed,&current,&[&current],&facts,Some(&prepared)).is_none());
         let mut constructor=expr.clone();if let Expr::Call{args,..}=&mut constructor{if let Expr::New{resolved:Some(selected),..}=&mut args[0]{selected.rust_name.push_str("_wrong");}}
         assert!(body.replay_factory(&sites[0],&constructor,&current,&facts,Some(&prepared),&[&current]).is_none());
         let effective=effective_methods_for_metadata(&current,&sites.iter().collect::<Vec<_>>());assert!(effective.iter().any(|(owner,m)|canonical(owner)==canonical(child)&&m.name=="make"),"effect/nullability aliases include actual selected inherited callable");
