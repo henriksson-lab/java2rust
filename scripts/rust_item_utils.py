@@ -434,6 +434,11 @@ def compiler_owned_source_types(text: str) -> set[str]:
     recognize marker-looking text inside strings, raw strings, nested bodies,
     or block comments, and require the actual adjacent nominal declaration.
     """
+    # Every accepted marker must contain this exact literal prefix. Avoid
+    # scanning marker-free support bundles; marker-present input still takes
+    # the complete lexical/adjacency/uniqueness validation below.
+    if '// java2rust-source-owned-type:' not in text:
+        return set()
     masked = list(text)
     markers = []
     index, brace = 0, 0

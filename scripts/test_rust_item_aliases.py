@@ -22,6 +22,18 @@ class AliasImplTests(unittest.TestCase):
         for text in ['const TEXT:&str="' + marker + '";', 'const TEXT:&str=r##"' + marker + '"##;', '/* ' + marker + ' */', 'fn f(){\n' + marker + '}']:
             self.assertEqual(compiler_owned_source_types(text), set())
 
+    def test_compiler_owned_marker_prefix_lookalikes_never_grant_ownership(self):
+        for prefix in ['//java2rust-source-owned-type: ', '// java2rust_source_owned_type: ',
+                       '// java2rust-source-owned-type： ', '// java2rust-source-owned-type:']:
+            with self.subTest(prefix=prefix):
+                self.assertEqual(compiler_owned_source_types(prefix + 'Opaque\npub struct Opaque {}\n'), set())
+        self.assertEqual(compiler_owned_source_types('pub struct Opaque {}\n'), set())
+        marker = '// java2rust-source-owned-type: Opaque\n'
+        self.assertEqual(compiler_owned_source_types(marker + '#[derive(Clone)]\npub(crate) struct Opaque<T> { value: T }\n'), {'Opaque'})
+        for wrapper in ['const BYTES:&[u8]=br###"' + marker + 'pub struct Opaque {}\n"###;',
+                        '/* outer /* ' + marker + ' */ inner */\npub struct Opaque {}\n']:
+            self.assertEqual(compiler_owned_source_types(wrapper), set())
+
     def test_compiler_owned_marker_restores_actual_secondary_header_impl(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('ownership_merge', Path(__file__).with_name('merge-shared-support-facades.py'))
