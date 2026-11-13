@@ -1,3 +1,51 @@
+2026-11-13 CURRENT CHECKPOINT — private Field milestone; ALL EIGHT ACTIVE.
+
+This checkpoint supersedes older status paragraphs below, retaining their history.
+Main translator remains commit20b966a; d0ee4fb adds only the verified Python
+ownership-marker absence fast path (16 Python tests; exact assembled Gamma
+files; isolated assembly113306ms versus172619ms, single-run observation).
+The larger translator batch is PRIVATE and has not been promoted to main.
+
+Current actual optimized normal producer:
+ /tmp/java2rust-a244-field-batch-verification/normal-target/debug/new-java2rust
+ SHA047afd38c7772a79b9494f2bd40efe6777998816add886ee8d25cb1ce421eb5f
+Frozen source:/tmp/java2rust-a243-field-test-contract-final/source
+ manifest6db37f81b03b5ea193343e88a4c09ef3aeba8d34e39ac1f9972f436bdfe29c4a
+ 3136files/1907Java; library261PASS/0FAIL/1historicalignore, new13PASS.
+Normal build and source/artifact guards pass. Integration retains TWO known
+broader-array failures and NEW Field fixture8 compile errors; no acceptance.
+
+Fresh full Field preservation is now STEP_PASS:26units including25production,
+zero translation/unsupported/invalid/no-op-call/compile errors, independent
+original Java and Rust121rows byte-identical. Final guards TRUE, child exit0
+terminal/reaped. Evidence:
+ /tmp/java2rust-a251-numbers-preservation-recovery/numbers-run/field/result.json
+Remaining six Numbers actions are running against the SAME frozen producer,
+including updated Gamma341rows; all-seven5179-row completion remains unproved.
+A245 failed PRELAUNCH on3 stale historical hashes copied from223DRAFT; A251
+uses the already-authenticated223SEALED rows. Failed draft remains preserved.
+
+Fresh CSV A246:all12 originals compile,32 JVM rows pass; full generated crate
+still16errors/2translation failures/2invalid files, Rust parity blocked. Final
+controller and guards TRUE. Builder/SQL whole-API acceptance remains OPEN.
+ /tmp/java2rust-a246-csv-preservation/results.json
+
+Field fixture audit A248:6 optional arguments lose selected Carrier borrow role
+before projection;2 errors incorrectly lower unboundedT->Number checked cast.
+Do not add Clone/Number bounds to the Java generic API. A252 isolated candidate
+is implementing Carrier transport only; Number facet/birth/ingress architecture
+is under independent A250/A253 review. A247 records broader-array provenance
+must-analysis design. All eight full corpus/API requirements remain unchanged.
+Do not copy entire private snapshots over main: their handover/roadmap and
+Python performance helper bytes are older. Integrate explicit code/test paths.
+
+Cleanup:246 old flat versioned executables losslessly archived, exact sample
+restore verified; net19.44GiB reclaimed, repository about232GiB. Keep archive
+store/manifest/restore tool; historical CLI paths may need restore.py first.
+Receipt:.tmp/retired-build-artifacts/flat-translator-cleanup-receipt.json
+For live action/session pointers consult .tmp/commons-sweep/s41/CURRENT-ROOT.json;
+revalidate handles/current reports rather than restarting from stale pointers.
+
 2026-11-13 CURRENT SOURCE MILESTONE — validated emission owner views; ALL EIGHT ACTIVE.
 
 The translator now bridges a real per-file/global source-view difference:
