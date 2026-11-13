@@ -1,3 +1,49 @@
+2026-11-13 LATEST CHECKPOINT — seven Numbers gates PASS; ALL EIGHT STILL ACTIVE.
+
+A251 has now FINISHED:all7 steps terminal/reaped, all guards TRUE, full original
+Java/fresh translation/unedited compilation and5179 exact parity rows:
+ Field121, Gamma341, Combinatorics1837, Core2, Fraction1560, BigFraction1318;
+ separate full17-unit Fraction translation also passes. Actual frozen producer
+ remains047afd38c7772a79b9494f2bd40efe6777998816add886ee8d25cb1ce421eb5f
+ at /tmp/java2rust-a244-field-batch-verification/normal-target/debug/new-java2rust.
+ Evidence:/tmp/java2rust-a251-numbers-preservation-recovery/numbers-run/postseal.json
+ and journal.json. This is Numbers preservation, NOT all-eight acceptance.
+
+A260 independent ContinuedFraction abstract-API diagnostic also passes:original
+3 production sources +real sqrt2/golden-ratio caller,20 exact rows, state/alias/
+limits/errors/both evaluate overloads; untouched generated bodies and all guards.
+A262 added those20 observations to the maintained Gamma oracle without changing
+old341:original full47+oracle javac/JVM361rows PASS. Updated Rust361 and future
+Numbers5199 remain UNRUN until a fresh merged normal producer is verified.
+
+New private reference-header batch combines:252 exact generic Carrier transport;
+256 proper covariant parent-result views with owning header demand BEFORE
+storage/signatures;265 current ancestry/identity checks at EVERY edge;261 runtime
+tri-state Number-facet/registry FOUNDATION (casts/births/ingress UNCONNECTED).
+252 focused build/new2+prior13 passed. First259/263 compile caught missing effect
+context;269 fixes parameter threading,270 compiles and new19 tests pass, broader
+contract run pending. Parallel271 review then found inherited effect lookup must
+use declaring owner rather than forwarding child.273 fixes that single identifier
+and adds real original-Java inherited throwing/null/alias/call-count regression.
+
+CURRENT NEW FROZEN SOURCE:/tmp/java2rust-a273-inherited-covariant-effect/source
+ manifest56adfb951979eac82b2b247107a37aff354bf3d4ec09c44032cf4f44fdf9e3d8
+ 3145files/1911Java.274 full20new +prior262 contract verification is running;
+ normal/runtime/updated corpus gates UNRUN. Older snapshots and failed builds
+ remain preserved. Main translator changes are NOT promoted or committed yet;
+ main only contains earlier20b966a translator, performance helper d0ee4fb and docs.
+
+Number casting still needs actual emitted6-operation SourceNumberAccess proof,
+owner-aware header completion, complete birth/erasure/ingress demand and checked
+cast wiring; Unknown must NEVER become false ClassCastException.268 is a separate
+implementation candidate for exact emitted accessor planning, not completed cast
+support.266/267 audits distinguish typed Number backend authority from source
+shadowing and dynamic original identity; Object slot types are not negative proof.
+
+Current live handles/pointers:.tmp/commons-sweep/s41/CURRENT-ROOT.json; validate
+before polling and do not restart a live process. No further cleanup during
+frozen verification. Source/pins/producer/evidence archives remain required.
+
 2026-11-13 CURRENT CHECKPOINT — private Field milestone; ALL EIGHT ACTIVE.
 
 This checkpoint supersedes older status paragraphs below, retaining their history.
