@@ -5,6 +5,11 @@ use std::collections::BTreeSet;
 use crate::java_ir::*;
 use crate::original_java_authority::{OriginalAnonymousClassId,OriginalDeclarationId,VerifiedAnonymousClass,VerifiedAnonymousClassContext};
 
+mod lambda_frames;
+#[cfg(test)]
+mod lambda_contracts;
+use lambda_frames::{BoundAnonymousLiftRoot,LambdaLiftFrame};
+
 const WIRE_PREFIX:&str="\0anonymous:";
 #[derive(Clone,Debug,PartialEq)]
 pub(crate) struct AnonymousLexicalStaticField {
@@ -130,7 +135,7 @@ pub(crate) fn lift_stateless_anonymous(program:&mut Program,context:Option<&Veri
     let Some(context)=context else{return AnonymousLiftReport::default()};
     let universe=Arc::new(context.clone());let original=program.clone();let mut report=AnonymousLiftReport::default();
     let mut interfaces=Vec::new();all_types(&original.types,&mut interfaces);
-    for ty in &mut program.types {lift_type(ty,&interfaces,&[],&universe,&mut report);}
+    for ty in &mut program.types {lift_type(ty,&interfaces,&[],&universe,None,&mut report);}
     report
 }
 /// Cross-unit discovery is one atomic preparation step, not a reusable alias
@@ -154,13 +159,15 @@ pub(crate) fn lift_stateless_anonymous_units(
     // interfaces would count an original nested declaration twice.
     let interfaces = namespace.types.iter().collect::<Vec<_>>();
     let universe = Arc::new(context.clone());
+    let bound_units=units.iter().map(|(program,source,role)|(&**program,*source,*role)).collect::<Vec<_>>();
+    let bound_root = BoundAnonymousLiftRoot::checked(&bound_units, receipt)?;
     let mut report = AnonymousLiftReport::default();
     // All snapshots/catalogue checks precede mutation, while the exclusive
     // whole-census borrow prevents replacement of another original peer.
     for (program, _, role) in units {
         if *role == crate::original_java_authority::OriginalTypeUnitRole::Summary { continue; }
         for ty in &mut program.types {
-            lift_type(ty, &interfaces, &[], &universe, &mut report);
+            lift_type(ty, &interfaces, &[], &universe, Some(&bound_root), &mut report);
         }
     }
     Ok(report)
@@ -316,7 +323,21 @@ fn stateless_block(block:&Block,bound:&mut std::collections::BTreeMap<String,Jav
         };if !good{return false;}
     }true
 }
-fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],static_context:bool,outer:&BTreeSet<String>,universe:&Arc<VerifiedAnonymousClassContext>,out:&mut Vec<TypeDecl>,report:&mut AnonymousLiftReport){
+fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],static_context:bool,outer:&BTreeSet<String>,universe:&Arc<VerifiedAnonymousClassContext>,lambda_frame:Option<&LambdaLiftFrame<'_,'_>>,out:&mut Vec<TypeDecl>,report:&mut AnonymousLiftReport){
+    if matches!(expr,Expr::Lambda{..}) {
+        // Only the checked whole-bound-unit entry can derive this child frame.
+        // Snapshot before the first child rewrite; lambda does not introduce this.
+        let Some(child)=lambda_frame.and_then(|frame|frame.enter_lambda(expr)) else{return;};
+        let Expr::Lambda{params,body}=expr else{unreachable!()};
+        let mut names=outer.clone();
+        for param in params {names.insert(param.name.clone());names.insert(param.source_name.clone());}
+        match body {
+            LambdaBody::Expr(value)=>lift_expression(value,interfaces,frames,static_context,&names,universe,Some(&child),out,report),
+            LambdaBody::Block(body)=>{collect_bindings(body,&mut names);walk_block_exprs(body,&mut |expr|
+                lift_expression(expr,interfaces,frames,static_context,&names,universe,Some(&child),out,report));},
+        }
+        return;
+    }
     if let Expr::New{body:Some(_),..}=expr{
         let candidate=(||{
             if !static_context{return None;}
@@ -331,7 +352,9 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
                     if !members.iter().any(|m|matches!(m,Member::Method(m)if m.name==required.name&&m.params.iter().map(|p|&p.ty).eq(required.params.iter().map(|p|&p.ty)))){return None;}
                 }
             }
-            let original=origin.anonymous_class()?.clone();let(wire_owner,rust_owner)=wire_names(verified.binary_owner(),universe.reserved_rust_names());
+            let original=origin.anonymous_class()?.clone();
+            if lambda_frame.is_some_and(|frame|!frame.permits_site(&original)){return None;}
+            let(wire_owner,rust_owner)=wire_names(verified.binary_owner(),universe.reserved_rust_names());
             let lexical_owner=frames.last()?.source_names.as_ref()?.canonical.clone();let interface=interface.map(|i|i.source_names.as_ref().unwrap().canonical.clone());
             let original_members=origin.original_members()?;
             let origin=Arc::new(AnonymousTypeOrigin{original,verified,universe:universe.clone(),wire_owner:wire_owner.clone(),rust_owner,lexical_owner,methods,original_members,interface:interface.clone(),lexical_static_fields});
@@ -345,21 +368,23 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
         }else{report.pending+=1;}
         // Do not rewrite a pending anonymous body out from under an existing
         // complete-body modeled adapter. Arguments belong to the outer frame.
-        if let Expr::New{qualifier,args,..}=expr{if let Some(q)=qualifier{lift_expression(q,interfaces,frames,static_context,outer,universe,out,report);}for a in args{lift_expression(a,interfaces,frames,static_context,outer,universe,out,report);}}
+        if let Expr::New{qualifier,args,..}=expr{if let Some(q)=qualifier{lift_expression(q,interfaces,frames,static_context,outer,universe,lambda_frame,out,report);}for a in args{lift_expression(a,interfaces,frames,static_context,outer,universe,lambda_frame,out,report);}}
         return;
     }
-    walk_expr_children(expr,&mut |e|lift_expression(e,interfaces,frames,static_context,outer,universe,out,report));
+    walk_expr_children(expr,&mut |e|lift_expression(e,interfaces,frames,static_context,outer,universe,lambda_frame,out,report));
 }
-fn lift_type(ty:&mut TypeDecl,interfaces:&[&TypeDecl],outer_frames:&[&TypeDecl],universe:&Arc<VerifiedAnonymousClassContext>,report:&mut AnonymousLiftReport){
+fn lift_type(ty:&mut TypeDecl,interfaces:&[&TypeDecl],outer_frames:&[&TypeDecl],universe:&Arc<VerifiedAnonymousClassContext>,bound_root:Option<&BoundAnonymousLiftRoot<'_>>,report:&mut AnonymousLiftReport){
     if ty.compiler_anonymous_origin.is_some(){return;}
     let original=ty.clone();let mut frames=outer_frames.to_vec();frames.push(&original);let mut generated=Vec::new();
-    for member in &mut ty.members{match member{
-        Member::Type(child)=>lift_type(child,interfaces,&frames,universe,report),
+    for member in &mut ty.members{
+        let member_frame=bound_root.and_then(|root|root.member_frame(&original,member));
+        match member{
+        Member::Type(child)=>lift_type(child,interfaces,&frames,universe,bound_root,report),
         Member::Method(method)=>if let Some(body)=&mut method.body{
             let mut names=method.params.iter().flat_map(|p|[p.name.clone(),p.source_name.clone()]).collect::<BTreeSet<_>>();collect_bindings(body,&mut names);
-            walk_block_exprs(body,&mut |expr|lift_expression(expr,interfaces,&frames,method.modifiers.contains(&Modifier::Static)&&method.type_params.is_empty(),&names,universe,&mut generated,report));
+            walk_block_exprs(body,&mut |expr|lift_expression(expr,interfaces,&frames,method.modifiers.contains(&Modifier::Static)&&method.type_params.is_empty(),&names,universe,member_frame.as_ref(),&mut generated,report));
         },
-        Member::Field(field)=>if let Some(expr)=&mut field.initializer{lift_expression(expr,interfaces,&frames,field.modifiers.contains(&Modifier::Static),&BTreeSet::new(),universe,&mut generated,report);},
+        Member::Field(field)=>if let Some(expr)=&mut field.initializer{lift_expression(expr,interfaces,&frames,field.modifiers.contains(&Modifier::Static),&BTreeSet::new(),universe,member_frame.as_ref(),&mut generated,report);},
         _=>{},
     }}
     ty.members.extend(generated.into_iter().map(Member::Type));
@@ -566,7 +591,7 @@ mod cross_unit_anonymous_census_contracts {
     use crate::original_java_authority::{OriginalEncoding, OriginalTypeUnitRole as Role, OwnedOriginalAnalysisRequest, VerifiedOriginalEnvironment};
     use crate::original_string_type_binding::OriginalTypeCensusReceipt;
 
-    fn owned_units(inputs: &[(&str, &str)]) -> (std::path::PathBuf, Vec<Program>, VerifiedAnonymousClassContext) {
+    pub(super) fn owned_units(inputs: &[(&str, &str)]) -> (std::path::PathBuf, Vec<Program>, VerifiedAnonymousClassContext) {
         let root = std::env::temp_dir().join(format!("java2rust-anonymous-census-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&root).unwrap();
         let parsed = inputs.iter().map(|(_, text)| {
@@ -588,16 +613,16 @@ mod cross_unit_anonymous_census_contracts {
         let context = environment.anonymous_class_context(&units).unwrap();
         (root, parsed.into_iter().map(|unit| unit.program).collect(), context)
     }
-    fn bind(programs: &mut [Program], texts: &[&str]) -> OriginalTypeCensusReceipt {
+    pub(super) fn bind(programs: &mut [Program], texts: &[&str]) -> OriginalTypeCensusReceipt {
         let mut units = programs.iter_mut().zip(texts).map(|(p, source)| (p, *source)).collect::<Vec<_>>();
         crate::original_string_type_binding::bind_raw_units_with_receipt(&mut units).unwrap()
     }
-    fn lift(programs: &mut [Program], texts: &[&str], roles: &[Role], receipt: &OriginalTypeCensusReceipt, context: Option<&VerifiedAnonymousClassContext>) -> Result<AnonymousLiftReport, String> {
+    pub(super) fn lift(programs: &mut [Program], texts: &[&str], roles: &[Role], receipt: &OriginalTypeCensusReceipt, context: Option<&VerifiedAnonymousClassContext>) -> Result<AnonymousLiftReport, String> {
         assert_eq!(programs.len(), texts.len()); assert_eq!(texts.len(), roles.len());
         let mut units = programs.iter_mut().zip(texts).zip(roles).map(|((p, source), role)| (p, *source, *role)).collect::<Vec<_>>();
         lift_stateless_anonymous_units(&mut units, receipt, context)
     }
-    fn lifted(programs: &[Program]) -> Vec<&TypeDecl> {
+    pub(super) fn lifted(programs: &[Program]) -> Vec<&TypeDecl> {
         let mut types = Vec::new();
         for program in programs { all_types(&program.types, &mut types); }
         types.into_iter().filter(|ty| ty.compiler_anonymous_origin.is_some()).collect()

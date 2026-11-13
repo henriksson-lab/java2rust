@@ -38176,6 +38176,11 @@ fn lower_array_get_class(
     if let Some(value) = lower_native_string_get_class_receiver(receiver, &shape, env, ctx, refinements) {
         return Some(value);
     }
+    if let Some(result) = lower_source_interface_object_protocol_result(
+        receiver,env,ctx,refinements,SourceInterfaceObjectOperation::Class,
+    ) {
+        return Some(apply_result_value_policy_from_ctx(result,ctx));
+    }
     let native_object = crate::effective_facts::EffectiveFacts::new(ctx.facts)
         .native_erased_object_carrier(&shape.java_ty);
     if !native_object && !matches!(
@@ -55160,6 +55165,15 @@ fn lower_args_with_plan_and_source_callbacks(
                             "as_slice",
                             Vec::new(),
                         )
+                    } else if let Some(stream_expr) = lower_stream_expr_for_slot(
+                        arg, env, &argument_slot(shape.clone()), ctx,
+                    ) {
+                        // Consume the selected stream result before provisional
+                        // erased carriers can authorize raw argument reuse.
+                        let plan = plan_lowered_slot_conversion(
+                            stream_expr.actual(), argument_slot(shape.clone()), ctx.facts,
+                        );
+                        apply_lowered_slot_expr_conversion(stream_expr, &plan)
                     } else if owned_self_field_argument_needs_slot_recovery(arg, env, shape, ctx)
                         && argument_rust_type_already_matches_target(
                             arg,
@@ -58446,6 +58460,14 @@ fn lower_argument_for_explicit_slot(
             && let Some(value) = lower_shared_native_map_entry_next_expr(arg, env, ctx)
         {
             return force_mutable_borrow_projection(value);
+        }
+        // Stream lowering carries the terminal's Java result type. A
+        // provisional Unknown can share Object's erased carrier while the
+        // emitted value is still primitive, so consume that receipt before
+        // generic argument reuse decides that no conversion is needed.
+        if let Some(stream_expr) = lower_stream_expr_for_slot(arg, env, &slot, ctx) {
+            let plan = plan_lowered_slot_conversion(stream_expr.actual(), slot, ctx.facts);
+            return apply_lowered_slot_expr_conversion(stream_expr, &plan);
         }
         let inferred_actual_shape =
             infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
@@ -79241,6 +79263,15 @@ fn lower_checked_java_hash_call(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let call = crate::java_hash_plan::plan_java_hash_call(expr, env.type_env(), ctx.facts)?;
+    if let Some(result) = lower_source_interface_object_protocol_result(
+        call.receiver,env,ctx,refinements,SourceInterfaceObjectOperation::Hash,
+    ) {
+        return Some(RustExpr::shaped_as(
+            RustExprShape::ResultPropagated,
+            Some(RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int))),
+            apply_result_value_policy_from_ctx(result,ctx),
+        ));
+    }
     let physical = current_instance_field_shape_with_env(call.receiver, env, ctx)
         .or_else(|| static_storage_value_shape(call.receiver, env, ctx));
     let parent = physical.clone().unwrap_or_else(|| {
@@ -79827,6 +79858,41 @@ fn native_string_equals_argument_plan(
     Some(NativeStringEqualsArgumentPlan::CanonicalObjectHeader(owned))
 }
 
+// Equals(Object) must observe the Java header of a typed interface argument,
+// not the Rust trait-object box. Reuse only the existing admitted erasure
+// contract; this does not extend the capability catalogue.
+fn lower_source_interface_equals_argument_header(
+    arg: &Expr, actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr,RustSlotShape)> {
+    let payload=actual.optional_element_type().unwrap_or_else(||actual.java_ty.clone());
+    let owner=concrete_java_type_name(&payload)?;
+    if find_context_type_decl_by_erased_name(ctx,owner)?.kind!=TypeKind::Interface {return None;}
+    let mut target=projected_storage_shape_for_java_type(ctx.representations,
+        crate::parser::parse_type("java.lang.Object"));
+    target.ownership=OwnershipShape::Owned;
+    let mut present=actual.clone();present.java_ty=payload;
+    if !matches!(crate::source_interface_erasure::plan(&present,&target,ctx.facts),
+        crate::source_interface_erasure::TypedInterfaceErasure::Admitted(_)) {return None;}
+    if actual.optional_element_type().is_some() {
+        target.java_ty=crate::types::optional_java_type(target.java_ty);
+    }
+    let value=if let Some(snapshot)=source_owned_interface_reference_shape(arg,env,ctx) {
+        // Copy an owning Java reference before Nullable conversion consumes
+        // its Option. The original lexical alias remains usable afterwards.
+        let value=lower_expr_for_slot_with_refinements(
+            arg,env,Slot::Assignment(snapshot.clone()),ctx,refinements,
+        );
+        let value=snapshot_java_reference_value(arg,value,env,ctx);
+        apply_expr_to_slot_via_plan(value,snapshot,&Slot::Assignment(target.clone()),ctx.facts)
+    } else {
+        // Borrowed interface slots retain their previously admitted erasure;
+        // rejecting an owning snapshot does not discard that proof.
+        lower_expr_for_slot_with_refinements(arg,env,Slot::Assignment(target.clone()),ctx,refinements)
+    };
+    Some((value,target))
+}
+
 fn lower_erased_object_equals_call_for_op(
     op: BinaryOp,
     receiver: &Expr,
@@ -80013,7 +80079,13 @@ fn lower_erased_object_equals_call_for_op(
         {
             RustExpr::Var("None".into())
         } else {
-            let (lowered_arg, materialized_arg_shape) = if let Some(plan)=&string_argument_plan {
+            let interface_header=if string_argument_plan.is_none() && !native_string_argument {
+                lower_source_interface_equals_argument_header(arg,&arg_shape,env,ctx,refinements)
+            } else { None };
+            let owns_interface_header=interface_header.is_some();
+            let (lowered_arg, materialized_arg_shape) = if let Some(header)=interface_header {
+                header
+            } else if let Some(plan)=&string_argument_plan {
                 match plan {
                     NativeStringEqualsArgumentPlan::StringHeader(actual)=>
                         lower_owned_native_string_reference_value(arg,actual,env,ctx,refinements),
@@ -80047,7 +80119,7 @@ fn lower_erased_object_equals_call_for_op(
             } else {
                 lowered_arg
             };
-            let lowered_arg=if strict_string_header_receiver {
+            let lowered_arg=if strict_string_header_receiver || owns_interface_header {
                 let owner=env.fresh_local_name("__java_string_equals_argument_owner");
                 stmts.push(ordered_assignment_let_stmt(&owner,lowered_arg));
                 RustExpr::Var(owner)
@@ -82150,6 +82222,21 @@ fn lower_escaping_stream_expr_for_slot(
         let mut produced = target.clone();
         produced.java_ty = target_ty;
         produced.ownership = OwnershipShape::Owned;
+        let value = if crate::stdlib::primitive_stream_payload(
+            concrete_java_type_name(&produced.java_ty).unwrap_or(""),
+        ).is_some() {
+            let output = env.fresh_local_name("__java_primitive_stream_result");
+            RustExpr::Block {
+                stmts: vec![RustStmt::Let {
+                    mutable: false, name: output.clone(),
+                    ty: Some(rust_type_for_slot_with_facts_and_representations(
+                        &produced,ctx.facts,ctx.representations,
+                    )),
+                    value: Some(value),
+                }],
+                tail: Some(Box::new(RustExpr::Var(output))),
+            }
+        } else { value };
         return Some(apply_expr_to_slot_via_plan(
             value, produced, slot, ctx.facts,
         ));
@@ -122868,12 +122955,28 @@ fn lower_source_default_object_string_result(
     })
 }
 
+#[derive(Clone, Copy)]
+enum SourceInterfaceObjectOperation {
+    ToString { null_as_text: bool },
+    Class,
+    Hash,
+}
+
 fn lower_source_interface_object_string_result(
+    receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx,
+    refinements: &ExprRefinements, null_as_text: bool,
+) -> Option<RustExpr> {
+    lower_source_interface_object_protocol_result(
+        receiver,env,ctx,refinements,SourceInterfaceObjectOperation::ToString { null_as_text },
+    )
+}
+
+fn lower_source_interface_object_protocol_result(
     receiver: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
-    null_as_text: bool,
+    operation: SourceInterfaceObjectOperation,
 ) -> Option<RustExpr> {
     // The emitted source-call ABI retains captured generic parameters that
     // nominal Java inference may have widened to their bounds. Use the same
@@ -122948,7 +123051,15 @@ fn lower_source_interface_object_string_result(
             },
             vec![payload.clone()],
         );
-        let result = RustExpr::Match {
+        let result = match operation {
+            SourceInterfaceObjectOperation::Class => function_call_projection(
+                RustExpr::GenericPath { base: vec!["Ok".into()], args: vec![RustType::Named("_".into()),RustType::Named("JavaException".into())], member: None },
+                vec![function_call_projection(RustExpr::path(["java_erased_any_class"]),vec![any])],
+            ),
+            SourceInterfaceObjectOperation::Hash => function_call_projection(
+                RustExpr::path(["java_erased_any_hash_code_result"]),vec![any],
+            ),
+            SourceInterfaceObjectOperation::ToString { .. } => RustExpr::Match {
             expr: Box::new(function_call_projection(
                 RustExpr::path(["java_source_object_string_result"]),
                 vec![any],
@@ -122967,6 +123078,7 @@ fn lower_source_interface_object_string_result(
                     ),
                 },
             ],
+        },
         };
         wrap_call_expr_with_argument_temporaries(result, temporaries)
     };
@@ -122984,7 +123096,7 @@ fn lower_source_interface_object_string_result(
                 },
                 RustMatchArm {
                     pattern: "None".into(),
-                    body: if null_as_text {
+                    body: if matches!(operation, SourceInterfaceObjectOperation::ToString { null_as_text: true }) {
                         // Both a null receiver in append/valueOf and a null
                         // toString result use the shared display projection.
                         function_call_projection(
@@ -123003,10 +123115,14 @@ fn lower_source_interface_object_string_result(
     } else {
         make_result(value)
     };
-    Some(wrap_call_expr_with_argument_temporaries(
-        result,
-        temporaries,
-    ))
+    let result = wrap_call_expr_with_argument_temporaries(result,temporaries);
+    Some(if matches!(operation,SourceInterfaceObjectOperation::ToString { .. }) {
+        result
+    } else {
+        crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::ErasedObjectCore,
+        ).preserve(result)
+    })
 }
 
 fn lower_java_object_to_string_call_expr_for_slot(
@@ -129503,6 +129619,47 @@ mod tests {
             assert!(matches!(reference.java_ty,JavaType::Named{ref name,..}if name=="java.util.stream.Stream"));
             for primitive in [PrimitiveType::Boolean,PrimitiveType::Byte,PrimitiveType::Short,PrimitiveType::Char,PrimitiveType::Float]{let mut invalid=env.clone();invalid.insert_local("values",JavaType::Array(Box::new(JavaType::Primitive(primitive))));assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&invalid,ctx.expr_shape_context()).is_none());}
         }
+        // The argument boundary must retain the terminal result before erasure.
+        #[test]
+        fn source_factory_unbound_sum_to_object_argument_preserves_terminal_boxing() {
+            let ctx=prepared(&[r#"
+                import java.util.stream.Stream;
+                class TerminalObjectProbe {
+                    interface Provider { long nextLong(); }
+                    static Stream<Provider> source(Stream<Provider> supplied) { return supplied; }
+                    static void emit(String label,Object value) { System.out.println(label+"\t"+value); }
+                    static void run(Stream<Provider> supplied) {
+                        emit("terminal",source(supplied).mapToLong(Provider::nextLong).sum());
+                    }
+                }
+            "#]);
+            let owner=&ctx.program.types[0];let method=ctx.current_method_decl.unwrap();
+            let signature=ctx.signatures.required_method_signature(owner,method);
+            let emit_method=owner.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name=="emit"=>Some(method),_=>None,
+            }).unwrap();
+            let emit_signature=ctx.signatures.required_method_signature(owner,emit_method);
+            let target=emit_signature.params()[1].shape().clone();
+            let mut env=shape_env_for_method(owner,method,signature,ctx.signatures);
+            seed_imported_static_type_aliases(&mut env,ctx.program);
+            seed_context_static_type_aliases(&mut env,ctx);
+            let Stmt::Expr(Expr::Call{args,..})=&method.body.as_ref().unwrap().statements[0]else{panic!("original emit call")};
+            let argument=&args[1];let slot=Slot::Argument(target.clone());
+            let plan=crate::stream::build_stream_plan_with_shape_context(argument,&env,ctx.expr_shape_context(),ctx.facts)
+                .expect("source-returned terminal receipt");
+            assert!(matches!(plan.actual(),crate::conversion_plan::LoweredType::Slot(actual)
+                if actual.java_ty==JavaType::Primitive(PrimitiveType::Long)));
+            for mode in [ResultPropagationMode::UncaughtPanic,ResultPropagationMode::Propagate] {
+                let current=LowerCtx{result_propagation_mode:mode,..ctx};
+                let rendered=emit::emit_expr(&lower_argument_for_explicit_slot(argument,&env,slot.clone(),current));
+                assert_eq!(rendered.matches("JavaBoxedLong::value_of").count(),1,"{rendered}");
+                assert_eq!(rendered.matches("TerminalObjectProbe::source(").count(),1,"{rendered}");
+                assert_eq!(rendered.matches(".sum_result()").count(),1,"{rendered}");
+                assert_eq!(rendered.contains("unwrap_or_else"),mode==ResultPropagationMode::UncaughtPanic,"{rendered}");
+                if mode==ResultPropagationMode::Propagate {assert!(rendered.contains('?'),"{rendered}");}
+            }
+        }
+
     }
 
     mod source_callee_namespace_contracts {

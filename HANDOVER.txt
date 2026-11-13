@@ -1,3 +1,87 @@
+2026-11-13 CURRENT STATE — bridge/lambda batch; all-eight goal ACTIVE.
+
+The bridge/lambda changes promoted from a113-interface-snapshot-root preserve
+selected primitive stream terminal boxing at both argument paths, descriptor-
+typed primitive stage results, and canonical source-interface class/hash/equals
+operations. Nullable interface aliases are copied before Object conversion.
+Original-bound lambda frames now admit checked anonymous marker construction;
+fresh allocation, captures, source scope and original declaration checks remain.
+No pinned Java, generated-body correction, no-op parallel facade or source
+exclusion is part of this batch.
+
+Verification for these exact code/test bytes: 19 library cases PASS (6 focused
+and 13 related), three new original-Java/generated-Rust runtime contracts PASS.
+The lambda identity/state contract executes Rust2021 and2024; the terminal
+boxing and expanded interface class/hash/equals contracts execute Rust2024.
+They cover cached Long identity, evaluation/error order, aliases, source equals
+and hash overrides, null dispatch, multiple parents and generic interface class
+access. Actual OPT0/debug0/assertions+overflow-on normal producer:
+ .tmp/commons-sweep/s41/a113-interface-snapshot-root/target/debug/new-java2rust
+ SHA6151e18701187ee650d67a00295697960b3c773ef272314682c82490025cef51.
+Independent bounded promotion seal47cea74d99214bdadfae09a8fc47be193dad81b782e567fc74e76e94f98a172b
+(a113-bridge-independent-postseal-review/POSTSEAL.json) checks the source,
+actual Cargo roles,16 current artifacts, case results and baseline failures.
+Raw library/runtime/artifact/source/guard records live in that epoch; its
+ general-fixes.patch and PATCH-INVENTORY.json describe only the 11 source/test
+files promoted here. Source matches the tested candidate except these ledgers.
+
+Related preservation ran ALL15 selected integration cases across9 targets:
+13 PASS,2 FAIL. Both failure families reproduce with frozen pre-batch4bb and
+its actual paired OPT1 rlib (9b4f47f16a02057e...), linked into two separately
+compiled rustc test hosts. Root71909 reaped0 means EXPECTED failures reproduced,
+not that those tests passed. Evidence:
+ .tmp/commons-sweep/s41/a114-preservation-baseline-control/results.json.
+Open cases: native_and_virtual_string_contracts_keep_their_result_carriers
+(lossless string casing, lost completed-Result receipt and nullable toString
+Object storage); nullable_receiver_arguments_release_borrows_and_preserve_null
+(completed nullable concrete-to-interface argument is boxed a second time).
+Keep their failed logs and checks; do not label the full suite green.
+
+Frozen pre-bridge8f5/OPT1 producer4bb now has COMPLETE Numbers7 diagnostic
+preservation: Gamma333,Combinatorics1837,Field121,Core2,Fraction1560,
+BigFraction1318 =5171 exact parity rows; separate full Fraction translation17.
+Root12819 directly reaped0. Independent postseal verifies all7 output/target
+censuses, staged-to-pin/oracle bytes, full source/pins/POMs/cache/provenance,
+23623 protected assets and actual producer/profile. Field retains its existing
+translation-child TYPE policy; six other steps retain strict default authority.
+Final seal:
+ .tmp/commons-sweep/s41/a108-numbers-seven-independent-postseal-review/POSTSEAL-FINAL.json
+ SHA26400aff27366c98d75ef008ba3ec152043c5a7d0c74caac50c477b6f4671790.
+Root release is recorded separately in a118-numbers-root-guard-release.json;
+immutable original pending-release receipts remain unchanged. These results
+belong to4bb/source36dba/HEAD8f5, not the newer bridge code, and do not establish
+all Commons Numbers components or unrestricted API acceptance.
+
+Fresh RNG under that same4bb producer: all8 production units generated and
+compiled with zero failure/stub/no-op-call gates. Full client9 generated but
+has8 compiler errors,1 unsupported expression and1 invalid file. Four original
+JVM oracles134/70/20/10 rows each reproduced twice. Rust parity is still UNRUN;
+RNG remains NOT ACCEPTED. This bridge batch has not been credited with a new
+full-corpus measurement. Next optimized/full measurement follows a coherent
+inherited-default/factory batch and justified overlapping preservation.
+
+Unpromoted inheritance work is separate. a115-normalized-interface-surface-root
+passes25 focused library cases: original class precedence, package propagation,
+abstract blockers, most-specific defaults, normalized generic/varargs slots,
+source-shadow bounds and conflict diagnostics. Parallel review found and helped
+fix duplicate abstract surfaces and overwritten target bounds before runtime.
+Full generic-method vtables/C2, unknown hierarchy and universal validity remain
+open. a116-inherited-factory-batch-root compiles and has41 library PASS,1 FAIL,
+1 pinned-source diagnostic ignored. The new derived factory replay returnsNone
+before original-site replay. Do not promote it or relax class/census/header
+checks. Next: follow a116-f4-derived-pregate-map-audit/DIAGNOSTIC-PLAN.json with
+stage-labelled test-only observations; initial facts and prepared-before-resolve
+are not inherently wrong. Factory runtime draft checks actual Child make's
+managed adapter, original imports despite physical shadows, eager validation,
+lazy draws, close/consumption and checked callbacks under Rust2021/2024.
+
+The full eight scopes, all Codec128 resources and Text's declared Lang3.14.0
+remain required. CLI/Codec and later Lang/Text/IO frameworks/platform paths are
+still open. Real RNG parallel workers/transport/trySplit, reference Object[]
+streams and complete CSV behavior preservation remain required. Statistics and
+Jahmm stay paused; celegans belongs to another agent. No full-component or goal
+completion is established. Earlier entries below are historical evidence.
+
 VERIFIED TRANSLATOR BATCH — full PASS, all-eight corpus goal remains ACTIVE.
 Root8981 DIRECTREAP0, a107-stream-descriptor-contract-batch-root-r3/results.json
 SHAcbcf26d54c44; source32ae5971bba9e902349324b68bfaed46d6c9d78357ff14036079e2b6aae5867a.
