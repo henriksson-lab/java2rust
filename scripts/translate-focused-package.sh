@@ -1065,14 +1065,19 @@ strip_shared_support_items() {
   local shared_types_path="${2:-/dev/null}"
   local rust_item_utils_dir="${3:?strip_shared_support_items requires the Rust item utility directory}"
   local brace_counts_path="$rust_path.strip-braces.tsv"
-  python3 - "$rust_path" "$brace_counts_path" "$rust_item_utils_dir" <<'PYBRACES'
+  local strip_input_path="$rust_path.strip-input"
+  python3 - "$rust_path" "$brace_counts_path" "$rust_item_utils_dir" "$strip_input_path" <<'PYBRACES' || return 1
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[3])
-from rust_item_utils import rust_structural_brace_lines
+from rust_item_utils import rust_structural_brace_lines, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_item_end
+lines = rust_semicolon_assembly_lines(Path(sys.argv[1]).read_text(encoding="utf-8"))
+Path(sys.argv[4]).write_text("".join(lines), encoding="utf-8")
+aliases = rust_type_alias_line_extents(lines)
 with Path(sys.argv[2]).open('w') as output:
-    for opened, closed in rust_structural_brace_lines(Path(sys.argv[1]).read_text().splitlines(keepends=True)):
-        output.write(f'{opened}\t{closed}\n')
+    for index, (opened, closed) in enumerate(rust_structural_brace_lines(lines)):
+        end, name = aliases.get(index, (0, "-"))
+        output.write(f'{opened}\t{closed}\t{end}\t{name}\n')
 PYBRACES
   local source_type
   source_type="$(basename "${rust_path%.rs}")"
@@ -1081,6 +1086,8 @@ PYBRACES
     FILENAME == brace_counts_path {
       opened[FNR] = $1
       closed[FNR] = $2
+      alias_end[FNR] = $3
+      alias_name[FNR] = $4
       next
     }
     FILENAME == shared_types_path {
@@ -1088,6 +1095,22 @@ PYBRACES
       next
     }
     BEGIN { in_prelude = 1; pending = ""; skip_depth = 0; skip_waiting_body = 0; copy_depth = 0 }
+    copy_alias_until >= FNR { print; next }
+    skip_alias_until >= FNR { next }
+    in_prelude && alias_end[FNR] > 0 {
+      name = alias_name[FNR]
+      if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "URL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
+        pending = ""
+        skip_alias_until = alias_end[FNR]
+      } else {
+        printf "%s", pending
+        pending = ""
+        print
+        copy_alias_until = alias_end[FNR]
+        if (shared_types_path == "/dev/null" || name == source_type) { in_prelude = 0 }
+      }
+      next
+    }
     copy_depth > 0 {
       print
       copy_depth += opened[FNR]
@@ -1174,9 +1197,9 @@ PYBRACES
       }
       # Private state carriers are required even when there is only one
       # translated source and the merger has no reason to promote them.
-      if ($0 ~ /^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait|type)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
+      if ($0 ~ /^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
         name = $0
-        sub(/^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait|type)[[:space:]]+/, "", name)
+        sub(/^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait)[[:space:]]+/, "", name)
         sub(/[[:space:]=;{(<:].*/, "", name)
         if (name == "JavaException" || name == "JavaClass" || name == "FileSystem" || name == "Path" || name == "URI" || name == "File" || name == "URL" || name == "URLConnection" || name == "JarURLConnection" || name == "JarFile" || name == "JarEntry" || name == "Manifest" || name == "Attributes" || name == "AttributesName" || name == "Enumeration" || name == "JavaIterator" || name == "IOUtils" || (shared[name] && name != source_type)) {
           pending = ""
@@ -1204,9 +1227,9 @@ PYBRACES
       next
     }
     { print }
-  ' "$shared_types_path" "$brace_counts_path" "$rust_path" > "$rust_path.stripped"
+  ' "$shared_types_path" "$brace_counts_path" "$strip_input_path" > "$rust_path.stripped"
   mv "$rust_path.stripped" "$rust_path"
-  rm -f "$brace_counts_path"
+  rm -f "$brace_counts_path" "$strip_input_path"
 }
 
 strip_source_type_facade_stubs() {
@@ -1221,7 +1244,7 @@ from pathlib import Path
 if not sys.argv[3]:
     raise SystemExit("strip_source_type_facade_stubs requires the shared Rust item utility directory")
 sys.path.insert(0, sys.argv[3])
-from rust_item_utils import impl_header_parts, impl_target_name, inherent_impl_target_name
+from rust_item_utils import impl_header_parts, impl_target_name, inherent_impl_target_name, rust_type_alias_item_end, rust_semicolon_assembly_lines
 
 rust_path = Path(sys.argv[1])
 source_types_path = Path(sys.argv[2])
@@ -1240,7 +1263,7 @@ source_types = {
     and not re.match(rf"^{re.escape(current_source)}[_$][A-Z]", name)
 }
 
-lines = rust_path.read_text().splitlines(keepends=True)
+lines = rust_semicolon_assembly_lines(rust_path.read_text())
 decl_re = re.compile(r"^pub\s+(struct|enum|trait|type)\s+([A-Za-z_][A-Za-z0-9_]*)")
 derive_re = re.compile(r"^#\[derive")
 
@@ -1307,6 +1330,9 @@ def brace_delta(line: str) -> int:
 
 
 def item_end(start: int) -> int:
+    alias_end = rust_type_alias_item_end(lines, start)
+    if alias_end is not None:
+        return alias_end
     if "{" not in lines[start]:
         return start + 1
     depth = 0
@@ -1385,7 +1411,7 @@ from pathlib import Path
 if not sys.argv[5]:
     raise SystemExit("restore_missing_prelude_support_items requires the shared Rust item utility directory")
 sys.path.insert(0, sys.argv[5])
-from rust_item_utils import impl_header_parts, impl_target_name
+from rust_item_utils import impl_header_parts, impl_target_name, rust_type_alias_item_end, rust_semicolon_assembly_lines
 
 rust_path = Path(sys.argv[1])
 raw_path = Path(sys.argv[2])
@@ -1492,6 +1518,9 @@ def brace_delta(line: str) -> int:
 
 
 def item_end(lines: list[str], start: int) -> int:
+    alias_end = rust_type_alias_item_end(lines, start)
+    if alias_end is not None:
+        return alias_end
     if "{" not in lines[start]:
         return start + 1
     depth = 0
@@ -1618,14 +1647,14 @@ def restorable_support_name(name: str) -> bool:
 
 current = rust_path.read_text()
 present = declared_names(current)
-current_lines = current.splitlines(keepends=True)
+current_lines = rust_semicolon_assembly_lines(current)
 present_functions = set(top_level_function_items(current_lines))
 present_functions.update(imported_top_level_names(current_lines))
 # Shared facade names are imported only after reconciliation, but they are
 # already satisfied at crate scope.  Treat them as present now so dependency
 # closure restores only helpers absent from both the module and the facade.
 present_functions.update(shared_types)
-raw_lines = raw_path.read_text().splitlines(keepends=True)
+raw_lines = rust_semicolon_assembly_lines(raw_path.read_text())
 candidate_names = set()
 depth = 0
 index = 0
@@ -1717,10 +1746,10 @@ from pathlib import Path
 if not sys.argv[2]:
     raise SystemExit("deduplicate_generated_coherence_items requires the shared Rust item utility directory")
 sys.path.insert(0, sys.argv[2])
-from rust_item_utils import impl_header_parts
+from rust_item_utils import impl_header_parts, rust_type_alias_item_end, rust_semicolon_assembly_lines
 
 path = Path(sys.argv[1])
-lines = path.read_text().splitlines(keepends=True)
+lines = rust_semicolon_assembly_lines(path.read_text())
 shared_support_path = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
 static_re = re.compile(
     r"^(?:(?:pub(?:\(crate\))?\s+)?static\s+|std::thread_local!\s*\{\s*static\s+)"
@@ -1782,6 +1811,9 @@ def brace_delta(line: str) -> int:
 
 
 def item_end(start: int) -> int:
+    alias_end = rust_type_alias_item_end(lines, start)
+    if alias_end is not None:
+        return alias_end
     if "{" not in lines[start]:
         return start + 1
     depth = 0
@@ -1854,7 +1886,7 @@ from pathlib import Path
 if not sys.argv[5]:
     raise SystemExit("restore_missing_source_type_items requires the shared Rust item utility directory")
 sys.path.insert(0, sys.argv[5])
-from rust_item_utils import compiler_owned_source_types, impl_header_parts, impl_target_name, inherent_impl_target_name, retained_carrier_target_name as source_carrier_target_name
+from rust_item_utils import compiler_owned_source_types, impl_header_parts, impl_target_name, inherent_impl_target_name, retained_carrier_target_name as source_carrier_target_name, rust_type_alias_item_end, rust_semicolon_assembly_lines
 
 rust_path = Path(sys.argv[1])
 raw_path = Path(sys.argv[2])
@@ -1969,6 +2001,9 @@ def brace_delta(line: str) -> int:
 
 
 def item_end(lines: list[str], start: int) -> int:
+    alias_end = rust_type_alias_item_end(lines, start)
+    if alias_end is not None:
+        return alias_end
     if "{" not in lines[start]:
         return start + 1
     depth = 0
@@ -1999,7 +2034,7 @@ def remove_names_from_crate_import(text: str, names: set[str]) -> str:
 
 current = rust_path.read_text()
 present = declared_names(current)
-raw_lines = raw_path.read_text().splitlines(keepends=True)
+raw_lines = rust_semicolon_assembly_lines(raw_path.read_text())
 # The primary declaration is an ownership boundary in translator output.
 # Nominal declarations emitted after it are representation companions of that
 # source type (for example, the enum carrier selected for a source hierarchy),
@@ -2148,7 +2183,7 @@ def all_trait_impl_keys(lines: list[str]) -> set[tuple[str, str]]:
 # pre-primary inherent impls include deliberately weak facade variants. Trait
 # companions use the source-ownership predicate on either side of that boundary:
 # a nested source interface and its boxed Clone can precede the primary type.
-current_lines_for_surface = current.splitlines(keepends=True)
+current_lines_for_surface = rust_semicolon_assembly_lines(current)
 existing_methods = inherent_method_names(current_lines_for_surface, surface_owned_names)
 existing_traits = trait_impl_keys(current_lines_for_surface, surface_owned_names)
 existing_all_traits = all_trait_impl_keys(current_lines_for_surface)
@@ -2293,7 +2328,7 @@ if chunks:
     restored_names = set(missing_names)
     current = remove_names_from_crate_import(current, restored_names)
     restored = "\n".join(chunk.rstrip() for chunk in chunks) + "\n"
-    current_lines = current.splitlines(keepends=True)
+    current_lines = rust_semicolon_assembly_lines(current)
     insert_at = None
     for line_index, line in enumerate(current_lines):
         if (match := decl_re.match(line)) and match.group(2) == current_source:
@@ -2322,7 +2357,7 @@ missing_static_chunks = [
     and re.search(rf"\b{re.escape(name)}\b", final_text)
 ]
 if missing_static_chunks:
-    final_lines = final_text.splitlines(keepends=True)
+    final_lines = rust_semicolon_assembly_lines(final_text)
     insert_at = None
     for line_index, line in enumerate(final_lines):
         if (match := decl_re.match(line)) and match.group(2) == current_source:

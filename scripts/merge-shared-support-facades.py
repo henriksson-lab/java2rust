@@ -5,7 +5,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-from rust_item_utils import attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
+from rust_item_utils import rust_type_alias_declaration_parts, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_item_end, attached_outer_item_start, compiler_owned_source_types, expand_inherent_impl_alias, has_associated_definitions, impl_target_name, split_rust_type_arguments, inherent_impl_target_name, is_dyn_trait_target, rust_delimiter_scan, top_level_macro_items
 
 
 # Private helper types can be representation dependencies of a public support
@@ -21,8 +21,9 @@ TRAIT_DECL_RE = re.compile(
     re.MULTILINE,
 )
 ALIAS_RE = re.compile(
-    r"^\s*pub\s+type\s+([A-Za-z_][A-Za-z0-9_]*)"
-    r"(?:\s*<[^=;]+>)?\s*=\s*(.+?)\s*;\s*$"
+    r"^\s*(?:pub(?:\(crate\))?\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:\s*<[^=;]+>)?\s*=\s*(.+?)\s*;\s*$",
+    re.DOTALL,
 )
 TRAIT_IMPL_RE = re.compile(
     r"^\s*impl(?:\s*<.*>)?\s+(.+?)\s+for\s+(.+?)\s*(?:\{|where\b)"
@@ -50,11 +51,39 @@ STATIC_METHOD_CALL_RE_TEMPLATE = r"\b{}\s*::\s*{}\s*(?:<|\()"
 INSTANCE_METHOD_CALL_RE_TEMPLATE = r"\.\s*{}\s*(?:<|\()"
 
 
+class CompleteAliasMatch:
+    """Semantic groups with the complete physical declaration/trivia retained."""
+    def __init__(self, match, text):
+        self._match, self._text = match, text
+
+    def group(self, index=0):
+        return self._text if index == 0 else self._match.group(index)
+
+
+def alias_match_at(lines: list[str], index: int, alias_spans):
+    """Parse only semantic code; retain trailing comments in catalog text."""
+    extent = alias_spans.get(index)
+    if extent is None:
+        return None
+    parts = rust_type_alias_declaration_parts(lines, index, extent[0])
+    if parts is None:
+        return None
+    declaration, text = parts
+    match = ALIAS_RE.match(declaration)
+    return CompleteAliasMatch(match, text) if match is not None else None
+
+
+def alias_matches_from_text(text: str):
+    lines = rust_semicolon_assembly_lines(text)
+    alias_spans = rust_type_alias_line_extents(lines)
+    return [match for index in alias_spans
+            if (match := alias_match_at(lines, index, alias_spans)) is not None]
+
+
 def carrier_shadow_names(text: str) -> set[str]:
     # A source/facade declaration or alias named Rc is not std::rc::Rc.
     return declared_type_names_from_text(text) | {
-        match.group(1) for line in text.splitlines()
-        if (match := ALIAS_RE.match(line)) is not None
+        match.group(1) for match in alias_matches_from_text(text)
     }
 
 
@@ -138,10 +167,14 @@ def private_support_types(path: Path) -> set[str]:
     """Internal representation carriers can follow the primary declaration."""
     names = set()
     depth = 0
-    for line in path.read_text().splitlines(keepends=True):
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
+    for index, line in enumerate(lines):
         if depth == 0 and not re.match(r"^\s*pub\s+", line):
             if match := TYPE_RE.match(line):
                 names.add(match.group(2))
+            if match := alias_match_at(lines, index, alias_spans):
+                names.add(match.group(1))
         depth += brace_delta(line)
     return names
 
@@ -240,23 +273,28 @@ def remove_duplicate_top_level_aliases(path: Path) -> None:
     same alias beside the authoritative nested declaration.  The latter owns
     the source identity; retaining both is always an invalid Rust namespace.
     """
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
     aliases = defaultdict(list)
     depth = 0
     for index, line in enumerate(lines):
-        if depth == 0 and (match := ALIAS_RE.match(line)):
+        if depth == 0 and (match := alias_match_at(lines, index, alias_spans)):
             aliases[(match.group(1), impl_target_name(match.group(2)))].append(index)
         depth += brace_delta(line)
     remove = {
-        index
+        line_index
         for indices in aliases.values()
         for index in indices[:-1]
+        for line_index in range(index, item_end(lines, index))
     }
     if remove:
         path.write_text("".join(line for index, line in enumerate(lines) if index not in remove))
 
 
 def item_end(lines: list[str], start: int) -> int:
+    alias_end = rust_type_alias_item_end(lines, start)
+    if alias_end is not None:
+        return alias_end
     depth = 0
     saw_body = False
     for index in range(start, len(lines)):
@@ -303,7 +341,7 @@ def attached_start(lines: list[str], start: int) -> int:
 def prelude_support_types(path: Path) -> set[str]:
     source_type = source_type_for(path)
     source_owned_nested_types = prelude_source_owned_nested_types(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     names = set()
     depth = 0
     for index, line in enumerate(lines):
@@ -327,7 +365,8 @@ def prelude_support_types(path: Path) -> set[str]:
 @cache
 def prelude_alias_declarations(path: Path) -> list[tuple[str, str]]:
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
     aliases = []
     depth = 0
     for index, line in enumerate(lines):
@@ -335,10 +374,10 @@ def prelude_alias_declarations(path: Path) -> list[tuple[str, str]]:
             type_match = TYPE_RE.match(line)
             if type_match and type_match.group(2) == source_type:
                 break
-            alias_match = ALIAS_RE.match(line)
+            alias_match = alias_match_at(lines, index, alias_spans)
             if alias_match:
                 aliases.append(
-                    (alias_match.group(1), line.strip())
+                    (alias_match.group(1), alias_match.group(0).strip())
                 )
         depth += brace_delta(line)
     return aliases
@@ -346,7 +385,7 @@ def prelude_alias_declarations(path: Path) -> list[tuple[str, str]]:
 
 @cache
 def prelude_aliases(path: Path) -> list[tuple[str, str]]:
-    return [(name, impl_target_name(ALIAS_RE.match(declaration).group(2)))
+    return [(name, impl_target_name(alias_matches_from_text(declaration)[0].group(2)))
             for name, declaration in prelude_alias_declarations(path)]
 
 
@@ -360,11 +399,12 @@ def prelude_source_owned_nested_types(path: Path) -> set[str]:
     nested = set(duplicate_source_owned_nested_last_decl_starts(path))
     nested.update(compiler_owned_source_types(path.read_text()))
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
     declared = set()
     aliases = []
     depth = 0
-    for line in lines:
+    for index, line in enumerate(lines):
         if depth == 0:
             type_match = TYPE_RE.match(line)
             if type_match:
@@ -372,7 +412,7 @@ def prelude_source_owned_nested_types(path: Path) -> set[str]:
                 if name == source_type:
                     break
                 declared.add(name)
-            if alias_match := ALIAS_RE.match(line):
+            if alias_match := alias_match_at(lines, index, alias_spans):
                 aliases.append(
                     (alias_match.group(1), impl_target_name(alias_match.group(2)))
                 )
@@ -394,7 +434,7 @@ def prelude_source_owned_nested_types(path: Path) -> set[str]:
     # while discarding wrapper coherence impls such as `Trait for Arc<Helper>`.
     after_primary = False
     depth = 0
-    for line in lines:
+    for index, line in enumerate(lines):
         if depth == 0:
             type_match = TYPE_RE.match(line)
             trait_match = TRAIT_DECL_RE.match(line)
@@ -412,7 +452,7 @@ def prelude_source_owned_nested_types(path: Path) -> set[str]:
 def prelude_from_impls(path: Path) -> list[tuple[str, str]]:
     source_type = source_type_for(path)
     source_owned_nested_types = prelude_source_owned_nested_types(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     impls = []
     depth = 0
     for index, line in enumerate(lines):
@@ -438,7 +478,7 @@ def prelude_from_impls(path: Path) -> list[tuple[str, str]]:
 @cache
 def prelude_trait_impls(path: Path) -> list[tuple[str, str]]:
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     impls = []
     declared_traits = set()
     depth = 0
@@ -465,7 +505,7 @@ def prelude_trait_impls(path: Path) -> list[tuple[str, str]]:
 @cache
 def prelude_types_redeclared_after_primary(path: Path) -> set[str]:
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     prelude = set()
     redeclared = set()
     depth = 0
@@ -489,7 +529,7 @@ def prelude_types_redeclared_after_primary(path: Path) -> set[str]:
 @cache
 def duplicate_prelude_types_before_primary(path: Path) -> set[str]:
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     counts = defaultdict(int)
     depth = 0
     for line in lines:
@@ -509,7 +549,7 @@ def duplicate_prelude_types_before_primary(path: Path) -> set[str]:
 
 def duplicate_source_owned_nested_last_decl_starts(path: Path) -> dict[str, int]:
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     starts_by_name = defaultdict(list)
     depth = 0
     index = 0
@@ -543,7 +583,8 @@ def parse_items(
         if known_source_owned_nested_types is None
         else known_source_owned_nested_types
     )
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
     carrier_shadows = carrier_shadow_names("".join(lines)) | selected
     items = []
     depth = 0
@@ -600,7 +641,7 @@ def parse_items(
                 index = end
                 continue
 
-            alias_match = ALIAS_RE.match(line)
+            alias_match = alias_match_at(lines, index, alias_spans)
             alias_target = (
                 impl_target_name(alias_match.group(2)) if alias_match else None
             )
@@ -613,13 +654,13 @@ def parse_items(
                         "name": alias_match.group(1),
                         "target": alias_target,
                         "start": index,
-                        "end": index + 1,
-                        "text": line,
+                        "end": item_end(lines, index),
+                        "text": "".join(lines[index:item_end(lines, index)]),
                         "prelude": not after_primary,
                         "source_owned_nested": owns_source_name(alias_target),
                     }
                 )
-                index += 1
+                index = item_end(lines, index)
                 continue
 
             header = impl_header_text(lines, index)
@@ -741,7 +782,8 @@ def select_catalog_items(items: list[dict], selected: set[str]) -> list[dict]:
 
 
 def parse_shared_items_from_text(text: str, selected: set[str]) -> list[dict]:
-    lines = text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(text)
+    alias_spans = rust_type_alias_line_extents(lines)
     items = []
     depth = 0
     index = 0
@@ -782,7 +824,7 @@ def parse_shared_items_from_text(text: str, selected: set[str]) -> list[dict]:
                 index = end
                 continue
 
-            alias_match = ALIAS_RE.match(line)
+            alias_match = alias_match_at(lines, index, alias_spans)
             alias_target = (
                 impl_target_name(alias_match.group(2)) if alias_match else None
             )
@@ -795,12 +837,12 @@ def parse_shared_items_from_text(text: str, selected: set[str]) -> list[dict]:
                         "name": alias_match.group(1),
                         "target": alias_target,
                         "start": index,
-                        "end": index + 1,
-                        "text": line,
+                        "end": item_end(lines, index),
+                        "text": "".join(lines[index:item_end(lines, index)]),
                         "prelude": True,
                     }
                 )
-                index += 1
+                index = item_end(lines, index)
                 continue
 
             header = impl_header_text(lines, index)
@@ -858,7 +900,7 @@ def parse_shared_items_from_text(text: str, selected: set[str]) -> list[dict]:
 
 
 def parse_top_level_functions_from_text(text: str) -> list[dict]:
-    lines = text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(text)
     items = []
     depth = 0
     index = 0
@@ -887,7 +929,7 @@ def parse_top_level_functions_from_text(text: str) -> list[dict]:
 
 def parse_top_level_values_from_text(text: str) -> list[dict]:
     """Parse crate-level constants/statics, including multiline initializers."""
-    lines = text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(text)
     items = []
     depth = 0
     index = 0
@@ -935,7 +977,7 @@ def parse_top_level_values(path: Path) -> list[dict]:
 
 @cache
 def text_without_top_level_functions(path: Path) -> str:
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     text = "".join(lines)
     for item in (
@@ -1102,7 +1144,7 @@ def promote_existing_top_level_functions(path: Path, names: set[str]) -> None:
     if not names or not path.exists():
         return
     text = path.read_text()
-    lines = text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(text)
     replacements = {
         item["start"]: (item["end"], crate_visible_top_level_function(item["text"]))
         for item in parse_top_level_functions_from_text(text)
@@ -1127,7 +1169,7 @@ def promote_existing_top_level_functions(path: Path, names: set[str]) -> None:
 def remove_shared_items(path: Path, items: list[dict]) -> None:
     if not items or not path.exists():
         return
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     for item in items:
         for index in range(item["start"], item["end"]):
@@ -1141,7 +1183,7 @@ def remove_duplicate_source_owned_nested_stubs(path: Path) -> None:
         return
 
     source_type = source_type_for(path)
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     depth = 0
     index = 0
@@ -1190,7 +1232,7 @@ def remove_cross_module_source_owned_stubs(
     names = globally_source_owned_names - locally_source_owned_names
     if not names or not path.exists():
         return
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     for item in parse_items(path, names, locally_source_owned_names):
         if item["name"] not in names or not item.get("prelude", False):
@@ -1201,7 +1243,7 @@ def remove_cross_module_source_owned_stubs(
 
 
 def remove_duplicate_inherent_methods(path: Path) -> None:
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     depth = 0
     index = 0
@@ -1250,12 +1292,13 @@ def remove_duplicate_inherent_methods(path: Path) -> None:
             continue
         depth += brace_delta(line)
         index += 1
-    path.write_text("".join(line for line_index, line in enumerate(lines) if not remove[line_index]))
+    if any(remove):
+        path.write_text("".join(line for line_index, line in enumerate(lines) if not remove[line_index]))
 
 
 @cache
 def extract_methods(impl_text: str) -> tuple[tuple[str, str], ...]:
-    lines = impl_text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(impl_text)
     methods = []
     index = 1
     while index < max(1, len(lines) - 1):
@@ -1283,7 +1326,7 @@ def extract_methods(impl_text: str) -> tuple[tuple[str, str], ...]:
 
 @cache
 def extract_trait_methods(trait_text: str) -> tuple[tuple[str, str], ...]:
-    lines = trait_text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(trait_text)
     methods = []
     index = 1
     while index < max(1, len(lines) - 1):
@@ -1805,7 +1848,7 @@ def remove_items(
     keep_last_prelude_names: set[str],
     shared_identity_names: set[str],
 ) -> None:
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     remove = [False] * len(lines)
     last_prelude_start_by_name = {
         item["name"]: item["start"]
@@ -1847,7 +1890,7 @@ def restore_source_owned_wrapper_impls(
         return
     source_type = source_type_for(merge_input_path)
     source_owned = prelude_source_owned_nested_types(merge_input_path)
-    lines = merge_input_path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(merge_input_path.read_text())
     carrier_shadows = carrier_shadow_names("".join(lines))
     wrappers = []
     depth = 0
@@ -2086,7 +2129,7 @@ def declared_type_names_from_text(text: str) -> set[str]:
 
 def from_impl_keys_from_text(text: str) -> set[tuple[str, str]]:
     keys = set()
-    lines = text.splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(text)
     for index, line in enumerate(lines):
         trait_match = TRAIT_IMPL_RE.match(impl_header_text(lines, index))
         if not trait_match:
@@ -2100,20 +2143,24 @@ def from_impl_keys_from_text(text: str) -> set[tuple[str, str]]:
 def remove_protected_aliases_from_shared_support(path: Path, aliases: set[str]) -> None:
     if not aliases or not path.exists():
         return
-    lines = path.read_text().splitlines(keepends=True)
-    kept = []
-    for line in lines:
-        alias_match = ALIAS_RE.match(line)
-        if alias_match and alias_match.group(1) in aliases:
-            continue
-        kept.append(line)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
+    kept, index = [], 0
+    while index < len(lines):
+        match = alias_match_at(lines, index, alias_spans)
+        if match and match.group(1) in aliases:
+            index = item_end(lines, index)
+        else:
+            kept.append(lines[index])
+            index += 1
     path.write_text("".join(kept))
 
 
 def remove_protected_names_from_shared_support(path: Path, names: set[str]) -> None:
     if not names or not path.exists():
         return
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
+    alias_spans = rust_type_alias_line_extents(lines)
     remove = [False] * len(lines)
     index = 0
     while index < len(lines):
@@ -2125,7 +2172,7 @@ def remove_protected_names_from_shared_support(path: Path, names: set[str]) -> N
         header = impl_header_text(lines, index)
         inherent_match = inherent_impl_target_name(header)
         impl_match = TRAIT_IMPL_RE.match(header)
-        alias_match = ALIAS_RE.match(line)
+        alias_match = alias_match_at(lines, index, alias_spans)
         if type_match and type_match.group(2) in names:
             end = item_end(lines, index)
         elif trait_match and trait_match.group(1) in names:
@@ -2139,7 +2186,7 @@ def remove_protected_names_from_shared_support(path: Path, names: set[str]) -> N
             if target_name in names or (from_match and from_match.group(1) in names):
                 end = item_end(lines, index)
         elif alias_match and (alias_match.group(1) in names or alias_match.group(2) in names):
-            end = index + 1
+            end = item_end(lines, index)
         if end is not None:
             for remove_index in range(start, end):
                 remove[remove_index] = True
@@ -2152,7 +2199,7 @@ def remove_protected_names_from_shared_support(path: Path, names: set[str]) -> N
 def remove_protected_names_from_shared_types(path: Path, names: set[str]) -> None:
     if not names or not path.exists():
         return
-    lines = path.read_text().splitlines(keepends=True)
+    lines = rust_semicolon_assembly_lines(path.read_text())
     path.write_text("".join(line for line in lines if line.strip() not in names))
 
 
@@ -2213,13 +2260,10 @@ def main() -> int:
     )
     existing_shared_from_impl_keys = from_impl_keys_from_text(existing_shared_text)
     existing_shared_alias_names = {
-        match.group(1)
-        for line in existing_shared_text.splitlines()
-        if (match := ALIAS_RE.match(line))
+        match.group(1) for match in alias_matches_from_text(existing_shared_text)
     }
     existing_shared_alias_declarations = {
-        match.group(1): line.strip() for line in existing_shared_text.splitlines()
-        if (match := ALIAS_RE.match(line))
+        match.group(1): match.group(0).strip() for match in alias_matches_from_text(existing_shared_text)
     }
     existing_shared_functions = {
         item["name"]: item for item in parse_top_level_functions_from_text(existing_shared_text)
@@ -2604,12 +2648,10 @@ def main() -> int:
     existing_shared_types = read_existing_shared_types(Path(args.shared_types)) | existing_shared_declared_type_names
     existing_shared_from_impl_keys = from_impl_keys_from_text(existing_shared_text)
     existing_shared_alias_names = {
-        match.group(1) for line in existing_shared_text.splitlines()
-        if (match := ALIAS_RE.match(line))
+        match.group(1) for match in alias_matches_from_text(existing_shared_text)
     }
     existing_shared_alias_declarations = {
-        match.group(1): line.strip() for line in existing_shared_text.splitlines()
-        if (match := ALIAS_RE.match(line))
+        match.group(1): match.group(0).strip() for match in alias_matches_from_text(existing_shared_text)
     }
     existing_shared_functions = {
         item["name"]: item for item in parse_top_level_functions_from_text(existing_shared_text)
@@ -3196,7 +3238,7 @@ def main() -> int:
 
     if merged_existing_functions:
         text = shared_support_path.read_text()
-        lines = text.splitlines(keepends=True)
+        lines = rust_semicolon_assembly_lines(text)
         items = parse_top_level_functions_from_text(text)
         for item in reversed(items):
             if item["name"] in merged_existing_functions:

@@ -357,15 +357,16 @@ _RUST_RAW_LITERAL = re.compile(r'(?:b|c)?r(#+)?"')
 
 
 @cache
-def _rust_structural_brace_line(line: str, lexical_state: tuple[str, int]):
+def _rust_code_mask_line(line: str, lexical_state: tuple[str, int]):
     """Carry Rust literal/comment state across lines of an item-copy pass."""
     mode, level = lexical_state
-    opened = closed = index = 0
+    index = 0
+    masked = [ch if ch in "\r\n" else " " for ch in line]
     while index < len(line):
         if mode == "raw":
             end = line.find('"' + '#' * level, index)
             if end < 0:
-                return (opened, closed), (mode, level)
+                return "".join(masked), (mode, level)
             index = end + 1 + level
             mode, level = "code", 0
             continue
@@ -406,12 +407,172 @@ def _rust_structural_brace_line(line: str, lexical_state: tuple[str, int]):
             mode = "string"
         elif ch == "'" and _RUST_CHAR_LITERAL.match(line, index):
             mode = "char"
-        elif ch == "{":
-            opened += 1
-        elif ch == "}":
-            closed += 1
+        else:
+            masked[index] = ch
         index += 1
-    return (opened, closed), (mode, level)
+    return "".join(masked), (mode, level)
+
+
+@cache
+def _rust_structural_brace_line(line: str, lexical_state: tuple[str, int]):
+    masked, state = _rust_code_mask_line(line, lexical_state)
+    return (masked.count("{"), masked.count("}")), state
+
+
+def rust_code_mask_lines(lines):
+    """Preserve code coordinates while masking cross-line comments/literals."""
+    state = ("code", 0)
+    for line in lines:
+        masked, state = _rust_code_mask_line(line, state)
+        yield masked
+
+
+def rust_semicolon_item_span(lines, start_line: int, start_column: int = 0):
+    """Exclusive (line,column) after a known code item's outer semicolon.
+
+    Scan only this item, carrying lexical state across its lines. The caller
+    supplies a known item start, not a position inside a literal/comment.
+    Parentheses/brackets/braces suffice: angle counting would misread ->.
+    """
+    depths = {"(": 0, "[": 0, "{": 0}
+    closing = {")": "(", "]": "[", "}": "{"}
+    state = ("code", 0)
+    for index in range(start_line, len(lines)):
+        column = start_column if index == start_line else 0
+        masked, state = _rust_code_mask_line(lines[index][column:], state)
+        if index > start_line and not any(depths.values()) and re.match(
+            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|impl|mod|use|type)\b", masked
+        ):
+            raise ValueError(f"unterminated semicolon Rust item before line {index + 1}")
+        for offset, ch in enumerate(masked, column):
+            if ch in depths:
+                depths[ch] += 1
+            elif ch in closing:
+                depths[closing[ch]] -= 1
+                if depths[closing[ch]] < 0:
+                    raise ValueError(f"unbalanced semicolon item at line {index + 1}")
+            elif ch == ";" and not any(depths.values()):
+                return index, offset + 1
+    raise ValueError(f"unterminated semicolon Rust item at line {start_line + 1}")
+
+
+_RUST_TYPE_ITEM_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+
+
+def rust_type_alias_item_end(lines, start: int):
+    """Shared line-range adapter; None means this is not a type alias."""
+    if not _RUST_TYPE_ITEM_RE.match(lines[start]):
+        return None
+    return rust_semicolon_item_span(lines, start)[0] + 1
+
+
+_RUST_TYPE_ITEM_AT_RE = re.compile(_RUST_TYPE_ITEM_RE.pattern.removeprefix("^"))
+_RUST_NON_SPACE_RE = re.compile(r"\S")
+_RUST_NEW_ITEM_AT_RE = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|impl|mod|use|type)\b")
+_RUST_DELIMITER_PAIRS = {")": "(", "]": "[", "}": "{"}
+
+
+def _rust_advance_delimiters(masked, depths, start=0):
+    for column in range(start, len(masked)):
+        ch = masked[column]
+        if ch in depths:
+            depths[ch] += 1
+        elif ch in _RUST_DELIMITER_PAIRS:
+            depths[_RUST_DELIMITER_PAIRS[ch]] -= 1
+
+
+def _rust_semicolon_span_in_masks(masks, start_line, start_column=0):
+    """Scan immutable precomputed code coordinates, never remaining-line copies."""
+    depths = {"(": 0, "[": 0, "{": 0}
+    for index in range(start_line, len(masks)):
+        masked = masks[index]
+        column = start_column if index == start_line else 0
+        if index > start_line and not any(depths.values()) and _RUST_NEW_ITEM_AT_RE.match(masked):
+            raise ValueError(f"unterminated semicolon Rust item before line {index + 1}")
+        for offset in range(column, len(masked)):
+            ch = masked[offset]
+            if ch in depths:
+                depths[ch] += 1
+            elif ch in _RUST_DELIMITER_PAIRS:
+                depths[_RUST_DELIMITER_PAIRS[ch]] -= 1
+                if depths[_RUST_DELIMITER_PAIRS[ch]] < 0:
+                    raise ValueError(f"unbalanced semicolon item at line {index + 1}")
+            elif ch == ";" and not any(depths.values()):
+                return index, offset + 1
+    raise ValueError(f"unterminated semicolon Rust item at line {start_line + 1}")
+
+
+def rust_semicolon_assembly_lines(text: str):
+    """Separate successors only for aliases outside all (), [] and {} trees.
+
+    One immutable lexical mask and coordinate scans visit each item once.
+    Neither span discovery nor next-alias matching copies/relexes full suffixes.
+    Literal bytes stay untouched; only whitespace outside finished items moves.
+    """
+    lines = text.splitlines(keepends=True)
+    masks = list(rust_code_mask_lines(lines))
+    splits, index, depths = {}, 0, {"(": 0, "[": 0, "{": 0}
+    while index < len(lines):
+        column = 0
+        if not any(depths.values()) and _RUST_TYPE_ITEM_AT_RE.match(masks[index]):
+            while True:
+                end, stop = _rust_semicolon_span_in_masks(masks, index, column)
+                if _RUST_NON_SPACE_RE.search(masks[end], stop):
+                    splits.setdefault(end, []).append(stop)
+                index, column = end, stop
+                if not _RUST_TYPE_ITEM_AT_RE.match(masks[index], column):
+                    _rust_advance_delimiters(masks[index], depths, column)
+                    break
+        else:
+            _rust_advance_delimiters(masks[index], depths)
+        index += 1
+    result = []
+    for index, line in enumerate(lines):
+        start = 0
+        for stop in splits.get(index, []):
+            fragment = line[start:stop]
+            result.append((fragment.lstrip(" \t") if start else fragment) + "\n")
+            start = stop
+        result.append(line[start:].lstrip(" \t") if start else line)
+    return result
+
+
+def rust_type_alias_line_extents(lines):
+    """Top-level alias start -> (exclusive end line,name), never macro input."""
+    masks = list(rust_code_mask_lines(lines))
+    result, index, depths = {}, 0, {"(": 0, "[": 0, "{": 0}
+    while index < len(lines):
+        match = _RUST_TYPE_ITEM_AT_RE.match(masks[index]) if not any(depths.values()) else None
+        if match:
+            end, stop = _rust_semicolon_span_in_masks(masks, index)
+            result[index] = (end + 1, match.group(1))
+            # The line adapter's caller normalizes same-line successors first;
+            # retain their delimiter context even on unnormalized standalone input.
+            _rust_advance_delimiters(masks[end], depths, stop)
+            index = end + 1
+            continue
+        _rust_advance_delimiters(masks[index], depths)
+        index += 1
+    return result
+
+
+def rust_type_alias_declaration_parts(lines, start, exclusive_end):
+    """Semantic declaration through semicolon, plus unchanged physical trivia.
+
+    A complete trailing line comment or same-line block comment belongs to
+    the captured physical item. A block comment continuing beyond that range
+    remains an unsupported catalog boundary: never hoist its opening alone.
+    """
+    item_lines = lines[start:exclusive_end]
+    masks, state = [], ("code", 0)
+    for line in item_lines:
+        masked, state = _rust_code_mask_line(line, state)
+        masks.append(masked)
+    if state != ("code", 0):
+        return None
+    end, column = _rust_semicolon_span_in_masks(masks, 0)
+    declaration = "".join(item_lines[:end]) + item_lines[end][:column]
+    return declaration, "".join(item_lines)
 
 
 def rust_structural_brace_lines(lines):
