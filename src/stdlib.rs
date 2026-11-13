@@ -6458,6 +6458,16 @@ pub fn known_external_method_return_type_for_receiver(
             if canonical_external_receiver_type_key(owner) == "Stream" || primitive.is_some() {
                 match (name, arg_count) {
                     ("limit", 1) | ("sequential", 0) => return Some(receiver),
+                    ("distinct", 0) if matches!(primitive.map(|p| p.primitive()), Some(PrimitiveType::Int | PrimitiveType::Long)) => return Some(receiver),
+                    ("map" | "filter", 1) if primitive.is_some() => return Some(receiver),
+                    ("mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double", 1) => {
+                        let result = match name {
+                            "mapToInt" | "map_to_int" => "java.util.stream.IntStream",
+                            "mapToLong" | "map_to_long" => "java.util.stream.LongStream",
+                            _ => "java.util.stream.DoubleStream",
+                        };
+                        return Some(JavaType::Named { name: result.into(), args: vec![] });
+                    },
                     ("close", 0) => return Some(JavaType::Void),
                     ("count", 0) => return Some(JavaType::Primitive(PrimitiveType::Long)),
                     ("toArray" | "to_array", 0) if primitive.is_some() => {
@@ -17073,13 +17083,31 @@ pub fn java_arrays_set_all_result<T, E, B: JavaArrayWriteInput<T>, F: FnMut(i32)
     )
 }
 
+/// Support-only asset dependency. Emitting this protocol does not admit any
+/// source/native adapter; final compiler receipts still control those births.
+pub(crate) fn java_spliterator_access_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_spliterator_access.rs").into())
+}
+pub(crate) fn java_spliterator_access_core_is_present(items: &[crate::rust_ir::RustItem]) -> bool {
+    items.iter().any(|item| matches!(item, crate::rust_ir::RustItem::Raw(raw)
+        if raw.contains(include_str!("java_spliterator_access.rs").trim())))
+}
+
 pub(crate) fn java_stream_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(
         [r#"/// An escaping Java stream. Aliases share consumption/link state, not a
 /// copied payload. Fallible factories bind their traversal only at a terminal.
 pub struct JavaStream<T> {
     source: std::rc::Rc<std::cell::RefCell<Option<JavaStreamSource<T>>>>,
+    // Aliases of this exact stage share local operated/closed state. Closing
+    // an already-linked middle stage does not close its downstream stage.
     closed: std::rc::Rc<std::cell::Cell<bool>>,
+    root: std::rc::Rc<JavaStreamRoot>,
+    source_stage: bool,
+}
+struct JavaStreamRoot {
+    source_closed: std::cell::Cell<bool>,
+    close_handlers: std::cell::RefCell<Vec<Box<dyn Fn() -> Result<(),JavaException>>>>,
 }
 
 enum JavaStreamSource<T> {
@@ -17130,7 +17158,7 @@ impl<T> JavaStreamSource<T> {
 }
 
 impl<T> Clone for JavaStream<T> {
-    fn clone(&self) -> Self { Self { source: self.source.clone(), closed: self.closed.clone() } }
+    fn clone(&self) -> Self { Self { source: self.source.clone(), closed: self.closed.clone(), root:self.root.clone(), source_stage:self.source_stage } }
 }
 
 impl<T> PartialEq for JavaStream<T> {
@@ -17189,15 +17217,18 @@ impl<T> JavaStream<T> {
     /// Java arrays have fixed length; element writes do not invalidate cursors.
     pub fn from_array<B>(values: B) -> Self
     where T: Clone + 'static, B: JavaArrayReadInput<T> + 'static {
-        let length = values.java_arrays_length().expect("non-null Java array stream");
-        Self::from_factory_result(move || {
-            Ok((0..length).map(move |index| Ok(values.java_arrays_element(index))))
-        })
+        Self::from_owned_traversal(java_owned_traversal_from_array(values))
     }
 
     fn from_source(source: JavaStreamSource<T>) -> Self {
         Self { source: std::rc::Rc::new(std::cell::RefCell::new(Some(source))),
-               closed: std::rc::Rc::new(std::cell::Cell::new(false)) }
+               closed: std::rc::Rc::new(std::cell::Cell::new(false)),
+               root:std::rc::Rc::new(JavaStreamRoot{source_closed:std::cell::Cell::new(false),close_handlers:std::cell::RefCell::new(Vec::new())}),
+               source_stage:true }
+    }
+
+    fn linked_to<U>(&mut self,parent:&JavaStream<U>) {
+        self.root=parent.root.clone(); self.source_stage=false;
     }
 
     pub fn from_factory_result<F, I>(factory: F) -> Self
@@ -17210,16 +17241,35 @@ impl<T> JavaStream<T> {
         })))
     }
 
-    /// Closing any linked stage invalidates the entire pipeline. It does not
-    /// traverse the source or implicitly close an external parser/iterator.
-    pub fn close(&self) {
+    /// Run global close handlers once, but invalidate only this stage unless
+    /// it owns the root source. An active traversal owns its source already.
+    pub fn close_result(&self)->Result<(),JavaException> {
         self.closed.set(true);
-        let source = self.source.borrow_mut().take();
-        drop(source);
+        if self.source_stage { self.root.source_closed.set(true); }
+        let source={self.source.borrow_mut().take()};drop(source);
+        let handlers=std::mem::take(&mut *self.root.close_handlers.borrow_mut());
+        let mut failure:Option<JavaException>=None;
+        for handler in handlers {
+            if let Err(error)=handler() {
+                if let Some(first)=failure.as_mut(){first.add_suppressed(error);}else{failure=Some(error);}
+            }
+        }
+        match failure{Some(error)=>Err(error),None=>Ok(())}
+    }
+    pub fn close(&self) {
+        self.close_result().unwrap_or_else(|error|panic!("uncaught Java exception: {:?}",error));
+    }
+    /// Registration is local-stage checked before null validation. Close
+    /// callbacks are owned globally, and no state-cell loan spans invocation.
+    pub fn on_close_result<F>(&self,handler:Option<F>)->Result<Self,JavaException>
+    where F:Fn()->Result<(),JavaException>+'static {
+        if self.closed.get()||self.source.borrow().is_none(){return Err(JavaException::new("IllegalStateException","stream has already been operated upon or closed".to_string()));}
+        let handler=handler.ok_or_else(||JavaException::new("NullPointerException","null close handler".to_string()))?;
+        self.root.close_handlers.borrow_mut().push(Box::new(handler));Ok(self.clone())
     }
 
     fn take_source(&self) -> Result<JavaStreamSource<T>, JavaException> {
-        if self.closed.get() {
+        if self.closed.get() || self.root.source_closed.get() {
             return Err(JavaException::new("IllegalStateException",
                 "stream has already been operated upon or closed".to_string()));
         }
@@ -17312,7 +17362,24 @@ impl<T: 'static> JavaStream<T> {
     pub fn map_owned_result<U:'static,F>(&self,mapper:F)->Result<JavaStream<U>,JavaException>
     where F:Fn(T)->Result<U,JavaException>+'static{
         let source=self.take_source()?.into_owned_traversal();
-        let mut result=JavaStream::from_owned_traversal(source.map_owned(mapper));result.closed=self.closed.clone();Ok(result)
+        let mut result=JavaStream::from_owned_traversal(source.map_owned(mapper));result.linked_to(self);Ok(result)
+    }
+    pub fn filter_owned_result<F>(&self,predicate:F)->Result<Self,JavaException>
+    where F:Fn(&T)->Result<bool,JavaException>+'static {
+        let source=self.take_source()?.into_owned_traversal();
+        let mut result=Self::from_owned_traversal(source.filter_owned(predicate));
+        result.linked_to(self);Ok(result)
+    }
+    /// Internal builder storage is detached only after successful traversal.
+    /// No Clone bound or snapshot of a Java object payload is introduced.
+    pub fn to_array_result(&self)->Result<Vec<T>,JavaException>{
+        let values=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output=values.clone();
+        self.take_source()?.into_owned_traversal().for_each_owned_result(JavaLocalStreamSink::new(move|value|{
+            output.borrow_mut().push(value);Ok(())
+        }))?;
+        let result=std::mem::take(&mut *values.borrow_mut());
+        Ok(result)
     }
     pub fn for_each_owned_result(&self,sink:JavaLocalStreamSink<T>)->Result<(),JavaException>{
         self.take_source()?.into_owned_traversal().for_each_owned_result(sink)
@@ -17325,6 +17392,41 @@ impl<T: 'static> JavaStream<T> {
         self.take_source()?.into_owned_traversal().collect_owned_result(accumulator,make_sink)
     }
 
+}
+
+// Only the two integral Java stream element domains expose distinct. Giving
+// this method to arbitrary Eq/Hash payloads would invent Java Object equality.
+impl JavaStream<i32> {
+    pub fn sum_result(&self)->Result<i32,JavaException>{
+        let sum=std::rc::Rc::new(std::cell::Cell::new(0_i32));
+        let output=sum.clone();
+        self.take_source()?.into_owned_traversal().for_each_owned_result(JavaLocalStreamSink::new(move|value:i32|{
+            output.set(output.get().wrapping_add(value));Ok(())
+        }))?;
+        Ok(sum.get())
+    }
+    pub fn distinct_result(&self) -> Result<Self, JavaException> {
+        let source = self.take_source()?.into_owned_traversal();
+        let mut result = Self::from_owned_traversal(source.distinct_integral_owned());
+        result.linked_to(self);
+        Ok(result)
+    }
+}
+impl JavaStream<i64> {
+    pub fn sum_result(&self)->Result<i64,JavaException>{
+        let sum=std::rc::Rc::new(std::cell::Cell::new(0_i64));
+        let output=sum.clone();
+        self.take_source()?.into_owned_traversal().for_each_owned_result(JavaLocalStreamSink::new(move|value:i64|{
+            output.set(output.get().wrapping_add(value));Ok(())
+        }))?;
+        Ok(sum.get())
+    }
+    pub fn distinct_result(&self) -> Result<Self, JavaException> {
+        let source = self.take_source()?.into_owned_traversal();
+        let mut result = Self::from_owned_traversal(source.distinct_integral_owned());
+        result.linked_to(self);
+        Ok(result)
+    }
 }
 
 impl<T: 'static> JavaStream<T> {
@@ -17356,7 +17458,7 @@ impl<T: 'static> JavaStream<T> {
                 source.next()
             }))
         });
-        result.closed = self.closed.clone();
+        result.linked_to(self);
         Ok(result)
     }
 
@@ -17366,7 +17468,7 @@ impl<T: 'static> JavaStream<T> {
         let mut result = JavaStream::from_factory_result(move || {
             Ok(source.start()?.map(move |item| item.and_then(&mut mapper)))
         });
-        result.closed = self.closed.clone();
+        result.linked_to(self);
         Ok(result)
     }
 
@@ -17381,7 +17483,7 @@ impl<T: 'static> JavaStream<T> {
                 },
             }))
         });
-        result.closed = self.closed.clone();
+        result.linked_to(self);
         Ok(result)
     }
 }

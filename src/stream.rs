@@ -20,6 +20,8 @@ pub struct StreamPlan<'a> {
     source_element: StreamElement,
     actual: LoweredType,
     selected_element_may_be_null: bool,
+    fresh_primitive_array: Option<RustSlotShape>,
+    reference_array_unsupported: bool,
 }
 
 impl<'a> StreamPlan<'a> {
@@ -75,6 +77,14 @@ impl<'a> StreamPlan<'a> {
         &self.actual
     }
 
+    pub(crate) fn fresh_primitive_array_result(&self) -> Option<&RustSlotShape> {
+        self.fresh_primitive_array.as_ref()
+    }
+
+    pub(crate) fn reference_array_is_unsupported(&self) -> bool {
+        self.reference_array_unsupported
+    }
+
     /// Callbacks reached by consuming this pipeline, with their Java input
     /// types. An iterator terminal transfers traversal to its caller and does
     /// not execute the callbacks here.
@@ -110,6 +120,7 @@ impl<'a> StreamPlan<'a> {
                 // Flat-map callback inputs require the nested pipeline's
                 // cardinality/element contract, not the preceding item type.
                 StreamOp::FlatMap(_) => return,
+                StreamOp::IntegralDistinct => {},
             }
         }
         match &self.terminal {
@@ -181,6 +192,8 @@ pub enum StreamOp<'a> {
         output_shape: RustSlotShape,
     },
     FlatMap(FlatMapPlan<'a>),
+    /// Only native IntStream/LongStream equality, never Object or floating equality.
+    IntegralDistinct,
 }
 
 pub enum FilterPlan<'a> {
@@ -471,7 +484,8 @@ fn build_stream_plan_core<'a>(
         _ => return None,
     };
     let chain_root = receiver;
-    let source_spec = receiver_source_spec(chain_root);
+    let source_spec = receiver_source_spec(chain_root)
+        .filter(|_| !stream_chain_has_source_call(chain_root, env, facts));
     let stored_stream =
         source_spec.is_none() && native_stored_stream_source(chain_root, env, facts);
     let source_spec = source_spec.or_else(|| {
@@ -497,7 +511,14 @@ fn build_stream_plan_core<'a>(
     } else {
         collect_stream_chain(chain_root, source_shape.clone(), env, facts)?
     };
-    let actual = stream_terminal_actual(&terminal, current_shape.clone(), env, facts);
+    let fresh_primitive_array = fresh_primitive_stream_array_result_shape(expr, env, facts);
+    let reference_array_unsupported = native_reference_stream_array_is_unsupported(expr, env, facts);
+    let actual = if reference_array_unsupported {
+        LoweredType::from_java(JavaType::Array(Box::new(JavaType::Named { name: "java.lang.Object".into(), args: vec![] })))
+    } else {
+        fresh_primitive_array.as_ref().map(|shape| LoweredType::Slot(Box::new(shape.clone())))
+            .unwrap_or_else(|| stream_terminal_actual(&terminal, current_shape.clone(), env, facts))
+    };
     let collection_empty_add_changes = if matches!(terminal, StreamTerminal::Collect(_)) {
         match args.first() {
             Some(Expr::Call { args: factory, .. }) => match factory.as_slice() {
@@ -545,7 +566,26 @@ fn build_stream_plan_core<'a>(
         selected_element_may_be_null: crate::types::nullable_element_type(&current_shape.java_ty).is_some(),
         source_element: StreamElement::new(source_shape),
         actual,
+        fresh_primitive_array,
+        reference_array_unsupported,
     })
+}
+
+// A source factory may return a genuine native stream. That makes its RESULT
+// a native stream, never its source-controlled body a spelling-based array
+// factory. Keep the complete call as a stored root so normal lowering runs it.
+fn stream_chain_has_source_call(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
+    let Expr::Call { receiver, name, resolved, .. } = expr else { return false; };
+    if resolved.as_ref().is_some_and(|call|
+        crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts)) {
+        return true;
+    }
+    if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "range" | "range_closed")
+        && receiver.as_deref().is_some_and(|owner| match owner {
+            Expr::Var(owner) => crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts),
+            _ => false,
+        }) { return true; }
+    receiver.as_deref().is_some_and(|receiver| stream_chain_has_source_call(receiver, env, facts))
 }
 
 pub(crate) fn native_stored_stream_source(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -555,6 +595,57 @@ pub(crate) fn native_stored_stream_source(expr: &Expr, env: &TypeEnv, facts: &Fa
         if (crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
             || crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some())
             && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts))
+}
+
+/// Reference Stream.toArray() selects Object[], even when a representation
+/// scalarizes T. Its erased reference-array descriptor/element boxing contract
+/// is separate from primitive streams and is not implemented by Vec<T>.
+pub(crate) fn native_reference_stream_array_is_unsupported(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return false; };
+    if !matches!(name.as_str(), "toArray" | "to_array") || !args.is_empty()
+        || resolved.as_ref().is_some_and(|call| crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts)) {
+        return false;
+    }
+    if resolved.as_ref().is_some_and(|call| call.kind == crate::java_ir::CallKind::Instance
+        && crate::stdlib::canonical_external_receiver_type_key(&call.declaring_type) == "Stream") {
+        // The selected Java descriptor also applies through a type-variable
+        // receiver. No physical lowering authority is needed to reject its
+        // currently unrepresented Object[] result.
+        return true;
+    }
+    let ty = crate::types::infer_expr_type(receiver, env);
+    matches!(crate::types::without_nullable(&ty), JavaType::Named { name, .. }
+        if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+            && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts))
+}
+
+/// The zero-argument primitive stream operation allocates its descriptor's
+/// primitive array. Physical scalar payloads (e.g. Stream<Integer>) do not
+/// establish that descriptor, nor does a destination array slot.
+pub(crate) fn fresh_primitive_stream_array_result_shape(
+    expr: &Expr,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+    if !matches!(name.as_str(), "toArray" | "to_array") || !args.is_empty()
+        || resolved.as_ref().is_some_and(|call|
+            crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts)) {
+        return None;
+    }
+    let ty = crate::types::infer_expr_type(receiver, env);
+    let JavaType::Named { name, .. } = crate::types::without_nullable(&ty) else { return None; };
+    if crate::call_plan::java_type_owner_is_parsed_source(name, env, facts) { return None; }
+    let primitive = crate::stdlib::primitive_stream_payload(name)?;
+    let array = JavaType::Array(Box::new(JavaType::Primitive(primitive)));
+    if let Some(call) = resolved {
+        if call.kind != crate::java_ir::CallKind::Instance
+            || crate::stdlib::primitive_stream_payload(&call.declaring_type) != Some(primitive)
+            || crate::types::without_nullable(&call.return_type) != &array {
+            return None;
+        }
+    }
+    Some(RustSlotShape::for_storage(array))
 }
 
 fn stream_source_is_optional_sequence(source: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -740,6 +831,7 @@ fn collect_stream_chain_source(expr: &Expr) -> Option<StreamSourceSpec<'_>> {
         {
             collect_stream_chain_source(receiver.as_deref()?)
         }
+        "distinct" if args.is_empty() => collect_stream_chain_source(receiver.as_deref()?),
         "reduce" if args.len() == 2 => collect_stream_chain_source(receiver.as_deref()?),
         _ => None,
     }
@@ -856,6 +948,14 @@ fn collect_stream_chain<'a>(
                 output_shape: output_shape.clone(),
             });
             Some((source, ops, output_shape))
+        }
+        "distinct" if args.is_empty() => {
+            let (source, mut ops, current_shape) =
+                collect_stream_chain(receiver.as_deref()?, input_shape, env, facts)?;
+            if !integral_stream_element(&current_shape.java_ty)
+                || !native_integral_stream_type(&crate::types::infer_expr_type(receiver.as_deref()?, env)) { return None; }
+            ops.push(StreamOp::IntegralDistinct);
+            Some((source, ops, current_shape))
         }
         "flatMap" | "flat_map" if args.len() == 1 => {
             let (source, mut ops, current_shape) =
@@ -1610,4 +1710,150 @@ mod nullable_native_optional_terminal_contracts {
         assert_eq!(result.nominal_java_type(), &JavaType::Named { name: "java.util.Optional".into(), args: vec![nominal] });
         assert!(crate::types::nullable_element_type(&result.java_ty).is_none());
     }
+}
+
+/// Equality domain for primitive integral streams. In particular, neither
+/// boxed Object equality nor floating NaN/signed-zero equality is admitted.
+pub(crate) fn integral_stream_element(ty: &JavaType) -> bool {
+    matches!(ty, JavaType::Primitive(PrimitiveType::Int | PrimitiveType::Long))
+}
+
+/// The native functional interface of an owned intermediate stream stage.
+/// The caller separately proves the receiver is not a parsed source lookalike.
+/// Derive primitive specialization from the stream owner, not its item's
+/// possibly-unboxed physical representation.
+pub(crate) fn owned_stream_stage_callback_type(
+    method: &str, receiver: &JavaType, output: &JavaType,
+) -> Option<JavaType> {
+    let receiver = crate::types::without_nullable(receiver);
+    let JavaType::Named { name, .. } = receiver else { return None; };
+    let key = crate::stdlib::canonical_external_receiver_type_key(name);
+    let primitive = crate::stdlib::primitive_stream_payload(name);
+    if key != "Stream" && primitive.is_none() { return None; }
+    let input = crate::types::stream_element_type(receiver)?;
+    if (method == "filter" && &input != output)
+        || (method == "map" && primitive.is_some_and(|p| output != &JavaType::Primitive(p))) {
+        return None;
+    }
+    let prefix = |p| match p {
+        PrimitiveType::Int => Some("Int"), PrimitiveType::Long => Some("Long"),
+        PrimitiveType::Double => Some("Double"), _ => None,
+    };
+    let (suffix, args) = match method {
+        "filter" => (match primitive { Some(p) => format!("{}Predicate", prefix(p)?), None => "Predicate".into() },
+            if primitive.is_some() { vec![] } else { vec![input] }),
+        "map" => (match primitive { Some(p) => format!("{}UnaryOperator", prefix(p)?), None => "Function".into() },
+            if primitive.is_some() { vec![] } else { vec![input, output.clone()] }),
+        "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double" => {
+            let target = match method { "mapToInt" | "map_to_int" => PrimitiveType::Int,
+                "mapToLong" | "map_to_long" => PrimitiveType::Long, _ => PrimitiveType::Double };
+            if output != &JavaType::Primitive(target) || primitive == Some(target) { return None; }
+            match primitive {
+                Some(p) => (format!("{}To{}Function", prefix(p)?, prefix(target)?), vec![]),
+                None => (format!("To{}Function", prefix(target)?), vec![input]),
+            }
+        },
+        _ => return None,
+    };
+    Some(JavaType::Named { name: format!("java.util.function.{suffix}"), args })
+}
+
+#[cfg(test)]
+mod owned_primitive_stream_plan_contracts {
+    use super::*;
+    #[test]
+    fn primitive_stage_uses_specialized_descriptor_and_preserves_object_input() {
+        let parse = crate::parser::parse_hierarchy_type;
+        let long = JavaType::Primitive(PrimitiveType::Long);
+        assert_eq!(owned_stream_stage_callback_type("mapToLong", &parse("java.util.stream.DoubleStream"), &long),
+            Some(parse("java.util.function.DoubleToLongFunction")));
+        assert_eq!(owned_stream_stage_callback_type("mapToLong", &parse("java.util.stream.Stream<Thing>"), &long),
+            Some(parse("java.util.function.ToLongFunction<Thing>")));
+        assert_eq!(owned_stream_stage_callback_type("map", &parse("java.util.stream.LongStream"), &long),
+            Some(parse("java.util.function.LongUnaryOperator")));
+        assert!(owned_stream_stage_callback_type("map", &parse("java.util.stream.LongStream"), &JavaType::Primitive(PrimitiveType::Int)).is_none());
+        assert!(owned_stream_stage_callback_type("filter", &parse("java.util.stream.DoubleStream"), &long).is_none());
+        let doubles = parse("java.util.stream.DoubleStream");
+        let longs = parse("java.util.stream.LongStream");
+        assert_eq!(crate::stdlib::known_external_method_return_type_for_receiver(Some(&doubles), "mapToLong", 1), Some(longs.clone()));
+        assert_eq!(crate::stdlib::known_external_method_return_type_for_receiver(Some(&longs), "distinct", 0), Some(longs));
+        assert!(owned_stream_stage_callback_type("mapToLong", &parse("Thing"), &long).is_none());
+        assert!(owned_stream_stage_callback_type("mapToLong", &parse("java.util.stream.DoubleStream"), &JavaType::Primitive(PrimitiveType::Int)).is_none());
+    }
+    #[test]
+    fn array_distinct_has_integral_domain_and_keeps_following_operations() {
+        let facts = FactSet::default();
+        for (primitive, admitted) in [(PrimitiveType::Long,true),(PrimitiveType::Int,true),(PrimitiveType::Double,false)] {
+            let mut env = TypeEnv::new(); env.insert_local("values", JavaType::Array(Box::new(JavaType::Primitive(primitive))));
+            let expr = crate::parser::parse_expr("Arrays.stream(values).distinct().map(x -> x + 1).count()");
+            let plan = build_stream_plan(&expr, &env, &facts);
+            assert_eq!(plan.is_some(), admitted);
+            if let Some(plan) = plan { assert!(matches!(plan.ops(), [StreamOp::IntegralDistinct, StreamOp::MapToPrimitive{..}])); }
+        }
+    }
+    #[test]
+    fn primitive_to_array_receipt_comes_from_java_owner_not_scalar_item_or_target() {
+        let facts = FactSet::default();
+        let mut env = TypeEnv::new();
+        for (owner, primitive) in [("IntStream", PrimitiveType::Int), ("LongStream", PrimitiveType::Long), ("DoubleStream", PrimitiveType::Double)] {
+            env.insert_local("source", crate::parser::parse_hierarchy_type(&format!("java.util.stream.{owner}")));
+            let call = crate::parser::parse_expr("source.toArray()");
+            let expected = JavaType::Array(Box::new(JavaType::Primitive(primitive)));
+            assert_eq!(fresh_primitive_stream_array_result_shape(&call, &env, &facts).unwrap().java_ty, expected);
+            let plan = build_stream_plan(&call, &env, &facts).unwrap();
+            assert_eq!(plan.fresh_primitive_array_result().unwrap().java_ty, expected);
+        }
+        env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
+        let mut stale = crate::parser::parse_expr("source.toArray()");
+        if let Expr::Call { resolved, .. } = &mut stale {
+            *resolved = Some(crate::java_ir::ResolvedCall { type_args: vec![], declaring_type: "java.util.stream.DoubleStream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double))), arg_target_types: vec![], arg_coercions: vec![] });
+        }
+        assert!(fresh_primitive_stream_array_result_shape(&stale, &env, &facts).is_none(), "stale selected descriptor cannot inherit the receiver's component");
+        env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.Stream<Integer>"));
+        assert!(fresh_primitive_stream_array_result_shape(&crate::parser::parse_expr("source.toArray()"), &env, &facts).is_none(), "Object[] cannot be inferred from physical scalar Integer payload");
+        let reference_call = crate::parser::parse_expr("source.toArray()");
+        let reference_plan = build_stream_plan(&reference_call, &env, &facts).unwrap();
+        assert!(reference_plan.reference_array_is_unsupported());
+        let rejected = crate::stream_lowering::render_stream_plan_with_context(&reference_plan,
+            crate::rust_ir::RustExpr::Var("source".into()), crate::stream_lowering::StreamRenderContext::empty()).unwrap();
+        let rejected = crate::emit::emit_expr(&rejected.into_expr());
+        assert!(rejected.contains("compile_error!") && !rejected.contains("collect") && !rejected.contains("to_array_result"), "Object[] must remain visibly unsupported: {rejected}");
+        let mut generic_call = reference_call.clone();
+        if let Expr::Call { resolved, .. } = &mut generic_call {
+            *resolved = Some(crate::java_ir::ResolvedCall { type_args: vec![], declaring_type: "java.util.stream.Stream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Named { name: "java.lang.Object".into(), args: vec![] })), arg_target_types: vec![], arg_coercions: vec![] });
+        }
+        env.insert_local("source", crate::parser::parse_hierarchy_type("T"));
+        assert!(native_reference_stream_array_is_unsupported(&generic_call, &env, &facts), "selected Object[] descriptor remains unsupported through a generic receiver");
+        env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.Stream<Integer>"));
+        assert!(fresh_primitive_stream_array_result_shape(&crate::parser::parse_expr("source.toArray(Integer[]::new)"), &env, &facts).is_none(), "generator overload needs its own descriptor");
+        env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.Optional<java.util.stream.LongStream>"));
+        assert!(fresh_primitive_stream_array_result_shape(&crate::parser::parse_expr("source.toArray()"), &env, &facts).is_none(), "Optional is not a nullable stream receiver");
+        let parsed = crate::parser::parse_java_source("class LongStream { long[] toArray() { return null; } }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        env.insert_local("source", crate::parser::parse_hierarchy_type("LongStream"));
+        assert!(fresh_primitive_stream_array_result_shape(&crate::parser::parse_expr("source.toArray()"), &env, &resolved.facts).is_none(), "source spelling does not prove native allocation");
+    }
+    #[test]
+    fn parsed_source_arrays_spelling_never_erases_the_factory_body() {
+        let parsed = crate::parser::parse_java_source("class Arrays { static java.util.stream.LongStream stream(long[] a) { return null; } } class Caller { static long check(long[] values) { return Arrays.stream(values).distinct().count(); } }");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics.clone());
+        let env = TypeEnv::new();
+        let expression = crate::parser::parse_expr("Arrays.stream(values).distinct()");
+        assert!(stream_chain_has_source_call(&expression, &env, &resolved.facts));
+        assert!(!stream_chain_has_source_call(&expression, &env, &FactSet::default()));
+        let caller = resolved.program.types.iter().find(|owner| owner.name == "Caller").unwrap();
+        let method = caller.members.iter().find_map(|member| match member { crate::java_ir::Member::Method(method) => Some(method), _ => None }).unwrap();
+        let Stmt::Return(Some(terminal)) = &method.body.as_ref().unwrap().statements[0] else { panic!("actual source terminal"); };
+        let mut env = TypeEnv::new(); env.insert_local("values", JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Long))));
+        let plan = build_stream_plan(terminal, &env, &resolved.facts).expect("returned native stream is consumed normally");
+        let Expr::Call { receiver: Some(root), .. } = terminal else { panic!("terminal"); };
+        assert_eq!(plan.source().expr(), root.as_ref(), "complete source factory remains executable");
+        assert!(plan.ops().is_empty());
+    }
+
+}
+
+pub(crate) fn native_integral_stream_type(ty: &JavaType) -> bool {
+    matches!(crate::types::without_nullable(ty), JavaType::Named { name, .. }
+        if matches!(crate::stdlib::primitive_stream_payload(name), Some(PrimitiveType::Int | PrimitiveType::Long)))
 }

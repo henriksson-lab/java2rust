@@ -1,3 +1,529 @@
+VERIFIED TRANSLATOR BATCH — full PASS, all-eight corpus goal remains ACTIVE.
+Root8981 DIRECTREAP0, a107-stream-descriptor-contract-batch-root-r3/results.json
+SHAcbcf26d54c44; source32ae5971bba9e902349324b68bfaed46d6c9d78357ff14036079e2b6aae5867a.
+157library tests (70early+87preservation),15integrationcases/7targets,11carriercontrols
+ALLPASS,19commands allreaped0. Actual11freshOPT0/debug0/assertoverflowON Cargo roles/
+12physical files; normal7a7d89610cf1bd7298a9a435bb358f6cff0d3decfa439afb32cbfcd55608707f.
+Independent fullpostseal a187f05ed802 (a107-stream-descriptor-full-C-postseal-r3)
+verifies full2985/1785 source/main namespace/hash/mode, sameCargo librarypair,
+artifacts/cache1861/rawlogs/cases/controlbookends. Root verified; guard RELEASED.
+
+Batch preserves original array allocation through lazy primitive streams, native
+cursor sizing/exception/reentry behavior, original lexical native owner/SAM types,
+source-shadow/user-override exclusions, canonical interface header identity and
+nullable root birth carriers. Original Java/Rust executable probes cover live array
+aliases/reassignment/mappererror/count-elision/close/null/identity and primitive widths.
+All earlier failed parents remainfailed; supplemental evidence neverretagged.
+
+Verification is complete for this translator batch; authorized stage/commit follows.
+Actual postcommit HEAD/currentmanifest/docs-only correspondence will be recorded in
+ a108-optimized-stream-B-preparation/COMMITTED-MAIN.json (inspect actual file/gitlog).
+Next: bind fresh OPT1normal-only build from committedmain using reviewed Bpacket
+ e3587c86 +peer6a055bdb; no OPT1execution or source binding yet.
+Then fresh fullRNG8/9 using reviewed pendingR3 packet81a92ea9 +mandatory launch
+clarification34e957ce +peer29b00ec3, and Numbers7 strictpreservation5171row suite.
+These are pending future runs, not current acceptance. Full-corpus measurements
+remainhistorical180d until fresh evidence exists; no all-eight component accepted
+by this focused batch. PrivateF7/F4/C2 prototypes remain unadmitted, trueparallel
+RNG/referenceObject[]/laterTYPEbinding/platform paths remainopen. CSV preservation
+stillrequired; pausedStatistics/Jahmm untouched. Do not shrink exact corpus scopes.
+
+Focused2 current source PASS: root15748 DIRECTREAP0, source465115161d77,
+solefreshOPT0libtest compile0/list0/rawexact2bothok. All source/import/VALUE/binder/
+UserOverride/range/reference descriptor assertions reached/passed; primitive parent/
+input/SAM/common+slotted emitted callback contract passed. No normalproducer or
+integration credit from focusedrun. Independent focusedPASSseal23c4c3543bde verifies
+full2985/1785 main/frozen namespace/hashmode +soleartifact/cache1861/control/log.
+Root verified every tested current file before docs-only evidence update; guardreleased.
+
+Fresh FULL a107-stream-descriptor-contract-batch-root-r3 launching: same Readyc09f07cc
+and peer9ee01a82,157library=70early+87preservation,15integrationcases/7targets,
+11carriercontrols/19commands. All earlier gates retained, no exclusions/weakened checks.
+Source identity R4veto retained; R5changed only overridefixtureseed. Main/docs/staging
+FROZEN from fullrun launch through terminal+independentpostseal. Actual root session/
+frozenmanifest recorded in this fullR3 epoch ROOT-CURRENT-STATE.json.
+Prior a107R1/R2 remainFAILED; separate3797Owned2/carrier11PASS stillhistorical.
+No full component acceptance or commit yet. OPT1+freshRNG8/9 remainpendingnotlaunched.
+
+Focused retry2 READY: BReadyc09f07cc567a /Apeer9ee01a8266b5 verified all10files.
+Only source delta from frozen4283 is test overridefixtureseed: canonical stdlibpolicy
+Arrays +full effectowner java.util.Arrays +actualtypedint[] return. ExactlyONE
+UserOverride effect inserted in clonedctxfacts, no wholepackmerge or nativepermission
+restoration. All semantic/output assertions unchanged; exact reverse recovers oldlower.
+Production unchanged vs4283 (which already includes actual selected-source identityfix).
+Tiny public model probes root51364/B61935 PASS confirm policyAPI canonicalkey required:
+ArraysBuiltinExternalModel/Getter; fulljava.util.ArraysConservativeFallback/Unknown;
+typed fullJava Arrays/int[] returnIntStream. Stdlib/artifact bytes bookended.
+Fresh a107-source-identity-contracts-root-r2 focused2 launching, no normalproducer,
+integration/full157/corpus credit. Main/docs/staging FROZEN from launch through
+terminal +bounded verification; rootstate session/manifest authoritative. Goalactive.
+
+Latest focused2 sourceidentity run root18359 DIRECTREAP1: solefreshOPT0libtest
+compilePASS, firstprimitive descriptor/emissioncasePASS. SourceownArrays identity
+witnesses and nativefactory EXCLUSION NOWPASS, plus VALUE/typebinder negatives.
+Secondtest then fails SETUP lower129481: source-filtered semantic ctx.facts has no
+nativeArrays.stream/1 effect toclone (None.unwrap). UserOverride and later range/
+reference checks NOTREACHED. This is a test prerequisite error, notanother measured
+production failure. B authorized test-only seed of ONE actual stdlib fullnative
+java.util.Arrays.stream/1 effect markedUserOverride in clonedfacts; no wholepackmerge,
+no restoration of shadowednative permission, both existing negativeasserts preserved.
+A independent premise review agrees, existing native positive gives nonvacuity.
+Frozen428382d1; independent focusedfailuresealf824d269 verifies full2985/1785,
+soleartifact/cache1861/control/raw2case guards; rootverified and guardRELEASED.
+Focused retry a107-source-identity-contracts-root-r2 PREPARED/UNLAUNCHED, exact2only.
+Allfull157/15/11 gates remainpending; no normalproducer or fullcorpuscredit fromfocus.
+
+Current source-identity correction Ready31d735a4c8dc /peer9949bcf61cd4.
+Exact private diagnostic root44840 directreap1 expectedfailure, compilelibtest0:
+originalsourceArrays ownunit imports[], lexical selectedSome(Arrays), hasOwnSourceTRUE,
+canonicalscope.Arrays→actualArrays. Thus selector correctly chose SOURCE; shared
+array shape omitted direct SourceSymbols source veto and env alias/fact remap lostit.
+Actual fix now checks positively selectedTYPE identity before remapping. No resolver
+or raw nominal stagekey change. Test strengthened with selectedowner/source witnesses.
+R4 Clarification46917780 scopes inherited R3 helper-only proof booleans to R3; current
+R4 DOES contain a narrow production change. Old Ready immutable, actualdelta explicit.
+C source-onlypeer1601bad9 and terminaltrace309b1155 bind logging-only diagnostic;
+no currentmain-after-release claim or broadproducer/fullbatch credit from thattrace.
+Fresh focused2 libtest-only runner a107-source-identity-contracts-root-r1 launching:
+no normalproducer/integration/corpus acceptance. Must pass before full157/15/11 retry.
+Main/docs/staging FROZEN through focused terminal and bounded verification; root
+session/manifest authoritative in that epoch ROOT-CURRENT-STATE.json. Goal active.
+
+Source-shadow diagnosis update (no new canonical fix yet): independent JDK19
+oracle a107-lexical-self-map-jdk-oracle-r2/RESULT.json SHA5092e781d2fa completed
+7legal javac/runtime cases plus1illegal direct same-name nestedclass. At each
+lexical scope member/inherited TYPE precedes that scope's ownself, then lookup
+proceeds outward. Never globally prependself to lexical type lookup.
+Root additionally found lexical_type_scope3882 already falls through package
+prefix, potentially recovering own class indirectly; missing explicitself alone
+is NOT proven cause of measured native-admission escape. B tracing exact current
+emitter/canonical/import identity with frozen2f9b artifact. New prepared helper's
+optional alias capability unavailability may correlate but exact reason UNMEASURED.
+Main guard released after R2failureseal447d3af1; R3 runner prepared but UNLAUNCHED,
+retaining157/15/11. New OPT1 and fullRNG8/9 preparations remain NULL-bound/unrun.
+
+Latest a107 R2 FAILED, root73614 DIRECTREAP1; sourceed05e2187bb7e8d9ca99e95e0e2f5b53c624ab4b1061eba129f67fa1bd32e730,
+normal2f9bc3751b662d5fb9165f1f5ecc92eb84a420c6d5d5062b7017c828d732e1ee.
+Actual11freshOPT0 roles/12files compilePASS,70early=69PASS/1FAIL. Primitive
+parent/input/SAM/emission contractPASS. Newmultiunit helper now mirrors production
+optional alias handling and gets beyond setup; capability unavailable remainslogged.
+Actualfailure lower129472: inside own source scope.Arrays context, native array
+factory descriptor returnsSome when source-owner exclusion requiresNone. This is
+an owner-selection negative, NOT valid source-call/runtime proof (queryint[] need
+not match source long[] overload); invalid overload must not borrow native TYPE.
+Static audit lexical_source_type_name3800 only checks owner.root member candidates,
+not own declaration originalsimple identity. B tracing exact alias/import escape;
+A checking originalJDK own/inherited/enclosing type shadow ordering before generalfix.
+No gate weakened, no new production change yet. Full87later/15hosts/11controls
+UNRUN inR2; old separate3797Owned2/carrier11PASS remains separate, notcurrent credit.
+Independent failureseal447d3af1380e verifies full2985/1785 namespace/hash/mode,
+12artifacts/1861cache/control/log bookends; root verified and guard RELEASED.
+Future OPT1 producer and full8/9RNG measurement are PREPARED/PENDING ONLY, no build
+or fresh corpus emission. Do not bind producers or launch before coherentbatchPASS.
+Goal active, no stage/commit at failing source-shadow boundary.
+
+Latest a107 R1 parent remains FAILED: root21890 DIRECTREAP1, frozen0beaf06c,
+normal37973d7c034961ee824d6b30a2c75bf6883e01030712f188abb256f1b8fbc7ea.
+CompilationPASS,69/70earlyPASS incl new actual primitive descriptor/emission test.
+Newmultiunit test helper unwrap failed unavailable optional prepared-alias capability;
+no semantic assertion ran past setup. Parent87later/all15integration/11controls UNRUN.
+Independent parent failureseal16522e4b verified full2985/1785+12artifacts/cache1861.
+Separate supplemental root55031 DIRECTREAP0: actual originalJava/fresh generatedcrate
+compile/runtime Owned2 BOTH PASS; carrier11PASS; finalguardsTRUE. Independent
+supplemental seal1d5a44b7 verified provenance/guards; parent remainsFAILED.
+All old arrays/mapper/close/null/identity cases plus new int/double,live alias,
+count-elision and throwing retained-array cases now pass actual generated runtime.
+
+Fresh R2 full retry READY: BReady062486b6f5ca, Apeer2d08475bb150.
+Only source change from frozen0beaf is new test-helper unwrap→Option/as_ref and
+presence diagnostic; exact reversal recovers entire oldlower85636. Production,
+lease validator and all semantic assertions unchanged; matches lib.rs1584 fallback.
+Current lowerf8eab84e /expr_shape f8f66558.157=70early+87later,15cases7targets/11controls.
+Root verified Ready all10 files and final peer. Main/docs/staging FROZEN from retry
+launch through terminal+independent seal; session/manifest recorded in
+ a107-stream-descriptor-contract-batch-root-r2/ROOT-CURRENT-STATE.json.
+No full component acceptance, no commit yet; all-eight goal active.
+
+Current a107 READY AND PEER CLEAR; fresh frozen execution launching.
+BReady2a501ba53e9b (a107-native-stream-descriptor-B-ready-r2), final Apeer41de6c2c370b.
+Root verified all10 current source descriptors; expr_shape f8f66558,lower85636bcf.
+Native array birth/stage result shape uses actual array/parent owner rather than
+arity-only external default; lower native birth consumes the same descriptor.
+Original callable/ctor/field/declaration import origins and proven primary fallback
+share Copy scope witness +existing import cache with static source-owner selection.
+Source/VALUE/typebinder/foreign resolved/static-call/UserOverride controls retained;
+range descriptor uses primitive int-convertible bounds, no new range emission claim.
+Two new actual prepared regressions cover target/parent/input/SAM/emitted callback
+and original import vs samepkg/physical alias, source/value/binder/user controls.
+Syntax/diffcheckPASS; execution UNRUN until results below authoritative epoch.
+157 library checks=70early+87later, same15integration cases/7targets and11controls.
+Expanded Cfixtureaa0182cc originalJDK0twice included; all earlier assertions retained.
+Main source/docs/staging frozen from launch through terminal +independent postseal.
+Authoritative session/source manifest: a107-stream-descriptor-contract-batch-root-r1/
+ROOT-CURRENT-STATE.json. Prior a106 remains sealedFAILED; no acceptance/commit yet.
+
+Current a107 WORK IN PROGRESS (not frozen, not compiled): root prepared
+.tmp/commons-sweep/s41/a107-stream-descriptor-contract-batch-root-r1 with all155
+previous library/15integration/11control gates retained; new prefix counts pending.
+B owns expr_shape.rs/lower.rs shared array-birth/stage result correction and tests.
+Exact frozen783 matching-rlib diagnostics89105/87792 directlyreaped0: public solve
+retained_ints targetIntStream correct, contextual array parentLongStream WRONG vs
+plain declaredIntStream; Double targetLong correct,parentLong WRONG vsdeclaredDouble.
+This is public-solve evidence, not an instrumentation claim about private lower frames.
+Correction must use actual array/parent types, preserve explicit native/source/VALUE/
+binder/foreign-resolved/UserOverride gates, and validate legal range bound types.
+Review found imports=[] unsound: explicit native import can be hidden by samepkg
+source Arrays. B factoring existing exact original-unit selection into Copy scope
+witness/cache provider shared by LowerCtx and expression shape; no per-query parse,
+no unconditional primary imports, inherited/field/constructor origins retained.
+C fixture/host coverage READY aa0182ccb3e9 at a106-retained-array-exception-C-ready:
+Java43d2b94e,hostbb98f65c; named retained sized-array mapper-elision and throwing
+mapper exact2draw/error/writablealias/reuse-invalid added, all old assertions kept.
+Original exact JDK javac0/JVM0 twice (receipt38d8bfc17042), Rust/emission UNRUN.
+No root process live; failed a106 epoch remains sealedFAILED/main guard released.
+Do not launch a107 until B Ready/testcounts and independent final peer verified.
+No staging/commit at this unfinished boundary; all-eight goal remains active.
+
+Latest a106 measurement FAILED and independently sealed: root53063 DIRECTREAP1.
+Frozen source a0993804e9559593e062bead69306fee0abb46bfd0ae86c0944c12320b445c51,
+actual normal producer783055564810db08bab36c6dc913ab853527c06c840cd68a61ac6bff3b429df3.
+Translator compilation PASS, all68early library tests PASS, standalone runtime PASS.
+Actual generated Java fixture has zero generation/parse/invalid failures but TWO
+Rust compiler errors: IntStream.map callback inferred i64 instead of i32; DoubleStream
+mapToLong falls through to nonexistent JavaStream.map_to_long. Production runtime
+UNRUN; remaining87 preservation tests, six integration targets and11controls UNRUN.
+Generated array roots now correctly use original Rc allocation with from_array.
+Audit traces stage parent type/descriptor disagreement; no runtime facade workaround.
+Evidence a106-lazy-array-stream-contract-batch-root-r1/results.json and /tmp/
+new_java2rust_batch_owned_primitive_stream_production_1794523175071514780/out/compile.log.
+Independent failure seal70a4f6590099 checks main/frozen2985/1785,12artifacts andcache1861;
+main guard RELEASED. Preserve failed epoch; next fixes require a fresh frozen run.
+F7 private regression successor97e6caa1 and peer6bcfe399: five library tests/one
+integration planned, syntax only, no canonical admission or execution claim.
+Goal active; no stage/commit at this failing generated-code boundary.
+
+Current a106 verification checkpoint: Ready7ca08b74348c and independent peers
+A81952b8e6c72 / C7febdac2da11 verified against all nine current file descriptors.
+Array root retention now precedes primitive payload projection and reaches the
+existing shared-allocation solver; stream identity is separate from array identity.
+Native array traversal retains original header, fixed fence, lazy element reads,
+0x4450 characteristics, exact size and measured callback/exception cursor behavior.
+Discarded primitive Arrays.stream births use the same scoped ingress/eager null check.
+Original JDK fixture and runtime-only diagnostic pass; translator execution UNRUN.
+Prepared a106-lazy-array-stream-contract-batch-root-r1: 155 library tests
+(68 early +87 preservation), 15 integration cases in seven targets, 11 controls.
+Main source/docs/staging frozen from launch through terminal and independent seal.
+Root session and current source manifest recorded in that epoch's ROOT-CURRENT-STATE.json.
+Prior a105-r3 failure remains failed; no full corpus acceptance or commit claimed.
+
+Latest measured a105-r3: root42267 DIRECTREAP1; compilerPASS/all66earlyPASS.
+Actual source2870e5932a8abb8804c1e4addec5ca13b832b1cab4b72ecb9888c9d485efa323,
+normal4ed7bba54395b278311edfddd2db1ef5bc16a35c22b452183220460a15836340,
+OPT0/debug0/assertoverflowON,11Cargo roles12physical. Full final guards equal;
+sourceguard RELEASED. Long87 preservation and remaining6integrationtargets UNRUN.
+Owned runtime integrationPASS; actualJava productionfixture0 and generatedcrate
+compile0/invalid0 (previous12→2→0), but actualRustexecution returns14. This proves
+all preceding fixture conditions passed, including fresh-array aliases/independence/
+empty identities, mapper draw/error and root/middle close cases; latercases unrun.
+ scratch /tmp/new_java2rust_batch_owned_primitive_stream_production_1794521518448696501/out
+Raw source: changing Vec<i64>; unique=JavaStream::from_iter(changing.iter().cloned())
+.distinct_result; changing[2]=1; unique.count wrong. Eager snapshot loses live array.
+
+New aliasing audit across full storage/birth path before further fixes:
+ A: stored-stream domains only peel genericStream map/filter; directArrays root
+ retention incorrectly occurs only after destination.child([0]) exists. Primitive
+ streams have no genericargs/child, so even directbirth can miss retainedroot.
+ C runtime2b6b5d40: from_iter eagerlycollects; from_array reads current elements with
+ shortloans but mustget ORIGINAL sharedheader. Cloned/moved Vec cannotpreservealiases.
+ Legacy from_array Factory has no native characteristics/exact-size credit. Decide
+ typed-array traversal from concrete observablecount/spliterator semantics; don't
+ claim full metadata while retaining the gap. Root demand must precede payload
+ projection; callbacks/source/root domains stay distinct, no array↔stream alias.
+B owns coherent implementation after plan; A usage/storage and C runtime audit
+were read-only, no new translation/build. Goal active, no acceptance or commit.
+
+Latest a105-r3 READY: canonical lower06545f6c exactly reconstructs frozen0f5d
+plus ONLY owner-boundary489a5afa and source-callee/native-birth80a711be patches.
+Final BReady29f83d47 and independent peers A60d1ace6/C8279899b all6files match.
+Owner signature display uses selected declaration canonical name without altering
+lookup/emission identity; emitted-key inventory remains separate from Java lookup.
+Resolved source path byteexact; declared and inferred Named VALUE receivers incl
+implicit factory remain supported. Untyped Unknown(rawVar) cannot become global
+source TYPE authority. Native Arrays birth requires selected actual native owner;
+source, VALUE/typebinder shadows retain their existing source/value paths.
+One new actual prepared-context unit covers native double[] slot birth, source
+Shadow factory once, VALUE families and shadow negatives. Syntax/diffcheck PASS;
+new executable verification remains UNRUN until this epoch launches/completes.
+
+ a105-owned-stream-production-batch-root-r3
+153unique libraries =132exact+21prefix;66early+87later. Same7integrationtargets/
+15hostcases +11carriercontrols;19commands ifcomplete. Root state is authoritative
+for launch/handle/frozen manifest. Main source/docs/staging guard must remain through
+terminal+independent postseal; prior3417/65509failures remainfailed. No commit yet.
+Known admission limit recorded: wildcard-only native Arrays lookup maydecline the
+intrinsic because existing java.util wildcardalias installation lacksArrays. Complete
+modeledJava19 namecatalog containsArrays (lexical evidence, notABI); this valid-source
+coverage needs a coherent follow-up, not a supported-path or measuredfailure claim.
+Finalall8goal unchanged incl referenceObject[]/generator support and everyAPI family.
+
+Latest measured a105-r2 checkpoint: normalcc22/source0f5d compiled PASS;
+root3417 DIRECTREAP1 at earlytests:63PASS/2FAIL of65. Final guards equal. Original
+87long library preservation and main integrations didnotrun in that parent epoch.
+Two existing owner contracts require correction: semantic signature owner a.Util
+was reduced to symbol keyUtil; emitted-key inventory predicate was conflated with
+Java lexical lookup (AItem without caller). Assertions remain unchanged. Private
+correction1df046ff / patch489a5afa is being integrated by B into lower only.
+
+Root65509 DIRECTREAP1 supplemental with EXACTcc22 artifacts: owned runtimecasePASS,
+carrier11PASS; actualJava fixturePASS but generatedproduction still2Rusterrors,
+invalidpattern0 (old484 had12errors/invalid1). Both remaining errors: imported
+Arrays.stream(double[]) emits bare Arrays::stream and resolves source Shadow.Arrays
+(&[i64]→JavaStream<i64>). Raw-before-strip alreadywrong; merger is notthecause.
+ a105-owned-production-integration-root-r1/results.json
+ scratch /tmp/new_java2rust_batch_owned_primitive_stream_production_1794519081104262598/out
+Both guards equal; sourceguard RELEASED, no acceptance/commit. Source-callee discovery
+still treats Unknown(rawVarArrays) as global source leaf and can veto correct native
+array birth, bypassing scoped selector. Audits agree, dynamicresolved/shape branch
+notinstrumented: A0fe3b997 and Bstatictrace. A now preparing focused actualslot-level
+regression +private scoped TYPE/external/VALUE discovery patch. Resolved exact
+owner and actual declared VALUE paths must survive; no globalleaf recovery from
+Unknown(rawname), no source factory sideeffect suppression. B sole canonical writer.
+
+C2 atomicconsumer read-only checkpoint8c4d9ee2 identifies raw-vs-candidate anonymous
+lease ordering and local-class identity bridge; C2 stillprivate/no consumer. F7
+prototype282b8619 sealed/private/uncompiled; root/base1038 unchanged. F4 prototype
+9affaeb3 remainspaused. None is canonical admission. Next a105-r3 needs both namespace
+corrections +actualsource-veto regression before fresh same fullgates.
+
+a105 root60929 compile FAIL preserved: six E0716 test-fixture lifetime errors,
+no tests executed; final source/cache/control guards equal. Root correction changes
+ONLY source_fallback_test_lexical_context signature from LowerCtx<'static> to generic
+LowerCtx<'a>; body, assertions and every production byte remain exact frozen1038.
+Machine proof: a105-test-fixture-lifetime-root-correction/CORRECTION.json.
+Fresh successor prepared a105-owned-stream-production-batch-root-r2 with identical
+152/65+87/15/11 gates and early-feedback order. It must mint its own actual artifacts;
+failed60929 and Ready13f757ef are not retagged. Final Ready/peer scope applies unchanged
+production plus explicit TESTONLY root addendum. Root state records authoritative run.
+
+Latest prepared checkpoint — source152 contract batch READY; runtime UNRUN
+
+Final B Ready13f757ef is immutable: stage ingress covers discarded/nested calls;
+ToArray carries exact primitive-owner/component descriptor and one fresh native
+array root; borrowed items materialize once and callback conversion uses recorded
+physical shape. Reference Stream.toArray remains explicitly unsupported pending
+Object[] erasure/upstream header retention; it is still part of final all8goal.
+A R3 namespace fix now integrated: exact VALUE namespace before hiding, cached
+original method/constructor/field/type unit imports, declaring-field scope and
+positive exact-primary membership for originless fallback. Both final peers CLEAR:
+ A052236b1 namespace/unit origins, Cb02b50df primitive/fresh/reference gates.
+All6source descriptors match Ready. Four Rust syntax checks+diffcheck PASS only;
+no fresh Cargo/runtime success claimed yet. Code and all scratch remain uncommitted.
+
+Prepared .tmp/commons-sweep/s41/a105-owned-stream-production-batch-root-r1
+152 unique library tests =132exact (87previous+45affected owner tests)+20prefix.
+Order:65early (45owner+20prefix), actualOwned2 integration cases,87other library
+preservation, remaining6integration targets/13cases,11carriercontrols. Total19
+commands if successful. All original gates retained; knownfailed source484 epoch
+remains FAIL. Expected source2985/1785Java; actual producer recorded only after
+actual11Cargo roles/12physical compile proof. Root state file records live launch.
+Wholemain guard must stay active through terminal and independent postseal before
+updating docs/staging/committing. No optimized corpus producer for these fixes yet.
+
+Current checkpoint — frozen484 batch compiled; generated primitive fixture FAIL
+
+Goal ACTIVE, no full corpus acceptance and no commit of current batch.
+Root28450 DIRECTREAP1: actual11 Cargo roles/12physical, OPT0/debug0/assertions and
+native overflow checks ON;96library contractsPASS. Anonymous7/captured2/erased1
+integrationsPASS; owned runtime integrationPASS, generatedproduction integrationFAIL.
+Actual producer4840481aa3dcbe2600e3c70d9d8cd7c4c5e39e79866f272e9f0f3bd595781b6e,
+source0279df90ed3c647c625588e561495bfb1bc7327afa3ae77b1abc43586f7e3087 (2985/1785Java).
+Full guards equal. a104-rng-stream-stage-contract-batch-root-r2/results.json preserved.
+Root91852 DIRECTREAP0 a104-rng-stream-remaining-integration-root-r1 verifies remaining
+rootbirth1/rawheader1/selfinterface1 +11carriercontrols with EXACTsameartifacts;
+guards equal. This supplements failed batch; does not retag itPASS. Mainguard RELEASED.
+
+Actual generated production fixture12Rusterrors +1invalidpattern remain. Independent
+original Java fixturePASS. Audits split by semantic contract, not method aliases:
+ B eda18eac:6stageingress errors (discarded/nested stage bypass), borrowed primitive
+ ToArray Vec<&i64>, identity-map ignores recordedCopy shape and double-dereferences.
+ C: exact fresh primitive ToArray must carry true JavaArray type and birth receipt;
+ existing fresh native wrapper then adapts root exactlyonce to solved Rc/Arc domain.
+ ObjectStream<Integer>.toArray() is Object[], never int[] by physical item/targetguess.
+ A 4f13b2be:imported Arrays rebound to nested source Shadow.Arrays (2mismatches),
+ qualified Shadow.Arrays.calls loses static type-owner path (undefined shadow).
+ Single lexical/import/source-member binding must replace raw-leaf fallback.
+ B owns canonical stream.rs/stream_lowering.rs and sole lower.rs integration; A private
+ owner-binding patch, C exact fresh-root snippet +returned-array alias fixture controls.
+ No source exclusions/fixture renames/no-op methods/generic allocation guard waivers.
+
+Private expression authority C2 fullparent root31502 DIRECTREAP0:
+ a104-expression-parent-contracts-root-r2/results.json, SHA2820ccd555f3d18b9c88e9875920998a31c654595f780398a40aad15e8ab950b
+ Actual1libtestrole/1physical,9testsPASS(6core equivalence,1realowned replay,2CST witness),
+ fullsource/cache/frozenC2/artifact guards equal. NO normalproducer or binderconsumer.
+ Source9fbdd4dd9404524b7966e413c22309b87cee857117955838312dcfc1a1329ac2 (2988).
+ Root4660 R1 compiledPASS/8PASS1TESTONLYassertionFAIL; R2 machine-proves only changed
+ expected raw JavaType::String in stronger nestedNew assertion. Allproductionbytes
+ sameR1; original6C2files immutable. C2consumer/all8association still OPEN.
+
+F4 privatecompositional inherited factory prototype PAUSED9affaeb3 (uncompiled,
+DO_NOT_ADMIT). F7 child-frame plan2dd90827 paused before code edits. Parallel plan
+ e532c879: actualsource splits lackORDERED, true workers/splits required; old count/
+ distinctoracle alone insufficient. Both remain outside current accepted behavior.
+Next verification should run cheap newcontracts and generatedstream integration
+before full preservation, retaining every required gate with earlier failure feedback.
+
+Next a105 verification prepared, NOT launched: source entry/array fix integrated
+by B with A R2 owner-binding hunks; syntax checks only, current code not accepted.
+ a105-owned-stream-production-batch-root-r1
+Selection adds45 existing owner/context/static/value/package tests. Root26473
+DIRECTREAP0 proves all45PASS on frozen484 library/source0279 with source/cache/
+artifact guards; a105-static-owner-preservation-baseline-root-r1/results.json.
+New controller runs newprefix +these45 affected tests early, actualOwned2 next,
+then untouched87 library preservation +remaining6 targets/13cases +11carriercontrols.
+All selected sets must be disjoint/exhaustive; total19commands, no gate removed.
+Expected151 libraries before A tinyR3; final counts/prefixes remain TBD untilReady.
+
+A private R2 Ready838d4c53 integrated as hunks into canonical resolve/lower only;
+six old empty-frame fixtures now have real source/import/caller symbols, retaining
+all overload/cache assertions. Additional scoped R3 must cover original constructor,
+field and declaring-type unit imports (not merged primary imports), VALUE-only
+field selection BEFORE hiding, exact Java case, and TYPE pseudo-field exclusion.
+B is sole canonical writer for resolve/lower/stream/stream_lowering; C owns the
+primitive fixture cdc669ab (original JDK19 compile0/run0 twice, e5668a50), host2 unchanged.
+A R3 is private; final integration/Ready/peer remain pending. No broad build/emission.
+
+Reference ObjectStream.toArray0 remains explicitly unsupported at shared entry,
+plan and render to prevent T[] fabrication. Full Object[]/generator support is OPEN:
+ C architecture c27dea0e requires upstream JavaBoxedInteger/source-header retention,
+ element erasure, fresh Object[] root/class/store/cast/clone semantics. Do not infer
+ reference-array component from physical scalar or assignment target. Bounded C
+ core/gate peer56a8a4a5 has recorded pre-final hashes; final Ready binding stillpending.
+Independent a105 checker template bc6ddd2b is PREPARED ONLY with NULL execution
+bindings. It must not run before authoritative root terminal exit0 and finalpins.
+
+Prior checkpoints below are historical and superseded where results differ.
+
+Current work — RNG batch compiled; regression failures preserved, corrections underway
+
+Goal ACTIVE. Root session63967 DIRECTREAP1, a103-rng-owned-contract-batch-root-r1:
+actual compilation PASS, 11 Cargo roles /12 physical artifacts, OPT0/debug0 with
+assertions and overflow checks ON. Library contracts94PASS/2FAIL of96. Both new
+current_self_interface_header units assumed BoxedDyn but actual fixture solved
+ReferenceDynTrait(sync:true). Do not force solved slot to match the assertion.
+Actual frozen normal producer SHA785a1f1a6684d7195409dc7615dadd97d40915f55fb6cfaa0d26e439099bef7a,
+path a103-rng-owned-contract-batch-root-r1/target/debug/new-java2rust.
+This is a test candidate, not the historical OPT1 corpus producer180d/source79d.
+
+Root supplemental session42671 DIRECTREAP1, separate preserved report:
+ a103-rng-owned-contract-integration-continuation-r1/results.json
+Uses exact R1 compiled artifacts without rebuild. All source/main/artifact/cache
+bookends equal; parent library failures remain unchanged. Earlier integrations:
+raw-root-header1, anonymous-field/constructor7, captured-location2, erased-override1
+PASS. Frozen shared-carrier controls11PASS. New root-birth1 and self-interface1
+fail before Java compilation because inline Oracle paths do not exist on disk.
+Owned primitive stream2FAIL: original Java run() returns6 at ancestor-close
+expectation (not Rust parity); minimal runtime inventory generates13 Rust errors,
+all missing JavaLocalSpliterator/JavaSpliteratorAccess support. Diagnose closure,
+never pad input inventory or replace Java behavior to make a test pass.
+
+All guarded processes above terminal; main source guard RELEASED. Root added durable
+RootAllocationBirthOracle.java and include_str reference; its independent JDK19
+oracle already passed stdout0 under a103-root-birth-independent-oracle-diagnostic.
+A owns fixture-only correction of self-interface tests: genuine inherited interface
+contract (as RNG), instance retained aliases instead of static Sync demand, actual
+solved Shared/view and Mutable/probe receiver signatures, durable independent Oracle.
+Private proposal253b3370 passed original Java; revised Rust tests not yet run.
+B diagnoses stream Java expectation and missing runtime-support closure before edits.
+No current-batch acceptance or commit; require corrected focused/runtime verification.
+
+C expression authority remains PRIVATE, full parent integration/consumer uncompiled.
+R2 private work addresses current context/census/path/role replay binding and explicit
+constructor type-argument witness order. Need actual instance-initializer census.
+F4 default factory, F7 marker lambda and real parallel stream support remain open.
+
+Additional actual corpus prerequisite: static normalized census of all1026 unique
+production units (1073 memberships/all8 closures,4257pinfiles/136Rustinputs guarded)
+found exactly2 instance initializer blocks: AnnotationUtils.java:54 in Lang3.17
+and Text's exactLang3.14 dependency. Each configures anonymous ToStringStyle with
+10 setter calls. Current IR omits instance blocks; full expression proof must reject
+rather than lose them. Need source-order field/block initialization, superclass and
+this()/super() delegation exactlyonce plus owned original initializer-frame mapping.
+No records/compact constructors found. Private audit is not emitted/parity acceptance.
+
+Revised fixture diagnostic CLOSED root20724 DIRECTREAP0:
+ a103-corrected-fixture-frozen-library-diagnostic-r2/results.json
+Standalone rustc host tests linked exact frozen R1 matching library and normal785
+producer; no translator rebuild/no new-main acceptance. Both corrected self-interface
+and nullable-root integrations PASS, each actual original Java plus Rust editions
+2021/2024 observers. Selected fixtures/common/scripts/frozen artifacts/cache guarded.
+R1 diagnostic host compilation failed only omitted Cargo compile-time environment;
+R2 supplied actual CARGO/CARGO_BIN_EXE, preserving R1 failure. Revised lower unit
+setup still awaits full new batch. B close oracle actual JDK confirms root/middle/
+leaf distinction for supplier and spliterator sources, aliases and global once-only
+handlers; runtime stage/root model and general Access support closure underway.
+
+Next coherent verification prepared (NOT yet accepted):
+ a104-rng-stream-stage-contract-batch-root-r2
+96 library cases,15 integration host cases,11 frozen carrier controls; includes
+both durable Oracle Java files (8explicit extras, expected2985files/1785Java).
+New general runtime closure emits exact SpliteratorAccess asset once before Stream
+if neither local nor facade items already contain it. JavaStream uses per-stage
+alias flags and shared root-source closure, propagating root identity through all
+7 linking constructors. Runtime close handlers have once-global/suppression controls;
+source Java onClose admission and same-Throwable identity remain OPEN, not credited.
+B actual Javafixture oracle0443864a and isolated runtimef2770cd7 PASS. Actual785
+fresh bounded generation0d611a4e observes Draw::next(&mut self), Box<dyn Draw>,
+Fn owned mapper and mutable callback argument. That actual body separately stages
+a cloned header into a mutable call receiver, so don't claim parammut was proven
+necessary by this case; predicate unit +emitted Mutable/Box path are distinct credit.
+A current self-interface corrected runtime passed with actual aliases/reentry;
+new solver-specific library unit setup awaits the next frozen build.
+
+The following prelaunch plan is historical; execution results above supersede it.
+
+Current work — combined RNG owning-header/stream/nullable birth batch READY
+
+Goal ACTIVE; no new acceptance claim. Main code contains exact this-to-interface
+header precedence, nullable root-local carrier normalization (Java Nullable only),
+sequential stored primitive map/filter/terminal stages and integral-only distinct.
+Existing source-controlled Arrays factory is retained; owned traversal preserves
+size/bulk/error behavior, alias/link/close state and target array allocation. A
+synthetic owned-box callback argument becomes mutable only for its actual selected
+mutable receiver ABI. Shared/borrowed/static modes remain separate. No FnMut or
+parallel no-op fallback. Literal !Clone of generated payload is not claimed;
+actual header pointer/scalar/array aliases are tested. F5 actualold180d minimal
+nullable-source reproduction is under a103-root-allocation-nullable-diagnostic;
+normal/captured/nested nonnullable controls were correct. Genuine Optional<Root>
+and raw subclass checked downcasts are separate controls, not global overrides.
+
+Fresh a103-rng-owned-contract-batch-root-r1 is prepared for96 unique library tests
+(87 passed preservation union +9new),7 integration targets/15cases and11 frozen
+merger subprocess controls. ExpectedactualCargo11roles12physical, OPT0/debug0/
+assertions+overflowON, source2983files/1783Java (2977tracked+6explicitnew fixtures/tests).
+Actual normal+matching library will be recorded only after compiler output proves
+those artifacts. No new OPT1 corpus producer/wholecorpus credit from this testbatch.
+Controller peer89b380b7 CLEAR; current-source guards start only at actual launch.
+ROOT-CURRENT-STATE.json records authoritative launch/exit. Source checks are syntax/
+static only until execution; all included Java/Rust runtime tests remain pending.
+
+Numbers collector73573 CLOSED DIRECTREAP0: ALL7 steps PASS,5171 exact Java/Rust rows
+(Gamma333,Combinatorics1837,Field121,Core2,Fraction1560,BigFraction1318) plus complete
+Fraction17unit translation. Independent B postreap28265 DIRECTREAP0 replays original
+strict controller/claims/cache/source/pins/output/target/producers/scopes/parity:
+ a103-numbers-final-postreap-B-r2/POSTSEAL.json
+ SHAd6cc5b6c37d93b4a490f8e9a60d8b7ce913a8e3f742c135889047577c21c2de4
+ OWNER c1cfa3e9; rootcollectowner a6d468d2. Actual180d/source79d OPT1normal2roles3,
+complete1861CargoHome,23518claims/33historicalsources verified. Field-only ownedTYPE
+wrapper plus actualchildproof retained, sixothers strictdefault. R1checker fieldmode
+assumption failure preserved separately; no parent/source changes. These confirm
+tested Numbers milestones/preservation, not whole Commons Numbers component/API.
+
+Parallel streams, inherited-default managed factory provenance, lambda marker lift
+and complete original expression-site consumer wiring remain open. C private proof
+prototype/helper19-field rows now executable in isolation; full parent association/
+consumer compilation and all-eight delivery are unverified. All scratch/pinned/
+build data stay outside commits. Prior verified checkpoint follows.
+
 Latest verified checkpoint — parser shapes and shared carrier assembly PASS
 
 Goal ACTIVE; no new corpus acceptance. Named-local batch remains committed98482ed.

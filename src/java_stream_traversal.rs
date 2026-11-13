@@ -137,6 +137,41 @@ impl JavaSyncStreamCounter {
     }
 }
 
+/// Capture the original Java array allocation, not a snapshot of its values.
+/// The cursor owns only a header and fixed bounds. Each element copy completes
+/// before entering a Java callback, which may mutate a later array element.
+pub fn java_owned_traversal_from_array<T, B>(values: B) -> JavaLocalStreamTraversal<T>
+where T: Clone + 'static, B: JavaArrayReadInput<T> + 'static {
+    let length = values.java_arrays_length().expect("non-null Java array stream");
+    let values = std::rc::Rc::new(values);
+    let position = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let size_position = position.clone();
+    let advance_position = position.clone();
+    let advance_values = values.clone();
+    JavaLocalStreamTraversal::from_operations(
+        // Arrays.spliterator: ORDERED | IMMUTABLE | SIZED | SUBSIZED.
+        // IMMUTABLE describes the fixed array structure, not frozen elements.
+        0x4450,
+        move || Ok(Some((length - size_position.get()) as i64)),
+        move |sink| {
+            let index = advance_position.get();
+            if index == length { return Ok(false); }
+            advance_position.set(index + 1);
+            let value = advance_values.java_arrays_element(index);
+            sink.accept_result(value)?;
+            Ok(true)
+        },
+        move |sink| {
+            let start = position.replace(length);
+            for index in start..length {
+                let value = values.java_arrays_element(index);
+                sink.accept_result(value)?;
+            }
+            Ok(())
+        },
+    )
+}
+
 // Cache complete wrappers, not identity-only relabels. A retained callback
 // keeps its original downstream and per-wrapper delivery state. The small
 // guard covers only native allocation/header copies, never Java callbacks.
@@ -417,6 +452,17 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
                 bulk_parent.bulk_unprepared(checked)
             },
         )
+    }
+    /// One set belongs to the complete sequential pipeline, not to a sink or
+    /// cursor call. The set loan ends before forwarding an element downstream.
+    fn distinct_integral_owned(&self) -> Self
+    where T: Copy + Eq + std::hash::Hash {
+        let seen = std::cell::RefCell::new(std::collections::HashSet::<T>::new());
+        let mut stage = self.filter_owned(move |value| Ok(seen.borrow_mut().insert(*value)));
+        // filter_owned removes SIZED and SUBSIZED. A downstream count must
+        // traverse rather than reuse the source's original exact size.
+        stage.characteristics |= 0x0001;
+        stage
     }
     pub fn limit_owned_result(&self, maximum: i64) -> Result<Self, JavaException> {
         if maximum < 0 {

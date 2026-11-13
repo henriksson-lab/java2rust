@@ -7844,6 +7844,64 @@ fn record_source_callback_value_storage(
     }
 }
 
+/// Retain only the source allocation captured by a native stored pipeline.
+/// Array roots, stream protocol roots and yielded child values are distinct.
+/// In particular, primitive streams have no synthetic generic child path.
+fn record_native_stream_backing_retention(
+    expr: &Expr, destination: &NativeCollectionStorageSlot,
+    facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return; };
+    let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
+    if resolved.as_ref().is_some_and(|call| crate::call_plan::java_type_owner_is_parsed_source(
+        &call.declaring_type, &storage_types, context.facts)) { return; }
+    if let Expr::Var(api) = receiver.as_ref()
+        && ((name == "stream" && crate::stdlib::canonical_external_receiver_type_key(api) == "Arrays")
+            || (name == "of" && crate::stdlib::canonical_external_receiver_type_key(api) == "Stream"))
+        && storage_types.local_type(api).is_none() && storage_types.field_type(api).is_none()
+        && !storage_types.is_type_parameter_name(api)
+        && !crate::call_plan::java_type_owner_is_parsed_source(api, &storage_types, context.facts)
+        && let [array] = args.as_slice()
+    {
+        let array_types = native_storage_type_env(&[array], facts, owner, &storage_types, context);
+        let ty = native_storage_expr_type(array, facts, owner, &array_types, context);
+        if matches!(crate::types::without_nullable(&ty), JavaType::Array(_))
+            && let Some(root) = native_collection_storage_slot(array, facts, owner, &array_types, context)
+            && !facts.native_collection_retention_requirements.contains(&root)
+        { facts.native_collection_retention_requirements.push(root); }
+        return;
+    }
+    let receiver_ty = native_storage_expr_type(receiver, facts, owner, &storage_types, context);
+    let receiver_ty = crate::types::without_nullable(&receiver_ty);
+    let JavaType::Named { name: receiver_owner, .. } = receiver_ty else { return; };
+    if (crate::stdlib::canonical_external_receiver_type_key(receiver_owner) != "Stream"
+        && crate::call_plan::PrimitiveStreamKind::for_owner(receiver_owner).is_none())
+        || crate::call_plan::java_type_owner_is_parsed_source(receiver_owner, &storage_types, context.facts)
+    { return; }
+    let stage = (matches!(name.as_str(), "map" | "filter" | "mapToInt" | "map_to_int"
+        | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double") && args.len() == 1)
+        || (name == "distinct" && args.is_empty() && crate::stream::native_integral_stream_type(receiver_ty))
+        || (name == "limit" && args.len() == 1)
+        || (name == "sequential" && args.is_empty());
+    if stage {
+        // Each linked stage retains its callback environment even when a
+        // later stage changes the scalar payload or has no generic child.
+        if let Some(callback) = args.first().filter(|_| matches!(name.as_str(), "map" | "filter"
+            | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double")) {
+            if let Expr::Lambda { params, body } = callback {
+                record_native_lambda_environment(params, body, destination, facts, &storage_types, context);
+            } else if let Some(callback) = native_collection_storage_slot(callback, facts, owner, &storage_types, context) {
+                let edge = (callback, destination.clone());
+                if !facts.native_callback_environment_domains.contains(&edge) {
+                    facts.native_callback_environment_domains.push(edge);
+                }
+            }
+        }
+        record_native_stream_backing_retention(receiver, destination, facts, owner, &storage_types, context);
+    }
+}
+
 /// Stored stream stages retain callback and yielded reference domains even
 /// when no terminal is present in the expression being assigned or returned.
 fn record_stored_stream_stage_domains(
@@ -7863,7 +7921,8 @@ fn record_stored_stream_stage_domains(
     else {
         return false;
     };
-    if !matches!(name.as_str(), "map" | "filter") || args.len() != 1 {
+    if !matches!(name.as_str(), "map" | "filter" | "mapToInt" | "map_to_int"
+        | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double") || args.len() != 1 {
         return false;
     }
     let storage_types = native_storage_type_env(&[receiver.as_ref()], facts, owner, types, context);
@@ -7876,7 +7935,8 @@ fn record_stored_stream_stage_domains(
     else {
         return false;
     };
-    if crate::stdlib::canonical_external_receiver_type_key(receiver_name) != "Stream"
+    if (crate::stdlib::canonical_external_receiver_type_key(receiver_name) != "Stream"
+        && crate::call_plan::PrimitiveStreamKind::for_owner(receiver_name).is_none())
         || crate::call_plan::java_type_owner_is_parsed_source(
             receiver_name,
             &storage_types,
@@ -7885,29 +7945,23 @@ fn record_stored_stream_stage_domains(
     {
         return false;
     }
-    let Some(source) =
-        native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
-            .and_then(|source| source.child(&[0]))
-    else {
-        return false;
-    };
-    let Some(target) = destination.child(&[0]) else {
-        return false;
-    };
-    if name == "filter" {
+    let Some(input_ty) = crate::types::stream_element_type(&receiver_ty) else { return false; };
+    let source = native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
+        .and_then(|source| source.child(&[0]));
+    let target = destination.child(&[0]);
+    // Primitive stream owners have no generic child slot. Their scalar input
+    // still determines the callback ABI, but never supplies a fake root/path.
+    // Callback captures belong to the resulting stream's environment.
+    if name == "filter" && let (Some(source), Some(target)) = (&source, &target) {
         record_functional_value_domain_transfer(
-            source.clone(),
-            target.clone(),
-            facts,
-            &storage_types,
-            context,
+            source.clone(), target.clone(), facts, &storage_types, context,
         );
     }
     if let Expr::Lambda { params, body } = &args[0]
         && let [param] = params.as_slice()
     {
         record_native_lambda_environment(params, body, destination, facts, &storage_types, context);
-        if let Some(binding) = &param.binding {
+        if let (Some(binding), Some(source)) = (&param.binding, &source) {
             record_functional_value_domain_transfer(
                 source.clone(),
                 NativeCollectionStorageSlot {
@@ -7924,8 +7978,8 @@ fn record_stored_stream_stage_domains(
         facts.callback_value_domains.insert(
             SourceLambdaBodyKey::for_lambda(body).domain_key(),
             NativeCallbackValueDomains {
-                result: (name == "map").then_some(target),
-                inputs: vec![source.ty],
+                result: (name != "filter").then_some(target.clone()).flatten(),
+                inputs: vec![input_ty.clone()],
             },
         );
         return true;
@@ -7934,7 +7988,7 @@ fn record_stored_stream_stage_domains(
         native_collection_storage_slot(&args[0], facts, owner, &storage_types, context)
     {
         for (input, path) in functional_value_domain_slots(&callback, Some(0), context) {
-            if let Some(input) = input.child(&path) {
+            if let (Some(input), Some(source)) = (input.child(&path), &source) {
                 record_functional_value_domain_transfer(
                     source.clone(),
                     input,
@@ -7944,7 +7998,7 @@ fn record_stored_stream_stage_domains(
                 );
             }
         }
-        if name == "map" {
+        if name != "filter" && let Some(target) = &target {
             for (result, path) in functional_value_domain_slots(&callback, None, context) {
                 if let Some(result) = result.child(&path) {
                     record_functional_value_domain_transfer(
@@ -7972,14 +8026,15 @@ fn record_stored_stream_stage_domains(
             callback_owner,
             callback_receiver.as_deref(),
             method,
-            std::slice::from_ref(&source.ty),
+            std::slice::from_ref(&input_ty),
             owner,
             symbols,
             &storage_types,
             context.facts,
         )
     {
-        if let [input] = call.arg_target_types.as_slice() {
+        if let [input] = call.arg_target_types.as_slice()
+            && let Some(source) = source {
             record_functional_value_domain_transfer(
                 source,
                 NativeCollectionStorageSlot {
@@ -7996,7 +8051,7 @@ fn record_stored_stream_stage_domains(
                 context,
             );
         }
-        if name == "map" {
+        if name != "filter" && let Some(target) = &target {
             let ty = call.return_type.clone();
             record_functional_value_domain_transfer(
                 NativeCollectionStorageSlot {
@@ -8007,7 +8062,7 @@ fn record_stored_stream_stage_domains(
                     ty: ty.clone(),
                     root_ty: ty,
                 },
-                target,
+                target.clone(),
                 facts,
                 &storage_types,
                 context,
@@ -8281,6 +8336,7 @@ fn record_native_value_domain_storage(
     context: &UsageAnalysisContext<'_>,
 ) {
     let destination=physical_raw_storage_destination(destination,facts,context);
+    record_native_stream_backing_retention(expr, &destination, facts, owner, types, context);
 
     // Native calls have no source method-return node. Their selected physical
     // nullable result still qualifies the destination, including a SAM's
@@ -8592,12 +8648,16 @@ fn record_native_value_domain_storage(
         receiver: Some(receiver),
         name,
         args,
+        resolved,
         ..
     } = expr
         && let Expr::Var(api) = receiver.as_ref()
         && ((name == "of" && crate::stdlib::canonical_external_receiver_type_key(api) == "Stream")
             || (name == "stream"
                 && crate::stdlib::canonical_external_receiver_type_key(api) == "Arrays"))
+        && types.local_type(api).is_none() && types.field_type(api).is_none()
+        && !types.is_type_parameter_name(api)
+        && !resolved.as_ref().is_some_and(|call| crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, types, context.facts))
         && !crate::call_plan::java_type_owner_is_parsed_source(api, types, context.facts)
         && let [array] = args.as_slice()
     {
@@ -8641,22 +8701,18 @@ fn record_native_value_domain_storage(
             return;
         }
         if matches!(array_ty, JavaType::Array(_))
-            && let Some(mut source) =
-                native_collection_storage_slot(array, facts, owner, &storage_types, context)
-            && let Some(target) = destination.child(&[0])
-            && let Some(child) = source.child(&[0])
+            && let Some(source) = native_collection_storage_slot(array, facts, owner, &storage_types, context)
         {
-            // A stream captures the original allocation but is a separate
-            // protocol object. Connect only its yielded value domain.
-            facts
-                .native_collection_retention_requirements
-                .push(source.clone());
-            source = child;
-            facts
-                .nullable_collection_storage_flows
-                .push((source.clone(), target.clone()));
-            if native_storage_value_type(&source.ty, &storage_types, context) {
-                facts.native_collection_storage_flows.push((source, target));
+            // Capture the original array even when the destination is a
+            // primitive stream with no generic yielded-value child slot.
+            if !facts.native_collection_retention_requirements.contains(&source) {
+                facts.native_collection_retention_requirements.push(source.clone());
+            }
+            if let (Some(target), Some(child)) = (destination.child(&[0]), source.child(&[0])) {
+                facts.nullable_collection_storage_flows.push((child.clone(), target.clone()));
+                if native_storage_value_type(&child.ty, &storage_types, context) {
+                    facts.native_collection_storage_flows.push((child, target));
+                }
             }
             return;
         }
@@ -18717,5 +18773,73 @@ class QualifiedUse {
         assert!(!unproven.source_method_usage(owner,method).unwrap()
             .binding_facts_for_param(&method.params[0]).unwrap().uses().contains(&BindingUse::RetainedByCall),
             "a source spelling without the actual capture fact cannot mint retention");
+    }
+}
+
+#[cfg(test)]
+mod retained_primitive_stream_backing_contracts {
+    use super::*;
+
+    #[test]
+    fn primitive_stored_stages_retain_array_roots_without_protocol_payload_aliases() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.Arrays;
+            import java.util.stream.LongStream;
+            import java.util.stream.DoubleStream;
+            class ArrayStreamRoots {
+                static void direct() { long[] values={1,2}; LongStream stream=Arrays.stream(values); }
+                static void distinct() { long[] values={1,2}; LongStream stream=Arrays.stream(values).distinct(); }
+                static void mapped() { long[] values={1,2}; LongStream stream=Arrays.stream(values).map(value->value+1).filter(value->value>0).distinct(); }
+                static void limited() { long[] values={1,2}; LongStream stream=Arrays.stream(values).limit(1).sequential(); }
+                static void converted() { double[] values={1,2}; LongStream stream=Arrays.stream(values).mapToLong(value->(long)value).distinct(); }
+            }"#);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut external = crate::stdlib::rust_stdlib_signature_facts();
+        external.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &external, &FactSet::default());
+        let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+        let signatures = crate::signature::solve_signatures_with_facts(&resolved.program, &representations, &semantic.usage, &semantic.facts);
+        let owner=&resolved.program.types[0];
+        for method in owner.members.iter().filter_map(|member| match member { Member::Method(method)=>Some(method),_=>None }) {
+            let usage=semantic.usage.source_method_usage(owner,method).unwrap();
+            let retained=usage.native_collection_retention_requirements();
+            assert!(retained.iter().any(|slot| slot.path.is_empty() && matches!(&slot.root,
+                NativeCollectionStorageRoot::Binding(binding) if binding.name()=="values")),"{}: {retained:?}",method.name);
+            assert!(!usage.native_collection_storage_flows().iter().any(|(source,target)| source.path.is_empty() && target.path.is_empty()
+                && matches!(&source.root,NativeCollectionStorageRoot::Binding(binding) if binding.name()=="values")
+                && matches!(&target.root,NativeCollectionStorageRoot::Binding(binding) if binding.name()=="stream")),
+                "an array root is not the stream protocol root");
+            let signature=signatures.method_signature(owner,method).unwrap();
+            let values=signature.locals().iter().find(|local|local.name()=="values").unwrap();
+            assert!(values.shape().native_allocation.shared(),"{} must retain the actual array header: {:?}",method.name,values.shape());
+            let stream=signature.locals().iter().find(|local|local.name()=="stream").unwrap();
+            assert!(crate::slot_shape::RustSlotShape::native_child_type_at_path(&stream.shape().java_ty, &[0]).is_none(),"no invented primitive stream child path");
+        }
+    }
+
+    #[test]
+    fn primitive_callback_captures_are_retained_independently_of_scalar_payloads() {
+        let parsed=crate::parser::parse_java_source(r#"
+            import java.util.Arrays; import java.util.stream.LongStream;
+            class ArrayStreamCaptures {
+                static LongStream run() {
+                    long[] values={1,2}; long[] captured={3};
+                    return Arrays.stream(values).map(value->value+captured[0]).distinct();
+                }
+            }"#);
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let mut external=crate::stdlib::rust_stdlib_signature_facts();external.extend_from(resolved.facts.clone());
+        let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&external,&FactSet::default());
+        let owner=&resolved.program.types[0];
+        let method=owner.members.iter().find_map(|member|match member{Member::Method(method)=>Some(method),_=>None}).unwrap();
+        let usage=semantic.usage.source_method_usage(owner,method).unwrap();
+        for name in ["values","captured"] {
+            assert!(usage.native_collection_retention_requirements().iter().any(|slot|slot.path.is_empty()
+                && matches!(&slot.root,NativeCollectionStorageRoot::Binding(binding) if binding.name()==name)),"{name}: {usage:?}");
+        }
+        assert!(usage.native_callback_environment_domains().iter().any(|(source,target)| source.path.is_empty() && target.path.is_empty()
+            && matches!(&source.root,NativeCollectionStorageRoot::Binding(binding) if binding.name()=="captured")),
+            "callback environment retention is distinct from scalar yielded-value storage");
     }
 }

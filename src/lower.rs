@@ -434,6 +434,7 @@ impl<'a> LowerCtx<'a> {
         )
         .with_external_index(self.external_index)
         .with_source_context(self.source_symbols, self.current_type)
+        .with_native_type_scope(native_shape_type_scope(self))
     }
 }
 
@@ -1314,6 +1315,11 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         if !uses_java_platform_facades && !uses_retained_collections {
             file.items
                 .push(crate::stdlib::java_iterator_runtime_support_item());
+        }
+        if !crate::stdlib::java_spliterator_access_core_is_present(&facade_support_items)
+            && !crate::stdlib::java_spliterator_access_core_is_present(&file.items)
+        {
+            file.items.push(crate::stdlib::java_spliterator_access_support_item());
         }
         file.items.push(java_stream_support_item());
     }
@@ -20425,7 +20431,7 @@ fn lower_stmt(
             }
             local_plan = anchor_interface_local_to_declared_trait(local_plan, ty, ctx);
             if matches!(
-                ctx.representations.representation_for(local_plan.java_ty()),
+                ctx.representations.representation_for(crate::types::without_nullable(local_plan.java_ty())),
                 crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. }
             ) {
                 // A local declaration is both a rendered storage slot and the
@@ -42834,6 +42840,9 @@ fn fresh_native_array_result_shape(
     else {
         return None;
     };
+    if let Some(shape) = crate::stream::fresh_primitive_stream_array_result_shape(expr, env.type_env(), ctx.facts) {
+        return Some(shape);
+    }
     // Cheap candidate pruning only. The selected target below still owns
     // native/source authority and the operation's fresh-allocation contract.
     if !matches!((name.as_str(),args.len()), ("toCharArray" | "to_char_array" | "toByteArray",0) | ("split",1|2))
@@ -44186,6 +44195,29 @@ fn lower_callback_lambda_expr_with_return_shape(
     )
 }
 
+// This changes the Rust binding of a by-value callback argument only. The
+// selected emitted trait ABI, not a method spelling or primitive descriptor,
+// determines whether dispatch needs a mutable borrow of its owned box.
+fn owned_callback_parameter_needs_mutable_binding(shape: &RustSlotShape, receiver: Option<ReceiverPlan>) -> bool {
+    shape.ownership == OwnershipShape::Owned
+        && matches!(shape.dispatch, DispatchShape::BoxedDynTrait { .. })
+        && receiver == Some(ReceiverPlan::Mutable)
+}
+
+fn synthetic_callback_parameter_requires_mut(
+    param: &LambdaParam, body: &LambdaBody, shape: &RustSlotShape, ctx: LowerCtx,
+) -> bool {
+    if param.binding.is_some() { return false; }
+    let LambdaBody::Expr(expr) = body else { return false; };
+    let Expr::Call { receiver: Some(receiver), args, resolved: Some(call), .. } = expr.as_ref() else { return false; };
+    if call.kind != CallKind::Instance
+        || !matches!(receiver.as_ref(), Expr::Var(name) if name == &param.name || name == &param.source_name) { return false; }
+    let Some((owner, method)) = emitted_source_callable_for_resolved_call(call, args.len(), ctx) else { return false; };
+    if owner.kind != TypeKind::Interface { return false; }
+    owned_callback_parameter_needs_mutable_binding(shape, trait_method_receiver_plan(
+        owner, method, ctx.support_local_type_program, ctx.signatures, ctx.representations))
+}
+
 fn lower_callback_lambda_expr_with_shapes(
     params: &[LambdaParam],
     body: &LambdaBody,
@@ -44265,6 +44297,8 @@ fn lower_callback_lambda_expr_with_shapes(
                 ctx.signatures
                     .local_binding_mutability_by_binding(ctx.current_local_shapes, binding)
             }) == Some(true)
+                || synthetic_callback_parameter_requires_mut(param, body,
+                    &callback_lambda_param_shape(param, index, param_shapes, ctx), ctx)
             {
                 pattern = format!("mut {pattern}");
             }
@@ -51158,44 +51192,8 @@ fn static_storage_owner_type_name(
 }
 
 fn source_type_name_from_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
-    // Java value bindings shadow type names in expression position.  Check
-    // this before accepting flattened/nested type aliases: a local such as
-    // `token` can otherwise be mistaken for the source type `Token`, turning
-    // `token.type` into the nested type `Token.Type`.
-    let mut root = expr;
-    while let Expr::FieldAccess(receiver, _) = root {
-        root = receiver;
-    }
-    if let Expr::Var(name) = root
-        && (env.local_type(name).is_some() || env.field_type(name).is_some())
-    {
-        return None;
-    }
-    if let Expr::Var(name) = expr
-        && let Some(nested) = source_nested_type_name_from_qualified_alias(name, ctx)
-    {
-        return Some(nested);
-    }
-    if let Some(owner) = static_value_of_owner_name(expr)
-        && let Some(alias) = env.type_env().static_type_alias(&owner)
-    {
-        return Some(alias.to_string());
-    }
-    if let Some(owner) = static_value_of_owner_name(expr)
-        && let Some(ty) = SourceContextOwnerKey::new(&owner).find_context_type(ctx)
-    {
-        return Some(ty.name.clone());
-    }
-    match expr {
-        Expr::Var(_) => static_storage_owner_type_name(expr, env, ctx),
-        Expr::FieldAccess(receiver, field) => {
-            let owner = source_type_name_from_expr(receiver, env, ctx)?;
-            let owner_ty = SourceContextOwnerKey::new(&owner).find_context_type(ctx)?;
-            nested_type_decl_by_receiver_alias_in_source_hierarchy(owner_ty, field, ctx)
-                .map(|nested| nested.name.clone())
-        }
-        _ => None,
-    }
+    let selected = selected_lexical_type_owner(expr, env, ctx)?;
+    ctx.source_symbols.has_source_type(&selected).then_some(selected)
 }
 
 fn nested_type_decl_by_receiver_alias<'a>(
@@ -53954,42 +53952,50 @@ fn static_owner_receiver_is_non_program_emitted_context(
     })
 }
 
+/// Resolve the original Java spelling before looking up emitted declarations.
+/// Source inventory aliases cannot turn a selected external import into source.
+fn native_shape_type_scope(ctx: LowerCtx<'_>) -> Option<crate::expr_shape::NativeTypeScope<'_>> {
+    use crate::expr_shape::{NativeTypeImportSource as Source, NativeTypeScope};
+    fn primary_source<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<Source<'a>> {
+        let (selected,unit)=find_context_type_and_program_by_key(ctx.program,&owner.name)?;
+        (std::ptr::eq(selected,owner) && std::ptr::eq(unit,ctx.program)).then_some(Source::Primary(ctx.program))
+    }
+    let declaring=ctx.current_field_initializer.map(|(owner,_)|owner).or(ctx.inherited_method_declaring_type);
+    let owner=declaring.map(|ty|ty.name.as_str()).or(ctx.current_type)?;
+    let source=if let Some((declaring_owner,field))=ctx.current_field_initializer {
+        match field.original_type_use.as_ref().map(|origin|origin.declaration())
+            .or_else(||declaring_owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())) {
+            Some(origin)=>Source::Declaration(origin),
+            None=>primary_source(declaring_owner,ctx)?,
+        }
+    }else if let Some(context)=ctx.current_method_decl.and_then(|method|method.original_type_context.as_ref()) {
+        Source::Callable(context)
+    }else if let Some(context)=ctx.current_constructor_decl.and_then(|ctor|ctor.original_type_context.as_ref()) {
+        Source::Callable(context)
+    }else if let Some(origin)=declaring.or_else(||SourceContextOwnerKey::new(owner).find_context_type(ctx))
+        .and_then(|ty|ty.source_names.as_ref()).and_then(|names|names.original_declaration.as_ref()) {
+        Source::Declaration(origin)
+    }else{
+        let selected=declaring.or_else(||SourceContextOwnerKey::new(owner).find_context_type(ctx))?;
+        primary_source(selected,ctx)?
+    };
+    Some(NativeTypeScope{lexical_owner:owner,physical_owner:ctx.current_type?,source,
+        provider:ctx.source_context_fallback_signature_cache})
+}
+
+fn selected_lexical_type_owner(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
+    let scope=native_shape_type_scope(ctx)?;
+    let imports=scope.imports()?;
+    ctx.source_symbols.selected_type_expression_owner_in_declaring_scope(
+        receiver,scope.lexical_owner,scope.physical_owner,env.type_env(),&imports)
+}
+
 fn static_owner_expr_candidates(
-    receiver: &Expr,
-    env: &ShapeEnv,
-    ctx: LowerCtx,
+    receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx,
 ) -> Vec<SourceContextOwnerKey> {
-    let mut owners = Vec::new();
-    if let Expr::Var(receiver_name) = receiver {
-        // Java's explicit single-type import is authoritative for an
-        // unqualified type expression. Context summaries can contain a
-        // same-simple-name peer (including a duplicate of an emitted source
-        // type), so their convenience aliases must not win this lookup.
-        if let Some(imported_owner) = ctx.program.imports.iter().find_map(|import| {
-            if import.is_static || import.is_wildcard {
-                return None;
-            }
-            let simple = import.path.rsplit('.').next()?;
-            (simple == receiver_name
-                || crate::parser::to_snake_case(simple) == receiver_name.as_str())
-            .then(|| import.path.clone())
-        }) {
-            push_unique_source_context_owner_key(
-                &mut owners,
-                SourceContextOwnerKey::new(imported_owner),
-            );
-        }
-        if let Some(alias) = env.type_env().static_type_alias(receiver_name) {
-            push_unique_source_context_owner_key(&mut owners, SourceContextOwnerKey::new(alias));
-        }
-    }
-    if let Some(owner) = same_package_static_owner_expr_candidate(receiver, env, ctx) {
-        push_unique_source_context_owner_key(&mut owners, owner);
-    }
-    if let Some(owner) = static_owner_expr_candidates_for_source_call(receiver, env) {
-        push_unique_source_context_owner_key(&mut owners, owner);
-    }
-    owners
+    selected_lexical_type_owner(receiver, env, ctx)
+        .filter(|owner| ctx.source_symbols.has_source_type(owner))
+        .map(SourceContextOwnerKey::new).into_iter().collect()
 }
 
 #[derive(Debug, Clone)]
@@ -54010,11 +54016,64 @@ struct SourceContextFallbackSignatureCache {
     /// result and perform subsequent overload selection as lookup-only work.
     isolated_type_plans: std::cell::RefCell<Vec<(TypeDecl, SignaturePlan)>>,
     isolated_owner_indices: std::cell::RefCell<HashMap<String, usize>>,
+    // Retain each Arc to prevent pointer reuse for the bounded lowering epoch.
+    // Cached failures stay failures; neither identity nor source checks are bypassed.
+    original_imports: std::cell::RefCell<HashMap<usize, (
+        std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>,
+        Option<Vec<ImportDecl>>,
+    )>>,
+    original_source_imports: std::cell::RefCell<HashMap<usize, (
+        std::sync::Arc<str>, Option<Vec<ImportDecl>>,
+    )>>,
+    #[cfg(test)]
+    original_source_import_parse_count: std::cell::Cell<usize>,
+    #[cfg(test)]
+    original_import_parse_count: std::cell::Cell<usize>,
+
     #[cfg(test)]
     isolated_solve_count: std::cell::Cell<usize>,
 }
 
+impl crate::expr_shape::NativeTypeImportProvider for SourceContextFallbackSignatureCache {
+    fn imports(&self, source: crate::expr_shape::NativeTypeImportSource<'_>) -> Option<Vec<ImportDecl>> {
+        use crate::expr_shape::NativeTypeImportSource;
+        match source {
+            NativeTypeImportSource::Callable(context)=>self.original_imports(context),
+            NativeTypeImportSource::Declaration(origin)=>self.original_source_imports(&origin.original_source_arc()),
+            NativeTypeImportSource::Primary(program)=>Some(program.imports.clone()),
+        }
+    }
+}
+
 impl SourceContextFallbackSignatureCache {
+    fn original_imports(&self, context: &std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>)
+        -> Option<Vec<ImportDecl>>
+    {
+        let key = std::sync::Arc::as_ptr(context) as usize;
+        if let Some((saved, imports)) = self.original_imports.borrow().get(&key) {
+            return std::sync::Arc::ptr_eq(saved, context).then(|| imports.clone()).flatten();
+        }
+        #[cfg(test)]
+        self.original_import_parse_count.set(self.original_import_parse_count.get() + 1);
+        let parsed = crate::parser::parse_java_source(context.original_source_text());
+        let imports = (!parsed.diagnostics.has_errors()).then_some(parsed.program.imports);
+        self.original_imports.borrow_mut().insert(key, (std::sync::Arc::clone(context), imports.clone()));
+        imports
+    }
+
+    fn original_source_imports(&self, source: &std::sync::Arc<str>) -> Option<Vec<ImportDecl>> {
+        let key = std::sync::Arc::as_ptr(source) as *const () as usize;
+        if let Some((saved, imports)) = self.original_source_imports.borrow().get(&key) {
+            return std::sync::Arc::ptr_eq(saved, source).then(|| imports.clone()).flatten();
+        }
+        #[cfg(test)]
+        self.original_source_import_parse_count.set(self.original_source_import_parse_count.get() + 1);
+        let parsed = crate::parser::parse_java_source(source);
+        let imports = (!parsed.diagnostics.has_errors()).then_some(parsed.program.imports);
+        self.original_source_imports.borrow_mut().insert(key, (std::sync::Arc::clone(source), imports.clone()));
+        imports
+    }
+
     fn isolated_plan(
         &self,
         canonical_owner: &str,
@@ -54580,16 +54639,27 @@ fn apply_static_fallback_reference_arg_shapes(
 }
 
 fn static_owner_receiver_is_emitted_program_type(
-    receiver: Option<&Expr>,
-    env: &ShapeEnv,
-    ctx: LowerCtx,
+    receiver: Option<&Expr>, env: &ShapeEnv, ctx: LowerCtx,
 ) -> bool {
-    let Some(receiver) = receiver else {
-        return false;
-    };
-    static_owner_expr_candidates(receiver, env, ctx)
-        .iter()
-        .any(|owner| owner.is_emitted_program_context(ctx))
+    let Some(receiver) = receiver else { return false; };
+    let mut root = receiver;
+    while let Expr::FieldAccess(owner, _) = root { root = owner; }
+    if matches!(root,Expr::Var(name) if env.local_type(name).is_some()
+        || env.type_env().field_type_exact(name).is_some()
+        || env.type_env().is_type_parameter_name(name))
+    { return false; }
+    let Some(written) = static_value_of_owner_name(receiver) else { return false; };
+    let selected = env.type_env().static_type_alias(&written).unwrap_or(&written);
+    let mut exact=Vec::new();let mut alias=Vec::new();let mut ignored_simple=Vec::new();
+    for declaration in &ctx.program.types {
+        collect_emitted_context_type_key_program_matches(declaration,ctx.program,selected,
+            &mut exact,&mut alias,&mut ignored_simple);
+    }
+    // This predicate recognizes an already selected emitted inventory key;
+    // it grants no Java lexical type lookup. Never fall back to Simple, even
+    // if Exact/Alias is ambiguous and a different unique leaf happens to fit.
+    if !exact.is_empty() { unique_context_type_program_match(&exact).is_some() }
+    else { unique_context_type_program_match(&alias).is_some() }
 }
 
 /// Puts a value recovered out of a borrow back behind its shared handle.
@@ -59365,6 +59435,40 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
             ));
         }
     }
+    // A nominal hierarchy member can also implement an interface. Its
+    // canonical object handle, rather than the hierarchy enum, implements
+    // that typed interface. Complete this exact header conversion before
+    // considering hierarchy-target carrier construction.
+    if target.ownership == OwnershipShape::Owned
+        && matches!(
+            ctx.current_receiver,
+            Some(ReceiverPlan::Shared | ReceiverPlan::Mutable)
+        )
+        && implemented_target
+        && let Some(handle) = ctx.current_self_handle
+        && let DispatchShape::DynTrait { trait_name }
+        | DispatchShape::BoxedDynTrait { trait_name } = &target.dispatch
+    {
+        // The same canonical receiver handle serves concrete, hierarchy,
+        // and interface return slots. Boxing a clone of the Rust borrow
+        // either produces Box<&Self> or copies the Java object; neither
+        // represents Java's `return this` identity.
+        let trait_path = crate::slot_render::parameterized_dyn_trait_path(
+            trait_name,
+            &target_ty,
+            &crate::effective_facts::EffectiveFacts::new(ctx.facts),
+            ctx.representations,
+        );
+        let boxed = boxed_dyn_trait_projection(
+            apply_clone_projection(RustExpr::Var(handle.to_string())),
+            &trait_path,
+        );
+        return Some(if target.optional_element_type().is_some() {
+            crate::coercion::option_some_projection(boxed)
+        } else {
+            boxed
+        });
+    }
     let target_uses_source_hierarchy_carrier = matches!(
         ctx.representations.representation_for(&target_ty),
         crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. }
@@ -59421,31 +59525,6 @@ fn lower_current_self_cast_for_slot(expr: &Expr, slot: &Slot, ctx: LowerCtx) -> 
             Some(ReceiverPlan::Shared | ReceiverPlan::Mutable)
         )
     {
-        if implemented_target
-            && let Some(handle) = ctx.current_self_handle
-            && let DispatchShape::DynTrait { trait_name }
-            | DispatchShape::BoxedDynTrait { trait_name } = &target.dispatch
-        {
-            // The same canonical receiver handle serves concrete, hierarchy,
-            // and interface return slots. Boxing a clone of the Rust borrow
-            // either produces Box<&Self> or copies the Java object; neither
-            // represents Java's `return this` identity.
-            let trait_path = crate::slot_render::parameterized_dyn_trait_path(
-                trait_name,
-                &target_ty,
-                &crate::effective_facts::EffectiveFacts::new(ctx.facts),
-                ctx.representations,
-            );
-            let boxed = boxed_dyn_trait_projection(
-                apply_clone_projection(RustExpr::Var(handle.to_string())),
-                &trait_path,
-            );
-            return Some(if target.optional_element_type().is_some() {
-                crate::coercion::option_some_projection(boxed)
-            } else {
-                boxed
-            });
-        }
         // A `_with_outer` companion carries the canonical Java object handle.
         // Passing `this` to a slot of the same concrete class must preserve
         // that handle rather than cloning the borrowed Rust payload into a
@@ -77293,6 +77372,16 @@ fn catalog_emitted_source_static_owner(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
+    // A selected static declaration remains authoritative even for Java's
+    // legal static-call-through-value syntax. This guard constrains only
+    // unresolved type-spelling recovery, never evaluation of that receiver.
+    let selected_static_source = resolved.filter(|call| call.kind == CallKind::Static)
+        .is_some_and(|call| ctx.source_symbols.has_source_type(&call.declaring_type)
+            || ctx.source_emission.rust_owner(&call.declaring_type).is_some());
+    if !selected_static_source && receiver.is_some()
+        && receiver.and_then(|receiver| selected_lexical_type_owner(receiver, env, ctx))
+            .map(|owner| ctx.source_symbols.has_source_type(&owner)) != Some(true)
+    { return None; }
     if receiver
         .and_then(|receiver| static_owner_expr_candidates_for_source_call(receiver, env))
         .is_some_and(|owner| {
@@ -77449,6 +77538,18 @@ fn retarget_emitted_source_static_owner_identity<'a>(
             // with the same leaf is not visible in this compilation unit.
             return target;
         }
+    }
+
+    // A selected external owner is a terminal namespace decision. A same-leaf
+    // emitted nested type cannot retarget it through a global inventory lookup.
+    let selected_static_source = resolved.filter(|call| call.kind == CallKind::Static)
+        .is_some_and(|call| ctx.source_symbols.has_source_type(&call.declaring_type)
+            || ctx.source_emission.rust_owner(&call.declaring_type).is_some());
+    if !selected_static_source && receiver.is_some()
+        && receiver.and_then(|receiver| selected_lexical_type_owner(receiver, env, ctx))
+            .map(|owner| ctx.source_symbols.has_source_type(&owner)) != Some(true)
+    {
+        return target;
     }
 
     if let Some(owner) =
@@ -81667,11 +81768,44 @@ fn lower_iterator_stream_factory(
     Some((apply_result_value_policy_from_ctx(value, ctx), result))
 }
 
+fn lower_unrepresented_reference_stream_array(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<crate::coercion::LoweredExpr> {
+    crate::stream::native_reference_stream_array_is_unsupported(expr, env.type_env(), ctx.facts).then(||
+        crate::coercion::LoweredExpr::new(crate::unsupported::compile_error_expr(
+            "native reference Stream.toArray requires an Object[] element/identity representation; primitive scalar storage is not that descriptor"),
+            crate::conversion_plan::LoweredType::from_java(JavaType::Array(Box::new(JavaType::Named { name: "java.lang.Object".into(), args: vec![] }))))
+    )
+}
+
 fn lower_stream_expr(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<crate::coercion::LoweredExpr> {
+    if let Some(rejected) = lower_unrepresented_reference_stream_array(expr, env, ctx) { return Some(rejected); }
+    // Array-stream birth has eager evaluation/null semantics even when its
+    // result is discarded. Select the Java primitive owner from the actual
+    // source descriptor, using the same scoped native admission as slot birth.
+    if selected_native_arrays_stream_factory(expr, env, ctx)
+        && let Expr::Call { args, .. } = expr
+        && let [source] = args.as_slice()
+    {
+        let parent = native_array_call_target_shape(source, env, ctx);
+        if let JavaType::Array(component) = crate::types::without_nullable(&parent.java_ty)
+            && let JavaType::Primitive(primitive) = component.as_ref()
+            && let Some(owner) = match primitive {
+                PrimitiveType::Int => Some("java.util.stream.IntStream"),
+                PrimitiveType::Long => Some("java.util.stream.LongStream"),
+                PrimitiveType::Double => Some("java.util.stream.DoubleStream"),
+                _ => None,
+            }
+        {
+            let shape = RustSlotShape::for_storage(JavaType::Named { name: owner.into(), args: Vec::new() });
+            if let Some(value) = lower_escaping_stream_expr_for_slot(expr, env, &Slot::Assignment(shape.clone()), ctx) {
+                return Some(crate::coercion::LoweredExpr::new(value,
+                    crate::conversion_plan::LoweredType::Slot(Box::new(shape))));
+            }
+        }
+    }
     if let Some(each) =
         lower_platform_iterable_for_each_expr(expr, env, ctx.current_return_shape.is_some(), ctx)
     {
@@ -81686,33 +81820,42 @@ fn lower_stream_expr(
         args,
         ..
     } = expr
-        && matches!(name.as_str(), "map" | "filter")
-        && args.len() == 1
+        && ((matches!(name.as_str(), "map" | "filter" | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double") && args.len() == 1)
+            || (name == "distinct" && args.is_empty()))
         && crate::stream::native_stored_stream_source(receiver, env.type_env(), ctx.facts)
+        && !source_call_has_declared_implementation(expr, env, ctx)
     {
+        // Intermediate stages have the same eager linking/null/evaluation
+        // contract when discarded, nested under a terminal, or stored. Their
+        // successful value is a new owning stream header, independent of a
+        // destination slot. Derive the native owner before physical lowering.
+        let parent = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+        let parent_ty = parent.optional_element_type().unwrap_or_else(|| parent.java_ty.clone());
         let mut shape = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
-        if !matches!(&shape.java_ty, JavaType::Named { name, .. }
-            if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream")
+        let result_ty = shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone());
+        if !matches!(&result_ty, JavaType::Named { name, .. }
+            if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+                || crate::stdlib::primitive_stream_payload(name).is_some())
         {
-            if name == "filter" {
-                shape = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+            if matches!(name.as_str(), "filter" | "distinct") {
+                shape = parent;
+            } else if let Some(result) = crate::stdlib::known_external_method_return_type_for_receiver(Some(&parent_ty), name, args.len()) {
+                shape = RustSlotShape::for_storage(result);
             } else {
-                let callback =
-                    infer_expr_shape_with_context(&args[0], env, ctx.expr_shape_context());
+                let callback = infer_expr_shape_with_context(&args[0], env, ctx.expr_shape_context());
                 let callback_ty = callback.optional_element_type().unwrap_or(callback.java_ty);
                 if let JavaType::Named { name, args } = callback_ty
                     && let Some(result) = crate::stdlib::functional_interface_shape(
                         &crate::stdlib::canonical_external_receiver_type_key(&name),
-                    )
-                    .and_then(|sam| sam.return_type(&args))
+                    ).and_then(|sam| sam.return_type(&args))
                 {
-                    shape = RustSlotShape::for_storage(JavaType::Named {
-                        name: "Stream".into(),
-                        args: vec![result],
-                    });
+                    shape = RustSlotShape::for_storage(JavaType::Named { name: "Stream".into(), args: vec![result] });
                 }
             }
         }
+        shape.java_ty = shape.optional_element_type().unwrap_or_else(|| shape.java_ty.clone());
+        shape.ownership = OwnershipShape::Owned;
+        shape.view = ViewShape::Native;
         let slot = Slot::Assignment(shape.clone());
         if let Some(value) = lower_escaping_stream_expr_for_slot(expr, env, &slot, ctx) {
             return Some(crate::coercion::LoweredExpr::new(
@@ -81739,6 +81882,7 @@ fn lower_stream_expr_for_slot(
     slot: &Slot,
     ctx: LowerCtx,
 ) -> Option<crate::coercion::LoweredExpr> {
+    if let Some(rejected) = lower_unrepresented_reference_stream_array(expr, env, ctx) { return Some(rejected); }
     if let Some(lowered) = lower_escaping_stream_expr_for_slot(expr, env, slot, ctx) {
         if source_call_has_declared_implementation(expr, env, ctx) {
             return None;
@@ -81761,6 +81905,20 @@ fn lower_stream_expr_for_slot(
     lower_stream_plan(&plan, env, ctx, slot_target_shape(slot))
 }
 
+fn selected_native_arrays_stream_factory(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
+    let Expr::Call{receiver:Some(receiver),name,resolved,..}=expr else{return false};
+    if name!="stream" {return false;}
+    let Some(owner)=selected_lexical_type_owner(receiver,env,ctx) else{return false;};
+    crate::call_plan::native_static_owner_matches(&owner,"Arrays")
+        && !ctx.source_symbols.has_source_type(&owner)
+        && !crate::call_plan::java_type_owner_is_parsed_source(&owner,env.type_env(),ctx.facts)
+        && resolved.as_ref().is_none_or(|call|call.kind==CallKind::Static
+            && crate::call_plan::native_static_owner_matches(&call.declaring_type,"Arrays")
+            && !ctx.source_symbols.has_source_type(&call.declaring_type)
+            && !crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),ctx.facts))
+        && crate::expr_shape::native_array_stream_factory_shape(expr,env,ctx.expr_shape_context()).is_some()
+}
+
 fn lower_escaping_stream_expr_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -81777,7 +81935,8 @@ fn lower_escaping_stream_expr_for_slot(
     else {
         return None;
     };
-    if crate::stdlib::canonical_external_receiver_type_key(target_name) != "Stream"
+    if (crate::stdlib::canonical_external_receiver_type_key(target_name) != "Stream"
+        && crate::stdlib::primitive_stream_payload(target_name).is_none())
         || crate::call_plan::java_type_owner_is_parsed_source(
             target_name,
             env.type_env(),
@@ -81797,7 +81956,30 @@ fn lower_escaping_stream_expr_for_slot(
         return None;
     };
 
-    if let (Some(receiver), "map" | "filter", [callback]) =
+    if let (Some(receiver), "distinct", []) = (receiver.as_deref(), name.as_str(), args.as_slice())
+        && crate::stream::native_stored_stream_source(receiver, env.type_env(), ctx.facts)
+    {
+        let parent = infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context());
+        let element = crate::types::stream_element_type(&target_ty)?;
+        if !crate::stream::integral_stream_element(&element)
+            || !crate::stream::native_integral_stream_type(&parent.java_ty) { return None; }
+        let source_element = crate::stream_shape::infer_stream_source_element_shape_with_context(
+            receiver, env, ctx.expr_shape_context(), ctx.facts)?;
+        if source_element.java_ty != element { return None; }
+        let mut source_slot = parent.clone();
+        source_slot.ownership = OwnershipShape::Owned;
+        let mut value = lower_expr_for_slot(receiver, env, Slot::Assignment(source_slot), ctx);
+        if parent.optional_element_type().is_some() {
+            value = make_java_null_expect_catchable_in_propagating_ctx(unwrap_java_null_receiver_projection(value), ctx);
+        }
+        let value = apply_result_value_policy_from_ctx(
+            receiver_method_call_projection_exact(value, "distinct_result", vec![]), ctx);
+        let mut produced = target.clone(); produced.java_ty = target_ty;
+        produced.ownership = OwnershipShape::Owned;
+        return Some(apply_expr_to_slot_via_plan(value, produced, slot, ctx.facts));
+    }
+
+    if let (Some(receiver), "map" | "filter" | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double", [callback]) =
         (receiver.as_deref(), name.as_str(), args.as_slice())
         && crate::stream::native_stored_stream_source(receiver, env.type_env(), ctx.facts)
     {
@@ -81815,26 +81997,16 @@ fn lower_escaping_stream_expr_for_slot(
             input.view = ViewShape::Native;
         }
         let output = crate::types::stream_element_type(&target_ty)?;
-        let mut callback_shape = RustSlotShape::for_storage(JavaType::Named {
-            name: if name == "map" {
-                "java.util.function.Function"
-            } else {
-                "java.util.function.Predicate"
-            }
-            .into(),
-            args: if name == "map" {
-                vec![input.java_ty.clone(), output.clone()]
-            } else {
-                vec![input.java_ty.clone()]
-            },
-        });
+        let callback_ty = crate::stream::owned_stream_stage_callback_type(name, &parent.java_ty, &output)?;
+        let mut callback_shape = RustSlotShape::for_storage(callback_ty);
+        let mapping = name != "filter";
         for (path, placement) in &parent.nested_native_allocations {
             if path.first() == Some(&0) {
                 callback_shape.require_native_allocation_at(path, *placement);
             }
         }
         callback_shape.inherit_nested_collection_views(&parent);
-        if name == "map" {
+        if mapping {
             for (path, placement) in &target.nested_native_allocations {
                 if path.first() == Some(&0) {
                     let mut result_path = path.clone();
@@ -81962,10 +82134,10 @@ fn lower_escaping_stream_expr_for_slot(
         let value = apply_result_value_policy_from_ctx(
             receiver_method_call_projection_exact(
                 RustExpr::Var(receiver_name),
-                if name == "map" {
-                    "map_result"
+                if mapping {
+                    "map_owned_result"
                 } else {
-                    "filter_result"
+                    "filter_owned_result"
                 },
                 vec![callback],
             ),
@@ -82007,13 +82179,20 @@ fn lower_escaping_stream_expr_for_slot(
             receiver_method_call_projection_exact(borrowed, "cloned", Vec::new())
         }
         (Some(Expr::Var(owner)), "stream", [source])
-            if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays" =>
+            if crate::stdlib::canonical_external_receiver_type_key(owner) == "Arrays"
+                && selected_native_arrays_stream_factory(expr,env,ctx) =>
         {
             if let Some(value) = lower_retained_array_stream(source, env, slot, ctx) {
                 return Some(value);
             }
+            let parent = native_array_call_target_shape(source, env, ctx);
             let source = lower_fresh_stream_array_for_slot(source, env, slot, ctx)
                 .unwrap_or_else(|| lower_expr(source, env, ctx));
+            let source = if parent.optional_element_type().is_some() {
+                make_java_null_expect_catchable_in_propagating_ctx(
+                    unwrap_java_null_receiver_projection(source), ctx,
+                )
+            } else { source };
             let borrowed = receiver_method_call_projection_exact(source, "iter", Vec::new());
             receiver_method_call_projection_exact(borrowed, "cloned", Vec::new())
         }
@@ -100647,7 +100826,8 @@ fn lower_retained_array_erasure_for_slot(
     {
         return None;
     }
-    let mut actual = native_array_call_target_shape(expr, env, ctx);
+    let fresh_primitive = crate::stream::fresh_primitive_stream_array_result_shape(expr, env.type_env(), ctx.facts);
+    let mut actual = fresh_primitive.clone().unwrap_or_else(|| native_array_call_target_shape(expr, env, ctx));
     let ty = actual
         .optional_element_type()
         .unwrap_or_else(|| actual.java_ty.clone());
@@ -100698,16 +100878,19 @@ fn lower_retained_array_erasure_for_slot(
         ));
     }
     if !actual.native_allocation.shared() {
-        if !matches!(expr, Expr::ArrayCreation { .. }) {
+        if !matches!(expr, Expr::ArrayCreation { .. }) && fresh_primitive.is_none() {
             return None;
         }
+        let primitive_stream = fresh_primitive.is_some();
         // A fresh array entering Object storage still needs a Java identity.
         // Select its owner at birth; boxing a Vec would make later reference
         // copies clone the payload or require an unavailable Any clone.
         actual.native_allocation =
             crate::storage_strategy::StoragePlacement::new(true, true, target.native_allocation.sync());
-        actual.nested_native_allocations = target.nested_native_allocations.clone();
-        if target.native_allocation.sync()
+        if !primitive_stream {
+            actual.nested_native_allocations = target.nested_native_allocations.clone();
+        }
+        if !primitive_stream && target.native_allocation.sync()
             && let JavaType::Array(element) = &ty
             && crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(element)
             && !java_type_is_in_scope_type_parameter(element, ctx)
@@ -108581,16 +108764,50 @@ fn source_method_call_candidate_callees(
         // spurious `?` (or the reverse).
         return candidates;
     }
+    // TYPE receiver selection precedes all VALUE/shape-derived fallbacks.
+    // A positively selected external owner has no source implementation, and
+    // a selected source owner never borrows a different global leaf.
+    if let Some(owner) = receiver.and_then(|receiver| selected_lexical_type_owner(receiver, env, ctx)) {
+        if !ctx.source_symbols.has_source_type(&owner) { return candidates; }
+        if let Some(declaration) = SourceContextOwnerKey::new(&owner).find_context_type(ctx) {
+            push(owner.clone(), name.to_string());
+            for method in declaration.members.iter().filter_map(|member| match member {
+                Member::Method(method) if method.params.len()==arg_count
+                    && (method.name==name || crate::java_signature::source_method_rust_name(method)==name) => Some(method),
+                _=>None,
+            }) {
+                push(owner.clone(),crate::java_signature::source_method_rust_name(method));
+            }
+        }
+        return candidates;
+    }
+    // Preserve Named VALUE inference (new/cast/array/call/conditional), but
+    // never reinterpret an unbound raw Var or TYPE-only field chain as a value.
+    fn genuine_value_syntax(receiver:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
+        match receiver {
+            Expr::Var(_) => source_receiver_declared_java_type(receiver,env,ctx).is_some(),
+            Expr::FieldAccess(prefix,field) => field=="this"
+                || source_receiver_declared_java_type(receiver,env,ctx).is_some()
+                || genuine_value_syntax(prefix,env,ctx)
+                || selected_lexical_type_owner(prefix,env,ctx).filter(|owner|
+                    ctx.source_symbols.has_source_type(owner))
+                    .is_some_and(|owner|find_static_storage_owner_field(&owner,field,ctx).is_some()),
+            _ => true,
+        }
+    }
     if matches!(receiver, Some(receiver) if is_this_receiver_expr(receiver))
         && let Some(current_type) = ctx.current_type
     {
         push(current_type.to_string(), name.to_string());
     }
     if let Some(receiver_name) = receiver.and_then(|receiver| {
-        let ty = source_receiver_declared_java_type(receiver, env, ctx).unwrap_or_else(|| {
-            infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context()).java_ty
-        });
+        let ty = source_receiver_declared_java_type(receiver,env,ctx).or_else(|| {
+            if !genuine_value_syntax(receiver,env,ctx) { return None; }
+            let inferred=infer_expr_shape_with_context(receiver,env,ctx.expr_shape_context()).java_ty;
+            matches!(crate::types::without_nullable(&inferred),JavaType::Named{..}).then_some(inferred)
+        })?;
         let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
+        if matches!(ty,JavaType::Unknown(_)) { return None; }
         concrete_java_type_name(&ty).map(str::to_string)
     }) {
         push(receiver_name.clone(), name.to_string());
@@ -108628,11 +108845,15 @@ fn source_method_call_candidate_callees(
             }
         }
     }
-    if let Some(receiver) = receiver {
-        for (type_name, method_name) in
-            source_static_field_receiver_method_candidates(receiver, name, arg_count, ctx)
-        {
-            push(type_name, method_name);
+    if let Some(Expr::FieldAccess(prefix,field)) = receiver
+        && let Some(owner) = selected_lexical_type_owner(prefix,env,ctx)
+        && ctx.source_symbols.has_source_type(&owner)
+    {
+        // A static VALUE field is a declaration path only after selecting
+        // its TYPE prefix; no unowned raw prefix gets global leaf recovery.
+        let selected=Expr::FieldAccess(Box::new(Expr::Var(owner)),field.clone());
+        for (type_name,method_name) in source_static_field_receiver_method_candidates(&selected,name,arg_count,ctx) {
+            push(type_name,method_name);
         }
     }
     candidates
@@ -111156,6 +111377,13 @@ fn source_context_static_method_fallback_signature(
 }
 
 fn context_fallback_owner_for_candidate(owner: &SourceContextOwnerKey, ty: &TypeDecl) -> String {
+    // The selected declaration may retain a short emitter/symbol key while
+    // its original Java owner is package-qualified. Keep those domains apart.
+    if let Some(names) = ty.source_names.as_ref()
+        .filter(|names| names.original_declaration.is_some())
+    {
+        return names.canonical.clone();
+    }
     if owner.as_str().contains('.') || owner.as_str().contains("::") {
         owner.as_str().replace("::", ".")
     } else {
@@ -129004,10 +129232,363 @@ fn prepend_do_while_condition_to_continues(
 #[cfg(test)]
 mod tests {
 
+    mod lexical_type_owner_lowering_contracts {
+        use super::*;
+        #[test]
+        fn constructor_field_and_named_initialization_use_original_unit_scope() {
+            let original=crate::parser::parse_java_source(r#"package original;
+                import java.util.Arrays;
+                class InitializerOwner {
+                    static class Tools {}
+                    Object field = null;
+                    InitializerOwner() {}
+                }"#);
+            let primary=crate::parser::parse_java_source(r#"package other;
+                import foreign.Arrays;
+                class Other { static class Tools {} }
+            "#);
+            assert!(!original.diagnostics.has_errors() && !primary.diagnostics.has_errors());
+            let owner=&original.program.types[0];
+            let constructor=owner.members.iter().find_map(|member|match member {
+                Member::Constructor(ctor)=>Some(ctor),_=>None,
+            }).unwrap();
+            let field=owner.members.iter().find_map(|member|match member {
+                Member::Field(field)=>Some(field),_=>None,
+            }).unwrap();
+            assert!(constructor.original_type_context.is_some() && field.original_type_use.is_some());
+            let mut namespace=original.program.clone();namespace.package=None;
+            namespace.types.extend(primary.program.types.clone());
+            let symbols=crate::resolve::source_symbols_from_program(&namespace);
+            let cache=SourceContextFallbackSignatureCache::default();
+            let ctx=LowerCtx {program:&primary.program,support_local_type_program:&original.program,
+                source_symbols:&symbols,current_type:Some(owner.name.as_str()),
+                current_constructor_decl:Some(constructor),source_context_fallback_signature_cache:&cache,
+                ..lower_test_ctx()};
+            let arrays=crate::parser::parse_expr("Arrays");let tools=crate::parser::parse_expr("Tools");
+            let env=ShapeEnv::new();
+            assert_eq!(selected_lexical_type_owner(&arrays,&env,ctx).as_deref(),Some("java.util.Arrays"));
+            let field_ctx=LowerCtx {current_type:Some(primary.program.types[0].name.as_str()),
+                current_field_initializer:Some((owner,field)),..ctx};
+            assert_eq!(selected_lexical_type_owner(&arrays,&env,field_ctx).as_deref(),Some("java.util.Arrays"));
+            let mut without_type_use=field.clone(); without_type_use.original_type_use=None;
+            let owner_origin_ctx=LowerCtx {current_field_initializer:Some((owner,&without_type_use)),..field_ctx};
+            assert_eq!(selected_lexical_type_owner(&arrays,&env,owner_origin_ctx).as_deref(),Some("java.util.Arrays"));
+            let selected=selected_lexical_type_owner(&tools,&env,field_ctx).expect("initializer declaring owner");
+            assert_eq!(selected,symbols.source_type_name("original.InitializerOwner.Tools"));
+            // Named source ownership covers static blocks and default ctor cuts
+            // where no actual callable/field declaration is active.
+            let named_ctx=LowerCtx {current_constructor_decl:None,..ctx};
+            assert_eq!(selected_lexical_type_owner(&arrays,&env,named_ctx).as_deref(),Some("java.util.Arrays"));
+            assert_eq!(cache.original_import_parse_count.get(),1);
+            assert_eq!(cache.original_source_import_parse_count.get(),1);
+            let mut unowned = owner.clone(); unowned.source_names = None;
+            let unowned_field_ctx = LowerCtx { current_field_initializer: Some((&unowned, &without_type_use)), ..field_ctx };
+            assert_eq!(selected_lexical_type_owner(&arrays, &env, unowned_field_ctx), None,
+                "foreign summary initializer without an original unit cannot borrow primary imports");
+            let unowned_body_ctx = LowerCtx { inherited_method_declaring_type: Some(&unowned),
+                current_constructor_decl: None, ..ctx };
+            assert_eq!(selected_lexical_type_owner(&arrays, &env, unowned_body_ctx), None,
+                "equal owner spelling is not membership in the primary program");
+            // Parse failure is retained for this exact immutable source origin.
+            let invalid:std::sync::Arc<str>=std::sync::Arc::from("class {");
+            assert!(cache.original_source_imports(&invalid).is_none());
+            assert!(cache.original_source_imports(&invalid).is_none());
+            assert_eq!(cache.original_source_import_parse_count.get(),2);
+        }
+        #[test]
+        fn original_import_cache_is_scoped_to_retained_syntax_index_identity() {
+            fn context() -> std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex> {
+                let parsed=crate::parser::parse_java_source("import java.util.Arrays; class CachedOwner { static void run() {} }");
+                parsed.program.types[0].members.iter().find_map(|member| match member {
+                    Member::Method(method) => method.original_type_context.clone(), _=>None,
+                }).expect("real original callable context")
+            }
+            let first=context(); let second=context();
+            assert!(!std::sync::Arc::ptr_eq(&first,&second));
+            let cache=SourceContextFallbackSignatureCache::default();
+            let one=cache.original_imports(&first).unwrap();
+            assert_eq!(one,cache.original_imports(&std::sync::Arc::clone(&first)).unwrap());
+            assert_eq!(cache.original_import_parse_count.get(),1);
+            assert_eq!(one,cache.original_imports(&second).unwrap());
+            assert_eq!(cache.original_import_parse_count.get(),2);
+            assert_eq!(cache.original_imports.borrow().len(),2);
+        }
+        #[test]
+        fn imported_array_factory_and_qualified_source_static_storage_keep_distinct_owners() {
+            let parsed=crate::parser::parse_java_source(r#"import java.util.Arrays;
+                class OwnerProbe {
+                    static class Shadow {
+                        static class Arrays { static int calls; static long stream(long[] values) { return 1; } }
+                    }
+                    static int run() { return Shadow.Arrays.calls; }
+                }"#);
+            let resolved=crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let program=Box::leak(Box::new(resolved.program));
+            let symbols=Box::leak(Box::new(crate::resolve::source_symbols_from_program(program)));
+            let owner=&program.types[0];
+            let method=owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name=="run" => Some(method), _=>None,
+            }).unwrap();
+            let ctx=LowerCtx {program, source_symbols:symbols, current_type:Some(owner.name.as_str()),
+                current_method_decl:Some(method), ..lower_test_ctx()};
+            let mut env=ShapeEnv::new(); seed_imported_static_type_aliases(&mut env,program);
+            seed_context_static_type_aliases(&mut env,ctx);
+            let imported=crate::parser::parse_expr("Arrays");
+            assert_eq!(selected_lexical_type_owner(&imported,&env,ctx).as_deref(),Some("java.util.Arrays"));
+            assert!(source_context_static_method_fallback_signature(Some(&imported),"stream",&[],&env,ctx).is_none());
+            let retained=retarget_emitted_source_static_owner_identity(CallTargetPlan::StaticOwner {
+                owner:"Arrays".into(),rust_name:"stream".into()},Some(&imported),"stream",None,&env,ctx);
+            assert!(matches!(retained,CallTargetPlan::StaticOwner{owner,..} if owner=="Arrays"));
+            let nested=crate::parser::parse_expr("Shadow.Arrays");
+            assert_eq!(source_type_name_from_expr(&nested,&env,ctx).as_deref(),Some("OwnerProbe.Shadow.Arrays"));
+            let access=lower_static_storage_field_access(&nested,"calls",&env,ctx).expect("actual nested static field");
+            let rust=emit::emit_expr(&access);
+            assert!(rust.contains("OwnerProbe_Shadow_Arrays"),"{rust}");
+            assert!(rust.contains("__static_calls"),"{rust}");
+            assert!(!rust.contains("shadow.Arrays"),"{rust}");
+            // Resolved source static calls through a value are legal Java;
+            // the value-expression path does not become a type-name fallback.
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();
+            emission.add_program(program); let emission=std::sync::Arc::new(emission);
+            let selected_ctx=LowerCtx {source_emission:&emission,..ctx};
+            env.insert_local_shape("value",RustSlotShape::for_storage(JavaType::Nullable(Box::new(
+                JavaType::Named{name:"OwnerProbe.Shadow.Arrays".into(),args:vec![]}))));
+            let value=Expr::Var("value".into());
+            assert!(selected_lexical_type_owner(&value,&env,selected_ctx).is_none());
+            let resolved=ResolvedCall {declaring_type:"OwnerProbe.Shadow.Arrays".into(),
+                rust_name:"stream".into(),kind:CallKind::Static,type_args:vec![],
+                return_type:JavaType::Primitive(PrimitiveType::Long),arg_target_types:vec![],arg_coercions:vec![]};
+            assert_eq!(catalog_emitted_source_static_owner("OwnerProbe_Shadow_Arrays",Some(&value),
+                "stream",Some(&resolved),&env,selected_ctx).as_deref(),Some("OwnerProbe_Shadow_Arrays"));
+
+        }
+    }
+
+
+    mod native_array_stream_descriptor_contracts {
+        use super::*;
+        fn prepared(sources:&[&str])->LowerCtx<'static>{
+            let mut parsed=sources.iter().map(|source|crate::parser::parse_java_source(source)).collect::<Vec<_>>();
+            assert!(parsed.iter().all(|unit|!unit.diagnostics.has_errors()));
+            let receipt={let mut units=parsed.iter_mut().zip(sources).map(|(unit,source)|(&mut unit.program,*source)).collect::<Vec<_>>();
+                crate::original_string_type_binding::bind_raw_units_with_receipt(&mut units).unwrap()};
+            for (unit,source) in parsed.iter_mut().zip(sources){crate::prepare_program_after_parse(&mut unit.program,source);}
+            {let mut units=parsed.iter_mut().map(|unit|&mut unit.program).collect::<Vec<_>>();
+                crate::qualify_duplicate_program_type_names(&mut units);
+                let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
+                for unit in &mut units{binders.normalize(unit);}crate::resolve::normalize_native_optional_units(&mut units);}
+            let mut namespace=Program::default();for unit in &parsed{crate::merge_program_context(&mut namespace,unit.program.clone());}
+            let inputs=parsed.iter().map(|unit|&unit.program).collect::<Vec<_>>();
+            let prepared=receipt.seal_prepared(&namespace,&inputs,crate::original_string_type_binding::PreparedNamespaceMerge::Empty).unwrap();
+            let symbols=crate::resolve::source_symbols_from_prepared_original_types(&namespace,prepared).unwrap();
+            let external=crate::effective_external_facts_with_stdlib(&FactSet::default(),None);
+            let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&namespace,crate::diagnostics::DiagnosticBag::new(),&symbols,&external);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut semantic=crate::semantic_analysis::analyze_program_with_config(&resolved.program,&resolved.facts,&external,crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies=crate::storage_strategy::plan_storage_strategies_from_facts(&resolved.program,&semantic.usage,&resolved.facts);
+            let lease=symbols.current_prepared_source_aliases(&resolved.program);
+            eprintln!("NATIVE_DESCRIPTOR_PREPARED_ALIAS_CAPABILITY_AVAILABLE {}",lease.is_some());
+            let reps=crate::representation::plan_representations_with_prepared_source_aliases(&resolved.program,&semantic.facts,lease.as_ref());
+            let signatures=crate::signature::solve_signatures_with_facts(&resolved.program,&reps,&semantic.usage,&semantic.facts);
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&resolved.program);
+            let program:&'static Program=Box::leak(Box::new(resolved.program));let owner=&program.types[0];
+            let method=owner.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="run"=>Some(method),_=>None}).unwrap();
+            LowerCtx{program,support_local_type_program:program,current_type:Some(&owner.name),current_method_decl:Some(method),
+                facts:Box::leak(Box::new(semantic.facts)),representations:Box::leak(Box::new(reps)),source_symbols:Box::leak(Box::new(symbols)),
+                signatures:Box::leak(Box::new(signatures)),source_emission:Box::leak(Box::new(std::sync::Arc::new(emission))),
+                liveness:Box::leak(Box::new(crate::liveness::LivenessAnalysis::for_body(method.body.as_ref().unwrap()))),..super::lower_test_ctx()}
+        }
+        #[test]
+        fn prepared_native_array_parent_input_sam_and_emitted_callback_agree_for_all_primitives(){
+            let ctx=prepared(&[r#"import java.util.Arrays; import java.util.stream.*;
+                class ArrayDescriptors {
+                    static void run(){
+                        int[] ints={1,2}; IntStream im=Arrays.stream(ints).map(value->value);
+                        long[] longs={1,2}; LongStream lm=Arrays.stream(longs).map(value->value);
+                        double[] doubles={1,2}; DoubleStream dm=Arrays.stream(doubles).map(value->value);
+                        LongStream converted=Arrays.stream(doubles).mapToLong(value->(long)value);
+                    }
+                }"#]);
+            let owner=&ctx.program.types[0];let method=ctx.current_method_decl.unwrap();let signature=ctx.signatures.required_method_signature(owner,method);
+            let mut env=shape_env_for_method(owner,method,signature,ctx.signatures);seed_imported_static_type_aliases(&mut env,ctx.program);seed_context_static_type_aliases(&mut env,ctx);
+            let mut observed=0;
+            for stmt in &method.body.as_ref().unwrap().statements{
+                if let Stmt::VarDecl{name,source_name,initializer:Some(initializer),binding:Some(binding),..}=stmt{
+                    let target=ctx.signatures.required_local_shape_by_binding(signature.locals(),binding);
+                    if let Expr::Call{receiver:Some(parent),name:operation,..}=initializer
+                        && matches!(operation.as_str(),"map"|"mapToLong"){
+                        let expected=match name.as_str(){"im"=>PrimitiveType::Int,"lm"=>PrimitiveType::Long,"dm"|"converted"=>PrimitiveType::Double,_=>panic!("{name}")};
+                        let parent_shape=infer_expr_shape_with_context(parent,&env,ctx.expr_shape_context());
+                        let input=crate::stream_shape::infer_stream_source_element_shape_with_context(parent,&env,ctx.expr_shape_context(),ctx.facts).unwrap();
+                        let output=crate::types::stream_element_type(&target.java_ty).unwrap();
+                        let sam=crate::stream::owned_stream_stage_callback_type(operation,&parent_shape.java_ty,&output).unwrap();
+                        eprintln!("DESCRIPTOR {name} target={target:?} parent={parent_shape:?} input={input:?} sam={sam:?}");
+                        assert_eq!(crate::types::stream_element_type(&parent_shape.java_ty),Some(JavaType::Primitive(expected)));
+                        assert_eq!(input.java_ty,JavaType::Primitive(expected));
+                        let rendered=emit::emit_expr(&lower_stream_expr(initializer,&env,ctx).expect("common ingress same producer descriptor").into_expr());
+                        let expected_rust=match expected{PrimitiveType::Int=>"i32",PrimitiveType::Long=>"i64",PrimitiveType::Double=>"f64",_=>unreachable!()};
+                        assert!(rendered.contains(&format!("|value: {expected_rust}|")),"{rendered}");
+                        assert!(rendered.contains("map_owned_result")&&!rendered.contains("map_to_long"),"{rendered}");
+                        let slotted=lower_stream_expr_for_slot(initializer,&env,&Slot::Assignment(target.clone()),ctx).unwrap();
+                        assert!(emit::emit_expr(&slotted.into_expr()).contains(&format!("|value: {expected_rust}|")));
+                        let mut foreign=initializer.clone();
+                        let Expr::Call{resolved,..}=&mut foreign else{unreachable!()};
+                        *resolved=Some(ResolvedCall{declaring_type:"foreign.Factory".into(),rust_name:operation.clone(),kind:CallKind::Instance,
+                            type_args:vec![],return_type:JavaType::Primitive(PrimitiveType::Boolean),arg_target_types:vec![sam.clone()],arg_coercions:vec![]});
+                        assert!(crate::expr_shape::native_owned_stream_stage_shape(&foreign,&env,ctx.expr_shape_context()).is_none());
+                        let Expr::Call{resolved:Some(call),..}=&mut foreign else{unreachable!()};
+                        call.declaring_type=match &parent_shape.java_ty{JavaType::Named{name,..}=>name.clone(),_=>unreachable!()};call.kind=CallKind::Static;
+                        assert!(crate::expr_shape::native_owned_stream_stage_shape(&foreign,&env,ctx.expr_shape_context()).is_none());
+                        observed+=1;
+                    }
+                    env.insert_local_shape_with_access_name_java_type_and_binding(source_name.clone(),name.clone(),target.clone(),target.java_ty.clone(),Some(binding.clone()));
+                    if name!=source_name{env.insert_local_shape(name.clone(),target);}
+                }
+            }
+            assert_eq!(observed,4);
+        }
+        #[test]
+        fn original_import_scope_overrides_same_package_and_physical_alias_without_borrowing_source_or_user_contracts(){
+            let ctx=prepared(&[r#"package scope; import java.util.Arrays; import java.util.stream.*;
+                class Client { static void run(){int[] values={1,2};IntStream result=Arrays.stream(values);}}
+                "#,r#"package scope; class Arrays {static java.util.stream.LongStream stream(long[] values){return null;}}"#,
+                r#"package scope; import java.util.Arrays; interface Api {
+                    default java.util.stream.IntStream typed(int[] values){return Arrays.stream(values);}}
+                class Physical implements Api {static class Arrays{}}
+                "#]);
+            let owner=&ctx.program.types[0];let method=ctx.current_method_decl.unwrap();let signature=ctx.signatures.required_method_signature(owner,method);
+            let mut env=shape_env_for_method(owner,method,signature,ctx.signatures);
+            env.insert_static_type_alias("Arrays","scope.Arrays");env.insert_local("values",JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int))));
+            let call=crate::parser::parse_expr("Arrays.stream(values)");
+            let shape=crate::expr_shape::native_array_stream_factory_shape(&call,&env,ctx.expr_shape_context()).unwrap();
+            assert_eq!(crate::types::stream_element_type(&shape.java_ty),Some(JavaType::Primitive(PrimitiveType::Int)));
+            let api=ctx.program.types.iter().find(|ty|ty.source_names.as_ref().is_some_and(|names|names.canonical=="scope.Api")).unwrap();let physical=ctx.program.types.iter().find(|ty|ty.source_names.as_ref().is_some_and(|names|names.canonical=="scope.Physical")).unwrap();
+            let typed=api.members.iter().find_map(|member|match member{Member::Method(method)if method.name=="typed"=>Some(method),_=>None}).unwrap();
+            let inherited=LowerCtx{current_type:Some(&physical.name),current_method_decl:Some(typed),inherited_method_declaring_type:Some(api),..ctx};
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&env,inherited.expr_shape_context()).is_some(),"original Api import outranks physical aliases");
+            let source_owner=ctx.program.types.iter().find(|ty|ty.source_names.as_ref().is_some_and(|names|names.canonical=="scope.Arrays")).unwrap();let source_method=source_owner.members.iter().find_map(|member|if let Member::Method(method)=member{Some(method)}else{None}).unwrap();
+            let source=LowerCtx{current_type:Some(&source_owner.name),current_method_decl:Some(source_method),..ctx};
+            let selected_source=selected_lexical_type_owner(&crate::parser::parse_expr("Arrays"),&env,source).unwrap();
+            assert_eq!(selected_source,source_owner.name,"the actual selected source identity precedes environment alias remapping");
+            assert!(source.source_symbols.has_source_type(&selected_source));
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&env,source.expr_shape_context()).is_none());
+            assert!(!selected_native_arrays_stream_factory(&call,&env,source));
+            let mut value=env.clone();value.insert_local("Arrays",crate::parser::parse_hierarchy_type("java.util.Arrays"));
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&value,ctx.expr_shape_context()).is_none());
+            let mut binder=env.clone();binder.insert_type_param_declaration("Arrays",None);
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&binder,ctx.expr_shape_context()).is_none());
+            // A source-shadowed mixed namespace intentionally need not retain
+            // a native effect row. Seed exactly one genuine stdlib contract,
+            // then apply an explicit user override without restoring a pack.
+            let native_owner=crate::parser::parse_hierarchy_type("java.util.Arrays");
+            let argument_type=crate::types::infer_expr_type(&Expr::Var("values".into()),env.type_env());
+            let native_key=crate::stdlib::canonical_external_receiver_type_key("java.util.Arrays");
+            let native_policy=crate::stdlib::external_api_method_policy_with_builtin_packs(Some(&native_key),"stream",1,false);
+            assert_eq!(native_policy.provenance(),crate::facts::FactProvenance::BuiltinExternalModel);
+            let effect=crate::facts::ExternalApiEffectFact{
+                method_name:"stream".into(),receiver_type:Some("java.util.Arrays".into()),arg_count:Some(1),parameter_patterns:None,
+                role:native_policy.role(),receiver_mutability:native_policy.receiver_mutability(),
+                return_type:Some(crate::stdlib::known_external_method_return_type_for_call(Some(&native_owner),"stream",&[argument_type]).expect("stdlib's actual int[] stream descriptor")),
+                return_nullability:native_policy.return_nullability(),thrown:Vec::new(),provenance:crate::facts::FactProvenance::UserOverride,
+            };
+            let mut facts=ctx.facts.clone();facts.external_api_effect_facts.push(effect);
+            let overridden=LowerCtx{facts:&facts,..ctx};assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&env,overridden.expr_shape_context()).is_none());
+            assert!(!selected_native_arrays_stream_factory(&call,&env,overridden),"birth must not bypass a rejected explicit descriptor contract");
+            // Descriptor-only range checks do not admit a new lowering path.
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&crate::parser::parse_expr("Arrays.stream(values,0,1)"),&env,ctx.expr_shape_context()).is_some());
+            assert!(crate::expr_shape::native_array_stream_factory_shape(&crate::parser::parse_expr("Arrays.stream(values,0L,1)"),&env,ctx.expr_shape_context()).is_none());
+            let mut refs=env.clone();refs.insert_local("objects",crate::parser::parse_hierarchy_type("Object[]"));
+            let reference=crate::expr_shape::native_array_stream_factory_shape(&crate::parser::parse_expr("Arrays.stream(objects)"),&refs,ctx.expr_shape_context()).unwrap();
+            assert!(matches!(reference.java_ty,JavaType::Named{ref name,..}if name=="java.util.stream.Stream"));
+            for primitive in [PrimitiveType::Boolean,PrimitiveType::Byte,PrimitiveType::Short,PrimitiveType::Char,PrimitiveType::Float]{let mut invalid=env.clone();invalid.insert_local("values",JavaType::Array(Box::new(JavaType::Primitive(primitive))));assert!(crate::expr_shape::native_array_stream_factory_shape(&call,&invalid,ctx.expr_shape_context()).is_none());}
+        }
+    }
+
+    mod source_callee_namespace_contracts {
+        use super::*;
+        #[test]
+        fn prepared_imported_array_birth_and_source_factory_keep_separate_owners() {
+            const SOURCE:&str=r#"import java.util.Arrays;
+                import java.util.stream.DoubleStream;
+                import java.util.stream.LongStream;
+                class SourceNamespaceProbe {
+                    static class Shadow {
+                        static class Arrays {
+                            static int calls;
+                            static LongStream stream(long[] values){calls++;return LongStream.generate(()->9L).limit(1);}
+                        }
+                        static LongStream source(long[] values){return Arrays.stream(values);}
+                    }
+                    static class Worker {long work(){return 1L;}}
+                    static Worker factory(){return new Worker();}
+                    static DoubleStream run(double[] values){return Arrays.stream(values);}
+                }"#;
+            let ctx=super::current_source_reference_copy_contracts::planned(SOURCE);
+            let owner=&ctx.program.types[0];let method=ctx.current_method_decl.unwrap();
+            let signature=ctx.signatures.required_method_signature(owner,method);
+            let mut env=shape_env_for_method(owner,method,signature,ctx.signatures);
+            seed_imported_static_type_aliases(&mut env,ctx.program);seed_context_static_type_aliases(&mut env,ctx);
+            let Stmt::Return(Some(call))=&method.body.as_ref().unwrap().statements[0]else{panic!("actual return call")};
+            assert!(!source_call_has_declared_implementation(call,&env,ctx),"imported native owner cannot borrow nested source body");
+            assert!(selected_native_arrays_stream_factory(call,&env,ctx));
+            let slot=Slot::Assignment(signature.return_shape().unwrap().clone());
+            let native=lower_stream_expr_for_slot(call,&env,&slot,ctx).expect("actual slot-native stream birth");
+            let native=emit::emit_expr(&native.into_expr());
+            assert!(native.contains("JavaStream::from_iter") || native.contains("JavaStream::from_array"),"{native}");
+            assert!(!native.contains("Arrays::stream"),"{native}");
+            let discarded=lower_stream_expr(call,&env,ctx).expect("same eager array birth without a destination slot");
+            let discarded=emit::emit_expr(&discarded.into_expr());
+            assert!(discarded.contains("JavaStream::from_iter") || discarded.contains("JavaStream::from_array"),"{discarded}");
+            assert!(!discarded.contains("Arrays::stream"),"{discarded}");
+            let shadow=owner.members.iter().find_map(|member|match member {
+                Member::Type(ty) if ty.name.ends_with(".Shadow")=>Some(ty),_=>None,
+            }).unwrap();
+            let source=shadow.members.iter().find_map(|member|match member {
+                Member::Method(method)if method.name=="source"=>Some(method),_=>None,
+            }).unwrap();
+            let shadow_ctx=LowerCtx{current_type:Some(&shadow.name),current_method_decl:Some(source),..ctx};
+            let source_signature=ctx.signatures.required_method_signature(shadow,source);
+            let mut source_env=shape_env_for_method(shadow,source,source_signature,ctx.signatures);
+            seed_imported_static_type_aliases(&mut source_env,ctx.program);seed_context_static_type_aliases(&mut source_env,shadow_ctx);
+            let Stmt::Return(Some(source_call))=&source.body.as_ref().unwrap().statements[0]else{panic!()};
+            assert!(source_call_has_declared_implementation(source_call,&source_env,shadow_ctx));
+            assert!(!selected_native_arrays_stream_factory(source_call,&source_env,shadow_ctx));
+            let source_slot=Slot::Assignment(source_signature.return_shape().unwrap().clone());
+            assert!(lower_stream_expr_for_slot(source_call,&source_env,&source_slot,shadow_ctx).is_none(),"source call and counter side effect may not be fused away");
+            let ordinary=emit::emit_expr(&lower_expr_for_slot(source_call,&source_env,source_slot,shadow_ctx));
+            assert_eq!(ordinary.matches("SourceNamespaceProbe_Shadow_Arrays::stream(").count(),1,"source factory/counter is invoked exactly once: {ordinary}");
+            assert!(!ordinary.contains("JavaStream::from_iter") && !ordinary.contains("JavaStream::from_array"),"source body is not an intrinsic array substitute: {ordinary}");
+            // A missing lexical scope and an opaque TYPE spelling cannot
+            // recover source authority from a generic inferred Unknown.
+            let missing=LowerCtx{current_type:None,current_method_decl:None,..ctx};
+            assert!(source_method_call_candidate_callees(Some(&Expr::Var("Arrays".into())),"stream",1,None,&env,missing).is_empty());
+            let mut value=env.clone();value.insert_local("Arrays",crate::parser::parse_hierarchy_type("java.util.Arrays"));
+            assert!(!selected_native_arrays_stream_factory(call,&value,ctx),"VALUE qualifier evaluation is not a TYPE intrinsic");
+            let mut binder=env.clone();binder.insert_type_param_declaration("Arrays",None);
+            assert!(!selected_native_arrays_stream_factory(call,&binder,ctx));
+            let worker=owner.members.iter().find_map(|member|match member {
+                Member::Type(ty)if ty.name.ends_with(".Worker")=>Some(ty),_=>None,
+            }).unwrap();
+            let mut values=env.clone();
+            values.insert_local("obj",JavaType::Named{name:worker.name.clone(),args:vec![]});
+            values.insert_local("workers",JavaType::Array(Box::new(JavaType::Named{name:worker.name.clone(),args:vec![]})));
+            values.insert_local("flag",JavaType::Primitive(PrimitiveType::Boolean));
+            // The source spellings enter the normal original owner namespace;
+            // no caller-provided TYPE receipt or target shape grants these.
+            for expression in ["new SourceNamespaceProbe.Worker()", "(SourceNamespaceProbe.Worker)obj", "workers[0]", "flag?obj:obj", "factory()"] {
+                let receiver=crate::parser::parse_expr(expression);
+                let actual=Expr::Call{receiver:Some(Box::new(receiver)),name:"work".into(),type_args:vec![],args:vec![],resolved:None};
+                assert!(source_call_has_declared_implementation(&actual,&values,ctx),"actual Named VALUE source receiver preserved: {expression}");
+            }
+
+        }
+    }
+
     mod current_source_reference_copy_contracts {
         use super::*;
         const ORIGINAL: &str = include_str!("../tests/fixtures/QualifiedStringBindingProbe.java");
-        fn planned(source: &str) -> LowerCtx<'static> {
+        pub(super) fn planned(source: &str) -> LowerCtx<'static> {
             let mut parsed=crate::parser::parse_java_source(source);
             assert!(!parsed.diagnostics.has_errors());
             let census=crate::original_string_type_binding::bind_raw_units_with_receipt(
@@ -139071,9 +139652,21 @@ class Source {
         );
     }
 
+    // These fallback probes intentionally use isolated signatures, but owner
+    // selection still needs a real Java caller unit and its lexical namespace.
+    fn source_fallback_test_lexical_context<'a>(ctx: LowerCtx<'a>) -> LowerCtx<'a> {
+        let mut combined = ctx.program.clone();
+        combined.types.extend(ctx.support_local_type_program.types.iter().cloned());
+        combined.types.extend(ctx.source_summary_type_program.types.iter().cloned());
+        let source_symbols = Box::leak(Box::new(crate::resolve::source_symbols_from_program(&combined)));
+        let caller = ctx.program.types.first().expect("real parsed caller declaration");
+        let current_type = caller.source_names.as_ref().map(|names| names.canonical.as_str()).unwrap_or(&caller.name);
+        LowerCtx { source_symbols, current_type: Some(current_type), ..ctx }
+    }
+
     #[test]
     fn source_context_static_fallback_uses_resolved_owner_not_receiver_spelling() {
-        let program = Box::leak(Box::new(Program::default()));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("import a.Util; class Caller {}").program));
         let support = Box::leak(Box::new(Program {
             package: None,
             imports: Vec::new(),
@@ -139088,6 +139681,7 @@ class Source {
             source_summary_type_program: &Program::default(),
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
@@ -139104,7 +139698,7 @@ class Source {
 
     #[test]
     fn source_context_static_fallback_accepts_package_qualified_receiver_owner() {
-        let program = Box::leak(Box::new(Program::default()));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("class Caller {}").program));
         let support = Box::leak(Box::new(Program {
             package: None,
             imports: Vec::new(),
@@ -139119,6 +139713,7 @@ class Source {
             source_summary_type_program: &Program::default(),
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let env = ShapeEnv::default();
         let receiver =
             Expr::FieldAccess(Box::new(Expr::Var("dep".to_string())), "Util".to_string());
@@ -139138,31 +139733,20 @@ class Source {
 
     #[test]
     fn source_context_static_fallback_prefers_same_package_simple_receiver_owner() {
-        let program = Box::leak(Box::new(Program {
-            package: Some("a".to_string()),
-            imports: Vec::new(),
-            types: Vec::new(),
-        }));
-        let support = Box::leak(Box::new(Program {
-            package: None,
-            imports: Vec::new(),
-            types: vec![
-                TypeDecl {
-                    members: vec![Member::Method(static_void_method("value"))],
-                    ..empty_type_decl("a.Util")
-                },
-                TypeDecl {
-                    members: vec![Member::Method(static_void_method("value"))],
-                    ..empty_type_decl("b.Util")
-                },
-            ],
-        }));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("package a; class Caller {}").program));
+        let mut a_unit = crate::parser::parse_java_source("package a; class Util { static void value() {} }").program;
+        let mut b_type = crate::parser::parse_java_source("package b; class Util { static void value() {} }").program.types.remove(0);
+        b_type.name = b_type.source_names.as_ref().unwrap().canonical.clone();
+        let mut a_type = a_unit.types.remove(0);
+        a_type.name = a_type.source_names.as_ref().unwrap().canonical.clone();
+        let support = Box::leak(Box::new(Program { package: None, imports: vec![], types: vec![a_type, b_type] }));
         let ctx = LowerCtx {
             program,
             support_local_type_program: support,
             source_summary_type_program: &Program::default(),
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
@@ -139179,31 +139763,19 @@ class Source {
 
     #[test]
     fn source_context_static_fallback_prefers_parsed_same_package_simple_receiver_owner() {
-        let program = Box::leak(Box::new(Program {
-            package: Some("a".to_string()),
-            imports: Vec::new(),
-            types: Vec::new(),
-        }));
-        let support = Box::leak(Box::new(Program {
-            package: Some("a".to_string()),
-            imports: Vec::new(),
-            types: vec![
-                TypeDecl {
-                    members: vec![Member::Method(static_void_method("value"))],
-                    ..empty_type_decl("Util")
-                },
-                TypeDecl {
-                    members: vec![Member::Method(static_void_method("value"))],
-                    ..empty_type_decl("b.Util")
-                },
-            ],
-        }));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("package a; class Caller {}").program));
+        let mut a_unit = crate::parser::parse_java_source("package a; class Util { static void value() {} }").program;
+        let mut b_type = crate::parser::parse_java_source("package b; class Util { static void value() {} }").program.types.remove(0);
+        b_type.name = b_type.source_names.as_ref().unwrap().canonical.clone();
+        a_unit.types.push(b_type);
+        let support = Box::leak(Box::new(a_unit));
         let ctx = LowerCtx {
             program,
             support_local_type_program: support,
             source_summary_type_program: &Program::default(),
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let env = ShapeEnv::default();
 
         let signature = source_context_static_method_fallback_signature(
@@ -139220,7 +139792,7 @@ class Source {
 
     #[test]
     fn source_context_static_fallback_rejects_shadowed_package_qualified_receiver_owner() {
-        let program = Box::leak(Box::new(Program::default()));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("class Caller {}").program));
         let support = Box::leak(Box::new(Program {
             package: None,
             imports: Vec::new(),
@@ -139235,7 +139807,11 @@ class Source {
             source_summary_type_program: &Program::default(),
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let mut env = ShapeEnv::default();
+        assert!(source_context_static_method_fallback_signature(
+            Some(&crate::parser::parse_expr("dep.Util")), "make", &[], &env, ctx).is_some(),
+            "the actual qualified type frame resolves before a Java value shadows dep");
         env.insert_local(
             "dep".to_string(),
             JavaType::Named {
@@ -139260,7 +139836,7 @@ class Source {
 
     #[test]
     fn source_context_static_fallback_selects_summary_overload_by_arg_type() {
-        let program = Box::leak(Box::new(Program::default()));
+        let program = Box::leak(Box::new(crate::parser::parse_java_source("import dep.Util; class Caller {}").program));
         let mut summary_program = Program {
             package: Some("dep".to_string()),
             imports: Vec::new(),
@@ -139283,24 +139859,28 @@ class Source {
             source_summary_type_program: summary,
             ..lower_test_ctx()
         };
+        let ctx = source_fallback_test_lexical_context(ctx);
         let mut env = ShapeEnv::default();
         for receiver in ["Util", "DepUtil"] {
-            let int_signature = source_context_static_method_fallback_signature(
-                Some(&Expr::Var(receiver.to_string())),
-                "pick",
-                &[Expr::Literal(Literal::Int(1))],
-                &env,
-                ctx,
-            )
-            .expect("int summary overload should be selected");
-            let string_signature = source_context_static_method_fallback_signature(
-                Some(&Expr::Var(receiver.to_string())),
-                "pick",
-                &[Expr::Literal(Literal::String("ab".to_string()))],
-                &env,
-                ctx,
-            )
-            .expect("string summary overload should be selected");
+            let lookup = |argument: Expr, argument_type: JavaType| {
+                if receiver == "Util" {
+                    source_context_static_method_fallback_signature(Some(&Expr::Var(receiver.into())), "pick", &[argument], &env, ctx)
+                } else {
+                    // DepUtil is an emitted Rust identifier, not a Java import
+                    // alias. Replay the canonical resolved source owner using
+                    // the exact declaration plan already solved above.
+                    let signatures = Box::leak(Box::new(ctx.source_context_fallback_signature_cache.isolated_type_plans.borrow()[0].1.clone()));
+                    let resolved_ctx = LowerCtx { signatures, ..ctx };
+                    let resolved = ResolvedCall { type_args: vec![], kind: CallKind::Static,
+                        declaring_type: "dep.Util".into(), rust_name: "pick".into(),
+                        return_type: JavaType::Primitive(PrimitiveType::Int), arg_target_types: vec![argument_type], arg_coercions: vec![] };
+                    source_context_resolved_static_method_fallback_signature(Some(&Expr::Var(receiver.into())), "pick", &[argument], Some(&resolved), &env, resolved_ctx)
+                }
+            };
+            let int_signature = lookup(Expr::Literal(Literal::Int(1)), JavaType::Primitive(PrimitiveType::Int))
+                .expect("int summary overload should be selected");
+            let string_signature = lookup(Expr::Literal(Literal::String("ab".into())), JavaType::String)
+                .expect("string summary overload should be selected");
 
             assert_eq!(int_signature.rust_name, "pick_int");
             assert_eq!(string_signature.rust_name, "pick_string");
@@ -140396,6 +140976,17 @@ class Source {
             &env,
             ctx
         ));
+        let mut local_shadow=env.clone(); local_shadow.insert_local("AItem",JavaType::String);
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into())),&local_shadow,ctx));
+        let mut field_shadow=env.clone();field_shadow.insert_field_shape("AItem",RustSlotShape::for_storage(JavaType::String));
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("AItem".into())),&field_shadow,ctx));
+        let parsed=crate::parser::parse_java_source("class Outer {static class Item {}}");
+        let nested=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics).program;
+        let nested_ctx=LowerCtx {program:&nested,..ctx};
+        assert!(!static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Item".into())),&env,nested_ctx),
+            "a unique nested leaf is not an emitted key");
+        assert!(static_owner_receiver_is_emitted_program_type(Some(&Expr::Var("Outer_Item".into())),&env,nested_ctx));
+
     }
 
     #[test]
@@ -150831,6 +151422,285 @@ class NullableBulkSet {
         }
     }
 
+    mod current_self_interface_header_contracts {
+        use super::*;
+
+        const SOURCE: &str = include_str!("../tests/fixtures/SelfInterfaceHeaderProbe.java");
+
+        fn planned() -> LowerCtx<'static> {
+            let mut parsed = crate::parser::parse_java_source(SOURCE);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let census = crate::original_string_type_binding::bind_raw_units_with_receipt(
+                &mut [(&mut parsed.program, SOURCE)],
+            ).expect("actual original TYPE census");
+            crate::prepare_program_after_parse(&mut parsed.program, SOURCE);
+            crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+            crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+            let prepared = census.seal_prepared(&parsed.program, &[&parsed.program],
+                crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+            let symbols = crate::resolve::source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+            let external = crate::effective_external_facts_with_stdlib(&FactSet::default(), None);
+            let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &parsed.program, parsed.diagnostics, &symbols, &external);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let mut semantic = crate::semantic_analysis::analyze_program_with_config(
+                &resolved.program, &resolved.facts, &external, crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program, &semantic.usage, &resolved.facts);
+            let lease = symbols.current_prepared_source_aliases(&resolved.program).expect("current prepared source identity");
+            let mut reps = crate::representation::plan_representations_with_prepared_source_aliases(
+                &resolved.program, &semantic.facts, Some(&lease));
+            let summaries = Program::default();
+            let signatures = crate::signature::solve_signatures_and_provider_storage(
+                &resolved.program, &mut reps, &semantic.usage, &mut semantic.facts, &summaries, None).into_parts().0;
+            let mut emission = crate::source_emission::SourceEmissionPlan::default(); emission.add_program(&resolved.program);
+            let program = Box::leak(Box::new(resolved.program));
+            let owner = program.types.iter().find(|ty| ty.name == "SelfInterfaceHeaderDerived").unwrap();
+            let method = owner.members.iter().find_map(|m| match m {
+                Member::Method(m) if m.name == "view" => Some(m), _ => None,
+            }).unwrap();
+            let receiver = signatures.required_method_signature(owner, method).receiver();
+            let ctx = LowerCtx {
+                program, support_local_type_program: program,
+                source_summary_type_program: Box::leak(Box::new(summaries)),
+                current_type: Some(&owner.name), current_method_decl: Some(method), current_receiver: Some(receiver),
+                current_self_handle: Some("__java_self"),
+                facts: Box::leak(Box::new(semantic.facts)), representations: Box::leak(Box::new(reps)),
+                signatures: Box::leak(Box::new(signatures)), source_symbols: Box::leak(Box::new(symbols)),
+                source_emission: Box::leak(Box::new(std::sync::Arc::new(emission))), ..super::lower_test_ctx()
+            };
+            assert!(matches!(receiver, ReceiverPlan::Shared | ReceiverPlan::Mutable));
+            assert!(source_receiver_is_implemented_shared_local_handle(
+                &JavaType::Named { name: owner.name.clone(), args: vec![] }, ctx),
+                "actual method companion carries the canonical shared header");
+            assert!(ctx.representations.source_hierarchy_carrier_parts_for_variant(&owner.name).is_some(),
+                "exercise a real member of a closed source hierarchy, not a plain concrete class");
+            assert_eq!(ctx.representations.source_interface_reference_sync("SelfInterfaceHeaderView"), None,
+                "genuine source interface inheritance uses the conservative boxed ABI exercised by RNG");
+            assert!(!source_shared_storage_placement(&owner.name, ctx).sync(),
+                "instance-only retention leaves the actual canonical receiver in the Local domain");
+            ctx
+        }
+
+        fn interface_target(ctx: LowerCtx) -> RustSlotShape {
+            let owner = find_context_type_decl_by_erased_name(ctx, "SelfInterfaceHeaderDerived").unwrap();
+            let method = owner.members.iter().find_map(|m| match m {
+                Member::Method(m) if m.name == "view" => Some(m), _ => None,
+            }).unwrap();
+            let mut target = ctx.signatures.method_return_shape(owner, method).unwrap();
+            target.ownership = OwnershipShape::Owned;
+            assert!(matches!(target.dispatch, DispatchShape::DynTrait { .. } | DispatchShape::BoxedDynTrait { .. }),
+                "use the actual solved typed-interface ABI: {target:?}");
+            assert!(current_type_implements_target(&target.optional_element_type().unwrap_or_else(|| target.java_ty.clone()), ctx));
+            target
+        }
+
+        #[test]
+        fn typed_interface_owner_precedes_hierarchy_for_actual_companion() {
+            let ctx = planned();
+            let target = interface_target(ctx);
+            let element = target.optional_element_type().unwrap_or_else(|| target.java_ty.clone());
+            for nullable in [false, true] {
+                let mut target = target.clone();
+                target.java_ty = if nullable { crate::types::nullable_java_type(element.clone()) } else { element.clone() };
+                let owner = find_context_type_decl_by_erased_name(ctx, "SelfInterfaceHeaderDerived").unwrap();
+                for (name, expected) in [("view", ReceiverPlan::Shared), ("probe", ReceiverPlan::Mutable)] {
+                    let method = owner.members.iter().find_map(|member| match member {
+                        Member::Method(method) if method.name == name => Some(method), _ => None,
+                    }).unwrap();
+                    let receiver = ctx.signatures.required_method_signature(owner, method).receiver();
+                    assert_eq!(receiver, expected, "actual selected source receiver ABI for {name}");
+                    let lowered = lower_current_self_cast_for_slot(&Expr::This, &Slot::Assignment(target.clone()),
+                        LowerCtx { current_method_decl: Some(method), current_receiver: Some(receiver), ..ctx }).expect("actual typed interface/header route");
+                    let rust = emit_expr(&lowered);
+                    assert!(rust.contains("Box::new(std::clone::Clone::clone(&__java_self))"), "copy the actual header, never a borrowed payload: {rust}");
+                    assert!(rust.contains("dyn SelfInterfaceHeaderView"), "selected typed source ABI: {rust}");
+                    assert!(!rust.contains("Value::") && !rust.contains("Clone::clone(&self)"), "hierarchy membership cannot override interface target: {rust}");
+                    assert_eq!(rust.starts_with("Some("), nullable, "preserve the requested nullable shell: {rust}");
+                }
+            }
+            let base = find_context_type_decl_by_erased_name(ctx, "SelfInterfaceHeaderBase").unwrap();
+            let same = base.members.iter().find_map(|m| match m {
+                Member::Method(m) if m.name == "same" => Some(m), _ => None,
+            }).unwrap();
+            let mut base_target = ctx.signatures.method_return_shape(base, same).unwrap();
+            base_target.ownership = OwnershipShape::Owned;
+            assert!(matches!(base_target.dispatch, DispatchShape::ClosedEnum { .. }));
+            let rust = emit_expr(&lower_current_self_cast_for_slot(&Expr::This, &Slot::Assignment(base_target), ctx).unwrap());
+            assert!(rust.contains("Value::SelfInterfaceHeaderDerived") && rust.contains("Clone::clone(&__java_self)"), "the actual hierarchy target still retains its variant header: {rust}");
+        }
+
+        #[test]
+        fn typed_header_route_preserves_implementation_handle_and_receiver_gates() {
+            let ctx = planned();
+            let target = interface_target(ctx);
+            for altered in [LowerCtx { current_self_handle: None, ..ctx },
+                LowerCtx { current_receiver: None, ..ctx }] {
+                let rust = lower_current_self_cast_for_slot(&Expr::This, &Slot::Assignment(target.clone()), altered)
+                    .map(|value| emit_expr(&value)).unwrap_or_default();
+                assert!(!rust.contains("Box::new(std::clone::Clone::clone(&__java_self))"),
+                    "a missing actual header or receiver cannot enter the positive branch: {rust}");
+            }
+            let mut wrong = target;
+            wrong.java_ty = JavaType::Named { name: "SelfInterfaceHeaderWrong".into(), args: vec![] };
+            wrong.dispatch = DispatchShape::BoxedDynTrait { trait_name: "SelfInterfaceHeaderWrong".into() };
+            assert!(!current_type_implements_target(&wrong.java_ty, ctx));
+            assert!(lower_current_self_cast_for_slot(&Expr::This, &Slot::Assignment(wrong), ctx).is_none(),
+                "hierarchy membership does not establish an unrelated implemented interface");
+        }
+    }
+
+
+    mod nullable_root_allocation_birth_contracts {
+        use super::*;
+        const SOURCE: &str = include_str!("../tests/fixtures/RootAllocationBirthProbe.java");
+
+        fn planned() -> LowerCtx<'static> {
+            let mut parsed = crate::parser::parse_java_source(SOURCE);
+            assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+            let census = crate::original_string_type_binding::bind_raw_units_with_receipt(
+                &mut [(&mut parsed.program, SOURCE)],
+            ).expect("actual original TYPE census");
+            crate::prepare_program_after_parse(&mut parsed.program, SOURCE);
+            crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+            crate::resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
+            let prepared = census.seal_prepared(&parsed.program, &[&parsed.program],
+                crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+            let symbols = crate::resolve::source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+            let external = crate::effective_external_facts_with_stdlib(&FactSet::default(), None);
+            let resolved = crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &parsed.program, parsed.diagnostics, &symbols, &external);
+            assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+            let mut semantic = crate::semantic_analysis::analyze_program_with_config(
+                &resolved.program, &resolved.facts, &external, crate::semantic_analysis_config_from_facts(&external));
+            semantic.facts.storage_strategies = crate::storage_strategy::plan_storage_strategies_from_facts(
+                &resolved.program, &semantic.usage, &resolved.facts);
+            let lease = symbols.current_prepared_source_aliases(&resolved.program).expect("current prepared source identity");
+            let mut reps = crate::representation::plan_representations_with_prepared_source_aliases(
+                &resolved.program, &semantic.facts, Some(&lease));
+            let summaries = Program::default();
+            let signatures = crate::signature::solve_signatures_and_provider_storage(
+                &resolved.program, &mut reps, &semantic.usage, &mut semantic.facts, &summaries, None).into_parts().0;
+            let mut emission = crate::source_emission::SourceEmissionPlan::default(); emission.add_program(&resolved.program);
+            let program = Box::leak(Box::new(resolved.program));
+            let owner = program.types.iter().find(|ty| ty.name == "RootAllocationBirthProbe").unwrap();
+            let method = owner.members.iter().find_map(|m| match m {
+                Member::Method(m) if m.name == "run" => Some(m), _ => None,
+            }).unwrap();
+            let signatures = Box::leak(Box::new(signatures));
+            let locals = signatures.method_local_shapes_or_empty(owner, method);
+            let ctx = LowerCtx {
+                program, support_local_type_program: program,
+                source_summary_type_program: Box::leak(Box::new(summaries)),
+                current_type: Some(&owner.name), current_method_decl: Some(method), current_receiver: None, current_local_shapes: locals,
+                current_self_handle: None,
+                facts: Box::leak(Box::new(semantic.facts)), representations: Box::leak(Box::new(reps)),
+                signatures, source_symbols: Box::leak(Box::new(symbols)),
+                source_emission: Box::leak(Box::new(std::sync::Arc::new(emission))), ..super::lower_test_ctx()
+            };
+            ctx
+        }
+
+        #[test]
+        fn nullable_root_initializer_and_declaration_share_the_physical_carrier() {
+            let ctx = planned();
+            let local = ctx.current_local_shapes.iter().find(|local| local.name() == "source").expect("actual source binding");
+            assert!(matches!(local.java_ty(), JavaType::Nullable(_)), "reproduce the solved Java null envelope: {local:?}");
+            assert!(matches!(local.shape().dispatch, DispatchShape::Concrete), "record the concrete new-initializer anchor before local lowering: {local:?}");
+            let root = crate::types::without_nullable(local.java_ty());
+            assert!(matches!(ctx.representations.representation_for(root), crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. }));
+            assert!(matches!(ctx.representations.representation_for(local.java_ty()), crate::representation::ObjectRepresentation::ConcreteStruct),
+                "the old nonnullable-only guard skipped this actual local");
+            let normalized = representation_aware_return_shape_for_body_lowering(local.shape(), ctx);
+            assert!(matches!(normalized.dispatch, DispatchShape::ClosedEnum { .. }));
+            assert_eq!(normalized.java_ty, local.shape().java_ty, "preserve actual nullable storage shell");
+            assert_eq!(normalized.ownership, local.shape().ownership);
+            let constructor_actual = crate::shape_projection::storage_shape_for_java_type(ctx.representations, root.clone());
+            let legacy = apply_expr_to_slot_via_plan(RustExpr::Var("__completed_root".into()), constructor_actual.clone(),
+                &Slot::Assignment(local.shape().clone()), ctx.facts);
+            assert!(emit_expr(&legacy).contains("invalid Java cast"), "the old target caused the observed enum-to-raw projection");
+            let correct = apply_expr_to_slot_via_plan(RustExpr::Var("__completed_root".into()), constructor_actual.clone(),
+                &Slot::Assignment(normalized), ctx.facts);
+            assert!(!emit_expr(&correct).contains("invalid Java cast"), "same-carrier local storage needs no payload extraction");
+
+            let owner = find_context_type_decl_by_erased_name(ctx, "RootAllocationBirthProbe").unwrap();
+            let optional_method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "optionalRoot" => Some(method), _ => None,
+            }).unwrap();
+            let optional = ctx.signatures.method_local_shapes_or_empty(owner, optional_method).iter()
+                .find(|local| local.name() == "value").expect("actual nullable Optional<Root> local");
+            let JavaType::Named { name, .. } = crate::types::without_nullable(optional.java_ty()) else { panic!("native Optional stays a nominal value"); };
+            assert_eq!(crate::stdlib::canonical_external_receiver_type_key(name), "Optional");
+            assert!(!matches!(ctx.representations.representation_for(crate::types::without_nullable(optional.java_ty())),
+                crate::representation::ObjectRepresentation::SourceHierarchyCarrier { .. }),
+                "a genuine Java Optional child cannot grant the root carrier to its container");
+            let child = crate::shape_projection::storage_shape_for_java_type(ctx.representations,
+                JavaType::Named { name: "RootAllocationBirthChild".into(), args: vec![] });
+            assert!(matches!(child.dispatch, DispatchShape::Concrete));
+            assert!(matches!(crate::conversion_plan::dispatch_coercion_policy_with_facts(&constructor_actual, &child, ctx.facts),
+                crate::conversion_plan::DispatchCoercionPolicy::DowncastClosedEnum { .. }),
+                "a real raw subclass target still selects the existing checked projection policy");
+
+            let translated = crate::translate_source(SOURCE);
+            assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+            let owner = translated.rust.split_once("impl RootAllocationBirthProbe {").expect("actual source owner").1;
+            let run = owner.split_once("pub fn run(").expect("actual run method").1.split("\n    pub fn ").next().unwrap();
+            assert!(run.contains("RootAllocationBirthBaseValue"), "rendered local still stores the carrier: {run}");
+            assert!(!run.contains("invalid Java cast"), "constructor completion and local declaration must agree: {run}");
+        }
+    }
+
+
+    mod owned_stage_context_contracts {
+        use super::*;
+
+        #[test]
+        fn discarded_and_terminal_nested_stages_share_eager_native_linking_lowering() {
+            let mut env = ShapeEnv::new();
+            env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.DoubleStream"));
+            env.insert_local("callback", crate::types::nullable_java_type(crate::parser::parse_hierarchy_type("java.util.function.DoubleToLongFunction")));
+            let mut ctx = lower_test_ctx();
+            ctx.result_propagation_mode = ResultPropagationMode::Propagate;
+            for source in ["source.mapToLong(callback)", "source.mapToLong(value -> 1L).sum()"] {
+                let expr = crate::parser::parse_expr(source);
+                let rust = emit::emit_expr(&lower_stream_expr(&expr, &env, ctx).expect("ordinary value/discarded stage ingress").into_expr());
+                assert!(rust.contains("map_owned_result"), "{source}: {rust}");
+                assert!(!rust.contains("map_to_long("), "{source}: {rust}");
+                let mut statements = Vec::new();
+                lower_stmt(&Stmt::Expr(expr.clone()), &mut env.clone(), true, ctx, &ExprRefinements::default(), &mut statements);
+                let discarded = emit::emit_statements(&statements, 0);
+                assert!(discarded.contains("map_owned_result") && !discarded.contains("map_to_long("), "actual discarded statement ingress: {discarded}");
+                if source.contains("sum") { assert!(rust.contains("sum_result"), "{rust}"); }
+                else { assert!(rust.contains("Java null receiver") || rust.contains("NullPointerException"), "nullable callback checked before linking: {rust}"); }
+            }
+            env.insert_local("longs", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
+            let expr = crate::parser::parse_expr("longs.distinct().count()");
+            let rust = emit::emit_expr(&lower_stream_expr(&expr, &env, ctx).unwrap().into_expr());
+            assert!(rust.contains("distinct_result") && rust.contains("count_result"), "{rust}");
+        }
+
+        #[test]
+        fn selected_fresh_primitive_array_wraps_once_at_native_slot_boundary() {
+            let mut env = ShapeEnv::new();
+            env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
+            let expr = crate::parser::parse_expr("source.toArray()");
+            let mut ctx = lower_test_ctx();
+            ctx.result_propagation_mode = ResultPropagationMode::Propagate;
+            for sync in [false, true] {
+                let mut target = RustSlotShape::for_storage(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Long))));
+                target.native_allocation = crate::storage_strategy::StoragePlacement::new(true, true, sync);
+                let rust = emit::emit_expr(&lower_fresh_native_array_for_slot(&expr, &env, &Slot::Return(target), ctx, &ExprRefinements::default()).unwrap());
+                assert_eq!(rust.matches("to_array_result").count(), 1, "{rust}");
+                assert_eq!(rust.matches(if sync { "Arc::new" } else { "Rc::new" }).count(), 1, "{rust}");
+                assert!(rust.contains("[J") && !rust.contains("compile_error!"), "{rust}");
+            }
+            let source = crate::translate_source("class Stream { int[] toArray() { return new int[] { 7 }; } } class SourceArrayCaller { static int[] read(Stream source) { return source.toArray(); } }");
+            let owner = source.rust.split("impl SourceArrayCaller {").skip(1).find(|part| part.contains("fn read(")).expect("actual source caller implementation");
+            let read = owner.split("fn read(").nth(1).unwrap().split("\n    pub fn ").next().unwrap();
+            assert!(!read.contains("reference Stream.toArray") && !read.contains("compile_error!"), "source-defined toArray remains its own ordinary method: {read}");
+        }
+    }
+
 }
 
 #[cfg(test)]
@@ -151774,5 +152644,24 @@ mod captured_source_field_name_contracts {
             assert!(!method.contains("compile_error!"), "{method}");
             assert!(!output.rust.contains(".read_pos }) ="), "a completed field read cannot be reused as an assignment place");
         }
+    }
+
+}
+
+#[cfg(test)]
+mod owned_callback_argument_binding_contracts {
+    use super::*;
+    #[test]
+    fn mutable_trait_receiver_requires_only_an_owned_box_argument_binding() {
+        let mut shape = RustSlotShape::for_storage(JavaType::Named { name: "Draw".into(), args: vec![] });
+        shape.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Draw".into() };
+        shape.ownership = OwnershipShape::Owned;
+        assert!(owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Mutable)));
+        assert!(!owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Shared)));
+        assert!(!owned_callback_parameter_needs_mutable_binding(&shape, None));
+        shape.ownership = OwnershipShape::SharedBorrow;
+        assert!(!owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Mutable)));
+        shape.ownership = OwnershipShape::Owned; shape.dispatch = DispatchShape::Concrete;
+        assert!(!owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Mutable)));
     }
 }

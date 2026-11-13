@@ -1668,14 +1668,21 @@ pub(crate) fn render_stream_plan_with_optional_sequence_context(
     source_optional_sequence: bool,
     materialization_target: Option<&RustSlotShape>,
 ) -> Option<LoweredExpr> {
-    if let Some(lowered) = render_stream_plan_structured(
+    if plan.reference_array_is_unsupported() {
+        return Some(LoweredExpr::new(crate::unsupported::compile_error_expr(
+            "native reference Stream.toArray requires an Object[] element/identity representation; primitive scalar storage is not that descriptor"), plan.actual().clone()));
+    }
+    let structured = render_stream_plan_structured(
         plan,
         lowered_source.clone(),
         ctx,
         source_optional_sequence,
         materialization_target,
-    ) {
-        return Some(lowered);
+    );
+    if structured.is_some() || plan.fresh_primitive_array_result().is_some() {
+        // A selected primitive array descriptor must agree with the rendered
+        // cursor. Do not retry a no-op list collector after a mismatch.
+        return structured;
     }
     if let Some(lowered) = render_no_op_stream_plan_structured(
         plan,
@@ -1747,6 +1754,17 @@ fn render_stream_plan_structured(
                 LoweredType::from_java(JavaType::Primitive(crate::java_ir::PrimitiveType::Long)),
             ));
         }
+        if plan.ops().is_empty() {
+            if matches!(plan.terminal(), StreamTerminal::ToArray) {
+                let value=stream_result_boundary(receiver_method_call_projection_exact(source,"to_array_result",Vec::new()),ctx);
+                return Some(LoweredExpr::new(value, plan.fresh_primitive_array_result().map(|shape| LoweredType::Slot(Box::new(shape.clone())))
+                    .unwrap_or_else(|| LoweredType::collected_list_from_element_shape(effective_stream_item_shape(plan.source_element().shape(), false)))));
+            }
+            if matches!(plan.terminal(), StreamTerminal::Sum)
+                && crate::stream::integral_stream_element(&plan.source_element().shape().java_ty) {
+                return Some(LoweredExpr::new(stream_result_boundary(receiver_method_call_projection_exact(source,"sum_result",Vec::new()),ctx),plan.actual().clone()));
+            }
+        }
         stream_result_boundary(
             receiver_method_call_projection_exact(source, "into_iter_once_result", Vec::new()),
             ctx,
@@ -1769,7 +1787,7 @@ fn render_stream_plan_structured(
             ctx.propagate_java_exceptions,
         )
     };
-    let (next_expr, item_is_borrowed, item_shape, item_is_result) = apply_stream_ops_structured(
+    let (mut next_expr, mut item_is_borrowed, mut item_shape, item_is_result) = apply_stream_ops_structured(
         expr,
         plan.ops(),
         ctx,
@@ -1783,6 +1801,27 @@ fn render_stream_plan_structured(
             !checked_source && matches!(plan.source().iteration(), StreamSourceIteration::Borrowed),
         ),
     )?;
+    if let Some(array) = plan.fresh_primitive_array_result() {
+        let JavaType::Array(component) = &array.java_ty else { return None; };
+        if &item_shape.java_ty != component.as_ref() { return None; }
+        if item_is_borrowed {
+            next_expr = if item_is_result {
+                // Only successful primitive payloads are copied; an exception
+                // stays in the original traversal position for short-circuiting.
+                let copy = receiver_method_call_projection_exact(
+                    RustExpr::Var("__java_array_result".into()), "map", vec![RustExpr::Closure {
+                        is_move: false, params: vec![RustClosureParam { pattern: "__java_array_item".into(), ty: None }],
+                        return_type: None, body: RustClosureBody::Expr(Box::new(crate::coercion::deref_borrowed_projection(RustExpr::Var("__java_array_item".into())))),
+                    }]);
+                receiver_method_call_projection_exact(next_expr, "map", vec![RustExpr::Closure {
+                    is_move: false, params: vec![RustClosureParam { pattern: "__java_array_result".into(), ty: None }],
+                    return_type: None, body: RustClosureBody::Expr(Box::new(copy)),
+                }])
+            } else { receiver_method_call_projection_exact(next_expr, "copied", vec![]) };
+            item_is_borrowed = false;
+            item_shape = effective_stream_item_shape(&item_shape, false);
+        }
+    }
     if let Some(collected) = render_retained_collection_terminal(
         plan,
         next_expr.clone(),
@@ -2036,8 +2075,8 @@ fn apply_stream_ops_structured(
                 let input_is_result = item_is_result;
                 item_is_result |= body.has_unbound_try();
                 if matches!(op, StreamOp::MapToPrimitive { .. })
-                    && let Some(actual) =
-                        render_context_lambda_output_shape(lambda, &param_shape, ctx)
+                    && let Some(actual) = body.recorded_slot_shape().cloned().or_else(||
+                        render_context_lambda_output_shape(lambda, &param_shape, ctx))
                     && (actual.java_ty != effective_output_shape.java_ty
                         || actual.ownership == OwnershipShape::SharedBorrow)
                 {
@@ -2054,7 +2093,8 @@ fn apply_stream_ops_structured(
                     // expose a borrowed view into that item, but the view
                     // cannot escape the closure. Materialize through the same
                     // slot conversion used at ordinary owned boundaries.
-                    let actual = effective_output_shape.clone();
+                    let actual = body.recorded_slot_shape().cloned()
+                        .unwrap_or_else(|| effective_output_shape.clone());
                     effective_output_shape.ownership = OwnershipShape::Owned;
                     effective_output_shape.view = crate::slot_shape::ViewShape::Native;
                     let default_facts = FactSet::default();
@@ -2075,6 +2115,25 @@ fn apply_stream_ops_structured(
                 };
                 item_is_borrowed = false;
                 item_shape = effective_output_shape;
+            }
+            StreamOp::IntegralDistinct => {
+                if !crate::stream::integral_stream_element(&item_shape.java_ty) { return None; }
+                // Each filter closure owns one set for the whole sequential
+                // pipeline. Errors pass through untouched to the terminal.
+                let value = if item_is_borrowed { "**__java_distinct_value" } else { "*__java_distinct_value" };
+                let predicate = if item_is_result {
+                    format!("match __java_distinct_item {{ Ok(__java_distinct_value) => __java_distinct_seen.insert({value}), Err(_) => true }}")
+                } else {
+                    format!("__java_distinct_seen.insert({})", if item_is_borrowed { "**__java_distinct_item" } else { "*__java_distinct_item" })
+                };
+                let filter = RustExpr::Block {
+                    stmts: vec![RustStmt::Let { mutable: true, name: "__java_distinct_seen".into(), ty: None,
+                        value: Some(function_call_projection(RustExpr::path(["std", "collections", "HashSet", "new"]), vec![])) }],
+                    tail: Some(Box::new(RustExpr::Closure { is_move: true,
+                        params: vec![RustClosureParam { pattern: "__java_distinct_item".into(), ty: None }],
+                        return_type: None, body: RustClosureBody::Expr(Box::new(RustExpr::raw_leaf(predicate))) })),
+                };
+                expr = receiver_method_call_projection_exact(expr, "filter", vec![filter]);
             }
             StreamOp::FlatMap(FlatMapPlan::CollectionStreamMethodReference { param_name }) => {
                 expr = borrowed_collection_flat_map_projection(expr, param_name);
@@ -2339,6 +2398,21 @@ fn render_stream_terminal_expr(
             let JavaType::Primitive(primitive) = item_shape.java_ty else {
                 return None;
             };
+            if item_is_result && crate::stream::integral_stream_element(&item_shape.java_ty) {
+                if !ctx.propagate_java_exceptions { return None; }
+                // Consume fallible integral streams in constant space. Do not
+                // collect an unbounded mapped stream just to compute its sum.
+                let value = propagate_result_projection(RustExpr::Var("__java_item".into()));
+                let value = if item_is_borrowed { crate::coercion::deref_borrowed_projection(value) } else { value };
+                let body = stream_callback_result_expr(receiver_method_call_projection_exact(
+                    RustExpr::Var("__java_sum".into()), "wrapping_add", vec![value]));
+                let zero = if matches!(primitive, crate::java_ir::PrimitiveType::Long) { "0_i64" } else { "0_i32" };
+                return Some(stream_result_boundary(receiver_method_call_projection_exact(receiver, "try_fold", vec![
+                    RustExpr::Literal(zero.into()), RustExpr::Closure { is_move: false,
+                        params: ["__java_sum", "__java_item"].into_iter().map(|name| RustClosureParam { pattern: name.into(), ty: None }).collect(),
+                        return_type: None, body: RustClosureBody::Expr(Box::new(body)) },
+                ]), ctx));
+            }
             let receiver =
                 primitive_terminal_receiver(receiver, item_is_borrowed, item_is_result, ctx)?;
             Some(crate::coercion::stream_sum_terminal_projection(
@@ -2933,6 +3007,9 @@ fn stream_terminal_actual_after_rendered_ops(
     item_shape: &RustSlotShape,
     materialization_target: Option<&RustSlotShape>,
 ) -> LoweredType {
+    if let Some(shape) = plan.fresh_primitive_array_result() {
+        return LoweredType::Slot(Box::new(shape.clone()));
+    }
     if matches!(plan.terminal(), StreamTerminal::FindFirst) {
         return LoweredType::Slot(Box::new(crate::stream::stream_find_first_result_shape(item_shape.clone())));
     }
@@ -6568,5 +6645,44 @@ mod tests {
             ),
             Some("Item.VALUE".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod primitive_cursor_output_contracts {
+    use super::*;
+    use crate::java_ir::PrimitiveType;
+
+    #[test]
+    fn borrowed_distinct_to_array_materializes_scalar_before_collect() {
+        let facts = FactSet::default();
+        let mut env = ShapeEnv::new();
+        env.insert_local("values", JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Long))));
+        let expr = crate::parser::parse_expr("Arrays.stream(values).distinct().toArray()");
+        let plan = crate::stream::build_stream_plan(&expr, env.type_env(), &facts).unwrap();
+        let lowered = render_stream_plan_with_context(&plan, RustExpr::Var("values".into()), StreamRenderContext::new_with_facts(&env, &facts)).unwrap();
+        assert_eq!(lowered.actual().java_ty(), Some(&JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Long)))));
+        let rust = crate::emit::emit_expr(&lowered.into_expr());
+        assert!(rust.contains(".filter(") && rust.contains(".copied().collect::<Vec<_>>()"), "{rust}");
+        assert!(!rust.contains("Rc::new") && !rust.contains("Arc::new"), "terminal publishes fresh Vec, allocation boundary owns its header: {rust}");
+    }
+
+    #[test]
+    fn copy_identity_map_converts_rendered_value_once_for_borrowed_and_owned_items() {
+        let facts = FactSet::default();
+        let mut env = ShapeEnv::new();
+        env.insert_local("values", JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Long))));
+        let expr = crate::parser::parse_expr("Arrays.stream(values).map(value -> value).sum()");
+        let plan = crate::stream::build_stream_plan(&expr, env.type_env(), &facts).unwrap();
+        let rust = crate::emit::emit_expr(&render_stream_plan_with_context(&plan, RustExpr::Var("values".into()), StreamRenderContext::new_with_facts(&env, &facts)).unwrap().into_expr());
+        assert!(rust.contains(".map(|value| *value)"), "{rust}");
+        assert!(!rust.contains("**value"), "Copy value receipt must prevent a second loan projection: {rust}");
+        let mut shape = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long));
+        let StreamOp::MapToPrimitive { lambda, .. } = &plan.ops()[0] else { panic!("selected native primitive map"); };
+        let body = emit_stream_lambda_closure_body_expr(lambda, StreamLambdaValue::OwnedItem, StreamRenderContext::new_with_facts(&env, &facts), Some(&shape)).unwrap();
+        assert_eq!(crate::emit::emit_expr(&body), "value");
+        shape.ownership = OwnershipShape::SharedBorrow;
+        let body = emit_stream_lambda_closure_body_expr(lambda, StreamLambdaValue::BorrowedItem, StreamRenderContext::new_with_facts(&env, &facts), Some(&shape)).unwrap();
+        assert_eq!(body.recorded_slot_shape().unwrap().ownership, OwnershipShape::Owned);
     }
 }

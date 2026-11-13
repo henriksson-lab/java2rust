@@ -1042,7 +1042,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             facts,
             signatures,
             representations,
-            |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "of" | "map" | "filter" | "count" | "collect" | "anyMatch" | "any_match" | "allMatch" | "all_match" | "forEach" | "forEachOrdered" | "iterator" | "findFirst")),
+            |expr| matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "of" | "map" | "filter" | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double" | "distinct" | "sum" | "toArray" | "to_array" | "count" | "collect" | "anyMatch" | "any_match" | "allMatch" | "all_match" | "forEach" | "forEachOrdered" | "iterator" | "findFirst")),
             None,
             block_has_unhandled_retained_stream,
         ) {
@@ -8448,5 +8448,25 @@ class QualifiedEffects {
             }
         }
         assert_eq!(checked,vec!["literal","nullable","caught","wrongCatch","present"]);
+    }
+}
+
+#[cfg(test)]
+mod owned_primitive_stream_effect_contracts {
+    use super::*;
+    #[test]
+    fn stage_link_and_null_errors_are_immediate_but_catches_handle_them() {
+        let facts = FactSet::default(); let signatures = crate::signature::SignaturePlan::default();
+        let mut env = crate::expr_shape::ShapeEnv::new();
+        env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.DoubleStream"));
+        env.insert_local("longs", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
+        env.insert_local("callback", JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type("java.util.function.DoubleToLongFunction"))));
+        let ctx = crate::expr_shape::ExprShapeContext::new(Some(&signatures), None, Some(&facts));
+        for (body, expected) in [("source.mapToLong(callback);", true), ("longs.distinct();", true), ("longs.sum();", true), ("longs.toArray();", true),
+            ("try { source.mapToLong(callback); } catch (RuntimeException handled) {}", false)] {
+            let parsed = crate::parser::parse_java_source(&format!("class Effects {{ static void run() {{ {body} }} }}"));
+            let Member::Method(method) = &parsed.program.types[0].members[0] else { panic!("actual method"); };
+            assert_eq!(block_has_unhandled_retained_stream(method.body.as_ref().unwrap(), &env, ctx, &[], &signatures), expected, "{body}");
+        }
     }
 }

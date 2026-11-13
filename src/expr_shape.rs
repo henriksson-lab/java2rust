@@ -1665,6 +1665,30 @@ pub(crate) fn fallback_local_shape_from_declared_type(ty: &JavaType) -> RustSlot
     RustSlotShape::conservative(ty.clone())
 }
 
+/// Read-only original-unit import lookup. The lowerer supplies its existing
+/// per-program cache; shape inference never borrows a different unit's imports.
+pub(crate) trait NativeTypeImportProvider: std::fmt::Debug {
+    fn imports(&self, source: NativeTypeImportSource<'_>) -> Option<Vec<crate::java_ir::ImportDecl>>;
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum NativeTypeImportSource<'a> {
+    Callable(&'a std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>),
+    Declaration(&'a crate::original_java_authority::OriginalDeclarationId),
+    Primary(&'a Program),
+}
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NativeTypeScope<'a> {
+    pub(crate) lexical_owner: &'a str,
+    pub(crate) physical_owner: &'a str,
+    pub(crate) source: NativeTypeImportSource<'a>,
+    pub(crate) provider: &'a dyn NativeTypeImportProvider,
+}
+impl NativeTypeScope<'_> {
+    pub(crate) fn imports(self) -> Option<Vec<crate::java_ir::ImportDecl>> {
+        self.provider.imports(self.source)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ExprShapeContext<'a> {
     signatures: Option<&'a SignaturePlan>,
@@ -1673,6 +1697,7 @@ pub struct ExprShapeContext<'a> {
     external_index: Option<&'a ExternalFactLookupIndex<'a>>,
     source_symbols: Option<&'a crate::resolve::SourceSymbols>,
     current_type: Option<&'a str>,
+    native_type_scope: Option<NativeTypeScope<'a>>,
 }
 
 impl<'a> ExprShapeContext<'a> {
@@ -1688,6 +1713,7 @@ impl<'a> ExprShapeContext<'a> {
             external_index: None,
             source_symbols: None,
             current_type: None,
+            native_type_scope: None,
         }
     }
 
@@ -1707,6 +1733,11 @@ impl<'a> ExprShapeContext<'a> {
     ) -> Self {
         self.source_symbols = Some(symbols);
         self.current_type = current_type;
+        self
+    }
+
+    pub(crate) fn with_native_type_scope(mut self, scope: Option<NativeTypeScope<'a>>) -> Self {
+        self.native_type_scope = scope;
         self
     }
 
@@ -1879,12 +1910,129 @@ pub(crate) fn native_stored_call_result_shape(
     )
 }
 
+// These are producer descriptors, not arity-only external facade summaries.
+// Explicit source/user contracts continue through the ordinary shape planner.
+fn native_stream_shape_contract_overridden(owner: &str, method: &str, arity: usize, facts: &FactSet) -> bool {
+    use crate::facts::FactProvenance as P;
+    let same_owner = |candidate: &str| candidate == owner
+        || (crate::call_plan::native_static_owner_matches(candidate,
+            &crate::stdlib::canonical_external_receiver_type_key(owner)));
+    facts.external_api_effect_facts.iter().any(|row| matches!(row.provenance,P::UserOverride|P::ParsedSource)
+        && row.method_name == method && row.arg_count.is_none_or(|n|n==arity)
+        && row.receiver_type.as_deref().is_none_or(same_owner))
+        || facts.external_rust_return_type_facts.iter().any(|row| row.provenance==P::UserOverride
+            && row.method_name==method && row.arg_count.is_none_or(|n|n==arity)
+            && row.receiver_type.as_deref().is_none_or(same_owner))
+        || facts.type_capability_overrides.iter().any(|row|row.provenance==P::UserOverride && same_owner(&row.type_name))
+        || facts.owned_recovery_capability_facts.iter().any(|row|row.provenance==P::UserOverride && same_owner(&row.type_name))
+        || facts.external_crate_type_mapping_facts.iter().any(|row|row.provenance==P::UserOverride && same_owner(&row.type_name))
+        || facts.hierarchy_overrides.iter().any(|row|row.provenance==P::UserOverride && same_owner(&row.type_name))
+}
+
+pub(crate) fn native_array_stream_factory_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver:Some(receiver),name,args,resolved,.. }=expr else{return None;};
+    if name!="stream" || !matches!(args.len(),1|3) {return None;}
+    let facts=ctx.facts?;
+    if resolved.as_ref().is_some_and(|call| call.kind!=crate::java_ir::CallKind::Static
+        || !crate::call_plan::native_static_owner_matches(&call.declaring_type,"Arrays")
+        || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)) {return None;}
+    let selected=if let (Some(symbols),Some(physical))=(ctx.source_symbols,ctx.current_type) {
+        let scope=ctx.native_type_scope;
+        let imports=match scope {Some(scope)=>Some(scope.imports()?),None=>None};
+        symbols.selected_type_expression_owner_in_declaring_scope(receiver,
+            scope.map_or(physical,|scope|scope.lexical_owner),physical,env.type_env(),imports.as_deref().unwrap_or(&[]))?
+    }else{
+        let written=match receiver.as_ref(){Expr::Var(name)=>name.clone(),
+            receiver=>crate::stdlib::qualified_static_owner_java_name(receiver)?};
+        let root=written.split('.').next()?;
+        if env.type_env().local_type(root).is_some() || env.type_env().field_type(root).is_some()
+            || env.type_env().is_type_parameter_name(root) {return None;}
+        // Without a source scope, require an explicit alias or fully-qualified
+        // Java spelling. A raw unknown leaf is not TYPE evidence.
+        env.type_env().static_type_alias(&written).map(str::to_string)
+            .or_else(||written.contains('.').then_some(written))?
+    };
+    if !crate::call_plan::native_static_owner_matches(&selected,"Arrays")
+        // `selected` is already the lexical TYPE declaration identity. Do
+        // not remap a real short source key through an unrelated env alias
+        // before deciding whether the native factory owns this expression.
+        || ctx.source_symbols.is_some_and(|symbols|symbols.has_source_type(&selected))
+        || crate::call_plan::java_type_owner_is_parsed_source(&selected,env.type_env(),facts)
+        || native_stream_shape_contract_overridden(&selected,name,args.len(),facts) {return None;}
+    if args.len()==3 && args[1..].iter().any(|bound| !matches!(
+        crate::types::without_nullable(&infer_expr_shape_with_context(bound,env,ctx).java_ty),
+        JavaType::Primitive(crate::java_ir::PrimitiveType::Byte | crate::java_ir::PrimitiveType::Short
+            | crate::java_ir::PrimitiveType::Char | crate::java_ir::PrimitiveType::Int))) {return None;}
+    let parent=infer_expr_shape_with_context(&args[0],env,ctx);
+    let JavaType::Array(component)=crate::types::without_nullable(&parent.java_ty) else{return None;};
+    let owner=match component.as_ref(){
+        JavaType::Primitive(crate::java_ir::PrimitiveType::Int)=>"java.util.stream.IntStream",
+        JavaType::Primitive(crate::java_ir::PrimitiveType::Long)=>"java.util.stream.LongStream",
+        JavaType::Primitive(crate::java_ir::PrimitiveType::Double)=>"java.util.stream.DoubleStream",
+        JavaType::Primitive(_)|JavaType::Void=>return None,
+        _=>"java.util.stream.Stream",
+    };
+    if native_stream_shape_contract_overridden(owner,name,args.len(),facts){return None;}
+    if owner!="java.util.stream.Stream" {
+        return Some(RustSlotShape::for_storage(JavaType::Named{name:owner.into(),args:Vec::new()}));
+    }
+    let mut child=crate::shape_projection::indexed_read_shape_for_access_with_effective_facts(
+        &parent,&crate::effective_facts::EffectiveFacts::new(facts))?;
+    // The source adapter copies each Java reference/header before delivery.
+    child.ownership=crate::slot_shape::OwnershipShape::Owned;
+    Some(native_cursor_shape_with_element(owner,child))
+}
+
+pub(crate) fn native_owned_stream_stage_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    if !((matches!(name.as_str(),"map"|"filter"|"mapToInt"|"map_to_int"|"mapToLong"|"map_to_long"|"mapToDouble"|"map_to_double") && args.len()==1)
+        || (name=="distinct" && args.is_empty())){return None;}
+    let facts=ctx.facts?;
+    if resolved.as_ref().is_some_and(|call|crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)){return None;}
+    let mut parent=infer_expr_shape_with_context(receiver,env,ctx);
+    let ty=crate::types::without_nullable(&parent.java_ty);
+    let JavaType::Named{name:owner,..}=ty else{return None;};
+    let primitive=crate::stdlib::primitive_stream_payload(owner);
+    if (primitive.is_none() && crate::stdlib::canonical_external_receiver_type_key(owner)!="Stream")
+        || crate::call_plan::java_type_owner_is_parsed_source(owner,env.type_env(),facts)
+        || native_stream_shape_contract_overridden(owner,name,args.len(),facts){return None;}
+    if !crate::call_plan::native_static_owner_matches(owner,
+        &crate::stdlib::canonical_external_receiver_type_key(owner))
+        || resolved.as_ref().is_some_and(|call|call.kind!=crate::java_ir::CallKind::Instance
+            || !crate::call_plan::native_static_owner_matches(&call.declaring_type,
+                &crate::stdlib::canonical_external_receiver_type_key(owner))) {return None;}
+    if name=="distinct" && !crate::stream::native_integral_stream_type(ty){return None;}
+    let result=match name.as_str(){
+        "mapToInt"|"map_to_int"=>Some("java.util.stream.IntStream"),
+        "mapToLong"|"map_to_long"=>Some("java.util.stream.LongStream"),
+        "mapToDouble"|"map_to_double"=>Some("java.util.stream.DoubleStream"),
+        "filter"|"distinct"=>None,
+        "map" if primitive.is_some()=>None,
+        // Reference map's result needs its existing solved callback domain;
+        // never infer a primitive stream from an unboxed physical item.
+        _=>return None,
+    };
+    if let Some(owner)=result{
+        if native_stream_shape_contract_overridden(owner,name,args.len(),facts){return None;}
+        let output=JavaType::Primitive(crate::stdlib::primitive_stream_payload(owner)?);
+        crate::stream::owned_stream_stage_callback_type(name,ty,&output)?;
+        return Some(RustSlotShape::for_storage(JavaType::Named{name:owner.into(),args:Vec::new()}));
+    }
+    parent.java_ty=ty.clone();parent.ownership=crate::slot_shape::OwnershipShape::Owned;
+    parent.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    Some(parent)
+}
+
 fn infer_expr_shape_with_context_and_external_index(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
+    if let Some(shape)=native_array_stream_factory_shape(expr,env,ctx)
+        .or_else(||native_owned_stream_stage_shape(expr,env,ctx)) {return shape;}
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
         && matches!(name.as_str(), "get" | "getAsInt" | "getAsLong" | "getAsDouble") && args.is_empty()
         && let Some(facts) = ctx.facts

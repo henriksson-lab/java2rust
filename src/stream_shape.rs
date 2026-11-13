@@ -34,8 +34,9 @@ pub(crate) fn visit_retained_stream_sources(
             args,
             ..
         } = node
-            && matches!(name.as_str(), "map" | "filter")
-            && args.len() == 1
+            && ((matches!(name.as_str(), "map" | "filter" | "mapToInt" | "map_to_int" | "mapToLong" | "map_to_long" | "mapToDouble" | "map_to_double") && args.len() == 1)
+                || (name == "distinct" && args.is_empty()
+                    && crate::stream::native_integral_stream_type(&crate::types::infer_expr_type(source, env.type_env()))))
             && crate::stream::native_stored_stream_source(source, env.type_env(), facts)
         {
             visit(
@@ -43,11 +44,11 @@ pub(crate) fn visit_retained_stream_sources(
                 crate::expr_shape::infer_expr_shape_with_context(source, env, ctx),
                 true,
             );
-            let callback = crate::expr_shape::infer_expr_shape_with_context(&args[0], env, ctx);
-            if callback.optional_element_type().is_some()
-                || matches!(&args[0], Expr::Literal(crate::java_ir::Literal::Null))
-            {
-                visit(&args[0], callback, false);
+            if let Some(argument) = args.first() {
+                let callback = crate::expr_shape::infer_expr_shape_with_context(argument, env, ctx);
+                if callback.optional_element_type().is_some()
+                    || matches!(argument, Expr::Literal(crate::java_ir::Literal::Null))
+                { visit(argument, callback, false); }
             }
         }
         if let Expr::Call {
@@ -357,4 +358,24 @@ fn is_int_stream_range_source(source: &Expr) -> bool {
                 if crate::stdlib::canonical_external_receiver_type_key(owner) == "IntStream")
             && matches!(name.as_str(), "range" | "range_closed")
     )
+}
+
+#[cfg(test)]
+mod owned_primitive_stage_effect_contracts {
+    use super::*;
+    #[test]
+    fn native_primitive_mapping_and_integral_distinct_keep_immediate_link_effects() {
+        let facts = FactSet::default(); let mut env = crate::expr_shape::ShapeEnv::new();
+        env.insert_local("doubles", crate::parser::parse_hierarchy_type("java.util.stream.DoubleStream"));
+        env.insert_local("longs", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
+        env.insert_local("objects", crate::parser::parse_hierarchy_type("java.util.stream.Stream<String>"));
+        env.insert_local("callback", JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type("java.util.function.DoubleToLongFunction"))));
+        let ctx = crate::expr_shape::ExprShapeContext::new(None, None, Some(&facts));
+        for (text, linked, null_callback) in [("doubles.mapToLong(callback)", true, true), ("longs.distinct()", true, false), ("doubles.distinct()", false, false), ("objects.distinct()", false, false)] {
+            let expression = crate::parser::parse_expr(text); let mut visits = vec![];
+            visit_retained_stream_sources(&expression, &env, ctx, |_, _, consumed| visits.push(consumed));
+            assert_eq!(visits.contains(&true), linked, "{text}");
+            assert_eq!(visits.contains(&false), null_callback, "{text}");
+        }
+    }
 }
