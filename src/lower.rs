@@ -733,6 +733,18 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     context_sources_are_emitted: bool,
     callable_context: &LoweringCallableContext,
 ) -> LoweredProgram {
+    fn report_inherited_selection_issues(types:&[TypeDecl],support:&Program,diagnostics:&mut DiagnosticBag) {
+        for ty in types {
+            for issue in crate::inherited_members::checked_inherited_instance_method_selection(ty,support).issues {
+                diagnostics.push(crate::diagnostics::Severity::Error,issue.code,issue.message,Some(ty.span));
+            }
+            for member in &ty.members {
+                if let Member::Type(child)=member {report_inherited_selection_issues(std::slice::from_ref(child),support,diagnostics);}
+            }
+        }
+    }
+    report_inherited_selection_issues(&program.types,
+        if support_local_type_program.types.is_empty(){program}else{support_local_type_program},&mut diagnostics);
     let rendering_representations = (representations.source_generic_allocations
         != signatures.source_generic_allocations
         || representations.hierarchy_products.is_none())
@@ -72463,6 +72475,13 @@ fn adapt_source_subtype_to_supertype_argument(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if target_shape.ownership==OwnershipShape::Owned
+        && lowered.recorded_slot_shape().is_some_and(|produced|produced==target_shape) {
+        // Liveness/header recovery already ran at the caller. Repeating the
+        // representation change would box the completed Option itself.
+        return lowered;
+    }
+
     if matches!(
         target_shape.ownership,
         OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -95344,7 +95363,25 @@ fn lower_source_implementor_new_for_boxed_dyn_slot(
     if !source_subtype_conversion_available(actual_name, target_name, ctx) {
         return None;
     }
+    // These selected adapters construct the destination interface carrier.
+    // Publish its complete owned schema before later argument reuse examines
+    // the original concrete constructor type. Nullable targets describe the
+    // entire Option, while borrowed argument projections retain their own
+    // separate completion below.
     let constructed = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let completion = if crate::coercion::expr_is_result_propagated(&constructed) {
+        Some(RustExprShape::ResultPropagated)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&constructed) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else { None };
+    let complete = |value: RustExpr| {
+        let value = if optional_target.is_some() { option_some_projection(value) } else { value };
+        if target.ownership == OwnershipShape::Owned && target_shape.ownership == OwnershipShape::Owned
+            && matches!(target_shape.view,ViewShape::Native|ViewShape::DynTraitView) {
+            let value = if let Some(completion)=completion {RustExpr::shaped(completion,value)} else {value};
+            RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(target.clone()),value)
+        } else { value }
+    };
     if let Some(adapted) = lower_source_implementor_to_erased_generic_interface_adapter(
         &constructed,
         actual_name,
@@ -95352,11 +95389,7 @@ fn lower_source_implementor_new_for_boxed_dyn_slot(
         &target_shape,
         ctx,
     ) {
-        return Some(if optional_target.is_some() {
-            option_some_projection(adapted)
-        } else {
-            adapted
-        });
+        return Some(complete(adapted));
     }
     if let Some(adapted) = lower_covariant_zero_arg_functional_source_adapter(
         &constructed,
@@ -95366,11 +95399,7 @@ fn lower_source_implementor_new_for_boxed_dyn_slot(
         env,
         ctx,
     ) {
-        return Some(if optional_target.is_some() {
-            option_some_projection(adapted)
-        } else {
-            adapted
-        });
+        return Some(complete(adapted));
     }
     let placement = ctx.representations.storage_placement_for(actual_name);
     if !placement.is_implemented() {
@@ -95440,11 +95469,7 @@ fn lower_source_implementor_new_for_boxed_dyn_slot(
         }
         _ => target_typed_source_into_projection(handle, &target_shape, ctx),
     };
-    Some(if optional_target.is_some() {
-        option_some_projection(converted)
-    } else {
-        converted
-    })
+    Some(complete(converted))
 }
 
 fn lower_optional_shared_handle_carrier_for_borrowed_optional_slot(
@@ -96139,6 +96164,7 @@ fn lower_source_subtype_to_supertype_slot(
                 lowered_expr,
                 &actual_element,
                 &element_slot,
+                SourceSubtypeMapCarrier::Nullable(target),
                 env,
                 ctx,
             );
@@ -96253,6 +96279,13 @@ fn lower_source_subtype_to_supertype_slot(
     if matches!(target.dispatch, DispatchShape::BoxedDynTrait { .. })
         && source_subtype_conversion_available(actual_name, target_name, ctx)
     {
+        let completed_interface = |value: RustExpr| {
+            if matches!(actual.dispatch, DispatchShape::Concrete) {
+                // This admitted source conversion emits the exact requested
+                // required Box<dyn Trait>, including its storage schema.
+                RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(target.clone()),value)
+            } else { value }
+        };
         let placement = ctx.representations.storage_placement_for(actual_name);
         if placement.shared() && placement.is_implemented() {
             let handle = if source_constructor_result_needs_storage(lowered_expr, actual_name, ctx)
@@ -96271,25 +96304,25 @@ fn lower_source_subtype_to_supertype_slot(
                 // Representation lowering emits the matching
                 // `From<Handle> for Box<dyn Trait>`; that conversion is the
                 // canonical interface boundary for the shared value.
-                return Some(target_typed_source_into_projection(handle, &target, ctx));
+                return Some(completed_interface(target_typed_source_into_projection(handle, &target, ctx)));
             }
             // Immutable shared implementations have forwarding impls directly
             // on their Rc/Arc handle, so that handle can be boxed as the trait
             // object without another nominal layer.
-            return Some(box_source_implementor_for_trait_object_projection(
+            return Some(completed_interface(box_source_implementor_for_trait_object_projection(
                 handle, &target, ctx,
-            ));
+            )));
         }
         // An owned source class that directly implements a source interface
         // needs no coherence adapter: Rust can unsize `Box<Concrete>` to the
         // target trait object. Reserve `Into` for shared identity carriers,
         // whose generated adapter is what preserves Java reference semantics.
         if !placement.shared() {
-            return Some(box_source_implementor_for_trait_object_projection(
+            return Some(completed_interface(box_source_implementor_for_trait_object_projection(
                 lowered_expr.clone(),
                 &target,
                 ctx,
-            ));
+            )));
         }
     }
     if let DispatchShape::ReferenceDynTrait { trait_name, sync } = &target.dispatch
@@ -96992,15 +97025,41 @@ fn lower_source_subtype_result_to_supertype_slot(
     if !result_wrapped {
         return lower_source_subtype_to_supertype_slot(lowered_expr, actual, slot, env, ctx);
     }
-    map_source_subtype_value_to_supertype_slot(lowered_expr, actual, slot, env, ctx)
+    map_source_subtype_value_to_supertype_slot(lowered_expr, actual, slot, SourceSubtypeMapCarrier::Fallible, env, ctx)
 }
 
 /// Map a value conversion through an already-established Option or Result
 /// carrier. The carrier, including null/error state, is not a subtype value.
+enum SourceSubtypeMapCarrier<'a> {
+    Nullable(&'a RustSlotShape),
+    Fallible,
+}
+
+fn completed_source_value_map(
+    mapped: RustExpr,
+    completed_element: Option<RustSlotShape>,
+    slot: &Slot,
+    carrier: SourceSubtypeMapCarrier<'_>,
+    facts: &FactSet,
+) -> RustExpr {
+    let SourceSubtypeMapCarrier::Nullable(whole_target)=carrier else {
+        // Result still contains an undispatched exception carrier. A receipt
+        // for its successful element never makes the whole Result nullable.
+        return mapped;
+    };
+    let Some(element)=whole_target.optional_element_type()else{return mapped;};
+    let expected=optional_element_slot_shape_with_facts(whole_target,element,facts);
+    if completed_element.as_ref()==Some(&expected)
+        && slot_target_shape(slot)==Some(&expected) {
+        RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(whole_target.clone()),mapped)
+    } else {mapped}
+}
+
 fn map_source_subtype_value_to_supertype_slot(
     lowered_expr: &RustExpr,
     actual: &RustSlotShape,
     slot: &Slot,
+    carrier: SourceSubtypeMapCarrier<'_>,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
@@ -97028,17 +97087,12 @@ fn map_source_subtype_value_to_supertype_slot(
     );
     let mapped = if crate::coercion::expr_is_result_propagated(lowered_expr) {
         RustExpr::shaped(RustExprShape::ResultPropagated, mapped)
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(lowered_expr) {
+        RustExpr::shaped(RustExprShape::ResultPanicRecovered,mapped)
     } else {
         mapped
     };
-    Some(if let Some(mut produced) = completed_element
-        && Some(&produced) == slot_target_shape(slot)
-    {
-        produced.java_ty = crate::types::optional_java_type(produced.java_ty);
-        RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(produced), mapped)
-    } else {
-        mapped
-    })
+    Some(completed_source_value_map(mapped,completed_element,slot,carrier,ctx.facts))
 }
 
 fn lower_dependent_type_parameter_widening(
@@ -97077,6 +97131,7 @@ fn lower_dependent_type_parameter_widening(
             expr,
             &actual_element,
             &Slot::Assignment(target_element),
+            SourceSubtypeMapCarrier::Nullable(target),
             env,
             ctx,
         );
@@ -122438,11 +122493,18 @@ fn lower_known_source_stream_factory(
     if name!="stream"||args.len()!=2{return None;}
     let method=ctx.current_method_decl?;
     let owner=find_context_type_decl_by_erased_name(ctx,ctx.current_type?)?;
-    let original=&owner.source_names.as_ref()?.canonical;
+    let contexts=[ctx.program,ctx.support_local_type_program,ctx.source_summary_type_program];
+    let body=crate::java_source_stream_factory::select_body_for_emission(
+        owner,method,ctx.support_local_type_program,&contexts)?;
+    if !body.matches_lexical_hint(ctx.inherited_method_declaring_type){return None;}
+    if ctx.current_method_contract.is_some_and(|contract|
+        !body.matches_method_contract(contract.declaration_owner,contract.declaration)){return None;}
+    let original=&body.declaration_owner().source_names.as_ref()?.canonical;
     let ancestry=&ctx.facts.source_spliterator_ancestry;
     if ancestry.blocked_owners.contains(original)||ancestry.blocked_original_owners.contains(original){return None;}
     let declaration=ancestry.declarations.get(original)?;
-    let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|site.replay_with_original_types(expr,owner,method,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types));
+    let mut candidates=declaration.known_factory_sites.iter().filter_map(|site|
+        body.replay_factory(site,expr,ctx.support_local_type_program,ctx.facts,ctx.prepared_original_types,&contexts));
     let selected=candidates.next()?;if candidates.next().is_some(){return None;}
     if selected.site.factory_method!="stream"{return None;}
     let contract=source_native_spliterator_view_contract(selected.provider,ctx)?;
@@ -152820,5 +152882,63 @@ mod owned_callback_argument_binding_contracts {
         assert!(!owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Mutable)));
         shape.ownership = OwnershipShape::Owned; shape.dispatch = DispatchShape::Concrete;
         assert!(!owned_callback_parameter_needs_mutable_binding(&shape, Some(ReceiverPlan::Mutable)));
+    }
+}
+
+#[cfg(test)]
+mod nullable_completion_actual_path_contracts {
+    #[test]
+    fn staged_nullable_receiver_argument_keeps_completed_interface_conversion() {
+        let source=include_str!("../tests/corpus/numbers/NullableReceiverArgumentProbe.java");
+        let output=crate::translate_source(source);
+        assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+        let owner=output.rust.split("impl NullableArgumentOwner {").nth(1).expect("source owner's implementation").split("\n}\n").next().unwrap();
+        assert!(!owner.contains("Box::new(__java_self_field_arg_0.map("),"completed optional interface was boxed twice: {owner}");
+    }
+}
+
+#[cfg(test)]
+mod source_subtype_map_carrier_contracts {
+    use super::*;
+    fn target()->RustSlotShape {
+        let mut shape=RustSlotShape::for_storage(crate::parser::parse_type("Data"));
+        shape.nominal_java_ty=Some(shape.java_ty.clone());
+        shape.java_ty=crate::types::optional_java_type(shape.java_ty);
+        shape.ownership=OwnershipShape::Owned;
+        shape.view=ViewShape::DynTraitView;
+        shape.dispatch=DispatchShape::BoxedDynTrait{trait_name:"Data".into()};
+        shape
+    }
+    #[test]
+    fn nullable_map_requires_complete_exact_element_schema_and_preserves_whole_target() {
+        let facts=FactSet::default();let target=target();
+        let element=optional_element_slot_shape_with_facts(&target,target.optional_element_type().unwrap(),&facts);
+        let value=completed_source_value_map(RustExpr::Var("mapped".into()),Some(element.clone()),&Slot::Assignment(element),SourceSubtypeMapCarrier::Nullable(&target),&facts);
+        assert_eq!(value.recorded_slot_shape(),Some(&target));
+        assert_eq!(crate::emit::emit_expr(&value),"mapped");
+    }
+    #[test]
+    fn nullable_map_cannot_turn_missing_or_incompatible_element_proof_into_destination() {
+        let facts=FactSet::default();let target=target();
+        let element=optional_element_slot_shape_with_facts(&target,target.optional_element_type().unwrap(),&facts);
+        let mut wrong=element.clone();wrong.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        for completed in [None,Some(wrong)] {
+            let value=completed_source_value_map(RustExpr::Var("mapped".into()),completed,&Slot::Assignment(element.clone()),SourceSubtypeMapCarrier::Nullable(&target),&facts);
+            assert!(value.recorded_slot_shape().is_none());
+        }
+        let mut other_target=target.clone();other_target.dispatch=DispatchShape::BoxedDynTrait{trait_name:"OtherData".into()};
+        let value=completed_source_value_map(RustExpr::Var("mapped".into()),Some(element.clone()),&Slot::Assignment(element),SourceSubtypeMapCarrier::Nullable(&other_target),&facts);
+        assert!(value.recorded_slot_shape().is_none());
+    }
+    #[test]
+    fn fallible_map_never_publishes_nullable_or_completed_value_schema() {
+        let facts=FactSet::default();let target=target();
+        let element=optional_element_slot_shape_with_facts(&target,target.optional_element_type().unwrap(),&facts);
+        for marker in [RustExprShape::ResultPropagated,RustExprShape::ResultPanicRecovered] {
+            let value=completed_source_value_map(RustExpr::shaped(marker,RustExpr::Var("fallible_map".into())),Some(element.clone()),&Slot::Assignment(element.clone()),SourceSubtypeMapCarrier::Fallible,&facts);
+            assert_eq!(value.recorded_shape(),Some(marker));
+            assert!(value.recorded_slot_shape().is_none());
+            assert_eq!(crate::emit::emit_expr(&value),"fallible_map");
+        }
     }
 }

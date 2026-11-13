@@ -78,3 +78,21 @@ fn source_boxed_lookalike_keeps_source_dispatch() {
         check!("#[test] fn source() { assert_eq!(SourceBoxedLookalikeProbe::run().value(), 0); }"),
     );
 }
+
+#[test]
+fn required_source_interface_arguments_preserve_some_and_live_mutable_aliases() {
+    common::verify_java_fixture_zero_contract(
+        "required_source_interface_option","OwnedSourceInterfaceOptionProbe",
+        "tests/fixtures/OwnedSourceInterfaceOptionProbe.java",
+        include_str!("fixtures/OwnedSourceInterfaceOptionProbe.java"),
+        r#"
+mod source_interface_option_observer {
+    use super::*;
+    trait Exit {fn value(self)->i32;}
+    impl Exit for i32 {fn value(self)->i32{self}}
+    impl<T:Exit,E:std::fmt::Debug> Exit for Result<T,E> {fn value(self)->i32{self.unwrap().value()}}
+    #[test] fn alias_and_null_contract(){assert_eq!(OwnedSourceInterfaceOptionProbe::run().value(),0);}
+}
+"#,
+    );
+}

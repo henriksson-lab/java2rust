@@ -1085,6 +1085,62 @@ pub fn apply_coercions(mut expr: RustExpr, coercions: &[Coercion]) -> RustExpr {
     expr
 }
 
+// A completed owning interface Option is a whole destination carrier. Keep
+// borrowed projections' element-view receipt independent of this boundary.
+fn record_completed_owned_interface_option(value:RustExpr,plan:&ShapeCoercionPlan)->RustExpr {
+    if plan.target().ownership==OwnershipShape::Owned
+        && plan.target().optional_element_type().is_some()
+        && matches!(plan.target().dispatch,DispatchShape::BoxedDynTrait{..}|DispatchShape::ReferenceDynTrait{..}) {
+        RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(plan.target().clone()),value)
+    } else {value}
+}
+
+/// Certify only complete scalar owning-box conversions. Optional mapping,
+/// views, borrowed destinations and unrelated dispatch policies have their own
+/// contracts; a cast by itself is never evidence of this destination.
+fn completes_scalar_boxed_interface_target(plan: &ShapeCoercionPlan) -> bool {
+    if !matches!(plan.target().dispatch, DispatchShape::BoxedDynTrait { .. }) {
+        return false;
+    }
+    let Some(target_abi) = plan.target_boxed_dyn_trait_abi() else {
+        return false;
+    };
+    if plan.target().ownership != OwnershipShape::Owned
+        || plan.actual().optional_element_type().is_some()
+        || plan.target().optional_element_type().is_some()
+        || !matches!(plan.actual().view, ViewShape::Native | ViewShape::DynTraitView)
+        || !matches!(plan.target().view, ViewShape::Native | ViewShape::DynTraitView)
+        || !matches!(plan.optional(), OptionalShapeCoercionPolicy::NoChange)
+        || !matches!(plan.view(), ViewCoercionPolicy::NoViewChange)
+        || !matches!(plan.ownership(), OwnershipCoercionPolicy::NoOwnershipChange
+            | OwnershipCoercionPolicy::RecoverOwnedWithClone { .. })
+        || plan.primitive_widening().is_some()
+        || !plan.unsupported_diagnostics().is_empty()
+    {
+        return false;
+    }
+    match plan.dispatch() {
+        DispatchCoercionPolicy::BoxDynTrait { trait_name } => {
+            // A borrowed schema needs an explicit proven owning recovery.
+            // Bare boxing alone never certifies a borrowed input as owned.
+            trait_name == target_abi && (plan.actual().ownership == OwnershipShape::Owned
+                || (matches!(plan.actual().ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+                    && matches!(plan.ownership(), OwnershipCoercionPolicy::RecoverOwnedWithClone {
+                        policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty }
+                    } if java_ty == &plan.actual().java_ty)))
+        }
+        DispatchCoercionPolicy::UpcastBoxedDynTrait { target_trait: produced, clone_source, .. } => {
+            produced == target_abi
+                && if *clone_source {
+                    matches!(plan.actual().ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+                } else {
+                    plan.actual().ownership == OwnershipShape::Owned
+                }
+        }
+        _ => false,
+    }
+}
+
 pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> RustExpr {
     if expr.recorded_slot_shape().is_some_and(|produced| {
         slot_shapes_match_ignoring_identity(produced, plan.target())
@@ -1163,7 +1219,7 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
         OptionalShapeCoercionPolicy::Wrap { element_plan, .. } => {
             let expr = apply_shape_coercion_plan(expr, element_plan);
             let expr = optional_erased_object_array_clone_projection(expr, element_plan.target());
-            return apply_one(expr, &Coercion::WrapOption);
+            return record_completed_owned_interface_option(apply_one(expr,&Coercion::WrapOption),plan);
         }
         OptionalShapeCoercionPolicy::Unwrap { element_plan, .. } => {
             let expr = apply_one(
@@ -1183,14 +1239,14 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                     Some(element_plan.actual().clone()),
                     RustExpr::Var("value".into()),
                 );
-                return optional_projected_structured_expr(
+                return record_completed_owned_interface_option(optional_projected_structured_expr(
                     optional_map_projection_expr(
                         expr,
                         OptionalMapReceiverProjection::AsRef,
                         apply_shape_coercion_plan(value, element_plan),
                     ),
                     element_plan.target(),
-                );
+                ),plan);
             }
             if plan
                 .actual()
@@ -1216,10 +1272,10 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                 // conversion directly when Clone is the complete element
                 // conversion. A source trait view must still apply clone_box,
                 // and a view change must still execute its own adapter.
-                return optional_projected_structured_expr(
+                return record_completed_owned_interface_option(optional_projected_structured_expr(
                     zero_arg_method_projection(expr, "cloned"),
                     element_plan.target(),
-                );
+                ),plan);
             }
             if optional_map_targets_borrowed_string_view(plan)
                 && !matches!(
@@ -1254,16 +1310,17 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                 // directly would try to consume the Option. Borrow its
                 // payload first, then let the object-safe clone adapter
                 // materialize the owned trait object required by the target.
-                return optional_projected_structured_expr(
+                return record_completed_owned_interface_option(optional_projected_structured_expr(
                     optional_map_projection_expr(
                         expr,
                         OptionalMapReceiverProjection::AsRef,
                         mapped_value,
                     ),
                     element_plan.target(),
-                );
+                ),plan);
             }
-            return optional_element_projection(expr, mapped_value, element_plan.target());
+            return record_completed_owned_interface_option(
+                optional_element_projection(expr,mapped_value,element_plan.target()),plan);
         }
         OptionalShapeCoercionPolicy::NoChange => {}
     }
@@ -1301,8 +1358,28 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
     } else {
         expr
     };
+    let completed_interface = completes_scalar_boxed_interface_target(plan);
+    // The selected conversions transform a completed payload; their internal
+    // clone/Into calls do not restore the producer's Result carrier.
+    let completion = if completed_interface && expr_is_result_propagated(&expr) {
+        Some(RustExprShape::ResultPropagated)
+    } else if completed_interface && rust_expr_is_result_panic_recovered(&expr) {
+        Some(RustExprShape::ResultPanicRecovered)
+    } else {
+        None
+    };
     let coerced = apply_coercions(expr, &plan.coercions());
-    record_view_coercion_target_shape(coerced, plan)
+    let coerced = record_view_coercion_target_shape(coerced, plan);
+    if completed_interface {
+        let coerced = if let Some(completion) = completion {
+            RustExpr::shaped(completion, coerced)
+        } else {
+            coerced
+        };
+        RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(plan.target().clone()), coerced)
+    } else {
+        coerced
+    }
 }
 
 fn optional_map_targets_borrowed_string_view(plan: &ShapeCoercionPlan) -> bool {
@@ -32368,5 +32445,206 @@ pub(crate) fn certified_identity_set_payload(
                 RustExpr::path(["JavaMapKey", "java_map_key_eq"]),
             ],
         ))),
+    }
+}
+
+#[cfg(test)]
+mod owned_interface_option_completion_contracts {
+    use super::*;
+    fn target() -> RustSlotShape {
+        let mut shape=RustSlotShape::for_storage(crate::parser::parse_type("Data"));
+        shape.java_ty=crate::types::optional_java_type(shape.java_ty);
+        shape.ownership=OwnershipShape::Owned;
+        shape.dispatch=DispatchShape::BoxedDynTrait{trait_name:"Data".into()};
+        shape
+    }
+    #[test]
+    fn completed_nullable_interface_map_reports_the_whole_destination() {
+        let mut actual=RustSlotShape::for_storage(crate::parser::parse_type("Payload"));
+        actual.java_ty=crate::types::optional_java_type(actual.java_ty);
+        let target=target();
+        let plan=crate::conversion_plan::shape_coercion_plan_with_facts(&actual,&target,&FactSet::default());
+        assert!(matches!(plan.optional(),OptionalShapeCoercionPolicy::MapElement{..}));
+        let mapped=apply_shape_coercion_plan(RustExpr::Var("source".into()),&plan);
+        assert_eq!(mapped.recorded_slot_shape(),Some(&target));
+        let emitted=crate::emit::emit_expr(&mapped);
+        assert_eq!(emitted.matches("source").count(),1,"{emitted}");
+        assert!(emitted.contains(".map("),"{emitted}");
+        assert!(!emitted.contains("Box::new(source)"),"{emitted}");
+    }
+    #[test]
+    fn required_interface_to_nullable_still_constructs_some() {
+        let target=target();let mut actual=target.clone();actual.java_ty=actual.optional_element_type().unwrap();
+        let plan=crate::conversion_plan::shape_coercion_plan_with_facts(&actual,&target,&FactSet::default());
+        let wrapped=apply_shape_coercion_plan(RustExpr::Var("header".into()),&plan);
+        assert_eq!(wrapped.recorded_slot_shape(),Some(&target));
+        assert!(crate::emit::emit_expr(&wrapped).contains("Some("));
+    }
+}
+
+#[cfg(test)]
+mod completed_scalar_interface_carrier_contracts {
+    use super::*;
+
+    fn shapes() -> (RustSlotShape, RustSlotShape) {
+        let actual = RustSlotShape::for_storage(JavaType::Named { name: "Payload".into(), args: vec![] });
+        let mut target = RustSlotShape::for_storage(JavaType::Named { name: "Data".into(), args: vec![] });
+        target.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Data".into() };
+        target.nominal_java_ty = Some(target.java_ty.clone());
+        target.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        target.view = ViewShape::DynTraitView;
+        target.mutability = crate::slot_shape::MutabilityShape::Mutable;
+        (actual, target)
+    }
+
+    fn plan(actual: RustSlotShape, target: RustSlotShape, dispatch: DispatchCoercionPolicy) -> ShapeCoercionPlan {
+        ShapeCoercionPlan::new_with_facts(actual, target, dispatch,
+            ViewCoercionPolicy::NoViewChange, OptionalShapeCoercionPolicy::NoChange,
+            OwnershipCoercionPolicy::NoOwnershipChange, None, &FactSet::default())
+    }
+
+    #[test]
+    fn scalar_box_dispatch_records_exact_destination_and_is_idempotent() {
+        let (actual, target) = shapes();
+        let conversion = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &target, &FactSet::default());
+        assert!(matches!(conversion.dispatch(), DispatchCoercionPolicy::BoxDynTrait { trait_name } if trait_name == "Data"));
+        let output = apply_shape_coercion_plan(RustExpr::Var("payload".into()), &conversion);
+        assert_eq!(output.recorded_slot_shape(), Some(&target));
+        assert_eq!(output.recorded_shape(), Some(RustExprShape::SlotAdapted));
+        let rendered = crate::emit::emit_expr(&output);
+        assert_eq!(rendered.matches("Box::new(").count(), 1, "{rendered}");
+        assert_eq!(rendered.matches("payload").count(), 1, "{rendered}");
+        assert_eq!(apply_shape_coercion_plan(output.clone(), &conversion), output);
+    }
+
+    #[test]
+    fn scalar_interface_receipt_uses_fact_selected_qualified_and_parameterized_target_abi() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        for args in [vec![], vec![JavaType::String]] {
+            let (actual, mut target) = shapes();
+            target.java_ty = JavaType::Named { name: "Outer.Item".into(), args };
+            target.nominal_java_ty = Some(target.java_ty.clone());
+            target.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Outer.Item".into() };
+            let conversion = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &target, &facts);
+            let expected_abi = crate::slot_render::parameterized_dyn_trait_path_with_facts("Outer.Item", &target.java_ty, &facts);
+            assert_ne!(expected_abi, "Outer.Item");
+            if let JavaType::Named { args, .. } = &target.java_ty {
+                if !args.is_empty() { assert!(expected_abi.contains("<JavaString>"), "{expected_abi}"); }
+            }
+            assert_eq!(conversion.target_boxed_dyn_trait_abi(), Some(expected_abi.as_str()));
+            assert!(matches!(conversion.dispatch(), DispatchCoercionPolicy::BoxDynTrait { trait_name } if trait_name == &expected_abi));
+            let output = apply_shape_coercion_plan(RustExpr::Var("payload".into()), &conversion);
+            assert_eq!(output.recorded_slot_shape(), Some(&target));
+            assert_eq!(apply_shape_coercion_plan(output.clone(), &conversion), output);
+            // An explicit upcast uses the same selected target ABI; never
+            // compare nominal qualified spelling or erase generic arguments.
+            let mut source = actual.clone();
+            source.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Child".into() };
+            let upcast = ShapeCoercionPlan::new_with_facts(source, target.clone(),
+                DispatchCoercionPolicy::UpcastBoxedDynTrait { source_trait: "Child".into(), target_trait: expected_abi.clone(), clone_source: false },
+                ViewCoercionPolicy::NoViewChange, OptionalShapeCoercionPolicy::NoChange,
+                OwnershipCoercionPolicy::NoOwnershipChange, None, &facts);
+            let output = apply_shape_coercion_plan(RustExpr::Var("child".into()), &upcast);
+            assert_eq!(output.recorded_slot_shape(), Some(&target));
+            let missing_authority = ShapeCoercionPlan::new(actual, target,
+                DispatchCoercionPolicy::BoxDynTrait { trait_name: expected_abi },
+                ViewCoercionPolicy::NoViewChange, OptionalShapeCoercionPolicy::NoChange,
+                OwnershipCoercionPolicy::NoOwnershipChange, None);
+            assert_eq!(missing_authority.target_boxed_dyn_trait_abi(), None);
+            assert!(!completes_scalar_boxed_interface_target(&missing_authority));
+        }
+    }
+
+    #[test]
+    fn scalar_boxed_upcast_receipt_follows_internal_clone_and_preserves_result_completion() {
+        for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+            for completion in [RustExprShape::ResultPropagated, RustExprShape::ResultPanicRecovered] {
+                let (mut actual, target) = shapes();
+                actual.dispatch = DispatchShape::BoxedDynTrait { trait_name: "Child".into() };
+                actual.view = ViewShape::DynTraitView;
+                actual.ownership = ownership;
+                let conversion = plan(actual, target.clone(), DispatchCoercionPolicy::UpcastBoxedDynTrait {
+                    source_trait: "Child".into(), target_trait: "Data".into(), clone_source: ownership != OwnershipShape::Owned,
+                });
+                let input = RustExpr::shaped(completion, RustExpr::Var("completed_payload".into()));
+                let output = apply_shape_coercion_plan(input, &conversion);
+                assert_eq!(output.recorded_slot_shape(), Some(&target));
+                assert_eq!(output.recorded_shape(), Some(RustExprShape::SlotAdapted));
+                assert_eq!(expr_is_result_propagated(&output), completion == RustExprShape::ResultPropagated);
+                assert_eq!(rust_expr_is_result_panic_recovered(&output), completion == RustExprShape::ResultPanicRecovered);
+                let rendered = crate::emit::emit_expr(&output);
+                assert_eq!(rendered.matches("::into(").count(), 1, "{rendered}");
+                assert_eq!(rendered.matches("clone_box").count(), usize::from(ownership != OwnershipShape::Owned), "{rendered}");
+                assert_eq!(rendered.matches("completed_payload").count(), 1, "{rendered}");
+                assert_eq!(apply_shape_coercion_plan(output.clone(), &conversion), output);
+            }
+        }
+        for completion in [RustExprShape::ResultPropagated, RustExprShape::ResultPanicRecovered] {
+            let (actual, target) = shapes();
+            let conversion = plan(actual, target.clone(), DispatchCoercionPolicy::BoxDynTrait { trait_name: "Data".into() });
+            let output = apply_shape_coercion_plan(RustExpr::shaped(completion, RustExpr::Var("completed_payload".into())), &conversion);
+            assert_eq!(output.recorded_slot_shape(), Some(&target));
+            assert_eq!(expr_is_result_propagated(&output), completion == RustExprShape::ResultPropagated);
+            assert_eq!(rust_expr_is_result_panic_recovered(&output), completion == RustExprShape::ResultPanicRecovered);
+        }
+    }
+
+    #[test]
+    fn scalar_box_receipt_accepts_proven_completed_ownership_recovery() {
+        for ownership in [OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+            let (mut actual, target) = shapes(); actual.ownership = ownership;
+            let recovery = OwnershipCoercionPolicy::RecoverOwnedWithClone {
+                policy: CloneRecoveryPolicy::ProvenCloneCapability { java_ty: actual.java_ty.clone() },
+            };
+            let conversion = plan(actual.clone(), target.clone(), DispatchCoercionPolicy::BoxDynTrait { trait_name: "Data".into() })
+                .with_ownership(recovery);
+            assert!(completes_scalar_boxed_interface_target(&conversion));
+            let output = apply_shape_coercion_plan(RustExpr::Var("payload".into()), &conversion);
+            assert_eq!(output.recorded_slot_shape(), Some(&target));
+            let rendered = crate::emit::emit_expr(&output);
+            assert_eq!(rendered.matches("Box::new(").count(), 1, "{rendered}");
+            assert_eq!(rendered.matches("payload").count(), 1, "{rendered}");
+            let unaudited = plan(actual, target, DispatchCoercionPolicy::BoxDynTrait { trait_name: "Data".into() })
+                .with_ownership(OwnershipCoercionPolicy::RecoverOwnedWithClone { policy: CloneRecoveryPolicy::AuditRequired });
+            assert!(!completes_scalar_boxed_interface_target(&unaudited));
+        }
+    }
+
+    #[test]
+    fn scalar_interface_receipt_declines_incomplete_or_unrelated_conversions() {
+        let (actual, target) = shapes();
+        let boxed = || DispatchCoercionPolicy::BoxDynTrait { trait_name: "Data".into() };
+        for ownership in [OwnershipShape::SharedBorrow, OwnershipShape::MutableBorrow] {
+            let mut borrowed_target = target.clone(); borrowed_target.ownership = ownership;
+            assert!(!completes_scalar_boxed_interface_target(&plan(actual.clone(), borrowed_target, boxed())));
+            let mut borrowed_source = actual.clone(); borrowed_source.ownership = ownership;
+            assert!(!completes_scalar_boxed_interface_target(&plan(borrowed_source.clone(), target.clone(), boxed())));
+            assert!(!completes_scalar_boxed_interface_target(&plan(borrowed_source, target.clone(), DispatchCoercionPolicy::UpcastBoxedDynTrait {
+                source_trait: "Child".into(), target_trait: "Data".into(), clone_source: false,
+            })));
+        }
+        for nullable_source in [false, true] {
+            let mut source = actual.clone(); let mut destination = target.clone();
+            if nullable_source { source.java_ty = crate::types::optional_java_type(source.java_ty); }
+            else { destination.java_ty = crate::types::optional_java_type(destination.java_ty); }
+            assert!(!completes_scalar_boxed_interface_target(&plan(source, destination, boxed())));
+        }
+        for dispatch in [DispatchCoercionPolicy::NoDispatchChange,
+            DispatchCoercionPolicy::EraseObject,
+            DispatchCoercionPolicy::BoxDynTrait { trait_name: "Unrelated".into() },
+            DispatchCoercionPolicy::UpcastBoxedDynTrait { source_trait: "Child".into(), target_trait: "Unrelated".into(), clone_source: false }] {
+            assert!(!completes_scalar_boxed_interface_target(&plan(actual.clone(), target.clone(), dispatch)));
+        }
+        let mut borrowed_view = target.clone(); borrowed_view.view = ViewShape::Str;
+        assert!(!completes_scalar_boxed_interface_target(&plan(actual.clone(), borrowed_view, boxed())));
+        let view_followup = ShapeCoercionPlan::new_with_facts(actual.clone(), target.clone(), boxed(),
+            ViewCoercionPolicy::BorrowStringView, OptionalShapeCoercionPolicy::NoChange,
+            OwnershipCoercionPolicy::NoOwnershipChange, None, &FactSet::default());
+        assert!(!completes_scalar_boxed_interface_target(&view_followup));
+        let ownership_followup = ShapeCoercionPlan::new_with_facts(actual, target, boxed(),
+            ViewCoercionPolicy::NoViewChange, OptionalShapeCoercionPolicy::NoChange,
+            OwnershipCoercionPolicy::BorrowOwnedValue, None, &FactSet::default());
+        assert!(!completes_scalar_boxed_interface_target(&ownership_followup));
     }
 }

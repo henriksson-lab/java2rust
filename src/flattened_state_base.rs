@@ -35,21 +35,40 @@ pub(crate) fn replay_owners_have_body_context(
         };
         required.push(names);
     }
-    fn intersects(types: &[TypeDecl], required: &[&crate::java_ir::SourceTypeNames]) -> bool {
-        types.iter().any(|ty| {
-            let Some(names) = &ty.source_names else {
-                return true;
-            };
-            required
-                .iter()
-                .any(|owner| owner.canonical == names.canonical || owner.binary == names.binary)
-                || ty.members.iter().any(|member| {
-                    matches!(member, Member::Type(child)
-                    if intersects(std::slice::from_ref(child), required))
-                })
-        })
-    }
-    !intersects(&summaries.types, &required)
+    !summary_intersects_required_owners(&summaries.types, &required)
+}
+
+fn summary_intersects_required_owners(types: &[TypeDecl], required: &[&crate::java_ir::SourceTypeNames]) -> bool {
+    types.iter().any(|ty| {
+        let Some(names) = &ty.source_names else {
+            return true;
+        };
+        required
+            .iter()
+            .any(|owner| owner.canonical == names.canonical || owner.binary == names.binary)
+            || ty.members.iter().any(|member| {
+                matches!(member, Member::Type(child)
+                if summary_intersects_required_owners(std::slice::from_ref(child), required))
+            })
+    })
+}
+
+/// Body/emission provenance for a direct source payload. This is separate
+/// from inherited construction replay and grants no operation/write ABI.
+pub(crate) fn direct_root_declaration_with_body_context<'a>(
+    owner:&str,program:&'a Program,summaries:&Program,
+    emission:&crate::source_emission::SourceEmissionPlan,
+)->Option<&'a TypeDecl> {
+    let declaration=exact_declaration(program,owner)?;
+    if declaration.kind!=TypeKind::Class || declaration.extends.is_some()
+        || !declaration.type_params.is_empty()
+        || declaration.modifiers.contains(&Modifier::Abstract) {return None;}
+    let names=declaration.source_names.as_ref()?;
+    names.original_declaration.as_ref()?;
+    // Exact Java ownership, not an ambiguous leaf/engine-name alias.
+    if !emission.java_owners().any(|owner|owner==names.canonical)
+        ||summary_intersects_required_owners(&summaries.types,&[names]) {return None;}
+    Some(declaration)
 }
 
 /// Canonical resolved declaration identity only. Never select a constructor
@@ -768,5 +787,40 @@ mod selected_constructor_evidence_tests {
             flattened_state_base_certificate(leaf, &resolved.program, &FactSet::default())
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod direct_root_body_context_contracts {
+    use super::*;
+    #[test]
+    fn direct_root_requires_actual_emission_and_excludes_summary_owners() {
+        let program=crate::parser::parse_java_source("package p; class Root { int state; }").program;
+        let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&program);
+        assert!(direct_root_declaration_with_body_context("p.Root",&program,&Program::default(),&emission).is_some());
+        assert!(direct_root_declaration_with_body_context("p.Root",&program,&Program::default(),crate::source_emission::SourceEmissionPlan::empty()).is_none());
+        assert!(direct_root_declaration_with_body_context("p.Root",&program,&program,&emission).is_none());
+        let unrelated=crate::parser::parse_java_source("package other; class Root {}").program;
+        assert!(direct_root_declaration_with_body_context("p.Root",&program,&unrelated,&emission).is_some());
+        let mut unknown=unrelated;unknown.types[0].source_names=None;
+        assert!(direct_root_declaration_with_body_context("p.Root",&program,&unknown,&emission).is_none());
+    }
+    #[test]
+    fn rejected_inherited_generic_or_abstract_owner_cannot_borrow_direct_permission() {
+        let program=crate::parser::parse_java_source("class Base {} class Child extends Base {} abstract class AbstractRoot {} class GenericRoot<T> {}").program;
+        let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&program);
+        for owner in ["Child","AbstractRoot","GenericRoot"] {
+            assert!(direct_root_declaration_with_body_context(owner,&program,&Program::default(),&emission).is_none(),"{owner}");
+        }
+    }
+    #[test]
+    fn duplicate_missing_or_omitted_original_owner_identity_is_not_body_provenance() {
+        let program=crate::parser::parse_java_source("class Root {}").program;
+        let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&program);
+        let mut duplicate=program.clone();duplicate.types.push(program.types[0].clone());
+        assert!(direct_root_declaration_with_body_context("Root",&duplicate,&Program::default(),&emission).is_none());
+        let mut missing=program.clone();missing.types[0].source_names.as_mut().unwrap().original_declaration=None;
+        assert!(direct_root_declaration_with_body_context("Root",&missing,&Program::default(),&emission).is_none());
+        assert!(direct_root_declaration_with_body_context("other.Root",&program,&Program::default(),&emission).is_none());
     }
 }

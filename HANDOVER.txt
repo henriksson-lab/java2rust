@@ -1,3 +1,64 @@
+2026-11-13 CURRENT STATE — inherited contracts and completed interface carriers; ALL EIGHT goal ACTIVE.
+
+This coherent source/test batch comes from the frozen a145 candidate:
+ /tmp/java2rust-a145-source-interface-birth-carrier-batch-root/source
+Its 14 modified and10 new source/test files preserve Java default-method
+selection, original declaring-owner/type authority and native inherited field
+owners. Direct root providers retain solved writable protocol signatures.
+Completed nullable/scalar interface conversions and fresh source constructors
+publish their actual destination carriers, avoiding repeated boxing while
+preserving mutable aliases, null/error order and independent Result completion.
+Native String override-return equivalence uses the guarded native owner proof;
+parameter slots remain strict and true covariant returns retain success mapping.
+Pinned corpus bytes and Java algorithms remain untouched.
+
+Verification:71 focused library tests PASS, one old pinned-corpus-dependent
+case ignored; ALL14 selected independent Java/generated-Rust behavior checks
+PASS; separate original-owned production factory translation, complete generated
+crate compilation and Java/Rust behavior PASS. The inherited factory and both
+covariant controls execute Rust2021 and2024. The production factory uses the
+actual normal binary and paired library, not a diagnostic test executable.
+Actual OPT0/debug0/assertions+overflow-on producer:
+ /tmp/java2rust-a145-source-interface-birth-carrier-batch-root/target/debug/new-java2rust
+ SHA61d8b5f40fc455410e22dd8bfe89f730e92d534387ce7b15b791a3e69903b236.
+Source manifest SHA81c702979cb529ac8653305b7228dbdd7e71bac408560f38016bf97dee3a9d7b.
+Evidence in that epoch:results.json,normal-build-results.json,runtime-results.json,
+production-factory-results.json, raw Cargo records, per-command logs and guards.
+Source/test bytes here match the tested candidate; these two ledgers record the
+new state. The independent promotion inventory is in
+ /tmp/java2rust-a145-promotion-inventory-independent-review/REVIEW.json.
+
+The last repeated-boxing root cause was a specialized fresh implementor
+constructor path before generic conversion planning. It returned the interface
+cast without recording its destination; later argument recovery boxed it again.
+The original full fixture now checks exactly one upcast in all four actual
+provider methods and executes state/alias/error behavior. Generic conversion
+plans independently retain facts-derived target ABI names, including qualified
+and parameterized interfaces. No no-op parallel facade or generated-body repair
+was introduced.
+
+ALL EIGHT remains incomplete; these are translator/regression milestones, not
+new corpus acceptance. The older Numbers7 5171-row preservation belongs to4bb,
+not this61d8 producer. Fresh optimized Numbers7 preservation, RNG full8/9 and
+complete CSV behavior/Builder gates remain required at the next broad boundary.
+A fresh exact-tested-source OPT1 build is prepared in
+ /tmp/java2rust-a146-opt1-numbers-preservation-root (build-opt1.py).
+The full objective still covers CLI1.9.0,RNG1.6,Gamma/Combinatorics1.3,Codec1.17.1
+with128 resources,Lang3.17.0,Text1.12.0 with its actualLang3.14.0 dependency,IO2.16.1.
+No scope/pin/encoding/resource requirement has been reduced. Parallel stream
+storage/callback/thread transport remains a genuine architecture gap. Previously
+verified boxed-numeric equality and object_string failures stay separately open;
+the old nullable-receiver failure now passes in the current14-check suite.
+
+Continue via .tmp/commons-sweep/s41/CURRENT-ROOT.json for latest live handles and
+actual next evidence. New targets must be unique; current source/builds live
+under/tmp because the workspace volume is nearly full. Preserve frozen producers,
+source snapshots and pins; exclude scratch/generated outputs from commits.
+Statistics/Jahmm remain paused; celegans belongs to another agent.
+
+HISTORICAL CHECKPOINT BELOW — statements about open/pending work below describe
+that older producer and date. The current state above takes precedence.
+
 2026-11-13 CURRENT STATE — bridge/lambda batch; all-eight goal ACTIVE.
 
 The bridge/lambda changes promoted from a113-interface-snapshot-root preserve

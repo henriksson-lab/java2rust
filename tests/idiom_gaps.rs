@@ -1173,35 +1173,67 @@ fn cloned_trait_object_retains_the_concrete_value() {
 
 #[test]
 fn fallible_covariant_trait_forwarder_boxes_the_success_value() {
-    let translation = translate_source(
-        r#"
-interface Product<T> {
-    Product<T> copy();
-}
-
-class TextProduct implements Product<String> {
-    public TextProduct copy() {
-        throw new RuntimeException("copy failed");
+    fn owner_body<'a>(rust: &'a str, header: &str) -> &'a str {
+        let start = rust.find(header).unwrap_or_else(|| panic!("missing source owner {header}: {rust}")) + header.len();
+        let mut depth = 1usize;
+        let mut quoted = false;
+        let mut escaped = false;
+        for (offset, ch) in rust[start..].char_indices() {
+            if quoted {
+                if escaped { escaped = false; }
+                else if ch == '\\' { escaped = true; }
+                else if ch == '"' { quoted = false; }
+                continue;
+            }
+            if ch == '"' { quoted = true; }
+            else if ch == '{' { depth += 1; }
+            else if ch == '}' {
+                depth -= 1;
+                if depth == 0 { return &rust[start..start + offset]; }
+            }
+        }
+        panic!("unclosed source owner {header}");
+    }
+    let source = include_str!("fixtures/FallibleCovariantCopyProbe.java");
+    common::verify_java_sources_zero_contract(
+        "FallibleCovariantCopyProbe",
+        &[("tests/fixtures/FallibleCovariantCopyProbe.java", source)],
+    );
+    let translation = translate_source(source);
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    // The original source's String specialization uses the canonical
+    // lossless JavaString ABI. Check its actual source-owner forwarder,
+    // rather than a similarly named shared runtime method or UTF8 String.
+    let forwarder = owner_body(&translation.rust, "impl Product<JavaString> for TextProduct {");
+    assert!(forwarder.contains("fn copy")
+        && forwarder.contains("Result<Box<dyn Product<JavaString>>, JavaException>")
+        && forwarder.contains("TextProduct::copy(self).map(|__java_value| std::boxed::Box::new(__java_value) as std::boxed::Box<dyn Product<JavaString>>)"),
+        "{forwarder}");
+    for edition in ["2021", "2024"] {
+        common::cargo_verify_generated_modules_with_edition(
+            &format!("fallible_covariant_trait_forwarder_{edition}"),
+            vec![GeneratedCrateModule {
+                name: "fixture",
+                rust: translation.rust.clone(),
+                tests: r#"
+mod covariant_copy_observer {
+    use super::*;
+    trait Code { fn code(self) -> i32; }
+    impl Code for i32 { fn code(self) -> i32 { self } }
+    impl<T: Code, E: std::fmt::Debug> Code for Result<T, E> {
+        fn code(self) -> i32 { self.unwrap().code() }
+    }
+    #[test]
+    fn original_interface_copy_success_identity_and_exception() {
+        assert_eq!(FallibleCovariantCopyProbe::run().code(), 0);
     }
 }
 "#,
-    );
-
-    assert!(
-        translation.rust.contains(
-            ".map(|__java_value| std::boxed::Box::new(__java_value) as std::boxed::Box<dyn Product<String>>)"
-        ),
-        "{}",
-        translation.rust
-    );
-    cargo_check_generated_modules(
-        "fallible_covariant_trait_forwarder",
-        vec![GeneratedCrateModule {
-            name: "fixture",
-            rust: translation.rust,
-            tests: "",
-        }],
-    );
+            }],
+            "test",
+            edition,
+        );
+    }
 }
 
 #[test]
@@ -25952,52 +25984,67 @@ class FactorySource {
 
 #[test]
 fn fallible_covariant_functional_producer_converts_the_success_value() {
-    let translation = translate_source(
-        r#"
-interface Product<T> {
-    T value();
-}
-
-interface Factory<P> {
-    P create() throws Exception;
-}
-
-class TextProduct implements Product<String> {
-    public String value() { return "text"; }
-}
-
-class TextFactory implements Factory<TextProduct> {
-    public TextProduct create() throws Exception {
-        return new TextProduct();
+    fn owner_body<'a>(rust: &'a str, header: &str) -> &'a str {
+        let start = rust.find(header).unwrap_or_else(|| panic!("missing source owner {header}: {rust}")) + header.len();
+        let mut depth = 1usize;
+        let mut quoted = false;
+        let mut escaped = false;
+        for (offset, ch) in rust[start..].char_indices() {
+            if quoted {
+                if escaped { escaped = false; }
+                else if ch == '\\' { escaped = true; }
+                else if ch == '"' { quoted = false; }
+                continue;
+            }
+            if ch == '"' { quoted = true; }
+            else if ch == '{' { depth += 1; }
+            else if ch == '}' {
+                depth -= 1;
+                if depth == 0 { return &rust[start..start + offset]; }
+            }
+        }
+        panic!("unclosed source owner {header}");
     }
-}
-
-class FactorySource {
-    Factory<? extends Product<String>> factory() {
-        return new TextFactory();
+    let source = include_str!("fixtures/FallibleCovariantFactoryProbe.java");
+    common::verify_java_sources_zero_contract(
+        "FallibleCovariantFactoryProbe",
+        &[("tests/fixtures/FallibleCovariantFactoryProbe.java", source)],
+    );
+    let translation = translate_source(source);
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    // This structural adapter is nested in the actual FactorySource body.
+    // Its successful Product payload must be converted inside Result while
+    // keeping the canonical JavaString instantiation and exception carrier.
+    let factory = owner_body(&translation.rust, "impl FactorySource {");
+    assert!(factory.contains("pub fn factory")
+        && factory.contains("dyn Fn() -> Result<Box<dyn Product<JavaString>>, JavaException>")
+        && factory.contains(".create().map(|__java_value| Box::new(__java_value) as Box<dyn Product<JavaString>>)"),
+        "{factory}");
+    for edition in ["2021", "2024"] {
+        common::cargo_verify_generated_modules_with_edition(
+            &format!("fallible_covariant_functional_producer_{edition}"),
+            vec![GeneratedCrateModule {
+                name: "fixture",
+                rust: translation.rust.clone(),
+                tests: r#"
+mod covariant_factory_observer {
+    use super::*;
+    trait Code { fn code(self) -> i32; }
+    impl Code for i32 { fn code(self) -> i32 { self } }
+    impl<T: Code, E: std::fmt::Debug> Code for Result<T, E> {
+        fn code(self) -> i32 { self.unwrap().code() }
+    }
+    #[test]
+    fn original_factory_success_value_and_single_exception_effect() {
+        assert_eq!(FallibleCovariantFactoryProbe::run().code(), 0);
     }
 }
 "#,
-    );
-
-    assert!(
-        translation
-            .rust
-            .contains("dyn Fn() -> Result<Box<dyn Product<String>>, JavaException>")
-            && translation.rust.contains(
-                ".create().map(|__java_value| Box::new(__java_value) as Box<dyn Product<String>>)",
-            ),
-        "{}",
-        translation.rust
-    );
-    cargo_check_generated_modules(
-        "fallible_covariant_functional_producer_success_conversion",
-        vec![GeneratedCrateModule {
-            name: "fixture",
-            rust: translation.rust,
-            tests: "",
-        }],
-    );
+            }],
+            "test",
+            edition,
+        );
+    }
 }
 
 #[test]

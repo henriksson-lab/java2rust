@@ -2628,9 +2628,23 @@ fn solve_signatures_with_source_protocol_context(
         let mut grew = false;
         for key in discovered { grew |= nullable_returns.insert(key); }
         for provider in &solved.plan.native_contracts.source_spliterator_plans {
-            if !provider.current_storage.shared()||!provider.current_storage.is_implemented()
-                ||!summaries.is_some_and(|summary|provider.flattened_state_base.as_ref().is_some_and(|certificate|
-                    crate::flattened_state_base::replay_owners_have_body_context(certificate,support_program,summary))){continue;}
+            if !provider.current_storage.shared()||!provider.current_storage.is_implemented(){continue;}
+            let body_context=summaries.is_some_and(|summary| {
+                if let Some(certificate)=provider.flattened_state_base.as_ref() {
+                    return crate::flattened_state_base::replay_owners_have_body_context(certificate,support_program,summary);
+                }
+                let Some(emission)=emission else{return false;};
+                let Some(owner)=crate::flattened_state_base::direct_root_declaration_with_body_context(
+                    &provider.owner,support_program,summary,emission,
+                )else{return false;};
+                crate::representation_lowering::source_interface_canonical_header_impl_policy(owner,facts,representations)
+                    .is_some_and(|header|header.placement==provider.current_storage)
+            });
+            #[cfg(test)]
+            if provider.owner.contains("InheritedManagedFactoryProbe") {
+                eprintln!("DIRECT_PROVIDER_DISCOVERY owner={} storage={:?} flat={} summaries={} emission={} body_context={}",provider.owner,provider.current_storage,provider.flattened_state_base.is_some(),summaries.is_some(),emission.is_some(),body_context);
+            }
+            if !body_context {continue;}
             if let Some(item)=provider.native_item_slot.as_ref()
                 &&let Some(required)=crate::java_consumer_write::selected_source_write_requirement_with_original_types(provider,item,support_program,facts,prepared)
                 &&!write_requirements.contains(&required) {

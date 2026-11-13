@@ -1,3 +1,5 @@
+mod default_selection;
+pub(crate) use default_selection::checked_inherited_instance_method_selection;
 use std::collections::{HashMap, HashSet};
 
 use crate::facts::{
@@ -7,7 +9,7 @@ use crate::java_ir::{
     FieldDecl, JavaType, Member, MethodDecl, Modifier, Program, TypeDecl, WildcardBound,
 };
 use crate::java_signature::{
-    JavaCallableSlotKey, source_method_overload_rust_name, source_method_rust_name,
+    source_method_overload_rust_name, source_method_rust_name,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -245,74 +247,7 @@ pub(crate) fn inherited_instance_method_refs_for_type<'a>(
     ty: &TypeDecl,
     support_program: &'a Program,
 ) -> Vec<InheritedInstanceMethodRef<'a>> {
-    let mut methods = Vec::new();
-    let mut seen_methods = direct_instance_method_slots(ty);
-    let direct_method_rust_names = direct_instance_method_rust_names(ty);
-    let mut current = ty.extends.as_deref();
-    let mut owner_context = ty.name.clone();
-    let mut visited_types = HashSet::new();
-
-    while let Some(type_name) = current {
-        let Some(super_ty) =
-            find_type_decl_for_owner_context(support_program, &owner_context, type_name)
-        else {
-            break;
-        };
-        if !visited_types.insert(super_ty.name.clone()) {
-            break;
-        }
-
-        let substitutions =
-            source_ancestor_type_arguments(support_program, ty, super_ty).unwrap_or_default();
-        for member in &super_ty.members {
-            let Member::Method(method) = member else {
-                continue;
-            };
-            if !is_inheritable_instance_method(method) {
-                continue;
-            }
-            let signature =
-                JavaCallableSlotKey::source_method_with_substitutions(method, &substitutions);
-            if seen_methods.insert(signature) {
-                let rust_name =
-                    inherited_method_rust_name_for_child(method, &direct_method_rust_names);
-                methods.push(InheritedInstanceMethodRef::new(
-                    &super_ty.name,
-                    super_ty,
-                    method,
-                    rust_name,
-                ));
-            }
-        }
-
-        owner_context = super_ty.name.clone();
-        current = super_ty.extends.as_deref();
-    }
-
-    collect_inherited_interface_default_methods(
-        ty,
-        support_program,
-        &direct_method_rust_names,
-        &mut seen_methods,
-        &mut methods,
-    );
-    // Interface dispatch resolves an abstract method inherited through *any*
-    // parent as a member of the child interface.  The default-method walk
-    // above deliberately excludes abstract methods for classes, but doing the
-    // same for an interface loses the signature alias for a second parent in
-    // `interface C extends A, B`.  Lowering then asks for `C::bMethod` even
-    // though only `B::bMethod` was planned.
-    if ty.kind == crate::java_ir::TypeKind::Interface {
-        collect_inherited_interface_contract_methods(
-            ty,
-            support_program,
-            &direct_method_rust_names,
-            &mut seen_methods,
-            &mut methods,
-        );
-    }
-
-    methods
+    checked_inherited_instance_method_selection(ty,support_program).methods
 }
 
 /// Private methods are not inherited Java members, but a concrete inherited
@@ -390,170 +325,6 @@ pub(crate) fn inherited_private_implementation_method_rust_name(
     let owner = crate::parser::to_snake_case_unescaped(&owner);
     let method_name = source_method_rust_name(method);
     format!("__java_private_{owner}_{method_name}")
-}
-
-/// Every inherited instance contract of an interface, including abstract
-/// contracts.  This is intentionally narrower than the class default-method
-/// walk: a class's abstract interface methods are an implementation obligation,
-/// while a subinterface must expose them as its own callable surface.
-fn collect_inherited_interface_contract_methods<'a>(
-    ty: &TypeDecl,
-    support_program: &'a Program,
-    direct_method_rust_names: &HashSet<String>,
-    seen_methods: &mut HashSet<JavaCallableSlotKey>,
-    methods: &mut Vec<InheritedInstanceMethodRef<'a>>,
-) {
-    let mut pending = ty
-        .extends
-        .iter()
-        .chain(ty.implements.iter())
-        .cloned()
-        .map(|interface| (ty.name.clone(), interface))
-        .collect::<Vec<_>>();
-    let mut visited = HashSet::new();
-    while let Some((owner_name, name)) = pending.pop() {
-        let Some(interface) = find_type_decl_for_owner_context(support_program, &owner_name, &name)
-        else {
-            continue;
-        };
-        if interface.kind != crate::java_ir::TypeKind::Interface
-            || !visited.insert(interface.name.clone())
-        {
-            continue;
-        }
-        pending.extend(
-            interface
-                .extends
-                .iter()
-                .chain(interface.implements.iter())
-                .cloned()
-                .map(|parent| (interface.name.clone(), parent)),
-        );
-        let substitutions =
-            source_ancestor_type_arguments(support_program, ty, interface).unwrap_or_default();
-        for member in &interface.members {
-            let Member::Method(method) = member else {
-                continue;
-            };
-            if !is_inheritable_instance_method(method) {
-                continue;
-            }
-            let signature =
-                JavaCallableSlotKey::source_method_with_substitutions(method, &substitutions);
-            if !seen_methods.insert(signature) {
-                continue;
-            }
-            let rust_name = inherited_method_rust_name_for_child(method, direct_method_rust_names);
-            methods.push(InheritedInstanceMethodRef::new(
-                &interface.name,
-                interface,
-                method,
-                rust_name,
-            ));
-        }
-    }
-}
-
-/// Default methods a type inherits from the interfaces it implements.
-///
-/// This covers a type's own `implements` entries, their super-interfaces, and
-/// the interfaces implemented by its superclasses.
-///
-/// The previous walk only followed `extends`, so direct interface defaults were
-/// not inherited members at all. That mattered less for lowering (the trait
-/// carries the default body) than for **signature planning**: with no signature
-/// registered for the child, a call like `a.greet()` had no known return type
-/// and took the erased-display path, so it compiled and returned `""` where
-/// Java returned `"hi a"`.
-///
-/// Only methods with a body are inherited. An abstract interface method is the
-/// implementor's own obligation and is handled by the interface-stub path.
-fn collect_inherited_interface_default_methods<'a>(
-    ty: &TypeDecl,
-    support_program: &'a Program,
-    direct_method_rust_names: &HashSet<String>,
-    seen_methods: &mut HashSet<JavaCallableSlotKey>,
-    methods: &mut Vec<InheritedInstanceMethodRef<'a>>,
-) {
-    // A class inherits the defaults of the interfaces its *superclasses*
-    // implement as well as its own.
-    let mut pending = ty
-        .implements
-        .iter()
-        .cloned()
-        .map(|interface| (ty.name.clone(), interface))
-        .collect::<Vec<_>>();
-    let mut super_name = ty.extends.as_deref();
-    let mut super_owner_context = ty.name.clone();
-    let mut visited_supers = HashSet::new();
-    while let Some(name) = super_name {
-        let Some(super_ty) =
-            find_type_decl_for_owner_context(support_program, &super_owner_context, name)
-        else {
-            break;
-        };
-        if !visited_supers.insert(super_ty.name.clone()) {
-            break;
-        }
-        pending.extend(
-            super_ty
-                .implements
-                .iter()
-                .cloned()
-                .map(|interface| (super_ty.name.clone(), interface)),
-        );
-        super_owner_context = super_ty.name.clone();
-        super_name = super_ty.extends.as_deref();
-    }
-
-    let mut visited = HashSet::new();
-    while let Some((owner_name, name)) = pending.pop() {
-        let Some(interface) = find_type_decl_for_owner_context(support_program, &owner_name, &name)
-        else {
-            continue;
-        };
-        if !visited.insert(interface.name.clone()) {
-            continue;
-        }
-        // Super-interfaces contribute their defaults too.
-        pending.extend(
-            interface
-                .extends
-                .iter()
-                .cloned()
-                .map(|super_interface| (interface.name.clone(), super_interface)),
-        );
-        pending.extend(
-            interface
-                .implements
-                .iter()
-                .cloned()
-                .map(|super_interface| (interface.name.clone(), super_interface)),
-        );
-
-        for member in &interface.members {
-            let Member::Method(method) = member else {
-                continue;
-            };
-            if method.body.is_none() || !is_inheritable_instance_method(method) {
-                continue;
-            }
-            let substitutions =
-                source_ancestor_type_arguments(support_program, ty, interface).unwrap_or_default();
-            let signature =
-                JavaCallableSlotKey::source_method_with_substitutions(method, &substitutions);
-            if !seen_methods.insert(signature) {
-                continue;
-            }
-            let rust_name = inherited_method_rust_name_for_child(method, direct_method_rust_names);
-            methods.push(InheritedInstanceMethodRef::new(
-                &interface.name,
-                interface,
-                method,
-                rust_name,
-            ));
-        }
-    }
 }
 
 pub(crate) fn external_inherited_instance_fields_for_type(
@@ -1019,23 +790,12 @@ fn direct_instance_field_names(ty: &TypeDecl) -> HashSet<String> {
         .collect()
 }
 
-fn direct_instance_method_slots(ty: &TypeDecl) -> HashSet<JavaCallableSlotKey> {
-    ty.members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Method(method) if !is_static_method(method) => {
-                Some(JavaCallableSlotKey::source_method(method))
-            }
-            _ => None,
-        })
-        .collect()
-}
 
 fn direct_instance_method_rust_names(ty: &TypeDecl) -> HashSet<String> {
     ty.members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method) if !is_static_method(method) => Some(
+            Member::Method(method) if !is_static_method(method) && !method.modifiers.contains(&Modifier::InheritedContract) => Some(
                 method
                     .rust_name
                     .clone()
@@ -1716,7 +1476,7 @@ mod tests {
                     binding: None,
                 })
                 .collect(),
-            modifiers: Vec::new(),
+            modifiers: vec![Modifier::Public],
             body: Some(Block {
                 statements: Vec::new(),
             }),
@@ -1983,8 +1743,3 @@ mod tests {
     }
 }
 
-fn is_inheritable_instance_method(method: &crate::java_ir::MethodDecl) -> bool {
-    !is_static_method(method)
-        && !method.modifiers.contains(&Modifier::Private)
-        && !method.modifiers.contains(&Modifier::Abstract)
-}

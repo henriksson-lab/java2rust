@@ -873,6 +873,9 @@ fn source_symbols_from_program_mode(
     source_program: &Program, canonical: bool,
     prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
 ) -> SourceSymbols {
+    // Capture original HEADER authority while the caller's exact input is
+    // still intact. Later String/binder/nested-name rewrites change spelling.
+    let native_parents=OriginalNativeParentInventory::capture(source_program,prepared_original_types.as_deref());
     let mut symbol_program = source_program.clone();
     if prepared_original_types.is_none() {
         crate::original_string_type_binding::bind_owned_raw_program(&mut symbol_program);
@@ -903,10 +906,12 @@ fn source_symbols_from_program_mode(
     for ty in &mut symbol_program.types {
         assign_type_rust_names(ty, &mut diagnostics, &program_counts);
     }
+    let mut symbols = ProgramSymbols::from_program(&symbol_program);
+    native_parents.install(&symbol_program,&mut symbols);
     SourceSymbols {
         native_optional_units_canonical: canonical,
         prepared_original_types,
-        symbols: ProgramSymbols::from_program(&symbol_program),
+        symbols,
         type_parameter_catalog,
     }
 }
@@ -3143,6 +3148,153 @@ fn collect_field_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<FieldSy
         .collect()
 }
 
+/// A same-call inventory derived only from the exact original input. It
+/// carries declaration/slot authority through controlled source-symbol
+/// normalization; normalized type text is never reinterpreted as raw syntax.
+#[derive(Default)]
+struct OriginalNativeParentInventory {
+    entries:Vec<OriginalNativeParentEntry>,
+}
+struct OriginalNativeParentEntry {
+    names:crate::java_ir::SourceTypeNames,
+    kind:TypeKind,
+    type_param_count:usize,
+    parent_count:usize,
+    bindings:Vec<(usize,String)>,
+}
+impl OriginalNativeParentInventory {
+    fn capture(
+        source_input:&Program,
+        prepared:Option<&crate::original_string_type_binding::PreparedOriginalTypeUnits>,
+    )->Self {
+        use crate::instantiated_native_ancestry::{BoundHierarchy, BoundOwner, BoundType, NativeFacet};
+        fn declarations<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+            for ty in types {
+                out.push(ty);
+                for member in &ty.members {
+                    if let Member::Type(child) = member {
+                        declarations(std::slice::from_ref(child), out);
+                    }
+                }
+            }
+        }
+        let mut input = vec![]; declarations(&source_input.types, &mut input);
+        // A named original declaration may identify only one current owner.
+        // The spelling buckets reduce equality comparisons; they grant no
+        // identity without the full parser-owned declaration ID comparison.
+        let mut origins: HashMap<&str, Vec<&crate::original_java_authority::OriginalDeclarationId>> = HashMap::new();
+        let mut owners = HashSet::new();
+        for ty in &input {
+            // Raw nested declarations retain leaf names. Distinct enclosing
+            // owners can each declare Cursor without sharing an identity.
+            let owner=ty.source_names.as_ref().map(|names|names.canonical.as_str()).unwrap_or(ty.name.as_str());
+            if !owners.insert(owner) { return Self::default(); }
+            if let Some(id)=ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) {
+                let same_name=origins.entry(id.original_name()).or_default();
+                if same_name.contains(&id) { return Self::default(); }
+                same_name.push(id);
+            }
+        }
+        let units = if let Some(saved) = prepared {
+            // This check uses the caller's input BEFORE binder normalization,
+            // nested-name qualification and controlled member materialization.
+            // A copied original ID cannot certify a changed enclosing scope.
+            if source_input != saved.namespace() { return Self::default(); }
+            saved.units().to_vec()
+        } else {
+            // One parse per distinct immutable original UNIT, never per
+            // query/parent/declaration. Missing/synthetic origins grant none.
+            let mut sources = Vec::<Arc<str>>::new();
+            for ty in &input {
+                if let Some(id) = ty.source_names.as_ref().and_then(|n| n.original_declaration.as_ref()) {
+                    let text = id.original_source_arc();
+                    if !sources.iter().any(|old| Arc::ptr_eq(old, &text)) { sources.push(text); }
+                }
+            }
+            let mut units = vec![];
+            for source in sources {
+                let parsed = crate::parser::parse_java_source(&source);
+                if parsed.diagnostics.has_errors() { return Self::default(); }
+                units.push(parsed.program);
+            }
+            // A raw merged namespace without a saved whole-unit census must
+            // not borrow another compilation unit's import interpretation.
+            if units.len() != 1 || source_input != &units[0] { return Self::default(); }
+            units
+        };
+        let refs = units.iter().collect::<Vec<_>>();
+        // Prepared headers may contain generated spellings. Their original
+        // parent declaration owners travel in the raw-census receipt instead
+        // of being rebound as if that generated text were original syntax.
+        let hierarchy=prepared.is_none().then(||BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,None).0);
+        let mut originals = vec![];
+        for unit in &units {
+            let mut owners = vec![]; declarations(&unit.types, &mut owners);
+            originals.extend(owners.into_iter().map(|owner| (unit, owner)));
+        }
+        let mut entries=Vec::new();
+        for ty in input {
+            let Some(names) = ty.source_names.as_ref().filter(|n| n.original_declaration.is_some()) else { continue; };
+            let mut matches = originals.iter().filter(|(_, owner)| owner.source_names.as_ref() == Some(names));
+            let Some((unit, original)) = matches.next() else { continue; };
+            if matches.next().is_some() { continue; }
+            let input_parents=ty.extends.iter().chain(&ty.implements).collect::<Vec<_>>();
+            let original_parents=original.extends.iter().chain(&original.implements).collect::<Vec<_>>();
+            // Both headers are in the pre-normalization input interpretation.
+            // This comparison therefore retains every generic argument without
+            // treating intrinsic String and generated java.lang.String alike.
+            if input_parents!=original_parents { continue; }
+            let mut bindings=Vec::new();
+            for position in 0..input_parents.len() {
+                let owner=if let Some(saved)=prepared {
+                    saved.original_parent_declaration_owner(names,position,input_parents.len()).cloned()
+                } else {
+                    match hierarchy.as_ref().and_then(|h|h.original_parent_binding(unit,&names.canonical,position).ok()) {
+                        Some(BoundType::Named{owner,..})=>Some(owner),_=>None,
+                    }
+                };
+                let external=match owner {
+                    Some(BoundOwner::Native(NativeFacet::Object))=>"java.util.Spliterator".to_owned(),
+                    Some(BoundOwner::External(owner))=>owner,
+                    _=>continue,
+                };
+                if crate::stdlib::native_interface_constant_field_names(&external).is_some() {
+                    bindings.push((position,external));
+                }
+            }
+            if !bindings.is_empty() {
+                entries.push(OriginalNativeParentEntry {
+                    names:names.clone(),kind:ty.kind,type_param_count:ty.type_params.len(),
+                    parent_count:input_parents.len(),bindings,
+                });
+            }
+        }
+        Self{entries}
+    }
+    fn install(self,current:&Program,symbols:&mut ProgramSymbols) {
+        fn declarations<'a>(types:&'a [TypeDecl],out:&mut Vec<&'a TypeDecl>) {
+            for ty in types {
+                out.push(ty);
+                for member in &ty.members {
+                    if let Member::Type(child)=member {declarations(std::slice::from_ref(child),out);}
+                }
+            }
+        }
+        let mut actual=Vec::new();declarations(&current.types,&mut actual);
+        for entry in self.entries {
+            let mut matched=actual.iter().filter(|ty|ty.source_names.as_ref()==Some(&entry.names));
+            let Some(ty)=matched.next()else{continue;};
+            if matched.next().is_some() || ty.kind!=entry.kind
+                ||ty.type_params.len()!=entry.type_param_count
+                ||ty.extends.iter().chain(&ty.implements).count()!=entry.parent_count {continue;}
+            let Some(id)=entry.names.original_declaration else{continue;};
+            for (position,owner) in entry.bindings {
+                symbols.original_native_parent_names.push((id.clone(),position,owner));
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct ProgramSymbols {
     methods_by_type: HashMap<String, Vec<MethodSymbol>>,
@@ -3160,6 +3312,10 @@ struct ProgramSymbols {
     canonical_type_names: HashMap<String, String>,
     // Declaration/package scope, distinct from convenience type aliases.
     package_by_owner: HashMap<String, String>,
+    // Per-declaration ORIGINAL HEADER bindings for otherwise-unqualified
+    // external parent edges. A global simple-name alias is not this proof.
+    original_native_parent_names: Vec<(crate::original_java_authority::OriginalDeclarationId, usize, String)>,
+    original_declarations_by_type: HashMap<String, crate::original_java_authority::OriginalDeclarationId>,
     top_level_by_package: HashMap<(String, String), Option<String>>,
     inherited_member_type_aliases: HashMap<String, String>,
     kind_by_type: HashMap<String, TypeKind>,
@@ -3275,6 +3431,9 @@ impl ProgramSymbols {
     }
 
     fn collect_type(&mut self, ty: &TypeDecl, outer: Option<&TypeDecl>) {
+        if let Some(id) = ty.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) {
+            self.original_declarations_by_type.insert(ty.name.clone(), id.clone());
+        }
         let methods = collect_method_symbols(ty);
         self.methods_by_type
             .insert(ty.name.clone(), methods.clone());
@@ -5516,6 +5675,88 @@ fn constructor_argument_type_substitutions(
     Some(substitutions)
 }
 
+/// Select a modeled native interface's inherited constant in the original
+/// Java VALUE namespace, before erasing an unqualified name to a Rust local.
+/// Unknown ancestors and source-field collisions deliberately grant no native
+/// owner. In particular, a sorted hierarchy traversal is not field precedence.
+fn unqualified_inherited_native_constant_owner(
+    name: &str,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> Option<String> {
+    if facts.disable_builtin_external_packs
+        || env.local_type(name).is_some()
+        || env.local_type(&crate::parser::to_snake_case(name)).is_some()
+    {
+        return None;
+    }
+    // Each candidate retains its actual declaring field owner. A diamond
+    // reaching the same declaration is one candidate; different declarations
+    // may never win merely by queue order.
+    fn collect(
+        owner: &str, name: &str, symbols: &ProgramSymbols, facts: &FactSet,
+        visited: &mut HashSet<String>, candidates: &mut HashSet<String>,
+    ) -> bool {
+        let source = symbols.source_type_name(owner);
+        if symbols.kind_by_type.contains_key(source) {
+            if !visited.insert(source.to_owned()) { return true; }
+            if symbols.fields_by_type.get(source).into_iter().flatten()
+                .any(|field| !field.is_type_selector && field.java_name == name)
+            {
+                // Keep source member resolution authoritative. Even a
+                // nonconstant or inaccessible source member is not evidence
+                // that this spelling selects a native constant.
+                return false;
+            }
+            for (position, parent) in symbols.extends_by_type.get(source).into_iter()
+                .chain(symbols.implements_by_type.get(source).into_iter().flatten()).enumerate()
+            {
+                let selected = symbols.original_declarations_by_type.get(source)
+                    .and_then(|id| symbols.original_native_parent_names.iter()
+                        .find(|(original, slot, _)| original==id && *slot==position)
+                        .map(|(_,_,owner)| owner.as_str()))
+                    .unwrap_or(parent);
+                if !collect(selected, name, symbols, facts, visited, candidates) {
+                    return false;
+                }
+            }
+            true
+        } else {
+            // Parent spellings were interpreted in the source-symbol input's
+            // original unit. Only exact qualified native model keys count;
+            // canonical_external_receiver_type_key would also admit leaves.
+            let Some(fields) = crate::stdlib::native_interface_constant_field_names(owner)
+                else { return false; };
+            if fields.contains(&name) {
+                // A user/source field policy cannot be silently replaced by
+                // the builtin declaration/value model.
+                if facts.external_field_facts.iter().any(|field|
+                    field.field.type_name() == owner && field.field.field_name() == name
+                        && field.provenance != FactProvenance::BuiltinExternalModel)
+                {
+                    return false;
+                }
+                candidates.insert(owner.to_owned());
+            }
+            true
+        }
+    }
+    for scope in symbols.lexical_type_scope(current_type) {
+        let mut candidates = HashSet::new();
+        if !collect(&scope, name, symbols, facts, &mut HashSet::new(), &mut candidates) {
+            return None;
+        }
+        match candidates.len() {
+            0 => {},
+            1 => return candidates.into_iter().next(),
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn resolve_expr_calls(
     expr: &mut Expr,
     current_type: &str,
@@ -5527,6 +5768,16 @@ fn resolve_expr_calls(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
+    // Java inherited members precede static imports. Bind the declaration
+    // owner while local/source VALUE scope and original ancestor types are
+    // still available; ordinary qualified member planning owns the value.
+    if let Expr::Var(name) = expr
+        && let Some(owner) = unqualified_inherited_native_constant_owner(
+            name, current_type, symbols, env, facts,
+        )
+    {
+        *expr = Expr::FieldAccess(Box::new(Expr::Var(owner)), name.clone());
+    }
     // Bind explicit imported value fields before call/type inference. Deferring
     // this to rendering makes `VALUE.method()` invent a receiver type VALUE,
     // contaminating effects, storage and generated facade inventories.
@@ -16028,5 +16279,221 @@ mod lexical_type_expression_owner_contracts {
             "p.Peer", &TypeEnv::new(), &peers.program.imports).as_deref(), Some(source.source_type_name("p.Arrays")));
         env.insert_static_type_alias("Utility", "foreign.Utility");
         assert_eq!(select("Utility", "Host", &env).as_deref(), Some("foreign.Utility"));
+    }
+}
+
+#[cfg(test)]
+mod inherited_native_constant_owner_contracts {
+    use super::*;
+
+    fn resolved(source: &str, facts: &FactSet) -> ResolvedProgram {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let result = resolve_program_with_source_program_and_facts(
+            &parsed.program, parsed.diagnostics, &parsed.program, facts,
+        );
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        result
+    }
+    fn method<'a>(program: &'a Program, owner: &str, name: &str) -> &'a MethodDecl {
+        fn find<'a>(types: &'a [TypeDecl], owner: &str) -> Option<&'a TypeDecl> {
+            for ty in types {
+                if ty.name == owner { return Some(ty); }
+                for member in &ty.members {
+                    if let Member::Type(child) = member
+                        && let Some(found) = find(std::slice::from_ref(child), owner)
+                    { return Some(found); }
+                }
+            }
+            None
+        }
+        let owner = find(&program.types, owner).expect("actual resolved source owner");
+        owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).expect("actual source method")
+    }
+    fn returns(method: &MethodDecl) -> &Expr {
+        match method.body.as_ref().unwrap().statements.last().unwrap() {
+            Stmt::Return(Some(value)) => value,
+            other => panic!("expected actual return: {other:?}"),
+        }
+    }
+    fn native_reads(method: &MethodDecl) -> Vec<String> {
+        let mut reads = vec![];
+        crate::semantic_analysis::walk_block_exprs(method.body.as_ref().unwrap(), &mut |expr| {
+            if let Expr::FieldAccess(receiver, name) = expr
+                && matches!(receiver.as_ref(), Expr::Var(owner) if owner == "java.util.Spliterator")
+            { reads.push(name.clone()); }
+        });
+        reads
+    }
+    #[test]
+    fn inherited_interface_flags_bind_exact_owner_through_nested_and_diamond_scopes() {
+        let source = r#"
+import java.util.Spliterator;
+class Host {
+    interface Left extends Spliterator<String> {}
+    interface Right extends Spliterator<String> {}
+    abstract static class Cursor implements Left, Right {
+        static class SIZED {} // TYPE namespace does not hide a VALUE field.
+        int flags() { return SIZED | SUBSIZED | NONNULL | IMMUTABLE; }
+    }
+    static class Unrelated { static int SIZED = 123; }
+}
+"#;
+        let result = resolved(source, &FactSet::default());
+        assert_eq!(native_reads(method(&result.program, "Host.Cursor", "flags")),
+            ["SIZED", "SUBSIZED", "NONNULL", "IMMUTABLE"]);
+        let flags = returns(method(&result.program, "Host.Cursor", "flags"));
+        assert!(matches!(flags, Expr::Binary { .. }), "retain original operations, not numeric substitution");
+    }
+    #[test]
+    fn inherited_constant_binding_preserves_live_locals_source_fields_and_block_exit() {
+        let source = r#"
+abstract class LocalScope implements java.util.Spliterator<String> {
+    int parameter(int SIZED) { return SIZED; }
+    int blocks() {
+        int result = SIZED;
+        { int SIZED = 7; result += SIZED; }
+        return result + SIZED;
+    }
+    int caseSensitive(int sized) { return SIZED + sized; }
+}
+abstract class OwnField implements java.util.Spliterator<String> {
+    int SIZED;
+    int read() { return SIZED; }
+}
+interface Spliterator { int SIZED = 17; }
+abstract class Lookalike implements Spliterator { int read() { return SIZED; } }
+"#;
+        let result = resolved(source, &FactSet::default());
+        assert!(matches!(returns(method(&result.program, "LocalScope", "parameter")), Expr::Var(name) if name == "SIZED"));
+        assert_eq!(native_reads(method(&result.program, "LocalScope", "blocks")), ["SIZED", "SIZED"]);
+        assert_eq!(native_reads(method(&result.program, "LocalScope", "caseSensitive")), ["SIZED"]);
+        assert!(native_reads(method(&result.program, "OwnField", "read")).is_empty());
+        assert!(native_reads(method(&result.program, "Lookalike", "read")).is_empty());
+    }
+    #[test]
+    fn inherited_native_field_selection_declines_mixed_unknown_and_overridden_namespaces() {
+        let source = r#"
+interface Other { int SIZED = 19; }
+abstract class Mixed implements java.util.Spliterator<String>, Other { int read() { return SIZED; } }
+abstract class Unknown extends foreign.Parent implements java.util.Spliterator<String> { int read() { return SIZED; } }
+abstract class Plain implements java.util.Spliterator<String> { int read() { return SIZED; } }
+"#;
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let symbols = source_symbols_from_program(&parsed.program);
+        let env = TypeEnv::new();
+        let mut facts = FactSet::default();
+        for owner in ["Mixed", "Unknown"] {
+            assert_eq!(unqualified_inherited_native_constant_owner("SIZED", owner, &symbols.symbols, &env, &facts), None);
+        }
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Plain", &symbols.symbols, &env, &facts).as_deref(), Some("java.util.Spliterator"));
+        facts.external_field_facts.push(ExternalFieldFact {
+            field: FieldKey::named("java.util.Spliterator", "SIZED"),
+            field_type: Some(JavaType::Primitive(PrimitiveType::Int)),
+            field_kind: ExternalFieldKind::StaticFinal,
+            provenance: FactProvenance::UserOverride,
+        });
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Plain", &symbols.symbols, &env, &facts), None);
+        facts.external_field_facts.clear(); facts.disable_builtin_external_packs = true;
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Plain", &symbols.symbols, &env, &facts), None);
+        // Exact native declaration keys only; this convenience leaf does not
+        // certify that an unknown original import means java.util.Spliterator.
+        assert!(crate::stdlib::native_interface_constant_field_names("Spliterator").is_none());
+    }
+    #[test]
+    fn raw_original_parent_slots_reject_stale_headers_and_imports() {
+        let source = "import java.util.Spliterator; abstract class Cursor implements Spliterator<String> { int read(){return SIZED;} }";
+        let peer = "import foreign.Spliterator; class Peer {}";
+        let parsed = crate::parser::parse_java_source(source);
+        let facts = FactSet::default();
+        let env = TypeEnv::new();
+        let normal = source_symbols_from_program(&parsed.program);
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Cursor", &normal.symbols, &env, &facts).as_deref(), Some("java.util.Spliterator"));
+        // Same original ID, but a changed generic parent is not the same
+        // original header slot. The imported leaf cannot recover authority.
+        let mut stale = parsed.program.clone();
+        stale.types[0].implements[0] = "Spliterator<Integer>".into();
+        let stale_symbols = source_symbols_from_program(&stale);
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Cursor", &stale_symbols.symbols, &env, &facts), None);
+        let mut stale_scope = parsed.program.clone();
+        stale_scope.imports = crate::parser::parse_java_source(peer).program.imports;
+        let stale_symbols = source_symbols_from_program(&stale_scope);
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Cursor", &stale_symbols.symbols, &env, &facts), None);
+    }
+    #[test]
+    fn prepared_original_parent_slots_keep_each_unit_import_scope() {
+        use crate::original_string_type_binding::PreparedNamespaceMerge;
+        let source="import java.util.Spliterator; abstract class Cursor implements Spliterator<String> { int read(){return SIZED;} }";
+        let peer="import foreign.Spliterator; class Peer {}";
+        let parsed=crate::parser::parse_java_source(source);
+        let facts=FactSet::default();let env=TypeEnv::new();
+        // A saved full multi-unit namespace keeps each original HEADER unit;
+        // the merged foreign import must never retarget Cursor's parent.
+        let mut units = [parsed.program, crate::parser::parse_java_source(peer).program];
+        let receipt = {
+            let (first, rest) = units.split_at_mut(1);
+            let mut raw = [(&mut first[0], source), (&mut rest[0], peer)];
+            crate::original_string_type_binding::bind_raw_units_with_receipt(&mut raw).unwrap()
+        };
+        for (unit, text) in units.iter_mut().zip([source, peer]) {
+            crate::prepare_program_after_parse(unit, text);
+        }
+        {
+            let (first, rest) = units.split_at_mut(1);
+            let mut refs = [&mut first[0], &mut rest[0]];
+            crate::qualify_duplicate_program_type_names(&mut refs);
+            let binders = crate::scoped_type_parameters::BinderCatalog::collect_many(&mut refs);
+            for unit in &mut refs { binders.normalize(unit); }
+            normalize_native_optional_units(&mut refs);
+        }
+        let mut namespace = Program::default();
+        for unit in &units { crate::merge_program_context(&mut namespace, unit.clone()); }
+        let saved = receipt.seal_prepared(&namespace, &[&units[0], &units[1]], PreparedNamespaceMerge::Empty).unwrap();
+        let prepared = source_symbols_from_prepared_original_types(&namespace, saved).unwrap();
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Cursor", &prepared.symbols, &env, &facts).as_deref(), Some("java.util.Spliterator"));
+        let legacy = source_symbols_from_program(&namespace);
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED", "Cursor", &legacy.symbols, &env, &facts), None, "an unproved merged import union grants no native parent expansion");
+    }
+    #[test]
+    fn original_native_parent_cache_rejects_duplicated_foreign_and_changed_enclosing_origins() {
+        let source="import java.util.Spliterator; class Host { abstract static class Cursor implements Spliterator<String> { int read(){return SIZED;} } static class Peer {} }";
+        let parsed=crate::parser::parse_java_source(source);
+        let env=TypeEnv::new();let facts=FactSet::default();
+        let ordinary=source_symbols_from_program(&parsed.program);
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED","Host.Cursor",&ordinary.symbols,&env,&facts).as_deref(),Some("java.util.Spliterator"));
+        let cursor=match &parsed.program.types[0].members[0] {Member::Type(ty)=>ty.clone(),_=>panic!("source Cursor")};
+        let peer=match &parsed.program.types[0].members[1] {Member::Type(ty)=>ty.clone(),_=>panic!("source Peer")};
+        let mut duplicate=parsed.program.clone();let mut copied=cursor.clone();copied.name="Extra".into();duplicate.types[0].members.push(Member::Type(copied));
+        let symbols=source_symbols_from_program(&duplicate);
+        assert!(symbols.symbols.original_native_parent_names.is_empty(),"one original ID cannot mint a second owner");
+        let mut foreign=parsed.program.clone();
+        if let Member::Type(ty)=&mut foreign.types[0].members[0] {ty.source_names.as_mut().unwrap().original_declaration=peer.source_names.as_ref().unwrap().original_declaration.clone();}
+        assert!(source_symbols_from_program(&foreign).symbols.original_native_parent_names.is_empty());
+        let mut binder=parsed.program.clone();binder.types[0].type_params.push("Spliterator".into());binder.types[0].type_param_bounds.push(None);
+        assert!(source_symbols_from_program(&binder).symbols.original_native_parent_names.is_empty(),"changed enclosing type binder changes native parent scope");
+        let mut kind=parsed.program.clone();kind.types[0].kind=TypeKind::Interface;
+        assert!(source_symbols_from_program(&kind).symbols.original_native_parent_names.is_empty());
+        let mut nested=parsed.program.clone();nested.types[0].members.push(Member::Type(crate::parser::parse_java_source("class Spliterator<T> {}").program.types.remove(0)));
+        assert!(source_symbols_from_program(&nested).symbols.original_native_parent_names.is_empty(),"a new enclosing member type cannot borrow the original import binding");
+    }
+    #[test]
+    fn original_parent_cache_keeps_same_leaf_nested_owners_distinct() {
+        let source="import java.util.Spliterator; class A { abstract static class Cursor implements Spliterator<String> { int read(){return SIZED;} } } class B { interface Spliterator<T> { int SIZED=123; } abstract static class Cursor implements Spliterator<String> { int read(){return SIZED;} } }";
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let symbols=source_symbols_from_program(&parsed.program);let env=TypeEnv::new();let facts=FactSet::default();
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED","A.Cursor",&symbols.symbols,&env,&facts).as_deref(),Some("java.util.Spliterator"));
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED","B.Cursor",&symbols.symbols,&env,&facts),None,"same leaf with a source-bound parent must retain its own field namespace");
+    }
+    #[test]
+    fn original_parent_inventory_survives_controlled_binder_normalization() {
+        let source="import java.util.Spliterator; class Token {} abstract class Cursor<Token> implements Spliterator<Token> { int read(){return SIZED;} }";
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let symbols=source_symbols_from_program(&parsed.program);let env=TypeEnv::new();let facts=FactSet::default();
+        assert_ne!(symbols.symbols.type_params_for("Cursor").unwrap()[0],"Token","exercise actual hygienic binder normalization");
+        assert_eq!(unqualified_inherited_native_constant_owner("SIZED","Cursor",&symbols.symbols,&env,&facts).as_deref(),Some("java.util.Spliterator"));
     }
 }

@@ -546,18 +546,15 @@ impl SelectedSourceWriteRequirement {
                 &&site.provider_owner==self.witness.original_provider
                 &&site.declared_stream_item_owner()==Some(self.witness.action.original_item_owner.as_str()))
             .collect::<Vec<_>>();
-        fn visit(ty:&TypeDecl,sites:&[&crate::java_source_stream_factory::KnownSourceFactorySite],program:&Program,facts:&FactSet,prepared:Option<&PreparedOriginalTypeReplay>,out:&mut Vec<JavaCallableKey>){
-            for member in &ty.members {match member {
-                Member::Type(child)=>visit(child,sites,program,facts,prepared,out),
-                Member::Method(method)=>{
-                    let Some(crate::java_ir::Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
-                    if sites.iter().any(|site|site.replay_with_original_types(expr,ty,method,program,facts,prepared).is_some()){
-                        let key=JavaCallableKey::source_method_for_type(ty,method);if !out.contains(&key){out.push(key);}
-                    }
-                },_=>{},
-            }}
+        let mut out=vec![];
+        for(owner,method)in crate::java_source_stream_factory::effective_methods_for_metadata(program,&sites){
+            let Some(crate::java_ir::Stmt::Return(Some(expr)))=method.body.as_ref().and_then(|body|body.statements.last())else{continue;};
+            let Some(body)=crate::java_source_stream_factory::select_body_for_emission(owner,&method,program,&[program])else{continue;};
+            if sites.iter().any(|site|body.replay_factory(site,expr,program,facts,prepared,&[program]).is_some()){
+                let key=JavaCallableKey::source_method_for_type(owner,&method);if !out.contains(&key){out.push(key);}
+            }
         }
-        let mut out=vec![];for ty in &program.types{visit(ty,&sites,program,facts,prepared,&mut out);}out
+        out
     }
     pub(crate) fn item_nullable(&self) -> bool {
         self.item_nullable

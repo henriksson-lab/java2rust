@@ -4063,6 +4063,9 @@ pub struct ShapeCoercionPlan {
     erased_array_adapter: ErasedArrayAdapter,
     numeric_reference: Option<NumericReferenceCoercion>,
     sequence_erasure: Option<SequenceErasurePolicy>,
+    // Exact destination trait ABI selected with the same facts as the plan.
+    // Generic syntax-only construction has no authority to invent this path.
+    target_boxed_dyn_trait_abi: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4264,6 +4267,9 @@ pub fn shape_coercion_plan_with_facts(
     // still describes the exact requested target, including original Java
     // qualification and every loan/domain/nullability qualifier.
     if let Some(requested) = requested_string_target { plan.target = requested; }
+    // Capture only after the final requested target has been restored.
+    // Recursive optional/numeric plans compute their own endpoint authority.
+    plan.capture_target_boxed_dyn_trait_abi(facts);
     plan
 }
 
@@ -4349,7 +4355,36 @@ impl ShapeCoercionPlan {
             erased_array_adapter,
             numeric_reference: None,
             sequence_erasure: None,
+            target_boxed_dyn_trait_abi: None,
         }
+    }
+
+    pub(crate) fn new_with_facts(
+        actual: RustSlotShape,
+        target: RustSlotShape,
+        dispatch: DispatchCoercionPolicy,
+        view: ViewCoercionPolicy,
+        optional: OptionalShapeCoercionPolicy,
+        ownership: OwnershipCoercionPolicy,
+        primitive_widening: Option<PrimitiveWideningPolicy>,
+        facts: &FactSet,
+    ) -> Self {
+        let mut plan = Self::new(actual, target, dispatch, view, optional, ownership, primitive_widening);
+        plan.capture_target_boxed_dyn_trait_abi(facts);
+        plan
+    }
+
+    fn capture_target_boxed_dyn_trait_abi(&mut self, facts: &FactSet) {
+        self.target_boxed_dyn_trait_abi = match &self.target.dispatch {
+            DispatchShape::BoxedDynTrait { trait_name } => Some(dyn_trait_rust_abi_path(
+                trait_name, &self.target.java_ty, facts,
+            )),
+            _ => None,
+        };
+    }
+
+    pub(crate) fn target_boxed_dyn_trait_abi(&self) -> Option<&str> {
+        self.target_boxed_dyn_trait_abi.as_deref()
     }
 
     pub fn actual(&self) -> &RustSlotShape {

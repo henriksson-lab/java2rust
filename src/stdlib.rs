@@ -43428,6 +43428,22 @@ fn unknown_static_named_constant_compile_error_value(
     crate::unsupported::compile_error_diverging_text(&message)
 }
 
+/// Complete public static-final VALUE field namespace of modeled platform
+/// interfaces. This is declaration evidence, not a leaf-name/value fallback.
+/// Callers must independently select this exact external ancestor and preserve
+/// Java local/source member hiding before reading any constant value.
+pub(crate) fn native_interface_constant_field_names(owner: &str) -> Option<&'static [&'static str]> {
+    match owner {
+        "java.util.Spliterator" => Some(&[
+            "DISTINCT", "SORTED", "ORDERED", "SIZED", "NONNULL", "IMMUTABLE",
+            "CONCURRENT", "SUBSIZED",
+        ]),
+        // Object declares no fields; it cannot contribute a competing member.
+        "java.lang.Object" => Some(&[]),
+        _ => None,
+    }
+}
+
 pub(crate) fn known_jdk_static_constant_value(owner: &str, field: &str) -> Option<&'static str> {
     let owner = owner.rsplit('.').next().unwrap_or(owner);
     let field = canonical_external_field_name(field);

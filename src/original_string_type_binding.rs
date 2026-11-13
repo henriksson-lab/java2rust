@@ -1658,7 +1658,42 @@ pub(crate) struct OriginalTypeCensusReceipt {
     // own identities; equality here grants no anonymous/body permission.
     bound_units: Option<Vec<(Program, String)>>,
     hierarchy_owners: Option<std::sync::Arc<crate::original_java_authority::VerifiedOriginalHierarchyOwners>>,
+    // Declaration owners selected while every unit still has raw headers.
+    // These are not instantiated parent/item/body/backend certificates.
+    parent_owners: Vec<OriginalParentDeclarationOwner>,
 }
+#[derive(Debug)]
+struct OriginalParentDeclarationOwner {
+    names: SourceTypeNames,
+    position: usize,
+    parent_count: usize,
+    owner: crate::instantiated_native_ancestry::BoundOwner,
+}
+fn capture_raw_parent_declaration_owners(
+    units: &[(&mut Program,&str)],
+    hierarchy_owners: Option<&std::sync::Arc<crate::original_java_authority::VerifiedOriginalHierarchyOwners>>,
+)->Vec<OriginalParentDeclarationOwner> {
+    use crate::instantiated_native_ancestry::{BoundHierarchy,BoundType};
+    let refs=units.iter().map(|(unit,_)|&**unit).collect::<Vec<_>>();
+    let captured=hierarchy_owners.map(|_|refs.iter().map(|unit|(**unit).clone()).collect::<Vec<_>>());
+    let scope=hierarchy_owners.zip(captured.as_ref()).and_then(|(owners,inputs)|owners.prepare_captured_units(inputs));
+    let (hierarchy,_)=BoundHierarchy::bind_original_units_partial_with_owner_scope(&refs,scope.as_ref());
+    fn collect(unit:&Program,ty:&TypeDecl,hierarchy:&BoundHierarchy,records:&mut Vec<OriginalParentDeclarationOwner>) {
+        if let Some(names)=ty.source_names.as_ref().filter(|names|names.original_declaration.is_some()) {
+            let count=ty.extends.iter().chain(&ty.implements).count();
+            for position in 0..count {
+                if let Ok(BoundType::Named{owner,..})=hierarchy.original_parent_binding(unit,&names.canonical,position) {
+                    records.push(OriginalParentDeclarationOwner{names:names.clone(),position,parent_count:count,owner});
+                }
+            }
+        }
+        for member in &ty.members {if let Member::Type(child)=member {collect(unit,child,hierarchy,records);}}
+    }
+    let mut records=Vec::new();
+    for unit in refs {for ty in &unit.types {collect(unit,ty,&hierarchy,&mut records);}}
+    records
+}
+
 #[derive(Debug, Clone)]
 struct OriginalTypeUnitFrame {
     package: Option<String>,
@@ -1689,6 +1724,28 @@ pub(crate) struct PreparedOriginalMethod<'a> {
 impl PreparedOriginalTypeUnits {
     pub(crate) fn namespace(&self) -> &Program { &self.namespace }
     pub(crate) fn units(&self) -> &[Program] { &self.inputs }
+    /// The original declaration owning this parent slot, selected before
+    /// String/header binding. Publication retains only that owner identity;
+    /// neither generic children nor an executable native ABI follow from it.
+    pub(crate) fn original_parent_declaration_owner(
+        &self,names:&SourceTypeNames,position:usize,parent_count:usize,
+    )->Option<&crate::instantiated_native_ancestry::BoundOwner> {
+        fn count(types:&[TypeDecl],names:&SourceTypeNames,parent_count:usize)->usize {
+            types.iter().map(|ty|{
+                usize::from(ty.source_names.as_ref()==Some(names)
+                    &&ty.extends.iter().chain(&ty.implements).count()==parent_count)
+                    +ty.members.iter().map(|member|match member {
+                        Member::Type(child)=>count(std::slice::from_ref(child),names,parent_count),_=>0,
+                    }).sum::<usize>()
+            }).sum()
+        }
+        if position>=parent_count || self.inputs.iter().map(|unit|count(&unit.types,names,parent_count)).sum::<usize>()!=1 {return None;}
+        let mut records=self._census.parent_owners.iter().filter(|record|
+            &record.names==names&&record.position==position&&record.parent_count==parent_count);
+        let record=records.next()?;
+        if records.next().is_some(){return None;}
+        Some(&record.owner)
+    }
     pub(crate) fn hierarchy_owner_scope(&self)->Option<crate::original_java_authority::PreparedOriginalHierarchyOwners>{
         self._census.hierarchy_owners.as_ref()?.prepare_captured_units(&self.inputs)
     }
@@ -1791,6 +1848,9 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
         }).collect::<Vec<_>>();
         binding.context.validate_raw_units(&inputs).ok().map(|census|census.hierarchy_owners())
     });
+    // Raw owner selection precedes mutation. The existing atomic raw-census
+    // validator below must succeed before any captured record can escape.
+    let parent_owners=capture_raw_parent_declaration_owners(units,hierarchy_owners.as_ref());
     let pending = bind_raw_units_with_original_type_context(units, binding);
     if !pending.is_empty() { return Err(pending); }
     fn anonymous_in_expr(expr: &Expr, ids: &mut Vec<crate::original_java_authority::OriginalAnonymousClassId>) {
@@ -1831,7 +1891,7 @@ pub(crate) fn bind_raw_units_with_receipt_and_original_type_context(
     }).collect();
     let bound_units = units.iter().map(|(program, source)|
         ((**program).clone(), (*source).to_owned())).collect();
-    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units), hierarchy_owners })
+    Ok(OriginalTypeCensusReceipt { frames, bound_units: Some(bound_units), hierarchy_owners, parent_owners })
 }
 /// Exact namespace assembly used by the owning translation entry point.
 #[derive(Debug, Clone, Copy)]
@@ -2548,5 +2608,37 @@ class NamedLocalTypes {
         assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,POSITIVE)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
         std::fs::write(&fixture.path,format!("{POSITIVE}\n// stale")).unwrap();let mut current=fixture.parsed.program.clone();
         assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,POSITIVE)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod parent_declaration_owner_transport_contracts {
+    use super::*;
+    #[test]
+    fn raw_parent_owner_survives_string_preparation_and_keeps_unit_scope() {
+        let source="import java.util.Spliterator; abstract class Cursor implements Spliterator<String> {}";
+        let peer="import foreign.Spliterator; class Peer {}";
+        let mut first=crate::parser::parse_java_source(source).program;
+        let mut second=crate::parser::parse_java_source(peer).program;
+        let receipt=bind_raw_units_with_receipt(&mut[(&mut first,source),(&mut second,peer)]).unwrap();
+        assert!(first.types[0].implements[0].contains("java.lang.String"),"exercise actual header rewrite");
+        let names=first.types[0].source_names.clone().unwrap();
+        for(unit,text)in [(&mut first,source),(&mut second,peer)] {crate::prepare_program_after_parse(unit,text);}
+        let mut namespace=Program::default();crate::merge_program_context(&mut namespace,first.clone());crate::merge_program_context(&mut namespace,second.clone());
+        let saved=receipt.seal_prepared(&namespace,&[&first,&second],PreparedNamespaceMerge::Empty).unwrap();
+        assert_eq!(saved.original_parent_declaration_owner(&names,0,1),Some(&crate::instantiated_native_ancestry::BoundOwner::Native(crate::instantiated_native_ancestry::NativeFacet::Object)));
+        assert!(saved.original_parent_declaration_owner(&names,1,1).is_none());
+        assert!(saved.original_parent_declaration_owner(&names,0,2).is_none());
+        let mut foreign=names.clone();foreign.binary.push_str("Foreign");
+        assert!(saved.original_parent_declaration_owner(&foreign,0,1).is_none());
+        let mut changed=namespace.clone();changed.types[0].implements[0]="foreign.Spliterator<String>".into();
+        assert!(crate::resolve::source_symbols_from_prepared_original_types(&changed,saved).is_err(),"carried original owner cannot authorize a changed published namespace");
+    }
+    #[test]
+    fn failed_raw_census_cannot_publish_captured_parent_owners() {
+        let source="import java.util.Spliterator; abstract class Cursor implements Spliterator<String> {}";
+        let mut stale=crate::parser::parse_java_source(source).program;
+        stale.types[0].implements[0]="java.util.Spliterator<Integer>".into();
+        assert!(bind_raw_units_with_receipt(&mut[(&mut stale,source)]).is_err(),"atomic original census failure discards candidate parent owners");
     }
 }

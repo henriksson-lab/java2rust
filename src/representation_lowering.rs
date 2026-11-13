@@ -6160,16 +6160,18 @@ fn source_class_bound_trait_impl_method(
         .iter()
         .copied()
         .find(|(owner, candidate)| {
-            trait_impl_method_compatibility_error(
+            trait_impl_method_compatibility_error_with_facts(
                 &effective_contract,
                 &effective_candidate(owner, candidate),
+                Some(facts),
             )
             .is_none()
         })
         .unwrap_or(candidates[0]);
-    if let Some(message) = trait_impl_method_compatibility_error(
+    if let Some(message) = trait_impl_method_compatibility_error_with_facts(
         &effective_contract,
         &effective_candidate(implementing_owner, implementing_method),
+        Some(facts),
     ) {
         return trait_impl_method_message_policy(
             ty,
@@ -7757,7 +7759,7 @@ pub(crate) struct SpecializedInterfaceContract<'a> {
     depth: usize,
 }
 
-fn interface_contract_return_refines(
+pub(crate) fn interface_contract_return_refines(
     program: &Program,
     candidate: &JavaType,
     inherited: &JavaType,
@@ -8165,7 +8167,7 @@ fn trait_impl_for_type(
             let method = specialized_interface_contract_method(contract);
             let candidates = implementing_method_candidates_in_hierarchy(ty, &method, program);
             let Some((owner, implementation)) =
-                select_compatible_interface_implementation(ty, &method, program, &candidates)
+                select_compatible_interface_implementation(ty, &method, program, &candidates, Some(facts))
             else {
                 return false;
             };
@@ -9149,11 +9151,11 @@ fn trait_impl_method(
             program,
             &candidate.return_type,
             &interface_method.return_type,
-        ) && trait_impl_method_compatibility_error(interface_method, candidate)
+        ) && trait_impl_method_compatibility_error_with_facts(interface_method, candidate, Some(facts))
             == Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch)
     };
     let compatible =
-        select_compatible_interface_implementation(ty, interface_method, program, &candidates);
+        select_compatible_interface_implementation(ty, interface_method, program, &candidates, Some(facts));
     // A `default` method that nothing overrides keeps the interface's body --
     // that is what `default` means. Candidates are gathered by *name*, so an
     // unrelated overload (`f(String)`) is offered for `f(int)`, and taking
@@ -9170,7 +9172,7 @@ fn trait_impl_method(
     let (implementing_owner, implementing_method) = compatible.unwrap_or(candidates[0]);
     let effective_implementation = effective_candidate(implementing_owner, implementing_method);
     if let Some(message) =
-        trait_impl_method_compatibility_error(interface_method, &effective_implementation)
+        trait_impl_method_compatibility_error_with_facts(interface_method, &effective_implementation, Some(facts))
             .filter(|_| !covariant_return(&effective_implementation))
     {
         return Some(
@@ -10185,6 +10187,30 @@ fn external_template_method_trait_impl_body(
     Some(format!("{}::{}({call_args});", ty.name, hook.hook_method))
 }
 
+/// Qualified platform String and the intrinsic language String can describe
+/// the same native return ABI. This is an exact owner equivalence, not Java
+/// covariance: parameter slots and all other return types remain strict.
+fn trait_impl_method_compatibility_error_with_facts(
+    interface_method: &MethodDecl,
+    implementing_method: &MethodDecl,
+    facts: Option<&FactSet>,
+) -> Option<TraitImplMethodCompatibilityError> {
+    let error = trait_impl_method_compatibility_error(interface_method, implementing_method);
+    if error == Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch)
+        && facts.is_some_and(|facts| {
+            crate::native_jdk_string::same_default_backend_owner(
+                &implementing_method.return_type,
+                &interface_method.return_type,
+                &crate::effective_facts::EffectiveFacts::new(facts),
+            )
+        })
+    {
+        None
+    } else {
+        error
+    }
+}
+
 fn trait_impl_method_compatibility_error(
     interface_method: &MethodDecl,
     implementing_method: &MethodDecl,
@@ -10998,6 +11024,7 @@ fn select_compatible_interface_implementation<'a>(
     contract: &MethodDecl,
     program: &Program,
     candidates: &[(&'a TypeDecl, &'a MethodDecl)],
+    facts: Option<&FactSet>,
 ) -> Option<(&'a TypeDecl, &'a MethodDecl)> {
     candidates.iter().copied().find(|(owner, candidate)| {
         let substitutions =
@@ -11005,7 +11032,7 @@ fn select_compatible_interface_implementation<'a>(
                 .unwrap_or_default();
         let candidate =
             crate::java_type_substitution::specialized_method(candidate, &substitutions);
-        let error = trait_impl_method_compatibility_error(contract, &candidate);
+        let error = trait_impl_method_compatibility_error_with_facts(contract, &candidate, facts);
         error.is_none()
             || (error == Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch)
                 && interface_contract_return_refines(
@@ -11022,7 +11049,7 @@ pub(crate) fn selected_interface_implementation<'a>(
     program: &'a Program,
 ) -> Option<(&'a TypeDecl, &'a MethodDecl)> {
     let candidates = implementing_method_candidates_in_hierarchy(ty, contract, program);
-    select_compatible_interface_implementation(ty, contract, program, &candidates)
+    select_compatible_interface_implementation(ty, contract, program, &candidates, None)
 }
 
 fn implementing_method_candidates_in_hierarchy<'a>(
@@ -11696,6 +11723,102 @@ class Roots { static DoubleConsumer callback; static Plain plain; }
                 name == "Plain"
             );
         }
+    }
+
+    #[test]
+    fn native_string_return_compatibility_confirms_resolved_factory_contract() {
+        let parsed = parse_java_source(include_str!(
+            "../tests/fixtures/FallibleCovariantFactoryProbe.java"
+        ));
+        let resolved = resolve_program(&parsed.program, parsed.diagnostics);
+        let find = |name: &str| resolved.program.types.iter()
+            .find(|ty| ty.name == name).unwrap();
+        let product = find("Product");
+        let text = find("TextProduct");
+        let substitutions = super::interface_type_arguments_in_target(
+            &resolved.program, text, product,
+        ).unwrap();
+        let bindings = product.type_params.iter().cloned()
+            .zip(substitutions).collect();
+        let contracts = super::specialized_interface_instance_contracts(
+            &resolved.program, product, &bindings,
+        );
+        let contract = super::specialized_interface_contract_method(
+            contracts.iter().find(|c| c.method.name == "value").unwrap(),
+        );
+        let implementation = text.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "value" => Some(method),
+            _ => None,
+        }).unwrap();
+        assert!(matches!(&contract.return_type,JavaType::Named{name,args}if name=="java.lang.String"&&args.is_empty()),"{:?}",contract.return_type);
+        assert_eq!(implementation.return_type,JavaType::String);
+        // Record the pre-repair semantic mismatch, independently of Rust ABI
+        // rendering. The valid original Java override must still be selected.
+        assert_eq!(super::trait_impl_method_compatibility_error(&contract, implementation),
+            Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch),
+            "resolved return types: {:?} / {:?}", contract.return_type, implementation.return_type);
+        assert!(crate::native_jdk_string::same_default_backend_owner(
+            &contract.return_type, &implementation.return_type,
+            &crate::effective_facts::EffectiveFacts::new(&resolved.facts),
+        ));
+        assert_eq!(super::trait_impl_method_compatibility_error_with_facts(
+            &contract, implementation, Some(&resolved.facts)), None);
+        let candidates = super::implementing_method_candidates_in_hierarchy(
+            text, &contract, &resolved.program,
+        );
+        assert!(super::select_compatible_interface_implementation(
+            text, &contract, &resolved.program, &candidates, Some(&resolved.facts),
+        ).is_some());
+    }
+
+    #[test]
+    fn native_string_return_compatibility_keeps_backend_and_parameter_guards() {
+        let parsed = parse_java_source("interface Named { String name(); } class Text { public String name() { return \"text\"; } }");
+        let method = |ty: &crate::java_ir::TypeDecl| ty.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "name" => Some(method.clone()),
+            _ => None,
+        }).unwrap();
+        let implementation = method(&parsed.program.types[1]);
+        let mut contract = method(&parsed.program.types[0]);
+        contract.return_type = JavaType::Named { name: "java.lang.String".into(), args: vec![] };
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        fn check(expected: &crate::java_ir::MethodDecl, actual: &crate::java_ir::MethodDecl, facts: &crate::facts::FactSet) -> Option<TraitImplMethodCompatibilityError> { super::trait_impl_method_compatibility_error_with_facts(expected, actual, Some(facts)) }
+        assert_eq!(check(&contract, &implementation, &facts), None);
+        assert_eq!(check(&implementation, &contract, &facts), None);
+        // Equivalence is not supplied to context-free semantic readers.
+        assert_eq!(super::trait_impl_method_compatibility_error_with_facts(
+            &contract, &implementation, None), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.lang.String".into(), rust_type_name: "ForeignString".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        assert_eq!(check(&contract, &implementation, &facts), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));
+        let mut disabled = crate::stdlib::rust_stdlib_signature_facts();
+        disabled.hierarchy_overrides.push(HierarchyOverride {
+            type_name: "java.lang.String".into(), strategy: HierarchyStrategy::ErasedObject,
+            provenance: FactProvenance::UserOverride,
+        });
+        assert_eq!(check(&contract, &implementation, &disabled), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for name in ["String", "source.String", "T"] {
+            let mut source_contract = contract.clone();
+            source_contract.return_type = JavaType::Named { name: name.into(), args: vec![] };
+            assert_eq!(check(&source_contract, &implementation, &facts), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));
+        }
+        let mut wrong_arity = implementation.clone();
+        let parameter = crate::parser::parse_java_source("class P { String name(int x) { return null; } }");
+        wrong_arity.params = method(&parameter.program.types[0]).params;
+        assert_eq!(check(&contract, &wrong_arity, &facts), Some(TraitImplMethodCompatibilityError::ParameterCountMismatch));
+        let mut parameter_contract = contract.clone();
+        parameter_contract.params = wrong_arity.params.clone();
+        parameter_contract.params[0].ty = JavaType::String;
+        assert_eq!(check(&parameter_contract, &wrong_arity, &facts), Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
+        parameter_contract.params[0].ty = wrong_arity.params[0].ty.clone();
+        parameter_contract.params[0].is_varargs = !wrong_arity.params[0].is_varargs;
+        assert_eq!(check(&parameter_contract, &wrong_arity, &facts), Some(TraitImplMethodCompatibilityError::ParameterTypeMismatch));
+        let mut unrelated = implementation.clone();
+        unrelated.return_type = JavaType::Primitive(crate::java_ir::PrimitiveType::Int);
+        assert_eq!(check(&contract, &unrelated, &facts), Some(TraitImplMethodCompatibilityError::ReturnTypeMismatch));
     }
 
     #[test]
