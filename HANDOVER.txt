@@ -1,3 +1,56 @@
+2026-11-13 VERIFIED MEASUREMENT UPDATE — ALL EIGHT goal ACTIVE, incomplete.
+
+The exact committed translator batch (9cdb8e4, code/tests unchanged) now has
+fresh optimized Numbers preservation with the actual normal OPT1/debug0 producer:
+ /tmp/java2rust-a146-opt1-numbers-preservation-root/normal-target/debug/new-java2rust
+ SHA1e80b010170e7e17e2b94571ce77ff7d81b324e73717220c188c6f5105464eae.
+All seven original gates PASS: Gamma333, Combinatorics1837, Field121, Core2,
+Fraction1560 and BigFraction1318 =5171 exact Java/Rust observation rows; the
+separate full Fraction translation17 also passes. Pins, production scopes,
+original callers and the existing Field translation-child TYPE policy remain
+unchanged. Final source/pin/cache/normal-role/output guards and all reaped exits
+were revalidated without rebuilding or emitting. Evidence:
+ /tmp/java2rust-a148-numbers-continuation/numbers-run/postseal.json
+ /tmp/java2rust-a148-numbers-continuation/ROOT-REVALIDATION.json.
+Gamma was adopted from its already successful child after an independent full
+scope/provenance audit: the earlier controller used the wrong focus census.
+Its original INFRASTRUCTURE_STOP record remains intact; Gamma was not rerun.
+The original OPT1 compiler exited0; its first build validator incorrectly
+required identical rlib/rmeta filename stems. The recovered normal-role proof
+validates the Cargo records and same-inode rlib alias; original failure retained.
+
+Fresh RNG baselines on this producer are complete, NOT ACCEPTED. Production8
+has3 generated compile errors; full client9 has4. Three errors repeat one
+own-interface default factory fallback; the real inherited concrete factory
+now emits managed traversal. The fourth is missing JavaStream.parallel().
+Reachable primitive StreamSupport long/int/double factories still contain
+placeholders. A parallel method alone is insufficient: genuine traversal,
+splitting and source/callback transport remain required. Original Java oracle
+rows134/70/20/10 each repeat exactly twice; Rust parity is still UNRUN.
+Evidence and whole-path entry audits:
+ /tmp/java2rust-a147-rng-fresh-baseline/results.json
+ /tmp/java2rust-a147-rng-production-entry-audit/PLAN.json
+ /tmp/java2rust-a147-rng-production-entry-audit/FULL9-NOTE.json.
+An isolated diagnostic is being prepared to locate the own-interface replay
+rejection before changing its guards; no guessed equality relaxation is allowed.
+
+User-authorized disk cleanup removed rebuild caches and is losslessly archiving
+retired test/probe binaries and large raw logs. Current/reference producers,
+source/pins, own translator libraries, active controls and paused work remain
+protected. Historical archived artifacts may need restoration before old guards:
+ python3 .tmp/retired-build-artifacts/restore.py ORIGINAL-RELATIVE-PATH
+Keep the archive store and manifest. Each artifact is decoded/hash-checked before
+retirement. See /tmp/java2rust-cleanup-independent-review/PROGRESS.json for the
+latest bounded savings; the full archive process may still be running.
+
+Use .tmp/commons-sweep/s41/CURRENT-ROOT.json for current handles and prepared
+capsules. CLI/Codec fresh baselines are being prepared using the same frozen
+producer, including all128 Codec resources. No new Commons acceptance is claimed.
+Full ALL EIGHT scope, Text's actual Lang3.14 dependency and all existing gates
+remain unchanged. Statistics/Jahmm paused; celegans belongs to another agent.
+
+PREVIOUS CHECKPOINT BELOW — newer verified measurements above take precedence.
+
 2026-11-13 CURRENT STATE — inherited contracts and completed interface carriers; ALL EIGHT goal ACTIVE.
 
 This coherent source/test batch comes from the frozen a145 candidate:
