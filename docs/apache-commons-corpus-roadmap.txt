@@ -3603,3 +3603,21 @@ because static import lookup still consults the physical Child program during
 Parent field initialization. The next source-scope batch must rebase the exact
 lexical imports/environment as well as retain the field expression's origin.
 Keep A374's failed runtime proof; do not waive its behavior gate or promote it.
+
+2026-11-14: A387 inherited source-field scope repair verified
+
+Eleven focused units, four original/generated runtime checks and final combined
+main compilation pass. Competing parent/child imports now preserve original
+7/9/99, scalar constructor shadowing and nullable callback/array alias state.
+NAME permission is separate from emitted constructor VALUE permission; current
+nonemitted support declarations retain name lookup, detached clones are rejected.
+No full-corpus acceptance is implied by these focused gates.
+
+A384 native-view audit exposes a separate compiled semantic failure: SourceLeaf
+read() override is lost when conversion extracts its BufferedReader payload;
+Java0 becomesRust1. A382 source Mid/Leaf upcast still declines explicitly.
+A380 ABI-only edits are held pending owning native-view, override-dispatch,
+argument-effect and explicit-super contracts. Preserve escaping char[] identity,
+header/close state and buffered upstream separation. Evidence/plans:
+.tmp/a384-native-base-override-alias/DISPATCH-AUDIT.json and
+.tmp/a380-inherited-native-method-abi/WHOLE-PATH-REWRITE.json.

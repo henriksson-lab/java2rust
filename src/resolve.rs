@@ -2798,6 +2798,23 @@ fn assign_type_rust_names_with_source_symbols_and_counts(
     allocate_unique_declared_method_rust_names(ty);
 }
 
+/// Install real Java parameter keys before compatibility parser spellings.
+/// Like ShapeEnv's parameter installer, an alias cannot steal another source
+/// parameter, field, static import, or an already-bound local. TypeEnv carries
+/// no binding IDs: aliases therefore require one unique declaration candidate.
+fn insert_resolver_parameter_types(env: &mut TypeEnv, params: &[Param]) {
+    let source_names=params.iter().map(|param|param.source_name.as_str()).collect::<HashSet<_>>();
+    for param in params { env.insert_local(param.source_name.clone(),param.ty.clone()); }
+    for param in params {
+        let alias=param.name.as_str();
+        if alias==param.source_name || source_names.contains(alias)
+            || params.iter().filter(|other|other.name==alias).count()!=1
+            || env.local_type(alias).is_some() || env.field_type_exact(alias).is_some()
+            || env.static_member_import_owner(alias).is_some() { continue; }
+        env.insert_local(param.name.clone(),param.ty.clone());
+    }
+}
+
 fn resolve_type_calls(
     ty: &mut TypeDecl,
     symbols: &ProgramSymbols,
@@ -2876,9 +2893,7 @@ fn resolve_type_calls(
                         &method.type_params,
                         &method.type_param_bounds,
                     );
-                    for param in &method.params {
-                        env.insert_local(param.name.clone(), param.ty.clone());
-                    }
+                    insert_resolver_parameter_types(&mut env, &method.params);
                     resolve_block_calls(
                         body,
                         &ty.name,
@@ -2907,9 +2922,7 @@ fn resolve_type_calls(
                         &ctor.type_params,
                         &ctor.type_param_bounds,
                     );
-                    for param in &ctor.params {
-                        env.insert_local(param.name.clone(), param.ty.clone());
-                    }
+                    insert_resolver_parameter_types(&mut env, &ctor.params);
                     resolve_block_calls(
                         body,
                         &ty.name,
@@ -6837,11 +6850,7 @@ fn resolve_expr_calls(
                         Member::Method(method) => {
                             if let Some(body) = &mut method.body {
                                 let mut body_env = anonymous_env.clone();
-                                for param in &method.params {
-                                    body_env.insert_local(param.name.clone(), param.ty.clone());
-                                    body_env
-                                        .insert_local(param.source_name.clone(), param.ty.clone());
-                                }
+                                insert_resolver_parameter_types(&mut body_env, &method.params);
                                 resolve_block_calls(
                                     body,
                                     current_type,
@@ -6860,11 +6869,7 @@ fn resolve_expr_calls(
                         Member::Constructor(ctor) => {
                             if let Some(body) = &mut ctor.body {
                                 let mut body_env = anonymous_env.clone();
-                                for param in &ctor.params {
-                                    body_env.insert_local(param.name.clone(), param.ty.clone());
-                                    body_env
-                                        .insert_local(param.source_name.clone(), param.ty.clone());
-                                }
+                                insert_resolver_parameter_types(&mut body_env, &ctor.params);
                                 resolve_block_calls(
                                     body,
                                     current_type,
@@ -17183,3 +17188,7 @@ mod semantic_hierarchy_signature_contracts {
 #[cfg(test)]
 #[path = "resolve_unary_contracts.rs"]
 mod unary_contracts;
+
+#[cfg(test)]
+#[path="resolve_parameter_scope_tests.rs"]
+mod parameter_source_scope_contracts;

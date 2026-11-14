@@ -113,6 +113,14 @@ impl TypeEnv {
         Self::default()
     }
 
+    /// Copy only owner-qualified member data into a fresh lexical frame.
+    /// Imports, unqualified fields, locals and binder scopes belong to the
+    /// new declaration and are deliberately not transported.
+    pub(crate) fn inherit_qualified_field_catalog(&mut self, source: &Self) {
+        for (key,value) in &source.type_fields { self.type_fields.entry(key.clone()).or_insert_with(||value.clone()); }
+        self.source_emission=source.source_emission.clone();
+    }
+
     pub fn insert_local(&mut self, name: impl Into<String>, ty: JavaType) {
         self.locals.insert(name.into(), ty);
     }

@@ -153,6 +153,7 @@ mod source_binding_alias_contracts {
 #[derive(Debug, Clone, Default)]
 pub struct ShapeEnv {
     types: TypeEnv,
+    rejected_field_initializer_scope: bool,
     local_shapes: HashMap<String, RustSlotShape>,
     field_shapes: HashMap<String, RustSlotShape>,
     static_field_names: HashMap<String, String>,
@@ -1417,6 +1418,16 @@ impl ShapeEnv {
     pub fn local_type(&self, name: &str) -> Option<&JavaType> {
         self.types.local_type(name)
     }
+
+    /// Retain qualified member catalogs without copying a caller's lexical
+    /// fields, imports, locals, aliases, binders or value side facts.
+    pub(crate) fn inherit_qualified_field_catalog(&mut self, source: &Self) {
+        self.types.inherit_qualified_field_catalog(&source.types);
+        for (key,value) in &source.type_static_storage_field_names { self.type_static_storage_field_names.entry(key.clone()).or_insert_with(||value.clone()); }
+        for (key,value) in &source.type_static_storage_field_access_names { self.type_static_storage_field_access_names.entry(key.clone()).or_insert_with(||value.clone()); }
+    }
+    pub(crate) fn reject_field_initializer_scope(&mut self) { self.rejected_field_initializer_scope=true; }
+    pub(crate) fn field_initializer_scope_rejected(&self)->bool { self.rejected_field_initializer_scope }
 
     pub(crate) fn without_local_scope(&self) -> Self {
         let mut env = self.clone();

@@ -2789,7 +2789,11 @@ fn seed_imported_static_type_aliases_with_policy(
     program: &Program,
     overwrite: bool,
 ) {
-    for import in &program.imports {
+    seed_imported_static_type_aliases_from_imports(env, &program.imports, overwrite);
+}
+
+fn seed_imported_static_type_aliases_from_imports(env:&mut ShapeEnv, imports:&[ImportDecl], overwrite:bool) {
+    for import in imports {
         if import.is_static && !import.is_wildcard {
             if let Some((owner, member)) = import.path.rsplit_once('.') {
                 env.insert_static_member_import(member.to_string(), owner.to_string());
@@ -12398,6 +12402,55 @@ fn current_constructor_field_initializer<'a>(
     Some((owner, exact_declared_instance_initializer(owner, field_name, value)?))
 }
 
+/// A present field origin is an exact current declaration, not permission to
+/// borrow another physical class's namespace when original scope is missing.
+fn current_field_initializer_origin_is_valid(owner:&TypeDecl,field:&FieldDecl,ctx:LowerCtx)->bool {
+    fn contains(types:&[TypeDecl],owner:&TypeDecl)->bool {
+        types.iter().any(|ty| std::ptr::eq(ty,owner) || ty.members.iter().any(|member|match member {
+            Member::Type(child)=>contains(std::slice::from_ref(child),owner),_=>false,
+        }))
+    }
+    // Original lexical NAME scope also belongs to non-emitted support units.
+    // VALUE emission remains gated by current_constructor_field_initializer
+    // and the selected source-emission/body plans at their producers.
+    if ![ctx.program,ctx.support_local_type_program,ctx.source_summary_type_program].iter().any(|program|contains(&program.types,owner)) {return false;}
+    let mut fields=owner.members.iter().filter_map(|member|match member {Member::Field(actual)if actual.name==field.name=>Some(actual),_=>None});
+    if !fields.next().is_some_and(|actual|std::ptr::eq(actual,field)) || fields.next().is_some() {return false;}
+    if let (Some(owner_origin),Some(field_origin))=(owner.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()),field.original_type_use.as_ref()) {
+        if owner_origin.original_source_arc()!=field_origin.declaration().original_source_arc() {return false;}
+    }
+    true
+}
+
+fn lexical_source_imports(ctx:LowerCtx)->Option<Vec<ImportDecl>> {
+    if let Some((owner,field))=ctx.current_field_initializer {
+        if !current_field_initializer_origin_is_valid(owner,field,ctx) {return None;}
+        return native_shape_type_scope(ctx)?.imports();
+    }
+    match native_shape_type_scope(ctx) {
+        Some(scope)=>scope.imports(),
+        None=>Some(ctx.program.imports.clone()),
+    }
+}
+
+fn field_initializer_lexical_env(owner:&TypeDecl,field:&FieldDecl,source:&ShapeEnv,ctx:LowerCtx)->Option<ShapeEnv> {
+    if !current_field_initializer_origin_is_valid(owner,field,ctx) {return None;}
+    let imports=lexical_source_imports(ctx)?;
+    let mut env=crate::expr_shape::shape_env_for_type(owner,ctx.signatures);
+    env.inherit_qualified_field_catalog(source);
+    seed_inherited_instance_fields(&mut env,owner,ctx.signatures,ctx.support_local_type_program);
+    seed_external_inherited_instance_fields(&mut env,owner,ctx.signatures,ctx.facts);
+    seed_live_native_map_instance_fields(&mut env,owner,ctx.representations);
+    // Alias lookup remains guarded by the original TYPE source/physical scope;
+    // this only installs the lexical import names into the new environment.
+    seed_imported_static_type_aliases_from_imports(&mut env,&imports,true);
+    seed_context_static_type_aliases(&mut env,ctx);
+    if let Some(physical)=ctx.current_type.and_then(|name|SourceContextOwnerKey::new(name).find_context_type(ctx)) {
+        seed_inherited_method_declaring_fields(&mut env,physical,ctx);
+    }
+    Some(env)
+}
+
 fn constructor_field_value_scope<'env, 'ctx>(
     plan: &ConstructorFieldValuePlan<'_>,
     env: &'env ShapeEnv,
@@ -12414,7 +12467,7 @@ fn constructor_field_value_scope<'env, 'ctx>(
                 .then_some((owner,*field))
             })
         }else{None});
-        let locals = ctx
+        let locals = initializer_declaration.or_else(|| ctx
             .current_type
             .and_then(|owner| find_context_type_decl_by_erased_name(ctx, owner))
             .and_then(|ty| {
@@ -12422,20 +12475,21 @@ fn constructor_field_value_scope<'env, 'ctx>(
                     Member::Field(field) if field.name == *field_name => Some((ty, field)),
                     _ => None,
                 })
-            })
+            }))
             .map(|(ty, field)| ctx.signatures.field_initializer_locals(ty, field))
             .unwrap_or_default();
-        (
-            std::borrow::Cow::Owned(env.without_local_scope()),
-            LowerCtx {
-                control_completion: None,
-                completion_boundary: None,
-                current_constructor_decl: None,
-                current_local_shapes: locals,
-                current_field_initializer: initializer_declaration,
-                ..ctx
-            },
-        )
+        let field_ctx=LowerCtx {
+            control_completion:None, completion_boundary:None,
+            current_constructor_decl:None,current_local_shapes:locals,
+            current_field_initializer:initializer_declaration,..ctx
+        };
+        let field_env=if let Some((owner,field))=initializer_declaration {
+            field_initializer_lexical_env(owner,field,env,field_ctx).unwrap_or_else(|| {
+                let mut rejected=ShapeEnv::new();rejected.inherit_qualified_field_catalog(env);
+                rejected.reject_field_initializer_scope();rejected
+            })
+        }else{env.without_local_scope()};
+        (std::borrow::Cow::Owned(field_env),field_ctx)
     } else {
         (std::borrow::Cow::Borrowed(env), ctx)
     }
@@ -14743,6 +14797,20 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 &super_trailing_read_names,
                 ctx,
             )
+        } else if let ConstructorFieldValuePlan::FieldInitializer { value, .. } = plan {
+            // This is a declaration initializer, not a use of the selected
+            // constructor's parameters. Keep its actual expression allocation
+            // and lexical owner through import/value lookup. Storage naming
+            // and generic specialization remain those of the inherited plan.
+            let field=exact_declared_instance_initializer(declaring_ty, semantic_field_name, value)?;
+            let lexical_plan=ConstructorFieldValuePlan::FieldInitializer {
+                field_name:field.name.clone(), value, shape:shape.clone(),
+            };
+            let lexical_ctx=LowerCtx { inherited_method_declaring_type:Some(declaring_ty), ..super_ctx };
+            let (field_env,field_ctx)=constructor_field_value_scope(&lexical_plan,&super_env,lexical_ctx);
+            if !field_ctx.current_field_initializer.is_some_and(|(owner,actual)|
+                std::ptr::eq(owner,declaring_ty)&&std::ptr::eq(actual,field)) { return None; }
+            lower_constructor_field_value_expr_for_shape(value,shape,&field_env,field_ctx,None)
         } else {
             match constructor_field_value_expr(&plan) {
                 Some(value) => {
@@ -38636,6 +38704,9 @@ fn lower_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if env.field_initializer_scope_rejected() || ctx.current_field_initializer.is_some_and(|(owner,field)|!current_field_initializer_origin_is_valid(owner,field,ctx)) {
+        return crate::unsupported::compile_error_expr("field initializer requires its exact current declaration and original lexical namespace");
+    }
     if let Some(reason)=invalid_invocation_expr(expr){return invalid_invocation_projection(&reason);}
 
     let diagnostic = source_parameter_null_diagnostic(expr, env, ctx);
@@ -41894,7 +41965,7 @@ fn lower_lexical_static_constant(name: &str, env: &ShapeEnv, ctx: LowerCtx) -> O
         .then(|| field.name.clone())
     };
 
-    for import in &ctx.program.imports {
+    for import in &lexical_source_imports(ctx)? {
         if !import.is_static {
             continue;
         }
@@ -42138,9 +42209,8 @@ fn lower_imported_java_enum_constant_with_owner(
         })?;
     let owner = source_nested_type_name_from_qualified_alias(owner, ctx)
         .unwrap_or_else(|| owner.to_string());
-    let label = ctx
-        .program
-        .imports
+    let imports=lexical_source_imports(ctx)?;
+    let label = imports
         .iter()
         .filter(|import| import.is_static && !import.is_wildcard)
         .filter_map(|import| import.path.rsplit_once('.').map(|(_, member)| member))
@@ -54364,6 +54434,7 @@ fn native_shape_type_scope(ctx: LowerCtx<'_>) -> Option<crate::expr_shape::Nativ
         let (selected,unit)=find_context_type_and_program_by_key(ctx.program,&owner.name)?;
         (std::ptr::eq(selected,owner) && std::ptr::eq(unit,ctx.program)).then_some(Source::Primary(ctx.program))
     }
+    if ctx.current_field_initializer.is_some_and(|(owner,field)|!current_field_initializer_origin_is_valid(owner,field,ctx)) {return None;}
     let declaring=ctx.current_field_initializer.map(|(owner,_)|owner).or(ctx.inherited_method_declaring_type);
     let owner=declaring.map(|ty|ty.name.as_str()).or(ctx.current_type)?;
     let source=if let Some((declaring_owner,field))=ctx.current_field_initializer {
@@ -129989,6 +130060,13 @@ mod tests {
                 class Other { static class Tools {} }
             "#);
             assert!(!original.diagnostics.has_errors() && !primary.diagnostics.has_errors());
+            // A real current field can lack a dedicated type-use attachment;
+            // its current owner still carries the exact original unit. Build
+            // this separate current program before borrowing its declarations.
+            let mut owner_origin_program=original.program.clone();
+            for member in &mut owner_origin_program.types[0].members {
+                if let Member::Field(field)=member {field.original_type_use=None;}
+            }
             let owner=&original.program.types[0];
             let constructor=owner.members.iter().find_map(|member|match member {
                 Member::Constructor(ctor)=>Some(ctor),_=>None,
@@ -130012,7 +130090,14 @@ mod tests {
                 current_field_initializer:Some((owner,field)),..ctx};
             assert_eq!(selected_lexical_type_owner(&arrays,&env,field_ctx).as_deref(),Some("java.util.Arrays"));
             let mut without_type_use=field.clone(); without_type_use.original_type_use=None;
-            let owner_origin_ctx=LowerCtx {current_field_initializer:Some((owner,&without_type_use)),..field_ctx};
+            let detached_ctx=LowerCtx {current_field_initializer:Some((owner,&without_type_use)),..field_ctx};
+            assert_eq!(selected_lexical_type_owner(&arrays,&env,detached_ctx),None,
+                "a detached field clone is not the current declaration");
+            let actual_owner=&owner_origin_program.types[0];
+            let actual_field=actual_owner.members.iter().find_map(|member|match member {Member::Field(field)=>Some(field),_=>None}).unwrap();
+            assert!(actual_field.original_type_use.is_none());
+            let owner_origin_ctx=LowerCtx {support_local_type_program:&owner_origin_program,
+                current_field_initializer:Some((actual_owner,actual_field)),..field_ctx};
             assert_eq!(selected_lexical_type_owner(&arrays,&env,owner_origin_ctx).as_deref(),Some("java.util.Arrays"));
             let selected=selected_lexical_type_owner(&tools,&env,field_ctx).expect("initializer declaring owner");
             assert_eq!(selected,symbols.source_type_name("original.InitializerOwner.Tools"));
@@ -131320,6 +131405,10 @@ mod tests {
             assert!(!body.contains("::literal(\"java.lang.String\")"), "source String must not acquire the native final-class token: {body}");
             assert!(body.contains("get_class"), "source operation is retained: {body}");
         }
+    }
+
+    mod field_initializer_lexical_environment_contracts {
+        include!("lower_field_lexical_env_tests.rs");
     }
 
     mod shorthand_constructor_declaration_contracts {
@@ -153534,3 +153623,7 @@ mod source_transfer_contracts;
 #[cfg(test)]
 #[path="lower_field_initializer_scope_tests.rs"]
 mod scalar_field_source_scope_contracts;
+
+#[cfg(test)]
+#[path="lower_inherited_field_origin_tests.rs"]
+mod inherited_field_initializer_origin_contracts;

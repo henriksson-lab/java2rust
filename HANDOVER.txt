@@ -1,3 +1,26 @@
+2026-11-14 INHERITED FIELD LEXICAL SCOPE VERIFIED — ALL8 ACTIVE.
+
+A387 repair promoted: resolver parameters bind real Java source names before
+collision-safe parser aliases. Inherited field initializers keep exact owner/
+expression, their own imports/fields/binders and physical inherited storage;
+constructor argument substitution no longer changes declaration initializers.
+NAME-scope validation remains separate from emitted constructor VALUE admission.
+Detached field clones fail; actual nonemitted declarations retain NAME lookup.
+
+Actual11 focused units and4 original/generated runtime checks PASS: two scalar
+cases, nullable callback/array identity/deferred-state probe, unchanged four-unit
+7/9/99. Actual24bee10c normal/paireda480e966 and all source/role/log/target guards
+reconciled in A387 POSTSEAL.json. A389 combined Main375+repair library compile
+PASS; A386 also proved combined parent7/9/99 and qualified-reader -4 runtime.
+Exact compiled production/test bytes promoted; no corpus acceptance claimed.
+
+A383 existing397 preservation is LIVE root82137 on immutable source9/1672e89b
+host. A388 qualifiedSystem.out/err publication and A366 initializer TYPE remain
+isolated. Native source->BufferedReader override loss A384 is VERIFIED compiled
+but wrong: Java0/Rust1. A380 ABI work is held for owning native-view/dispatch
+redesign; read its whole-path plan and A384 DISPATCH-AUDIT. No buffer-size waiver.
+CURRENT-ROOT.json records current handles; all eight corpora remain incomplete.
+
 2026-11-14 INHERITED FIELD/READER AUDITS — ALL8 ACTIVE.
 
 A374 isolated candidate has4focused units and actualnormal build PASS, then
