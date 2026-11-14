@@ -1,3 +1,29 @@
+2026-11-14 LATEST CONTINUATION — MAIN409 NUMBERS5199 VERIFIED; ALL8 ACTIVE.
+
+A408 fresh optimized normal producer on exact Main409 production code passed
+ALL seven maintained Numbers gates:5199 original-Java/Rust rows exact, plus
+full17-source Fraction translation. All source/pins/JDK/producer/control/output
+censuses match and children are reaped. See docs/apache-commons-corpus-roadmap.txt
+current block and .tmp/a408-main-numbers-preservation/POSTSEAL.json (9ef996cf...).
+This is current Numbers preservation, not all-eight/arbitrary-API acceptance.
+
+A407 final M2 is READY (READY.json a30949c4..., manifest5f0bcdf3...):61 units,
+19/19 runtime+A363 and assembled SOURCE owner/body/header audit all PASS.
+Its producer is b37efc25..., paired3d76b7fa..., both actual OPT1 normal roles.
+It is not independently promoted. A409 foundation Main409+393 compiles88.31s;
+A407 overlaycheckpoint1 (3906fe47...) is held for combinedcheck/review. One
+precise tightening is pending after the livecheck reaps: seed initializer
+TYPEprefix only when external.initializer_scope is Some (validated role),
+never from the legacy ambient constructor/method fallback imports. Preserve
+SOURCE proof priority, initializer real permit/origin rejection/parentview,
+finite constructor graph, complete EOF modules and current Writer contracts.
+After checkpoint2 review, run combined520 exact library selectors (one existing
+historicalignore only), freshnormal and all required runtimes with no Ops waiver.
+Current operational artifacts: .tmp/a409-initializer-writer-integration/ and
+.tmp/commons-sweep/s41/CURRENT-ROOT.json. No new full corpus acceptance.
+
+THE NATIVE-WRITER CHECKPOINT BELOW REMAINS VALID; ITS A407-PENDING STATUS IS HISTORICAL.
+
 2026-11-14 CURRENT CONTINUATION CHECKPOINT — ALL8 ACTIVE, INCOMPLETE.
 
 Native Writer batch A402 is verified and promoted into the main worktree;

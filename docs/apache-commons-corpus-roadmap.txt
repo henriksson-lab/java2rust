@@ -1,3 +1,49 @@
+2026-11-14 CURRENT CORPUS CHECKPOINT — ALL EIGHT ACTIVE, INCOMPLETE.
+
+Main4097937 contains the verified native Writer/charset/shared-view batch.
+Fresh A408 preservation on the EXACT production code now passes ALL seven
+maintained Numbers gates: Gamma361, Combinatorics1837, Field121, Core2,
+Fraction1560 and BigFraction1318 =5199 exact original-Java/Rust observations;
+separate full17-source Fraction translation also passes. Full Gamma47 and
+Combinatorics57 production closures plus unchanged clients compile with zero
+translation/unsupported/stub/invalid/no-op-call/compile errors. All children
+are reaped; complete source/input/output/control/JDK/producer guards match.
+Field uses the unchanged child-only JDK original-type authority entry; other
+gates retain their strict default entry. No corpus source or generated body
+was edited, and no earlier producer's output or proof was adopted.
+
+Actual OPT1 CLI:
+ .tmp/a408-main-numbers-preservation/normal-target/debug/new-java2rust
+ SHA8b0ebe3632f6b7e98e980e8e5e224156d6395a2bf42ab70c7957c2056018bc0c
+Paired normal library (derive from actual Cargo roles, not an ambient alias):
+ .tmp/a408-main-numbers-preservation/normal-target/debug/deps/libnew_java2rust-811f718bb81b6026.rlib
+ SHA7b67a7aba0a1aa6af69da903c0c17598bd3c0ce02e26e26e48d8af6ca6f66eb9
+Evidence: A408 POSTSEAL.json SHA9ef996cf26d9b3b92db25ee8d546ff84be3d72b384ae7f8c9c49006201405b9f;
+SEVEN-RESULT.json SHA27f684ab9e7315b4cf7765b1ea115552dd8500ac0dc502cda5997c2b9410cf6a.
+This establishes the maintained Numbers preservation on Main409; it does not
+claim arbitrary API coverage or all-eight acceptance, nor evidence for A409.
+
+A407 scoped SOURCE owner repair is independently READY:61 library tests,
+all19 runtime cases, A363 replay and actual emitted SOURCE owner/body audit
+pass. Rejected declaration identities cannot escape through Rust aliases or
+inventory enumeration. It remains private until combined integration passes.
+A409 combines Main409 +heldA393 real initializer/constructor/owned-TYPE work
++verifiedA407 in a new source namespace. Foundation --lib --tests check passes;
+combined check/review is underway. Require all520 deduplicated library cases,
+then fresh normal roles and every mandatory runtime, including constructor
+SystemOps/composed early publication and all Writer/IO/text preservation.
+Do not skip missing-owner or constructor cases, invent TYPE/header authority,
+or promote a library-only milestone. HANDOVER.txt gives current continuation.
+
+CLI/RNG/Codec/Lang/Text/IO full-scope compilation and API parity remain open.
+Lang/Text anonymous work needs exact original TYPE ownership AND a stateful
+source-subclass backend; stateless anonymous support is not that backend.
+A406's unowned public entry failures predate the Writer batch and do not
+establish failure of the owned whole-context path. Keep those contracts apart.
+All pins, dependency/resource closures, encodings, and full production scopes
+below remain required. Earlier status blocks are historical; this block and
+the current HANDOVER override their obsolete main/producer/status statements.
+
 2026-11-13 LATEST CHECKPOINT — seven Numbers gates PASS; ALL EIGHT STILL ACTIVE.
 
 A251 has now FINISHED:all7 steps terminal/reaped, all guards TRUE, full original
