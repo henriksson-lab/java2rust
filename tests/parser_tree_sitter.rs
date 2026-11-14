@@ -996,7 +996,7 @@ fn program_has_unary(program: &new_java2rust::java_ir::Program, op: UnaryOp) -> 
                 .as_ref()
                 .is_some_and(|body| block_has_unary(body, op)),
             Member::Type(ty) => program_has_unary(
-                &new_java2rust::java_ir::Program {
+                &new_java2rust::java_ir::Program { initializer_type_context: None,
                     package: None,
                     imports: Vec::new(),
                     types: vec![ty.clone()],
@@ -1687,6 +1687,7 @@ fn collect_java_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) 
 
 fn collect_member_fallbacks(member: &Member, out: &mut Vec<String>) {
     match member {
+        Member::InstanceInitializer(initializer) => collect_block_fallbacks(initializer.body(), out),
         Member::Field(field) => {
             if let Some(expr) = &field.initializer {
                 collect_expr_fallbacks(expr, out);
@@ -1702,6 +1703,7 @@ fn collect_member_fallbacks(member: &Member, out: &mut Vec<String>) {
                 collect_block_fallbacks(body, out);
             }
         }
+        Member::InstanceInitializer(initializer) => collect_block_fallbacks(initializer.body(), out),
         Member::Type(ty) => {
             for member in &ty.members {
                 collect_member_fallbacks(member, out);

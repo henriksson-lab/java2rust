@@ -1362,6 +1362,7 @@ fn collect_member_fallbacks(member: &Member, out: &mut Vec<String>) {
                 collect_block_fallbacks(body, out);
             }
         }
+        Member::InstanceInitializer(initializer) => collect_block_fallbacks(initializer.body(), out),
         Member::Type(ty) => {
             for member in &ty.members {
                 collect_member_fallbacks(member, out);

@@ -142,7 +142,8 @@ pub(crate) fn lift_stateless_anonymous(program:&mut Program,context:Option<&Veri
 /// index. The receipt proves the complete current post-bind trees and texts;
 /// the independent anonymous universe proves the original constructor sites.
 /// Summary units participate in freshness but cannot authorize a source trait.
-pub(crate) fn lift_stateless_anonymous_units(
+pub(crate) fn lift_stateless_anonymous_units(units:&mut[(&mut Program,&str,crate::original_java_authority::OriginalTypeUnitRole)],receipt:&crate::original_string_type_binding::OriginalTypeCensusReceipt,context:Option<&VerifiedAnonymousClassContext>)->Result<AnonymousLiftReport,String>{crate::original_java_authority::lift_initializer_anonymous(units,receipt,context)}
+pub(crate) fn lift_stateless_anonymous_units_implementation(
     units: &mut [(&mut Program, &str, crate::original_java_authority::OriginalTypeUnitRole)],
     receipt: &crate::original_string_type_binding::OriginalTypeCensusReceipt,
     context: Option<&VerifiedAnonymousClassContext>,

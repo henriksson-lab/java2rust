@@ -284,7 +284,7 @@ fn collect_in_expr(expr: &Expr, names: &mut BTreeSet<String>) {
 
 fn collect_in_member(member: &Member, names: &mut BTreeSet<String>) {
     match member {
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_in_block(body, names);
             }
@@ -407,7 +407,7 @@ class Holder {
     fn package_qualified_object_array_default_obligation_does_not_mark_package_peer() {
         let allocated = empty_type_decl("a.Item");
         let peer = empty_type_decl("b.Item");
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![

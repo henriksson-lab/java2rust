@@ -266,7 +266,7 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
     fn block_roots(body: &mut Block, visit: &mut impl FnMut(&mut Expr)) { for v in &mut body.statements { statement(v, visit); } }
     match member {
         Member::Field(f) => if let Some(v) = &mut f.initializer { expression(v, visit); },
-        Member::Method(m) => if let Some(b) = &mut m.body { block_roots(b, visit); },
+        Member::Method(m) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: m, .. }) => if let Some(b) = &mut m.body { block_roots(b, visit); },
         Member::Constructor(c) => if let Some(b) = &mut c.body { block_roots(b, visit); },
         Member::Type(_) | Member::Unsupported { .. } => {},
     }
@@ -275,12 +275,13 @@ fn original_string_member_residual(item: &mut Member, substitutions: &Substituti
     original_string_member_residual_in_value_scope(item, substitutions, &crate::types::TypeEnv::new());
 }
 fn original_string_member_residual_in_value_scope(item: &mut Member, substitutions: &Substitutions, outer: &crate::types::TypeEnv) {
+    if matches!(item,Member::InstanceInitializer(init)if crate::original_java_authority::initializer_has_exact_raw_type_binding(init)){return;}
     let mut values = outer.clone();
     match item {
         Member::Field(field) => {
             if let Some(value) = &mut field.initializer { expr(value, substitutions, &values); }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
                 for bound in method.type_param_bounds.iter_mut().flatten() { ty(bound, substitutions); }
             }
@@ -445,8 +446,10 @@ fn method_types(
 }
 
 fn member(member: &mut Member, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+    if matches!(member,Member::InstanceInitializer(init)if crate::original_java_authority::initializer_has_exact_raw_type_binding(init))
+        &&substitutions.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE)||matches!(key.as_str(),PARSED_STRING_TYPE|QUALIFIED_STRING_TYPE|TAINT_STRING_TYPES|SCAN_ORIGINAL_NAMED_PENDING)) {return;}
     match member {
-        Member::Method(method) => method_types(method, substitutions, values),
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method_types(method, substitutions, values),
         Member::Field(field) => {
             ty(&mut field.ty, substitutions);
             if let Some(value) = &mut field.initializer {

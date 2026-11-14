@@ -8469,7 +8469,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         "java.lang.CharSequence" | "JavaLangCharSequence" | "java_lang_char_sequence" => {
             "CharSequence"
         }
-        "class" => "Class",
+        "class" | "java.lang.Class" | "JavaClass" | "JavaLangClass" | "java_lang_class" => "Class",
         "boolean" => "Boolean",
         "java.lang.Boolean" | "JavaLangBoolean" | "java_lang_boolean" => "Boolean",
         "byte" => "Byte",
@@ -9516,6 +9516,10 @@ impl<T: JavaReferenceIdentity + ?Sized> JavaReferenceIdentity for &mut T {
 
 impl<T: JavaReferenceIdentity + ?Sized> JavaReferenceIdentity for Box<T> {
     fn java_reference_identity(&self) -> *const () { T::java_reference_identity(self.as_ref()) }
+}
+
+pub fn java_system_identity_hash_code<T: JavaReferenceIdentity + ?Sized>(value: Option<&T>) -> i32 {
+    value.map_or(0, |value| value.java_reference_identity() as usize as i32)
 }
 
 pub fn java_reference_equals<L: JavaReferenceIdentity + ?Sized, R: JavaReferenceIdentity + ?Sized>(
@@ -19676,7 +19680,7 @@ fn collect_member_class_literal_token_types(
                 collect_expr_class_literal_token_types(initializer, facts, token_types);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_block_class_literal_token_types(body, facts, token_types);
             }
@@ -20257,7 +20261,7 @@ fn member_mentions_java_type(member: &Member, target_simple_name: &str) -> bool 
                     .as_ref()
                     .is_some_and(|expr| expr_mentions_java_type(expr, target_simple_name))
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             method
                 .type_param_bounds
                 .iter()
@@ -20757,7 +20761,7 @@ fn walk_type_declared_types(ty: &TypeDecl, visit: &mut impl FnMut(&JavaType)) {
             Member::Field(field) => {
                 visit(&field.ty);
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 for bound in method.type_param_bounds.iter().flatten() {
                     visit(bound);
                 }
@@ -24686,7 +24690,7 @@ fn collect_external_generic_bound_iteration_evidence(
         }
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     if let Some(body) = &method.body {
                         record_block(
                             body,
@@ -24760,7 +24764,7 @@ fn collect_type_decl_java_type_reference_names(ty: &TypeDecl, names: &mut BTreeS
     for member in &ty.members {
         match member {
             Member::Field(field) => collect_java_type_reference_names(&field.ty, names),
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 collect_type_parameter_bound_names(&method.type_param_bounds, names);
                 collect_java_type_reference_names(&method.return_type, names);
                 for param in &method.params {
@@ -25376,7 +25380,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             .any(|owner| excluded_type_keys.contains(owner));
         for member in &ty.members {
             match member {
-                Member::Method(method) if !type_is_excluded => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if !type_is_excluded => {
                     let rust_method = crate::java_signature::source_method_rust_name(method);
                     for owner in &owners {
                         let rust_owner = rust_name_for_java_named_type(owner);
@@ -25401,7 +25405,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 Member::Method(_)
                 | Member::Field(_)
                 | Member::Constructor(_)
-                | Member::Unsupported { .. } => {}
+                | Member::InstanceInitializer(_) | Member::Unsupported { .. } => {}
             }
         }
         if !type_is_excluded && let Some(super_name) = ty.extends.as_deref() {
@@ -25479,7 +25483,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         for member in &ty.members {
             match member {
                 Member::Field(field) => support.add_declared_java_type(&field.ty, local_types),
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     support.with_native_definition_scope(&method.type_params, |support| {
                     support.add_declared_java_type(&method.return_type, local_types);
                     for bound in &method.type_param_bounds {
@@ -25559,7 +25563,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                     source_summary_types,
                     emitted_local_types,
                 ),
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     support.with_native_definition_scope(&method.type_params, |support| {
                     support.add_source_summary_java_type(
                         &method.return_type,
@@ -26767,7 +26771,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                                 );
                             }
                         }
-                        Member::Method(method) => {
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                             self.with_native_definition_scope(&method.type_params, |support| {
                             support.add_declared_java_type(&method.return_type, local_types);
                             for param in &method.params {
@@ -28750,11 +28754,12 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         if used_calls
             .get("identity_hash_code")
             .is_some_and(|arities| arities.contains(&1))
+            && crate::call_plan::native_system_identity_hash_code_allowed("java.lang.System","identity_hash_code",facts)
         {
             self.add_opaque_type("System".to_string());
-            self.add_method(
+            self.add_modelled_static_method(
                 "System".to_string(),
-                "    pub fn identity_hash_code<T0: ?Sized>(value: &T0) -> i32 { (value as *const T0 as *const () as usize) as i32 }".to_string(),
+                "    pub fn identity_hash_code<T: JavaReferenceIdentity + ?Sized>(value: Option<&T>) -> i32 { java_system_identity_hash_code(value) }".to_string(),
             );
         }
         if used_calls
@@ -31528,7 +31533,7 @@ fn collect_type_param_names_from_type(ty: &TypeDecl, names: &mut BTreeSet<String
     );
     for member in &ty.members {
         match member {
-            Member::Method(method) => names.extend(
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => names.extend(
                 method
                     .type_params
                     .iter()
@@ -31698,7 +31703,7 @@ fn collect_type_imported_static_owner_calls(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut shadows = type_shadows.clone();
                     for param in &method.params {
@@ -32314,7 +32319,7 @@ fn collect_expr_imported_static_owner_calls(
                                 );
                             }
                         }
-                        Member::Method(method) => {
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                             if let Some(body) = &method.body {
                                 let mut body_shadows = shadows.clone();
                                 collect_block_imported_static_owner_calls(
@@ -32638,7 +32643,7 @@ fn collect_type_display_return_hints(
                     collect_expr_display_return_hints(initializer, &type_ctx, hints);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut ctx = type_ctx.with_params(&method.params);
                     collect_block_display_return_hints(body, &mut ctx, hints);
@@ -32845,7 +32850,7 @@ fn collect_inline_type_display_return_hints(
                     collect_expr_display_return_hints(initializer, &type_ctx, hints);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut ctx = type_ctx.with_params(&method.params);
                     collect_block_display_return_hints(body, &mut ctx, hints);
@@ -32961,7 +32966,7 @@ fn collect_expr_display_return_hints(
                             collect_expr_display_return_hints(initializer, ctx, hints);
                         }
                     }
-                    Member::Method(method) => {
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         if let Some(body) = &method.body {
                             let mut nested_ctx = ctx.with_params(&method.params);
                             collect_block_display_return_hints(body, &mut nested_ctx, hints);
@@ -34675,7 +34680,7 @@ fn collect_type_call_arities(
                     collect_expr_call_arities(initializer, calls);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_block_call_arities(body, calls);
                 }
@@ -34705,7 +34710,7 @@ fn collect_type_constructor_arities(
                     collect_expr_constructor_arities(initializer, constructors);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_block_constructor_arities(body, constructors);
                 }
@@ -34888,7 +34893,7 @@ fn collect_expr_constructor_arities(
                             collect_expr_constructor_arities(initializer, constructors);
                         }
                     }
-                    Member::Method(method) => {
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         if let Some(body) = &method.body {
                             collect_block_constructor_arities(body, constructors);
                         }
@@ -35222,7 +35227,7 @@ fn collect_expr_call_arities(expr: &Expr, calls: &mut BTreeMap<String, BTreeSet<
                             collect_expr_call_arities(initializer, calls);
                         }
                     }
-                    Member::Method(method) => {
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         if let Some(body) = &method.body {
                             collect_block_call_arities(body, calls);
                         }
@@ -41731,6 +41736,7 @@ pub(crate) fn external_static_string_constant_support_items_with_context_program
             fields,
             &local_static_string_values,
             declared_owners,
+            &local_types,
             &ambiguous_alias_owners,
             &used_constructors,
             &mut emitted_alias_names,
@@ -41988,7 +41994,7 @@ fn collect_external_static_string_constants_type(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_external_static_string_constants_block(
                         body,
@@ -42499,7 +42505,7 @@ fn collect_external_static_string_constants_expr(
                             );
                         }
                     }
-                    Member::Method(method) => {
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         if let Some(body) = &method.body {
                             collect_external_static_string_constants_block(
                                 body,
@@ -42595,6 +42601,9 @@ fn external_static_constant_owner(
         .map(String::as_str)
         .unwrap_or(receiver_name.as_str());
     let lookup_owner = canonical_external_receiver_type_key(owner_name);
+    // This real runtime FIELD value never needs a speculative opaque owner
+    // or a short TYPE alias. VALUE-prefix lookalikes also gain no facade here.
+    if matches!(owner_name,"System"|"java.lang.System") && crate::call_plan::native_system_stream_backend_allowed(field,facts){return None;}
     let local_fact = facts.external_field_for(&lookup_owner, field).cloned();
     let builtin_fact = if facts.disable_builtin_external_packs {
         None
@@ -42708,6 +42717,7 @@ fn external_static_string_constant_support_item(
     fields: BTreeMap<String, StaticConstantFact>,
     local_static_string_values: &BTreeMap<(String, String), String>,
     declared_owners: &BTreeSet<String>,
+    reserved_source_names: &BTreeSet<String>,
     ambiguous_alias_owners: &BTreeSet<String>,
     used_constructors: &BTreeMap<String, BTreeSet<usize>>,
     emitted_alias_names: &mut BTreeSet<String>,
@@ -42727,6 +42737,7 @@ fn external_static_string_constant_support_item(
         .filter(|alias| *alias != owner && valid_rust_type_ident(alias))
         .filter(|alias| !is_awt_platform_facade_rust_ident(alias))
         .filter(|alias| !ambiguous_alias_owners.contains(*alias))
+        .filter(|alias| !local_type_keys_contain_rust_owner(reserved_source_names,alias))
         .map(str::to_string)
         .collect::<BTreeSet<_>>();
     let external_enum_variants = (!declared_owners.contains(owner)
@@ -43739,7 +43750,7 @@ fn member_uses_java_platform_facades(member: &crate::java_ir::Member) -> bool {
                     .as_ref()
                     .is_some_and(expr_uses_java_platform_facades)
         }
-        crate::java_ir::Member::Method(method) => {
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             java_type_uses_java_platform_facade(&method.return_type)
                 || method
                     .throws
@@ -44172,7 +44183,7 @@ fn member_contains_string_concat(member: &Member) -> bool {
             .initializer
             .as_ref()
             .is_some_and(expr_contains_string_concat),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_contains_string_concat),
@@ -44393,7 +44404,7 @@ fn member_uses_java_erased_object_runtime_support(member: &crate::java_ir::Membe
                     .as_ref()
                     .is_some_and(expr_uses_java_erased_object_runtime_support)
         }
-        crate::java_ir::Member::Method(method) => {
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             java_type_uses_java_erased_object_runtime_support(&method.return_type)
                 || method
                     .params
@@ -44690,7 +44701,7 @@ fn member_uses_java_string_format(member: &crate::java_ir::Member) -> bool {
             .initializer
             .as_ref()
             .is_some_and(expr_uses_java_string_format),
-        crate::java_ir::Member::Method(method) => method
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_uses_java_string_format),
@@ -44882,7 +44893,7 @@ fn member_uses_java_string_split(member: &crate::java_ir::Member) -> bool {
             .initializer
             .as_ref()
             .is_some_and(expr_uses_java_string_split),
-        crate::java_ir::Member::Method(method) => method
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_uses_java_string_split),
@@ -44902,7 +44913,7 @@ fn member_uses_java_string_runtime_helpers(member: &crate::java_ir::Member) -> b
                 .initializer
                 .as_ref()
                 .is_some_and(expr_uses_java_string_runtime_helpers),
-            crate::java_ir::Member::Method(method) => method
+            crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                 .body
                 .as_ref()
                 .is_some_and(block_uses_java_string_runtime_helpers),
@@ -45364,7 +45375,7 @@ fn member_uses_java_class_tokens(member: &crate::java_ir::Member) -> bool {
             .initializer
             .as_ref()
             .is_some_and(expr_uses_java_class_tokens),
-        crate::java_ir::Member::Method(method) => method
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_uses_java_class_tokens),
@@ -48206,6 +48217,30 @@ class Probe {
             ),
             "Result<widget_runtime::Widget, errors::Failure>"
         );
+    }
+
+    #[test]
+    fn inferred_static_constant_alias_cannot_replace_a_source_alias() {
+        let field=StaticConstantFact{field_type:JavaType::Primitive(PrimitiveType::Int),field_value:Some("7".into()),field_value_provenance:Some(FactProvenance::BuiltinExternalModel),field_kind:ExternalFieldKind::StaticFinal,provenance:FactProvenance::BuiltinExternalModel,alias_owner:Some("System".into())};
+        let item=external_static_string_constant_support_item(&FactSet::default(),"Vendor",BTreeMap::from([("VALUE".into(),field)]),&BTreeMap::new(),&BTreeSet::new(),&BTreeSet::from(["Holder.System".into()]),&BTreeSet::new(),&BTreeMap::new(),&mut BTreeSet::new()).unwrap();
+        let crate::rust_ir::RustItem::Raw(text)=item else{panic!("constant item")};
+        assert!(!text.contains("pub type System"));assert!(text.contains("VALUE"));
+    }
+
+    #[test]
+    fn system_identity_hash_model_replaces_fallback_and_preserves_source_shadow() {
+        let used=BTreeMap::from([("identity_hash_code".into(),BTreeSet::from([1]))]);
+        let mut support=ExternalApiFacadeSupport::default();
+        support.add_method("System".into(),"pub fn identity_hash_code<T>(value:T)->i32 {unimplemented!(\"unmodelled\")}".into());
+        support.add_known_jdk_static_support_from_used_calls(&used,&BTreeSet::new(),&FactSet::default());
+        let methods=support.impls["System"].iter().map(String::as_str).collect::<Vec<_>>().join("\n");
+        assert!(methods.contains("java_system_identity_hash_code(value)"));
+        assert!(!methods.contains("unimplemented!") && !methods.contains("value as *const"));
+        let mut source=ExternalApiFacadeSupport::default();source.source_declared_facade_shadows.insert("System".into());
+        let body="pub fn identity_hash_code(value:i32)->i32 {value+40}".to_string();source.add_method("System".into(),body.clone());
+        source.add_known_jdk_static_support_from_used_calls(&used,&BTreeSet::from(["System".into()]),&FactSet::default());
+        assert!(source.impls["System"].contains(&body));
+        assert!(!source.impls["System"].iter().any(|body|body.contains("java_system_identity_hash_code")));
     }
 
     #[test]

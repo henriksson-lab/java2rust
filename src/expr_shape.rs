@@ -866,6 +866,12 @@ impl ShapeEnv {
         self.record_binding_access_names(&name, &access_name);
     }
 
+    pub(crate) fn set_scoped_type_prefix_bindings(&mut self,bindings:std::sync::Arc<crate::resolve::ScopedTypePrefixBindings>){self.types.set_scoped_type_prefix_bindings(bindings);}
+    pub(crate) fn note_local_type_prefix(&mut self,local:&crate::java_ir::TypeDecl){self.types.note_local_type_prefix(local);}
+    pub(crate) fn install_active_local_type(&mut self,binding:crate::resolve::ActiveLocalTypeBinding){self.types.install_active_local_type(binding);}
+    pub(crate) fn set_callable_type_scope_span(&mut self,span:Option<(usize,usize)>){self.types.set_callable_type_scope_span(span);}
+
+
     pub fn insert_static_type_alias(
         &mut self,
         alias: impl Into<String>,
@@ -1686,6 +1692,7 @@ pub(crate) enum NativeTypeImportSource<'a> {
     Callable(&'a std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>),
     Declaration(&'a crate::original_java_authority::OriginalDeclarationId),
     Primary(&'a Program),
+    Initializer(crate::original_java_authority::CurrentInitializerTypeScope<'a>),
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NativeTypeScope<'a> {
@@ -1698,6 +1705,10 @@ impl NativeTypeScope<'_> {
     pub(crate) fn imports(self) -> Option<Vec<crate::java_ir::ImportDecl>> {
         self.provider.imports(self.source)
     }
+    pub(crate) fn initializer_owner(self,receiver:&Expr)->Option<Option<String>> {
+        match self.source {NativeTypeImportSource::Initializer(scope)=>Some(scope.selected_owner(receiver)),_=>None}
+    }
+
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -1952,8 +1963,10 @@ pub(crate) fn native_array_stream_factory_shape(
     let selected=if let (Some(symbols),Some(physical))=(ctx.source_symbols,ctx.current_type) {
         let scope=ctx.native_type_scope;
         let imports=match scope {Some(scope)=>Some(scope.imports()?),None=>None};
-        symbols.selected_type_expression_owner_in_declaring_scope(receiver,
-            scope.map_or(physical,|scope|scope.lexical_owner),physical,env.type_env(),imports.as_deref().unwrap_or(&[]))?
+        if let Some(selected)=scope.and_then(|scope|scope.initializer_owner(receiver)){selected?}else{
+            symbols.selected_type_expression_owner_in_declaring_scope(receiver,
+                scope.map_or(physical,|scope|scope.lexical_owner),physical,env.type_env(),imports.as_deref().unwrap_or(&[]))?
+        }
     }else{
         let written=match receiver.as_ref(){Expr::Var(name)=>name.clone(),
             receiver=>crate::stdlib::qualified_static_owner_java_name(receiver)?};
@@ -4022,6 +4035,22 @@ fn infer_field_access_shape(
     env: &ShapeEnv,
     ctx: ExprShapeContext<'_>,
 ) -> Option<RustSlotShape> {
+    if let Some(selected)=env.type_env().scoped_type_prefix_bindings()
+        .and_then(|scope|scope.source_static_field(receiver,field,env.type_env())) {
+        // Selection owns declaration identity; physical layout is solely the
+        // exact solved field node. No native or same-leaf fallback follows.
+        let Some(shape)=selected.storage_key_unique.then(||ctx.signatures.and_then(|plan|plan.exact_source_field_shape(&selected.declaring_owner,&selected.java_name))).flatten()else{
+            // Analysis may run before solving. Preserve SOURCE logical identity;
+            // emission rejects this exact missing-slot case before any projection.
+            return Some(RustSlotShape::conservative(selected.java_type));
+        };
+        return Some(if shape.java_ty==JavaType::String && ctx.facts.is_some_and(|facts|facts.java_string_identity_representation){
+            value_shape_or_conservative(ctx,JavaType::String)
+        }else{field_access_shape_from_signature_shape(&shape)});
+    }
+    if let Some(ty)=ctx.facts.and_then(|facts|crate::call_plan::native_system_stream_field_type(receiver,field,env.type_env(),facts)) {
+        return Some(value_shape_or_conservative(ctx,ty));
+    }
     if let Some(shape) = source_java_enum_static_field_shape(receiver, field, env, ctx) {
         return Some(shape);
     }

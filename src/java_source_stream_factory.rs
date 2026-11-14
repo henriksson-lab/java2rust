@@ -498,6 +498,7 @@ fn source_header_rows(ty: &TypeDecl) -> Vec<String> {
                     .as_ref()
                     .map(|n| (&n.canonical, &n.binary))
             )),
+            Member::InstanceInitializer(init) => Some(format!("instance-initializer:{:?}:{:?}", init.span(), init.body())),
             Member::Unsupported { reason, span } => Some(format!("unsupported:{span:?}:{reason}")),
         })
         .collect::<Vec<_>>();

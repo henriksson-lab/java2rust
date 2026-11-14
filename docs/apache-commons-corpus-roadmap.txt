@@ -1,48 +1,70 @@
-2026-11-14 CURRENT CORPUS CHECKPOINT — ALL EIGHT ACTIVE, INCOMPLETE.
+2026-11-14 CURRENT CORPUS CHECKPOINT — VERIFIED PROMOTION; ALL EIGHT INCOMPLETE.
 
-Main4097937 contains the verified native Writer/charset/shared-view batch.
-Fresh A408 preservation on the EXACT production code now passes ALL seven
-maintained Numbers gates: Gamma361, Combinatorics1837, Field121, Core2,
-Fraction1560 and BigFraction1318 =5199 exact original-Java/Rust observations;
-separate full17-source Fraction translation also passes. Full Gamma47 and
-Combinatorics57 production closures plus unchanged clients compile with zero
-translation/unsupported/stub/invalid/no-op-call/compile errors. All children
-are reaped; complete source/input/output/control/JDK/producer guards match.
-Field uses the unchanged child-only JDK original-type authority entry; other
-gates retain their strict default entry. No corpus source or generated body
-was edited, and no earlier producer's output or proof was adopted.
+This commit promotes the verified88-path A393+A407+A413/A417 batch, with NO
+deletions, over prior Main4097937 production/476b51d docs. Current main runtime
+assets and existing Reader/Writer contracts are preserved. A423 records the
+exact promotion whitelist; no private source/docs tree or old output is adopted.
 
-Actual OPT1 CLI:
- .tmp/a408-main-numbers-preservation/normal-target/debug/new-java2rust
- SHA8b0ebe3632f6b7e98e980e8e5e224156d6395a2bf42ab70c7957c2056018bc0c
-Paired normal library (derive from actual Cargo roles, not an ambient alias):
- .tmp/a408-main-numbers-preservation/normal-target/debug/deps/libnew_java2rust-811f718bb81b6026.rlib
- SHA7b67a7aba0a1aa6af69da903c0c17598bd3c0ce02e26e26e48d8af6ca6f66eb9
-Evidence: A408 POSTSEAL.json SHA9ef996cf26d9b3b92db25ee8d546ff84be3d72b384ae7f8c9c49006201405b9f;
-SEVEN-RESULT.json SHA27f684ab9e7315b4cf7765b1ea115552dd8500ac0dc502cda5997c2b9410cf6a.
-This establishes the maintained Numbers preservation on Main409; it does not
-claim arbitrary API coverage or all-eight acceptance, nor evidence for A409.
+The batch adds real ordered instance-initializer execution and constructor
+identity/result-graph handling, dynamic source-parent construction headers,
+exact owned initializer TYPE transport, and scoped SOURCE/VALUE/current-owner
+leases. Current TYPE/backend proof controls native static recipes; two-phase native
+construction validates operation/ABI receipts AFTER actual signatures and
+physical slots are solved. Provisional layout demand is not construction
+permission; no operation executes in the planner. Runtime initialization
+retains Java order. Existing Reader/Writer/charset/field lexical contracts remain intact.
+Original TYPE scope alone grants neither an anonymous source-subclass backend
+nor header readiness; same-leaf/source/value/native distinctions stay explicit.
 
-A407 scoped SOURCE owner repair is independently READY:61 library tests,
-all19 runtime cases, A363 replay and actual emitted SOURCE owner/body audit
-pass. Rejected declaration identities cannot escape through Rust aliases or
-inventory enumeration. It remains private until combined integration passes.
-A409 combines Main409 +heldA393 real initializer/constructor/owned-TYPE work
-+verifiedA407 in a new source namespace. Foundation --lib --tests check passes;
-combined check/review is underway. Require all520 deduplicated library cases,
-then fresh normal roles and every mandatory runtime, including constructor
-SystemOps/composed early publication and all Writer/IO/text preservation.
-Do not skip missing-owner or constructor cases, invent TYPE/header authority,
-or promote a library-only milestone. HANDOVER.txt gives current continuation.
+Actual A417 selected527 library cases =526PASS+one existing historical ignore;
+focused3 and all38 required runtime cases PASS, all source/role/donor guards
+TRUE, all children reaped. Exact source manifest29f84c9a..., actual OPT1 CLI
+SHAae1b6f5279abec4adb01c3cce386e6e61dd9379f374efaa4b143016fbd6451a1,
+paired rlib SHAb47d28bf532218ae46c84e06ede636f83dd7f92a34fc39cc7c3cd69a80561373.
+Discover paths/roles under .tmp/a417-initializer-batch-unit-setup-repair/;
+HANDOVER records full source manifest and exact actual artifact paths.
+These are selected/compiler/runtime gates, not a full-corpus acceptance claim.
 
-CLI/RNG/Codec/Lang/Text/IO full-scope compilation and API parity remain open.
-Lang/Text anonymous work needs exact original TYPE ownership AND a stateful
-source-subclass backend; stateless anonymous support is not that backend.
-A406's unowned public entry failures predate the Writer batch and do not
-establish failure of the owned whole-context path. Keep those contracts apart.
-All pins, dependency/resource closures, encodings, and full production scopes
-below remain required. Earlier status blocks are historical; this block and
-the current HANDOVER override their obsolete main/producer/status statements.
+A424 all seven fresh Numbers gates PASS: Gamma361, Combinatorics1837,
+Field121, Core2, Fraction1560, BigFraction1318 =5199 exact original-Java/Rust
+rows; full17-source Fraction translation also passes. All7 STEP_PASS/child0,
+reaped/finalguards/full censuses and whole-scope zero-error compilation agree.
+POSTSEAL.json SHAbffc63101518d9ebf524a78ced8d84f9bd13cbb8296f6e2bcedd25e4eb10105f;
+SEVEN-RESULT.json SHA26aed4dd8cabdc4d163921cbdfa918ade220250bb0411e6f761fba3797836db1
+under .tmp/a424-combined-numbers-controller-repair/. These are actual A417-pair
+measurements, not adopted old output or all-eight/arbitrary-API acceptance.
+A419 Core completed real12-source compile/parity2 but controller audit failed
+(dict.audit); it remains INFRASTRUCTURE_STOP, not accepted. A424 isolates the
+policy module and returns nonzero on infrastructure/blocked/failed results;
+8 cheap regressions exercise actual old/new artifact and CLI-dispatch AST.
+Old A419 Combi1837 STEP_PASS is preserved diagnostic evidence, not adopted.
+A408's earlier Main4095199 preservation remains historical producer-specific.
+A418 all8 strict original javac preflights PASS, original compile ONLY; they
+are not Rust/runtime/TYPE/backend or all-eight acceptance evidence.
+
+Next full-scope measurement keeps this actual final producer/pair. Fresh
+A424 Gamma47+client48 and Combi57+client58 PASS with exact361/1837 parity,
+full modules/zero gates/censuses. Bounded body audits A426/A427 support direct
+reuse for those two first-five baseline slots on the SAME epoch and entry.
+Finite API/error observations, extension/default-interface paths and broader
+shared-runtime reachability remain coverage limits, not hidden acceptance.
+Changed source/producer/context/flags/JDK requires new evidence.
+Fresh CLI26/RNG9 (all required helpers)/Codec80+128 resources complete the
+first-five baseline phase; then Lang249 ISO8859-1, Text353 ISO8859-1 including
+actual Lang3.14.0 dependency, and IO253 UTF8. Other scopes are UTF8. Keep all
+POM/import/resource/metadata closures, max2 processes/jobs4 and exact pins.
+A416 and A409-next-full-corpus-plan retain concrete flags and scope inventories.
+Generation and whole-path rewrite audits remain entry gates before each fix
+campaign; failed measurements are diagnostic, never accepted by expected failure.
+
+A422 strict tooling overlay is NOT integrated; A421 guard cadence is unchanged.
+No source/pin/oracle/body edits, scope trimming, synthetic placeholders,
+unchecked original TYPE/header grants or tolerance relaxation. Anonymous
+stateful source-parent support and other broader API/array/Number boundaries
+remain explicit until separately proved. Statistics/Jahmm stay paused;
+celegans belongs to another agent. All-eight completion remains the active
+goal. Older sections below retain constraints/history; their obsolete status
+and producer statements do not override this current checkpoint.
 
 2026-11-13 LATEST CHECKPOINT — seven Numbers gates PASS; ALL EIGHT STILL ACTIVE.
 

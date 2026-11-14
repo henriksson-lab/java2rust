@@ -815,7 +815,7 @@ fn collect_program_type_names(ty: &TypeDecl, names: &mut HashSet<String>) {
 fn collect_member_type_names(member: &Member, names: &mut HashSet<String>) {
     match member {
         Member::Type(nested) => collect_program_type_names(nested, names),
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_block_type_names(body, names);
             }
@@ -1051,7 +1051,7 @@ fn collect_type_external_api_effect_facts(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_external_api_effects_from_block(
                         ty,
@@ -3654,7 +3654,7 @@ fn collect_type_method_effect_facts(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let mut thrown =
                     method_thrown_exception_types(method, facts, hierarchy_index, Some(callbacks));
                 for external_throw in
@@ -4008,7 +4008,7 @@ fn collect_return_nullability_states_from_stmt(stmt: &Stmt, states: &mut Vec<Nul
         }
         Stmt::LocalType(ty) => {
             for member in &ty.members {
-                if let Member::Method(method) = member {
+                if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member {
                     let state = method_return_nullability_effect(method);
                     if state != NullabilityState::Unknown {
                         states.push(state);
@@ -4197,7 +4197,7 @@ fn collect_thrown_exception_types_from_stmt(
         }
         Stmt::LocalType(ty) => {
             for member in &ty.members {
-                if let Member::Method(method) = member {
+                if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member {
                     for ty in method_thrown_exception_types(
                         method,
                         facts.facts,
@@ -4648,7 +4648,7 @@ fn collect_dispatch_requirement_facts(program: &Program, facts: &mut FactSet) {
     fn collect_self_returns(ty: &TypeDecl, program: &Program, facts: &mut FactSet) {
         if ty.members.iter().any(|member| {
             matches!(member,
-                Member::Method(method) if !method.modifiers.contains(&Modifier::Static)
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if !method.modifiers.contains(&Modifier::Static)
                     && method.body.as_ref().is_some_and(block_returns_this))
         }) && program_has_source_subtype(program, &ty.name)
         {
@@ -4775,7 +4775,7 @@ fn collect_type_dispatch_requirement_facts(ty: &TypeDecl, facts: &mut FactSet) {
                     collect_dispatch_requirement_facts_from_expr(initializer, facts);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_dispatch_requirement_facts_from_block(body, facts);
                 }
@@ -4998,7 +4998,7 @@ fn collect_dispatch_requirement_facts_from_expr(expr: &Expr, facts: &mut FactSet
             }
             if let Some(body) = body {
                 for member in body {
-                    if let Member::Method(method) = member
+                    if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member
                         && let Some(body) = &method.body
                     {
                         collect_dispatch_requirement_facts_from_block(body, facts);
@@ -5066,7 +5066,7 @@ fn collect_control_flow_facts(program: &Program, facts: &mut FactSet) {
 fn collect_type_control_flow_facts(ty: &TypeDecl, facts: &mut FactSet) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     if block_has_assignment_in_condition(body) {
                         facts.control_flow_facts.push(ControlFlowFact {
@@ -5101,7 +5101,7 @@ fn collect_control_flow_plans(program: &Program) -> Vec<MethodControlFlowPlan> {
 fn collect_type_control_flow_plans(ty: &TypeDecl, plans: &mut Vec<MethodControlFlowPlan>) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut rewrites = Vec::new();
                     collect_assignment_in_condition_plans(body, &mut rewrites);
@@ -5141,7 +5141,7 @@ fn collect_type_recursion_fallback_diagnostics(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let env = collect_external_api_type_env(
                         ty,
@@ -5729,7 +5729,7 @@ fn collect_exception_candidate_names(
     }
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 for throws in &method.throws {
                     if let Some(name) = java_type_name(throws) {
                         exception_names.insert(name.to_string());
@@ -5841,7 +5841,7 @@ fn collect_type_catch_facts(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_method_catch_facts(
                         ty,
@@ -6106,7 +6106,7 @@ fn collect_type_field_nullability_facts(
         .members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method) => method
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                 .body
                 .as_ref()
                 .map(|body| (body, local_shadows_from_params(&method.params))),
@@ -6731,7 +6731,7 @@ fn collect_helper_field_assignments(
 ) -> HashMap<String, HashMap<String, AssignmentNullability>> {
     let mut helpers = HashMap::new();
     for member in &ty.members {
-        let Member::Method(method) = member else {
+        let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
             continue;
         };
         if !method
@@ -7277,7 +7277,7 @@ fn walk_member_exprs(member: &Member, visit: &mut impl FnMut(&Expr)) {
                 walk_expr(expr, visit);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 walk_block_exprs(body, visit);
             }
@@ -7558,7 +7558,7 @@ fn walk_members_exprs_with_types(
                     walk_expr_with_types(value, &fields, visit);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let mut nested = fields.clone();
                 for param in &method.params {
                     nested.insert_local(param.name.clone(), param.ty.clone());
@@ -8178,7 +8178,7 @@ mod tests {
 
     #[test]
     fn unresolved_target_type_param_bound_refuses_duplicate_exact_owner() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -8200,7 +8200,7 @@ mod tests {
 
     #[test]
     fn unresolved_target_type_param_bound_uses_unique_exact_owner() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![type_with_bound("Owner", JavaType::String)],
@@ -8321,7 +8321,7 @@ mod compound_semantic_closure_contracts {
     fn compound_field_result_is_non_null_and_bare_shadow_is_not_a_field_write() {
         let program = parsed("class C {String field; void write(String value){this.field += value;} void shadow(String field){field += null;}}");
         let owner = &program.types[0];
-        for method in owner.members.iter().filter_map(|m| if let Member::Method(m)=m {Some(m)} else {None}) {
+        for method in owner.members.iter().filter_map(|m| if let Member::Method(m) =m {Some(m)} else {None}) {
             let assignments = block_field_assignments(method.body.as_ref().unwrap(), owner, "field",
                 &local_shadows_from_params(&method.params), &HashMap::new(), &FactSet::default());
             if method.name == "write" { assert_eq!(assignments, vec![NullabilityState::DefinitelyNonNull]); }

@@ -89,6 +89,11 @@ pub struct TypeEnv {
     // optional lower bound. Ordinary Java type parameters have no lower bound.
     inference_capture_lower_bounds: HashMap<String, Option<JavaType>>,
     static_type_aliases: HashMap<String, String>,
+    scoped_type_prefixes: Option<std::sync::Arc<crate::resolve::ScopedTypePrefixBindings>>,
+    local_type_prefixes: HashSet<String>,
+    active_local_types: HashMap<String,crate::resolve::ActiveLocalTypeBinding>,
+    callable_type_scope_span: Option<(usize,usize)>,
+    unproved_local_type_prefix: bool,
     // Shared across lexical environment clones: emission ownership is a
     // batch invariant, not a per-expression map to rebuild or deep-copy.
     source_emission: Option<std::sync::Arc<crate::source_emission::SourceEmissionPlan>>,
@@ -128,6 +133,10 @@ impl TypeEnv {
     pub(crate) fn clear_local_scope(&mut self) {
         self.locals.clear();
         self.params.clear();
+        self.local_type_prefixes.clear();
+        self.active_local_types.clear();
+        self.callable_type_scope_span=None;
+        self.unproved_local_type_prefix=false;
         self.callable_locals.clear();
         self.comparator_object_locals.clear();
     }
@@ -450,6 +459,19 @@ impl TypeEnv {
     pub fn static_type_alias(&self, name: &str) -> Option<&str> {
         self.static_type_aliases.get(name).map(String::as_str)
     }
+
+    pub(crate) fn set_scoped_type_prefix_bindings(&mut self,bindings:std::sync::Arc<crate::resolve::ScopedTypePrefixBindings>){self.scoped_type_prefixes=Some(bindings);}
+    pub(crate) fn scoped_type_prefix_bindings(&self)->Option<&crate::resolve::ScopedTypePrefixBindings>{self.scoped_type_prefixes.as_deref()}
+    pub(crate) fn note_local_type_prefix(&mut self,local:&crate::java_ir::TypeDecl){
+        if let Some(id)=local.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()) {self.local_type_prefixes.insert(id.original_name().to_string());}
+        else {self.unproved_local_type_prefix=true;}
+    }
+    pub(crate) fn local_type_prefix_blocks(&self,name:&str)->bool{self.unproved_local_type_prefix||self.local_type_prefixes.contains(name)}
+    pub(crate) fn install_active_local_type(&mut self,binding:crate::resolve::ActiveLocalTypeBinding){self.local_type_prefixes.insert(binding.raw().into());self.active_local_types.insert(binding.raw().into(),binding);}
+    pub(crate) fn active_local_type_owner(&self,name:&str)->Option<&str>{self.active_local_types.get(name).map(|binding|binding.owner())}
+    pub(crate) fn set_callable_type_scope_span(&mut self,span:Option<(usize,usize)>){self.callable_type_scope_span=span;}
+    pub(crate) fn callable_type_scope_span(&self)->Option<(usize,usize)>{self.callable_type_scope_span}
+
 
     pub(crate) fn set_source_emission(
         &mut self,
@@ -1363,6 +1385,16 @@ pub fn is_final_by_default(java_ty: &JavaType) -> bool {
 }
 
 pub fn infer_member_access_type(receiver: &Expr, member: &str, env: &TypeEnv) -> Option<JavaType> {
+    infer_member_access_type_with_facts(receiver,member,env,&crate::facts::FactSet::default())
+}
+
+pub(crate) fn infer_member_access_type_with_facts(receiver: &Expr, member: &str, env: &TypeEnv, facts:&crate::facts::FactSet) -> Option<JavaType> {
+    if let Some(field)=env.scoped_type_prefix_bindings().and_then(|scope|scope.source_static_field(receiver,member,env)) {
+        return Some(field.java_type);
+    }
+    if let Some(ty)=crate::call_plan::native_system_stream_field_type(receiver,member,env,facts){
+        return Some(ty);
+    }
     if matches!(receiver, Expr::This)
         && let Some(ty) = env.anonymous_this_field_type(member)
     {

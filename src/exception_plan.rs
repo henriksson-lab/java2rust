@@ -244,7 +244,7 @@ fn program_has_lowerable_try_scope(program: &Program) -> bool {
 
 fn type_has_lowerable_try_scope(ty: &TypeDecl) -> bool {
     ty.members.iter().any(|member| match member {
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_has_lowerable_try_scope),
@@ -318,7 +318,7 @@ fn program_has_integer_div_rem_expr(program: &Program) -> bool {
 
 fn type_has_integer_div_rem_expr(ty: &TypeDecl) -> bool {
     ty.members.iter().any(|member| match member {
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_has_integer_div_rem_expr),
@@ -450,7 +450,7 @@ fn expr_has_integer_div_rem_expr(expr: &Expr) -> bool {
                 || args.iter().any(expr_has_integer_div_rem_expr)
                 || body.as_ref().is_some_and(|members| {
                     members.iter().any(|member| match member {
-                        Member::Method(method) => method
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                             .body
                             .as_ref()
                             .is_some_and(block_has_integer_div_rem_expr),
@@ -570,7 +570,7 @@ fn expr_has_throwing_integer_div_rem_expr(expr: &Expr, env: &TypeEnv) -> bool {
                         _ => None,
                     }));
                     members.iter().any(|member| match member {
-                        Member::Method(method) if crate::class_initialization::is_initializer(method) => method
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if crate::class_initialization::is_initializer(method) => method
                             .body
                             .as_ref()
                             .is_some_and(|body| block_has_unhandled_integer_div_rem_with_env(body, &initializer_env)),
@@ -652,7 +652,7 @@ fn program_has_checked_native_arithmetic_call(program: &Program) -> bool {
 
 fn type_has_checked_native_arithmetic_call(ty: &TypeDecl) -> bool {
     ty.members.iter().any(|member| match member {
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_has_checked_native_arithmetic_call),
@@ -774,7 +774,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
             entry.reasons.push(FallibilityReason::EnumLookupThrow);
         }
         for member in &ty.members {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 continue;
             };
             if !method
@@ -1304,7 +1304,7 @@ fn declared_throw_callables(program: &Program, facts: &FactSet) -> Vec<(Callable
     let mut keys = Vec::new();
     for ty in types {
         for member in &ty.members {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 continue;
             };
             let rust_name = source_method_rust_name(method);
@@ -1489,7 +1489,7 @@ fn array_bounds_throw_callables(program: &Program) -> Vec<CallableKey> {
     for ty in types {
         for member in &ty.members {
             let (key, body) = match member {
-                Member::Method(method) => (
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => (
                     CallableKey::source_method_for_type(ty, method),
                     method.body.as_ref(),
                 ),
@@ -1712,7 +1712,7 @@ fn integer_div_rem_callables(program: &Program) -> Vec<CallableKey> {
     for ty in types {
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     let env = callable_integer_div_rem_type_env(ty, &method.params);
                     if method.body.as_ref().is_some_and(|body| {
                         block_has_unhandled_integer_div_rem_with_env(body, &env)
@@ -1744,7 +1744,7 @@ fn checked_native_arithmetic_callables(program: &Program) -> Vec<CallableKey> {
     for ty in types {
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     if method
                         .body
                         .as_ref()
@@ -1940,7 +1940,7 @@ fn expr_has_checked_native_arithmetic_call(expr: &Expr) -> bool {
                 || args.iter().any(expr_has_checked_native_arithmetic_call)
                 || body.as_ref().is_some_and(|members| {
                     members.iter().any(|member| match member {
-                        Member::Method(method) => method
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                             .body
                             .as_ref()
                             .is_some_and(block_has_checked_native_arithmetic_call),
@@ -2143,7 +2143,7 @@ fn shaped_immediate_effect_callables_with_return(
     for ty in types {
         for member in &ty.members {
             let body = match member {
-                Member::Method(method) => method.body.as_ref(),
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref(),
                 Member::Constructor(ctor) => ctor.body.as_ref(),
                 _ => None,
             };
@@ -2158,7 +2158,7 @@ fn shaped_immediate_effect_callables_with_return(
                 continue;
             }
             let (key, params, body, solved_env, locals) = match member {
-                Member::Method(method) => (
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => (
                     CallableKey::source_method_for_type(ty, method),
                     method.params.as_slice(),
                     method.body.as_ref(),
@@ -2191,7 +2191,7 @@ fn shaped_immediate_effect_callables_with_return(
             let mut env = solved_env.unwrap_or_else(|| {
                 let mut env = crate::expr_shape::ShapeEnv::new();
                 if ty.kind == crate::java_ir::TypeKind::Interface
-                    && !matches!(member, Member::Method(method) if method.modifiers.contains(&Modifier::Static)) {
+                    && !matches!(member, Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if method.modifiers.contains(&Modifier::Static)) {
                     env.bind_this_type(ty);
                 }
                 for (index, name) in ty.type_params.iter().enumerate() {
@@ -2201,7 +2201,7 @@ fn shaped_immediate_effect_callables_with_return(
                     );
                 }
                 let generic_params = match member {
-                    Member::Method(method) => {
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         Some((&method.type_params, &method.type_param_bounds))
                     }
                     Member::Constructor(ctor) => Some((&ctor.type_params, &ctor.type_param_bounds)),
@@ -2307,7 +2307,7 @@ fn shaped_immediate_effect_callables_with_return(
                 env.seed_lexical_outer_instance_fields(&outer_env);
             }
             let primitive_return = match member {
-                Member::Method(method) => match method.return_type { JavaType::Primitive(primitive) => Some(primitive), _ => None },
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => match method.return_type { JavaType::Primitive(primitive) => Some(primitive), _ => None },
                 _ => None,
             };
             if check(body, &env, ctx, locals, signature_plan, primitive_return) {
@@ -3545,7 +3545,7 @@ fn typed_source_instance_field_throw_callables(
         let ctx = base_ctx.with_source_context(&symbols, Some(owner));
         for member in &ty.members {
             let (key, body, mut env, locals, return_shape) = match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     let (Some(body), Some(signature)) = (
                         method.body.as_ref(), signatures.method_signature(ty, method),
                     ) else { continue; };
@@ -3679,7 +3679,7 @@ fn source_field_source_sam_result(
         let CallableKey::Method { type_name, .. } = edge.caller() else { continue; };
         let owner = exact_source_field_owner_decl(types, type_name.as_str())?;
         let method = owner.members.iter().find_map(|member| match member {
-            Member::Method(method) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method), _ => None,
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method), _ => None,
         })?;
         let shape = signatures.method_signature(owner, method)?.return_shape()?.clone();
         if result.as_ref().is_some_and(|prior| prior != &shape) { return None; }
@@ -3701,7 +3701,7 @@ fn source_field_native_formal_inputs(
         let shape = match callable.as_ref() {
             CallableKey::Method { .. } => {
                 let method = owner.members.iter().find_map(|member| match member {
-                    Member::Method(method) if CallableKey::source_method_for_type(owner, method) == **callable => Some(method), _ => None,
+                    Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if CallableKey::source_method_for_type(owner, method) == **callable => Some(method), _ => None,
                 })?;
                 signatures.method_signature(owner, method)?.params().get(*index)?.shape()
             }
@@ -3827,7 +3827,7 @@ fn source_field_synthetic_input_shapes(
         let CallableKey::Method { type_name, .. } = edge.caller() else { continue; };
         let owner = exact_source_field_owner_decl(types, type_name.as_str())?;
         let method = owner.members.iter().find_map(|member| match member {
-            Member::Method(method) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method),
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if CallableKey::source_method_for_type(owner, method) == *edge.caller() => Some(method),
             _ => None,
         })?;
         if signatures.method_signature(owner, method).is_none() || method.params.len() != params.len() { return None; }
@@ -3916,7 +3916,7 @@ fn collect_typed_source_field_lambdas_in_expr(
         if let Expr::New { body: Some(members), .. } = node {
             let anonymous_scope = source_field_anonymous_scope(scope, members);
             for member in members {
-                let Member::Method(method) = member else { continue; };
+                let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else { continue; };
                 let (Some(body), Some(key)) = (&method.body,
                     sites.source_anonymous_method_callable(method, creator)) else { continue; };
                 keys.visited_synthetics.borrow_mut().insert(key.clone());
@@ -4168,7 +4168,7 @@ fn block_has_unhandled_typed_source_field_deref(
                                 &block, env, ctx, &[], signatures, symbols, types, &initializer_scope,
                             );
                         },
-                        Member::Method(method) if crate::class_initialization::is_initializer(method) =>
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if crate::class_initialization::is_initializer(method) =>
                             if let Some(body) = &method.body {
                                 found |= block_has_unhandled_typed_source_field_deref(
                                     body, env, ctx, &[], signatures, symbols, types, &initializer_scope,
@@ -4199,7 +4199,7 @@ fn nullable_receiver_throw_callables(
     for ty in types {
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     let nullable_params = signatures
                         .and_then(|signatures| signatures.method_signature(ty, method))
                         .map(|signature| {
@@ -4451,7 +4451,7 @@ fn direct_throw_callables(program: &Program, facts: &FactSet) -> Vec<CallableKey
     for ty in types {
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     if method
                         .body
                         .as_ref()
@@ -4863,7 +4863,7 @@ fn stmt_has_unhandled_nullable_receiver_deref(stmt: &Stmt, names: &HashSet<Strin
 
 fn type_has_nullable_receiver_throw(ty: &TypeDecl) -> bool {
     ty.members.iter().any(|member| match member {
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             let nullable_params = nullable_reference_param_names(&method.params);
             !nullable_params.is_empty()
                 && method.body.as_ref().is_some_and(|body| {
@@ -4998,7 +4998,7 @@ fn member_has_nullable_receiver_deref(member: &Member, names: &HashSet<String>) 
             .initializer
             .as_ref()
             .is_some_and(|expr| expr_has_nullable_receiver_deref(expr, names)),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(|body| block_has_unhandled_nullable_receiver_deref(body, names)),
@@ -5033,7 +5033,7 @@ pub(crate) fn override_groups_for_program(program: &Program) -> Vec<Vec<Callable
     let mut groups: HashMap<(String, String), Vec<CallableKey>> = HashMap::new();
     for ty in &types {
         for member in &ty.members {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 continue;
             };
             if method.modifiers.contains(&Modifier::Static) {
@@ -5114,7 +5114,7 @@ fn supertype_methods_matching_slot<'a>(
             .zip(args)
             .collect::<HashMap<_, _>>();
         for member in &supertype.members {
-            let Member::Method(candidate) = member else {
+            let (Member::Method(candidate) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: candidate, .. })) = member else {
                 continue;
             };
             // Java override identity is checked after substituting the
@@ -5379,7 +5379,7 @@ fn stmt_has_abrupt_loop_completion(stmt: &Stmt) -> bool {
                     .is_some_and(block_has_abrupt_loop_completion)
         }
         Stmt::LocalType(ty) => ty.members.iter().any(|member| match member {
-            Member::Method(method) => method
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                 .body
                 .as_ref()
                 .is_some_and(block_has_abrupt_loop_completion),
@@ -5388,7 +5388,7 @@ fn stmt_has_abrupt_loop_completion(stmt: &Stmt) -> bool {
                 .as_ref()
                 .is_some_and(block_has_abrupt_loop_completion),
             Member::Type(nested) => nested.members.iter().any(|member| match member {
-                Member::Method(method) => method
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                     .body
                     .as_ref()
                     .is_some_and(block_has_abrupt_loop_completion),
@@ -5643,7 +5643,7 @@ fn collect_method_exception_plans_for_type(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 // One store. The solved plan already carries the declared
                 // `throws` facts that the deleted second producer re-derived.
                 let plan = MethodExceptionPlan::new(
@@ -8025,7 +8025,7 @@ mod sized_array_allocation_effect_contracts {
         assert!(!r.diagnostics.has_errors(),"{:?}",r.diagnostics);
         let graph=crate::usage::build_call_graph_with_facts(&r.program,&r.facts);
         let plan=plan_program_fallibility(&r.program,&graph,&r.facts);let owner=&r.program.types[0];
-        for member in &owner.members{let Member::Method(method)=member else{continue};
+        for member in &owner.members{let Member::Method(method) =member else{continue};
             let key=CallableKey::source_method_for_type(owner,method);let callable=plan.callable(&key).unwrap();
             let intrinsic=callable.reasons().contains(&FallibilityReason::NativeArrayCopyThrow);
             assert_eq!(intrinsic,matches!(method.name.as_str(),"unknown"|"negative"|"overflow"|"wrongCatch"),"{}: {callable:?}",method.name);
@@ -8434,7 +8434,7 @@ class QualifiedEffects {
         let owner=program.types.iter().find(|ty|ty.name=="QualifiedEffects").unwrap();
         let mut checked=Vec::new();
         for member in &owner.members {
-            let Member::Method(method)=member else{continue};
+            let Member::Method(method) =member else{continue};
             if !matches!(method.name.as_str(),"literal"|"nullable"|"caught"|"wrongCatch"|"present"){continue;}
             checked.push(method.name.as_str());
             let expected=matches!(method.name.as_str(),"literal"|"nullable"|"wrongCatch");

@@ -1079,7 +1079,7 @@ mod native_math_poly_contracts {
     fn program_symbols(source: &str) -> ProgramSymbols {
         let parsed = crate::parser::parse_java_source(source);
         assert!(!parsed.diagnostics.has_errors());
-        source_symbols_from_program(&parsed.program).symbols
+        (*source_symbols_from_program(&parsed.program).symbols).clone()
     }
     fn double() -> JavaType { JavaType::Primitive(PrimitiveType::Double) }
     fn reference(target: &str, method: &str) -> Expr {

@@ -131,6 +131,7 @@ fn field_target<'a>(target: &'a Expr, params: &BTreeMap<&str, &JavaType>) -> Opt
     }
 }
 fn assignment_only_constructor(owner: &TypeDecl, ctor: Option<&ConstructorDecl>) -> bool {
+    if owner.members.iter().any(|m| matches!(m, Member::InstanceInitializer(_))) { return false; }
     let declared = fields(owner);
     if declared.values().any(|f| {
         f.initializer

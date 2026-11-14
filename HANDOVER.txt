@@ -1,26 +1,82 @@
-2026-11-14 LATEST CONTINUATION — MAIN409 NUMBERS5199 VERIFIED; ALL8 ACTIVE.
+2026-11-14 CURRENT CONTINUATION — INITIALIZER/CONSTRUCTOR BATCH VERIFIED; ALL8 ACTIVE.
 
-A408 fresh optimized normal producer on exact Main409 production code passed
-ALL seven maintained Numbers gates:5199 original-Java/Rust rows exact, plus
-full17-source Fraction translation. All source/pins/JDK/producer/control/output
-censuses match and children are reaped. See docs/apache-commons-corpus-roadmap.txt
-current block and .tmp/a408-main-numbers-preservation/POSTSEAL.json (9ef996cf...).
-This is current Numbers preservation, not all-eight/arbitrary-API acceptance.
+This commit promotes the verified88-path coherent A393+A407+A413/A417 batch,
+with no deletions, over prior Main4097937 production/476b51d documentation.
+A423's exact whitelist defines the code/test delta; current main documents,
+runtime assets and prior verified Writer/Reader contracts are preserved.
 
-A407 final M2 is READY (READY.json a30949c4..., manifest5f0bcdf3...):61 units,
-19/19 runtime+A363 and assembled SOURCE owner/body/header audit all PASS.
-Its producer is b37efc25..., paired3d76b7fa..., both actual OPT1 normal roles.
-It is not independently promoted. A409 foundation Main409+393 compiles88.31s;
-A407 overlaycheckpoint1 (3906fe47...) is held for combinedcheck/review. One
-precise tightening is pending after the livecheck reaps: seed initializer
-TYPEprefix only when external.initializer_scope is Some (validated role),
-never from the legacy ambient constructor/method fallback imports. Preserve
-SOURCE proof priority, initializer real permit/origin rejection/parentview,
-finite constructor graph, complete EOF modules and current Writer contracts.
-After checkpoint2 review, run combined520 exact library selectors (one existing
-historicalignore only), freshnormal and all required runtimes with no Ops waiver.
-Current operational artifacts: .tmp/a409-initializer-writer-integration/ and
-.tmp/commons-sweep/s41/CURRENT-ROOT.json. No new full corpus acceptance.
+The combined batch preserves real instance-initializer IR and lexical order,
+constructor identity and the finite constructor-result graph, dynamic parent
+construction/header identity, and exact owned original initializer TYPE roles.
+Scoped SOURCE/VALUE namespaces and current owner leases preserve real source
+methods/fields against same-leaf native names. Native static recipes require
+current TYPE proof and the selected backend. Two-phase native construction
+validates the operation/ABI receipt AFTER actual signatures and physical slots
+are solved. Provisional layout demand is not construction permission, and the
+planner does not execute the operation. Runtime initializer phases retain Java
+order; no guessed/default header substitutes for the selected physical ABI.
+TYPE scope is not anonymous backend/header readiness or a general source-free
+native permission. Keep main387 field lexical/import/parameter repairs,
+main375 Reader carriers and main409 Writer/charset/shared views intact.
+
+A417 actual verification is complete: selected527 library cases526PASS plus
+ONE existing historical ignore; focused3 and all38 mandatory runtime cases
+PASS, including construction SystemOps/composed early publication, owned TYPE,
+Reader-4, field7/9/99, graph/effect/callbacks and Writer/IO/text preservation.
+All recorded source/role/donor guards match and children are reaped. This is
+selected coverage, not a full library-suite or full-corpus pass.
+Source: .tmp/a417-initializer-batch-unit-setup-repair/source
+Manifest:29f84c9a8eae03e269f10cbba8018c44c211846543093fbc6501d86f4bfe4c1d
+Actual OPT1 CLI: normal-r1/target/debug/new-java2rust under that namespace,
+ SHAae1b6f5279abec4adb01c3cce386e6e61dd9379f374efaa4b143016fbd6451a1
+Actual paired deps rlib: normal-r1/target/debug/deps/libnew_java2rust-811f718bb81b6026.rlib,
+ SHAb47d28bf532218ae46c84e06ede636f83dd7f92a34fc39cc7c3cd69a80561373
+Use actual Cargo roles and verification/*-RESULT.json, never ambient target/debug.
+
+A424 fresh Numbers preservation PASSES all seven maintained gates: Gamma361,
+Combinatorics1837, Field121, Core2, Fraction1560, BigFraction1318 =5199 exact
+original-Java/Rust rows, plus full17-source Fraction translation. All children
+are reaped, final guards/censuses match, and zero-error/full-scope gates pass.
+Evidence: .tmp/a424-combined-numbers-controller-repair/POSTSEAL.json
+ SHAbffc63101518d9ebf524a78ced8d84f9bd13cbb8296f6e2bcedd25e4eb10105f
+SEVEN-RESULT.json SHA26aed4dd8cabdc4d163921cbdfa918ade220250bb0411e6f761fba3797836db1.
+These are fresh measurements on the actual A417 pair above, not old-output reuse.
+A419 Core child completed12-source compile/parity2 but its controller then lost
+its audit module to a Cargo-record variable. Preserve INFRASTRUCTURE_STOP;
+it was not STEP_PASS. A424 fixes module aliases and strict process/aggregate
+success, with8 cheap actual-AST regressions PASS. A419 oldCombi1837 STEP_PASS
+is historical diagnostic evidence and is NOT adopted into fresh A424 results.
+A408/Main409's earlier5199 preservation stays valid for that older producer.
+
+A418 all-eight strict original javac preflights PASS with empty class/source
+paths, exact inputs/resources/JDK and guards. This is original-compile ONLY:
+no Java-main/Rust parity, TYPE permission or all-eight acceptance follows.
+Fresh A424 Gamma47+client48 and Combi57+client58 measurements PASS. Bounded
+production-body audits A426/A427 support direct reuse for those two initial
+baseline slots on this SAME producer/source/context/flags/JDK/pin epoch.
+This is not relabelling an oracle-only run. Coverage gaps remain explicit:
+finite API/input/error observations, unexercised extension/default-interface
+paths and nonexhaustive shared-runtime reachability. No arbitrary-API or all8
+acceptance follows; a changed producer/source/entry needs fresh evidence.
+Next fresh baseline work: CLI26 and RNG full9 (required helper closure), then
+Codec80+128 resources; after those first-five scopes are terminal, Lang249
+ISO8859-1, Text353 ISO8859-1 with actual Lang3.14.0 dependency, and IO253 UTF8.
+CLI/RNG/Gamma/Combi/Codec are UTF8. Keep max2 steps/jobs4, all metadata/POM/import
+closures and zero-error gates; diagnose generation first, then audit hardest
+whole producer/storage/signature/consumer rewrites before a fix campaign.
+See A416 PLAN and A409-next-full-corpus-plan for exact entry contracts.
+
+A422 strict tooling overlay is NOT integrated. A421 guard cadence is NOT
+changed. Frozen sources, controls, pins and evidence must remain untouched;
+producer/source/JDK/current-input/output checks remain required before/after.
+Unknown is not negative cast proof. Do not add generic Clone/Number bounds,
+replace Java algorithms, waive SystemOps, trim scopes, relax tolerances, or
+promote a library-only milestone. Stateful anonymous source-subclass/backend,
+array/Number and arbitrary-API gaps are not resolved by initializer TYPE proof.
+Statistics/Jahmm remain paused; celegans belongs to another agent. Preserve
+those worktrees, evidence, archives/restore receipts and useful prior limits.
+Earlier continuation blocks below are historical; this block supersedes their
+obsolete current-main/pending-batch statements without deleting their evidence.
 
 THE NATIVE-WRITER CHECKPOINT BELOW REMAINS VALID; ITS A407-PENDING STATUS IS HISTORICAL.
 

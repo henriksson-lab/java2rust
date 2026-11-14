@@ -14326,7 +14326,7 @@ mod type_lookup_tests {
 
     #[test]
     fn find_type_decl_refuses_ambiguous_simple_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type("a.Named"), empty_type("b.Named")],
@@ -14345,7 +14345,7 @@ mod type_lookup_tests {
 
     #[test]
     fn find_type_decl_for_owner_context_prefers_same_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -14365,7 +14365,7 @@ mod type_lookup_tests {
 
     #[test]
     fn scoped_type_lookup_session_reuses_precedence_aware_resolution() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -14411,7 +14411,7 @@ mod type_lookup_tests {
     fn source_type_extends_uses_same_package_before_ambiguous_simple_peer() {
         let mut child = empty_type("b.Child");
         child.extends = Some("Base".to_string());
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type("a.Base"), empty_type("b.Base"), child.clone()],
@@ -14425,7 +14425,7 @@ mod type_lookup_tests {
     fn implemented_interfaces_use_same_package_before_ambiguous_simple_peer() {
         let mut child = empty_type("b.Child");
         child.implements = vec!["Named".to_string()];
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -14461,7 +14461,7 @@ mod type_lookup_tests {
         };
         let mut owner = empty_type("b.Owner");
         owner.members = vec![Member::Method(method.clone())];
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -14777,6 +14777,13 @@ pub(crate) fn source_interface_canonical_header_impl_policy_with_context(
 )->Option<CanonicalSourceHeaderImpl> {
     if let Some(root) = source_interface_canonical_header_impl_policy(ty, facts, representations) {
         return Some(root);
+    }
+    if representations.construction_header_birth(ty,facts,program) {
+        let placement=representations.storage_placement_for(&ty.name);
+        return Some(CanonicalSourceHeaderImpl {
+            java_owner:ty.name.clone(),physical_header:placement.wrap(crate::item_assembly::rust_use_name_for_source_type(ty)),placement,
+            implementation:if placement.interior_mutable(){CanonicalSourceHeaderImplKind::SharedCellAdapter}else{CanonicalSourceHeaderImplKind::SharedImmutableOwningHandle},
+        });
     }
     let (header, construction) = crate::flattened_state_base::canonical_header_with_flattened_state_base(
         ty, program, facts, representations,

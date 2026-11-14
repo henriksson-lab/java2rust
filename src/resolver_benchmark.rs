@@ -1430,7 +1430,7 @@ fn collect_anonymous_constructor_target_names_for_type(
                     collect_anonymous_constructor_target_names_for_expr(initializer, target_names);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_anonymous_constructor_target_names_for_block(body, target_names);
                 }
@@ -1687,7 +1687,7 @@ fn combined_source_programs_by_package(
     let mut programs = HashMap::<String, Program>::new();
     for parsed_file in parsed_files {
         let package = package_key(&parsed_file.parsed.program);
-        let program = programs.entry(package).or_insert_with(|| Program {
+        let program = programs.entry(package).or_insert_with(|| Program { initializer_type_context: None,
             package: parsed_file.parsed.program.package.clone(),
             imports: Vec::new(),
             types: Vec::new(),
@@ -2097,7 +2097,7 @@ impl SourceTypeIndex {
             types.push(ty.clone());
         }
 
-        Program {
+        Program { initializer_type_context: None,
             package: file_program.package.clone(),
             imports: file_program.imports.clone(),
             types,
@@ -4074,7 +4074,7 @@ fn collect_type_source_dependency_resolution_counts(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut env = base_env.clone();
                     for param in &method.params {
@@ -4884,7 +4884,7 @@ fn collect_anonymous_body_source_dependency_resolution_counts(
                 }
                 member_env.insert_field(field.name.clone(), field.ty.clone());
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut body_env = member_env.clone();
                     for param in &method.params {
@@ -5012,7 +5012,7 @@ fn collect_type_resolved_external_pack_field_access_counts(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let mut method_env = type_source_dependency_env(ty);
                 for param in &method.params {
                     method_env.insert_local(param.name.clone(), param.ty.clone());
@@ -5641,7 +5641,7 @@ fn collect_anonymous_body_resolved_external_pack_field_access_counts(
                 }
                 member_env.insert_field(field.name.clone(), field.ty.clone());
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut body_env = member_env.clone();
                     for param in &method.params {

@@ -1,3 +1,5 @@
+mod initializer_role_syntax;
+pub(crate) use initializer_role_syntax::{original_initializer_syntax, InitializerSyntax};
 use crate::diagnostics::{DiagnosticBag, Span};
 use crate::java_ir::*;
 
@@ -118,7 +120,7 @@ pub fn parse_java_source(source: &str) -> ParsedProgram {
     original_syntax.attach_members(&mut types);
 
     ParsedProgram {
-        program: Program {
+        program: Program { initializer_type_context: None,
             package,
             imports,
             types,
@@ -325,7 +327,7 @@ fn qualify_java_sql_member(member: &mut Member, imported: &JavaSqlImports) {
                 qualify_java_sql_expr(initializer, imported);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             let imported = imported.without_names(method.type_params.iter().map(String::as_str));
             let imported = &imported;
             for bound in &mut method.type_param_bounds {
@@ -681,6 +683,9 @@ fn parse_class_decl(
         for child in named_children(body) {
             match child.kind() {
                 "field_declaration" => members.extend(parse_field_decl(child, source)),
+                "block" => members.push(Member::InstanceInitializer(
+                    parse_instance_initializer(child, source, diagnostics),
+                )),
                 "static_initializer" => {
                     // Record the position so class initialization can run field
                     // initializers and static blocks in textual order.
@@ -2830,11 +2835,26 @@ fn parse_array_initializer_elements(node: tree_sitter::Node, source: &str) -> Ve
         .collect()
 }
 
+fn parse_instance_initializer(
+    node: tree_sitter::Node, source: &str, diagnostics: &mut DiagnosticBag,
+) -> crate::java_ir::InstanceInitializerDecl {
+    let body = parse_block_like(node, source, diagnostics);
+    crate::semantic_analysis::walk_block_stmts(&body, &mut |statement| {
+        if matches!(statement, Stmt::Return(_) | Stmt::ConstructorInvocation { .. }) {
+            diagnostics.error("invalid_instance_initializer_control", "an instance initializer cannot return or invoke this/super as a constructor");
+        }
+    });
+    crate::java_ir::InstanceInitializerDecl::new(body, span(node))
+}
+
 fn parse_anonymous_class_body(node: tree_sitter::Node, source: &str) -> Vec<Member> {
     let mut members = Vec::new();
     let mut diagnostics = DiagnosticBag::new();
     for child in named_children(node) {
         match child.kind() {
+            "block" => members.push(Member::InstanceInitializer(
+                parse_instance_initializer(child, source, &mut diagnostics),
+            )),
             "field_declaration" => members.extend(parse_field_decl(child, source)),
             "method_declaration" => {
                 members.push(Member::Method(parse_method_decl(

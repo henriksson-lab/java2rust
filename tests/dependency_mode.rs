@@ -4464,7 +4464,7 @@ public final class Cat implements Pet {
 
     let app = parser::parse_java_source(app_source);
     let dep = parser::parse_java_source(dep_source);
-    let mut merged = Program {
+    let mut merged = Program { initializer_type_context: None,
         package: dep.program.package.clone(),
         imports: dep.program.imports.clone(),
         types: dep.program.types.clone(),

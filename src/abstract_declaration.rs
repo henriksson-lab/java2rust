@@ -386,7 +386,7 @@ impl ValueTypeUses {
     fn member(&mut self, member: &Member) {
         match member {
             Member::Field(field) => self.ty(&field.ty),
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 self.ty(&method.return_type);
                 for param in &method.params {
                     self.ty(&param.ty);

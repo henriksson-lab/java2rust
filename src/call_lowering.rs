@@ -1207,6 +1207,7 @@ fn apply_native_java_static_method(
             };
             receiver_method_call_projection(arg, rust_method, Vec::new())
         }
+        NativeJavaStaticMethod::SystemIdentityHashCode => compile_error_call("System.identityHashCode requires a proved canonical reference operand"),
         NativeJavaStaticMethod::SystemGc => unit_expr(),
         NativeJavaStaticMethod::SystemExit => {
             let Some(status) = args.into_iter().next() else {
@@ -3771,6 +3772,7 @@ pub(crate) fn constructor_owner_associated_path_projection(
         // Keep this exact-qualified: a source builder lookalike is not a JDK
         // builder and retains its ordinary declaration name.
         let owner = crate::java_append_plan::qualified_native_builder_name(name)
+            .or_else(|| (!crate::effective_facts::EffectiveFacts::new(facts).parsed_source_controls_native_carrier(&owner_shape.java_ty) && name=="java.io.PrintStream").then_some("crate::PrintStream"))
             .or_else(|| {
                 (!crate::effective_facts::EffectiveFacts::new(facts)
                     .parsed_source_controls_native_carrier(&owner_shape.java_ty))

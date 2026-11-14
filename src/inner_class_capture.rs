@@ -219,7 +219,7 @@ fn collect_unsupported_outer_this_constructed_type_names_from_member(
                 collect_unsupported_outer_this_constructed_type_names_from_expr(initializer, names);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_unsupported_outer_this_constructed_type_names_from_block(body, names);
             }
@@ -498,7 +498,7 @@ fn collect_constructed_type_names_from_member(member: &Member, names: &mut HashS
                 collect_constructed_type_names_from_expr(initializer, names);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_constructed_type_names_from_block(body, names);
             }

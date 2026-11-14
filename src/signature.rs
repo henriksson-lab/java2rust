@@ -3097,7 +3097,7 @@ fn seed_source_protocol_item_returns(program:&Program,required:&HashSet<JavaCall
     if required.is_empty(){return;}
     fn visit(ty:&TypeDecl,required:&HashSet<JavaCallableKey>,constraints:&mut SignatureConstraintState) {
         for member in &ty.members {match member {
-            Member::Method(method) if required.contains(&JavaCallableKey::source_method_for_type(ty,method))=>{
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if required.contains(&JavaCallableKey::source_method_for_type(ty,method))=>{
                 if let Some(slot)=constraints.methods.get_mut(&MethodKey::source_method(ty,method)) {
                     push_unique_signature_constraints(&mut slot.return_constraints,&[SignatureConstraint::NullableValueAtPath(vec![0])]);
                 }
@@ -3120,7 +3120,7 @@ fn seed_selected_source_write_requirements(
     fn visit(ty:&TypeDecl,required:&[crate::java_consumer_write::SelectedSourceWriteRequirement],facts:&FactSet,state:&mut SignatureConstraintState){
         for member in &ty.members {match member {
             Member::Type(child)=>visit(child,required,facts,state),
-            Member::Method(method) if method.body.is_some()=>{
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if method.body.is_some()=>{
                 let key=JavaCallableKey::source_method_for_type(ty,method);
                 let rust_key=MethodKey::source_method(ty,method);
                 for requirement in required {
@@ -3149,7 +3149,7 @@ fn seed_native_spliterator_overrides(program:&Program,facts:&FactSet,usage:&Usag
         if plan.physical_native_split.is_none() {continue;}
         for operation in plan.operations.iter().filter(|op|op.selection==OperationCandidateSelection::Selected) {
             let Some((owner,method))=owners.iter().find_map(|owner|owner.members.iter().find_map(|m|match m {
-                Member::Method(method) if JavaCallableKey::source_method_for_type(owner,method)==operation.declaration=>Some((*owner,method)),_=>None,
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if JavaCallableKey::source_method_for_type(owner,method)==operation.declaration=>Some((*owner,method)),_=>None,
             })) else {continue;};
             let Some(slots)=constraints.methods.get_mut(&MethodKey::source_method(owner,method)) else {continue;};
             match operation.operation {
@@ -3182,7 +3182,7 @@ fn seed_native_sequence_slice_domains(program: &Program, facts: &FactSet, constr
             && crate::java_sequence_plan::source_type_implements_native_sequence(ty, program, facts)
         {
             let selected = ty.members.iter().find_map(|member| match member {
-                Member::Method(method) if crate::java_sequence_plan::NativeSequenceOperation::Slice.matches(method) => Some((ty, method)),
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if crate::java_sequence_plan::NativeSequenceOperation::Slice.matches(method) => Some((ty, method)),
                 _ => None,
             }).or_else(|| crate::inherited_members::inherited_instance_method_refs_for_type(ty, program)
                 .into_iter().find(|entry| crate::java_sequence_plan::NativeSequenceOperation::Slice.matches(entry.method()))
@@ -3220,7 +3220,7 @@ fn seed_native_appendable_overrides(program: &Program, facts: &FactSet, constrai
         for member in &ty.members {
             match member {
                 Member::Type(nested) => walk(nested, program, facts, constraints),
-                Member::Method(method) if implements => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if implements => {
                     if matches!(crate::java_append_plan::appendable_override_operation(method, facts),
                         Some(crate::java_append_plan::NativeAppendableOperation::Sequence | crate::java_append_plan::NativeAppendableOperation::Range))
                         && let Some(slots) = constraints.methods.get_mut(&MethodKey::source_method(ty, method))
@@ -3363,7 +3363,7 @@ fn source_generic_allocation_slots(
         };
         for member in &ty.members {
             match member {
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     let key = MethodKey::source_method(ty, method);
                     let Some(set) = constraints.methods.get(&key) else {
                         continue;
@@ -3958,7 +3958,7 @@ fn collect_member_declared_source_type_names(
 ) {
     match member {
         crate::java_ir::Member::Type(nested) => collect_declared_source_type_names(nested, names),
-        crate::java_ir::Member::Method(method) => {
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &method.body {
                 collect_declared_source_type_names_from_block(body, names);
             }
@@ -13498,7 +13498,7 @@ fn collect_type_signature_diagnostics(
                     );
                 }
             }
-            crate::java_ir::Member::Method(method) => {
+            crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let method_key = MethodKey::source_method(ty, method);
                 if let Some(method_constraints) = constraints.methods.get(&method_key) {
                     push_method_signature_diagnostics(
@@ -15589,6 +15589,15 @@ impl SignaturePlan {
         instantiated
     }
 
+    /// Exact declaration node only: never borrow a same-leaf owner's ABI.
+    pub(crate) fn exact_source_field_shape(&self,owner:&str,java_name:&str)->Option<RustSlotShape>{
+        let key=FieldKey::rust_identity(owner,&crate::parser::to_snake_case(java_name));
+        let declared=self.fields.get(&key)?;
+        let node=SignatureDependencyNode::Field{field:key};
+        Some(crate::plan_contracts::FrozenNativeSlot::from_checked(self,&node)
+            .map(|slot|slot.shape().clone()).unwrap_or_else(||declared.clone()))
+    }
+
     pub(crate) fn field_shape(&self, type_name: &str, field_name: &str) -> Option<&RustSlotShape> {
         let key = FieldKey::rust_identity(type_name, field_name);
         let exact = self.fields.get(&key);
@@ -16265,7 +16274,7 @@ fn collect_type_signatures(
                     );
                 }
             }
-            crate::java_ir::Member::Method(method) => {
+            crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let method_key = MethodKey::source_method(ty, method);
                 let method_constraints = constraints.methods.get(&method_key);
                 let mut effective_method =
@@ -16606,7 +16615,7 @@ fn partially_specified_array_field_storage_type(
     };
     for member in &ty.members {
         let body = match member {
-            crate::java_ir::Member::Method(method) => method.body.as_ref(),
+            crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref(),
             crate::java_ir::Member::Constructor(constructor) => constructor.body.as_ref(),
             _ => None,
         };
@@ -19887,7 +19896,7 @@ fn field_is_native_collection_receiver(
     field_ty: &JavaType,
 ) -> bool {
     ty.members.iter().any(|member| match member {
-        crate::java_ir::Member::Method(method) => method.body.as_ref().is_some_and(|body| {
+        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref().is_some_and(|body| {
             block_uses_field_as_native_collection_receiver(body, field_name, field_ty)
         }),
         crate::java_ir::Member::Constructor(ctor) => ctor.body.as_ref().is_some_and(|body| {
@@ -20054,7 +20063,7 @@ fn expr_uses_field_as_native_collection_receiver(
                                 )
                             })
                         }
-                        crate::java_ir::Member::Method(method) => {
+                        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                             method.body.as_ref().is_some_and(|body| {
                                 block_uses_field_as_native_collection_receiver(
                                     body, field_name, field_ty,
@@ -20343,7 +20352,7 @@ fn signature_type_decls_share_source_identity(left: &TypeDecl, right: &TypeDecl)
 fn signature_type_decl_source_evidence_score(ty: &TypeDecl) -> usize {
     let member_evidence = ty.members.iter().map(|member| match member {
         Member::Field(field) => usize::from(field.initializer.is_some()),
-        Member::Method(method) => usize::from(method.body.is_some()),
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => usize::from(method.body.is_some()),
         Member::Constructor(constructor) => usize::from(constructor.body.is_some()),
         Member::Type(nested) => signature_type_decl_source_evidence_score(nested),
         Member::Unsupported { .. } => 0,
@@ -20781,7 +20790,7 @@ fn collect_type_signature_constraints(
                     constraints.field_initializer_locals.insert(key, locals);
                 }
             }
-            crate::java_ir::Member::Method(method) => {
+            crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let accepts_nullable_object =
                     crate::semantic_analysis::method_overrides_object_equals(
                         ty, method, program, facts,
@@ -21330,7 +21339,7 @@ fn expr_casts_param_through_closed_enum(
                             )
                         })
                     }
-                    crate::java_ir::Member::Method(method) => {
+                    crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                         method.body.as_ref().is_some_and(|body| {
                             block_casts_param_through_closed_enum(
                                 body,
@@ -23457,7 +23466,7 @@ fn collect_binding_nullability_states_from_members(
                     );
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -24265,7 +24274,7 @@ fn collect_binding_nullability_states_by_binding_from_expr(
                                 );
                             }
                         }
-                        crate::java_ir::Member::Method(method) => {
+                        crate::java_ir::Member::Method(method) | crate::java_ir::Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                             if let Some(body) = &method.body {
                                 collect_binding_nullability_states_by_binding_from_child_block(
                                     body,
@@ -29607,7 +29616,7 @@ class TrackingStream extends InputStream {
 
     #[test]
     fn signature_type_lookup_refuses_ambiguous_simple_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![named_test_type("a.Base"), named_test_type("b.Base")],
@@ -30331,7 +30340,7 @@ class FormatLine extends CompoundLine {
             "return-shape constraints must preserve the fallthrough null carrier"
         );
         let signatures = solve_signatures_with_facts(
-            &Program {
+            &Program { initializer_type_context: None,
                 package: None,
                 imports: Vec::new(),
                 types: vec![ty.clone()],
@@ -38673,7 +38682,7 @@ fn collect_facade_mut_borrow_argument_names_from_members(
                     );
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -38923,7 +38932,7 @@ fn collect_field_receiver_read_names_from_members(
                     collect_field_receiver_read_names_from_stmts(&body.statements, read);
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -39220,7 +39229,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_members(
                     );
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -39425,7 +39434,7 @@ fn collect_field_receiver_mutated_names_from_members(
                     collect_field_receiver_mutated_names_from_stmts(&body.statements, mutated);
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -39683,7 +39692,7 @@ fn collect_array_element_mutated_names_from_members(
                     collect_array_element_mutated_names_from_stmts(&body.statements, mutated);
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -39996,7 +40005,7 @@ fn collect_input_stream_read_buffer_argument_names_from_members(
                     ));
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -40259,7 +40268,7 @@ fn collect_mutated_local_names_from_members(
                     collect_mutated_local_names_from_stmts(&body.statements, mutated);
                 }
             }
-            crate::java_ir::Member::Method(_)
+            crate::java_ir::Member::Method(_) | crate::java_ir::Member::InstanceInitializer(_)
             | crate::java_ir::Member::Type(_)
             | crate::java_ir::Member::Unsupported { .. } => {}
         }
@@ -43171,7 +43180,7 @@ fn index_original_storage_origins(program: &Program, state: &mut SignatureConstr
     fn walk(ty: &TypeDecl, out: &mut HashMap<SignatureDependencyNode, OriginalTypeUseId>, ambiguous: &mut HashSet<SignatureDependencyNode>) {
         for member in &ty.members { match member {
             Member::Field(field) => record(out, ambiguous, SignatureDependencyNode::Field { field: FieldKey::source_field(ty, field) }, field.original_type_use.as_ref()),
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let key = MethodKey::source_method(ty, method);
                 let index = method.original_type_context.as_deref();
                 record(out, ambiguous, SignatureDependencyNode::MethodReturn { method: key.clone() }, index.and_then(|i| i.return_at(method.span)));
@@ -43232,7 +43241,7 @@ fn seed_verified_raw_collection_declarations(program: &Program, facts: &FactSet,
                 if let Some(requirement) = req(SignatureDependencyNode::Field { field: field_key.clone() }, field.original_type_use.as_ref(), &field.ty)
                     && let Some(set) = state.fields.get_mut(&field_key) { push_unique_signature_constraints(set, &[requirement]); }
             },
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let key = MethodKey::source_method(ty, method);
                 if let Some(set) = state.methods.get_mut(&key) {
                     if let Some(requirement) = req(SignatureDependencyNode::MethodReturn { method: key.clone() }, method.original_type_context.as_ref().and_then(|i| i.return_at(method.span)), &method.return_type) { push_unique_signature_constraints(&mut set.return_constraints, &[requirement]); }
@@ -43312,7 +43321,7 @@ fn propagate_canonical_erased_header_requirements(constraints:&mut SignatureCons
         assert!(matches!(&raw.ty,JavaType::Named{args,..}if args.is_empty()));
         let raw_shape=solved.fields.get(&FieldKey::source_field(owner,raw)).unwrap();assert_eq!(raw_shape.nominal_java_type(),&raw.ty);assert_eq!(raw_shape.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
         let typed_shape=solved.fields.get(&FieldKey::source_field(owner,typed)).unwrap();assert_eq!(typed_shape.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader,"{typed_shape:?}");
-        let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m && m.name=="values"{Some(m)}else{None}).unwrap();let result=solved.methods.get(&MethodKey::source_method(owner,method)).unwrap().return_shape.as_ref().unwrap();assert_eq!(result.nominal_java_type(),&method.return_type);assert_eq!(result.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
+        let method=owner.members.iter().find_map(|m|if let Member::Method(m) =m && m.name=="values"{Some(m)}else{None}).unwrap();let result=solved.methods.get(&MethodKey::source_method(owner,method)).unwrap().return_shape.as_ref().unwrap();assert_eq!(result.nominal_java_type(),&method.return_type);assert_eq!(result.erased_reference_storage.at(&[0]),crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -43475,14 +43484,14 @@ mod map_erased_copy_demand_contracts {
     fn map_erased_copy_demand_idless_local_cannot_borrow_fallback_identity() {
         let (program,_)=solve("class Owner { void m(java.util.List input){java.util.List foo=null;} }",true);
         let owner=&program.types[0];
-        let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+        let method=owner.members.iter().find_map(|m|if let Member::Method(m) =m{Some(m)}else{None}).unwrap();
         let key=MethodKey::source_method(owner,method);
         let known=method.body.as_ref().unwrap().statements[0].clone();
         let (name,binding)=if let Stmt::VarDecl{name,binding:Some(binding),..}=&known{(name.clone(),binding.clone())}else{panic!("resolved original local required")};
         let mut unknown=known.clone();if let Stmt::VarDecl{binding,..}=&mut unknown{*binding=None;}
         for order in [[0,1,0],[1,0,1]] {
             let mut replay=program.clone();
-            let method=replay.types[0].members.iter_mut().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
+            let method=replay.types[0].members.iter_mut().find_map(|m|if let Member::Method(m) =m{Some(m)}else{None}).unwrap();
             method.body.as_mut().unwrap().statements=order.into_iter().map(|n|if n==0{known.clone()}else{unknown.clone()}).collect();
             let mut state=SignatureConstraintState::default();index_original_storage_origins(&replay,&mut state);
             assert!(!state.original_storage_origins.contains_key(&SignatureDependencyNode::MethodLocal{method:key.clone(),name:name.clone(),binding:Some(binding.clone())}));
@@ -43559,21 +43568,21 @@ mod source_array_query_signature_contracts {
     }
     const JAVA:&str="import java.io.File;import java.net.URL;class Q{interface Flag{} static Object[] SHARED=new Object[0];static int measure(Object[] a){return a==null?0:a.length;}static int shared(){return measure(SHARED);}static int files(File[] a){return measure(a);}static int urls(URL[] a){return measure(a);}static int flags(Flag[] a){return measure(a);}}";
     #[test] fn source_array_query_signature_separates_formal_query_from_real_owner_domains(){
-        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let method=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,method).unwrap().params()[0].shape();
+        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let method=owner.members.iter().find_map(|m|if let Member::Method(m) =m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,method).unwrap().params()[0].shape();
         assert!(matches!(shape.view,ViewShape::ArrayRootQuery(_)),"{shape:?}");assert!(shape.optional_element_type().is_some());
         assert_eq!(shape.native_allocation,crate::storage_strategy::StoragePlacement::default());assert!(shape.nested_native_allocations.is_empty());
         assert_eq!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(shape,&f,&r)),"Option<&dyn JavaArrayRootQuery>");
-        for name in ["files","urls","flags"]{let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name==name{Some(m)}else{None}).unwrap();let param=s.method_signature(owner,m).unwrap().params()[0].shape();assert!(!matches!(param.view,ViewShape::ArrayRootQuery(_)));assert!(param.native_allocation.shared(),"actual owner retained: {name}: {param:?}");assert!(!param.native_allocation.sync(),"another caller's Sync owner cannot upgrade this input: {name}: {param:?}");assert!(param.nested_native_allocations.is_empty(),"no erased-child ABI on typed payload: {name}: {param:?}");}
+        for name in ["files","urls","flags"]{let m=owner.members.iter().find_map(|m|if let Member::Method(m) =m&&m.name==name{Some(m)}else{None}).unwrap();let param=s.method_signature(owner,m).unwrap().params()[0].shape();assert!(!matches!(param.view,ViewShape::ArrayRootQuery(_)));assert!(param.native_allocation.shared(),"actual owner retained: {name}: {param:?}");assert!(!param.native_allocation.sync(),"another caller's Sync owner cannot upgrade this input: {name}: {param:?}");assert!(param.nested_native_allocations.is_empty(),"no erased-child ABI on typed payload: {name}: {param:?}");}
         assert!(!s.resolved_native_contracts(&f).with_representations(&r).check().diagnostics.iter().any(|d|d.code=="native_contract_non_native_position"));
     }
     #[test] fn source_array_query_explicit_payload_requirement_is_still_a_contract_error(){
-        let(p,f,_r,mut s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let key=MethodKey::source_method(owner,m);
+        let(p,f,_r,mut s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m) =m&&m.name=="measure"{Some(m)}else{None}).unwrap();let key=MethodKey::source_method(owner,m);
         let slot=crate::plan_contracts::NativeSlotKey{node:SignatureDependencyNode::MethodParam{method:key,name:m.params[0].name.clone(),index:0},path:vec![0]};
         s.native_contracts.requirements.push(crate::plan_contracts::NativeRequirement{slot,placement:crate::storage_strategy::StoragePlacement::new(true,false,true)});
         assert!(s.resolved_native_contracts(&f).check().diagnostics.iter().any(|d|d.code=="native_contract_query_payload_requirement"));
     }
     #[test] fn source_array_query_nullable_projection_keeps_receipt_and_borrowed_abi(){
-        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m)=m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,m).unwrap().params()[0].shape();let element=crate::conversion_plan::optional_element_slot_shape_with_facts(shape,shape.optional_element_type().unwrap(),&f);
+        let(p,f,r,s)=solved(JAVA);let owner=&p.types[0];let m=owner.members.iter().find_map(|m|if let Member::Method(m) =m&&m.name=="measure"{Some(m)}else{None}).unwrap();let shape=s.method_signature(owner,m).unwrap().params()[0].shape();let element=crate::conversion_plan::optional_element_slot_shape_with_facts(shape,shape.optional_element_type().unwrap(),&f);
         assert!(matches!(element.view,ViewShape::ArrayRootQuery(_)));assert_eq!(element.ownership,OwnershipShape::SharedBorrow);assert_eq!(element.borrow_target,crate::slot_shape::BorrowTarget::Carrier);
         assert_eq!(crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&element,&f,&r)),"&dyn JavaArrayRootQuery");
     }
@@ -43614,7 +43623,7 @@ mod array_source_header_retention_contracts {
                 args:vec![crate::rust_ir::RustType::Vec(Box::new(crate::rust_ir::RustType::I32))],
             }],
         }));
-        for method in owner.members.iter().filter_map(|member|if let Member::Method(method)=member{Some(method)}else{None}) {
+        for method in owner.members.iter().filter_map(|member|if let Member::Method(method) =member{Some(method)}else{None}) {
             if !matches!(method.name.as_str(),"compound"|"plain"){continue;}
             let root=plan.method_param_plans(owner,method).unwrap()[0].shape();
             let row=crate::shape_projection::native_collection_stored_child_shape(root,0,&facts,&reps).expect("actual declared array row slot");
@@ -44661,7 +44670,7 @@ fn seed_identity_set_birth_allocations(
                         }
                     }
                 }
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     if let Some(block) = &method.body {
                         let mut binders = class_binders.clone();
                         binders.extend(method.type_params.iter().cloned());
@@ -45032,5 +45041,24 @@ class Plain implements Parent { public Object encode(Object value) { return valu
         let sealed = state.clone();
         assert!(!equalize_source_override_nullability_constraints_with_topology(&mut state, &topology));
         assert_eq!(state, sealed, "stable saturated contract, no emission-time widening");
+    }
+}
+
+#[cfg(test)]
+mod exact_source_field_slot_contracts {
+    use super::*;
+    #[test]
+    fn exact_field_slot_retains_nullable_header_and_domain_and_rejects_same_leaf(){
+        let mut plan=SignaturePlan::default();
+        let mut shape=RustSlotShape::conservative(JavaType::Nullable(Box::new(JavaType::Named{name:"Owner.Sink".into(),args:vec![]})));
+        shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        shape.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,true);
+        shape.dispatch=crate::slot_shape::DispatchShape::ReferenceDynTrait{trait_name:"SourceSink".into(),sync:true};
+        shape.nested_native_allocations.push((vec![0],shape.native_allocation));
+        plan.fields.insert(FieldKey::rust_identity("Owner.System","out"),shape.clone());
+        assert_eq!(plan.exact_source_field_shape("Owner.System","out"),Some(shape));
+        assert!(plan.exact_source_field_shape("System","out").is_none(),"no unique leaf ABI fallback");
+        assert!(plan.exact_source_field_shape("Other.System","out").is_none());
+        assert!(plan.exact_source_field_shape("Owner.System","missing").is_none());
     }
 }

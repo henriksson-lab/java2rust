@@ -1158,6 +1158,7 @@ pub enum NativeJavaStaticMethod {
         rust_method: &'static str,
     },
     SystemGc,
+    SystemIdentityHashCode,
     SystemExit,
     ThreadSleep,
     StringFormat,
@@ -1197,6 +1198,75 @@ pub(crate) fn native_set_uses_checked_key_operation(
         &receiver_ty,
         representations,
     )
+}
+
+// Global receiver=None facts participate in the same selected method/arity
+// queries as receiver-specific facts. A builtin certificate may not skip them.
+fn global_native_member_override(facts:&FactSet, name:&str, arity:usize)->bool {
+    let snake=crate::parser::to_snake_case(name);
+    [name,snake.as_str()].into_iter().any(|member| {
+        facts.external_api_effect_for_receiver_with_arity(None,member,Some(arity))
+            .is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride)
+        ||facts.external_rust_result_for_receiver(None,member,Some(arity))
+            .is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride)
+        ||facts.external_rust_return_type_for_receiver(None,member,Some(arity))
+            .is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride)
+    })
+}
+
+/// Physical result ABI for the bounded constructor-operation consumer. The
+/// caller must supply its ACTUAL solved receiver slot and representation plan;
+/// a declared Java type or a default slot is not an allocation/carrier proof.
+pub(crate) fn construction_native_operation_result_abi(
+    target:&CallTargetPlan<'_>,actual:&RustSlotShape,facts:&FactSet,
+    representations:&crate::representation::RepresentationPlan,
+)->Option<ResultAbi> {
+    let CallTargetPlan::NativeCollectionMethod{method,receiver_ty:Some(receiver_ty),..}=target else{return None;};
+    if actual.ownership!=crate::slot_shape::OwnershipShape::Owned
+        ||actual.optional_element_type().is_some()||actual.native_allocation.shared()
+        ||!matches!(actual.view,crate::slot_shape::ViewShape::Native|crate::slot_shape::ViewShape::JavaSemanticHash)
+    {return None;}
+    let ty=effective_native_collection_receiver_type(receiver_ty);
+    if actual.java_ty!=ty{return None;}
+    // Only these existing Java member recipes are admitted by this bounded
+    // consumer. Unrelated global methods do not replace their physical ABI.
+    let(member,arity)=match method {
+        NativeCollectionMethod::Len=>("size",0),
+        NativeCollectionMethod::SetInsert=>("add",1),
+        NativeCollectionMethod::SetRemove=>("remove",1),
+        NativeCollectionMethod::Contains=>("contains",1),
+        _=>return None,
+    };
+    if global_native_member_override(facts,member,arity){return None;}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    let kind=effective.retained_native_collection_kind(&ty)?;
+    let JavaType::Named{name,args}= &ty else{return None;};
+    if !effective.allows_platform_hierarchy_fallback(name)
+        ||effective.external_crate_rust_type_name_for(name).is_some()
+        ||effective.external_rust_crate_mapping_pack_for_type(name).is_some(){return None;}
+    // A provider model for this owner needs its own selected physical ABI.
+    // This constructor certificate does not reinterpret it as the builtin model.
+    let controls=|owner:Option<&str>|owner.is_some_and(|owner|crate::facts::external_type_name_matches(owner,name));
+    if facts.external_api_effect_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&controls(f.receiver_type.as_deref()))
+        ||facts.external_crate_api_mapping_facts.iter().any(|f|controls(Some(&f.receiver_type)))
+        ||facts.facade_abi_facts.iter().any(|f|f.provenance!=FactProvenance::BuiltinExternalModel&&controls(Some(f.key.owner_type())))
+        ||facts.external_rust_result_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&controls(f.receiver_type.as_deref()))
+        ||facts.external_rust_return_type_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&controls(f.receiver_type.as_deref())){return None;}
+    match method {
+        NativeCollectionMethod::Len=>Some(ResultAbi::Plain),
+        NativeCollectionMethod::SetInsert|NativeCollectionMethod::SetRemove|NativeCollectionMethod::Contains
+            if matches!(kind,crate::stdlib::JavaCollectionKind::Set|crate::stdlib::JavaCollectionKind::InsertionOrderedSet)=>{
+                if native_set_uses_checked_key_operation(*method,&ty,representations){return Some(ResultAbi::ResultWrapped);}
+                let [key]=args.as_slice()else{return None;};
+                let key=crate::types::optional_element_type(key).unwrap_or_else(||key.clone());
+                // This existing native-key capability selects the ordinary
+                // Eq/Hash String carrier. An unknown/source/custom key does
+                // not inherit Plain merely because the checked query was false.
+                crate::native_jdk_string::owner(&key,&effective)?;
+                Some(ResultAbi::Plain)
+            }
+        _=>None,
+    }
 }
 
 pub fn native_collection_lowered_type(
@@ -3623,6 +3693,7 @@ pub fn plan_call_statement<'a>(
         args,
         resolved.as_ref(),
         types,
+        facts,
     ) {
         return Some(plan);
     }
@@ -3655,26 +3726,56 @@ fn plan_java_exception_print_stack_trace_statement<'a>(
     Some(())
 }
 
+/// A selected platform FIELD value, not a type/owner spelling shortcut.
+/// The TYPE prefix must survive ordinary value/source/backend shadow checks.
+fn native_system_stream_logical_field(receiver:&Expr,field:&str,types:&TypeEnv,facts:&FactSet)->Option<NativeSystemStream>{
+    let stream=match field {"out"|"OUT"=>NativeSystemStream::Out,"err"|"ERR"=>NativeSystemStream::Err,_=>return None};
+    native_utility_static_owner(Some(receiver),None,types,facts,"System")?;
+    Some(stream)
+}
+
+/// Java FIELD type knowledge is distinct from permission to emit our runtime
+/// carrier. An explicit field model wins; changing only a Rust backend does
+/// not change the Java PrintStream declaration.
+pub(crate) fn native_system_stream_field_type(receiver:&Expr,field:&str,types:&TypeEnv,facts:&FactSet)->Option<JavaType>{
+    native_system_stream_logical_field(receiver,field,types,facts)?;
+    if let Some(ty)=facts.external_field_for("java.lang.System",field).and_then(|fact|fact.field_type.clone()) {return Some(ty);}
+    Some(JavaType::Named{name:"java.io.PrintStream".into(),args:vec![]})
+}
+
+pub(crate) fn native_system_stream_field(receiver:&Expr,field:&str,types:&TypeEnv,facts:&FactSet)->Option<NativeSystemStream>{
+    let stream=native_system_stream_logical_field(receiver,field,types,facts)?;
+    native_system_stream_backend_allowed(field,facts).then_some(stream)
+}
+pub(crate) fn native_system_stream_backend_allowed(field:&str,facts:&FactSet)->bool{
+    if !matches!(field,"out"|"OUT"|"err"|"ERR"){return false;}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.allows_platform_hierarchy_fallback("java.lang.System"){return false;}
+    let names=["System","java.lang.System"];
+    // Both the declaring owner and the actual value carrier must retain the
+    // current runtime ABI. Java NAME/type knowledge survives this refusal.
+    let carriers=["System","java.lang.System","PrintStream","java.io.PrintStream"];
+    if !effective.allows_platform_hierarchy_fallback("java.io.PrintStream")
+        || carriers.iter().any(|owner|effective.external_crate_rust_type_name_for(owner).is_some()||effective.external_rust_crate_mapping_pack_for_type(owner).is_some()){return false;}
+    let member=|key:&crate::facts::FieldKey|names.contains(&key.type_name())&&key.field_name().eq_ignore_ascii_case(field);
+    !facts.external_field_facts.iter().any(|f|f.provenance==crate::facts::FactProvenance::UserOverride&&member(&f.field))
+        && !facts.external_field_value_facts.iter().any(|f|f.provenance==crate::facts::FactProvenance::UserOverride&&member(&f.field))
+        && !facts.unsupported_external_field_facts.iter().any(|f|member(&f.field))
+}
+
 fn plan_native_system_print_stream_statement<'a>(
     receiver: Option<&'a Expr>,
     name: &str,
     args: &'a [Expr],
     resolved: Option<&ResolvedCall>,
     types: &TypeEnv,
+    facts: &FactSet,
 ) -> Option<CallStatementPlan<'a>> {
     if !resolved_call_can_use_native_system_print_stream(resolved) {
         return None;
     }
-    // A resolved `PrintStream` owner is authoritative even when the combined
-    // analysis environment also contains the runtime facade's `System.out` /
-    // `System.err` fields. Shadow checks are only needed for unresolved calls;
-    // otherwise the facade itself is mistaken for a user-defined `System`.
-    if resolved.is_none()
-        && source_system_print_stream_field_shadows_native_receiver(receiver?, types)
-    {
-        return None;
-    }
-    let stream = system_print_stream_receiver(receiver?)?;
+    let Expr::FieldAccess(owner,field)=receiver? else{return None;};
+    let stream=native_system_stream_field(owner,field,types,facts)?;
     let method = match (name, args.len()) {
         ("print", 1) => NativePrintStreamMethod::Print,
         ("println", 0 | 1) => NativePrintStreamMethod::Println,
@@ -3812,6 +3913,32 @@ pub(crate) fn native_comparator_static_owner(
     })
 }
 
+#[cfg(test)]
+pub(crate) fn native_utility_owner_for_scope_test(receiver:&Expr,types:&TypeEnv,facts:&FactSet)->bool{
+    native_utility_static_owner(Some(receiver),None,types,facts,"System").is_some()
+}
+
+/// Shared namespace proof for FIELD, direct CALL, and refinement/support paths.
+/// This decides Java TYPE selection only; each caller still checks its backend.
+fn native_static_namespace_owner<'a>(written:&'a str,types:&'a TypeEnv,native_owner:&str)->Option<&'a str>{
+    let root=written.split('.').next()?;
+    if types.local_type(root).is_some() || types.field_type_exact(root).is_some()
+        || types.is_type_parameter_name(root) || types.local_type_prefix_blocks(root){return None;}
+    if let Some(scope)=types.scoped_type_prefix_bindings(){
+        if scope.is_value_prefix(root){return None;}
+        let selected=scope.get(root);
+        if written.contains('.') && selected.is_some(){return None;}
+        return match selected{
+            Some(Some(owner))=>if scope.is_source_owner(owner){None}else{Some(owner)},
+            Some(None)=>None,
+            None if written==native_owner=>Some(native_static_owner_qualified_names(native_owner).first().copied().unwrap_or(written)),
+            None=>Some(written),
+        };
+    }
+    if written.contains('.') && (types.is_emitted_source_owner(root)||types.static_type_alias(root).is_some()){return None;}
+    Some(types.static_type_alias(written).unwrap_or(written))
+}
+
 fn native_utility_static_owner(
     receiver: Option<&Expr>,
     resolved: Option<&ResolvedCall>,
@@ -3823,23 +3950,11 @@ fn native_utility_static_owner(
         Expr::Var(owner) => owner.clone(),
         receiver => crate::stdlib::qualified_static_owner_java_name(receiver)?,
     };
-    let root = written_owner.split('.').next()?;
-    if types.local_type(root).is_some() || types.field_type(root).is_some() {
-        return None;
-    }
-    let receiver_name = types
-        .static_type_alias(&written_owner)
-        .unwrap_or(&written_owner);
-    (native_static_owner_matches(receiver_name, native_owner)
-        && !java_type_owner_is_parsed_source(receiver_name, types, facts)
-        && !resolved_static_owner_shadows_native_owner(
-            resolved,
-            receiver_name,
-            native_owner,
-            types, facts,
-        )
-        && !static_type_alias_shadows_native_owner(&written_owner, native_owner, types))
-    .then_some(())
+    let owner=native_static_namespace_owner(&written_owner,types,native_owner)?;
+    (native_static_owner_matches(owner,native_owner)
+        && !java_type_owner_is_parsed_source(owner,types,facts)
+        && !resolved_static_owner_shadows_native_owner(resolved,owner,native_owner,types,facts)
+        && (types.scoped_type_prefix_bindings().is_some() || !static_type_alias_shadows_native_owner(&written_owner,native_owner,types))).then_some(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4705,6 +4820,7 @@ fn plan_declared_external_static_call<'a>(
 ) -> Option<CallTargetPlan<'a>> {
     let receiver = receiver?;
     let call = resolved?;
+    if types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call)){return None;}
     let imported_owner = match receiver {
         Expr::Var(receiver_name) => types.static_type_alias(receiver_name),
         _ => None,
@@ -5812,8 +5928,7 @@ fn plan_native_print_stream_format_call<'a>(
         return None;
     }
     let native_stream = crate::stdlib::canonical_external_receiver_type_key(owner) == "PrintStream";
-    let system_stream = system_print_stream_receiver(receiver).is_some()
-        && !source_system_print_stream_field_shadows_native_receiver(receiver, types);
+    let system_stream = matches!(receiver,Expr::FieldAccess(owner,field) if native_system_stream_field(owner,field,types,facts).is_some());
     if !native_stream && !system_stream {
         return None;
     }
@@ -6421,6 +6536,7 @@ fn plan_native_java_static_call<'a>(
     types: &TypeEnv,
     resolved: Option<&ResolvedCall>,
 ) -> Option<CallTargetPlan<'a>> {
+    if resolved.is_some_and(|call|types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))){return None;}
     let qualified_owner;
     let receiver_name = match receiver? {
         Expr::Var(name) => name.as_str(),
@@ -6673,14 +6789,85 @@ fn receiver_is_native_static_owner(receiver_name: &str, types: &TypeEnv) -> bool
 
 /// Actual emission uses this current-backend gate. The underlying selector
 /// remains a namespace/operation-shape query for support inventory only.
+pub(crate) fn native_system_identity_hash_code_allowed(owner:&str, method:&str, facts:&FactSet)->bool {
+    if !matches!(owner,"System"|"java.lang.System") || !matches!(method,"identityHashCode"|"identity_hash_code"){return false;}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.allows_platform_hierarchy_fallback("java.lang.System"){return false;}
+    let names=["System","java.lang.System"];
+    if names.iter().any(|owner|effective.external_crate_rust_type_name_for(owner).is_some() || effective.external_rust_crate_mapping_pack_for_type(owner).is_some()){return false;}
+    let member=|owner:Option<&str>,name:&str|owner.is_some_and(|owner|names.contains(&owner)) && matches!(name,"identityHashCode"|"identity_hash_code");
+    !(facts.external_api_effect_facts.iter().any(|f| f.provenance==crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(),&f.method_name))
+        || facts.external_crate_api_mapping_facts.iter().any(|f|member(Some(&f.receiver_type),&f.method_name))
+        || facts.facade_abi_facts.iter().any(|f|member(Some(f.key.owner_type()),f.key.member_name()))
+        || facts.external_rust_result_facts.iter().any(|f|f.provenance==crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(),&f.method_name))
+        || facts.external_rust_return_type_facts.iter().any(|f|f.provenance==crate::facts::FactProvenance::UserOverride && member(f.receiver_type.as_deref(),&f.method_name)))
+}
+
 pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
     receiver_name:&str,name:&str,args:Option<&'a[Expr]>,types:&TypeEnv,facts:&FactSet,
 )->Option<CallTargetPlan<'a>> {
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}) {
+        let owner=native_static_namespace_owner(receiver_name,types,"System")?;
+        if !native_system_identity_hash_code_allowed(owner,name,facts){return None;}
+    }
     if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf})
         && crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&JavaType::String).is_none()
     {return None;}
     Some(target)
+}
+
+/// An owned original initializer TYPE qualifier is already selected. Rebuilding
+/// its canonical name as an expression would incorrectly let a VALUE named
+/// `java` shadow a written `String` qualifier. Keep the exact current-site proof
+/// through operation selection without changing normal written-name lookup.
+pub(crate) fn plan_native_java_static_for_initializer<'a>(
+    proof:&crate::original_java_authority::CurrentInitializerTypeScope<'_>,
+    receiver:&Expr,name:&str,args:&'a[Expr],resolved:Option<&ResolvedCall>,
+    types:&TypeEnv,facts:&FactSet,
+)->Option<CallTargetPlan<'a>> {
+    let owner=proof.selected_owner(receiver)?;
+    let key=crate::stdlib::canonical_external_receiver_type_key(&owner);
+    let key=crate::javalibs::native_java_static_owner_alias(&key).unwrap_or(&key);
+    let simple=key.rsplit('.').next()?;
+    // An exact canonical native identity, not a simple-name permission grant.
+    if !native_static_owner_qualified_names(simple).contains(&owner.as_str())
+        ||java_type_owner_is_parsed_source(&owner,types,facts)
+        ||resolved.is_some_and(|call|call.kind!=CallKind::Static
+            ||!call.invocation_is_consistent()
+            ||types.scoped_type_prefix_bindings().is_some_and(|scope|scope.committed_source_static_call(call))
+            ||java_type_owner_is_parsed_source(&call.declaring_type,types,facts)
+            ||call.invocation.as_ref().is_some_and(|receipt|java_type_owner_is_parsed_source(&receipt.declaration.declaring_type,types,facts))
+            ||!native_static_owner_matches(&call.declaring_type,simple))
+        ||!initializer_native_static_default_backend(&owner,simple,name,args.len(),facts)
+    {return None;}
+    let target=native_static_method_for_selected_owner(simple,name,Some(args),types)?;
+    match &target {
+        CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}
+            if !native_system_identity_hash_code_allowed(&owner,name,facts)=>None,
+        CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf}
+            if crate::effective_facts::EffectiveFacts::new(facts).native_jdk_string_owner(&JavaType::String).is_none()=>None,
+        _=>Some(target),
+    }
+}
+
+// This new proof-bound fast path cannot replace a selected provider ABI/model.
+// Ordinary written-name planning remains responsible for that custom plan.
+fn initializer_native_static_default_backend(owner:&str,simple:&str,name:&str,arity:usize,facts:&FactSet)->bool {
+    if global_native_member_override(facts,name,arity){return false;}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    let names=[owner,simple];
+    if names.iter().any(|owner|!effective.allows_platform_hierarchy_fallback(owner)
+        ||effective.external_crate_rust_type_name_for(owner).is_some()
+        ||effective.external_rust_crate_mapping_pack_for_type(owner).is_some()){return false;}
+    let member=|owner:Option<&str>,method:&str,count:Option<usize>|owner.is_some_and(|owner|names.contains(&owner))
+        &&(method==name||crate::parser::to_snake_case(method)==crate::parser::to_snake_case(name))
+        &&count.is_none_or(|count|count==arity);
+    !(facts.external_api_effect_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&member(f.receiver_type.as_deref(),&f.method_name,f.arg_count))
+        ||facts.external_crate_api_mapping_facts.iter().any(|f|member(Some(&f.receiver_type),&f.method_name,f.arg_count))
+        ||facts.facade_abi_facts.iter().any(|f|f.provenance!=FactProvenance::BuiltinExternalModel&&member(Some(f.key.owner_type()),f.key.member_name(),Some(f.key.arity())))
+        ||facts.external_rust_result_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&member(f.receiver_type.as_deref(),&f.method_name,f.arg_count))
+        ||facts.external_rust_return_type_facts.iter().any(|f|f.provenance==FactProvenance::UserOverride&&member(f.receiver_type.as_deref(),&f.method_name,f.arg_count)))
 }
 
 pub(crate) fn plan_native_java_static_owner_call<'a>(
@@ -6692,13 +6879,24 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
     // Refinement and support-planning paths also call this shared entry
     // directly. Never turn a lexically bound source owner into a native alias.
     let bound_owner = types.static_type_alias(receiver_name).unwrap_or(receiver_name);
-    if types.is_emitted_source_owner(bound_owner) {
+    if types.scoped_type_prefix_bindings().is_none() && types.is_emitted_source_owner(bound_owner) {
         return None;
     }
     let receiver_key = crate::stdlib::canonical_external_receiver_type_key(receiver_name);
     let receiver_key =
         crate::javalibs::native_java_static_owner_alias(&receiver_key).unwrap_or(&receiver_key);
     let receiver_simple = receiver_key.rsplit('.').next().unwrap_or(receiver_key);
+    let selected_owner=native_static_namespace_owner(receiver_name,types,receiver_simple)?;
+    if types.scoped_type_prefix_bindings().is_some()
+        && (!native_static_owner_matches(selected_owner,receiver_simple) || types.is_emitted_source_owner(selected_owner)){return None;}
+    native_static_method_for_selected_owner(receiver_simple,name,args,types)
+}
+
+// Operation/overload selection only. Both callers must first establish the
+// selected TYPE owner; this private table never queries Java expression roots.
+fn native_static_method_for_selected_owner<'a>(
+    receiver_simple:&str,name:&str,args:Option<&'a[Expr]>,types:&TypeEnv,
+)->Option<CallTargetPlan<'a>> {
     if let Some(primitive) = crate::stdlib::boxed_primitive_type(&receiver_simple)
         && crate::java_number_plan::numeric_wrapper_rust_name(primitive).is_some()
         && let Some(args) = args
@@ -6928,6 +7126,7 @@ pub(crate) fn plan_native_java_static_owner_call<'a>(
         ("Character", "toLowerCase" | "to_lower_case") => {
             character_transform("toLowerCase", "to_ascii_lowercase")
         }
+        ("System", "identityHashCode" | "identity_hash_code") => NativeJavaStaticMethod::SystemIdentityHashCode,
         ("System", "gc") => NativeJavaStaticMethod::SystemGc,
         ("System", "exit") => NativeJavaStaticMethod::SystemExit,
         ("Thread", "sleep") => NativeJavaStaticMethod::ThreadSleep,
@@ -12944,5 +13143,191 @@ mod whole_carrier_facade_contracts {
         let args=[Expr::Literal(crate::java_ir::Literal::Null)];
         let plan=facade_abi_argument_lowering_plan(&abi,1,Some(&args),&types,None,&FactSet::default()).unwrap();
         assert!(matches!(plan,ArgumentLoweringPlan::Slotted(ref slots)if matches!(slots.as_slice(),[Slot::BorrowedCarrier(JavaType::Array(_))])),"literal null must use the actual selected char[] formal: {plan:?}");
+    }
+}
+
+
+#[cfg(test)]
+mod native_system_field_contracts {
+    use super::*;
+    #[test]
+    fn qualified_stream_fields_require_type_prefix_and_default_backend() {
+        let owner=crate::parser::parse_expr("java.lang.System");
+        let env=TypeEnv::new();let facts=FactSet::default();
+        assert_eq!(native_system_stream_field(&owner,"out",&env,&facts),Some(NativeSystemStream::Out));
+        assert_eq!(native_system_stream_field(&owner,"err",&env,&facts),Some(NativeSystemStream::Err));
+        assert!(native_system_stream_field(&owner,"in",&env,&facts).is_none());
+        let mut local=env.clone();local.insert_local("java",JavaType::Named{name:"Holder".into(),args:vec![]});
+        assert!(native_system_stream_field(&owner,"out",&local,&facts).is_none());
+        let mut field=env.clone();field.insert_field("java",JavaType::Named{name:"Holder".into(),args:vec![]});
+        assert!(native_system_stream_field(&owner,"out",&field,&facts).is_none());
+        let mut overrides=facts.clone();overrides.external_field_value_facts.push(crate::facts::ExternalFieldValueFact{field:crate::facts::FieldKey::named("java.lang.System","out"),rust_value:"custom_stream()".into(),provenance:crate::facts::FactProvenance::UserOverride});
+        assert!(native_system_stream_field(&owner,"out",&env,&overrides).is_none());
+    }
+    #[test]
+    fn source_type_prefix_and_source_system_stream_never_become_native() {
+        let parsed=crate::parser::parse_java_source("class java {static class lang {static class System {static int out;}}} class System {static int out;}");
+        let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&parsed.program);
+        let mut env=TypeEnv::new();env.set_source_emission(std::sync::Arc::new(emission));
+        assert!(native_system_stream_field(&crate::parser::parse_expr("java.lang.System"),"out",&env,&FactSet::default()).is_none());
+        assert!(native_system_stream_field(&Expr::Var("System".into()),"out",&env,&FactSet::default()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod system_result_carrier_contracts {
+    use super::*;
+    #[test]
+    fn mapped_print_stream_keeps_java_field_type_but_denies_native_value_and_print_recipe() {
+        let parsed=crate::external_packs::parse_external_pack_manifest("external-pack custom.stream java.io.PrintStream rust-crate-mapping mapped target=custom_stream\n");
+        assert!(!parsed.diagnostics().has_errors());
+        let mut facts=parsed.facts().clone();
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{type_name:"java.io.PrintStream".into(),rust_type_name:"CustomPrintStream".into(),reference_identity_method:None,provenance:crate::facts::FactProvenance::UserOverride});
+        let env=TypeEnv::new();let owner=crate::parser::parse_expr("java.lang.System");
+        let expected=JavaType::Named{name:"java.io.PrintStream".into(),args:vec![]};
+        for field in ["out","err"] {
+            assert_eq!(native_system_stream_field_type(&owner,field,&env,&facts),Some(expected.clone()));
+            assert!(native_system_stream_field(&owner,field,&env,&facts).is_none());
+            assert!(!native_system_stream_backend_allowed(field,&facts));
+            let call=crate::parser::parse_expr(&format!("java.lang.System.{field}.println(7)"));
+            assert!(!matches!(plan_call_statement(&call,&facts,&env),Some(CallStatementPlan::NativeSystemPrintStream{..})),"mapped result ABI cannot emit our runtime stream value");
+        }
+        assert_eq!(crate::slot_render::rust_type_for_java_type_with_facts(&expected,&facts),crate::rust_ir::RustType::Named("custom_stream::CustomPrintStream".into()));
+    }
+}
+
+#[cfg(test)]
+mod initializer_selected_static_recipe_contracts {
+    use super::*;
+    fn with_owned_initializer(source:&str,inspect:impl FnOnce(&crate::java_ir::Program)) {
+        use crate::original_java_authority::{OwnedOriginalAnalysisRequest,OriginalEncoding,OriginalTypeUnitRole,VerifiedOriginalEnvironment};
+        let root=std::env::temp_dir().join(format!("java2rust-selected-init-static-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&root).unwrap();let file=root.join("Host.java");std::fs::write(&file,source).unwrap();
+        let mut parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let environment=std::sync::Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+            jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
+        let context=environment.type_selection_context(&[(file.clone(),OriginalTypeUnitRole::Primary,&parsed)]).unwrap();
+        let paths=[(Some(file.as_path()),OriginalTypeUnitRole::Primary)];
+        crate::original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut parsed.program,source)],Some(crate::original_string_type_binding::OriginalTypeContextBinding{context:&context,units:&paths})).unwrap();
+        inspect(&parsed.program);environment.validate_unchanged().unwrap();std::fs::remove_dir_all(root).unwrap();
+    }
+    fn initializer(owner:&crate::java_ir::TypeDecl)->&crate::java_ir::InstanceInitializerDecl {
+        owner.members.iter().find_map(|member|match member{crate::java_ir::Member::InstanceInitializer(init)=>Some(init),_=>None}).unwrap()
+    }
+    fn actual_call(init:&crate::java_ir::InstanceInitializerDecl)->(&Expr,&[Expr]) {
+        init.body().statements.iter().find_map(|stmt|match stmt{
+            crate::java_ir::Stmt::VarDecl{initializer:Some(Expr::Call{receiver:Some(receiver),args,..}),..}=>Some((receiver.as_ref(),args.as_slice())),_=>None}).unwrap()
+    }
+    #[test]
+    fn owned_initializer_native_static_recipe_preserves_type_proof_and_all_vetoes() {
+        with_owned_initializer("class Host{{Object java=null;String text=String.valueOf(12);}}",|program|{
+            let owner=&program.types[0];let init=initializer(owner);
+            let proof=crate::original_java_authority::current_initializer_scope(program,owner,init).expect("real owned original initializer scope");
+            let(receiver,args)=actual_call(init);assert_eq!(proof.selected_owner(receiver).as_deref(),Some("java.lang.String"));
+            let mut env=TypeEnv::new();env.insert_local("java",crate::parser::parse_type("Object"));proof.install_aliases(&mut env);
+            let facts=FactSet::default();
+            assert!(plan_native_java_static_owner_call_with_facts("java.lang.String","valueOf",Some(args),&env,&facts).is_none(),"an actually written qualified expression remains VALUE-first");
+            assert!(matches!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&facts),Some(CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringValueOf})),"written String TYPE selection survives the unrelated VALUE named java");
+            let copied=receiver.clone();assert!(plan_native_java_static_for_initializer(&proof,&copied,"valueOf",args,None,&env,&facts).is_none(),"copied receiver has no exact current-site TYPE role");
+            let mut stale_program=program.clone();
+            let stale_init=stale_program.types[0].members.iter_mut().find_map(|member|match member{crate::java_ir::Member::InstanceInitializer(init)=>Some(init),_=>None}).unwrap();
+            stale_init.body_mut().statements.push(crate::java_ir::Stmt::Expr(Expr::Literal(crate::java_ir::Literal::Int(0))));
+            assert!(crate::original_java_authority::current_initializer_scope(&stale_program,&stale_program.types[0],initializer(&stale_program.types[0])).is_none(),"changed body cannot mint the prerequisite scope");
+            let mut custom=FactSet::default();custom.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{type_name:"java.lang.String".into(),rust_type_name:"SelectedText".into(),reference_identity_method:None,provenance:FactProvenance::UserOverride});
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&custom).is_none(),"logical native TYPE selection grants no replaced backend ABI");
+            let mut custom=FactSet::default();custom.external_rust_result_facts.push(crate::facts::ExternalRustResultFact{receiver_type:Some("java.lang.String".into()),method_name:"valueOf".into(),arg_count:Some(1),returns_result:true,provenance:FactProvenance::UserOverride});
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&custom).is_none(),"actual provider method effect wins over builtin fast path");
+            let mut global=FactSet::default();
+            global.external_rust_result_facts.push(crate::facts::ExternalRustResultFact{receiver_type:None,method_name:"valueOf".into(),arg_count:Some(1),returns_result:true,provenance:FactProvenance::UserOverride});
+            assert!(global.external_rust_result_for_receiver(Some("java.lang.String"),"valueOf",Some(1)).is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride),"actual global fallback is selected for the native owner");
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_none(),"global selected result ABI vetoes the builtin certificate");
+            global.external_rust_result_facts[0].arg_count=Some(2);
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_some(),"a different global arity is not selected");
+            global.external_rust_result_facts[0].arg_count=Some(1);global.external_rust_result_facts[0].method_name="unrelated".into();
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_some(),"unrelated global methods do not revoke the default backend");
+            let mut global=FactSet::default();
+            global.external_api_effect_facts.push(crate::facts::ExternalApiEffectFact{receiver_type:None,method_name:"valueOf".into(),arg_count:Some(1),parameter_patterns:None,role:ExternalApiRole::Getter,receiver_mutability:ReceiverMutabilityFact::ReadOnly,return_type:Some(JavaType::String),return_nullability:NullabilityState::DefinitelyNonNull,thrown:Vec::new(),provenance:FactProvenance::UserOverride});
+            assert!(global.external_api_effect_for_receiver_with_arity(Some("java.lang.String"),"valueOf",Some(1)).is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride));
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_none(),"global selected effect is not bypassed");
+            global.external_api_effect_facts[0].method_name="unrelated".into();
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_some());
+            let mut global=FactSet::default();
+            global.external_rust_return_type_facts.push(crate::facts::ExternalRustReturnTypeFact{receiver_type:None,method_name:"valueOf".into(),arg_count:Some(1),rust_type_name:"ProviderValue".into(),return_slot:FacadeSlot::Owned,borrowed_return_recovery:None,provenance:FactProvenance::UserOverride});
+            assert!(global.external_rust_return_type_for_receiver(Some("java.lang.String"),"valueOf",Some(1)).is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride));
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&global).is_none(),"global selected physical return type is not replaced");
+            let source=crate::parser::parse_java_source("class Source{static int valueOf(int n){return n;}}class Use{int run(){return Source.valueOf(12);}}");
+            let resolved=crate::resolve::resolve_program(&source.program,source.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut calls=vec![];for ty in &resolved.program.types{for member in &ty.members{if let crate::java_ir::Member::Method(method)=member{if let Some(body)=&method.body{crate::semantic_analysis::walk_block_exprs(body,&mut|e|{if let Expr::Call{resolved:Some(call),..}=e{calls.push(call.clone());}});}}}}
+            let selected=calls.into_iter().find(|call|call.declaring_type=="Source").expect("actual selected SOURCE method");
+            assert!(selected.invocation.is_some()&&selected.invocation_is_consistent());
+            let symbols=crate::resolve::source_symbols_from_program(&resolved.program);
+            let mut source_env=env.clone();source_env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings("Use",&resolved.program.imports).unwrap());
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,Some(&selected),&source_env,&facts).is_none(),"committed SOURCE invocation is never rescued by an independent native TYPE proof");
+            let mut stale=selected;stale.declaring_type="java.lang.String".into();assert!(!stale.invocation_is_consistent());
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,Some(&stale),&env,&facts).is_none(),"stale metadata cannot hide the actual SOURCE receipt");
+        });
+    }
+    #[test]
+    fn owned_initializer_source_same_leaf_never_gets_native_static_recipe() {
+        with_owned_initializer("package p;class Host{{int n=String.valueOf(12);}}class String{static int valueOf(int n){return n;}}",|program|{
+            let owner=&program.types[0];let init=initializer(owner);
+            let proof=crate::original_java_authority::current_initializer_scope(program,owner,init).unwrap();let(receiver,args)=actual_call(init);
+            let source_owner=program.types.iter().find(|ty|ty.name!=owner.name).unwrap();
+            let source_names=source_owner.source_names.as_ref().expect("actual parsed source declaration identity");
+            assert!(source_names.original_declaration.is_some());
+            assert_eq!(proof.selected_owner(receiver).as_deref(),Some(source_names.canonical.as_str()),"the actual owned canonical SOURCE declaration is selected, independently of its raw wire name");
+            let mut env=TypeEnv::new();proof.install_aliases(&mut env);
+            assert!(plan_native_java_static_for_initializer(&proof,receiver,"valueOf",args,None,&env,&FactSet::default()).is_none());
+        });
+    }
+}
+
+#[cfg(test)]
+mod construction_native_physical_abi_contracts {
+    use super::*;
+    #[test]
+    fn actual_solved_native_string_set_abi_rejects_shared_or_replaced_carriers() {
+        let parsed=crate::parser::parse_java_source("class Host{static int run(){java.util.HashSet<String> values=new java.util.HashSet<>();values.add(\"x\");return values.size();}}");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let program=&resolved.program;let facts=&resolved.facts;
+        let representations=crate::representation::plan_representations(program,facts);
+        let usage=crate::usage::analyze_usage_with_facts(program,facts);
+        let signatures=crate::signature::solve_signatures_with_facts(program,&representations,&usage,facts);
+        let owner=&program.types[0];let method=owner.members.iter().find_map(|m|match m{crate::java_ir::Member::Method(m)if m.name=="run"=>Some(m),_=>None}).unwrap();
+        let local=signatures.method_signature(owner,method).unwrap().locals().iter().find(|local|local.name()=="values").expect("actual body-bound local slot");
+        let actual=local.shape();assert!(!actual.native_allocation.shared());
+        let receiver=Expr::Var("values".into());let mut types=TypeEnv::new();types.insert_local("values",actual.java_ty.clone());
+        let insert=plan_call_target_with_facts_and_arity(Some(&receiver),"add",1,None,facts,&types);
+        assert!(matches!(insert,CallTargetPlan::NativeCollectionMethod{method:NativeCollectionMethod::SetInsert,..}));
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,facts,&representations),Some(ResultAbi::Plain));
+        let len=plan_call_target_with_facts_and_arity(Some(&receiver),"size",0,None,facts,&types);
+        assert_eq!(construction_native_operation_result_abi(&len,actual,facts,&representations),Some(ResultAbi::Plain));
+        let mut global=facts.clone();
+        global.external_rust_result_facts.push(crate::facts::ExternalRustResultFact{receiver_type:None,method_name:"add".into(),arg_count:Some(1),returns_result:true,provenance:FactProvenance::UserOverride});
+        assert!(global.external_rust_result_for_receiver(Some("java.util.HashSet"),"add",Some(1)).is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride));
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),None,"global add result ABI cannot become a Plain construction receipt");
+        global.external_rust_result_facts.last_mut().unwrap().arg_count=Some(2);
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),Some(ResultAbi::Plain),"different global arity is not selected");
+        global.external_rust_result_facts.last_mut().unwrap().method_name="size".into();global.external_rust_result_facts.last_mut().unwrap().arg_count=Some(0);
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),Some(ResultAbi::Plain),"a size override does not poison add");
+        assert_eq!(construction_native_operation_result_abi(&len,actual,&global,&representations),None,"the same override does veto its actual size recipe");
+        let mut global=facts.clone();
+        global.external_api_effect_facts.push(crate::facts::ExternalApiEffectFact{receiver_type:None,method_name:"add".into(),arg_count:Some(1),parameter_patterns:None,role:ExternalApiRole::Mutator,receiver_mutability:ReceiverMutabilityFact::MutatesReceiver,return_type:Some(JavaType::Primitive(PrimitiveType::Boolean)),return_nullability:NullabilityState::DefinitelyNonNull,thrown:Vec::new(),provenance:FactProvenance::UserOverride});
+        assert!(global.external_api_effect_for_receiver_with_arity(Some("java.util.HashSet"),"add",Some(1)).is_some_and(|f|f.receiver_type.is_none()&&f.provenance==FactProvenance::UserOverride));
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),None,"global selected add effects revoke the builtin certificate");
+        global.external_api_effect_facts.last_mut().unwrap().method_name="unrelated".into();
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),Some(ResultAbi::Plain));
+        let mut global=facts.clone();
+        global.external_rust_return_type_facts.push(crate::facts::ExternalRustReturnTypeFact{receiver_type:None,method_name:"add".into(),arg_count:Some(1),rust_type_name:"ProviderResult".into(),return_slot:FacadeSlot::Owned,borrowed_return_recovery:None,provenance:FactProvenance::UserOverride});
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&global,&representations),None,"global physical return ABI also vetoes Plain");
+        let mut shared=actual.clone();shared.native_allocation=crate::storage_strategy::StoragePlacement::new(true,true,false);
+        assert_eq!(construction_native_operation_result_abi(&insert,&shared,facts,&representations),None,"retained Set insert_result is a distinct physical ABI even for String keys");
+        let mut borrowed=actual.clone();borrowed.ownership=crate::slot_shape::OwnershipShape::SharedBorrow;
+        assert_eq!(construction_native_operation_result_abi(&insert,&borrowed,facts,&representations),None);
+        let JavaType::Named{name,..}=&actual.java_ty else{panic!("native set slot")};
+        let mut custom=facts.clone();custom.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact{type_name:name.clone(),rust_type_name:"ProviderSet".into(),reference_identity_method:None,provenance:FactProvenance::UserOverride});
+        assert_eq!(construction_native_operation_result_abi(&insert,actual,&custom,&representations),None);
     }
 }

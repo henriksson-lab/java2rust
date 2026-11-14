@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::dependency_mode::DependencyMode;
 use crate::effective_facts::EffectiveFacts;
@@ -51,6 +51,7 @@ pub struct RepresentationPlan {
     prepared_source_decl_census: HashMap<String, Option<CurrentSourceDeclarationIdentity>>,
     /// Proper-parent view demand minted from the exact current source lease.
     covariant_parent_view_roots: BTreeSet<String>,
+    construction_headers: crate::construction_header::ConstructionHeaderPlan,
     /// Non-generic namespaces for statics of actual parsed source interfaces.
     source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
@@ -351,7 +352,12 @@ pub(crate) fn plan_representations_with_prepared_source_aliases(
     let owned_aliases = aliases.map(|aliases| source_owner_aliases_for_prepared_program(program, facts, aliases));
     let demand_aliases = owned_aliases.as_ref().map(|aliases| aliases.iter()
         .map(|(name, owner)| (name.clone(), owner.clone())).collect::<std::collections::BTreeMap<_, _>>());
-    let demand = demand_aliases.as_ref().map(|aliases| source_covariant_view_demand(program, facts, aliases)).unwrap_or_default();
+    let mut demand = demand_aliases.as_ref().map(|aliases| source_covariant_view_demand(program, facts, aliases)).unwrap_or_default();
+    if let Some(aliases) = &demand_aliases {
+        demand.construction = crate::construction_header::plan(program, facts, aliases);
+        demand.roots.extend(demand.construction.roots.iter().cloned());
+        demand.owning_headers.extend(demand.construction.requirements.keys().cloned());
+    }
     let mut plan = plan_representations_with_covariant_views(program, facts, &demand, source);
     if aliases.is_some() {
         plan.prepared_source_namespace = Some((program.package.clone(), program.imports.clone()));
@@ -379,6 +385,7 @@ pub fn plan_representations(program: &Program, facts: &FactSet) -> Representatio
 struct SourceCovariantViewDemand {
     roots: BTreeSet<String>,
     owning_headers: BTreeSet<String>,
+    construction: crate::construction_header::ConstructionHeaderPlan,
 }
 
 // This demand is constructed only with the exact current prepared namespace.
@@ -497,6 +504,7 @@ fn plan_representations_with_covariant_views(
 ) -> RepresentationPlan {
     let mut plan = RepresentationPlan::default();
     plan.covariant_parent_view_roots = demand.roots.clone();
+    plan.construction_headers = demand.construction.clone();
     for ty in all_types(program) {
         if ty.kind == TypeKind::Interface
             && crate::effective_facts::EffectiveFacts::new(facts)
@@ -550,8 +558,12 @@ fn plan_representations_with_covariant_views(
             || program_has_escaping_inline_native_map_entry(program);
     let effective_facts = EffectiveFacts::new(facts);
     let usage = crate::usage::analyze_usage_with_facts(program, facts);
-    plan.storage =
-        crate::storage_strategy::plan_storage_with_covariant_view_headers(program, &usage, facts, &demand.owning_headers);
+    let mut header_requirements = demand.owning_headers.iter().cloned().map(|name|
+        (name, crate::storage_strategy::StoragePlacement::new(true, false, false))).collect::<BTreeMap<_, _>>();
+    for (owner, placement) in &demand.construction.requirements {
+        header_requirements.entry(owner.clone()).and_modify(|old| *old = old.join(*placement)).or_insert(*placement);
+    }
+    plan.storage = crate::storage_strategy::plan_storage_with_provider_requirements(program, &usage, facts, &header_requirements, &[]);
     let object_plan = plan_object_model_from_input(ObjectModelInput::new(
         program,
         facts,
@@ -744,7 +756,7 @@ pub(crate) fn program_declares_unbounded_wildcard_use(
             .any(|bound| matches(bound, interface_name))
             || ty.members.iter().any(|member| match member {
                 Member::Field(field) => matches(&field.ty, interface_name),
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     matches(&method.return_type, interface_name)
                         || method
                             .params
@@ -2789,6 +2801,44 @@ impl RepresentationPlan {
             .then_some((first, variant))
     }
 
+    /// Finish only pending native initializer recipes after physical local slots
+    /// have been solved. Provisional layout demand cannot answer receipt queries.
+    pub(crate) fn complete_construction_headers(
+        &mut self, program: &Program, facts: &FactSet,
+        signatures: &crate::signature::SignaturePlan,
+    ) {
+        let mut headers = std::mem::take(&mut self.construction_headers);
+        let refused = headers.complete_native_operations(program, facts, self, signatures);
+        self.construction_headers = headers;
+        for owner in refused {
+            self.diagnostics.push(RepresentationDiagnostic::new(
+                "unsupported_construction_initializer_operation",
+                format!("{owner} has provisional construction layout but its exact initializer operation lacks a completed physical ABI/effect receipt"),
+            ));
+        }
+    }
+
+    fn construction_replay_receipt<'a>(&'a self, ty: &TypeDecl, facts: &FactSet, program: &Program) -> Option<&'a crate::construction_header::ConstructionHeaderReceipt> {
+        let owner = self.prepared_source_aliases.get(&ty.name).and_then(Option::as_deref)?;
+        let receipt = self.construction_headers.receipts.get(owner)?;
+        self.current_source_owner_in_program(&ty.name,facts,program)?;
+        if !receipt.matches_owner(ty) || !receipt.matches_current(program) || !receipt.native_operations_valid(facts, self)
+            || !receipt.owners().all(|owner| self.current_source_owner_in_program(owner,facts,program).is_some()) {return None;}
+        Some(receipt)
+    }
+    /// Derived early birth is distinct from a payload-only selected replay.
+    pub(crate) fn construction_header_birth(&self, ty: &TypeDecl, facts: &FactSet, program: &Program) -> bool {
+        self.construction_replay_receipt(ty,facts,program).is_some_and(|r|r.canonical)
+            && self.dispatch_for(&JavaType::Named{name:ty.name.clone(),args:vec![]}) == crate::slot_shape::DispatchShape::Concrete
+            && self.storage_placement_for(&ty.name).shared() && self.storage_placement_for(&ty.name).is_implemented()
+    }
+    pub(crate) fn construction_replay_requires_header(&self, ty: &TypeDecl, facts: &FactSet, program: &Program) -> bool {
+        self.construction_replay_receipt(ty,facts,program).is_some_and(|r|r.canonical)
+    }
+    pub(crate) fn construction_replay_parents<'a>(&'a self, ty: &TypeDecl, facts: &FactSet, program: &Program) -> Option<&'a [String]> {
+        Some(&self.construction_replay_receipt(ty,facts,program)?.parents)
+    }
+
     /// A result view of a DIFFERENT proved original source owner. This is
     /// intentionally separate from same-owner ABI alias specialization.
     pub(crate) fn source_covariant_parent_payload_constructor(
@@ -3510,7 +3560,7 @@ fn collect_anonymous_class_diagnostics_for_type(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_anonymous_class_diagnostics_for_block(
                         body,
@@ -6261,7 +6311,7 @@ fn collect_anonymous_erased_boundary_type_names_for_type(
                     );
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     collect_anonymous_erased_boundary_type_names_for_block(body, facts, type_names);
                 }
@@ -7106,7 +7156,7 @@ class PlainFieldMap {
 
     #[test]
     fn erased_name_type_lookup_refuses_ambiguous_simple_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -7130,7 +7180,7 @@ class PlainFieldMap {
 
     #[test]
     fn erased_name_type_lookup_refuses_duplicate_exact_owner() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -7178,7 +7228,7 @@ class PlainFieldMap {
             })]),
             resolved: None,
         };
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -7248,7 +7298,7 @@ class PlainFieldMap {
             })]),
             resolved: None,
         };
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![

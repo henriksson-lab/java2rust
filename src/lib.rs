@@ -92,6 +92,8 @@ mod java_consumer_write;
 mod java_spliterator_shape;
 mod java_spliterator_item_projection;
 mod flattened_state_base;
+mod construction_header;
+mod constructor_targets;
 mod java_number_plan;
 mod java_float_parse;
 mod java_reference_array_plan;
@@ -1417,7 +1419,7 @@ fn collect_conservative_support_field_nullability_facts_for_type(
                 collect_conservative_support_field_nullability_facts_for_type(nested, facts);
             }
             Member::Field(_)
-            | Member::Method(_)
+            | Member::Method(_) | Member::InstanceInitializer(_)
             | Member::Constructor(_)
             | Member::Unsupported { .. } => {}
         }
@@ -1443,7 +1445,7 @@ fn collect_typed_source_method_nullability_facts_for_type(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let return_nullability =
                     signature::typed_source_method_return_nullability_constraints(
                         ty, method, facts,
@@ -1635,6 +1637,7 @@ fn build_batch_translation_context(
     let (signature_plan, signature_profile) = profiled_signatures.into_parts();
     representations.source_generic_allocations = signature_plan.source_generic_allocations.clone();
     representations.install_hierarchy_products(&support_program, &signature_plan);
+    representations.complete_construction_headers(&support_program, &semantic.facts, &signature_plan);
     representations.record_certified_flattened_state_base_edges(&support_program, &summary_program, &semantic.facts);
     source_interface_projection::publish_with_signature_context_and_emission_plan(
         &support_program, &summary_program, &mut semantic.facts,
@@ -2142,6 +2145,7 @@ fn translate_parsed_source_with_context(
     ).into_parts().0;
     representations.source_generic_allocations = signatures.source_generic_allocations.clone();
     representations.install_hierarchy_products(support_program, &signatures);
+    representations.complete_construction_headers(&semantic_program, &semantic.facts, &signatures);
     representations.record_certified_flattened_state_base_edges(support_program, summary_program, &semantic.facts);
     source_interface_projection::publish_with_signature_context_and_emission_plan(
         support_program, summary_program, &mut semantic.facts,
@@ -2181,7 +2185,8 @@ fn translate_parsed_source_with_context(
     Translation { rust, diagnostics }
 }
 
-fn program_with_synthetic_local_capture_types(mut program: Program, facts: &FactSet) -> Program {
+fn program_with_synthetic_local_capture_types(program: Program, facts: &FactSet) -> Program {original_java_authority::capture_initializer_program(program,facts)}
+pub(crate) fn program_with_synthetic_local_capture_types_implementation(mut program: Program, facts: &FactSet) -> Program {
     let mut emitted = BTreeSet::new();
     let mut local_types = Vec::new();
     for ty in &program.types {
@@ -2419,7 +2424,8 @@ fn semantic_analysis_config_from_facts(
         .with_builtin_external_packs_enabled(!external_facts.disable_builtin_external_packs)
 }
 
-fn merge_program_context(target: &mut Program, source: Program) {
+fn merge_program_context(target: &mut Program, source: Program) { original_java_authority::merge_initializer_units(target,source); }
+pub(crate) fn merge_program_context_implementation(target: &mut Program, source: Program) {
     if target.package.is_none() {
         target.package = source.package.clone();
     }
@@ -2448,7 +2454,8 @@ fn merge_program_context(target: &mut Program, source: Program) {
     }
 }
 
-fn qualify_duplicate_program_type_names(programs: &mut [&mut Program]) {
+fn qualify_duplicate_program_type_names(programs: &mut [&mut Program]) { original_java_authority::normalize_initializer_duplicate_names(programs); }
+pub(crate) fn qualify_duplicate_program_type_names_implementation(programs: &mut [&mut Program]) {
     let mut packages_by_simple_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for program in programs.iter() {
         let package = program.package.clone().unwrap_or_default();
@@ -2642,7 +2649,7 @@ fn rewrite_type_name_in_member(member: &mut Member, old_name: &str, new_name: &s
                 rewrite_type_name_in_expr(initializer, old_name, new_name);
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if !old_name.contains('.') && method.type_params.iter().any(|param| param == old_name) {
                 return;
             }
@@ -3057,7 +3064,8 @@ fn qualified_merge_type_name(package: &str, type_name: &str) -> Option<String> {
     Some(format!("{package}.{type_name}"))
 }
 
-fn prepare_program_after_parse(program: &mut Program, source: &str) {
+fn prepare_program_after_parse(program: &mut Program, source: &str) { original_java_authority::prepare_initializer_unit(program,source); }
+pub(crate) fn prepare_program_after_parse_implementation(program: &mut Program, source: &str) {
     rename_callable_type_params_shadowing_enclosing_type(program, source);
     qualify_same_package_class_literals(program);
 }
@@ -3109,7 +3117,7 @@ fn rename_shadowing_callable_type_params_in_type(
     let values = &member_values;
     for member in &mut ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 used.extend(method.type_params.iter().cloned());
                 let collisions = method
                     .type_params
@@ -3221,7 +3229,7 @@ fn qualify_same_package_class_literals_in_member(
                 );
             }
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             if let Some(body) = &mut method.body {
                 qualify_same_package_class_literals_in_block(body, package, top_level_type_names);
             }
@@ -3553,7 +3561,8 @@ fn qualify_same_package_class_literal_type(
     }
 }
 
-fn declaration_only_program(mut program: Program) -> Program {
+fn declaration_only_program(program: Program) -> Program {original_java_authority::initializer_summary_declarations(program)}
+pub(crate) fn declaration_only_program_implementation(mut program: Program) -> Program {
     for ty in &mut program.types {
         strip_summary_bodies_from_type(ty);
     }
@@ -3564,7 +3573,7 @@ fn strip_summary_bodies_from_type(ty: &mut java_ir::TypeDecl) {
     for member in &mut ty.members {
         match member {
             java_ir::Member::Field(_) => {}
-            java_ir::Member::Method(method) => {
+            java_ir::Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 method.body = None;
             }
             java_ir::Member::Constructor(constructor) => {
@@ -4858,3 +4867,6 @@ mod original_replay_summary_entry_contracts {
 
 #[cfg(test)]
 mod invocation_phase_regressions;
+
+#[cfg(test)]
+mod instance_initialization_contracts;

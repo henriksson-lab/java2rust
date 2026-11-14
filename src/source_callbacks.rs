@@ -1170,7 +1170,7 @@ fn members_capture_callback_param(members: &[Member], param_name: &str) -> bool 
             .initializer
             .as_ref()
             .is_some_and(|expr| expr_references_callback_param(expr, param_name)),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(|body| block_references_callback_param(body, param_name)),

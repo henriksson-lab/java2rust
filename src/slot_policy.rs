@@ -729,7 +729,7 @@ fn members_assign_to_binding(
         Member::Constructor(constructor) => constructor.body.as_ref().is_some_and(|body| {
             stmts_assign_to_binding(&body.statements, binding_name, binding_shadowed)
         }),
-        Member::Method(_) | Member::Type(_) | Member::Unsupported { .. } => false,
+        Member::Method(_) | Member::InstanceInitializer(_) | Member::Type(_) | Member::Unsupported { .. } => false,
     })
 }
 

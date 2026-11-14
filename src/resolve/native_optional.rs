@@ -11,7 +11,8 @@ struct ParentOwner {
 type SourceFields = (HashSet<String>, Vec<ParentOwner>, HashSet<String>);
 const NAMES: [&str; 4] = ["Optional", "OptionalInt", "OptionalLong", "OptionalDouble"];
 
-pub(crate) fn normalize_units(programs: &mut [&mut Program]) {
+pub(crate) fn normalize_units(programs: &mut [&mut Program]) {crate::original_java_authority::normalize_initializer_optional(programs);}
+pub(crate) fn normalize_units_implementation(programs: &mut [&mut Program]) {
     let mut sources = HashSet::new();
     let mut field_index: HashMap<String, SourceFields> = HashMap::new();
     fn collect(
@@ -361,7 +362,7 @@ impl Walker<'_> {
                         scope.expr(expr);
                     }
                 }
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     let mut inner = scope.clone();
                     inner.blocked.extend(method.type_params.iter().cloned());
                     inner.bounds(&mut method.type_param_bounds);

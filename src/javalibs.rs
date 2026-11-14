@@ -591,7 +591,7 @@ fn member_uses_broad_ioutils_facade(member: &Member) -> bool {
                     .as_ref()
                     .is_some_and(expr_uses_broad_ioutils_facade)
         }
-        Member::Method(method) => {
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
             java_type_uses_broad_ioutils_facade(&method.return_type)
                 || method
                     .throws

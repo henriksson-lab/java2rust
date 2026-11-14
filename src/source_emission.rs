@@ -10,6 +10,8 @@ use crate::java_ir::{Member, Program, TypeDecl};
 pub(crate) struct SourceEmissionPlan {
     owners: BTreeMap<String, String>,
     aliases: BTreeMap<String, BTreeSet<String>>,
+    local_identities: BTreeMap<String,crate::original_java_authority::OriginalDeclarationId>,
+    rejected_local_wires: BTreeSet<String>,
 }
 
 impl SourceEmissionPlan {
@@ -24,6 +26,8 @@ impl SourceEmissionPlan {
         static EMPTY: SourceEmissionPlan = SourceEmissionPlan {
             owners: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            local_identities: BTreeMap::new(),
+            rejected_local_wires: BTreeSet::new(),
         };
         &EMPTY
     }
@@ -38,6 +42,13 @@ impl SourceEmissionPlan {
         if let Some(origin)=&ty.compiler_anonymous_origin {
             self.owners.insert(origin.wire_owner().into(),origin.rust_owner().into());
             return; // no Java spelling, qualified alias or binary-name alias
+        }
+        if ty.source_names.is_none(){
+            // A local wire is not a canonical/binary Java name. Only the same
+            // admitted producer recipe may publish its exact declaration row.
+            let declared=crate::java_naming::source_type_name_in_owner(&ty.name,enclosing);
+            for member in &ty.members{if let Member::Type(child)=member{self.add_type(child,package,Some(&declared));}}
+            return;
         }
         let declared = crate::java_naming::source_type_name_in_owner(&ty.name, enclosing);
         let owner = match package.filter(|package| !package.is_empty()) {
@@ -68,8 +79,33 @@ impl SourceEmissionPlan {
         }
     }
 
+    pub(crate) fn add_emitted_local_tree(&mut self,ty:&TypeDecl,package:Option<&str>,symbols:&crate::resolve::SourceSymbols){
+        if ty.compiler_anonymous_origin.is_some() || ty.source_names.is_some(){
+            self.add_type(ty,package,None);
+        }else{
+            let wire=ty.name.clone();
+            if let Some(identity)=symbols.emitted_local_declaration_identity(ty){
+                if self.local_identities.get(&wire).is_some_and(|old|old!=&identity){self.rejected_local_wires.insert(wire.clone());}
+                else{
+                    self.local_identities.insert(wire.clone(),identity);
+                    let rust_name=crate::java_naming::rust_name_for_java_named_type(&ty.name);
+                    if self.owners.get(&wire).is_some_and(|old|old!=&rust_name){self.rejected_local_wires.insert(wire.clone());}
+                    else{
+                        self.owners.insert(wire.clone(),rust_name.clone());
+                        self.aliases.entry(wire.clone()).or_default().insert(wire.clone());
+                        self.aliases.entry(rust_name).or_default().insert(wire);
+                    }
+                }
+            }else{self.rejected_local_wires.insert(wire);}
+        }
+        for member in &ty.members{if let Member::Type(child)=member{self.add_emitted_local_tree(child,package,symbols);}}
+    }
+
     pub(crate) fn rust_owner(&self, owner: &str) -> Option<&str> {
-        if self.aliases.get(owner).is_some_and(|owners| owners.len() != 1) {
+        if self.rejected_local_wires.contains(owner){return None;}
+
+        if self.aliases.get(owner).is_some_and(|owners| owners.len() != 1
+            || owners.iter().any(|target|self.rejected_local_wires.contains(target))) {
             return None;
         }
         if let Some(rust_name) = self.owners.get(owner) {
@@ -85,6 +121,7 @@ impl SourceEmissionPlan {
     pub(crate) fn facade_names(&self) -> BTreeSet<String> {
         self.owners
             .iter()
+            .filter(|(owner,_)|!self.rejected_local_wires.contains(owner.as_str()))
             .flat_map(|(owner, rust_name)| {
                 [
                     rust_name.clone(),
@@ -95,7 +132,7 @@ impl SourceEmissionPlan {
     }
 
     pub(crate) fn java_owners(&self) -> impl Iterator<Item = &str> {
-        self.owners.keys().map(String::as_str)
+        self.owners.keys().filter(|owner|!self.rejected_local_wires.contains(owner.as_str())).map(String::as_str)
     }
 
     pub(crate) fn contains_declaration(&self, ty: &TypeDecl) -> bool {
@@ -306,5 +343,41 @@ mod callable_emission_tests {
         let mut inv=owner.callable_inventory_for_type(&leaf,header()).unwrap();let key=crate::java_signature::JavaCallableKey::source_method_for_type(&base,&method);
         method.body=None;inv.record(&base,&method,"estimate_size",&[emitted("estimate_size_with_outer")]);assert!(inv.exact_companion(&key,&[]).is_none());
         let (_,_,_,method)=declarations();for _ in 0..2 {inv.record(&base,&method,"estimate_size",&[emitted("estimate_size_with_outer")]);}assert!(inv.exact_companion(&key,&[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod local_wire_inventory_contracts {
+    use super::*;
+    fn local(source:&str)->(TypeDecl,crate::resolve::SourceSymbols){
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        let symbols=crate::resolve::source_symbols_from_program(&parsed.program);
+        let root=parsed.program.types[0].members.iter().find_map(|m|match m{Member::Method(m)=>m.body.as_ref(),_=>None}).unwrap();
+        let local=root.statements.iter().find_map(|s|match s{crate::java_ir::Stmt::LocalType(t)=>Some(t.clone()),_=>None}).unwrap();
+        (local,symbols)
+    }
+    #[test]
+    fn admitted_local_wire_rows_use_actual_names_and_reject_distinct_declaration_identity(){
+        for (wire,rust) in [("System","System"),("Option","JavaOption")]{
+            let source=|value|format!("class Host {{void run(){{class java {{static class lang {{static class {wire} {{static int f(){{return {value};}}}}}}}}}}}}");
+            let (one,symbols)=local(&source(42));
+            // This tests publication identity only. Actual producer admission is
+            // exercised by the production translation body/definition regression.
+            let mut plan=SourceEmissionPlan::default();plan.add_emitted_local_tree(&one,None,&symbols);
+            assert_eq!(plan.rust_owner(wire),Some(rust));assert_eq!(plan.rust_owner(rust),Some(rust));
+            assert!(plan.rust_owner(&format!("java.lang.{wire}")).is_none(),"no invented platform canonical alias");
+            let (two,other)=local(&source(43));plan.add_emitted_local_tree(&two,None,&other);
+            for name in [wire,rust]{assert!(plan.rust_owner(name).is_none(),"rejected wire and distinct Rust alias both fail closed: {name}");}
+            assert!(!plan.facade_names().contains(rust));assert!(!plan.java_owners().any(|name|name==wire));
+            // Re-publication cannot revive a tombstoned identity through either
+            // lookup or an enumerated facade/publication name.
+            plan.add_emitted_local_tree(&one,None,&symbols);
+            assert!(plan.rust_owner(rust).is_none());assert!(!plan.facade_names().contains(rust));assert!(!plan.java_owners().any(|name|name==wire));
+            let mut stale=one.clone();
+            fn invalidate(ty:&mut TypeDecl,wire:&str){if ty.name==wire{ty.span=Default::default();}for member in &mut ty.members{if let Member::Type(child)=member{invalidate(child,wire);}}}
+            invalidate(&mut stale,wire);
+            let mut unknown=SourceEmissionPlan::default();unknown.add_emitted_local_tree(&one,None,&symbols);unknown.add_emitted_local_tree(&stale,None,&symbols);
+            assert!(unknown.rust_owner(wire).is_none());assert!(unknown.rust_owner(rust).is_none());assert!(!unknown.facade_names().contains(rust));assert!(!unknown.java_owners().any(|name|name==wire));
+        }
     }
 }

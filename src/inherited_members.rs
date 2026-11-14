@@ -1157,7 +1157,7 @@ pub(crate) fn owner_wildcard_bound_is_fully_input_reified(
                             && !java_type_is_named_type_param(&param.ty, type_param)
                     })
             }
-            Member::Type(_) | Member::Unsupported { .. } => false,
+            Member::InstanceInitializer(_) | Member::Type(_) | Member::Unsupported { .. } => false,
         })
     {
         return false;
@@ -1573,7 +1573,7 @@ mod tests {
     #[test]
     fn inherited_methods_use_java_signature_slots_not_rust_name() {
         let int_ty = JavaType::Primitive(PrimitiveType::Int);
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -1614,7 +1614,7 @@ mod tests {
             implements: vec!["Right".to_string()],
             ..interface("Child", vec!["Left"], Vec::new())
         };
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![left, right, child],
@@ -1630,7 +1630,7 @@ mod tests {
 
     #[test]
     fn inherited_source_methods_prefer_same_package_simple_super() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -1663,7 +1663,7 @@ mod tests {
 
     #[test]
     fn inherited_source_fields_prefer_same_package_simple_super() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -1688,7 +1688,7 @@ mod tests {
 
     #[test]
     fn inherited_interface_defaults_prefer_same_package_simple_owner() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![

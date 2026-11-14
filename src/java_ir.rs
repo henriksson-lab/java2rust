@@ -7,6 +7,9 @@ pub use crate::java_number_plan::MaterializedNumberDefaultOrigin;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
+    /// Opaque scope-only current-source transport. None carries no authority.
+    #[doc(hidden)]
+    pub initializer_type_context: Option<std::sync::Arc<crate::original_java_authority::InitializerProgramContext>>,
     pub package: Option<String>,
     pub imports: Vec<ImportDecl>,
     pub types: Vec<TypeDecl>,
@@ -82,8 +85,48 @@ pub enum Member {
     Field(FieldDecl),
     Method(MethodDecl),
     Constructor(ConstructorDecl),
+    /// A real class-body instance block; never a Java method or constructor.
+    InstanceInitializer(InstanceInitializerDecl),
     Type(TypeDecl),
     Unsupported { reason: String, span: Span },
+}
+
+impl Member {
+    /// Compiler callable analysis explicitly includes an initializer frame.
+    /// Source method and override inventories must continue matching Method.
+    pub(crate) fn analysis_method(&self) -> Option<&MethodDecl> {
+        match self { Self::Method(m) => Some(m), Self::InstanceInitializer(i) => Some(i.analysis_frame()), _ => None }
+    }
+    pub(crate) fn analysis_method_mut(&mut self) -> Option<&mut MethodDecl> {
+        match self { Self::Method(m) => Some(m), Self::InstanceInitializer(i) => Some(i.analysis_frame_mut()), _ => None }
+    }
+}
+
+/// Exact block AST plus a distinct compiler-only analysis frame. The frame
+/// is not published in source method/override/invocation inventories.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InstanceInitializerDecl {
+    pub(crate) original_initializer_context: Option<std::sync::Arc<crate::original_java_authority::InitializerTypeContext>>,
+    pub(crate) original_initializer: Option<std::sync::Arc<crate::original_java_authority::OriginalInitializerId>>,
+    pub(crate) frame: MethodDecl,
+}
+impl InstanceInitializerDecl {
+    pub(crate) fn new(body: Block, span: Span) -> Self {
+        Self { original_initializer_context: None, original_initializer: None, frame: MethodDecl {
+            original_type_context: None,
+            name: format!("<instance-initializer:{}:{}>", span.start(), span.end()),
+            rust_name: None, return_type: JavaType::Void,
+            type_params: Vec::new(), type_param_bounds: Vec::new(),
+            throws: Vec::new(), params: Vec::new(), modifiers: Vec::new(),
+            body: Some(body), span,
+        } }
+    }
+    pub fn body(&self) -> &Block { self.frame.body.as_ref().expect("initializer body") }
+    pub(crate) fn body_mut(&mut self) -> &mut Block { self.frame.body.as_mut().expect("initializer body") }
+    pub fn span(&self) -> Span { self.frame.span }
+    /// Callable analysis only. This must never enter a Java method inventory.
+    pub(crate) fn analysis_frame(&self) -> &MethodDecl { &self.frame }
+    pub(crate) fn analysis_frame_mut(&mut self) -> &mut MethodDecl { &mut self.frame }
 }
 
 #[derive(Debug, Clone, PartialEq)]

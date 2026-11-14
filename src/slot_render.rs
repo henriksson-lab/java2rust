@@ -2397,6 +2397,16 @@ pub fn rust_type_for_java_type_with_facts_representations_and_external_index(
     )
 }
 
+/// Existing default Class token backend authority. Name normalization alone
+/// cannot select it over a source owner, hierarchy override or crate mapping.
+pub(crate) fn native_class_token_backend_available(facts: &EffectiveFacts<'_>) -> bool {
+    if !facts.allows_platform_hierarchy_fallback("java.lang.Class") { return false; }
+    if facts.external_rust_crate_mapping_pack_for_type("java.lang.Class").is_some() { return false; }
+    facts.base_facts().external_crate_type_mapping_for("java.lang.Class").is_none_or(|mapping| {
+        mapping.provenance != crate::facts::FactProvenance::UserOverride && mapping.rust_type_name == "JavaClass"
+    })
+}
+
 fn rust_type_for_java_type_with_effective_facts_and_representations(
     ty: &JavaType,
     effective_facts: EffectiveFacts<'_>,
@@ -2503,6 +2513,10 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
     if let JavaType::Named { name, args } = ty
         && crate::stdlib::canonical_external_receiver_type_key(name) == "Class"
     {
+        if let Some(mapped) = external_crate_mapped_named_rust_type(name, args, &effective_facts) { return mapped; }
+        if !native_class_token_backend_available(&effective_facts) {
+            return RustType::Named("compile_error!(\"native Class token backend requires a compatible selected mapping\")".into());
+        }
         let token_ty = args.first().map_or(RustType::Unit, |arg| {
             let token = match arg {
                 JavaType::Wildcard(Some(WildcardBound::Extends(bound)))
@@ -3266,6 +3280,9 @@ pub fn native_java_rust_type_policy_with_effective_facts(
         JavaType::Named { name, args }
             if crate::stdlib::canonical_external_receiver_type_key(name) == "Class" =>
         {
+            if !native_class_token_backend_available(facts) {
+                return NativeJavaRustTypePolicy::UnknownRaw { raw: "compile_error!(\"native Class token backend requires a compatible selected mapping\")".into() };
+            }
             let token_ty = args.first().map_or_else(
                 || RustType::Unit,
                 |arg| class_token_arg_rust_type(arg, facts),
@@ -3478,7 +3495,7 @@ pub(crate) fn native_named_java_rust_type_policy(name: &str) -> NativeNamedJavaR
             ty: RustType::Named("Appendable".into()),
         },
         "java.io.PrintStream" => NativeJavaRustTypePolicy::Direct {
-            ty: RustType::Named("PrintStream".to_string()),
+            ty: RustType::Named("crate::PrintStream".to_string()),
         },
         name if java_exception_like_type_name(name) => NativeJavaRustTypePolicy::Direct {
             ty: RustType::Named("JavaException".to_string()),
@@ -6250,3 +6267,64 @@ mod boxed_boolean_storage_authority_tests {
 #[cfg(test)]
 #[path = "qualified_reader_carrier_tests.rs"]
 mod qualified_reader_carrier_contracts;
+
+#[cfg(test)]
+mod initializer_class_token_contracts {
+    use super::*;
+    use crate::facts::*;
+    fn class(name: &str) -> JavaType { JavaType::Named { name: name.into(), args: vec![JavaType::Wildcard(None)] } }
+    fn render(ty: &JavaType, facts: &FactSet, reps: bool) -> String {
+        let slot = RustSlotShape::for_storage(ty.clone());
+        crate::emit::emit_type(&if reps {
+            rust_type_for_slot_with_facts_and_representations(&slot, facts, &RepresentationPlan::default())
+        } else { rust_type_for_slot_with_facts(&slot, facts) })
+    }
+    fn source_capability(name: &str) -> TypeCapabilityOverride { TypeCapabilityOverride {
+        type_name:name.into(), copy:None, clone:None, string_like:None, sequence_like:None,
+        implements:vec![], extends:None, final_type:None, object_safe_trait:None,
+        provenance:FactProvenance::ParsedSource,
+    } }
+    #[test]
+    fn qualified_native_class_slots_share_literal_marker_and_nullable_shell() {
+        let mut facts=FactSet::default();
+        // An unrelated source leaf is never authority over the exact native owner.
+        facts.type_capability_overrides.push(source_capability("Class"));
+        assert!(native_class_token_backend_available(&EffectiveFacts::new(&facts)));
+        for name in ["java.lang.Class", "JavaLangClass"] {
+            for reps in [false,true] {
+                assert_eq!(render(&class(name),&facts,reps),"JavaClass<()>");
+                assert_eq!(render(&crate::types::nullable_java_type(class(name)),&facts,reps),"Option<JavaClass<()>>");
+            }
+        }
+        for name in ["vendor.Class", "p.Class"] {
+            assert_ne!(crate::stdlib::canonical_external_receiver_type_key(name),"Class");
+            facts.type_capability_overrides.push(source_capability(name));
+            for reps in [false,true] { assert!(!render(&class(name),&facts,reps).starts_with("JavaClass<")); }
+        }
+        facts.type_capability_overrides.push(source_capability("java.lang.Class"));
+        assert!(!native_class_token_backend_available(&EffectiveFacts::new(&facts)));
+        for reps in [false,true] { assert!(!render(&class("java.lang.Class"),&facts,reps).starts_with("JavaClass<")); }
+    }
+    #[test]
+    fn selected_class_backend_mapping_precedes_builtin_token_policy() {
+        let mut facts=FactSet::default();
+        facts.external_crate_type_mapping_facts.push(ExternalCrateTypeMappingFact{
+            type_name:"java.lang.Class".into(),rust_type_name:"SelectedClass".into(),
+            reference_identity_method:None,provenance:FactProvenance::UserOverride,
+        });
+        assert!(!native_class_token_backend_available(&EffectiveFacts::new(&facts)));
+        for reps in [false,true] { assert!(render(&class("java.lang.Class"),&facts,reps).contains("compile_error!")); }
+        facts.external_library_packs.push(ExternalLibraryPackFact {
+            pack_name:"selected-class".into(),package_prefix:"java.lang.Class".into(),
+            mode:ExternalLibraryMode::RustCrateMapping,coverage:ExternalApiCoverage::Mapped,
+            rust_target:Some("selected_class".into()),string_abi:ExternalStringAbi::Utf8,
+            provenance:FactProvenance::UserOverride,
+        });
+        for reps in [false,true] {
+            assert_eq!(render(&class("java.lang.Class"),&facts,reps),"selected_class::SelectedClass<Box<dyn std::any::Any>>");
+        }
+        assert!(!native_class_token_backend_available(&EffectiveFacts::new(&facts)),"literal producer cannot silently construct the default backend for a selected custom ABI");
+        let translated=crate::translate_source_with_facts("class ClassBackendProbe { static Object token(){return String.class;} }",&facts);
+        assert!(translated.rust.contains("native Class literal backend requires a compatible selected mapping"), "literal construction must fail closed instead of constructing the default token for a custom backend");
+    }
+}

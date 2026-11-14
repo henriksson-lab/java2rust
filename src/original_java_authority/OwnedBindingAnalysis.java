@@ -81,6 +81,125 @@ public final class OwnedBindingAnalysis {
             this.trees=trees; this.elements=elements; this.types=types; this.unit=unit;
             source=unit.getSourceFile().getCharContent(true).toString(); positions=trees.getSourcePositions();
         }
+        // A lexical initializer is a real direct BlockTree, never an executable.
+        // Child callables/classes terminate the search even when lexically nested
+        // inside the block. Their TYPE observations belong to their own scopes.
+        final class InitializerScope {
+            final BlockTree block; final ClassTree declaration; final TypeElement owner;
+            final long start,end,classStart,classEnd; final int ordinal;
+            InitializerScope(BlockTree block,ClassTree declaration,TypeElement owner,int ordinal) {
+                this.block=block;this.declaration=declaration;this.owner=owner;this.ordinal=ordinal;
+                start=positions.getStartPosition(unit,block);end=positions.getEndPosition(unit,block);
+                classStart=positions.getStartPosition(unit,declaration);classEnd=positions.getEndPosition(unit,declaration);
+                if(classStart<0||start<classStart||end<=start||classEnd<end||classEnd>source.length())
+                    throw new IllegalStateException("initializer has no exact original span");
+            }
+        }
+        InitializerScope initializerScope(TreePath path) {
+            for(TreePath cursor=path;cursor!=null;cursor=cursor.getParentPath()) {
+                Tree node=cursor.getLeaf();TreePath parent=cursor.getParentPath();
+                if(node instanceof MethodTree||node instanceof LambdaExpressionTree)return null;
+                if(node instanceof BlockTree&&parent!=null&&parent.getLeaf() instanceof ClassTree) {
+                    BlockTree block=(BlockTree)node;if(block.isStatic())return null;
+                    Element actual=trees.getElement(parent);
+                    if(!(actual instanceof TypeElement))throw new IllegalStateException("initializer owner unavailable");
+                    int ordinal=0;boolean found=false;
+                    for(Tree member:((ClassTree)parent.getLeaf()).getMembers()) {
+                        if(!(member instanceof BlockTree)||((BlockTree)member).isStatic())continue;
+                        if(member==block){found=true;break;}ordinal++;
+                    }
+                    if(!found)throw new IllegalStateException("initializer not in exact original owner");
+                    return new InitializerScope(block,(ClassTree)parent.getLeaf(),(TypeElement)actual,ordinal);
+                }
+                if(node instanceof ClassTree)return null;
+            }
+            return null;
+        }
+        @Override public Void visitBlock(BlockTree node,Void value) {
+            InitializerScope scope=initializerScope(getCurrentPath());
+            if(scope!=null&&scope.block==node) {
+                record("INIT_SCOPE",unit.getSourceFile().toUri().toString(),Long.toString(scope.classStart),
+                    Long.toString(scope.classEnd),Long.toString(scope.start),Long.toString(scope.end),
+                    Integer.toString(scope.ordinal),elements.getBinaryName(scope.owner).toString(),
+                    source.substring((int)scope.start,(int)scope.end));
+                // These are real lexical ancestor type-parameter declarations,
+                // not an executable invented for the initializer. In particular
+                // an anonymous class can retain its enclosing callable binder.
+                for(TreePath ancestor=getCurrentPath().getParentPath();ancestor!=null;ancestor=ancestor.getParentPath()) {
+                    Tree declaration=ancestor.getLeaf();
+                    List<? extends TypeParameterTree> parameters;
+                    String kind;
+                    if(declaration instanceof ClassTree) {parameters=((ClassTree)declaration).getTypeParameters();kind="CLASS";}
+                    else if(declaration instanceof MethodTree) {parameters=((MethodTree)declaration).getTypeParameters();kind=((MethodTree)declaration).getReturnType()==null?"CONSTRUCTOR":"METHOD";}
+                    else continue;
+                    long ownerStart=positions.getStartPosition(unit,declaration),ownerEnd=positions.getEndPosition(unit,declaration);
+                    if(ownerStart<0||ownerStart>scope.start||ownerEnd<scope.end)
+                        throw new IllegalStateException("initializer binder owner is not an original lexical ancestor");
+                    for(TypeParameterTree parameter:parameters) {
+                        TreePath path=TreePath.getPath(unit,parameter);Element actual=path==null?null:trees.getElement(path);
+                        if(!(actual instanceof TypeParameterElement)||!(((TypeParameterElement)actual).getGenericElement().equals(trees.getElement(ancestor))))
+                            throw new IllegalStateException("initializer lexical binder has no exact declared element");
+                        long a=positions.getStartPosition(unit,parameter),b=positions.getEndPosition(unit,parameter);
+                        if(a<ownerStart||b<=a||b>ownerEnd)throw new IllegalStateException("initializer lexical binder has no original anchor");
+                        TypeParameterElement binder=(TypeParameterElement)actual;
+                        record("INIT_BINDER",unit.getSourceFile().toUri().toString(),Long.toString(scope.start),Long.toString(scope.end),
+                            Long.toString(a),Long.toString(b),Long.toString(ownerStart),Long.toString(ownerEnd),kind,
+                            owner(binder.getGenericElement())+":"+binder.getSimpleName(),binder.getSimpleName().toString(),source.substring((int)a,(int)b));
+                    }
+                }
+            }
+            return super.visitBlock(node,value);
+        }
+        void emitInitializerType(String role,Tree node) {
+            if(node==null)return;
+            InitializerScope scope=initializerScope(getCurrentPath());if(scope==null)return;
+            long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+            if(a<scope.start||b<=a||b>scope.end)
+                throw new IllegalStateException("initializer TYPE role is not original source");
+            Tree anchor=getCurrentPath().getLeaf();
+            long anchorStart=positions.getStartPosition(unit,anchor),anchorEnd=positions.getEndPosition(unit,anchor);
+            if(anchorStart<scope.start||anchorEnd<anchorStart||anchorEnd>scope.end)
+                throw new IllegalStateException("initializer TYPE role has no exact anchor");
+            TreePath path=TreePath.getPath(unit,node);
+            if(path==null)throw new IllegalStateException("initializer TYPE has no exact tree path");
+            Element actual=trees.getElement(path);
+            String provenance=(role.equals("QUALIFIER")||role.equals("REFERENCE_QUALIFIER"))?
+                (actual instanceof TypeElement||actual instanceof TypeParameterElement?"TYPE":actual instanceof PackageElement?"PACKAGE":"VALUE"):
+                source.substring((int)a,(int)b).equals("var")?"INFERRED":"WRITTEN";
+            if(role.equals("NEW_WRITTEN")&&node instanceof ParameterizedTypeTree
+                    &&((ParameterizedTypeTree)node).getTypeArguments().isEmpty())provenance="WRITTEN_DIAMOND";
+            record("INIT_TYPE",unit.getSourceFile().toUri().toString(),Long.toString(scope.start),Long.toString(scope.end),
+                role,Long.toString(a),Long.toString(b),Long.toString(anchorStart),Long.toString(anchorEnd),source.substring((int)a,(int)b),
+                describeTypeSelection(trees.getTypeMirror(path)),actual==null?"":owner(actual),
+                actual==null?"":actual.getKind().toString(),provenance);
+        }
+        @Override public Void visitTypeCast(TypeCastTree node,Void value) {
+            emitInitializerType("CAST",node.getType());return super.visitTypeCast(node,value);
+        }
+        @Override public Void visitInstanceOf(InstanceOfTree node,Void value) {
+            if(node.getType()!=null)emitInitializerType("INSTANCEOF",node.getType());
+            return super.visitInstanceOf(node,value);
+        }
+        @Override public Void visitNewArray(NewArrayTree node,Void value) {
+            emitInitializerType("ARRAY_ELEMENT",node.getType());return super.visitNewArray(node,value);
+        }
+        @Override public Void visitMemberSelect(MemberSelectTree node,Void value) {
+            emitInitializerType(node.getIdentifier().contentEquals("class")?"CLASS_LITERAL":"QUALIFIER",node.getExpression());
+            return super.visitMemberSelect(node,value);
+        }
+        @Override public Void visitMemberReference(MemberReferenceTree node,Void value) {
+            emitInitializerType("REFERENCE_QUALIFIER",node.getQualifierExpression());
+            if(node.getTypeArguments()!=null)
+                for(Tree argument:node.getTypeArguments())emitInitializerType("REFERENCE_TYPE_ARGUMENT",argument);
+            return super.visitMemberReference(node,value);
+        }
+        @Override public Void visitAnnotation(AnnotationTree node,Void value) {
+            emitInitializerType("ANNOTATION",node.getAnnotationType());return super.visitAnnotation(node,value);
+        }
+        @Override public Void visitMethodInvocation(MethodInvocationTree node,Void value) {
+            for(Tree argument:node.getTypeArguments())emitInitializerType("CALL_TYPE_ARGUMENT",argument);
+            return super.visitMethodInvocation(node,value);
+        }
         String initializerOwner(VariableElement declaration) {
             TreePath path=trees.getPath(declaration);
             if(path==null || path.getCompilationUnit()!=unit || trees.getElement(path)!=declaration)
@@ -147,6 +266,7 @@ public final class OwnedBindingAnalysis {
         }
         String describe(TypeMirror type) {
             if (type == null) return "<none>";
+            if (type.getKind()==TypeKind.ERROR) return "ERROR["+type+"]";
             if (type.getKind()==TypeKind.TYPEVAR) {
                 TypeParameterElement parameter=(TypeParameterElement)((TypeVariable)type).asElement();
                 return "TYPEVAR["+owner(parameter.getGenericElement())+":"+parameter.getSimpleName()+"]";
@@ -213,11 +333,32 @@ public final class OwnedBindingAnalysis {
             String slice=start>=0 && end>=start && end<=source.length() ? source.substring((int)start,(int)end) : "";
             record("BIND",unit.getSourceFile().toUri().toString(),role,Long.toString(start),Long.toString(end),slice,describe(type),owner(declaration),declaration==null?"":declaration.getKind().toString());
         }
+        boolean emitInferredInitializerLocal(VariableTree node,Element actual) {
+            InitializerScope scope=initializerScope(getCurrentPath());if(scope==null)return false;
+            Tree written=node.getType();
+            if(written!=null&&positions.getStartPosition(unit,written)>=scope.start
+                    &&positions.getEndPosition(unit,written)>positions.getStartPosition(unit,written))return false;
+            long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
+            if(!(actual instanceof VariableElement)||a<scope.start||b<=a||b>scope.end)
+                throw new IllegalStateException("inferred initializer declaration lacks exact original anchor");
+            // javac replaces var with a synthesized TypeTree after attribution.
+            // Record the ACTUAL declaration and inferred mirror, never fabricate
+            // a written TYPE range or scan the synthesized type's descendants.
+            record("INIT_TYPE",unit.getSourceFile().toUri().toString(),Long.toString(scope.start),Long.toString(scope.end),
+                "LOCAL_INFERRED",Long.toString(a),Long.toString(b),Long.toString(a),Long.toString(b),
+                source.substring((int)a,(int)b),describeTypeSelection(actual.asType()),owner(actual),
+                actual.getKind().toString(),"INFERRED_DECLARATION");
+            return true;
+        }
         @Override public Void visitVariable(VariableTree node, Void value) {
             Element declaration=trees.getElement(getCurrentPath());
             emit("VARIABLE:"+node.getName(),node.getType(),declaration==null?null:declaration.asType(),declaration);
             emitTypeSelection("VARIABLE:"+node.getName(),node.getType(),declaration==null?null:declaration.asType(),declaration);
             emitFormalSelection(node,declaration);
+            if(emitInferredInitializerLocal(node,declaration)) {
+                scan(node.getModifiers(),value);scan(node.getInitializer(),value);return null;
+            }
+            emitInitializerType("LOCAL",node.getType());
             return super.visitVariable(node,value);
         }
         @Override public Void visitMethod(MethodTree node, Void value) {
@@ -307,6 +448,8 @@ public final class OwnedBindingAnalysis {
                 target.getQualifiedName().toString(),elements.getBinaryName(target).toString(),outcome,methodOwner,methodUri,methodStart,methodEnd,descriptor);
         }
         @Override public Void visitNewClass(NewClassTree node, Void value) {
+            emitInitializerType("NEW_WRITTEN",node.getIdentifier());
+            for(Tree argument:node.getTypeArguments())emitInitializerType("NEW_TYPE_ARGUMENT",argument);
             emit("NEW_INFERRED",node,trees.getTypeMirror(getCurrentPath()),trees.getElement(getCurrentPath()));
             if(node.getClassBody()!=null) {
                 long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);

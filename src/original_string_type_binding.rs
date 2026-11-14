@@ -31,7 +31,10 @@ pub(crate) fn bind_raw_units(units: &mut [(&mut Program, &str)]) -> Vec<String> 
     bind_raw_units_with_original_type_context(units, None)
 }
 
-pub(crate) fn bind_raw_units_with_original_type_context(
+pub(crate) fn bind_raw_units_with_original_type_context(units:&mut[(&mut Program,&str)],binding:Option<OriginalTypeContextBinding<'_>>)->Vec<String>{
+    crate::original_java_authority::bind_original_raw_units(units,binding)
+}
+pub(crate) fn bind_raw_units_implementation(
     units: &mut [(&mut Program, &str)],
     binding: Option<OriginalTypeContextBinding<'_>>,
 ) -> Vec<String> {
@@ -91,6 +94,7 @@ pub(crate) fn bind_raw_units_with_original_type_context(
     let source_names = original_source_type_names(&originals);
     for (index, ((current, _), original)) in units.iter_mut().zip(&originals).enumerate() {
         let selected_unit = selections.as_ref().and_then(|census| census.unit(index));
+        pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
             for canonical in ["java.util.HashSet"] {
@@ -145,9 +149,24 @@ fn bind_platform_nominal_declaration(
             bind_platform_nominal_declaration(current, original, hierarchy, selected_unit, source_names, pending, canonical);
             continue;
         }
+        if matches!(current, Member::InstanceInitializer(init) if init.original_initializer_context.is_some()) { continue; }
+        if matches!(current, Member::InstanceInitializer(_)) {
+            let mut demanded = false;
+            for written in [short, canonical] {
+                if named_type_member_has_demand(current, written) {
+                    demanded = true;
+                    crate::java_type_substitution::bind_original_named_type_member(
+                        current, written, &crate::java_type_substitution::unproved_original_named_type(),
+                    );
+                }
+            }
+            if demanded { pending.push(format!("{canonical} TYPE instance initializer requires its own original TYPE lease in {owner}")); }
+            continue;
+        }
         let member_pending = pending.len();
         let mut candidate = current.clone();
         let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::Platform(canonical));
+        let coverage=selected_unit.map_or_else(||coverage.clone(),|unit|unit.initializer_type_coverage_probe(&coverage,&candidate));
         if !aligned { pending.push(format!("{canonical} TYPE local declaration alignment is unresolved in {owner}")); }
         for written in [short, canonical] {
             let chosen = match original {
@@ -354,6 +373,16 @@ fn bind_declaration(
         // Declaration slots consume only their own complete original receipt.
         // Existing uniform lexical proofs remain a compatible independent route.
         let role = OriginalTypeNameRole::Body;
+        if matches!(item, Member::InstanceInitializer(init) if init.original_initializer_context.is_some()) { continue; }
+        if matches!(item, Member::InstanceInitializer(_)) {
+            // Lane A has a real block and callable analysis, but no verified
+            // initializer TYPE lease. Never borrow the outer uniform proof.
+            if member_has_string(item) || member_has_qualified_string(item) {
+                crate::java_type_substitution::taint_unproved_original_string_member(item);
+                pending.push(format!("instance initializer String TYPE scope requires its own original TYPE lease in {owner}"));
+            }
+            continue;
+        }
         let bare = match original {
             Member::Method(method) => selected(hierarchy, owner, Some(method), None, "String", role),
             Member::Constructor(ctor) => selected(hierarchy, owner, None, Some(ctor), "String", role),
@@ -367,10 +396,11 @@ fn bind_declaration(
         bind_member_declaration_slots(item, original, selected_unit, bare.as_ref(), qualified.as_ref(), source_names, owner, pending);
         let mut candidate = item.clone();
         let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::String);
+        let coverage=selected_unit.map_or_else(||coverage.clone(),|unit|unit.initializer_type_coverage_probe(&coverage,&candidate));
         if !aligned { pending.push(format!("original String TYPE local declaration alignment is unresolved in {owner}")); }
         let anonymous = bind_anonymous_declaration_scopes(&mut candidate, selected_unit, source_names, pending);
         let scoped = !anonymous.is_empty();
-        if unbound_nested_scope_except(original, &anonymous) {
+        if unbound_nested_scope_except(&coverage, &anonymous) {
             if scoped { crate::java_type_substitution::taint_unproved_original_string_residual_scoped(&mut candidate); }
             else { crate::java_type_substitution::taint_unproved_original_string_residual(&mut candidate); }
             pending.push(format!("local or anonymous String TYPE scope requires its own original owner in {owner}"));
@@ -844,6 +874,7 @@ fn bind_anonymous_declaration_scopes(
             unresolved |= local_unresolved;
         }
         let covered = coverage_body.iter().all(|m| {
+            if let Member::InstanceInitializer(init)=m {return crate::original_java_authority::initializer_has_exact_raw_type_binding(init);}
             if !matches!(m, Member::Field(_) | Member::Method(_))
                 || unbound_nested_scope(m) || member_residual_has_string(m) || member_residual_has_qualified_string(m) { return false; }
             let mut opaque = false;

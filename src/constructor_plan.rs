@@ -247,6 +247,7 @@ pub enum ConstructorDelegationPlan<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DelegatedConstructorTrailingStmt<'a> {
+    InstanceInitializer { owner: &'a TypeDecl, initializer: &'a crate::java_ir::InstanceInitializerDecl },
     FieldAssignment {
         field_name: String,
         value: &'a Expr,
@@ -386,6 +387,9 @@ pub(crate) fn instance_field_initializer_statements(
     ty.members
         .iter()
         .filter_map(|member| {
+            if let Member::InstanceInitializer(initializer) = member {
+                return Some(DelegatedConstructorTrailingStmt::InstanceInitializer { owner: ty, initializer });
+            }
             let Member::Field(field) = member else {
                 return None;
             };
@@ -420,6 +424,8 @@ pub(crate) fn instance_field_initializer_statement<'a>(
 /// Deferred lambda and local/anonymous TYPE bodies are not executed here; an
 /// evaluated method-reference receiver and New qualifier/arguments still are.
 pub(crate) fn constructor_requires_ordered_compound_execution(ty: &TypeDecl, body: &Block) -> bool {
+    if ty.members.iter().any(|m| matches!(m, Member::InstanceInitializer(_))) { return true; }
+
     fn expression(value: &Expr) -> bool {
         let mut found = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(value, &mut |expr| {

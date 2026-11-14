@@ -975,7 +975,7 @@ fn plan_storage_strategies_with_provider_requirements(
                 Member::Field(field) => {
                     collect_native_interface_value_type(&field.ty, program, declared, facts, into)
                 }
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     collect_native_interface_value_type(&method.return_type, program, declared, facts, into);
                     for param in &method.params {
                         collect_native_interface_value_type(&param.ty, program, declared, facts, into);
@@ -1507,7 +1507,7 @@ fn source_interfaces_used_as_value_types(
             }
             Stmt::LocalType(local) => local.members.iter().any(|member| match member {
                 Member::Field(field) => mentions(&field.ty, interface),
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     mentions(&method.return_type, interface)
                         || method
                             .params
@@ -1545,7 +1545,7 @@ fn source_interfaces_used_as_value_types(
         for interface in interfaces {
             let referenced = ty.members.iter().any(|member| match member {
                 Member::Field(field) => mentions(&field.ty, interface),
-                Member::Method(method) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                     mentions(&method.return_type, interface)
                         || method
                             .params
@@ -1653,6 +1653,7 @@ fn collect_constructor_inner_identity_requirements(
                     Member::Field(field) if !field.modifiers.contains(&Modifier::Static) => {
                         field.initializer.clone().map(Stmt::Expr)
                     }
+                    Member::InstanceInitializer(init) => Some(Stmt::Block(init.body().clone())),
                     _ => None,
                 })
                 .collect(),
@@ -1761,7 +1762,7 @@ fn block_calls_inner_constructing_self_method(
             return;
         }
         let mut candidates = ty.members.iter().filter_map(|member| {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 return None;
             };
             if method.modifiers.contains(&Modifier::Static) || method.params.len() != args.len() {
@@ -1822,7 +1823,7 @@ fn propagate_inherited_receiver_mutation(
                 .get(&super_ty.name)
                 .is_some_and(|facts| !facts.mutation_provably_absent);
             if super_ty.members.iter().any(|member| {
-                let Member::Method(method) = member else {
+                let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                     return false;
                 };
                 !method.modifiers.contains(&Modifier::Static)
@@ -2650,7 +2651,7 @@ fn collect_constructor_self_publication_requirements(program: &Program, types: &
                 Member::Field(field) if !field.modifiers.contains(&Modifier::Static) => {
                     scan.fields.insert(field.name.clone()); scan.fields.insert(crate::parser::to_snake_case(&field.name));
                 }
-                Member::Method(method) if !method.modifiers.contains(&Modifier::Static) => {
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if !method.modifiers.contains(&Modifier::Static) => {
                     scan.self_calls.insert((method.name.clone(), method.params.len()));
                     scan.self_calls.insert((crate::java_signature::source_method_rust_name(method), method.params.len()));
                 }
@@ -2666,6 +2667,9 @@ fn collect_constructor_self_publication_requirements(program: &Program, types: &
             {
                 let alias = scan.expression(value, &mut BTreeMap::new()); scan.needs_header |= alias; scan.writes_self = true;
             }
+        }
+        for member in &ty.members {
+            if let Member::InstanceInitializer(init) = member { scan.block(init.body(), &mut BTreeMap::new()); }
         }
         for member in &ty.members {
             if let Member::Constructor(ctor) = member && let Some(body) = &ctor.body {
@@ -2699,7 +2703,7 @@ fn collect_type_facts(
     };
     let needs_identity_dispatch = ty.members.iter().any(|member| {
         matches!(member,
-        Member::Method(method) if method.body.as_ref().is_some_and(&implicit_identity_body))
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if method.body.as_ref().is_some_and(&implicit_identity_body))
     })
         || crate::inherited_members::inherited_instance_method_refs_for_type(ty, program)
             .into_iter()
@@ -2744,7 +2748,7 @@ fn collect_type_facts(
                     }
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(name) = declared_type_name(&method.return_type, &ty.name, declared)
                     && let Some(facts) = into.get_mut(&name)
                 {
@@ -2800,7 +2804,7 @@ fn collect_type_facts(
                             );
                         }
                     });
-                    collect_block_facts(body, ty, program, declared, false, &mut locals, into);
+                    collect_block_facts(body, ty, program, declared, matches!(member, Member::InstanceInitializer(_)), &mut locals, into);
                 }
             }
             Member::Constructor(constructor) => {
@@ -3084,7 +3088,7 @@ fn native_sequence_source_actual_type(
             if let Some(decl)=source_type_decl(program,&call.declaring_type,declared)
                 && let JavaType::Named {name,args}=returned
                 && args.is_empty() && !name.contains('.')
-                && (decl.type_params.contains(name) || decl.members.iter().any(|m|matches!(m,Member::Method(method) if (method.rust_name.as_deref()==Some(call.rust_name.as_str()) || method.name==call.rust_name) && method.type_params.contains(name))))
+                && (decl.type_params.contains(name) || decl.members.iter().any(|m|matches!(m,Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if (method.rust_name.as_deref()==Some(call.rust_name.as_str()) || method.name==call.rust_name) && method.type_params.contains(name))))
             { return None; }
             call.return_type.clone()
         },
@@ -3116,7 +3120,7 @@ fn source_call_sequence_target_is_binder(call:&crate::java_ir::ResolvedCall,targ
     let JavaType::Named{name,args}=crate::types::without_nullable(target)else{return false;};
     if !args.is_empty()||name.contains('.') {return false;}
     let Some(owner)=source_type_decl(program,&call.declaring_type,declared)else{return false;};
-    owner.type_params.contains(name)||owner.members.iter().any(|m|matches!(m,Member::Method(method) if (crate::java_signature::source_method_rust_name(method)==call.rust_name || method.name==call.rust_name) && method.type_params.contains(name)))
+    owner.type_params.contains(name)||owner.members.iter().any(|m|matches!(m,Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if (crate::java_signature::source_method_rust_name(method)==call.rust_name || method.name==call.rust_name) && method.type_params.contains(name)))
 }
 
 fn record_erased_reference_storage(
@@ -3934,7 +3938,7 @@ fn collect_anonymous_body_facts_from_expr(
                 // handle (0002/0002b).
                 mark_anonymous_capture_aliases(body, owner, declared, locals, into);
                 for member in body {
-                    if let Member::Method(method) = member
+                    if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member
                         && let Some(body) = &method.body
                     {
                         let _method_binders=program.binder_scope(&method.type_params);
@@ -4054,7 +4058,7 @@ fn mark_anonymous_field_member_mutations(
         }
     }
     for method in members.iter().filter_map(|member| match member {
-        Member::Method(method) => method.body.as_ref(),
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref(),
         _ => None,
     }) {
         visit_block(method, &fields, into);
@@ -4073,7 +4077,7 @@ fn mark_anonymous_capture_aliases(
     into: &mut BTreeMap<String, TypeStorageFacts>,
 ) {
     for member in members {
-        if let Member::Method(method) = member
+        if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member
             && let Some(body) = &method.body
         {
             let mut bound = method
@@ -4797,7 +4801,7 @@ mod tests {
 
     #[test]
     fn storage_strategy_simple_owner_uses_same_package_before_first_simple_match() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -4848,7 +4852,7 @@ mod tests {
 
     #[test]
     fn source_subtype_reachability_prefers_same_package_super_edge() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![

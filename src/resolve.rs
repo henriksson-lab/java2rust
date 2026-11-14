@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 mod inference_capture;
 mod native_optional;
-pub(crate) use native_optional::normalize_units as normalize_native_optional_units;
+pub(crate) use native_optional::{normalize_units as normalize_native_optional_units,normalize_units_implementation as normalize_native_optional_units_implementation};
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::diagnostics::DiagnosticBag;
@@ -40,6 +40,53 @@ pub struct ResolvedProgram {
 /// declaration identity. This inventory never admits a qualified external
 /// name by its leaf, and it says nothing about an inner constructor's outer
 /// instance or generic argument bindings.
+/// A body-local TYPE selected at an actual declaration statement. This does
+/// not certify its Rust body, representation, or native backend.
+#[derive(Debug,Clone)]
+pub(crate) struct ActiveLocalTypeBinding { raw:String, owner:String }
+impl ActiveLocalTypeBinding {
+    pub(crate) fn raw(&self)->&str{&self.raw}
+    pub(crate) fn owner(&self)->&str{&self.owner}
+}
+
+/// Caller-specific Java TYPE prefixes, separate from emission/convenience aliases.
+/// Only the source symbol selector can construct this namespace product.
+#[derive(Debug,Clone)]
+pub(crate) struct ScopedTypePrefixBindings {
+    selected: std::collections::BTreeMap<String,Option<String>>,
+    value_prefixes: HashSet<String>,
+    // Immutable declaration metadata only; ProgramSymbols never retains a TypeEnv.
+    symbols: std::sync::Arc<ProgramSymbols>,
+    lexical_owner: String,
+}
+impl ScopedTypePrefixBindings {
+    pub(crate) fn get(&self,name:&str)->Option<Option<&str>> {
+        self.selected.get(name).map(|owner|owner.as_deref())
+    }
+    pub(crate) fn is_value_prefix(&self,name:&str)->bool{self.value_prefixes.contains(name)}
+    pub(crate) fn is_source_owner(&self,owner:&str)->bool{self.symbols.current_original_type_owner(owner).is_some()}
+    pub(crate) fn source_type_owner(&self,receiver:&Expr,env:&TypeEnv)->Option<String>{
+        source_static_type_receiver(receiver,&self.lexical_owner,&self.symbols,env)
+    }
+    pub(crate) fn committed_source_static_call(&self,call:&ResolvedCall)->bool{
+        call.kind==CallKind::Static && call.invocation.is_some()
+            && call.invocation_is_consistent() && self.is_source_owner(&call.declaring_type)
+    }
+    pub(crate) fn source_static_field(&self,receiver:&Expr,name:&str,env:&TypeEnv)->Option<SourceStaticFieldSelection>{
+        self.symbols.select_source_static_field(receiver,name,&self.lexical_owner,env)
+    }
+}
+
+/// Exact selected SOURCE VALUE field. This grants declaration/type authority,
+/// never an allocation, header, or copy permission.
+#[derive(Debug,Clone)]
+pub(crate) struct SourceStaticFieldSelection {
+    pub(crate) declaring_owner:String,
+    pub(crate) java_name:String,
+    pub(crate) java_type:JavaType,
+    pub(crate) storage_key_unique:bool,
+}
+
 pub(crate) struct SourceTypeIdentityAliases {
     pub aliases: std::collections::BTreeMap<String, Option<String>>,
     pub inherited: HashMap<String, String>,
@@ -57,6 +104,14 @@ fn source_nested_simple_name(ty:&TypeDecl)->&str {
         ty.source_names.as_ref().unwrap().canonical.rsplit('.').next().unwrap()
     }else{ty.name.rsplit('.').next().unwrap_or(&ty.name)}
 }
+fn source_owned_raw_member_name<'a>(parent:&TypeDecl,child:&'a TypeDecl)->Option<&'a str>{
+    let names=child.source_names.as_ref()?;let parent_names=parent.source_names.as_ref()?;
+    let id=names.original_declaration.as_ref()?;let parent_id=parent_names.original_declaration.as_ref()?;
+    (id.matches_declaration_span(child.span)&&parent_id.matches_declaration_span(parent.span)&&id.is_direct_type_child_of(parent_id)
+        &&names.canonical.strip_suffix(&format!(".{}",id.original_name()))==Some(parent_names.canonical.as_str()))
+        .then(||id.original_name())
+}
+
 fn nested_source_symbol_key(parent:&str,ty:&TypeDecl)->String {
     source_string_platform_collision_binary(ty).map(str::to_owned).unwrap_or_else(||format!("{parent}.{}",source_nested_simple_name(ty)))
 }
@@ -87,7 +142,7 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         if source_string_platform_collision_binary(ty).is_some(){own.retain(|name|name!="java.lang.String");}
         own.sort(); own.dedup();
         for alias in &own { add(aliases, alias.clone(), Some(ty.name.clone())); }
-        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => Some((source_nested_simple_name(t).to_string(),t.name.clone())), _=>None }).collect();
+        let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => source_owned_raw_member_name(ty,t).map(|raw|(raw.to_string(),t.name.clone())), _=>None }).collect();
         decls.push(Decl {platform_string_collision:source_string_platform_collision_binary(ty).is_some(),lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
         for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),decls,aliases);}}
     }
@@ -163,11 +218,34 @@ pub(crate) fn resolve_qualified_source_alias<'a>(name: &str, lookup: &impl Fn(&s
     lookup(&format!("{owner}.{member}"))
 }
 
+// Diagnostic-only shared sink. It never participates in owner selection.
+pub(crate) fn trace_field_owner_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(||
+        std::env::var_os("NEW_JAVA2RUST_TRACE_FIELD_RECEIVERS").is_some());
+    *ENABLED
+}
+pub(crate) fn trace_field_owner_stage(stage: &str, details: std::fmt::Arguments<'_>) {
+    if !trace_field_owner_enabled() { return; }
+    static RECORDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let index = RECORDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if index < 128 {
+        eprintln!("new_java2rust_field_owner\t{stage}\t{details}");
+    } else if index == 128 {
+        eprintln!("new_java2rust_field_owner\ttruncated\tlimit=128");
+    }
+}
+fn compact_field_owner_name(name: &str) -> String { name.chars().take(160).collect() }
+std::thread_local! {
+    // Match only the next real membership query on this thread. No SourceSymbols
+    // or source Arc is retained; unmatched next queries discard the observation.
+    static FIELD_OWNER_NEXT_MEMBERSHIP: std::cell::RefCell<Option<(usize, String)>> = const { std::cell::RefCell::new(None) };
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceSymbols {
     native_optional_units_canonical: bool,
     prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
-    symbols: ProgramSymbols,
+    symbols: std::sync::Arc<ProgramSymbols>,
     type_parameter_catalog: crate::scoped_type_parameters::BinderCatalog,
     abi_naming: source_abi::Naming,
 }
@@ -359,8 +437,60 @@ impl SourceSymbols {
         Ok(CurrentPreparedSourceAliases { program: current, aliases })
     }
 
+    /// Exact direct member TYPE bindings in the caller's lexical source frame.
+    /// Imported aliases and unrelated nested declarations do not enter this map.
+    pub(crate) fn lexical_source_type_aliases(&self, current_type: &str) -> Vec<(String, String)> {
+        self.symbols.lexical_source_type_aliases(current_type)
+    }
+
+    pub(crate) fn scoped_type_prefix_bindings(&self,current_type:&str,imports:&[crate::java_ir::ImportDecl])->Option<std::sync::Arc<ScopedTypePrefixBindings>> {
+        self.symbols.scoped_type_prefix_bindings(current_type,imports)
+    }
+
+    /// Lexical VALUE/TYPE environment for one exact current instance initializer.
+    /// This publishes no operation, body, constructor, or representation authority.
+    pub(crate) fn construction_initializer_type_env(
+        &self, owner: &TypeDecl, init: &crate::java_ir::InstanceInitializerDecl,
+        current: &Program,
+    ) -> Option<TypeEnv> {
+        let scope = crate::original_java_authority::current_initializer_scope(current, owner, init)?;
+        let selected = self.symbols.current_original_type_owner(&owner.name)?;
+        if selected != owner.name { return None; }
+        let original = crate::parser::parse_java_source(&scope.source());
+        let mut env = collect_field_env(owner, &self.symbols);
+        env.bind_this_type(owner);
+        insert_scoped_type_param_bounds(&mut env, &owner.type_params, &owner.type_param_bounds);
+        // Import syntax comes from the exact scope's original unit, never a
+        // merged Program or an enclosing method/constructor frame.
+        let bindings = self.symbols.scoped_type_prefix_bindings(&owner.name, &original.program.imports)?;
+        env.set_scoped_type_prefix_bindings(bindings);
+        scope.install_aliases(&mut env);
+        Some(env)
+    }
+
+    /// Declaration identity for a tree already admitted by its emission recipe.
+    /// This publishes no body, allocation, constructor, or Java lookup permission.
+    pub(crate) fn emitted_local_declaration_identity(&self,ty:&TypeDecl)->Option<crate::original_java_authority::OriginalDeclarationId>{
+        let owner=self.symbols.current_original_type_owner(&ty.name)?;
+        if self.symbols.kind_by_type.get(owner)!=Some(&ty.kind)
+            || self.symbols.type_params_by_type.get(owner)!=Some(&ty.type_params)
+            || self.symbols.type_param_bounds_by_type.get(owner)!=Some(&ty.type_param_bounds){return None;}
+        self.symbols.original_declarations_by_type.get(owner).filter(|id|id.matches_declaration_span(ty.span)).cloned()
+    }
+
+    pub(crate) fn active_local_type_binding(&self,local:&TypeDecl,current_type:&str,callable:Option<(usize,usize)>)->Option<ActiveLocalTypeBinding>{
+        self.symbols.active_local_type_binding(local,current_type,callable?)
+    }
+
     pub(crate) fn has_source_type(&self, owner: &str) -> bool {
-        self.symbols.source_type_kind(owner).is_some()
+        let result = self.symbols.source_type_kind(owner).is_some();
+        if trace_field_owner_enabled() {
+            let pending = FIELD_OWNER_NEXT_MEMBERSHIP.with(|pending| pending.borrow_mut().take());
+            if pending.is_some_and(|(symbols, name)| symbols == self as *const Self as usize && name == owner) {
+                trace_field_owner_stage("has-source-type", format_args!("owner={:?} result={result}", compact_field_owner_name(owner)));
+            }
+        }
+        result
     }
 
     pub(crate) fn normalize_type_parameters(&self, program: &mut Program) {
@@ -380,12 +510,9 @@ impl SourceSymbols {
         let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(target) else {
             return None;
         };
-        let owner = env.static_type_alias(&name).unwrap_or(&name);
-        let ty = JavaType::Named {
-            name: self.symbols.source_type_name(owner).to_string(),
-            args,
-        };
-        let constructors = self.symbols.constructors_for_new(owner, current_type);
+        let owner=self.symbols.source_type_name_in_body(&name,current_type,env)?;
+        let ty = JavaType::Named {name:owner.clone(),args};
+        let constructors=self.symbols.constructors_for_new_in_body(&name,current_type,env);
         resolve_same_class_constructor(inputs, &constructors, &self.symbols, facts, Some(&ty), env)
             .ok()
             .flatten()
@@ -449,8 +576,12 @@ impl SourceSymbols {
         &self, receiver: &Expr, current_type: &str, field_environment_owner: &str,
         env: &TypeEnv, imports: &[crate::java_ir::ImportDecl],
     ) -> Option<String> {
+        let mut trace_written = None;
+        let mut trace_reason = "no-type-owner";
+        let selected = (|| {
         let parts = field_access_segments(receiver)?;
         let written = parts.join(".");
+        if trace_field_owner_enabled() { trace_written = Some(compact_field_owner_name(&written)); }
         let root = written.split('.').next()?;
         let lexical_field = self.symbols.lexical_type_scope(current_type).iter()
             .any(|owner| self.has_exact_source_value_field(owner, root));
@@ -475,40 +606,55 @@ impl SourceSymbols {
         // when the declaring lexical source field scope is complete.
         let child_only_field = !same_field_scope && complete_field_scope
             && self.has_exact_source_value_field(field_environment_owner, root);
-        if env.local_type(root).is_some() || lexical_field
+        if env.scoped_type_prefix_bindings().is_some_and(|scope|scope.is_value_prefix(root)) || env.local_type(root).is_some() || lexical_field
             || (env.field_type_exact(root).is_some() && !child_only_field)
-            || env.is_type_parameter_name(root) { return None; }
+            || env.is_type_parameter_name(root) { trace_reason = "value-or-binder-prefix"; return None; }
         // A member type of the current/enclosing declaration shadows imports.
         // The symbol table includes only certified inherited member aliases.
-        let lexical = self.symbols.lexical_source_type_name(root, current_type);
+        let lexical = env.active_local_type_owner(root).map(str::to_string).or_else(||self.symbols.lexical_source_type_name(root,current_type));
+        if env.local_type_prefix_blocks(root) && env.active_local_type_owner(root).is_none(){trace_reason="unproved-local-type-prefix";return None;}
         let imported = imports.iter().filter(|import| !import.is_static
             && !import.is_wildcard && import.path.rsplit('.').next() == Some(root))
             .map(|import| import.path.as_str()).collect::<std::collections::BTreeSet<_>>();
-        if lexical.is_none() && imported.len() > 1 { return None; }
-        let selected_root = lexical.or_else(|| imported.first().map(|owner| (*owner).to_string()))
-            .or_else(|| {
-                let owner = self.symbols.source_type_name(current_type);
-                let package = self.symbols.package_by_owner.get(owner)?;
-                self.symbols.top_level_by_package.get(&(package.clone(), root.to_string()))?.clone()
-            })
-            .or_else(|| env.static_type_alias(root).filter(|owner|
-                self.symbols.source_type_kind(owner).is_none()).map(str::to_string))
-            // A fully qualified external path keeps its exact spelling. This
-            // does not grant a native model or source declaration capability.
-            .or_else(|| written.contains('.').then(|| root.to_string()))?;
-        let mut selected = self.symbols.source_type_name(&selected_root).to_string();
-        for segment in written.split('.').skip(1) {
-            // A selected type's value field begins an expression path, not a
-            // nested-type path, even if a declaration has the same spelling.
-            if self.has_exact_source_value_field(&selected, segment) {
-                return None;
-            }
-            let source_prefix = self.symbols.source_type_kind(&selected).is_some();
-            let next = self.symbols.source_type_name(&format!("{selected}.{segment}")).to_string();
-            if source_prefix && self.symbols.source_type_kind(&next).is_none() { return None; }
-            selected = next;
+        if lexical.is_none() && imported.len() > 1 { trace_reason = "ambiguous-imports"; return None; }
+        let scoped=env.scoped_type_prefix_bindings().and_then(|scope|scope.get(root));
+        if scoped==Some(None){trace_reason="ambiguous-scoped-type-prefix";return None;}
+        let selected_root=env.active_local_type_owner(root).map(str::to_string)
+            .or_else(||scoped.flatten().map(str::to_string)).or(lexical)
+            .or_else(|| imported.first().map(|owner|(*owner).to_string()))
+            .or_else(||{
+                let owner=self.symbols.source_type_name(current_type);let package=self.symbols.package_by_owner.get(owner)?;
+                self.symbols.top_level_by_package.get(&(package.clone(),root.to_string()))?.clone()
+            }).or_else(||(env.scoped_type_prefix_bindings().is_none()).then(||env.static_type_alias(root)).flatten()
+                .filter(|owner|self.symbols.source_type_kind(owner).is_none()).map(str::to_string));
+        let mut package_prefix=selected_root.is_none();
+        let mut selected=if let Some(owner)=selected_root{self.symbols.source_type_name(&owner).to_string()}
+            else if written.contains('.'){root.to_string()}else{return None;};
+        for segment in written.split('.').skip(1){
+            if !package_prefix&&self.has_exact_source_value_field(&selected,segment){trace_reason="selected-value-field-prefix";return None;}
+            let source_prefix=!package_prefix&&self.symbols.source_type_kind(&selected).is_some();
+            let written_next=format!("{selected}.{segment}");
+            let candidate=(!package_prefix).then(||self.symbols.member_type_owner(&selected,segment)).flatten()
+                .unwrap_or_else(||self.symbols.source_type_name(&written_next).to_string());
+            if package_prefix&&self.symbols.is_body_local_type(&candidate){selected=written_next;continue;}
+            if source_prefix&&self.symbols.source_type_kind(&candidate).is_none(){trace_reason="missing-nested-source-type";return None;}
+            if self.symbols.source_type_kind(&candidate).is_some(){package_prefix=false;}
+            selected=candidate;
         }
+        trace_reason = "selected";
         Some(selected)
+        })();
+        if trace_field_owner_enabled() {
+            trace_field_owner_stage("selected-owner", format_args!(
+                "lexical={:?} physical={:?} written={trace_written:?} imports={} static_imports={} result={:?} reason={trace_reason}",
+                compact_field_owner_name(current_type), compact_field_owner_name(field_environment_owner),
+                imports.len(), imports.iter().filter(|i| i.is_static).count(),
+                selected.as_deref().map(compact_field_owner_name),
+            ));
+            FIELD_OWNER_NEXT_MEMBERSHIP.with(|pending| *pending.borrow_mut() = selected.as_ref()
+                .map(|owner| (self as *const Self as usize, owner.clone())));
+        }
+        selected
     }
 
     /// Relate a SAM invocation value to its declaring interface's type
@@ -742,25 +888,47 @@ impl SourceValueFieldStaticness {
 /// Building `ExternalFactLookupIndex` is proportional to the complete external
 /// surface. Rebuilding it for every nested expression made resolution
 /// effectively quadratic for large dependency packs such as HTSJDK.
+#[derive(Clone)]
 struct ResolverExternalFacts<'a> {
     facts: &'a FactSet,
-    lookup: ExternalFactLookupIndex<'a>,
+    lookup: Arc<ExternalFactLookupIndex<'a>>,
+    initializer_permit:Option<Arc<crate::original_java_authority::ResolverInitializerPermit>>,
+    initializer_scope:Option<crate::original_java_authority::ResolverInitializerScope>,
     static_member_imports: HashMap<String, Option<String>>,
     type_imports: HashMap<String, Option<String>>,
+    type_prefix_imports: Vec<crate::java_ir::ImportDecl>,
 }
 
 impl<'a> ResolverExternalFacts<'a> {
+    fn with_initializer_permit(mut self,permit:Arc<crate::original_java_authority::ResolverInitializerPermit>)->Self {self.initializer_permit=Some(permit);self}
+    fn initializer_prefix_bindings(&self,symbols:&Arc<ProgramSymbols>,owner:&str)->Option<Arc<ScopedTypePrefixBindings>>{
+        // Ambient import rows are not initializer authority. Only the exact
+        // validated initializer scope supplies this declaration TYPE product.
+        let scope=self.initializer_scope.as_ref()?;
+        symbols.scoped_type_prefix_bindings(owner,scope.imports())
+    }
+    fn for_initializer(&self,owner:Option<&crate::original_java_authority::ResolverInitializerOwner>,init:&crate::java_ir::InstanceInitializerDecl)->Option<Self>{
+        let scope=self.initializer_permit.as_ref()?.scope(owner?,init)?;
+        let imports=scope.imports().to_vec();
+        let mut result=self.clone();result.static_member_imports.clear();result.type_imports.clear();
+        result.initializer_scope=Some(scope);Some(result.with_import_rows(&imports))
+    }
+
     fn new(facts: &'a FactSet) -> Self {
         Self {
             facts,
-            lookup: facts.external_lookup_index(),
+            lookup: Arc::new(facts.external_lookup_index()),
+            initializer_permit:None,initializer_scope:None,
             static_member_imports: HashMap::new(),
             type_imports: HashMap::new(),
+            type_prefix_imports: Vec::new(),
         }
     }
 
-    fn with_imports(mut self, program: &Program) -> Self {
-        for import in &program.imports {
+    fn with_imports(self, program: &Program) -> Self {self.with_import_rows(&program.imports)}
+    fn with_import_rows(mut self, imports:&[crate::java_ir::ImportDecl])->Self {
+        self.type_prefix_imports=imports.to_vec();
+        for import in imports {
             if !import.is_static && !import.is_wildcard {
                 if let Some((_, simple)) = import.path.rsplit_once('.') {
                     self.type_imports.entry(simple.to_string())
@@ -996,7 +1164,7 @@ fn source_symbols_from_program_mode(
     SourceSymbols {
         native_optional_units_canonical: canonical,
         prepared_original_types,
-        symbols,
+        symbols: std::sync::Arc::new(symbols),
         type_parameter_catalog,
         abi_naming,
     }
@@ -1039,7 +1207,8 @@ fn prepare_symbol_declaration_surface(program:&mut Program){
 /// Deliberately does **not** call `qualify_nested_type_names`: these programs
 /// are looked up by the names they already carry, and requalifying them would
 /// change lookups rather than names.
-pub fn assign_rust_names_to_context_program(program: &mut Program) {
+pub fn assign_rust_names_to_context_program(program: &mut Program) {crate::original_java_authority::assign_initializer_context_names(program);}
+pub(crate) fn assign_rust_names_to_context_program_implementation(program: &mut Program) {
     materialize_inherited_interface_contracts(program);
     let mut diagnostics = DiagnosticBag::new();
     let mut program_counts = ProgramMethodCounts::new();
@@ -1097,12 +1266,14 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
     resolve_program_after_original_type_interpretation(program.clone(), diagnostics, source_symbols, external_facts)
 }
 
-fn resolve_program_after_original_type_interpretation(
-    mut program: Program,
-    mut diagnostics: DiagnosticBag,
-    source_symbols: &SourceSymbols,
-    external_facts: &FactSet,
-) -> ResolvedProgram {
+fn resolve_program_after_original_type_interpretation(program:Program,diagnostics:DiagnosticBag,source_symbols:&SourceSymbols,external_facts:&FactSet)->ResolvedProgram {
+    crate::original_java_authority::resolve_initializer_program(program,diagnostics,source_symbols,external_facts)
+}
+/// Actual declaration preparation, executed only by the initializer transport
+/// entry before it captures current AST addresses for call resolution.
+pub(crate) fn prepare_resolver_declarations_implementation(
+    mut program:&mut Program,mut diagnostics:&mut DiagnosticBag,source_symbols:&SourceSymbols,
+){
     source_symbols.normalize_type_parameters(&mut program);
     if !source_symbols.native_optional_units_canonical { normalize_native_optional_units(&mut [&mut program]); }
     crate::class_initialization::materialize(&mut program);
@@ -1131,7 +1302,17 @@ fn resolve_program_after_original_type_interpretation(
     for ty in &mut program.types {
         assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, symbols, Some(&abi_naming));
     }
-    let external_facts = ResolverExternalFacts::new(external_facts).with_imports(&program);
+}
+
+pub(crate) fn resolve_program_after_original_type_interpretation_implementation(
+    mut program: Program,
+    mut diagnostics: DiagnosticBag,
+    source_symbols: &SourceSymbols,
+    external_facts: &FactSet,
+    initializer_permit:Arc<crate::original_java_authority::ResolverInitializerPermit>,
+) -> ResolvedProgram {
+    let symbols=&source_symbols.symbols;
+    let external_facts = ResolverExternalFacts::new(external_facts).with_imports(&program).with_initializer_permit(initializer_permit);
     let mut resolver_facts = FactSet::default();
     for ty in &mut program.types {
         resolve_type_calls(
@@ -1648,7 +1829,7 @@ fn assign_local_binding_ids_for_type(ty: &mut TypeDecl) {
 fn assign_local_binding_ids_for_members(members: &mut [Member]) {
     for member in members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let mut occurrences = HashMap::new();
                 for param in &mut method.params {
                     param.binding = Some(next_binding_id(
@@ -2179,7 +2360,7 @@ fn rewrite_type_decl_references(
                     qualify_nested_expr_types(initializer, direct_nested, captured_type_params);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let member_aliases =
                     aliases_outside_type_parameter_scope(direct_nested, &method.type_params);
                 let direct_nested = member_aliases.as_ref();
@@ -2450,7 +2631,7 @@ fn qualify_nested_expr_types(
                                 );
                             }
                         }
-                        Member::Method(method) => {
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                             qualify_nested_java_type(
                                 &mut method.return_type,
                                 direct_nested,
@@ -2817,7 +2998,7 @@ fn insert_resolver_parameter_types(env: &mut TypeEnv, params: &[Param]) {
 
 fn resolve_type_calls(
     ty: &mut TypeDecl,
-    symbols: &ProgramSymbols,
+    symbols: &std::sync::Arc<ProgramSymbols>,
     diagnostics: &mut DiagnosticBag,
     facts: &mut FactSet,
     external_facts: &ResolverExternalFacts<'_>,
@@ -2825,6 +3006,11 @@ fn resolve_type_calls(
     let methods = symbols.methods_for_hierarchy(&ty.name);
     let constructors = symbols.constructors_for(&ty.name);
     let mut fields = collect_field_env(ty, symbols);
+    let initializer_fields=fields.clone();
+    let initializer_owner=external_facts.initializer_permit.as_ref().and_then(|permit|permit.owner_for_type(ty));
+    for (raw, owner) in symbols.lexical_source_type_aliases(&ty.name) {
+        fields.insert_static_type_alias(raw, owner);
+    }
     // Declaration type rewriting alone does not bind an expression receiver
     // such as an explicitly imported Nested.from(...). Carry that unit's
     // unambiguous source imports into the same lexical namespace as locals,
@@ -2833,8 +3019,11 @@ fn resolve_type_calls(
         if let Some(owner) = owner
             && symbols.source_type_kind(owner).is_some()
         {
-            fields.insert_static_type_alias(alias.clone(), symbols.source_type_name(owner));
+            fields.insert_static_type_alias_if_absent(alias.clone(), symbols.source_type_name(owner));
         }
+    }
+    if let Some(bindings)=symbols.scoped_type_prefix_bindings(&ty.name,&external_facts.type_prefix_imports) {
+        fields.set_scoped_type_prefix_bindings(bindings);
     }
     for member in &mut ty.members {
         match member {
@@ -2880,9 +3069,26 @@ fn resolve_type_calls(
                     );
                 }
             }
+            Member::InstanceInitializer(init)=>{
+                let scoped=external_facts.for_initializer(initializer_owner.as_ref(),init);
+                if (init.original_initializer_context.is_some()||external_facts.initializer_permit.as_ref().is_some_and(|permit|permit.has_verified_program()))&&scoped.is_none(){
+                    diagnostics.error("original_initializer_type_scope_pending","initializer TYPE roles lack their exact current resolver scope");
+                    continue;
+                }
+                let external=scoped.as_ref().unwrap_or(external_facts);
+                let mut env=initializer_fields.clone();
+                // Declaration TYPE bindings use this exact validated initializer
+                // import context; never an enclosing constructor/method frame.
+                if let Some(bindings)=external.initializer_prefix_bindings(symbols,&ty.name){env.set_scoped_type_prefix_bindings(bindings);}
+                insert_scoped_type_param_bounds(&mut env,&ty.type_params,&ty.type_param_bounds);
+                if let Some(scope)=&external.initializer_scope {scope.install_aliases(&mut env);}
+                let member=init.analysis_frame().name.clone();
+                resolve_block_calls(init.body_mut(),&ty.name,symbols,&methods,constructors,&mut env,diagnostics,facts,external,Some(&member),None);
+            }
             Member::Method(method) => {
                 if let Some(body) = &mut method.body {
                     let mut env = fields.clone();
+                    env.set_callable_type_scope_span(Some((method.span.start(),method.span.end())));
                     insert_scoped_type_param_bounds(
                         &mut env,
                         &ty.type_params,
@@ -2912,6 +3118,7 @@ fn resolve_type_calls(
             Member::Constructor(ctor) => {
                 if let Some(body) = &mut ctor.body {
                     let mut env = fields.clone();
+                    env.set_callable_type_scope_span(Some((ctor.span.start(),ctor.span.end())));
                     insert_scoped_type_param_bounds(
                         &mut env,
                         &ty.type_params,
@@ -3451,6 +3658,14 @@ struct ProgramSymbols {
     // external parent edges. A global simple-name alias is not this proof.
     original_native_parent_names: Vec<(crate::original_java_authority::OriginalDeclarationId, usize, String)>,
     original_declarations_by_type: HashMap<String, crate::original_java_authority::OriginalDeclarationId>,
+    // Raw original Java member names belong to one direct lexical owner.
+    // They are never a batch-wide convenience/unique-leaf lookup.
+    raw_member_types: HashMap<String, std::collections::BTreeMap<String, Option<String>>>,
+    body_local_type_roots: HashSet<String>,
+    active_original_type_index: Option<Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
+    original_declaration_conflicts: HashSet<String>,
+    // Immutable association lease; every query also revalidates the current inventory.
+    original_owner_associations: HashMap<String, crate::original_java_authority::OriginalDeclarationId>,
     // Java source aliases only; excludes canonical_type_names Rust conveniences.
     original_signature_owners: HashMap<String, String>,
     // Unique current declaration association, not an inferred signature/body guess.
@@ -3503,6 +3718,11 @@ impl ProgramSymbols {
                 symbols.canonical_type_names.remove(&alias);
             }
         }
+        // Save the exact initially unambiguous owner/identity association. This
+        // lease is not proof that a cloned current inventory is still unchanged.
+        symbols.original_owner_associations = symbols.original_declarations_by_type.iter()
+            .filter(|(owner, id)| !symbols.original_declaration_conflicts.contains(*owner) && symbols.original_declarations_by_type.values().filter(|other| *other == *id).count() == 1)
+            .map(|(owner, id)| (owner.clone(), id.clone())).collect();
         symbols.canonicalize_source_hierarchy();
         symbols.rebuild_hierarchy_indexes();
         symbols
@@ -3575,8 +3795,11 @@ impl ProgramSymbols {
     }
 
     fn collect_type(&mut self, ty: &TypeDecl, outer: Option<&TypeDecl>) {
-        if let Some(id) = ty.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) {
-            self.original_declarations_by_type.insert(ty.name.clone(), id.clone());
+        let original=ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()).filter(|id|id.matches_declaration_span(ty.span)).cloned()
+            .or_else(||self.active_original_type_index.as_ref().and_then(|index|index.named_type_declaration_at(ty.span)).cloned());
+        if let Some(id)=original {
+            if self.original_declarations_by_type.get(&ty.name).is_some_and(|previous|previous!=&id){self.original_declaration_conflicts.insert(ty.name.clone());}
+            self.original_declarations_by_type.insert(ty.name.clone(),id);
         }
         let methods = collect_method_symbols(ty);
         for member in &ty.members {
@@ -3623,6 +3846,19 @@ impl ProgramSymbols {
             }
         }
         if let Some(outer) = outer {
+            if let (Some(id),Some(parent_id))=(self.original_declarations_by_type.get(&ty.name),self.original_declarations_by_type.get(&outer.name))
+                && ty.compiler_anonymous_origin.is_none() && id.is_direct_type_child_of(parent_id)
+                && id.matches_declaration_span(ty.span) && parent_id.matches_declaration_span(outer.span)
+                && match (&ty.source_names,&outer.source_names){
+                    (Some(names),Some(parent_names))=>names.canonical.rsplit('.').next()==Some(id.original_name())
+                        && names.canonical.strip_suffix(&format!(".{}",id.original_name()))==Some(parent_names.canonical.as_str()),
+                    _=>self.active_original_type_index.is_some(), // exact original local declaration, no invented canonical name
+                }
+            {
+                let slot = self.raw_member_types.entry(outer.name.clone()).or_default()
+                    .entry(id.original_name().to_string()).or_insert_with(|| Some(ty.name.clone()));
+                if slot.as_deref() != Some(ty.name.as_str()) { *slot = None; }
+            }
             self.outer_by_type
                 .insert(ty.name.clone(), outer.name.clone());
             let outer_aliases = self
@@ -3685,12 +3921,18 @@ impl ProgramSymbols {
             match member {
                 Member::Method(method) => {
                     if let Some(body) = &method.body {
-                        self.collect_local_types_from_block(body, ty);
+                        let previous=self.active_original_type_index.clone();
+                        self.active_original_type_index=method.original_type_context.clone();
+                        self.collect_local_types_from_block(body,ty);
+                        self.active_original_type_index=previous;
                     }
                 }
                 Member::Constructor(constructor) => {
                     if let Some(body) = &constructor.body {
-                        self.collect_local_types_from_block(body, ty);
+                        let previous=self.active_original_type_index.clone();
+                        self.active_original_type_index=constructor.original_type_context.clone();
+                        self.collect_local_types_from_block(body,ty);
+                        self.active_original_type_index=previous;
                     }
                 }
                 _ => {}
@@ -3706,7 +3948,7 @@ impl ProgramSymbols {
 
     fn collect_local_types_from_stmt(&mut self, stmt: &Stmt, enclosing_type: &TypeDecl) {
         match stmt {
-            Stmt::LocalType(local) => self.collect_type(local, Some(enclosing_type)),
+            Stmt::LocalType(local) => {self.collect_type(local, Some(enclosing_type));self.body_local_type_roots.insert(local.name.clone());},
             Stmt::VarDecl {
                 initializer: Some(initializer),
                 ..
@@ -4101,15 +4343,187 @@ impl ProgramSymbols {
             .filter(|name| self.constructors_by_type.contains_key(name))
     }
 
+    fn is_body_local_type(&self,owner:&str)->bool{
+        let mut current=Some(owner);let mut seen=HashSet::new();
+        while let Some(owner)=current {
+            if !seen.insert(owner){return true;}
+            if self.body_local_type_roots.contains(owner){return true;}
+            current=self.outer_by_type.get(owner).map(String::as_str);
+        }
+        false
+    }
+
+    fn active_local_type_binding(&self,local:&TypeDecl,current_type:&str,callable:(usize,usize))->Option<ActiveLocalTypeBinding>{
+        let parent=self.current_original_type_owner(current_type)?;
+        let parent_id=self.original_declarations_by_type.get(parent)?;
+        if local.compiler_anonymous_origin.is_some(){return None;}
+        let mut owners=self.original_declarations_by_type.iter().filter(|(owner,id)|self.body_local_type_roots.contains(*owner)
+            &&self.current_unique_original_owner(owner).is_some()&&id.matches_declaration_span(local.span)&&id.is_callable_type_child_of(parent_id,callable));
+        let (owner,id)=owners.next()?;if owners.next().is_some(){return None;}
+        Some(ActiveLocalTypeBinding{raw:id.original_name().into(),owner:owner.clone()})
+    }
+
+    fn member_type_owner(&self,owner:&str,member:&str)->Option<String>{
+        if let Some(selected)=self.raw_member_types.get(owner).and_then(|members|members.get(member)){return selected.clone();}
+        self.inherited_member_type_aliases.get(&format!("{owner}.{member}")).and_then(|selected|self.current_original_type_owner(selected)).map(str::to_string)
+    }
+    fn member_type_bindings(&self,owner:&str)->std::collections::BTreeMap<String,Option<String>>{
+        let mut members=self.raw_member_types.get(owner).cloned().unwrap_or_default();let prefix=format!("{owner}.");
+        for (alias,selected) in &self.inherited_member_type_aliases {
+            if let Some(raw)=alias.strip_prefix(&prefix).filter(|raw|!raw.is_empty()&&!raw.contains('.')) {
+                members.entry(raw.to_string()).or_insert_with(||self.current_original_type_owner(selected).map(str::to_string));
+            }
+        }
+        members
+    }
+
+    fn source_type_name_in_body(&self,name:&str,current_type:&str,env:&TypeEnv)->Option<String>{
+        let mut parts=name.split('.');let first=parts.next()?;
+        let selected=env.active_local_type_owner(first).map(str::to_string).or_else(||
+            env.scoped_type_prefix_bindings().and_then(|scope|scope.get(first)).flatten().map(|owner|self.source_type_name(owner).to_string()));
+        if let Some(mut owner)=selected {
+            for segment in parts {
+                if self.kind_by_type.contains_key(&owner) {
+                    owner=self.member_type_owner(&owner,segment)?;
+                }else{owner=format!("{owner}.{segment}");}
+            }
+            return Some(owner);
+        }
+        if env.local_type_prefix_blocks(first)
+            || env.scoped_type_prefix_bindings().is_some_and(|scope|scope.get(first)==Some(None)){return None;}
+        let selected=self.lexical_source_type_name(name,current_type).unwrap_or_else(||{
+            let imported=if env.scoped_type_prefix_bindings().is_none(){env.static_type_alias(name).unwrap_or(name)}else{name};
+            self.source_type_name(imported).to_string()
+        });
+        (!self.is_body_local_type(&selected)).then_some(selected)
+    }
+
+    fn select_source_static_field(&self,receiver:&Expr,name:&str,current_type:&str,env:&TypeEnv)->Option<SourceStaticFieldSelection>{
+        let parts=field_access_segments(receiver)?;
+        let root=parts.first()?;
+        if env.local_type(root).is_some() || env.field_type_exact(root).is_some()
+            || env.is_type_parameter_name(root) {return None;}
+        let owner=source_static_type_receiver(receiver,current_type,self,env)?;
+        let field=self.exact_static_value_field_for_from(&owner,name,current_type)?;
+        let key=crate::parser::to_snake_case(&field.java_name);
+        let storage_key_unique=self.fields_by_type.get(&field.declaring_type).is_some_and(|fields|
+            fields.iter().filter(|candidate|!candidate.is_type_selector && crate::parser::to_snake_case(&candidate.java_name)==key).count()==1);
+        Some(SourceStaticFieldSelection{
+            declaring_owner:field.declaring_type.clone(),java_name:field.java_name.clone(),storage_key_unique,
+            // Preserve owned class binders; only qualify declaration names.
+            java_type:if storage_key_unique{self.member_type_in_owner(&field.ty,&field.declaring_type,&[])}else{JavaType::Unknown(format!("ambiguous SOURCE field storage {}::{}",field.declaring_type,name))},
+        })
+    }
+
+    fn constructors_for_new_in_body(&self,name:&str,current_type:&str,env:&TypeEnv)->Vec<ConstructorSymbol>{
+        self.source_type_name_in_body(name,current_type,env).map(|owner|self.constructors_for_new(&owner,current_type)).unwrap_or_default()
+    }
+
+    fn scoped_type_prefix_bindings(self:&std::sync::Arc<Self>,current_type:&str,imports:&[crate::java_ir::ImportDecl])->Option<std::sync::Arc<ScopedTypePrefixBindings>> {
+        let current=self.current_original_type_owner(current_type)?;
+        let mut selected=self.lexical_source_type_aliases(current).into_iter()
+            .map(|(raw,owner)|(raw,Some(owner))).collect::<std::collections::BTreeMap<_,_>>();
+        let lexical=selected.keys().cloned().collect::<HashSet<_>>();
+        let mut value_prefixes=HashSet::new();
+        let merge=|map:&mut std::collections::BTreeMap<String,Option<String>>,raw:String,owner:Option<String>|{
+            map.entry(raw).and_modify(|old|{if *old!=owner{*old=None;}}).or_insert(owner);
+        };
+        for import in imports.iter().filter(|import|!import.is_wildcard) {
+            let Some((prefix,raw))=import.path.rsplit_once('.')else{continue};
+            let owner=self.source_type_name(&import.path).to_string();
+            if import.is_static && self.static_field_for_from(self.source_type_name(prefix),raw,current).is_some_and(|field|!field.is_type_selector){value_prefixes.insert(raw.to_string());}
+            if lexical.contains(raw){continue;}
+            if !import.is_static || self.kind_by_type.contains_key(&owner){
+                let owner=(!self.kind_by_type.contains_key(&owner)||self.current_original_type_owner(&owner).is_some()).then_some(owner);
+                merge(&mut selected,raw.into(),owner);
+            }
+            // A static METHOD import is not a TYPE or VALUE prefix.
+        }
+        let single=selected.keys().cloned().collect::<HashSet<_>>();
+        let mut demanded=std::collections::BTreeMap::new();
+        for import in imports.iter().filter(|import|import.is_wildcard) {
+            let owner=self.source_type_name(&import.path);
+            if self.kind_by_type.contains_key(owner){
+                for (raw,member) in self.member_type_bindings(owner){if !single.contains(&raw){merge(&mut demanded,raw,member.filter(|owner|self.current_original_type_owner(owner).is_some()));}}
+            }else if !import.is_static {
+                for ((package,raw),member) in &self.top_level_by_package {
+                    if package==&import.path&&!single.contains(raw){merge(&mut demanded,raw.clone(),member.clone().filter(|owner|self.current_original_type_owner(owner).is_some()));}
+                }
+            }
+            if import.is_static {
+                for field in self.fields_for_hierarchy(owner).into_iter().filter(|field|field.is_static&&!field.is_type_selector){
+                    value_prefixes.insert(field.java_name);
+                }
+            }
+        }
+        if let Some(package)=self.package_by_owner.get(current) {
+            for ((candidate_package,raw),owner) in &self.top_level_by_package {
+                if candidate_package==package {
+                    selected.entry(raw.clone()).or_insert_with(||owner.clone().filter(|owner|self.current_original_type_owner(owner).is_some()));
+                }
+            }
+        }
+        for (raw,owner) in demanded {selected.entry(raw).or_insert(owner);}
+        Some(std::sync::Arc::new(ScopedTypePrefixBindings{selected,value_prefixes,symbols:self.clone(),lexical_owner:current.to_string()}))
+    }
+
+    fn current_unique_original_owner(&self,owner:&str)->Option<&crate::original_java_authority::OriginalDeclarationId>{
+        let saved=self.original_owner_associations.get(owner)?;
+        let current=self.original_declarations_by_type.get(owner)?;
+        if saved!=current||self.original_declaration_conflicts.contains(owner){return None;}
+        // A foreign row is a duplicate even when it has no kind or aliases.
+        // Neither inventory length nor a cached membership bit proves uniqueness.
+        if self.original_declarations_by_type.iter().any(|(other,id)|other!=owner&&id==current){return None;}
+        Some(current)
+    }
+
+    fn current_original_type_owner(&self,name:&str)->Option<&str>{
+        let owner=self.original_signature_owners.get(name).or_else(||self.canonical_type_names.get(name))?;
+        (self.kind_by_type.contains_key(owner)&&self.current_unique_original_owner(owner).is_some()).then_some(owner.as_str())
+    }
+
+    fn lexical_source_type_aliases(&self, current_type: &str) -> Vec<(String, String)> {
+        let Some(current) = self.current_original_type_owner(current_type) else { return vec![]; };
+        let mut selected = std::collections::BTreeMap::new();
+        if let Some(id)=self.original_declarations_by_type.get(current){selected.insert(id.original_name().to_string(),Some(current.to_string()));}
+        for scope in self.lexical_type_scope(current) {
+            if self.current_original_type_owner(&scope).is_none() { continue; }
+            if let Some(id)=self.original_declarations_by_type.get(&scope){selected.entry(id.original_name().to_string()).or_insert_with(||Some(scope.clone()));}
+            if let Some(members) = self.raw_member_types.get(&scope) {
+                for (raw, owner) in members {
+                    // A duplicate in the nearest scope blocks outer aliases too.
+                    selected.entry(raw.clone()).or_insert_with(|| owner.clone().filter(|owner|
+                        self.current_original_type_owner(owner).is_some()));
+                }
+            }
+            let prefix=format!("{scope}.");
+            for (alias,owner) in &self.inherited_member_type_aliases {
+                if let Some(raw)=alias.strip_prefix(&prefix).filter(|raw|!raw.is_empty()&&!raw.contains('.')) {
+                    selected.entry(raw.to_string()).or_insert_with(||self.current_original_type_owner(owner).map(str::to_string));
+                }
+            }
+        }
+        selected.into_iter().filter_map(|(raw, owner)| owner.map(|owner| (raw, owner))).collect()
+    }
+
     fn lexical_source_type_name(&self, type_name: &str, current_type: &str) -> Option<String> {
+        let mut parts = type_name.split('.');
+        if let Some(first) = parts.next()
+            && let Some((_, mut owner)) = self.lexical_source_type_aliases(current_type).into_iter().find(|(raw, _)| raw == first)
+        {
+            for segment in parts {
+                owner = self.member_type_owner(&owner,segment)?;
+                self.current_original_type_owner(&owner)?;
+            }
+            return Some(owner);
+        }
         self.lexical_type_scope(current_type)
             .into_iter()
             .filter_map(|scope_type| {
                 let candidate = format!("{scope_type}.{type_name}");
                 let source_name = self.source_type_name(&candidate).to_string();
-                self.kind_by_type
-                    .contains_key(&source_name)
-                    .then_some(source_name)
+                (self.kind_by_type.contains_key(&source_name) && !self.is_body_local_type(&source_name)
+                    && self.inherited_member_type_aliases.get(&candidate).is_some_and(|owner|self.source_type_name(owner)==source_name)).then_some(source_name)
             })
             .next()
     }
@@ -4292,6 +4706,19 @@ impl ProgramSymbols {
             .as_ref()
             .map(java_type_simple_name)
             .unwrap_or_else(|| source_name.to_string())
+    }
+
+    fn exact_static_value_field_for_from(&self,type_name:&str,name:&str,current_type:&str)->Option<&FieldSymbol>{
+        let mut current=Some(self.source_type_name(type_name));let mut visited=HashSet::new();
+        while let Some(owner)=current {
+            if !visited.insert(owner.to_string()){return None;}
+            if let Some(fields)=self.fields_by_type.get(owner){
+                let matches=fields.iter().filter(|field|field.is_static&&!field.is_type_selector&&field.java_name==name).collect();
+                if let Some(field)=self.preferred_scoped_field(matches,current_type){return Some(field);}
+            }
+            current=self.extends_by_type.get(owner).map(String::as_str);
+        }
+        None
     }
 
     fn static_field_for_from(
@@ -4804,11 +5231,8 @@ fn semantic_hierarchy_method_signature(
 fn exact_original_signature_owner<'a>(name: &str, symbols: &'a ProgramSymbols) -> Option<&'a str> {
     let owner = symbols.original_signature_owners.get(name)?;
     symbols.kind_by_type.get(owner)?;
-    let original = symbols.original_declarations_by_type.get(owner)?;
-    // Reused or foreign original identities are not interchangeable owners.
-    if symbols.original_declarations_by_type.values().filter(|id| *id == original).count() != 1 {
-        return None;
-    }
+    // Reused, removed or reassigned original identities are not owners.
+    symbols.current_unique_original_owner(owner)?;
     Some(owner)
 }
 
@@ -4923,10 +5347,10 @@ fn effective_hierarchy_method_preference(
 
 fn collect_field_env(ty: &TypeDecl, symbols: &ProgramSymbols) -> TypeEnv {
     let mut env = TypeEnv::new();
-    for field in symbols.fields_for_hierarchy(&ty.name) {
+    for field in symbols.fields_for_hierarchy(&ty.name).into_iter().filter(|field|!field.is_type_selector) {
         env.insert_field(field.java_name, field.ty);
     }
-    for field in symbols.fields_for_enclosing_types(&ty.name) {
+    for field in symbols.fields_for_enclosing_types(&ty.name).into_iter().filter(|field|!field.is_type_selector) {
         if env.field_type(&field.java_name).is_none() {
             env.insert_field(field.java_name, field.ty);
         }
@@ -4978,6 +5402,9 @@ fn resolve_stmt_calls(
     enclosing_member: Option<&str>,
     expected_return_type: Option<&JavaType>,
 ) {
+    if let Stmt::LocalType(local)=stmt {
+        if let Some(binding)=env.callable_type_scope_span().and_then(|span|symbols.active_local_type_binding(local,current_type,span)){env.install_active_local_type(binding);}else{env.note_local_type_prefix(local);}
+    }
     let precondition_loop = matches!(stmt, Stmt::While { .. });
     match stmt {
         Stmt::VarDecl {
@@ -6094,6 +6521,8 @@ fn resolve_expr_calls(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
+    let initializer_expr_site=crate::original_java_authority::ResolverInitializerExpressionSite::of(expr);
+
     // Java inherited members precede static imports. Bind the declaration
     // owner while local/source VALUE scope and original ancestor types are
     // still available; ordinary qualified member planning owns the value.
@@ -6665,7 +7094,7 @@ fn resolve_expr_calls(
                 });
             }
         }
-        Expr::New { origin: _,
+        Expr::New { origin,
             ty,
             infer_type_arguments,
             qualifier,
@@ -6712,7 +7141,7 @@ fn resolve_expr_calls(
                         )
                     })
                     .collect::<Vec<_>>();
-                let constructor_candidates = symbols.constructors_for_new(name, current_type);
+                let constructor_candidates = symbols.constructors_for_new_in_body(name, current_type,env);
                 let selection = if body.is_some() {
                     resolve_anonymous_class_constructor(
                         name,
@@ -6801,6 +7230,7 @@ fn resolve_expr_calls(
                 }
             }
             if let Some(members) = body {
+                let initializer_owner=origin.anonymous_class().and_then(|original|external_facts.initializer_permit.as_ref()?.owner_for_anonymous(initializer_expr_site,original));
                 let mut anonymous_env = env.clone();
                 let mut fields = match &*ty {
                     JavaType::Named { name, .. } | JavaType::Unknown(name) => symbols
@@ -6820,6 +7250,18 @@ fn resolve_expr_calls(
                 anonymous_env.enter_anonymous_field_scope(fields);
                 for member in members {
                     match member {
+                        Member::InstanceInitializer(init)=>{
+                            let scoped=external_facts.for_initializer(initializer_owner.as_ref(),init);
+                            if (init.original_initializer_context.is_some()||external_facts.initializer_permit.as_ref().is_some_and(|permit|permit.has_verified_program()))&&scoped.is_none(){
+                                diagnostics.error("original_initializer_type_scope_pending","anonymous initializer TYPE roles lack their exact current owner scope");
+                                continue;
+                            }
+                            let external=scoped.as_ref().unwrap_or(external_facts);
+                            let mut body_env=anonymous_env.clone();
+                            if let Some(scope)=&external.initializer_scope{scope.install_aliases(&mut body_env);}
+                            let member=init.analysis_frame().name.clone();
+                            resolve_block_calls(init.body_mut(),current_type,symbols,methods,&[],&mut body_env,diagnostics,facts,external,Some(&member),None);
+                        }
                         Member::Field(field) => {
                             if let Some(initializer) = &mut field.initializer {
                                 resolve_expr_calls(
@@ -7598,13 +8040,11 @@ fn type_qualified_static_field<'a>(
         return None;
     };
     if env.local_type(name).is_some() || env.field_type_exact(name).is_some()
-        || env.type_param_bound(name).is_some()
+        || env.type_param_bound(name).is_some() || env.scoped_type_prefix_bindings().is_some_and(|scope|scope.is_value_prefix(name))
     {
         return None;
     }
-    let source_name = symbols
-        .lexical_source_type_name(name, current_type)
-        .unwrap_or_else(|| symbols.source_type_name(name).to_string());
+    let source_name=symbols.source_type_name_in_body(name,current_type,env)?;
     symbols.static_field_for_from(&source_name, field_name, current_type)
 }
 
@@ -8186,21 +8626,6 @@ fn source_receiver_type_for_method(
     symbols: &ProgramSymbols,
     env: &TypeEnv,
 ) -> Option<(String, JavaType)> {
-    if is_package_qualified_type_fragment(receiver, env)
-        && let Some(parts) = field_access_segments(receiver)
-        && parts.last().is_some_and(|part| starts_like_type_name(part))
-    {
-        // An unresolved qualified owner must not degrade to its last field
-        // token and bind a lexical class with the same simple name.
-        let owner = parts.join(".");
-        return source_receiver_type_from_actual(
-            JavaType::Named {
-                name: owner,
-                args: vec![],
-            },
-            symbols,
-        );
-    }
     let actual = infer_resolver_expr_type(receiver, current_type, symbols, env);
     source_receiver_type_for_method_from_known_actual(
         receiver,
@@ -8222,20 +8647,26 @@ fn source_receiver_type_for_method_from_known_actual(
     symbols: &ProgramSymbols,
     env: &TypeEnv,
 ) -> Option<(String, JavaType)> {
-    if let Some(owner) = source_static_type_receiver(receiver, current_type, symbols, env) {
-        return Some((owner.clone(), JavaType::Named { name: owner, args: Vec::new() }));
+    let selection=scoped_source_receiver(receiver,current_type,symbols,env);
+    if let ScopedSourceReceiver::Type(owner)=&selection {
+        return Some((owner.clone(),JavaType::Named{name:owner.clone(),args:Vec::new()}));
     }
-    if is_package_qualified_type_fragment(receiver, env)
-        && let Some(parts) = field_access_segments(receiver)
-        && parts.last().is_some_and(|part| starts_like_type_name(part))
+    if matches!(selection,ScopedSourceReceiver::Unproved) && env.scoped_type_prefix_bindings().is_some()
+        && let Some(parts)=field_access_segments(receiver)
+        && let Some((owner,_))=source_receiver_type_from_actual(receiver_actual_ty.clone(),symbols)
+        && symbols.source_type_name(&parts.join("."))==owner
+    {return None;}
+    if !matches!(selection,ScopedSourceReceiver::Value)
+        && is_package_qualified_type_fragment(receiver,env)
+        && let Some(parts)=field_access_segments(receiver)
+        && parts.last().is_some_and(|part|starts_like_type_name(part))
     {
-        return source_receiver_type_from_actual(
-            JavaType::Named {
-                name: parts.join("."),
-                args: vec![],
-            },
-            symbols,
-        );
+        // A strong body namespace already declined this TYPE. Global alias
+        // chains may inventory a local class, but cannot select it before or
+        // outside its declaration. Actual VALUE receivers keep their type path.
+        if env.scoped_type_prefix_bindings().is_some(){return None;}
+        return source_receiver_type_from_actual(JavaType::Named{name:parts.join("."),args:vec![]},symbols)
+            .filter(|(owner,_)|!symbols.is_body_local_type(owner));
     }
     let JavaType::Named { name, args } = &receiver_actual_ty else {
         return source_receiver_type_from_known_actual(
@@ -8316,41 +8747,40 @@ fn primary_named_intersection_bound(bound: &JavaType) -> Option<&str> {
     }
 }
 
-fn source_static_type_receiver(
-    receiver: &Expr,
-    current_type: &str,
-    symbols: &ProgramSymbols,
-    env: &TypeEnv,
-) -> Option<String> {
-    let parts = field_access_segments(receiver)?;
-    let name = parts.first()?;
-    // Java value bindings shadow type names at an expression receiver.  A
-    // field such as `Parser.parser` is still an instance value even when its
-    // normalized spelling collides with the source type `Parser`; treating it
-    // as a type qualifier fabricates a static call on the enclosing class.
-    if env.local_type(name).is_some() || env.field_type_exact(name).is_some() {
-        return None;
+/// A TYPE qualifier is distinct from a Java VALUE receiver. Both may share
+/// source spelling; only real Field producers participate in VALUE precedence.
+enum ScopedSourceReceiver { Type(String), Value, Unproved }
+
+fn scoped_source_receiver(receiver:&Expr,current_type:&str,symbols:&ProgramSymbols,env:&TypeEnv)->ScopedSourceReceiver{
+    let Some(parts)=field_access_segments(receiver)else{return ScopedSourceReceiver::Value;};
+    let Some(root)=parts.first()else{return ScopedSourceReceiver::Unproved;};
+    if env.local_type(root).is_some() || env.field_type_exact(root).is_some()
+        || env.is_type_parameter_name(root)
+        || env.scoped_type_prefix_bindings().is_some_and(|scope|scope.is_value_prefix(root)){
+        return ScopedSourceReceiver::Value;
     }
-    // A source field in a type-qualified prefix wins as an expression value,
-    // even when a nested declaration has the same name. Do not turn it into
-    // a type qualifier merely because the complete spelling names a type.
-    for index in 1..parts.len() {
-        let prefix = parts[..index].join(".");
-        let owner = symbols.lexical_source_type_name(&prefix, current_type)
-            .unwrap_or_else(|| symbols.source_type_name(&prefix).to_string());
-        if symbols.field_for_from(&owner, &parts[index], current_type).is_some() {
-            return None;
+    for index in 1..parts.len(){
+        let prefix=parts[..index].join(".");
+        let Some(owner)=symbols.source_type_name_in_body(&prefix,current_type,env)else{continue;};
+        let canonical=crate::parser::to_snake_case(&parts[index]);
+        // Filter by producer role BEFORE selecting: a nested TYPE pseudo-field
+        // must never mask a real VALUE declaration or stop TYPE descent.
+        let mut pending=vec![owner];let mut visited=HashSet::new();
+        while let Some(owner)=pending.pop(){
+            let owner=symbols.source_type_name(&owner).to_string();if !visited.insert(owner.clone()){continue;}
+            if symbols.fields_by_type.get(&owner).into_iter().flatten().any(|field|!field.is_type_selector
+                && field_name_matches(field,&parts[index],&canonical)){return ScopedSourceReceiver::Value;}
+            pending.extend(symbols.extends_by_type.get(&owner).cloned());
+            pending.extend(symbols.implements_by_type.get(&owner).into_iter().flatten().cloned());
         }
     }
-    let name = parts.join(".");
-    let name = env.static_type_alias(&name).unwrap_or(&name);
-    let source_name = symbols
-        .lexical_source_type_name(name, current_type)
-        .unwrap_or_else(|| symbols.source_type_name(name).to_string());
-    symbols
-        .methods_by_type
-        .contains_key(&source_name)
-        .then_some(source_name)
+    let written=parts.join(".");
+    let Some(owner)=symbols.source_type_name_in_body(&written,current_type,env)else{return ScopedSourceReceiver::Unproved;};
+    if symbols.methods_by_type.contains_key(&owner){ScopedSourceReceiver::Type(owner)}else{ScopedSourceReceiver::Unproved}
+}
+
+fn source_static_type_receiver(receiver:&Expr,current_type:&str,symbols:&ProgramSymbols,env:&TypeEnv)->Option<String>{
+    match scoped_source_receiver(receiver,current_type,symbols,env){ScopedSourceReceiver::Type(owner)=>Some(owner),_=>None}
 }
 
 fn source_receiver_type_from_actual(
@@ -8452,12 +8882,9 @@ fn unshadowed_intrinsic_static_owner(
         other => crate::stdlib::qualified_static_owner_java_name(other)?,
     };
     let root = written.split('.').next()?;
-    if env.local_type(root).is_some() || env.field_type(root).is_some()
-        || symbols.lexical_source_type_name(&written, current_type).is_some()
-        || symbols.source_type_kind(&written).is_some()
-    { return None; }
-    let owner = env.static_type_alias(&written).unwrap_or(&written);
-    symbols.source_type_kind(owner).is_none().then(|| owner.to_string())
+    if env.local_type(root).is_some() || env.field_type(root).is_some() || env.is_type_parameter_name(root){return None;}
+    let owner=symbols.source_type_name_in_body(&written,current_type,env)?;
+    symbols.source_type_kind(&owner).is_none().then_some(owner)
 }
 
 /// Instantiate the genuine Java Optional result before nullable storage
@@ -8587,10 +9014,10 @@ fn supplier_nominal_result_type(
         Expr::MethodReference { target, method, receiver } => {
             if method == "new" {
                 let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(target) else { return None; };
-                let owner = env.static_type_alias(&name).unwrap_or(&name);
-                let ty = JavaType::Named { name: symbols.source_type_name(owner).into(), args };
+                let owner=symbols.source_type_name_in_body(&name,current_type,env)?;
+                let ty = JavaType::Named { name: owner, args };
                 return resolve_same_class_constructor(
-                    &[], &symbols.constructors_for_new(owner, current_type), symbols,
+                    &[], &symbols.constructors_for_new_in_body(&name,current_type,env), symbols,
                     facts, Some(&ty), env,
                 ).ok().flatten().map(|call| call.constructed_type);
             }
@@ -9252,11 +9679,7 @@ fn resolve_source_method_reference_with_symbols(
         .unwrap_or_else(|| {
             // Search lexical scope using the Java spelling, never the expanded
             // import owner: Base -> q.Base must not become Host.q.Base.
-            symbols.lexical_source_type_name(target, current_type)
-                .unwrap_or_else(|| {
-                    let owner = env.static_type_alias(target).unwrap_or(target);
-                    symbols.source_type_name(owner).to_string()
-                })
+            symbols.source_type_name_in_body(target,current_type,env).unwrap_or_default()
         });
     let methods = symbols.methods_for_hierarchy(&owner);
     let select = |static_call: bool, args: &[JavaType], receiver: Option<&JavaType>| {
@@ -9338,11 +9761,7 @@ pub(crate) fn exact_functional_creation_cast_inner<'a>(
         } else {
             // Resolve the cast's original Java spelling before expanding an
             // import alias, matching ordinary method-reference selection.
-            symbols.lexical_source_type_name(name, current_type)
-                .unwrap_or_else(|| {
-                    let owner = env.static_type_alias(name).unwrap_or(name);
-                    symbols.source_type_name(owner).to_string()
-                })
+            symbols.source_type_name_in_body(name,current_type,env)?
         };
         let candidate = JavaType::Named { name: owner.clone(), args: args.clone() };
         if symbols.source_type_kind(&owner).is_some() {
@@ -9635,17 +10054,7 @@ fn two_generic_args(ty: &JavaType) -> Option<(&JavaType, &JavaType)> {
 fn current_source_type_qualified_member_type(
     receiver:&Expr,member:&str,current_type:&str,symbols:&ProgramSymbols,env:&TypeEnv,
 )->Option<JavaType> {
-    let parts=field_access_segments(receiver)?;
-    let root=parts.first()?;
-    if env.local_type(root).is_some() || env.field_type_exact(root).is_some()
-        || env.is_type_parameter_name(root) {return None;}
-    if let Some(field)=type_qualified_static_field(receiver,member,current_type,symbols,env) {
-        return Some(field.ty.clone());
-    }
-    // Qualified/imported type aliases participate only when the existing
-    // source selector proves them; never infer a type owner from capitals.
-    let owner=source_static_type_receiver(receiver,current_type,symbols,env)?;
-    Some(symbols.static_field_for_from(&owner,member,current_type)?.ty.clone())
+    symbols.select_source_static_field(receiver,member,current_type,env).map(|field|field.java_type)
 }
 
 fn infer_resolver_member_access_type_with_facts(
@@ -9659,7 +10068,7 @@ fn infer_resolver_member_access_type_with_facts(
     if let Some(java_ty)=current_source_type_qualified_member_type(receiver,member,current_type,symbols,env) {
         return Some(java_ty);
     }
-    if let Some(java_ty) = crate::types::infer_member_access_type(receiver, member, env) {
+    if let Some(java_ty) = crate::types::infer_member_access_type_with_facts(receiver, member, env, external_facts) {
         return Some(java_ty);
     }
     let receiver_ty =
@@ -12252,7 +12661,7 @@ fn collect_interface_object_safety_violations(
             // methods have their separate `Self: Sized` signature boundary.
             Member::Method(_) => {}
             Member::Type(_) => {}
-            Member::Unsupported { .. } => violations.push(ObjectSafetyViolation::UnsupportedMember),
+            Member::InstanceInitializer(_) | Member::Unsupported { .. } => violations.push(ObjectSafetyViolation::UnsupportedMember),
             Member::Field(_) => {}
             Member::Constructor(_) => violations.push(ObjectSafetyViolation::ConstructorMember),
         }
@@ -17175,9 +17584,59 @@ mod semantic_hierarchy_signature_contracts {
     }
 
     #[test]
+    fn current_original_owner_lease_rejects_same_size_duplicate_removed_and_swapped_identities() {
+        let (source, _, _) = prepared(SOURCE);
+        let original=&source.symbols;
+        assert_eq!(exact_original_signature_owner("DD",original),Some("DD"));
+        assert_eq!(exact_original_signature_owner("p.DD",original),Some("DD"));
+        assert_eq!(original.current_original_type_owner("p.DD"),Some("DD"));
+        let dd=original.original_declarations_by_type["DD"].clone();
+        let use_id=original.original_declarations_by_type["Use"].clone();
+        assert!(dd!=use_id);
+        let refuses=|symbols:&ProgramSymbols| {
+            assert_eq!(exact_original_signature_owner("DD",symbols),None);
+            assert_eq!(exact_original_signature_owner("p.DD",symbols),None);
+            assert_eq!(symbols.current_original_type_owner("DD"),None);
+            assert_eq!(symbols.current_original_type_owner("p.DD"),None);
+        };
+        let mut duplicate=(**original).clone();
+        duplicate.original_declarations_by_type.insert("Use".into(),dd.clone());
+        assert_eq!(duplicate.original_declarations_by_type.len(),original.original_declarations_by_type.len());
+        refuses(&duplicate);
+        let mut removed=(**original).clone();
+        removed.original_declarations_by_type.remove("DD");refuses(&removed);
+        let mut swapped=(**original).clone();
+        swapped.original_declarations_by_type.insert("DD".into(),use_id);
+        swapped.original_declarations_by_type.insert("Use".into(),dd);
+        assert_eq!(swapped.original_declarations_by_type.len(),original.original_declarations_by_type.len());
+        // Each ID remains unique: association equality is independently required.
+        refuses(&swapped);
+        assert_eq!(swapped.current_original_type_owner("Use"),None);
+        assert_eq!(exact_original_signature_owner("p.Use",&swapped),None);
+    }
+
+    #[test]
+    fn active_local_original_owner_lease_rejects_foreign_duplicate_without_kind() {
+        let (source,program,_) = prepared("package p;class Host{void first(){class Local{}}void second(){class Other{}}}");
+        let host=&program.types[0];
+        let first=host.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="first"=>Some(m),_=>None}).unwrap();
+        let second=host.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="second"=>Some(m),_=>None}).unwrap();
+        let local=first.body.as_ref().unwrap().statements.iter().find_map(|s|match s{Stmt::LocalType(t)=>Some(t),_=>None}).unwrap();
+        let callable=(first.span.start(),first.span.end());
+        let binding=source.symbols.active_local_type_binding(local,&host.name,callable).expect("actual local declaration belongs to first callable");
+        assert!(source.symbols.active_local_type_binding(local,&host.name,(second.span.start(),second.span.end())).is_none());
+        let mut symbols=(*source.symbols).clone();
+        let id=symbols.original_declarations_by_type[&binding.owner].clone();
+        assert!(!symbols.kind_by_type.contains_key("foreign"));
+        symbols.original_declarations_by_type.insert("foreign".into(),id);
+        assert!(symbols.active_local_type_binding(local,&host.name,callable).is_none());
+        assert!(symbols.current_unique_original_owner(&binding.owner).is_none());
+    }
+
+    #[test]
     fn semantic_hierarchy_signature_reused_original_owner_does_not_grant_alias_equivalence() {
         let (source, _, _) = prepared(SOURCE);
-        let mut symbols = source.symbols;
+        let mut symbols = (*source.symbols).clone();
         let id = symbols.original_declarations_by_type["DD"].clone();
         symbols.original_declarations_by_type.insert("foreign".into(), id);
         assert_eq!(exact_original_signature_owner("p.DD", &symbols), None);
@@ -17192,3 +17651,239 @@ mod unary_contracts;
 #[cfg(test)]
 #[path="resolve_parameter_scope_tests.rs"]
 mod parameter_source_scope_contracts;
+
+
+#[cfg(test)]
+mod source_prefix_field_model_contracts {
+    use super::*;
+    use crate::java_ir::ImportDecl;
+
+    fn prepared(source:&str)->Program {
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let mut program=parsed.program;
+        fn rename(ty:&mut TypeDecl) {
+            let names=ty.source_names.as_ref().unwrap();
+            ty.name=crate::java_naming::rust_name_for_java_named_type(&names.canonical);
+            for member in &mut ty.members {if let Member::Type(child)=member {rename(child);}}
+        }
+        for ty in &mut program.types {rename(ty);}
+        program
+    }
+
+    #[test]
+    fn prepared_raw_member_type_prefix_is_selected_only_in_exact_lexical_scope() {
+        let program=prepared("class Owner {static class java {static class lang {static class System {static int out;}}} static class Child {}} class Other {static class java {}} ");
+        let symbols=source_symbols_from_program(&program);
+        let owner=&program.types[0];let other=&program.types[1];
+        let aliases=symbols.lexical_source_type_aliases(&owner.name);
+        let selected=aliases.iter().find(|(raw,_)|raw=="java").unwrap().1.clone();
+        let actual_java=owner.members.iter().find_map(|m|match m {Member::Type(t) if t.source_names.as_ref().unwrap().original_declaration.as_ref().unwrap().original_name()=="java"=>Some(t),_=>None}).unwrap();
+        let expected=symbols.symbols.original_signature_owners.get(&actual_java.source_names.as_ref().unwrap().canonical).unwrap();
+        assert_eq!(&selected,expected);
+        assert_eq!(symbols.symbols.original_declarations_by_type.get(&selected),actual_java.source_names.as_ref().unwrap().original_declaration.as_ref());
+        let nested=symbols.symbols.lexical_source_type_name("java.lang.System",&owner.name).unwrap();
+        let names=symbols.symbols.original_signature_owners.get("Owner.java.lang.System").unwrap();
+        assert_eq!(&nested,names);
+        assert_ne!(symbols.lexical_source_type_aliases(&other.name).into_iter().find(|(raw,_)|raw=="java").unwrap().1,selected);
+        let mut env=TypeEnv::new();
+        env.insert_static_type_alias("java","foreign.java"); // selected import is weaker than a real lexical member
+        for (raw,owner) in aliases {env.insert_static_type_alias(raw,owner);}
+        assert_eq!(env.static_type_alias("java"),Some(selected.as_str()));
+        assert!(crate::call_plan::native_system_stream_field(&crate::parser::parse_expr("java.lang.System"),"out",&env,&FactSet::default()).is_none());
+        env.insert_type_param_declaration("java",None);
+        assert!(crate::call_plan::native_system_stream_field_type(&crate::parser::parse_expr("java.lang.System"),"out",&env,&FactSet::default()).is_none());
+        let inherited=prepared("class Parent {static class java {}} class Child extends Parent {}");
+        let inherited_symbols=source_symbols_from_program(&inherited);
+        assert!(inherited_symbols.lexical_source_type_aliases("Child").iter().any(|(raw,_)|raw=="java"),"existing certified inherited member aliases use the same actual original raw name");
+
+    }
+
+    #[test]
+    fn sibling_nested_raw_type_and_reparented_original_never_enter_caller_scope() {
+        let mut program=prepared("class Owner {static class Left {static class java {}} static class Right {}} ");
+        let symbols=source_symbols_from_program(&program);
+        let owner=&program.types[0];
+        let right=owner.members.iter().find_map(|m|match m {Member::Type(t) if t.name.ends_with("Right")=>Some(t),_=>None}).unwrap();
+        assert!(!symbols.lexical_source_type_aliases(&right.name).iter().any(|(raw,_)|raw=="java"));
+        assert!(symbols.symbols.lexical_source_type_name("java",&right.name).is_none());
+        let root=&mut program.types[0];
+        let left=root.members.iter_mut().find_map(|m|match m {Member::Type(t) if t.name.ends_with("Left")=>Some(t),_=>None}).unwrap();
+        let moved=left.members.remove(0);
+        let right=root.members.iter_mut().find_map(|m|match m {Member::Type(t) if t.name.ends_with("Right")=>Some(t),_=>None}).unwrap();
+        right.members.push(moved);let right_name=right.name.clone();
+        let changed=source_symbols_from_program(&program);
+        assert!(!changed.lexical_source_type_aliases(&right_name).iter().any(|(raw,_)|raw=="java"),"original parent syntax identity must match current enclosing declaration");
+        let mut raw=crate::parser::parse_java_source("class Owner {static class Left {static class java {}} static class Right {}} ").program;
+        let root=&mut raw.types[0];let left=root.members.iter_mut().find_map(|m|match m{Member::Type(t) if t.name=="Left"=>Some(t),_=>None}).unwrap();let moved=left.members.remove(0);
+        let right=root.members.iter_mut().find_map(|m|match m{Member::Type(t) if t.name=="Right"=>Some(t),_=>None}).unwrap();right.members.push(moved);
+        let wrong=source_symbols_from_program(&raw);
+        assert!(wrong.symbols.lexical_source_type_name("java","Owner.Right").is_none(),"a physical-parent convenience alias cannot restore a rejected original parent");
+
+    }
+
+    #[test]
+    fn scoped_prefix_receipt_ignores_weak_aliases_but_retains_import_ambiguity_and_binders() {
+        let program=prepared("class Host {static class Sibling {static class java {}}} class Other {static class System {}} ");
+        let symbols=source_symbols_from_program(&program);let owner=&program.types[0];
+        let mut env=TypeEnv::new();
+        env.insert_static_type_alias("java","Host.Sibling.java");
+        env.insert_static_type_alias("System","Other.System");
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&owner.name,&[]).unwrap());
+        let qualified=crate::parser::parse_expr("java.lang.System");let facts=FactSet::default();
+        assert_eq!(crate::call_plan::native_system_stream_field(&qualified,"out",&env,&facts),Some(crate::call_plan::NativeSystemStream::Out),"weak convenience aliases cannot capture a package prefix");
+        assert_eq!(crate::call_plan::native_system_stream_field(&Expr::Var("System".into()),"out",&env,&facts),Some(crate::call_plan::NativeSystemStream::Out));
+        let imports=vec![ImportDecl{path:"foreign.java".into(),is_static:false,is_wildcard:false}];
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&owner.name,&imports).unwrap());
+        assert!(crate::call_plan::native_system_stream_field(&qualified,"out",&env,&facts).is_none(),"an actual imported TYPE named java wins over the package prefix");
+        let ambiguous=vec![ImportDecl{path:"foreign.System".into(),is_static:false,is_wildcard:false},ImportDecl{path:"other.System".into(),is_static:false,is_wildcard:false}];
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&owner.name,&ambiguous).unwrap());
+        assert!(crate::call_plan::native_system_stream_field(&Expr::Var("System".into()),"out",&env,&facts).is_none());
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&owner.name,&[]).unwrap());
+        env.insert_type_param_declaration("java",None);
+        assert!(crate::call_plan::native_system_stream_field_type(&qualified,"out",&env,&facts).is_none());
+    }
+
+    #[test]
+    fn source_static_import_kind_keeps_type_value_and_method_names_distinct() {
+        let parsed=crate::parser::parse_java_source("class Host {} class TypeImport {static class java {}} class ValueImport {static int java;} class MethodImport {static void java(){}} class InheritedImport extends TypeImport {} ");
+        let symbols=source_symbols_from_program(&parsed.program);let mut env=TypeEnv::new();let facts=FactSet::default();let receiver=crate::parser::parse_expr("java.lang.System");
+        let import=|path:&str,wildcard|ImportDecl{path:path.into(),is_static:true,is_wildcard:wildcard};
+        for (path,wildcard) in [("TypeImport.java",false),("TypeImport",true),("InheritedImport.java",false),("InheritedImport",true)] {
+            let scope=symbols.scoped_type_prefix_bindings("Host",&[import(path,wildcard)]).unwrap();
+            assert!(scope.get("java").flatten().is_some());assert!(!scope.is_value_prefix("java"));
+            env.set_scoped_type_prefix_bindings(scope);assert!(crate::call_plan::native_system_stream_field(&receiver,"out",&env,&facts).is_none());
+        }
+        for (path,wildcard) in [("ValueImport.java",false),("ValueImport",true)] {
+            let scope=symbols.scoped_type_prefix_bindings("Host",&[import(path,wildcard)]).unwrap();
+            assert!(scope.is_value_prefix("java"));assert!(scope.get("java").is_none());
+            env.set_scoped_type_prefix_bindings(scope);assert!(crate::call_plan::native_system_stream_field(&receiver,"out",&env,&facts).is_none());
+        }
+        for (path,wildcard) in [("MethodImport.java",false),("MethodImport",true)] {
+            let scope=symbols.scoped_type_prefix_bindings("Host",&[import(path,wildcard)]).unwrap();
+            assert!(!scope.is_value_prefix("java"));assert!(scope.get("java").is_none());
+            env.set_scoped_type_prefix_bindings(scope);assert_eq!(crate::call_plan::native_system_stream_field(&receiver,"out",&env,&facts),Some(crate::call_plan::NativeSystemStream::Out));
+        }
+        let mut merged=crate::parser::parse_java_source("package caller; public class Host {}").program;
+        merged.types.extend(crate::parser::parse_java_source("package foreign; public class java {}").program.types);
+        let packages=source_symbols_from_program(&merged);
+        let scope=packages.scoped_type_prefix_bindings("Host",&[ImportDecl{path:"foreign".into(),is_static:false,is_wildcard:true}]).unwrap();
+        assert!(scope.get("java").flatten().is_some(),"source package on-demand lookup is package exact");
+        env.set_scoped_type_prefix_bindings(scope);assert!(crate::call_plan::native_system_stream_field(&receiver,"out",&env,&facts).is_none());
+
+    }
+
+    #[test]
+    fn actual_local_type_statement_controls_only_following_block_scope_with_exact_callable_origin() {
+        let parsed=crate::parser::parse_java_source(include_str!("../tests/fixtures/qualified_system/LocalPrefixSystemProbe.java"));
+        let symbols=source_symbols_from_program(&parsed.program);let root=&parsed.program.types[0];
+        let method=root.members.iter().find_map(|m|match m{Member::Method(m) if m.name=="run"=>Some(m),_=>None}).unwrap();
+        let block=method.body.as_ref().unwrap().statements.iter().find_map(|stmt|match stmt{Stmt::Block(block)=>Some(block),_=>None}).unwrap();
+        let local=block.statements.iter().find_map(|stmt|match stmt{Stmt::LocalType(local)=>Some(local),_=>None}).unwrap();
+        let mut before=TypeEnv::new();before.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&root.name,&[]).unwrap());
+        let written=crate::parser::parse_expr("java.lang.System");let facts=FactSet::default();
+        assert_eq!(symbols.selected_type_expression_owner(&written,&root.name,&before,&[]).as_deref(),Some("java.lang.System"));
+        assert!(source_static_type_receiver(&written,&root.name,&symbols.symbols,&before).is_none());
+        let span=(method.span.start(),method.span.end());
+        let binding=symbols.active_local_type_binding(local,&root.name,Some(span)).expect("actual statement in exact original callable");
+        assert!(symbols.active_local_type_binding(local,&root.name,Some((span.0+1,span.1))).is_none());
+        let mut inside=before.clone();inside.note_local_type_prefix(local);inside.install_active_local_type(binding);
+        let selected=symbols.selected_type_expression_owner(&written,&root.name,&inside,&[]).expect("local member TYPE");
+        assert_ne!(selected,"java.lang.System");assert!(symbols.has_source_type(&selected));
+        assert!(crate::call_plan::native_system_stream_field(&written,"out",&inside,&facts).is_none());
+        assert_eq!(crate::call_plan::native_system_stream_field(&written,"out",&before,&facts),Some(crate::call_plan::NativeSystemStream::Out),"outside block remains unchanged");
+        inside.clear_local_scope();
+        assert_eq!(crate::call_plan::native_system_stream_field(&written,"out",&inside,&facts),Some(crate::call_plan::NativeSystemStream::Out),"field scope cannot borrow ctor/method local TYPE bindings");
+    }
+
+    #[test]
+    fn actual_field_model_type_controls_overload_and_rich_shape_before_native_default() {
+        let parsed=crate::parser::parse_java_source("class Probe {static int take(int x){return 1;} static int take(java.io.PrintStream x){return 2;} static int run(){return take(java.lang.System.out);}} ");
+        let mut facts=FactSet::default();
+        facts.external_field_facts.push(crate::facts::ExternalFieldFact{field:crate::facts::FieldKey::named("java.lang.System","out"),field_type:Some(JavaType::Primitive(PrimitiveType::Int)),field_kind:crate::facts::ExternalFieldKind::StaticFinal,provenance:FactProvenance::UserOverride});
+        let resolved=resolve_program_with_source_program_and_facts(&parsed.program,parsed.diagnostics,&parsed.program,&facts);
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let method=resolved.program.types[0].members.iter().find_map(|m|match m{Member::Method(m) if m.name=="run"=>Some(m),_=>None}).unwrap();
+        let Stmt::Return(Some(Expr::Call{resolved:Some(call),..}))=&method.body.as_ref().unwrap().statements[0]else{panic!("source selected call")};
+        assert_eq!(call.rust_name,"take_int");
+        let expr=crate::parser::parse_expr("java.lang.System.out");
+        let shape=crate::expr_shape::infer_expr_shape_with_context(&expr,&crate::expr_shape::ShapeEnv::new(),crate::expr_shape::ExprShapeContext::new(None,None,Some(&facts)));
+        assert_eq!(shape.java_ty,JavaType::Primitive(PrimitiveType::Int));
+        let owner=crate::parser::parse_expr("java.lang.System");
+        assert!(crate::call_plan::native_system_stream_field(&owner,"out",&TypeEnv::new(),&facts).is_none());
+        // The context-free query still knows the default JDK declaration.
+        assert_eq!(crate::types::infer_member_access_type(&owner,"out",&TypeEnv::new()),Some(JavaType::Named{name:"java.io.PrintStream".into(),args:vec![]}));
+    }
+    #[test]
+    fn selected_source_static_field_qualifies_declaring_scope_and_light_type_without_native_fallback(){
+        let program=prepared("class Host {static class Sink {int seen;} static class java {static class lang {static class System {static Sink out;}}}} class Other {static class Sink {}} ");
+        let symbols=source_symbols_from_program(&program);let mut env=TypeEnv::new();
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&program.types[0].name,&[]).unwrap());
+        let receiver=crate::parser::parse_expr("java.lang.System");
+        let field=env.scoped_type_prefix_bindings().unwrap().source_static_field(&receiver,"out",&env).expect("selected source VALUE field");
+        assert!(field.declaring_owner.ends_with("System"));
+        let expected=JavaType::Named{name:symbols.symbols.lexical_source_type_name("Sink",&field.declaring_owner).unwrap(),args:vec![]};
+        assert_eq!(field.java_type,expected);
+        assert_eq!(crate::types::infer_member_access_type(&receiver,"out",&env),Some(expected.clone()));
+        assert_eq!(current_source_type_qualified_member_type(&receiver,"out",&program.types[0].name,&symbols.symbols,&env),Some(expected));
+        assert!(env.scoped_type_prefix_bindings().unwrap().source_static_field(&receiver,"OUT",&env).is_none(),"exact Java field spelling, not compatibility snake aliases");
+        assert!(crate::call_plan::native_system_stream_field(&receiver,"out",&env,&FactSet::default()).is_none());
+        let collision=prepared("class Collision {static int fooBar;static long foo_bar;}");let symbols=source_symbols_from_program(&collision);let mut env=TypeEnv::new();
+        env.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&collision.types[0].name,&[]).unwrap());
+        let selected=env.scoped_type_prefix_bindings().unwrap().source_static_field(&Expr::Var("Collision".into()),"foo_bar",&env).unwrap();
+        assert!(matches!(selected.java_type,JavaType::Unknown(_)),"normalized field collision cannot acquire a first-match Java type");assert!(!selected.storage_key_unique,"shared Rust field key is explicitly unsupported, never first-match layout");
+    }
+
+    #[test]
+    fn source_field_declaration_qualification_retains_owned_generic_binder(){
+        let program=prepared("class Host<T> {static class Box<U>{} Box<T> value;}");let symbols=source_symbols_from_program(&program);
+        let owner=symbols.symbols.source_type_name(&program.types[0].name);
+        let declared=symbols.symbols.fields_for_hierarchy(owner).into_iter().find(|field|field.java_name=="value").unwrap();
+        let qualified=symbols.symbols.member_type_in_owner(&declared.ty,&declared.declaring_type,&[]);
+        let JavaType::Named{name,args}=qualified else{panic!("qualified generic field")};
+        assert!(name.ends_with("Box"));assert_eq!(args,vec![JavaType::Named{name:"T".into(),args:vec![]}]);
+    }
+
+    #[test]
+    fn active_local_source_utility_type_blocks_native_before_and_after_scope_only(){
+        let program=prepared("class Host {static void run(){java.lang.System.identityHashCode(null);{class java {static class lang {static class System {static int identityHashCode(Object x){return 42;}}}} java.lang.System.identityHashCode(null);} java.lang.System.identityHashCode(null);}} ");
+        let symbols=source_symbols_from_program(&program);let root=&program.types[0];
+        let method=root.members.iter().find_map(|member|match member{Member::Method(m)=>Some(m),_=>None}).unwrap();
+        let block=method.body.as_ref().unwrap().statements.iter().find_map(|stmt|match stmt{Stmt::Block(b)=>Some(b),_=>None}).unwrap();
+        let local=block.statements.iter().find_map(|stmt|match stmt{Stmt::LocalType(t)=>Some(t),_=>None}).unwrap();
+        let mut before=TypeEnv::new();before.set_scoped_type_prefix_bindings(symbols.scoped_type_prefix_bindings(&root.name,&[]).unwrap());
+        let receiver=crate::parser::parse_expr("java.lang.System");let facts=FactSet::default();
+        assert!(crate::call_plan::native_utility_owner_for_scope_test(&receiver,&before,&facts));
+        let mut inside=before.clone();inside.note_local_type_prefix(local);inside.install_active_local_type(symbols.active_local_type_binding(local,&root.name,Some((method.span.start(),method.span.end()))).unwrap());
+        assert!(!crate::call_plan::native_utility_owner_for_scope_test(&receiver,&inside,&facts));
+        let args=[Expr::Literal(crate::java_ir::Literal::Null)];
+        assert!(crate::call_plan::plan_native_java_static_owner_call_with_facts("java.lang.System","identityHashCode",Some(&args),&inside,&facts).is_none(),"direct static/refinement path must share active TYPE proof");
+        assert!(crate::call_plan::plan_native_java_static_owner_call_with_facts("java.lang.System","identityHashCode",Some(&args),&before,&facts).is_some(),"native JDK before/outside lexical block remains available");
+        assert!(crate::call_plan::native_utility_owner_for_scope_test(&receiver,&before,&facts));
+    }
+
+}
+
+#[cfg(test)]
+#[path="resolve_scoped_receiver_contracts.rs"]
+mod scoped_receiver_body_contracts;
+
+#[cfg(test)]
+mod initializer_prefix_publication_contracts {
+    use super::*;
+    #[test]
+    fn missing_initializer_scope_cannot_publish_prefixes_from_ambient_imports(){
+        let source="package p; import p.Holder.java; class Host { {int n=1;} } class Holder {static class java{}}";
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors());
+        assert!(parsed.program.types[0].members.iter().any(|member|matches!(member,Member::InstanceInitializer(_))),"actual parser initializer, not a constructor/method stand-in");
+        let symbols=source_symbols_from_program(&parsed.program);let owner=&parsed.program.types[0];
+        let unconditionally=symbols.scoped_type_prefix_bindings(&owner.name,&parsed.program.imports).expect("ambient source imports are sufficient for the unguarded publication bug");
+        assert!(unconditionally.get("java").flatten().is_some(),"actual imported SOURCE type establishes the counterexample");
+        let facts=FactSet::default();let external=ResolverExternalFacts::new(&facts).with_import_rows(&parsed.program.imports);
+        assert!(!external.type_prefix_imports.is_empty());assert!(external.initializer_scope.is_none());
+        assert!(external.initializer_prefix_bindings(&symbols.symbols,&owner.name).is_none(),"import membership alone never creates initializer TYPE authority");
+        let mut env=collect_field_env(owner,&symbols.symbols);
+        if let Some(bindings)=external.initializer_prefix_bindings(&symbols.symbols,&owner.name){env.set_scoped_type_prefix_bindings(bindings);}
+        assert!(env.scoped_type_prefix_bindings().is_none(),"legacy missing-role path retains its existing field-only environment");
+    }
+}

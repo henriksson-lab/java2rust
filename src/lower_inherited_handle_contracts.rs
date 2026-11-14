@@ -22,7 +22,7 @@ fn with_context(test: impl FnOnce(LowerCtx<'_>)) {
     let c=&build.context;let program=&c.support_program;
     // Match the real batch call site: the primary frame excludes the source
     // parent, but the support frame and prepared lease contain both units.
-    let primary=Program{package:None,imports:parsed[0].program.imports.clone(),types:program.types.iter().filter(|ty|
+    let primary=Program{ initializer_type_context: None,package:None,imports:parsed[0].program.imports.clone(),types:program.types.iter().filter(|ty|
         ty.source_names.as_ref().is_some_and(|names|names.canonical=="InheritedHandleProbe")).cloned().collect()};
     assert_eq!(primary.types.len(),1);
     let facts=&c.semantic.facts;let index=facts.external_lookup_index();let callable=&c.callable_context;

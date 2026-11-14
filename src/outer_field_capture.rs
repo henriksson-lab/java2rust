@@ -52,7 +52,7 @@ fn bound_names(ty: &TypeDecl, include_fields: bool) -> HashSet<String> {
                 names.insert(ident(&field.name));
                 continue;
             }
-            Member::Method(method) => (&method.params, method.body.as_ref()),
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => (&method.params, method.body.as_ref()),
             Member::Constructor(ctor) => (&ctor.params, ctor.body.as_ref()),
             _ => continue,
         };
@@ -455,7 +455,7 @@ fn candidate(
     let mut methods = HashSet::new();
     for member in &inner.members {
         match member {
-            Member::Method(method) if !method.modifiers.contains(&Modifier::Native) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if !method.modifiers.contains(&Modifier::Native) => {
                 if !reads.body(method.body.as_ref()?) {
                     return None;
                 }
@@ -545,7 +545,7 @@ fn candidate(
                     }
                     continue;
                 }
-                Member::Method(m) => m.body.as_ref(),
+                Member::Method(m) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: m, .. }) => m.body.as_ref(),
                 Member::Constructor(c) => c.body.as_ref(),
                 _ => return false,
             };
@@ -709,7 +709,7 @@ pub(crate) fn analyze(program: &Program, captures: &mut CaptureFacts) {
                 .any(|b| body_observers(&b.block))
             || ty.members.iter().any(|m| match m {
                 Member::Field(f) => observer_type(&f.ty),
-                Member::Method(m) => {
+                Member::Method(m) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: m, .. }) => {
                     m.name == "finalize"
                         || m.modifiers.contains(&Modifier::Native)
                         || observer_type(&m.return_type)

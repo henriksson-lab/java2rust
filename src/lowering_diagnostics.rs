@@ -340,7 +340,7 @@ fn collect_type_reference_identity_equality_diagnostics(
     }
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 if let Some(body) = &method.body {
                     let mut env = field_env.clone();
                     for (index, name) in method.type_params.iter().enumerate() {
@@ -1405,7 +1405,7 @@ fn member_reads_name(member: &Member, name: &str) -> bool {
             .initializer
             .as_ref()
             .is_some_and(|expr| expr_reads_name(expr, name)),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(|block| block_reads_name(block, name)),

@@ -139,9 +139,12 @@ pub struct CallGraph {
     native_stream_births: HashSet<CallableKey>,
     eager_source_callback_bodies: HashSet<CallableKey>,
     source_lambda_frame: Option<SourceLambdaFrame>,
+    constructor_namespace: Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>,
 }
 
 impl CallGraph {
+    pub(crate) fn constructor_namespace(&self)->Option<std::sync::Arc<crate::constructor_targets::NamespaceIndex>>{self.constructor_namespace.clone()}
+
     /// Positive execution metadata from the existing consumed-stream callback
     /// registration. Raw lambda creation never grants this marker.
     pub(crate) fn is_eager_source_callback_body(&self, key: &CallableKey) -> bool {
@@ -253,6 +256,7 @@ impl CallGraph {
             native_stream_births: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
+            constructor_namespace: None,
         }
     }
 
@@ -266,6 +270,7 @@ impl CallGraph {
             native_stream_births: HashSet::new(),
             eager_source_callback_bodies: HashSet::new(),
             source_lambda_frame: None,
+            constructor_namespace: None,
         }
     }
 }
@@ -2148,7 +2153,7 @@ fn collect_strict_null_assertion_targets(
 ) {
     for member in &ty.members {
         match member {
-            Member::Method(method) if method_is_strict_object_null_assertion(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) if method_is_strict_object_null_assertion(method) => {
                 targets.insert((
                     ty.name.clone(),
                     source_method_rust_name(method),
@@ -2445,7 +2450,7 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
         }
         if let Expr::New { body: Some(body), .. } = expr {
             for member in body {
-                if let Member::Method(method) = member {
+                if let Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) = member {
                     original_anonymous_methods.insert(method as *const crate::java_ir::MethodDecl as usize);
                 }
             }
@@ -2460,8 +2465,10 @@ pub(crate) fn build_call_graph_with_source_callback_symbols(
         anonymous_callables: HashMap::new(),
         callables: HashMap::new(),
     });
+    let constructor_owners = crate::constructor_targets::OwnerIndex::new(program);
+    graph.constructor_namespace=Some(constructor_owners.namespace());
     for ty in &program.types {
-        build_type_call_graph(ty, program, source_symbols, &mut graph, facts, callbacks);
+        build_type_call_graph(ty, program, source_symbols, &constructor_owners, &mut graph, facts, callbacks);
     }
     graph
 }
@@ -2506,7 +2513,7 @@ fn analyze_type_usage(
     let declared_field_types = std::sync::Arc::new(field_types.clone());
     for member in &ty.members {
         match member {
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let mut method_facts = MethodUsageFacts::default();
                 method_facts.declared_return_type = Some(method.return_type.clone());
                 method_facts.raw_origin_context=method.original_type_context.clone();
@@ -2674,7 +2681,7 @@ fn analyze_type_usage(
 fn same_type_method_arg_targets(ty: &TypeDecl) -> HashMap<(String, usize), Option<Vec<JavaType>>> {
     let mut targets = HashMap::new();
     for member in &ty.members {
-        let Member::Method(method) = member else {
+        let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
             continue;
         };
         let key = (method.name.clone(), method.params.len());
@@ -2727,6 +2734,7 @@ fn build_type_call_graph(
     ty: &TypeDecl,
     program: &Program,
     source_symbols: &crate::resolve::SourceSymbols,
+    constructor_owners: &crate::constructor_targets::OwnerIndex<'_>,
     graph: &mut CallGraph,
     facts: &FactSet,
     callbacks: Option<&crate::source_callbacks::SourceCallbackPlan>,
@@ -2765,6 +2773,7 @@ fn build_type_call_graph(
                         owner,
                         program,
                         source_symbols,
+                        constructor_owners,
                         callable_env(&[], &[], &[]),
                     );
                     context.source_callbacks = callbacks;
@@ -2783,7 +2792,7 @@ fn build_type_call_graph(
                     collect_call_graph_edges_from_expr(initializer, graph, &mut context, facts);
                 }
             }
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let caller = CallableKey::source_method_for_type(ty, method);
                 graph.nodes.insert(caller.clone());
                 if let Some(body) = &method.body {
@@ -2793,6 +2802,7 @@ fn build_type_call_graph(
                         caller,
                         program,
                         source_symbols,
+                        constructor_owners,
                         callable_env(
                             &method.params,
                             &method.type_params,
@@ -2821,6 +2831,29 @@ fn build_type_call_graph(
             Member::Constructor(ctor) => {
                 let caller = CallableKey::source_constructor_for_type(ty, ctor);
                 graph.nodes.insert(caller.clone());
+                // A direct-super constructor executes these real initializer
+                // phases; a this-delegating frame reaches them through its
+                // selected target, never a second execution/analysis edge.
+                let delegates_this = ctor.body.as_ref().and_then(|b| b.statements.first())
+                    .is_some_and(|stmt| matches!(stmt, Stmt::ConstructorInvocation {
+                        kind: crate::java_ir::ConstructorInvocationKind::This, ..
+                    }));
+                if !delegates_this {
+                    for callee in ty.members.iter().filter_map(|member| match member {
+                        Member::InstanceInitializer(init) => Some(CallableKey::source_method_for_type(ty, init.analysis_frame())),
+                        Member::Field(field) if !field.modifiers.contains(&Modifier::Static) && field.initializer.is_some() => Some(CallableKey::FieldInitializer {
+                            type_name: JavaOwnerKey::source_type(ty), field_name: field.name.clone(),
+                        }),
+                        _ => None,
+                    }) {
+                        graph.nodes.insert(callee.clone());
+                        graph.edges.push(CallGraphEdge { caller: caller.clone(), callee, kind: CallGraphEdgeKind::DirectMethodCall });
+                    }
+                }
+                if !ctor.body.as_ref().and_then(|body| body.statements.first())
+                    .is_some_and(|stmt| matches!(stmt, Stmt::ConstructorInvocation { .. })) {
+                    add_default_super_constructor_edges(ty, &caller, constructor_owners, graph);
+                }
                 if let Some(body) = &ctor.body {
                     let mut context = CallGraphBuildContext::new(
                         ty.name.clone(),
@@ -2828,6 +2861,7 @@ fn build_type_call_graph(
                         caller,
                         program,
                         source_symbols,
+                        constructor_owners,
                         callable_env(&ctor.params, &ctor.type_params, &ctor.type_param_bounds),
                     );
                     context.source_callbacks = callbacks;
@@ -2835,11 +2869,29 @@ fn build_type_call_graph(
                 }
             }
             Member::Type(nested) => {
-                build_type_call_graph(nested, program, source_symbols, graph, facts, callbacks)
+                build_type_call_graph(nested, program, source_symbols, constructor_owners, graph, facts, callbacks)
             }
             _ => {}
         }
     }
+    if !ty.members.iter().any(|m| matches!(m, Member::Constructor(_))) {
+        let caller = CallableKey::constructor_identity(ty.name.clone(), "new");
+        if crate::constructor_targets::admits_implicit(ty) {
+            graph.nodes.insert(caller.clone());
+            add_default_super_constructor_edges(ty, &caller, constructor_owners, graph);
+        }
+        for callee in ty.members.iter().filter_map(|member| match member {
+            Member::InstanceInitializer(init) => Some(CallableKey::source_method_for_type(ty, init.analysis_frame())),
+            Member::Field(field) if !field.modifiers.contains(&Modifier::Static) && field.initializer.is_some() => Some(CallableKey::FieldInitializer {
+                type_name: JavaOwnerKey::source_type(ty), field_name: field.name.clone(),
+            }),
+            _ => None,
+        }) {
+            graph.nodes.insert(caller.clone()); graph.nodes.insert(callee.clone());
+            graph.edges.push(CallGraphEdge { caller: caller.clone(), callee, kind: CallGraphEdgeKind::DirectMethodCall });
+        }
+    }
+
 }
 
 #[derive(Debug, Clone)]
@@ -2849,6 +2901,7 @@ struct CallGraphBuildContext<'a> {
     current_callable: CallableKey,
     program: &'a Program,
     source_symbols: &'a crate::resolve::SourceSymbols,
+    constructor_owners: &'a crate::constructor_targets::OwnerIndex<'a>,
     source_callbacks: Option<&'a crate::source_callbacks::SourceCallbackPlan>,
     callback_parameters: HashMap<String, (CallableKey, JavaType)>,
     return_type: Option<JavaType>,
@@ -2869,6 +2922,7 @@ impl<'a> CallGraphBuildContext<'a> {
         current_callable: CallableKey,
         program: &'a Program,
         source_symbols: &'a crate::resolve::SourceSymbols,
+        constructor_owners: &'a crate::constructor_targets::OwnerIndex<'a>,
         type_env: TypeEnv,
     ) -> Self {
         Self {
@@ -2877,6 +2931,7 @@ impl<'a> CallGraphBuildContext<'a> {
             current_callable,
             program,
             source_symbols,
+            constructor_owners,
             source_callbacks: None,
             callback_parameters: HashMap::new(),
             return_type: None,
@@ -2898,6 +2953,7 @@ impl<'a> CallGraphBuildContext<'a> {
             current_callable,
             program: self.program,
             source_symbols: self.source_symbols,
+            constructor_owners: self.constructor_owners,
             source_callbacks: self.source_callbacks,
             callback_parameters: self.callback_parameters.clone(),
             return_type: None,
@@ -2975,7 +3031,7 @@ fn all_method_names(ty: &TypeDecl) -> HashSet<String> {
     ty.members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method) => Some(method.name.clone()),
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => Some(method.name.clone()),
             _ => None,
         })
         .collect()
@@ -3166,25 +3222,25 @@ fn collect_call_graph_edges_from_stmt(
             args,
             resolved,
         } => {
-            let (callee, edge_kind) = match kind {
-                ConstructorInvocationKind::This => (
-                    resolved
-                        .as_ref()
-                        .map(|resolved| resolved_constructor_call_graph_key(resolved, context))
-                        .unwrap_or_else(|| {
-                            CallableKey::constructor_identity(context.current_type.clone(), "new")
-                        }),
-                    CallGraphEdgeKind::ConstructorDelegationThis,
-                ),
-                ConstructorInvocationKind::Super => (
-                    resolved
-                        .as_ref()
-                        .map(|resolved| resolved_constructor_call_graph_key(resolved, context))
-                        .unwrap_or_else(|| CallableKey::external_constructor("super", args.len())),
-                    CallGraphEdgeKind::ConstructorDelegationSuper,
-                ),
+            let edge_kind = match kind {
+                ConstructorInvocationKind::This => CallGraphEdgeKind::ConstructorDelegationThis,
+                ConstructorInvocationKind::Super => CallGraphEdgeKind::ConstructorDelegationSuper,
             };
-            add_call_graph_edge(graph, context, callee, edge_kind, facts);
+            let callees = if let Some(resolved) = resolved {
+                resolved_constructor_call_graph_keys(resolved, context)
+            } else {
+                let current = context.constructor_owners.exact(&context.current_type);
+                let owner = match kind {
+                    ConstructorInvocationKind::This => current,
+                    ConstructorInvocationKind::Super => current.and_then(|owner| context.constructor_owners.parent(owner)),
+                };
+                let targets = owner.map(|owner| crate::constructor_targets::targets_in_owner(owner, None, args.len())).unwrap_or_default();
+                if targets.is_empty() { vec![CallableKey::external_constructor(match kind {
+                    ConstructorInvocationKind::This => "this",
+                    ConstructorInvocationKind::Super => current.and_then(|owner|context.constructor_owners.external_parent_name(owner)).unwrap_or("super"),
+                }, args.len())] } else { targets.into_iter().map(constructor_target_key).collect() }
+            };
+            for callee in callees { add_call_graph_edge(graph, context, callee, edge_kind.clone(), facts); }
             if let Some(resolved) = resolved {
                 collect_source_constructor_callback_arguments(
                     resolved, args, graph, context, facts,
@@ -3198,6 +3254,7 @@ fn collect_call_graph_edges_from_stmt(
             ty,
             context.program,
             context.source_symbols,
+            context.constructor_owners,
             graph,
             facts,
             context.source_callbacks,
@@ -3492,13 +3549,9 @@ fn collect_typed_callback_body(
                 if reference_arguments_may_unbox(&call.arg_coercions) {
                     graph.callback_adapter_throws.insert(formal.clone());
                 }
-                add_call_graph_edge(
-                    graph,
-                    &contract,
-                    resolved_constructor_call_graph_key(&call, context),
-                    CallGraphEdgeKind::ConstructorCall,
-                    facts,
-                );
+                for callee in resolved_constructor_call_graph_keys(&call, context) {
+                    add_call_graph_edge(graph, &contract, callee, CallGraphEdgeKind::ConstructorCall, facts);
+                }
                 context
                     .consumed_callback_bodies
                     .insert(SourceLambdaBodyKey::Expr(expr));
@@ -3820,6 +3873,7 @@ fn collect_call_graph_edges_from_expr(
             }
         }
         Expr::New {
+            origin,
             ty,
             qualifier,
             args,
@@ -3830,12 +3884,18 @@ fn collect_call_graph_edges_from_expr(
             if let Some(qualifier) = qualifier {
                 collect_call_graph_edges_from_expr(qualifier, graph, context, facts);
             }
-            let callee = resolved
-                .as_ref()
-                .map(|resolved| resolved_constructor_call_graph_key(resolved, context))
-                .unwrap_or_else(|| {
-                    CallableKey::external_constructor(java_type_call_graph_name(ty), args.len())
-                });
+            let callees = if let Some(resolved) = resolved {
+                resolved_constructor_call_graph_keys(resolved, context)
+            } else {
+                let written = java_type_call_graph_name(ty);
+                let binder = written.split('.').next().is_some_and(|head| context.type_env.is_type_parameter_name(head));
+                let targets = if binder { Vec::new() } else {
+                    context.constructor_owners.written_new(&context.current_type, origin, &written)
+                        .map(|owner| crate::constructor_targets::targets_in_owner(owner, None, args.len())).unwrap_or_default()
+                };
+                if targets.is_empty() { vec![CallableKey::external_constructor(written, args.len())] }
+                else { targets.into_iter().map(constructor_target_key).collect() }
+            };
             let edge_kind = if body.is_some() {
                 CallGraphEdgeKind::AnonymousClassConstructor
             } else if resolved.is_some() {
@@ -3843,7 +3903,7 @@ fn collect_call_graph_edges_from_expr(
             } else {
                 CallGraphEdgeKind::UnresolvedExternalConstructorCall
             };
-            add_call_graph_edge(graph, context, callee, edge_kind, facts);
+            for callee in callees { add_call_graph_edge(graph, context, callee, edge_kind.clone(), facts); }
             if let Some(resolved) = resolved {
                 collect_source_constructor_callback_arguments(
                     resolved, args, graph, context, facts,
@@ -3869,7 +3929,7 @@ fn collect_call_graph_edges_from_expr(
                 let members = std::sync::Arc::new(
                     body.iter()
                         .filter_map(|member| {
-                            let Member::Method(method) = member else {
+                            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                                 return None;
                             };
                             Some((method, context.next_anonymous_method(method.name.clone())))
@@ -4115,7 +4175,7 @@ fn current_receiver_method_reference_targets(
         .members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method)
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })
                 if method.name == method_name && !method.modifiers.contains(&Modifier::Static) =>
             {
                 Some(CallableKey::source_method_for_type(owner, method))
@@ -4336,33 +4396,39 @@ fn resolved_method_call_graph_key(
     CallableKey::source_method_for_type(owner, method)
 }
 
-fn resolved_constructor_call_graph_key(
+fn constructor_target_key(target: crate::constructor_targets::Target<'_>) -> CallableKey {
+    match target {
+        crate::constructor_targets::Target::Declared(owner, ctor) => CallableKey::source_constructor_for_type(owner, ctor),
+        crate::constructor_targets::Target::Implicit(owner) => CallableKey::constructor_identity(owner.name.clone(), "new"),
+    }
+}
+
+fn add_default_super_constructor_edges(
+    owner: &TypeDecl,
+    caller: &CallableKey,
+    owners: &crate::constructor_targets::OwnerIndex<'_>,
+    graph: &mut CallGraph,
+) {
+    let callees=if let Some(parent)=owners.parent(owner){crate::constructor_targets::targets_in_owner(parent,None,0).into_iter().map(constructor_target_key).collect::<Vec<_>>()}
+        else{owners.external_parent_name(owner).map(|name|vec![CallableKey::external_constructor(name,0)]).unwrap_or_default()};
+    for callee in callees {
+        graph.nodes.insert(callee.clone());
+        graph.edges.push(CallGraphEdge { caller: caller.clone(), callee,
+            kind: CallGraphEdgeKind::ConstructorDelegationSuper });
+    }
+}
+
+fn resolved_constructor_call_graph_keys(
     resolved: &ResolvedConstructor,
     context: &CallGraphBuildContext<'_>,
-) -> CallableKey {
-    let Some(owner) = crate::inherited_members::find_type_decl_for_owner_context(
-        context.program,
-        &context.current_type,
-        &resolved.declaring_type,
-    ) else {
-        return CallableKey::resolved_constructor(resolved);
-    };
-    let mut candidates = owner.members.iter().filter_map(|member| match member {
-        Member::Constructor(constructor)
-            if crate::java_signature::source_constructor_rust_name(owner, constructor)
-                == resolved.rust_name =>
-        {
-            Some(constructor)
-        }
-        _ => None,
-    });
-    let Some(constructor) = candidates.next() else {
-        return CallableKey::resolved_constructor(resolved);
-    };
-    if candidates.next().is_some() {
-        return CallableKey::resolved_constructor(resolved);
-    }
-    CallableKey::source_constructor_for_type(owner, constructor)
+) -> Vec<CallableKey> {
+    let targets = context.constructor_owners.exact(&resolved.declaring_type)
+        .map(|owner| crate::constructor_targets::targets_in_owner(owner,
+            Some(crate::constructor_targets::Selection::resolved(resolved)),
+            crate::constructor_targets::actual_count(resolved)))
+        .unwrap_or_default();
+    if targets.is_empty() { vec![CallableKey::resolved_constructor(resolved)] }
+    else { targets.into_iter().map(constructor_target_key).collect() }
 }
 
 fn anonymous_override_contract_keys(
@@ -4380,7 +4446,7 @@ fn anonymous_override_contract_keys(
             continue;
         }
         for member in &owner.members {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 continue;
             };
             if method.modifiers.contains(&Modifier::Static)
@@ -4435,7 +4501,7 @@ fn anonymous_super_method_key(
         .members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method)
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })
                 if !method.modifiers.contains(&Modifier::Static)
                     && method.name == name
                     && method.params.len() == args.len() =>
@@ -4761,7 +4827,7 @@ fn internal_method_names(ty: &TypeDecl) -> HashSet<String> {
     ty.members
         .iter()
         .filter_map(|member| match member {
-            Member::Method(method)
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })
                 if !method_api_boundary_policy(&method.modifiers).public_api() =>
             {
                 Some(method.name.clone())
@@ -10906,7 +10972,7 @@ fn source_return_nullability_by_call_name(
     ty.members
         .iter()
         .filter_map(|member| {
-            let Member::Method(method) = member else {
+            let (Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })) = member else {
                 return None;
             };
             // Usage analysis needs the same body- and API-aware return
@@ -10941,7 +11007,7 @@ fn source_return_nullability_by_call_name(
         .flat_map(|(rust_name, arity, state)| {
             let mut entries = vec![((rust_name.clone(), arity), state)];
             if let Some(method) = ty.members.iter().find_map(|member| match member {
-                Member::Method(method)
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })
                     if source_method_rust_name(method) == rust_name
                         && method.params.len() == arity =>
                 {
@@ -15098,7 +15164,7 @@ mod tests {
         let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
         let usage=analyze_usage_with_facts(&resolved.program,&resolved.facts);
         let owner=&resolved.program.types[0];
-        for method in owner.members.iter().filter_map(|member|if let Member::Method(method)=member{Some(method)}else{None}) {
+        for method in owner.members.iter().filter_map(|member|if let Member::Method(method) =member{Some(method)}else{None}) {
             let facts=usage.source_method_usage(owner,method).unwrap();
             let rows=facts.native_collection_retention_requirements();
             match method.name.as_str() {
@@ -18060,7 +18126,7 @@ class TernaryPatternUsageScope {
             static_init_blocks: Vec::new(),
             span: crate::diagnostics::Span::default(),
         };
-        let usage = analyze_usage(&Program {
+        let usage = analyze_usage(&Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![ty],
@@ -18621,7 +18687,7 @@ pub(crate) fn source_spliterator_retention_uses(program:&Program,facts:&FactSet)
         };
         for member in &owner.members {
             match member {
-                Member::Method(method)=>{if let Some(body)=&method.body {scan(body,&method.params,Some(JavaCallableKey::source_method_for_type(owner,method)),"method".into());}},
+                Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. })=>{if let Some(body)=&method.body {scan(body,&method.params,Some(JavaCallableKey::source_method_for_type(owner,method)),"method".into());}},
                 Member::Constructor(ctor)=>{if let Some(body)=&ctor.body {scan(body,&ctor.params,None,"constructor".into());}},
                 Member::Field(field)=>{if let Some(value)=&field.initializer {scan(&Block{statements:vec![Stmt::Expr(value.clone())]},&[],None,format!("field:{}",field.name));}},
                 _=>{},
@@ -18687,7 +18753,7 @@ mod value_field_receiver_contracts {
         let parsed=crate::parser::parse_java_source(source);let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
         let mut facts=crate::stdlib::rust_stdlib_signature_facts();facts.extend_from(resolved.facts);
         let semantic=crate::semantic_analysis::analyze_program(&resolved.program,&facts,&FactSet::default());let owner=&resolved.program.types[0];
-        for member in &owner.members {if let Member::Method(method)=member {
+        for member in &owner.members {if let Member::Method(method) =member {
             let expected=method.name!="update";
             assert_eq!(semantic.usage.source_method_usage(owner,method).unwrap().mutates_self(),expected,"{}",method.name);
             let effect=semantic.facts.method_receiver_mutability_for(&owner.name,&method.name);
@@ -18718,7 +18784,7 @@ class QualifiedUse {
         let usage=analyze_usage_with_facts(&resolved.program,&resolved.facts);
         let owner=resolved.program.types.iter().find(|ty|ty.name=="QualifiedUse").unwrap();
         for member in &owner.members {
-            let Member::Method(method)=member else{continue};
+            let Member::Method(method) =member else{continue};
             if !matches!(method.name.as_str(),"read"|"assigned"){continue;}
             let body=usage.source_method_usage(owner,method).unwrap();
             let binding=body.binding_facts_for_param(&method.params[0]).unwrap();
@@ -18992,5 +19058,58 @@ mod unary_binding_write_contracts {
             .binding_facts_for_param(&array_method.params[0]).unwrap();
         assert_eq!(event_count(array, BindingUse::Mutated), 0, "updating an array element does not rebind its header");
         assert_eq!(event_count(array, BindingUse::ContentRead), 1);
+    }
+}
+
+#[cfg(test)]
+mod constructor_effect_closure_contracts {
+    use super::*;
+    fn check(source: &str, names: &[&str]) {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let graph = build_call_graph_with_facts(&resolved.program, &resolved.facts);
+        let plan = crate::exception_plan::plan_program_fallibility(&resolved.program, &graph, &resolved.facts);
+        for name in names {
+            let owner = resolved.program.types.iter().find(|ty| ty.name == *name).unwrap();
+            let ctor = owner.members.iter().find_map(|member| match member { Member::Constructor(ctor) => Some(ctor), _ => None });
+            let key = ctor.map_or_else(|| CallableKey::constructor_identity(owner.name.clone(), "new"), |ctor| CallableKey::source_constructor_for_type(owner, ctor));
+            assert!(plan.returns_result(&key), "missing constructor effect closure for {name}: {:?}", graph.edges());
+        }
+        let owner = resolved.program.types.iter().find(|ty| ty.name == "Probe").unwrap();
+        let make = owner.members.iter().find_map(|member| match member { Member::Method(method) if method.name == "make" => Some(method), _ => None }).unwrap();
+        assert!(plan.returns_result(&CallableKey::source_method_for_type(owner, make)), "factory must propagate actual constructor effects");
+    }
+    #[test]
+    fn external_default_super_result_reaches_factory_without_borrowing_same_leaf() {
+        for declaration in ["class Child extends Base {}","class Child extends Base {Child(){}}"] {
+            let mut parsed=crate::parser::parse_java_source(&format!("import dep.Base; {declaration} class Probe {{static Child make(){{return new Child();}}}}"));
+            let foreign=crate::parser::parse_java_source("package q;class Base {Base(){}}");parsed.program.types.extend(foreign.program.types);
+            let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+            assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+            let mut facts=resolved.facts.clone();facts.external_constructor_rust_result_facts.push(crate::facts::ExternalConstructorRustResultFact{type_name:"dep.Base".into(),arg_count:0,returns_result:true,provenance:crate::facts::FactProvenance::UserOverride});
+            let graph=build_call_graph_with_facts(&resolved.program,&facts);
+            let plan=crate::exception_plan::plan_program_fallibility(&resolved.program,&graph,&facts);
+            let child=resolved.program.types.iter().find(|ty|ty.name=="Child").unwrap();
+            let key=child.members.iter().find_map(|m|match m{Member::Constructor(c)=>Some(CallableKey::source_constructor_for_type(child,c)),_=>None}).unwrap_or_else(||CallableKey::constructor_identity(child.name.clone(),"new"));
+            assert!(graph.edges().iter().any(|e|e.caller()==&key&&e.callee()==&CallableKey::external_constructor("dep.Base",0)));
+            assert!(plan.returns_result(&key));
+            let probe=resolved.program.types.iter().find(|ty|ty.name=="Probe").unwrap();
+            let method=probe.members.iter().find_map(|m|match m{Member::Method(m)if m.name=="make"=>Some(m),_=>None}).unwrap();
+            assert!(plan.returns_result(&CallableKey::source_method_for_type(probe,method)));
+        }
+    }
+    #[test]
+    fn implicit_default_super_effect_reaches_factory_method() {
+        check("class Parent { Parent(){throw new IllegalStateException();} } class Child extends Parent {} class Probe { static Child make(){return new Child();} }", &["Parent", "Child"]);
+    }
+    #[test]
+    fn explicit_unwritten_super_effect_reaches_factory_method() {
+        check("class Parent { Parent(){throw new IllegalStateException();} } class Child extends Parent { Child(){} } class Probe { static Child make(){return new Child();} }", &["Parent", "Child"]);
+    }
+    #[test]
+    fn written_this_delegation_effect_reaches_factory_method() {
+        check("class Parent { Parent(){throw new IllegalStateException();} } class Child extends Parent { Child(){this(1);} Child(int n){} } class Probe { static Child make(){return new Child();} }", &["Parent", "Child"]);
     }
 }

@@ -7,6 +7,10 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use crate::source_input::{LoadedSourcePlan, SourceEncoding};
 
+mod initializer_types;
+pub use initializer_types::{OriginalInitializerId,InitializerProgramContext};
+pub(crate) use initializer_types::{initializer_summary_declarations,normalize_initializer_optional,assign_initializer_context_names,capture_initializer_program,lift_initializer_anonymous,resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_initializer_scope,has_exact_raw_binding as initializer_has_exact_raw_type_binding,InitializerTypeContext,OriginalInitializerTypeSelection,bind_original_raw_units,prepare_initializer_unit,normalize_initializer_binders,normalize_initializer_duplicate_names,merge_initializer_units};
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct OriginalDeclarationId {
     unit: Arc<str>,
@@ -22,6 +26,23 @@ impl OriginalDeclarationId {
     pub(crate) fn original_source_arc(&self)->Arc<str> { self.unit.clone() }
     /// Original declaration spelling; this syntax identity grants no authority.
     pub(crate) fn original_name(&self)->&str { &self.raw_name }
+    pub(crate) fn matches_declaration_span(&self,span:crate::diagnostics::Span)->bool{self.start==span.start()&&self.end==span.end()}
+    /// Syntax identity only: the original named type is a direct member of
+    /// this exact original declaration, sharing its enclosing callable domain.
+    pub(crate) fn is_direct_type_child_of(&self, parent: &Self) -> bool {
+        self.unit == parent.unit && self.enclosing_callable == parent.enclosing_callable
+            && self.lexical_owners.len() == parent.lexical_owners.len() + 1
+            && self.lexical_owners[..parent.lexical_owners.len()] == parent.lexical_owners
+    }
+    pub(crate) fn is_callable_type_child_of(&self,parent:&Self,callable:(usize,usize))->bool{
+        if self.unit!=parent.unit || self.lexical_owners.len()!=parent.lexical_owners.len()+2
+            || self.lexical_owners[..parent.lexical_owners.len()]!=parent.lexical_owners
+            || callable.0>self.start || self.end>callable.1 || callable.1>self.unit.len(){return false;}
+        let frame=&self.lexical_owners[parent.lexical_owners.len()];
+        (frame.starts_with("method_declaration:")||frame.starts_with("constructor_declaration:"))
+            && frame.rsplit_once('@').and_then(|(_,start)|start.parse::<usize>().ok())==Some(callable.0)
+    }
+
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginalTypeUseId {
@@ -125,6 +146,7 @@ pub struct OriginalSyntaxIndex {
     uses: Vec<OriginalTypeUseId>,
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
+    initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
     hierarchy_uses: Vec<OriginalHierarchyTypeUse>,
 }
@@ -142,6 +164,11 @@ impl OriginalSyntaxIndex {
         self.uses
             .iter()
             .find(|u| u.declaration.start == span.start() && u.declaration.end == span.end())
+    }
+    pub(crate) fn named_type_declaration_at(&self,span:crate::diagnostics::Span)->Option<&OriginalDeclarationId>{
+        let mut declarations=self.named_declarations.iter().filter(|id|id.matches_declaration_span(span)
+            && matches!(id.kind.as_str(),"class_declaration"|"interface_declaration"|"record_declaration"|"enum_declaration"|"annotation_type_declaration"));
+        let selected=declarations.next()?;declarations.next().is_none().then_some(selected)
     }
     pub(crate) fn named_declaration_at(&self,span:crate::diagnostics::Span,kind:&str)->Option<&OriginalDeclarationId>{
         let mut matches=self.named_declarations.iter().filter(|value|value.start==span.start()&&value.end==span.end()&&value.kind==kind);
@@ -163,69 +190,17 @@ impl OriginalSyntaxIndex {
             .nth(index).map(|formal| &formal.original)
     }
     pub(crate) fn attach_members(&self, types: &mut [crate::java_ir::TypeDecl]) {
-        use crate::java_ir::{Block,Expr,LambdaBody,Member,Stmt,SwitchLabel};
-        fn expr(value:&mut Expr,index:&Arc<OriginalSyntaxIndex>){
-            match value {
-                Expr::FieldAccess(v,_)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
-                Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
-                Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
-                Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
-                Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
-                Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
-                Expr::Call{receiver,args,..}=>{if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
-                Expr::New{origin,ty,qualifier,args,body,..}=>{
-                    origin.anonymous=if body.is_some(){origin.source_span.and_then(|span|index.anonymous_classes.iter().find(|id|id.construction_start==span.start()&&id.construction_end==span.end()).cloned())}else{None};
-                    if let Some(v)=qualifier.as_mut(){expr(v,index);}for v in args.iter_mut(){expr(v,index);}
-                    if let Some(body)=body {for value in body.iter_mut(){member(value,index);}
-                        if origin.anonymous.is_some()&&qualifier.is_none()&&args.is_empty()
-                            &&crate::anonymous_lifting::scope_a_snapshot_shape(body){origin.original_structure=Some(Arc::new(ParsedAnonymousConstruction{
-                            ty:ty.clone(),qualifier:qualifier.clone(),args:args.clone(),members:Arc::new(body.clone()),
-                        }));}
-                    }
-                },
-                Expr::Lambda{body,..}=>match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)},
-                Expr::MethodReference{receiver,..}=>if let Some(v)=receiver{expr(v,index);},
-                Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
-            }
-        }
-        fn stmt(value:&mut Stmt,index:&Arc<OriginalSyntaxIndex>){
-            match value{
-                Stmt::VarDecl{initializer,..}|Stmt::Return(initializer)=>if let Some(v)=initializer{expr(v,index);},
-                Stmt::Assign{target,value}=>{expr(target,index);expr(value,index);},
-                Stmt::Expr(v)|Stmt::Throw(v)=>expr(v,index),
-                Stmt::If{condition,then_block,else_block}=>{expr(condition,index);block(then_block,index);if let Some(b)=else_block{block(b,index);}},
-                Stmt::While{condition,body,..}|Stmt::DoWhile{condition,body,..}=>{expr(condition,index);block(body,index);},
-                Stmt::For{init,condition,update,body,..}=>{for v in init{stmt(v,index);}if let Some(v)=condition{expr(v,index);}for v in update{expr(v,index);}block(body,index);},
-                Stmt::EnhancedFor{iterable,body,..}=>{expr(iterable,index);block(body,index);},
-                Stmt::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}for v in &mut case.statements{stmt(v,index);}}},
-                Stmt::Try{resources,body,catches,finally_block}=>{for v in resources{stmt(v,index);}block(body,index);for c in catches{block(&mut c.body,index);}if let Some(b)=finally_block{block(b,index);}},
-                Stmt::LocalType(t)=>walk(t,index),
-                Stmt::ConstructorInvocation{args,..}=>for v in args{expr(v,index);},
-                Stmt::Block(b)|Stmt::LabeledBlock{body:b,..}=>block(b,index),
-                Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
-            }
-        }
-        fn block(value:&mut Block,index:&Arc<OriginalSyntaxIndex>){for v in &mut value.statements{stmt(v,index);}}
-        fn member(value:&mut Member,index:&Arc<OriginalSyntaxIndex>){match value{
-            Member::Field(field)=>{field.original_type_use=index.declaration_at(field.span).cloned();if let Some(v)=&mut field.initializer{expr(v,index);}},
-            Member::Method(method)=>{method.original_type_context=Some(index.clone());if let Some(b)=&mut method.body{block(b,index);}},
-            Member::Constructor(ctor)=>{ctor.original_type_context=Some(index.clone());if let Some(b)=&mut ctor.body{block(b,index);}},
-            Member::Type(t)=>walk(t,index),Member::Unsupported{..}=>{},
-        }}
-        fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
-            if let Some(names) = &mut ty.source_names {
-                names.original_declaration = index.named_declarations.iter().find(|d|
-                    d.start == ty.span.start() && d.end == ty.span.end()
-                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration" | "annotation_type_declaration")
-                ).cloned();
-            }
-            for value in &mut ty.members{member(value,index);}
-            for init in &mut ty.static_init_blocks{block(&mut init.block,index);}
-        }
-        let shared = Arc::new(self.clone());
-        for ty in types {
-            walk(ty, &shared);
-        }
+        let shared=Arc::new(self.clone());
+        for ty in types { attach_syntax::walk(ty,&shared); }
+    }
+    pub(crate) fn attach_original_expression(&self, expr:&mut crate::java_ir::Expr) {
+        attach_syntax::expr(expr,&Arc::new(self.clone()));
+    }
+    pub(crate) fn attach_original_statement(&self, stmt:&mut crate::java_ir::Stmt) {
+        attach_syntax::stmt(stmt,&Arc::new(self.clone()));
+    }
+    pub(crate) fn attach_original_block(&self, block:&mut crate::java_ir::Block) {
+        attach_syntax::block(block,&Arc::new(self.clone()));
     }
     pub(crate) fn capture(root: tree_sitter::Node<'_>, source: &str) -> Self {
         fn walk(
@@ -396,12 +371,81 @@ impl OriginalSyntaxIndex {
             uses: Vec::new(),
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
+            initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
         };
         walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals, &mut result.hierarchy_uses);
+        result.initializers = initializer_types::capture_initializers(root, &result);
         result
     }
+}
+mod attach_syntax {
+    use super::*;
+    use crate::java_ir::{Block,Expr,LambdaBody,Member,Stmt,SwitchLabel};
+        pub(super) fn expr(value:&mut Expr,index:&Arc<OriginalSyntaxIndex>){
+            match value {
+                Expr::FieldAccess(v,_)|Expr::Unary{expr:v,..}|Expr::Cast{expr:v,..}|Expr::InstanceOf{expr:v,..}=>expr(v,index),
+                Expr::ArrayAccess(a,b)|Expr::Binary{left:a,right:b,..}=>{expr(a,index);expr(b,index);},
+                Expr::ArrayCreation{dimensions,initializer,..}=>{for v in dimensions{expr(v,index);}if let Some(values)=initializer{for v in values{expr(v,index);}}},
+                Expr::ArrayInitializer(values)=>for v in values{expr(v,index);},
+                Expr::Ternary{condition,then_expr,else_expr}=>{expr(condition,index);expr(then_expr,index);expr(else_expr,index);},
+                Expr::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}expr(&mut case.value,index);}},
+                Expr::Call{receiver,args,..}=>{if let Some(v)=receiver{expr(v,index);}for v in args{expr(v,index);}},
+                Expr::New{origin,ty,qualifier,args,body,..}=>{
+                    origin.anonymous=if body.is_some(){origin.source_span.and_then(|span|index.anonymous_classes.iter().find(|id|id.construction_start==span.start()&&id.construction_end==span.end()).cloned())}else{None};
+                    if let Some(v)=qualifier.as_mut(){expr(v,index);}for v in args.iter_mut(){expr(v,index);}
+                    if let Some(body)=body {for value in body.iter_mut(){member(value,index);}
+                        if origin.anonymous.is_some()&&qualifier.is_none()&&args.is_empty()
+                            &&crate::anonymous_lifting::scope_a_snapshot_shape(body){origin.original_structure=Some(Arc::new(ParsedAnonymousConstruction{
+                            ty:ty.clone(),qualifier:qualifier.clone(),args:args.clone(),members:Arc::new(body.clone()),
+                        }));}
+                    }
+                },
+                Expr::Lambda{body,..}=>match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)},
+                Expr::MethodReference{receiver,..}=>if let Some(v)=receiver{expr(v,index);},
+                Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
+            }
+        }
+        pub(super) fn stmt(value:&mut Stmt,index:&Arc<OriginalSyntaxIndex>){
+            match value{
+                Stmt::VarDecl{initializer,..}|Stmt::Return(initializer)=>if let Some(v)=initializer{expr(v,index);},
+                Stmt::Assign{target,value}=>{expr(target,index);expr(value,index);},
+                Stmt::Expr(v)|Stmt::Throw(v)=>expr(v,index),
+                Stmt::If{condition,then_block,else_block}=>{expr(condition,index);block(then_block,index);if let Some(b)=else_block{block(b,index);}},
+                Stmt::While{condition,body,..}|Stmt::DoWhile{condition,body,..}=>{expr(condition,index);block(body,index);},
+                Stmt::For{init,condition,update,body,..}=>{for v in init{stmt(v,index);}if let Some(v)=condition{expr(v,index);}for v in update{expr(v,index);}block(body,index);},
+                Stmt::EnhancedFor{iterable,body,..}=>{expr(iterable,index);block(body,index);},
+                Stmt::Switch{selector,cases}=>{expr(selector,index);for case in cases{for label in &mut case.labels{if let SwitchLabel::Expr(v)=label{expr(v,index);}}for v in &mut case.statements{stmt(v,index);}}},
+                Stmt::Try{resources,body,catches,finally_block}=>{for v in resources{stmt(v,index);}block(body,index);for c in catches{block(&mut c.body,index);}if let Some(b)=finally_block{block(b,index);}},
+                Stmt::LocalType(t)=>walk(t,index),
+                Stmt::ConstructorInvocation{args,..}=>for v in args{expr(v,index);},
+                Stmt::Block(b)|Stmt::LabeledBlock{body:b,..}=>block(b,index),
+                Stmt::Break(_)|Stmt::Continue(_)|Stmt::Unsupported(_)=>{},
+            }
+        }
+        pub(super) fn block(value:&mut Block,index:&Arc<OriginalSyntaxIndex>){for v in &mut value.statements{stmt(v,index);}}
+        fn member(value:&mut Member,index:&Arc<OriginalSyntaxIndex>){match value{
+            Member::Field(field)=>{field.original_type_use=index.declaration_at(field.span).cloned();if let Some(v)=&mut field.initializer{expr(v,index);}},
+            Member::Method(method)=>{method.original_type_context=Some(index.clone());if let Some(b)=&mut method.body{block(b,index);}},
+            Member::Constructor(ctor)=>{ctor.original_type_context=Some(index.clone());if let Some(b)=&mut ctor.body{block(b,index);}},
+            Member::InstanceInitializer(init)=>{
+                let matches=index.initializers.iter().filter(|id|id.original_byte_range()==(init.span().start()..init.span().end())).collect::<Vec<_>>();
+                init.original_initializer=match matches.as_slice(){[id]=>Some(Arc::new((*id).clone())),_=>None};
+                block(init.body_mut(),index);
+            },
+            Member::Type(t)=>walk(t,index),Member::Unsupported{..}=>{},
+        }}
+        pub(super) fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
+            if let Some(names) = &mut ty.source_names {
+                names.original_declaration = index.named_declarations.iter().find(|d|
+                    d.start == ty.span.start() && d.end == ty.span.end()
+                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration" | "annotation_type_declaration")
+                ).cloned();
+            }
+            for value in &mut ty.members{member(value,index);}
+            for init in &mut ty.static_init_blocks{block(&mut init.block,index);}
+        }
 }
 impl OriginalTypeUseId {
     pub fn original_slice(&self) -> &str {
@@ -462,6 +506,9 @@ pub struct VerifiedOriginalEnvironment {
     hierarchy_bindings: Vec<OwnedHierarchyOwnerBinding>,
     object_equals: Vec<OwnedObjectEquals>,
     anonymous_classes: Vec<OwnedAnonymousClass>,
+    initializer_scopes: Vec<initializer_types::OwnedInitializerScope>,
+    initializer_types: Vec<initializer_types::OwnedInitializerType>,
+    initializer_binders: Vec<initializer_types::OwnedInitializerBinder>,
 }
 #[derive(Debug,Clone,PartialEq,Eq)]
 struct OwnedHierarchyOwnerBinding {
@@ -1019,10 +1066,16 @@ impl VerifiedOriginalEnvironment {
         let mut hierarchy_bindings = Vec::new();
         let mut object_equals = Vec::new();
         let mut anonymous_classes = Vec::new();
+        let mut initializer_scopes = Vec::new();
+        let mut initializer_types = Vec::new();
+        let mut initializer_binders = Vec::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if kind == "INIT_SCOPE" || kind == "INIT_TYPE" || kind == "INIT_BINDER" {
+                initializer_types::parse_observation(kind, &fields, &sources, &mut initializer_scopes, &mut initializer_types, &mut initializer_binders)?;
+            }
             if kind == "BIND" && fields.len() == 8 {
                 let uri = fields[0]
                     .strip_prefix("file://")
@@ -1129,6 +1182,9 @@ impl VerifiedOriginalEnvironment {
             hierarchy_bindings,
             object_equals,
             anonymous_classes,
+            initializer_scopes,
+            initializer_types,
+            initializer_binders,
         })
     }
     pub fn validate_unchanged(&self) -> Result<(), String> {
@@ -2685,6 +2741,7 @@ struct OriginalTypeSelectionUnitSnapshot {
     anonymous: Vec<OriginalAnonymousTypeSelections>,
     hierarchy:Vec<OriginalHierarchyHeader>,
     hierarchy_anonymous:Vec<OriginalAnonymousClassId>,
+    initializers:Vec<initializer_types::InitializerSelection>,
 }
 /// Opaque owner selection from one written original class-header use.
 /// It conveys no generic argument, native backend, body or emission authority.
@@ -2790,9 +2847,11 @@ pub struct OriginalTypeSelectionCensus<'a> {
     context: &'a VerifiedOriginalTypeSelectionContext,
     association: Vec<usize>,
 }
-pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUnitSnapshot }
+pub struct OriginalTypeSelectionUnit<'a> { snapshot: &'a OriginalTypeSelectionUnitSnapshot,environment:Option<&'a Arc<VerifiedOriginalEnvironment>>,all_units:&'a [OriginalTypeSelectionUnitSnapshot] }
 pub(crate) struct OriginalAnonymousTypeSelectionUnit<'a> {
     snapshot: &'a OriginalAnonymousTypeSelections,
+    environment:&'a Arc<VerifiedOriginalEnvironment>,
+    initializers:&'a [initializer_types::InitializerSelection],
 }
 pub(crate) struct OriginalCallableLocalTypeSelectionUnit<'a> {
     locals: &'a BTreeMap<(usize, usize), Vec<OriginalLocalTypeSelection>>,
@@ -2810,13 +2869,15 @@ impl<'a> OriginalCallableLocalTypeSelectionUnit<'a> {
 impl<'a> OriginalAnonymousTypeSelectionUnit<'a> {
     pub(crate) fn owner(&self) -> &OriginalAnonymousClassId { &self.snapshot.owner }
     pub(crate) fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
-        let mut matches = self.snapshot.fields.iter().filter(|(field, _)| field == original);
+        let crate::java_ir::Member::Field(original)=initializer_types::raw_ancestor_member(&crate::java_ir::Member::Field(original.clone()),self.environment,self.initializers)? else{return None;};
+        let mut matches = self.snapshot.fields.iter().filter(|(field, _)| field == &original);
         let value = matches.next()?;
         if matches.next().is_some() { return None; }
         value.1.as_ref()
     }
     fn method(&self, original: &crate::java_ir::MethodDecl) -> Option<&'a OriginalMethodTypeSelections> {
-        let mut matches = self.snapshot.methods.iter().filter(|method| &method.original == original);
+        let crate::java_ir::Member::Method(original)=initializer_types::raw_ancestor_member(&crate::java_ir::Member::Method(original.clone()),self.environment,self.initializers)? else{return None;};
+        let mut matches = self.snapshot.methods.iter().filter(|method| &method.original == &original);
         let value = matches.next()?;
         matches.next().is_none().then_some(value)
     }
@@ -2840,16 +2901,42 @@ impl<'a> OriginalTypeSelectionCensus<'a> {
         }).collect()})
     }
     pub fn unit(&self, index: usize) -> Option<OriginalTypeSelectionUnit<'a>> {
-        Some(OriginalTypeSelectionUnit{snapshot:self.context.units.get(*self.association.get(index)?)?})
+        Some(OriginalTypeSelectionUnit{snapshot:self.context.units.get(*self.association.get(index)?)?,environment:Some(&self.context.environment),all_units:&self.context.units})
     }
 }
 impl<'a> OriginalTypeSelectionUnit<'a> {
+    /// A temporary demand-only view. It is never installed in a Program and
+    /// carries no current/executable marker. Only a complete independently bound
+    /// initializer can disappear from a legacy outer-scope TYPE demand probe.
+    pub(crate) fn initializer_type_coverage_probe(&self,original:&crate::java_ir::Member,current:&crate::java_ir::Member)->crate::java_ir::Member {
+        use crate::java_ir::{Member,Expr};
+        let Some(environment)=self.environment else{return original.clone();};
+        let mut actual=current.clone();let mut candidates=Vec::new();
+        crate::java_type_substitution::visit_original_anonymous_scope_roots(&mut actual,&mut|expr|{
+            let Expr::New{origin,body:Some(members),..}=expr else{return;};
+            let Some(owner)=origin.anonymous_class()else{return;};
+            for member in members {if let Member::InstanceInitializer(init)=member {
+                if init.original_initializer.as_ref().and_then(|id|id.anonymous_owner())==Some(owner)
+                    &&initializer_types::has_exact_raw_binding(init){candidates.push(init.clone());}
+            }}
+        });
+        let mut probe=original.clone();
+        initializer_types::mask_covered_initializers(&mut probe,&candidates,environment,&self.snapshot.initializers);
+        probe
+    }
+    pub(crate) fn initializer(&self, original:&crate::java_ir::InstanceInitializerDecl)->Option<OriginalInitializerTypeSelection<'a>> {
+        let mut matches=self.snapshot.initializers.iter().filter(|scope|&scope.original==original);
+        let selected=matches.next()?;if matches.next().is_some(){return None;}
+        Some(initializer_types::initializer_selection(selected,self.environment?,self.all_units))
+    }
+
     /// The whole original construction, not an attributed/cloned site ID alone,
     /// must match. Per-body selections never leak into the named-member lookup.
     pub(crate) fn anonymous_scope(&self, original: &crate::java_ir::Expr) -> Option<OriginalAnonymousTypeSelectionUnit<'a>> {
-        let mut matches = self.snapshot.anonymous.iter().filter(|scope| &scope.original == original);
+        let original=initializer_types::raw_ancestor_expression(original,self.environment?,&self.snapshot.initializers)?;
+        let mut matches = self.snapshot.anonymous.iter().filter(|scope| scope.original == original);
         let value = matches.next()?;
-        matches.next().is_none().then_some(OriginalAnonymousTypeSelectionUnit { snapshot: value })
+        matches.next().is_none().then_some(OriginalAnonymousTypeSelectionUnit { snapshot: value,environment:self.environment?,initializers:&self.snapshot.initializers })
     }
     pub fn field(&self, original: &crate::java_ir::FieldDecl) -> Option<&'a VerifiedDeclaredTypeSelection> {
         let mut matches=self.snapshot.fields.iter().filter(|(field,_)|field==original);
@@ -3110,7 +3197,12 @@ impl VerifiedOriginalEnvironment {
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new()};
+            for original in initializer_types::raw_initializer_values(&unit.program) {
+                if let Some(selection)=self.join_initializer(&path,&unit.original_syntax,&original) {
+                    snapshot.initializers.push(selection);
+                }
+            }
             let lookup = SourceTypeObservationIndex::new(&path, &unit.original_syntax,
                 type_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()),
                 formal_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()));
@@ -3121,7 +3213,7 @@ impl VerifiedOriginalEnvironment {
                     Member::Method(method)=>{let result=index.return_at(method.span).and_then(|origin|lookup.selected_type_use(origin,&method.return_type));let parameters=lookup.selected_formals(method.span,&method.params);let locals=lookup.selected_callable_locals(method.span,method.body.as_ref());out.methods.push(OriginalMethodTypeSelections{original:method.clone(),result,parameters,locals});},
                     Member::Constructor(ctor)=>{let parameters=lookup.selected_formals(ctor.span,&ctor.params);let locals=lookup.selected_callable_locals(ctor.span,ctor.body.as_ref());out.constructors.push(OriginalConstructorTypeSelections{original:ctor.clone(),parameters,locals});},
                     Member::Type(child)=>collect(lookup,index,child,out),
-                    Member::Unsupported{..}=>{},
+                    Member::InstanceInitializer(_)|Member::Unsupported{..}=>{},
                 }}
             }
             for ty in &unit.program.types{collect(&lookup,&unit.original_syntax,ty,&mut snapshot);}
@@ -3134,6 +3226,7 @@ impl VerifiedOriginalEnvironment {
                         Member::Field(field) => if let Some(value) = &field.initializer { crate::semantic_analysis::walk_expr(value, &mut visit); },
                         Member::Method(method) => if let Some(body) = &method.body { crate::semantic_analysis::walk_block_exprs(body, &mut visit); },
                         Member::Constructor(ctor) => if let Some(body) = &ctor.body { crate::semantic_analysis::walk_block_exprs(body, &mut visit); },
+                        Member::InstanceInitializer(init) => crate::semantic_analysis::walk_block_exprs(init.body(), &mut visit),
                         _ => {},
                     }
                 }
@@ -3612,7 +3705,7 @@ mod source_type_observation_index_contracts {
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,
             bindings: vec![], type_bindings: types, formal_bindings: formals, hierarchy_bindings: vec![],
-            object_equals: vec![], anonymous_classes: vec![],
+            object_equals: vec![], anonymous_classes: vec![], initializer_scopes: vec![], initializer_types: vec![], initializer_binders:vec![],
         }
     }
     fn utf16(offset: usize) -> usize { SOURCE[..offset].encode_utf16().count() }
@@ -3739,20 +3832,21 @@ mod named_method_receipt_contracts {
             methods: originals.into_iter().map(|original| OriginalMethodTypeSelections {
                 original, result: None, parameters: vec![], locals: BTreeMap::new(),
             }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], hierarchy_anonymous: vec![],
+            initializers: Vec::new(),
         };
         for query in &queries {
-            assert_eq!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(query).unwrap().original, *query);
+            assert_eq!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(query).unwrap().original, *query);
         }
         let mut changed = queries[0].clone(); changed.body = queries[1].body.clone();
-        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&changed).is_none(), "matching name/span cannot authorize a changed body");
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(&changed).is_none(), "matching name/span cannot authorize a changed body");
         let other = crate::parser::parse_java_source(&SOURCE.replace("x + 1", "x + 2"));
         let changed = methods(&other.program).remove(0);
         assert_eq!(changed.name, queries[0].name); assert_eq!(changed.span, queries[0].span);
         assert_eq!(changed.body, queries[0].body);
-        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&changed).is_none(), "unchanged method still needs the exact original whole-unit context");
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(&changed).is_none(), "unchanged method still needs the exact original whole-unit context");
         snapshot.methods.push(snapshot.methods[0].clone());
-        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[0]).is_none(), "duplicate exact snapshots must remain ambiguous");
-        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot }.method(&queries[1]).is_some(), "an unrelated unique receipt remains available");
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(&queries[0]).is_none(), "duplicate exact snapshots must remain ambiguous");
+        assert!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(&queries[1]).is_some(), "an unrelated unique receipt remains available");
     }
 }
 
@@ -3833,3 +3927,5 @@ mod named_callable_local_type_selection_contracts {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+pub(crate) fn bind_original_initializers_in_unit(program:&mut crate::java_ir::Program,unit:Option<&OriginalTypeSelectionUnit<'_>>,names:&std::collections::HashMap<String,Option<String>>)->Vec<String>{initializer_types::bind_initializers_in_unit(program,unit,names)}

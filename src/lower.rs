@@ -348,9 +348,16 @@ impl LoweredProgram {
     }
 }
 
+#[derive(Debug,Clone,Copy)]
+struct InitializerLowerTypeScope<'a> {
+    owner:&'a TypeDecl,
+    frame:&'a MethodDecl,
+    proof:Option<crate::original_java_authority::CurrentInitializerTypeScope<'a>>,
+}
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
     control_completion: Option<&'a crate::control_completion_plan::ControlCompletionPlan<'a>>,
+    constructor_virtual_view: Option<&'a str>,
     completion_boundary: Option<&'a Block>,
     prepared_original_types: Option<&'a crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     runtime_frame: Option<&'a crate::runtime_support::RuntimeSupportFrame>,
@@ -406,6 +413,7 @@ struct LowerCtx<'a> {
     /// Actual source field-initializer context, retained across its ordinary
     /// expression lowering. The birth planner replays it against support.
     current_field_initializer: Option<(&'a TypeDecl, &'a FieldDecl)>,
+    current_initializer_type_scope:Option<InitializerLowerTypeScope<'a>>,
     null_diagnostic: Option<&'a crate::null_diagnostic::ParameterNullDiagnostic>,
     null_operation_override: Option<&'a Expr>,
     parameter_null_diagnostics_enabled: bool,
@@ -425,6 +433,7 @@ struct LowerCtx<'a> {
     inherited_method_declaring_type: Option<&'a TypeDecl>,
     clone_requirement_cache: &'a CloneRequirementCache<'a>,
     source_context_fallback_signature_cache: &'a SourceContextFallbackSignatureCache,
+    constructor_owners: Option<&'a crate::constructor_targets::OwnerIndex<'a>>,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -874,11 +883,21 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     // compilation unit is always emitted too, including standalone translation
     // where no batch inventory was supplied. Keep one exact ownership authority
     // for source ABI selection instead of treating these owners as facades.
+    // Publish exactly the local trees this same lowering invocation will emit.
+    // No capture/admission decision is repeated or broadened by the inventory.
+    let local_types = emittable_local_capture_types(program, facts);
     let mut source_emission = callable_context.source_emission.as_ref().clone();
     source_emission.add_program(program);
+    for local in &local_types {source_emission.add_emitted_local_tree(local,program.package.as_deref(),&callable_context.source_symbols);}
     let source_emission = std::sync::Arc::new(source_emission);
     let runtime_frame = crate::runtime_support::RuntimeSupportFrame::new();
+    // Reuse namespace analysis from the global effect graph; associate the
+    // current borrowed AST once per lowering frame, never per ctor query.
+    let constructor_owners=if let Some(namespace)=callable_context.call_graph.constructor_namespace(){
+        crate::constructor_targets::OwnerIndex::with_namespace(support_local_type_program,namespace)
+    }else{crate::constructor_targets::OwnerIndex::new(support_local_type_program)};
     let ctx = LowerCtx {
+        constructor_owners:Some(&constructor_owners),
         prepared_original_types: callable_context.prepared_original_types.as_ref(),
         runtime_frame: Some(&runtime_frame),
         program,
@@ -902,6 +921,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         current_constructor_decl: None,
         constructor_return_signal_only: false,
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         constructor_frame_owner: None,
         current_receiver: None,
@@ -919,6 +939,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         context_sources_are_emitted,
         current_stmt: None,
         current_field_initializer: None,
+        current_initializer_type_scope:None,
         null_diagnostic: None,
         null_operation_override: None,
         parameter_null_diagnostics_enabled: true,
@@ -1023,7 +1044,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             })
     }
     let mut user_file = RustFile::default();
-    let local_types = emittable_local_capture_types(program, facts);
+
     let suppressed_nested_type_simple_aliases =
         suppressed_nested_type_simple_aliases(program, &local_types);
     for local_ty in &local_types {
@@ -1938,7 +1959,7 @@ fn member_uses_native_collections_sort_comparator(member: &Member) -> bool {
             .initializer
             .as_ref()
             .is_some_and(expr_uses_native_collections_sort_comparator),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(block_uses_native_collections_sort_comparator),
@@ -2845,6 +2866,8 @@ fn seed_imported_static_type_aliases_from_imports(env:&mut ShapeEnv, imports:&[I
 
 fn seed_context_static_type_aliases(env: &mut ShapeEnv, ctx: LowerCtx) {
     env.set_source_emission(std::sync::Arc::clone(ctx.source_emission));
+    env.set_callable_type_scope_span(ctx.current_method_decl.map(|method|(method.span.start(),method.span.end()))
+        .or_else(||ctx.current_constructor_decl.map(|ctor|(ctor.span.start(),ctor.span.end()))));
     seed_primary_program_static_type_aliases(env, ctx);
     seed_context_programs_static_type_aliases(
         env,
@@ -2853,6 +2876,17 @@ fn seed_context_static_type_aliases(env: &mut ShapeEnv, ctx: LowerCtx) {
             ctx.source_summary_type_program,
         ],
     );
+    let lexical_owner = ctx.current_field_initializer.map(|(owner,_)|owner.name.as_str())
+        .or_else(||ctx.inherited_method_declaring_type.map(|ty|ty.name.as_str())).or(ctx.current_type);
+    if let Some(owner) = lexical_owner {
+        for (raw, source_owner) in ctx.source_symbols.lexical_source_type_aliases(owner) {
+            env.insert_static_type_alias(raw, source_owner);
+        }
+    }
+    if let Some(scope)=native_shape_type_scope(ctx)
+        && let Some(imports)=scope.imports()
+        && let Some(bindings)=ctx.source_symbols.scoped_type_prefix_bindings(scope.lexical_owner,&imports)
+    {env.set_scoped_type_prefix_bindings(bindings);}
 }
 
 fn seed_primary_program_static_type_aliases(env: &mut ShapeEnv, ctx: LowerCtx) {
@@ -6297,6 +6331,7 @@ fn interface_default_trait_method_item(
     });
     let method_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         liveness: liveness.as_ref().unwrap_or(&empty_liveness),
         current_type: Some(&emitted_ty.name),
@@ -9085,7 +9120,7 @@ fn type_uses_zero_arg_constructor_for_type(ty: &TypeDecl, type_name: &str) -> bo
                 .initializer
                 .as_ref()
                 .is_some_and(|expr| expr_uses_zero_arg_constructor_for_type(expr, type_name)),
-            Member::Method(method) => method
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
                 .body
                 .as_ref()
                 .is_some_and(|body| block_uses_zero_arg_constructor_for_type(body, type_name)),
@@ -9104,7 +9139,7 @@ fn member_uses_zero_arg_constructor_for_type(member: &Member, type_name: &str) -
             .initializer
             .as_ref()
             .is_some_and(|expr| expr_uses_zero_arg_constructor_for_type(expr, type_name)),
-        Member::Method(method) => method
+        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method
             .body
             .as_ref()
             .is_some_and(|body| block_uses_zero_arg_constructor_for_type(body, type_name)),
@@ -10803,6 +10838,49 @@ fn replace_outer_this_compile_error_expr(expr: &mut RustExpr) -> bool {
     }
 }
 
+/// The same exact emitted implicit constructor owns the result ABI at birth
+/// and at every source-call consumer. No external/arity recovery is admitted.
+fn implicit_source_constructor_returns_result(
+    ty: &TypeDecl, arg_count: usize, rust_name: &str, ctx: LowerCtx,
+) -> Option<bool> {
+    if !matches!(ty.kind, TypeKind::Class | TypeKind::Record)
+        || arg_count != 0 || rust_name != "new"
+        || ty.members.iter().any(|m| matches!(m, Member::Constructor(_)))
+    { return None; }
+    constructor_result_graph::named_returns_result(ty, rust_name, arg_count, ctx)
+}
+/// Until a selected construction replay plan owns the ancestor phases, an
+/// implicit derived constructor must not silently reduce them to field values.
+fn implicit_constructor_has_initializer_ancestor(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    let mut current = ty;
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(current as *const TypeDecl as usize) {
+        let Some(parent) = current.extends.as_deref() else { break; };
+        let parsed = crate::parser::parse_hierarchy_type(parent);
+        let Some(name) = concrete_java_type_name(&parsed) else { break; };
+        let Some(parent) = find_bodyful_context_type_by_key(ctx, name)
+            .or_else(|| find_preferred_emitted_context_type_by_key(ctx, name))
+            .or_else(|| find_context_type_decl_by_erased_name(ctx, name)) else { break; };
+        if parent.members.iter().any(|member| matches!(member, Member::InstanceInitializer(_))) {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+fn implicit_constructor_needs_ancestor_body_replay(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    let mut current=ty;let mut seen=BTreeSet::new();
+    while seen.insert(current.name.clone()) {
+        let Some(parent)=current.extends.as_deref().and_then(|n|find_context_type_decl_by_erased_name(ctx,n))else{return false;};
+        if crate::class_initialization::requires_initialization(parent) || parent.members.iter().any(|m|match m {
+            Member::Constructor(c)=>c.body.as_ref().is_some_and(|b|b.statements.iter().any(|s|!matches!(s,Stmt::ConstructorInvocation{kind:crate::java_ir::ConstructorInvocationKind::Super,args,..}if args.is_empty()))),
+            Member::Field(f)=>!f.modifiers.contains(&Modifier::Static)&&f.initializer.is_some(),
+            Member::InstanceInitializer(_)=>true,_=>false,
+        }){return true;}current=parent;
+    }false
+}
+
 fn lower_implicit_default_constructor(
     program: &Program,
     ty: &TypeDecl,
@@ -10817,9 +10895,10 @@ fn lower_implicit_default_constructor(
         current_constructor_decl: None,
         constructor_frame_owner: Some(ty),
         current_receiver: None,
-        current_self_handle: (ctx.facts.constructor_self_escapes_for(&ty.name)
+        current_self_handle: (source_constructor_owns_canonical_header(ty, ctx)
             && source_type_uses_implemented_shared_storage(&ty.name, ctx)
-            && canonical_root_constructor_type_admitted(ty, ctx))
+            && (canonical_root_constructor_type_admitted(ty, ctx)
+                || ctx.representations.construction_header_birth(ty,ctx.facts,ctx.support_local_type_program)))
         .then_some("__java_self"),
         current_local_shapes: &[],
         ..ctx
@@ -10839,19 +10918,34 @@ fn lower_implicit_default_constructor(
         ctx.support_local_type_program,
         ctx.facts,
     );
-    let canonical_frame = canonical_root_constructor_frame_admitted(ty, constructor_ctx);
-    let body = if canonical_frame {
-        canonical_root_constructor_body(ty, None, &env, constructor_ctx, false)
+    let returns_result = implicit_source_constructor_returns_result(ty, 0, "new", ctx)
+        .expect("emitted implicit constructor is the analyzed declaration");
+    let constructor_ctx = LowerCtx {
+        result_propagation_mode: if returns_result {
+            ResultPropagationMode::Propagate
+        } else {
+            constructor_ctx.result_propagation_mode
+        },
+        ..constructor_ctx
+    };
+    let selected_replay=ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program).is_some();
+    let canonical_frame = ctx.representations.construction_header_birth(ty,ctx.facts,ctx.support_local_type_program) || canonical_root_constructor_frame_admitted(ty, constructor_ctx);
+    let body = if selected_replay {
+        canonical_selected_construction_body(ty,None,&env,constructor_ctx,returns_result)
+    } else if implicit_constructor_has_initializer_ancestor(ty,constructor_ctx) {
+        vec![RustStmt::Expr(crate::unsupported::compile_error_expr("implicit derived constructor needs selected initializer-bearing ancestor replay"))]
+    } else if implicit_constructor_needs_ancestor_body_replay(ty,constructor_ctx) {
+        vec![RustStmt::Expr(crate::unsupported::compile_error_expr("implicit derived constructor needs selected ancestor body replay"))]
+    } else if inherited_construction_publishes_this(ty,ctx) {
+        vec![RustStmt::Expr(crate::unsupported::compile_error_expr("implicit inherited constructor publication requires a selected canonical birth receipt"))]
+    } else if canonical_frame {
+        canonical_root_constructor_body(ty, None, &env, constructor_ctx, returns_result)
     } else if crate::constructor_plan::constructor_requires_ordered_compound_execution(ty, &Block::default()) {
-        constructor_compound_declaration_phase_body(ty, &Block::default(), &env, constructor_ctx, false)
+        constructor_compound_declaration_phase_body(ty, &Block::default(), &env, constructor_ctx, returns_result)
     } else if constructor_field_plans_need_self_temporary(&field_plans, &env, constructor_ctx) {
-        constructor_return_body_with_self_dependent_fields(
-            ty,
-            &field_plans,
-            None,
-            &env,
-            constructor_ctx,
-        )
+        let mut body=constructor_return_body_with_self_dependent_fields(ty,&field_plans,None,&env,constructor_ctx);
+        if returns_result {wrap_constructor_success_return_in_result(&mut body);}
+        body
     } else {
         let fields = with_java_monitor_field(
             ty,
@@ -10864,7 +10958,9 @@ fn lower_implicit_default_constructor(
                 ctx,
             ),
         );
-        constructor_return_body(ty, fields)
+        let mut body=constructor_return_body(ty,fields);
+        if returns_result {wrap_constructor_success_return_in_result(&mut body);}
+        body
     };
     let mut function = RustFunction {
         name: "new".to_string(),
@@ -10872,7 +10968,7 @@ fn lower_implicit_default_constructor(
         params: Vec::new(),
         return_type: Some(RustType::Named(rust_use_name_for_source_type(ty))),
         where_bounds: Vec::new(),
-        body: prepend_class_init_for_type(ty, body),
+        body: prepend_selected_construction_class_initializers(ty,body,ctx),
         is_pub: true,
         is_pub_crate: false,
         receiver: None,
@@ -10880,6 +10976,10 @@ fn lower_implicit_default_constructor(
     if canonical_frame {
         wrap_canonical_constructor_self(&mut function, ty, ctx);
         function.return_type = Some(shared_storage_handle_rust_type(ty, ctx));
+    }
+    if returns_result {
+        let result = function.return_type.take().expect("constructor result");
+        function.return_type = Some(exception_result_type(result));
     }
     function
 }
@@ -11016,7 +11116,7 @@ fn lower_constructor(
         current_constructor_decl: Some(ctor),
         constructor_frame_owner: Some(ty),
         current_receiver: None,
-        current_self_handle: (ctx.facts.constructor_self_escapes_for(&ty.name)
+        current_self_handle: (source_constructor_owns_canonical_header(ty, ctx)
             && source_type_uses_implemented_shared_storage(&ty.name, ctx))
         .then_some("__java_self"),
         current_local_shapes: constructor_signature.locals(),
@@ -11035,6 +11135,23 @@ fn lower_constructor(
     seed_inherited_instance_fields(&mut env, ty, ctx.signatures, ctx.support_local_type_program);
     seed_external_inherited_instance_fields(&mut env, ty, ctx.signatures, ctx.facts);
     seed_outer_this_capture_fields(&mut env, ty, ctx);
+    if ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program).is_some() {
+        let body=canonical_selected_construction_body(ty,ctor.body.as_ref(),&env,constructor_ctx,returns_result);
+        let mut function=constructor_function_shell_with_facts_and_support_contexts(ty,ctor,ctx.signatures,body,ctx.facts,
+            &source_bound_support_programs(ctx),Some(ctx.clone_requirement_cache));
+        if returns_result {function.return_type=Some(exception_result_type(RustType::Named(rust_use_name_for_source_type(ty))));}
+        function.body=prepend_selected_construction_class_initializers(ty,function.body,ctx);
+        return apply_representation_aware_constructor_signature(function,ty,ctor,ctx);
+    }
+    if inherited_construction_needs_class_initialization(ty,ctx) {
+        let body=vec![RustStmt::Expr(crate::unsupported::compile_error_expr("source ancestor class initialization requires a selected replay receipt"))];
+        return constructor_function_shell_with_facts_and_support_contexts(ty,ctor,ctx.signatures,body,ctx.facts,&source_bound_support_programs(ctx),Some(ctx.clone_requirement_cache));
+    }
+    if inherited_construction_publishes_this(ty,ctx) {
+        let body=vec![RustStmt::Expr(crate::unsupported::compile_error_expr("inherited constructor publication requires a selected canonical birth receipt"))];
+        return constructor_function_shell_with_facts_and_support_contexts(ty,ctor,ctx.signatures,body,ctx.facts,
+            &source_bound_support_programs(ctx),Some(ctx.clone_requirement_cache));
+    }
     if canonical_root_constructor_frame_admitted(ty, constructor_ctx) {
         let body = canonical_root_constructor_body(ty, ctor.body.as_ref(), &env, constructor_ctx, returns_result);
         let mut function = constructor_function_shell_with_facts_and_support_contexts(
@@ -11271,55 +11388,7 @@ fn wrap_constructor_success_return_in_result(body: &mut [RustStmt]) {
 }
 
 fn source_constructor_returns_result(ty: &TypeDecl, ctor: &ConstructorDecl, ctx: LowerCtx) -> bool {
-    if ctx
-        .callable_analysis
-        .source_constructor_returns_result(ty, ctor)
-    {
-        return true;
-    }
-    // Constructor delegation executes the selected constructor inside this
-    // constructor body. The global call graph does not expose `this(...)` or
-    // flattened `super(...)` as ordinary `new` edges, so carry the selected
-    // constructor's Result ABI across that boundary here. The same query is
-    // used by declarations and call sites.
-    let Some(Stmt::ConstructorInvocation {
-        kind,
-        args,
-        resolved,
-        ..
-    }) = ctor.body.as_ref().and_then(|body| body.statements.first())
-    else {
-        return false;
-    };
-    if let Some(returns_result) = resolved_source_constructor_expr_returns_result(resolved, ctx) {
-        return returns_result;
-    }
-    if matches!(kind, crate::java_ir::ConstructorInvocationKind::This) {
-        // Resolution can be absent in partial translations. Fallibility is a
-        // safety property: preserve Result if any other same-arity overload is
-        // viable, while excluding this declaration so malformed/cyclic input
-        // cannot recurse through the fallback query forever.
-        return ty.members.iter().any(|member| {
-            matches!(member, Member::Constructor(target)
-                if target != ctor
-                    && target.params.len() == args.len()
-                    && source_constructor_returns_result(ty, target, ctx))
-        });
-    }
-    let Some(super_name) = ty.extends.as_deref() else {
-        return false;
-    };
-    let Some(super_ty) = find_context_type_decl_by_erased_name(ctx, super_name) else {
-        return false;
-    };
-    // Resolution can be absent in partial/context translations.  Fallibility
-    // is a safety property, so when same-arity overloads remain ambiguous,
-    // preserve Result if any viable source superclass constructor requires it.
-    super_ty.members.iter().any(|member| {
-        matches!(member, Member::Constructor(super_ctor)
-            if super_ctor.params.len() == args.len()
-                && source_constructor_returns_result(super_ty, super_ctor, ctx))
-    })
+    constructor_result_graph::source_returns_result(ty, ctor, ctx)
 }
 
 fn prepend_class_init_for_constructor(ty: &TypeDecl, mut function: RustFunction) -> RustFunction {
@@ -11332,6 +11401,113 @@ fn prepend_class_init_for_type(ty: &TypeDecl, mut body: Vec<RustStmt>) -> Vec<Ru
         body.insert(0, class_init_call_stmt());
     }
     body
+}
+
+
+fn inherited_construction_needs_class_initialization(ty:&TypeDecl,ctx:LowerCtx)->bool{
+    let mut current=ty;let mut seen=BTreeSet::new();
+    while seen.insert(current.name.clone()){
+        let Some(parent)=current.extends.as_deref().and_then(|n|find_context_type_decl_by_erased_name(ctx,n))else{return false;};
+        if crate::class_initialization::requires_initialization(parent){return true;}current=parent;
+    }false
+}
+
+fn inherited_construction_publishes_this(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    let mut current=ty; let mut seen=BTreeSet::new();
+    while seen.insert(current.name.clone()) {
+        let Some(parent)=current.extends.as_deref().and_then(|name| find_context_type_decl_by_erased_name(ctx,name)) else {return false;};
+        if ctx.facts.constructor_self_escapes_for(&parent.name) {return true;}
+        current=parent;
+    }
+    false
+}
+
+fn prepend_selected_construction_class_initializers(ty:&TypeDecl,body:Vec<RustStmt>,ctx:LowerCtx)->Vec<RustStmt>{
+    let Some(parents)=ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program)else{return prepend_class_init_for_type(ty,body);};
+    let mut prefix=Vec::new();
+    for name in parents.iter().rev(){
+        if let Some(parent)=emitted_source_type_for_fallibility_lookup(name,ctx)
+            && crate::class_initialization::requires_initialization(parent) {
+            prefix.push(RustStmt::Expr(function_call_projection(RustExpr::path([source_static_owner_use_name(parent,ctx),CLASS_INIT_NAME.into()]),vec![])));
+        }
+    }
+    prefix.extend(prepend_class_init_for_type(ty,body));prefix
+}
+
+fn lower_selected_construction_members(ty:&TypeDecl,owner:&TypeDecl,env:&ShapeEnv,ctx:LowerCtx,returns_result:bool)->Vec<RustStmt>{
+    let members=crate::constructor_plan::instance_field_initializer_statements(owner);
+    if owner.name==ty.name || ctx.current_self_handle.is_none(){return lower_delegated_constructor_trailing_stmts(ty,&members,env,ctx,returns_result);}
+    let actual=crate::shape_projection::project_java_value_shape(Some(ctx.representations),JavaType::Named{name:ty.name.clone(),args:vec![]});
+    let target=crate::shape_projection::project_java_value_shape(Some(ctx.representations),JavaType::Named{name:owner.name.clone(),args:vec![]});
+    let Some(factory)=ctx.representations.source_existing_parent_payload_constructor(&actual,&target,ctx.facts,ctx.support_local_type_program)else{
+        return vec![RustStmt::Expr(crate::unsupported::compile_error_expr("selected member initialization needs its original owning parent view"))];
+    };
+    let mut naming=env.clone();
+    for decl in std::iter::once(ty).chain(std::iter::once(owner)) {for member in &decl.members{if let Member::Field(f)=member{naming.insert_binding_access_name(f.name.clone(),crate::parser::to_snake_case(&f.name));}}}
+    let name=naming.fresh_local_name("__java_constructor_member_view");let mut member_env=env.clone();member_env.insert_local_shape(name.clone(),target);
+    let mut body=vec![RustStmt::Let{mutable:false,name:name.clone(),ty:None,value:Some(function_call_projection(RustExpr::Path(factory.split("::").map(str::to_string).collect()),vec![apply_clone_projection(RustExpr::Var(ctx.current_self_handle.unwrap().into()))]))}];
+    body.extend(lower_delegated_constructor_trailing_stmts(ty,&members,&member_env,LowerCtx{constructor_virtual_view:Some(&name),..ctx},returns_result));
+    vec![RustStmt::Expr(RustExpr::Block{stmts:body,tail:None})]
+}
+
+/// Emit only a selected construction receipt, never a new base allocation.
+fn canonical_selected_construction_body(
+    ty: &TypeDecl, body: Option<&Block>, env: &ShapeEnv, ctx: LowerCtx, returns_result: bool,
+) -> Vec<RustStmt> {
+    if ctx.representations.construction_replay_requires_header(ty,ctx.facts,ctx.support_local_type_program)
+        && !ctx.representations.construction_header_birth(ty,ctx.facts,ctx.support_local_type_program) {
+        return vec![RustStmt::Expr(crate::unsupported::compile_error_expr("selected construction header requires a concrete owning variant ABI"))];
+    }
+
+    let Some(parent_names)=ctx.representations.construction_replay_parents(ty,ctx.facts,ctx.support_local_type_program) else {
+        return vec![RustStmt::Expr(crate::unsupported::compile_error_expr("missing selected source construction header receipt"))];
+    };
+    let parents=parent_names.iter().map(|name| emitted_source_type_for_fallibility_lookup(name,ctx)).collect::<Option<Vec<_>>>();
+    let Some(parents)=parents else {return vec![unsupported_try_catch_finally_stmt()];};
+    let mut fields=Vec::new();
+    for owner in parents.iter().rev().copied().chain(std::iter::once(ty)) {
+        for member in &owner.members {
+            let Member::Field(field)=member else {continue;};
+            if field.modifiers.contains(&Modifier::Static){continue;}
+            let name=if owner.name==ty.name {
+                source_instance_field_rust_name_for_type(ty,&field.name)
+            } else {
+                let Some(name)=inherited_field_storage_rust_name(ty,owner,&field.name,ctx)else {
+                    return vec![RustStmt::Expr(crate::unsupported::compile_error_expr("selected construction is missing inherited field storage"))];
+                };name
+            };
+            let shape=ctx.signatures.required_field_shape(&ty.name,&name);
+            fields.push(constructor_default_field_value_with_facts(name,shape,ctx.facts));
+        }
+    }
+    let fields=with_java_monitor_field(ty,with_outer_this_capture_field(ty,fields,ctx));
+    let mut result=vec![RustStmt::Let{mutable:true,name:"__java_self".into(),ty:None,
+        value:Some(RustExpr::StructLit{name:crate::java_naming::rust_name_for_java_named_type(&ty.name),fields:with_type_param_marker_field_values(ty,fields)})}];
+    for parent in parents.iter().rev() {
+        let lexical_ctx=LowerCtx{lowering_inherited_method_body:true,inherited_method_declaring_type:Some(parent),..ctx};
+        result.extend(lower_selected_construction_members(ty,parent,env,lexical_ctx,returns_result));
+        if let Some(ctor)=parent.members.iter().find_map(|m|if let Member::Constructor(c)=m{Some(c)}else{None}) {
+            let Some(source)=ctor.body.as_ref()else{return vec![unsupported_try_catch_finally_stmt()];};
+            let phase=Block{statements:source.statements.iter().filter(|s|!matches!(s,Stmt::ConstructorInvocation{..})).cloned().collect()};
+            let signature=ctx.signatures.required_constructor_signature(parent,ctor);
+            let phase_ctx=LowerCtx{current_constructor_decl:Some(ctor),current_local_shapes:signature.locals(),..constructor_self_temporary_lower_ctx(lexical_ctx)};
+            let lowered=lower_constructor_completion_phase(&phase,env,phase_ctx,returns_result);
+            result.push(replace_self_receiver_in_stmt_with_replacement(lowered,&constructor_self_replacement(ctx)));
+        }
+    }
+    result.extend(lower_selected_construction_members(ty,ty,env,ctx,returns_result));
+    if let Some(body)=body {
+        let statements=body.statements.iter().filter(|s|!matches!(s,Stmt::ConstructorInvocation{..})).map(|stmt|DelegatedConstructorTrailingStmt::Statement{stmt}).collect::<Vec<_>>();
+        result.extend(lower_delegated_constructor_trailing_stmts(ty,&statements,env,ctx,returns_result));
+    }
+    result.push(return_stmt(Some(RustExpr::Var("__java_self".into())),returns_result));result
+}
+
+/// A constructor birth is either a direct source publication frame or an
+/// independently certified inherited replay publication. Never forge facts.
+fn source_constructor_owns_canonical_header(ty: &TypeDecl, ctx: LowerCtx) -> bool {
+    ctx.facts.constructor_self_escapes_for(&ty.name)
+        || ctx.representations.construction_header_birth(ty, ctx.facts, ctx.support_local_type_program)
 }
 
 fn apply_representation_aware_constructor_signature(
@@ -11360,7 +11536,7 @@ fn apply_representation_aware_constructor_signature(
             param.ty = representation_aware_param;
         }
     }
-    if ctx.facts.constructor_self_escapes_for(&ty.name) {
+    if source_constructor_owns_canonical_header(ty, ctx) {
         let placement = source_shared_storage_placement(&ty.name, ctx);
         if placement.shared() && placement.is_implemented() {
             wrap_canonical_constructor_self(&mut function, ty, ctx);
@@ -12107,7 +12283,9 @@ fn shared_assignment_slot_storage_placement(
     let JavaType::Named { name, .. } = &payload else {
         return None;
     };
-    if ctx.facts.constructor_self_escapes_for(name) {
+    if ctx.facts.constructor_self_escapes_for(name)
+        || emitted_source_type_for_fallibility_lookup(name, ctx).is_some_and(|ty|
+            source_constructor_owns_canonical_header(ty, ctx)) {
         return None;
     }
     let fact_placement = ctx.facts.storage_placement_for(name);
@@ -12367,6 +12545,18 @@ fn constructor_field_plans_need_self_temporary(
         .any(|plan| constructor_field_value_needs_self_temporary(plan, env, ctx))
 }
 
+// Source constructor locals are out of scope in declaration initializers.
+// Preserve only the typed compiler-owned parent view used for virtual calls
+// against the already allocated most-derived header.
+fn constructor_initializer_scope_env(env: &ShapeEnv, view: Option<&str>) -> ShapeEnv {
+    let mut scoped=env.without_local_scope();
+    if let Some(name)=view {
+        let shape=env.local_shape(name).expect("constructor parent view has an exact owning slot");
+        scoped.insert_local_shape(name.to_string(),shape.clone());
+    }
+    scoped
+}
+
 fn exact_declared_instance_initializer<'a>(
     owner: &'a TypeDecl,
     field_name: &str,
@@ -12448,6 +12638,11 @@ fn field_initializer_lexical_env(owner:&TypeDecl,field:&FieldDecl,source:&ShapeE
     if let Some(physical)=ctx.current_type.and_then(|name|SourceContextOwnerKey::new(name).find_context_type(ctx)) {
         seed_inherited_method_declaring_fields(&mut env,physical,ctx);
     }
+    // The selected construction plan owns this compiler-created parent view.
+    // Preserve its existing physical slot while excluding constructor locals.
+    if let Some(view)=ctx.constructor_virtual_view {
+        env.insert_local_shape(view.to_string(),source.local_shape(view)?.clone());
+    }
     Some(env)
 }
 
@@ -12457,7 +12652,8 @@ fn constructor_field_value_scope<'env, 'ctx>(
     ctx: LowerCtx<'ctx>,
 ) -> (std::borrow::Cow<'env, ShapeEnv>, LowerCtx<'ctx>) {
     if let ConstructorFieldValuePlan::FieldInitializer { field_name, .. } = plan {
-        let initializer_declaration=current_constructor_field_initializer(plan, ctx).or_else(|| if matches!(constructor_field_value_expr(plan),Some(Expr::ArrayInitializer(_))) {
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("field-initializer-entry",format_args!("field={:?} {}",field_name.chars().take(160).collect::<String>(),compact_field_scope(ctx)));}
+        let initializer_declaration=current_constructor_field_initializer(plan,ctx).or_else(|| if matches!(constructor_field_value_expr(plan),Some(Expr::ArrayInitializer(_))) {
             array_initializer_support_owner(ctx).and_then(|owner| {
             let fields=owner.members.iter().filter_map(|member|match member {
                 Member::Field(field) if field.name==*field_name=>Some(field),_=>None,
@@ -12467,6 +12663,7 @@ fn constructor_field_value_scope<'env, 'ctx>(
                 .then_some((owner,*field))
             })
         }else{None});
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("field-initializer-scope",format_args!("field={:?} retained_field={} retained_origin={} constructor_cleared=true",field_name.chars().take(160).collect::<String>(),initializer_declaration.is_some(),initializer_declaration.is_some_and(|(_,f)|f.original_type_use.is_some())));}
         let locals = initializer_declaration.or_else(|| ctx
             .current_type
             .and_then(|owner| find_context_type_decl_by_erased_name(ctx, owner))
@@ -12480,7 +12677,7 @@ fn constructor_field_value_scope<'env, 'ctx>(
             .unwrap_or_default();
         let field_ctx=LowerCtx {
             control_completion:None, completion_boundary:None,
-            current_constructor_decl:None,current_local_shapes:locals,
+            current_constructor_decl:None,current_method_decl:None,current_local_shapes:locals,
             current_field_initializer:initializer_declaration,..ctx
         };
         let field_env=if let Some((owner,field))=initializer_declaration {
@@ -12488,7 +12685,7 @@ fn constructor_field_value_scope<'env, 'ctx>(
                 let mut rejected=ShapeEnv::new();rejected.inherit_qualified_field_catalog(env);
                 rejected.reject_field_initializer_scope();rejected
             })
-        }else{env.without_local_scope()};
+        }else{constructor_initializer_scope_env(env,ctx.constructor_virtual_view)};
         (std::borrow::Cow::Owned(field_env),field_ctx)
     } else {
         (std::borrow::Cow::Borrowed(env), ctx)
@@ -12696,6 +12893,22 @@ fn constructor_compound_declaration_phase_body(
         if !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(&parent) {
             return unsupported();
         }
+    }
+    if ty.members.iter().any(|member| matches!(member, Member::InstanceInitializer(_))) {
+        // A block is an ordering barrier: no later field initializer may be
+        // hoisted over it. Use one all-default object and replay the complete
+        // real field/block sequence. Required reference fields need a separate
+        // construction-frame null representation, never a fabricated value.
+        for field in ty.members.iter().filter_map(|m| match m {
+            Member::Field(f) if !crate::item_assembly::is_static_field(f) => Some(f), _ => None,
+        }) {
+            let shape = ctx.signatures.required_declared_field_shape(ty, field);
+            let primitive = matches!(shape.java_ty, JavaType::Primitive(_));
+            let nullable = matches!(shape.java_ty, JavaType::Nullable(_))
+                && matches!(rust_type_for_slot_with_facts_and_representations(&shape, ctx.facts, ctx.representations), RustType::Option(_));
+            if !primitive && !nullable { return unsupported(); }
+        }
+        return canonical_root_constructor_body(ty, Some(body), env, ctx, returns_result);
     }
     let fields = ty.members.iter().filter_map(|member| match member {
         Member::Field(field) if !crate::item_assembly::is_static_field(field) => Some(field),
@@ -13250,6 +13463,7 @@ fn sort_deferred_constructor_field_assignments_by_body_order(
         DelegatedConstructorTrailingStmt::InstanceCall { .. }
         | DelegatedConstructorTrailingStmt::Statement { .. }
         | DelegatedConstructorTrailingStmt::OwnedStatement { .. }
+        | DelegatedConstructorTrailingStmt::InstanceInitializer { .. }
         | DelegatedConstructorTrailingStmt::ExprStatement { .. } => usize::MAX,
     });
 }
@@ -14463,6 +14677,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
         .collect::<Vec<_>>();
     let nested_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         current_type: Some(&super_ty.name),
         current_constructor: Some(super_ctor.rust_name.as_deref().unwrap_or("new")),
@@ -15751,6 +15966,9 @@ fn delegated_constructor_trailing_read_names(
     let mut names = std::collections::HashSet::new();
     for stmt in trailing {
         match stmt {
+            DelegatedConstructorTrailingStmt::InstanceInitializer { initializer, .. } => {
+                collect_stmt_read_names(&initializer.body().statements, &mut names);
+            }
             DelegatedConstructorTrailingStmt::FieldAssignment { value, .. }
             | DelegatedConstructorTrailingStmt::ExternalSuperFieldAssignment { value, .. } => {
                 collect_expr_read_names(value, &mut names);
@@ -16698,6 +16916,8 @@ fn delegated_constructor_trailing_can_throw(
     ctx: LowerCtx,
 ) -> bool {
     trailing.iter().any(|stmt| match stmt {
+        DelegatedConstructorTrailingStmt::InstanceInitializer { owner, initializer } =>
+            ctx.exceptions.method_plan(owner, initializer.analysis_frame()).wrap_returns_in_result(),
         DelegatedConstructorTrailingStmt::InstanceCall { resolved, args } => matches!(
             plan_call_exception_propagation_with_lower_context(
                 Some(&Expr::This),
@@ -16801,18 +17021,54 @@ fn lower_constructor_completion_phase(
         return unsupported_try_catch_finally_stmt();
     };
     let liveness = crate::liveness::LivenessAnalysis::for_body(phase);
+    let mut phase_env = env.clone();
+    let mut reserved_names = env.clone();
+    // Reserve every source binding before allocating a receiver-view local.
+    // The phase body has not been lowered yet, so env alone is insufficient.
+    crate::semantic_analysis::walk_block_stmts(phase,&mut |stmt| match stmt {
+        Stmt::VarDecl{name,source_name,..} => {reserved_names.insert_binding_access_name(source_name.clone(),name.clone());},
+        Stmt::EnhancedFor{var_name,source_var_name,..} => {reserved_names.insert_binding_access_name(source_var_name.clone(),var_name.clone());},
+        Stmt::Try{catches,..} => {for catch in catches {reserved_names.insert_binding_access_name(catch.source_name.clone(),catch.name.clone());}},
+        _=>{},
+    });
+    let mut prefix = Vec::new();
+    let mut view_name = None;
+    if let (Some(allocation), Some(parent), Some(handle)) =
+        (ctx.constructor_frame_owner, ctx.inherited_method_declaring_type, ctx.current_self_handle)
+        && allocation.name != parent.name
+        && ctx.representations.construction_header_birth(allocation, ctx.facts, ctx.support_local_type_program)
+    {
+        let actual = crate::shape_projection::project_java_value_shape(Some(ctx.representations),
+            JavaType::Named { name: allocation.name.clone(), args: vec![] });
+        let target = crate::shape_projection::project_java_value_shape(Some(ctx.representations),
+            JavaType::Named { name: parent.name.clone(), args: vec![] });
+        if let Some(constructor) = ctx.representations.source_existing_parent_payload_constructor(
+            &actual, &target, ctx.facts, ctx.support_local_type_program)
+        {
+            let name = reserved_names.fresh_local_name("__java_constructor_parent_view");
+            phase_env.insert_local_shape(name.clone(), target.clone());
+            reserved_names.insert_local_shape(name.clone(), target);
+            prefix.push(RustStmt::Let { mutable: false, name: name.clone(), ty: None,
+                value: Some(function_call_projection(RustExpr::Path(constructor.split("::").map(str::to_string).collect()),
+                    vec![apply_clone_projection(RustExpr::Var(handle.into()))])) });
+            view_name = Some(name);
+        } else {
+            return RustStmt::Expr(crate::unsupported::compile_error_expr("selected construction is missing its owning parent view receipt"));
+        }
+    }
     let phase_ctx = LowerCtx {
+        constructor_virtual_view: view_name.as_deref(),
         control_completion: Some(&plan), completion_boundary: Some(phase),
         liveness: &liveness, result_propagation_mode: ResultPropagationMode::Propagate,
         ..ctx
     };
-    let phase_body = lower_block(phase, &mut env.clone(), true, phase_ctx);
-    let mut names = env.clone();
+    let phase_body = lower_block(phase, &mut phase_env, true, phase_ctx);
+    let mut names = reserved_names;
     let pending = names.fresh_local_name("__java_constructor_phase_pending");
     let error = names.fresh_local_name("__java_constructor_phase_error");
     let result = crate::control_completion_lowering::region_expr(
         RustType::Unit, vec![], phase_body, vec![], None, pending);
-    RustStmt::Expr(RustExpr::Match { expr: Box::new(result), arms: vec![
+    let drain = RustStmt::Expr(RustExpr::Match { expr: Box::new(result), arms: vec![
         RustMatchArm {
             pattern: "Ok(::std::ops::ControlFlow::Break(())) | Ok(::std::ops::ControlFlow::Continue(::std::ops::ControlFlow::Continue(())))".into(),
             body: RustExpr::Block { stmts: vec![], tail: None },
@@ -16824,7 +17080,9 @@ fn lower_constructor_completion_phase(
         RustMatchArm { pattern: "_".into(), body: RustExpr::MacroCall {
             macro_name: "unreachable".into(), args: vec![RustExpr::Literal("\"constructor phase control target escaped its body\"".into())],
         } },
-    ] })
+    ] });
+    prefix.push(drain);
+    RustStmt::Expr(RustExpr::Block { stmts: prefix, tail: None })
 }
 
 fn lower_delegated_constructor_trailing_stmts(
@@ -16837,6 +17095,43 @@ fn lower_delegated_constructor_trailing_stmts(
     let mut local_env = env.clone();
     let mut body = Vec::new();
     for (index, stmt) in trailing.iter().enumerate() {
+        if let DelegatedConstructorTrailingStmt::InstanceInitializer { owner, initializer } = stmt {
+            let frame = initializer.analysis_frame();
+            if frame.body.is_none(){
+                body.push(RustStmt::Expr(RustExpr::MacroCall{macro_name:"compile_error".into(),args:vec![RustExpr::Literal("\"source instance initializer has no executable body\"".into())]}));continue;
+            }
+            let Some(signature) = ctx.signatures.method_signature(owner, frame) else {
+                body.push(RustStmt::Expr(RustExpr::MacroCall {
+                    macro_name: "compile_error".into(), args: vec![RustExpr::Literal(
+                        "\"instance initializer is missing its exact callable analysis frame\"".into())],
+                }));
+                continue;
+            };
+            let mut initializer_env = constructor_initializer_scope_env(&local_env,ctx.constructor_virtual_view);
+            let scope=crate::original_java_authority::current_initializer_scope(ctx.program,owner,initializer)
+                .or_else(||crate::original_java_authority::current_initializer_scope(ctx.support_local_type_program,owner,initializer));
+            if (initializer.original_initializer_context.is_some()||ctx.program.initializer_type_context.is_some())&&scope.is_none(){
+                body.push(RustStmt::Expr(RustExpr::MacroCall{macro_name:"compile_error".into(),args:vec![RustExpr::Literal("\"instance initializer TYPE scope is stale or unproved\"".into())]}));continue;
+            }
+            if let Some(scope)=scope{scope.install_shape_aliases(&mut initializer_env);}
+
+            let inherited = ctx.constructor_frame_owner.is_some_and(|actual| !std::ptr::eq(actual, *owner));
+            let initializer_ctx = LowerCtx {
+                current_method_decl: Some(frame), current_method_contract: None,
+                current_constructor_decl: None, current_local_shapes: signature.locals(),
+                current_initializer_type_scope:Some(InitializerLowerTypeScope{owner,frame,proof:scope}),
+                lowering_inherited_method_body: inherited,
+                inherited_method_declaring_type: inherited.then_some(*owner),
+                ..constructor_self_temporary_lower_ctx(ctx)
+            };
+            let phase = lower_constructor_completion_phase(
+                initializer.body(), &initializer_env, initializer_ctx, returns_result,
+            );
+            body.push(replace_self_receiver_in_stmt_with_replacement(
+                phase, &constructor_self_replacement(ctx),
+            ));
+            continue;
+        }
         let source_stmt = match stmt {
             DelegatedConstructorTrailingStmt::Statement { stmt } => Some(*stmt),
             DelegatedConstructorTrailingStmt::OwnedStatement { stmt, .. } => Some(stmt),
@@ -16875,9 +17170,10 @@ fn lower_delegated_constructor_trailing_stmts(
                     ..
                 }
             ) {
-                let mut initializer_env = local_env.without_local_scope();
+                let mut initializer_env = constructor_initializer_scope_env(&local_env,lexical_ctx.constructor_virtual_view);
                 let initializer_ctx = LowerCtx {
                     control_completion: None,
+        constructor_virtual_view: lexical_ctx.constructor_virtual_view,
                     completion_boundary: None,
                     current_constructor_decl: None,
                     current_local_shapes: &[],
@@ -16973,6 +17269,8 @@ fn lower_delegated_constructor_trailing_stmt(
     returns_result: bool,
 ) -> Vec<RustStmt> {
     match stmt {
+        DelegatedConstructorTrailingStmt::InstanceInitializer { .. } =>
+            lower_delegated_constructor_trailing_stmts(ty, std::slice::from_ref(stmt), env, ctx, returns_result),
         DelegatedConstructorTrailingStmt::FieldAssignment { field_name, value } => {
             let shape = ctx.signatures.required_field_shape(&ty.name, field_name);
             let lowered = lower_self_dependent_constructor_field_value(value, &shape, env, ctx);
@@ -20102,6 +20400,7 @@ fn lower_lambda_block_with_result_carrier(
 ) -> Vec<RustStmt> {
     let ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
@@ -20598,11 +20897,21 @@ fn lower_stmt(
     refinements: &ExprRefinements,
     out: &mut Vec<RustStmt>,
 ) {
+    // Colon switch groups share a TYPE scope, while the current case lowerer
+    // owns independent environments. Do not reinterpret a later local prefix.
+    if let Stmt::Switch{cases,..}=stmt
+        && cases.iter().any(|case|case.statements.iter().any(|stmt|matches!(stmt,Stmt::LocalType(_))))
+    {out.push(unsupported_statement_stmt(crate::unsupported::UnsupportedStatementLowering::LocalTypeDeclaration));return;}
     if let Some(initialization) = enum_lowering::initialize_constant(stmt, env, ctx) {
         out.push(initialization);
         return;
     }
-    if matches!(stmt, Stmt::LocalType(_)) {
+    if let Stmt::LocalType(local)=stmt {
+        // Declaration scope starts here and is restored by the block's env
+        // clone. It cannot authorize a default JDK TYPE for this raw prefix.
+        if let Some(owner)=ctx.inherited_method_declaring_type.map(|ty|ty.name.as_str()).or(ctx.current_type)
+            && let Some(binding)=ctx.source_symbols.active_local_type_binding(local,owner,env.type_env().callable_type_scope_span())
+        {env.install_active_local_type(binding);}else{env.note_local_type_prefix(local);out.push(unsupported_statement_stmt(crate::unsupported::UnsupportedStatementLowering::LocalTypeDeclaration));}
         return;
     }
     if let Some(kind) = plan_unsupported_statement(stmt) {
@@ -20869,7 +21178,9 @@ fn lower_stmt(
                     if let Expr::Var(source_name) = expr
                         && context_param_is_declared_java_object(local_plan.java_ty())
                         && matches!(local_plan.shape().dispatch, DispatchShape::ErasedObject)
-                        && env.local_type(source_name) == Some(&JavaType::String)
+                        && env.local_type(source_name).is_some_and(|ty| {
+                            crate::native_jdk_string::owner(ty, &crate::effective_facts::EffectiveFacts::new(ctx.facts)).is_some()
+                        })
                         && env
                             .local_shape(source_name)
                             .is_some_and(|shape| shape.optional_element_type().is_none())
@@ -22974,6 +23285,10 @@ fn equality_operand_is_borrowed_nullable_local(
 /// Resolve source runtime names before calling the common token emitter. The
 /// Rust token type and the Java binary name are separate identities.
 fn contextual_class_literal_token(ty: &JavaType, rust_type: RustType, ctx: LowerCtx) -> RustExpr {
+    if !crate::slot_render::native_class_token_backend_available(&crate::effective_facts::EffectiveFacts::new(ctx.facts)) {
+        return RustExpr::Raw("compile_error!(\"native Class literal backend requires a compatible selected mapping\")".into());
+    }
+
     if let JavaType::Named { name, .. } | JavaType::Unknown(name) = ty
         && let Some(declaration) = find_preferred_emitted_context_type_by_key(ctx, name)
             .or_else(|| SourceContextOwnerKey::new(name).find_context_type(ctx))
@@ -29343,42 +29658,7 @@ fn resolved_source_constructor_returns_result(
     resolved: &ResolvedConstructor,
     ctx: LowerCtx,
 ) -> Option<bool> {
-    let ty = emitted_source_type_for_fallibility_lookup(&resolved.declaring_type, ctx)?;
-    let constructor_count = ty
-        .members
-        .iter()
-        .filter(|member| matches!(member, Member::Constructor(_)))
-        .count();
-    let result = ty
-        .members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Constructor(ctor) => Some(ctor),
-            _ => None,
-        })
-        .find_map(|ctor| {
-            let rust_name = crate::java_signature::source_constructor_rust_name_with_count(
-                ctor,
-                constructor_count,
-            );
-            let resolved_rust_name = resolved
-                .rust_name
-                .rsplit("::")
-                .next()
-                .unwrap_or(resolved.rust_name.as_str());
-            (rust_name == resolved_rust_name && ctor.params.len() == resolved.params.len())
-                .then(|| source_constructor_returns_result(ty, ctor, ctx))
-        })
-        .or_else(|| {
-            ty.members.iter().find_map(|member| {
-                let Member::Constructor(ctor) = member else {
-                    return None;
-                };
-                (ctor.params.len() == resolved.params.len())
-                    .then(|| source_constructor_returns_result(ty, ctor, ctx))
-            })
-        });
-    result
+    constructor_result_graph::resolved_returns_result(resolved, ctx)
 }
 
 /// Select the declaration whose body is part of the emitted source set before
@@ -33142,6 +33422,16 @@ fn source_accessor_requires_emitted_boundary(
         && emitted_source_callable_for_resolved_call(call, arg_count, ctx).is_some()
 }
 
+fn initializer_selected_native_static_method(
+    receiver:Option<&Expr>,name:&str,args:&[Expr],resolved:Option<&ResolvedCall>,env:&ShapeEnv,ctx:LowerCtx<'_>,
+)->Option<crate::call_plan::NativeJavaStaticMethod>{
+    let receiver=receiver?;let proof=ctx.current_initializer_type_scope?.proof?;
+    if resolved.is_some_and(|call|ctx.source_symbols.has_source_type(&call.declaring_type)){return None;}
+    match crate::call_plan::plan_native_java_static_for_initializer(&proof,receiver,name,args,resolved,env.type_env(),ctx.facts){
+        Some(CallTargetPlan::NativeJavaStatic{method})=>Some(method),_=>None,
+    }
+}
+
 fn plan_call_expr_with_lower_context<'a>(
     receiver: Option<&'a Expr>,
     name: &'a str,
@@ -33150,6 +33440,9 @@ fn plan_call_expr_with_lower_context<'a>(
     ctx: LowerCtx<'_>,
     env: &ShapeEnv,
 ) -> CallExprPlan<'a> {
+    if let Some(method)=initializer_selected_native_static_method(receiver,name,args,resolved,env,ctx){
+        return CallExprPlan::Target(CallTargetPlan::NativeJavaStatic{method});
+    }
     // A retained Stream collector has already selected its real native
     // collection result. Lightweight Java inference can retain an opaque
     // generic Collector return, so use this producer contract before a raw
@@ -35534,6 +35827,7 @@ fn lower_iterable_for_each_stmt(
                 current_return_shape: None,
                 callback_return_boundary: true,
                 control_completion: None,
+        constructor_virtual_view: None,
                 completion_boundary: None,
                 ..ctx
             };
@@ -37907,6 +38201,13 @@ fn outer_this_captured_field_projection(
     }
 }
 
+fn selected_source_field_missing_slot(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool{
+    let Expr::FieldAccess(receiver,name)=expr else{return false;};
+    let Some(field)=env.type_env().scoped_type_prefix_bindings()
+        .and_then(|scope|scope.source_static_field(receiver,name,env.type_env())) else{return false;};
+    !field.storage_key_unique || ctx.signatures.exact_source_field_shape(&field.declaring_owner,&field.java_name).is_none()
+}
+
 fn lower_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustExpr {
     lower_expr_with_refinements(expr, env, ctx, &ExprRefinements::default())
 }
@@ -38836,6 +39137,21 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if selected_source_field_missing_slot(expr,env,ctx){
+        return crate::unsupported::compile_error_expr("selected SOURCE static field is missing its exact solved storage slot");
+    }
+
+    if let (Some(view), Expr::Call { receiver, name, type_args, args, resolved: Some(selected) }) =
+        (ctx.constructor_virtual_view, expr)
+        && receiver.as_deref().is_none_or(is_this_receiver_expr)
+        && let Some((_, method)) = resolved_source_instance_method_for_outer_companion(selected, args.len(), ctx)
+        && !method.modifiers.iter().any(|m| matches!(m, Modifier::Static | Modifier::Private | Modifier::Final))
+    {
+        let call = Expr::Call { receiver: Some(Box::new(Expr::Var(view.into()))),
+            name: name.clone(), type_args: type_args.clone(), args: args.clone(), resolved: Some(selected.clone()) };
+        return lower_expr_with_refinements(&call, env, ctx, refinements);
+    }
+
     if let Some((value,_))=lower_known_source_stream_factory(expr,env,ctx,refinements){return value;}
     if let Some((value, _)) = lower_native_string_regex(expr, env, ctx) { return value; }
     if let Some(value) = lower_materialized_stream_list_get(expr, env, ctx, refinements) {
@@ -39322,6 +39638,9 @@ fn lower_field_access_expr_variant_with_refinements(
 ) -> RustExpr {
     match expr {
         Expr::FieldAccess(receiver, field) => {
+            if let Some(stream)=crate::call_plan::native_system_stream_field(receiver,field,env.type_env(),ctx.facts){
+                return RustExpr::path(["crate","PrintStream",match stream{NativeSystemStream::Out=>"Stdout",NativeSystemStream::Err=>"Stderr"}]);
+            }
             trace_field_receiver("expression", receiver, env, ctx, None);
             if let Some(outer_this) = lower_qualified_outer_this_expr(expr, ctx) {
                 return outer_this;
@@ -40287,6 +40606,7 @@ fn lower_call_expr_variant_with_refinements(
                 env,
                 ctx,
             );
+            if let Some(lowered)=lower_native_system_identity_hash_code(&target,args,env,ctx,refinements){return lowered;}
             let untranslated_collection_call_marker =
                 matches!(target, CallTargetPlan::FallbackReceiver { .. })
                     .then(|| crate::output_markers::untranslated_java_collection_call_marker(name))
@@ -44785,6 +45105,7 @@ fn lower_callback_lambda_expr_with_shapes(
         current_return_shape: effective_return_shape,
         callback_return_boundary: true,
                 control_completion: None,
+        constructor_virtual_view: None,
                 completion_boundary: None,
         result_propagation_mode: result_propagation_mode_for_block(wrap_returns_in_ok),
         ..ctx
@@ -44890,6 +45211,7 @@ fn lower_callback_lambda_expr_with_shapes(
                 current_return_shape: effective_return_shape,
                 callback_return_boundary: true,
                 control_completion: None,
+        constructor_virtual_view: None,
                 completion_boundary: None,
                 liveness: &lambda_liveness,
                 ..ctx
@@ -49653,12 +49975,18 @@ fn lower_source_associated_const_field_access(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("constant-enter",format_args!("field={:?} receiver={:?}",field.chars().take(160).collect::<String>(),compact_field_receiver(receiver)));}
     let owner = source_type_name_from_expr(receiver, env, ctx)?;
     // Use the same authoritative declaration as mutable/object static storage.
     // A bodyless summary copy can lose the initializer evidence that proves a
     // `static final` object is not a Rust associated constant.
-    let (owner_ty, field_decl) = find_static_storage_owner_field(&owner, field, ctx)?;
-    if !crate::item_assembly::static_final_field_has_associated_const(owner_ty, field_decl) {
+    let selected=find_static_storage_owner_field(&owner,field,ctx);
+    let Some((owner_ty,field_decl))=selected else {
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("constant-declaration-none",format_args!("owner={:?} field={:?}",owner.chars().take(160).collect::<String>(),field.chars().take(160).collect::<String>()));}return None;
+    };
+    let constant=crate::item_assembly::static_final_field_has_associated_const(owner_ty,field_decl);
+    if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("constant-declaration",format_args!("owner={:?} field={:?} static={} final={} field_origin={} owner_origin={} associated_constant={constant}",owner_ty.name.chars().take(160).collect::<String>(),field_decl.name.chars().take(160).collect::<String>(),field_decl.modifiers.contains(&Modifier::Static),field_decl.modifiers.contains(&Modifier::Final),field_decl.original_type_use.is_some(),owner_ty.source_names.as_ref().is_some_and(|n|n.original_declaration.is_some())));}
+    if !constant {
         return None;
     }
     let rust_owner = emitted_static_storage_rust_owner(&owner_ty.name, ctx);
@@ -51665,9 +51993,13 @@ fn static_storage_owner_type_name(
         })
 }
 
-fn source_type_name_from_expr(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
-    let selected = selected_lexical_type_owner(expr, env, ctx)?;
-    ctx.source_symbols.has_source_type(&selected).then_some(selected)
+fn source_type_name_from_expr(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<String>{
+    let selected=selected_lexical_type_owner(expr,env,ctx);
+    let Some(selected)=selected else {
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("source-type-none",format_args!("receiver={:?}",compact_field_receiver(expr)));}return None;
+    };
+    let source=ctx.source_symbols.has_source_type(&selected);
+    source.then_some(selected)
 }
 
 fn nested_type_decl_by_receiver_alias<'a>(
@@ -54430,6 +54762,16 @@ fn static_owner_receiver_is_non_program_emitted_context(
 /// Source inventory aliases cannot turn a selected external import into source.
 fn native_shape_type_scope(ctx: LowerCtx<'_>) -> Option<crate::expr_shape::NativeTypeScope<'_>> {
     use crate::expr_shape::{NativeTypeImportSource as Source, NativeTypeScope};
+    if let Some(initializer)=ctx.current_initializer_type_scope {
+        if ctx.current_method_decl.is_some_and(|method|std::ptr::eq(method,initializer.frame)) {
+            let proof=initializer.proof?;
+            return Some(NativeTypeScope{lexical_owner:&initializer.owner.name,physical_owner:ctx.current_type?,source:Source::Initializer(proof),provider:ctx.source_context_fallback_signature_cache});
+        }
+        // An inlined source callee owns its own actual callable context.
+        // It never borrows the initializer's TYPE roles or a class fallback.
+        if ctx.current_field_initializer.is_none()
+            &&!ctx.current_method_decl.is_some_and(|method|method.original_type_context.is_some()) {return None;}
+    }
     fn primary_source<'a>(owner: &'a TypeDecl, ctx: LowerCtx<'a>) -> Option<Source<'a>> {
         let (selected,unit)=find_context_type_and_program_by_key(ctx.program,&owner.name)?;
         (std::ptr::eq(selected,owner) && std::ptr::eq(unit,ctx.program)).then_some(Source::Primary(ctx.program))
@@ -54458,11 +54800,20 @@ fn native_shape_type_scope(ctx: LowerCtx<'_>) -> Option<crate::expr_shape::Nativ
         provider:ctx.source_context_fallback_signature_cache})
 }
 
-fn selected_lexical_type_owner(receiver: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
-    let scope=native_shape_type_scope(ctx)?;
-    let imports=scope.imports()?;
-    ctx.source_symbols.selected_type_expression_owner_in_declaring_scope(
-        receiver,scope.lexical_owner,scope.physical_owner,env.type_env(),&imports)
+fn selected_lexical_type_owner(receiver:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<String>{
+    let Some(scope)=native_shape_type_scope(ctx)else{
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("native-scope-none",format_args!("receiver={:?} {}",compact_field_receiver(receiver),compact_field_scope(ctx)));}return None;
+    };
+    if let Some(selected)=scope.initializer_owner(receiver){return selected;}
+    let kind=match scope.source{crate::expr_shape::NativeTypeImportSource::Callable(_)=>"callable",crate::expr_shape::NativeTypeImportSource::Declaration(_)=>"declaration",crate::expr_shape::NativeTypeImportSource::Primary(_)=>"primary",crate::expr_shape::NativeTypeImportSource::Initializer(_)=>"initializer"};
+    let Some(imports)=scope.imports()else{
+        if crate::resolve::trace_field_owner_enabled(){crate::resolve::trace_field_owner_stage("imports-none",format_args!("kind={kind} lexical={:?} physical={:?}",scope.lexical_owner.chars().take(160).collect::<String>(),scope.physical_owner.chars().take(160).collect::<String>()));}return None;
+    };
+    if crate::resolve::trace_field_owner_enabled(){
+        let short=imports.iter().take(8).map(|i|(i.path.chars().take(160).collect::<String>(),i.is_static,i.is_wildcard)).collect::<Vec<_>>();
+        crate::resolve::trace_field_owner_stage("imports-some",format_args!("kind={kind} lexical={:?} physical={:?} total={} static={} imports={short:?}",scope.lexical_owner.chars().take(160).collect::<String>(),scope.physical_owner.chars().take(160).collect::<String>(),imports.len(),imports.iter().filter(|i|i.is_static).count()));
+    }
+    ctx.source_symbols.selected_type_expression_owner_in_declaring_scope(receiver,scope.lexical_owner,scope.physical_owner,env.type_env(),&imports)
 }
 
 fn static_owner_expr_candidates(
@@ -54516,6 +54867,7 @@ impl crate::expr_shape::NativeTypeImportProvider for SourceContextFallbackSignat
             NativeTypeImportSource::Callable(context)=>self.original_imports(context),
             NativeTypeImportSource::Declaration(origin)=>self.original_source_imports(&origin.original_source_arc()),
             NativeTypeImportSource::Primary(program)=>Some(program.imports.clone()),
+            NativeTypeImportSource::Initializer(scope)=>self.original_source_imports(&scope.source()),
         }
     }
 }
@@ -54577,7 +54929,7 @@ impl SourceContextFallbackSignatureCache {
             #[cfg(test)]
             self.isolated_solve_count
                 .set(self.isolated_solve_count.get() + 1);
-            let isolated_program = Program {
+            let isolated_program = Program { initializer_type_context: None,
                 package: ctx.support_local_type_program.package.clone(),
                 imports: ctx.support_local_type_program.imports.clone(),
                 types: vec![ty.clone()],
@@ -67332,22 +67684,23 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     preferred_planned_or_external_call_result_shape(expr, env, ctx).unwrap_or(inferred)
 }
 
-fn trace_field_receiver(
-    stage: &str,
-    receiver: &Expr,
-    env: &ShapeEnv,
-    ctx: LowerCtx,
-    lowered: Option<&RustExpr>,
-) {
-    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        std::env::var_os("NEW_JAVA2RUST_TRACE_FIELD_RECEIVERS").is_some()
-    });
-    if *ENABLED {
-        eprintln!(
-            "new_java2rust_field_receiver\t{stage}\towner={:?}\tjava={receiver:?}\tphysical={:?}\tlowered={lowered:?}",
-            ctx.current_type,
-            physical_call_value_shape(receiver, env, ctx)
-        );
+fn compact_field_receiver(receiver:&Expr)->String {
+    fn path(e:&Expr,depth:u8)->String{if depth==0{return "<depth>".into();}match e{
+        Expr::Var(name)=>name.chars().take(96).collect(),
+        Expr::FieldAccess(parent,field)=>format!("{}.{}",path(parent,depth-1),field.chars().take(96).collect::<String>()),
+        Expr::This=>"<this>".into(),Expr::Super=>"<super>".into(),_=>"<expression>".into(),
+    }}path(receiver,8).chars().take(160).collect()
+}
+fn compact_field_scope(ctx:LowerCtx)->String{
+    format!("physical={:?} ctor={} ctor_original={} method={} method_original={} field={} field_origin={} owner_origin={}",
+        ctx.current_type.map(|n|n.chars().take(160).collect::<String>()),ctx.current_constructor_decl.is_some(),ctx.current_constructor_decl.is_some_and(|c|c.original_type_context.is_some()),
+        ctx.current_method_decl.is_some(),ctx.current_method_decl.is_some_and(|m|m.original_type_context.is_some()),ctx.current_field_initializer.is_some(),
+        ctx.current_field_initializer.is_some_and(|(_,f)|f.original_type_use.is_some()),ctx.current_field_initializer.is_some_and(|(t,_)|t.source_names.as_ref().is_some_and(|n|n.original_declaration.is_some())))
+}
+fn trace_field_receiver(stage:&str,receiver:&Expr,_env:&ShapeEnv,ctx:LowerCtx,lowered:Option<&RustExpr>){
+    if crate::resolve::trace_field_owner_enabled(){
+        let kind=match lowered.map(RustExpr::unshaped){None=>"none",Some(RustExpr::Var(_))=>"var",Some(RustExpr::Path(_))=>"path",Some(RustExpr::Call{..})=>"call",Some(RustExpr::MethodCall{..})=>"method",Some(_)=>"other"};
+        crate::resolve::trace_field_owner_stage(stage,format_args!("receiver={:?} {} lowered_kind={kind}",compact_field_receiver(receiver),compact_field_scope(ctx)));
     }
 }
 
@@ -70724,7 +71077,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
                         Member::Field(field) => field.initializer.as_ref().is_some_and(|expr| {
                             expr_constructs_inner_with_outer_capture(expr, outer_type, ctx)
                         }),
-                        Member::Method(method) => method.body.as_ref().is_some_and(|block| {
+                        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref().is_some_and(|block| {
                             block_constructs_inner_with_outer_capture(block, outer_type, ctx)
                         }),
                         Member::Constructor(ctor) => ctor.body.as_ref().is_some_and(|block| {
@@ -70736,7 +71089,7 @@ fn expr_constructs_inner_with_outer_capture(expr: &Expr, outer_type: &str, ctx: 
                                     expr_constructs_inner_with_outer_capture(expr, outer_type, ctx)
                                 })
                             }
-                            Member::Method(method) => method.body.as_ref().is_some_and(|block| {
+                            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method.body.as_ref().is_some_and(|block| {
                                 block_constructs_inner_with_outer_capture(block, outer_type, ctx)
                             }),
                             Member::Constructor(ctor) => ctor.body.as_ref().is_some_and(|block| {
@@ -77929,6 +78282,19 @@ fn retarget_static_owner_native_java_static_call<'a>(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> CallTargetPlan<'a> {
+    // Preserve a checked SOURCE selection across late facade refinement. A
+    // canonical facade string is never permission to replace its original call.
+    if resolved.is_some_and(|call|env.type_env().scoped_type_prefix_bindings()
+        .is_some_and(|scope|scope.committed_source_static_call(call)))
+        || receiver.is_some_and(|receiver|env.type_env().scoped_type_prefix_bindings()
+            .and_then(|scope|scope.source_type_owner(receiver,env.type_env())).is_some())
+    {return target;}
+    if let Some(method)=initializer_selected_native_static_method(receiver,java_method_name,args,resolved,env,ctx){
+        return CallTargetPlan::NativeJavaStatic{method};
+    }
+
+    let written_receiver=receiver.and_then(|receiver|crate::stdlib::qualified_static_owner_java_name(receiver));
+
     if matches!(target, CallTargetPlan::StaticOwner { .. })
         && let Some(Expr::Var(name)) = receiver
         && crate::call_plan::resolved_source_static_value_receiver(
@@ -77945,12 +78311,7 @@ fn retarget_static_owner_native_java_static_call<'a>(
             {
                 return target;
             }
-            let receiver_name = receiver
-                .and_then(|receiver| match receiver {
-                    Expr::Var(name) => Some(name.as_str()),
-                    _ => None,
-                })
-                .unwrap_or(owner.as_str());
+            let receiver_name=written_receiver.as_deref().unwrap_or(owner.as_str());
             let native_receiver_name = if receiver.is_none() {
                 static_value_of_simple_owner_name(receiver_name)
             } else {
@@ -78009,7 +78370,7 @@ fn retarget_static_owner_native_java_static_call<'a>(
             method_name,
             ..
         } => plan_native_java_static_owner_call(
-            receiver_type,
+            written_receiver.as_deref().unwrap_or(receiver_type),
             method_name,
             Some(args),
             env.type_env(), ctx.facts)
@@ -78026,6 +78387,9 @@ fn catalog_emitted_source_static_owner(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<String> {
+    let committed_source=resolved.is_some_and(|call|env.type_env().scoped_type_prefix_bindings()
+        .is_some_and(|scope|scope.committed_source_static_call(call)));
+
     // A selected static declaration remains authoritative even for Java's
     // legal static-call-through-value syntax. This guard constrains only
     // unresolved type-spelling recovery, never evaluation of that receiver.
@@ -78036,7 +78400,7 @@ fn catalog_emitted_source_static_owner(
         && receiver.and_then(|receiver| selected_lexical_type_owner(receiver, env, ctx))
             .map(|owner| ctx.source_symbols.has_source_type(&owner)) != Some(true)
     { return None; }
-    if receiver
+    if !committed_source && receiver
         .and_then(|receiver| static_owner_expr_candidates_for_source_call(receiver, env))
         .is_some_and(|owner| {
             (owner.as_str().starts_with("java.") || owner.as_str().starts_with("javax."))
@@ -78048,7 +78412,7 @@ fn catalog_emitted_source_static_owner(
     {
         return None;
     }
-    if let Some(Expr::Var(receiver_name)) = receiver
+    if !committed_source && let Some(Expr::Var(receiver_name)) = receiver
         && crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             receiver_name,
             &crate::stdlib::canonical_external_receiver_type_key(target_owner),
@@ -78153,6 +78517,9 @@ fn retarget_emitted_source_static_owner_identity<'a>(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> CallTargetPlan<'a> {
+    let committed_source=resolved.is_some_and(|call|env.type_env().scoped_type_prefix_bindings()
+        .is_some_and(|scope|scope.committed_source_static_call(call)));
+
     let CallTargetPlan::StaticOwner {
         owner: target_owner,
         rust_name,
@@ -78161,7 +78528,7 @@ fn retarget_emitted_source_static_owner_identity<'a>(
         return target;
     };
 
-    if let Some(receiver) = receiver
+    if !committed_source && let Some(receiver) = receiver
         && let Some(owner) = static_owner_expr_candidates_for_source_call(receiver, env)
         && (owner.as_str().starts_with("java.") || owner.as_str().starts_with("javax."))
         && ctx.facts.model_fact_applies_to_owner(
@@ -78180,7 +78547,7 @@ fn retarget_emitted_source_static_owner_identity<'a>(
         };
     }
 
-    if let Some(Expr::Var(receiver_name)) = receiver {
+    if !committed_source && let Some(Expr::Var(receiver_name)) = receiver {
         let canonical_owner = crate::stdlib::canonical_external_receiver_type_key(target_owner);
         if crate::call_plan::implicit_java_lang_static_owner_is_unshadowed(
             receiver_name,
@@ -81241,6 +81608,110 @@ fn owning_reference_array_identity_header(shape: &RustSlotShape, ctx: LowerCtx) 
     }
 }
 
+fn reference_identity_enum_carrier(shape:&RustSlotShape,ctx:LowerCtx)->bool {
+    let ty=shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone());
+    is_native_enum_view(&ty,ctx) || find_source_enum_type_decl_for_java_type(&ty,ctx).is_some_and(|decl|ctx.representations.type_representation(&decl.name).is_some_and(|entry|matches!(entry.representation(),crate::representation::ObjectRepresentation::JavaEnum{..})))
+}
+
+// Identity reads borrow the owning carrier, never its mutable payload. Shared
+// with reference equality so constructor views/this/array temporaries follow
+// the same evaluated-once physical projection.
+fn canonical_reference_identity_operand(expr:&Expr,shape:&RustSlotShape,env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements)->RustExpr {
+        if owning_reference_array_identity_header(shape, ctx) {
+            // Snapshot the existing owning view before the next Java operand
+            // can change its source slot. This clones the header, never the
+            // array payload, and releases any checked source/index read first.
+            let mut owned = shape.clone();
+            owned.ownership = OwnershipShape::Owned;
+            let value = lower_expr_for_slot_with_refinements(
+                expr, env, Slot::Assignment(owned), ctx, refinements,
+            );
+            return if shape.optional_element_type().is_some() {
+                receiver_method_call_projection_exact(value, "as_ref", vec![])
+            } else { option_some_projection(force_shared_borrow_projection(value)) };
+        }
+        if crate::erased_reference_storage::canonical_header_slot(shape,ctx.facts) {
+            let mut target=shape.clone();target.ownership=OwnershipShape::Owned;
+            let value=lower_argument_for_explicit_slot(expr,env,argument_slot(target),ctx);
+            return if shape.optional_element_type().is_some(){receiver_method_call_projection_exact(value,"as_ref",vec![])}else{option_some_projection(force_shared_borrow_projection(value))};
+        }
+        if reference_identity_enum_carrier(shape,ctx) {
+            // Enum metadata and source discriminants copy canonical constant
+            // handles. Materialize that actual carrier before borrowing: a
+            // constructor-backed static constant is Option<E> even though
+            // its Java declaration is the non-null nominal E.
+            let mut target = shape.clone();
+            target.ownership = OwnershipShape::Owned;
+            let value = lower_argument_for_explicit_slot(expr, env, argument_slot(target), ctx);
+            return if shape.optional_element_type().is_some() {
+                receiver_method_call_projection_exact(value, "as_ref", vec![])
+            } else {
+                option_some_projection(force_shared_borrow_projection(value))
+            };
+        }
+        if is_this_receiver_expr(expr)
+            && let Some(handle) = ctx.current_self_handle
+        {
+            // Companion methods carry the canonical allocation. A plain
+            // `self` expression is subsequently rewritten to a Ref/RefMut
+            // payload guard, which cannot implement allocation identity.
+            return option_some_projection(force_shared_borrow_projection(RustExpr::Var(
+                handle.to_string(),
+            )));
+        }
+        let mut target = shape.clone();
+        target.ownership = OwnershipShape::SharedBorrow;
+        target.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        let borrowed = lower_expr_for_slot_with_refinements(
+            expr,
+            env,
+            argument_slot(target),
+            ctx,
+            refinements,
+        );
+        let borrowed = if shape.optional_element_type().is_some() {
+            borrowed
+        } else {
+            option_some_projection(borrowed)
+        };
+        borrowed
+}
+
+fn system_identity_operand_has_canonical_header(shape:&RustSlotShape,ctx:LowerCtx)->bool {
+    let payload=shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone());
+    if shape_is_erased_object_value_like(shape) || java_type_is_in_scope_type_parameter(&payload,ctx){return false;}
+    if let Some(name)=concrete_java_type_name(&payload) {
+        let roots=ctx.representations.type_representations().filter(|entry|entry.java_name()==name || matches!(entry.representation(),crate::representation::ObjectRepresentation::SourceHierarchyCarrier{carrier_name,..}if carrier_name==name)).collect::<Vec<_>>();
+        if let [entry]=roots.as_slice() {
+            if let crate::representation::ObjectRepresentation::SourceHierarchyCarrier{variants,..}=entry.representation(){
+                return !variants.is_empty() && variants.iter().all(|variant|{
+                    let declarations=ctx.representations.type_representations().filter(|entry|crate::java_naming::rust_name_for_java_named_type(entry.java_name())==*variant).collect::<Vec<_>>();
+                    matches!(declarations.as_slice(),[decl] if {let p=ctx.representations.storage_placement_for(decl.java_name());p.shared()&&p.is_implemented()})
+                });
+            }
+        }
+    }
+    if owning_reference_array_identity_header(shape,ctx) || native_string_identity_header(shape,ctx) || reference_identity_enum_carrier(shape,ctx){return true;}
+    let physical=rust_type_for_slot_with_facts_and_representations(shape,ctx.facts,ctx.representations);
+    let physical=match &physical {RustType::Option(inner)=>inner.as_ref(),other=>other};
+    rust_type_is_top_level_shared_handle(physical) || matches!(physical,RustType::Ref{inner,..}if rust_type_is_top_level_shared_handle(inner))
+        || crate::effective_facts::EffectiveFacts::new(ctx.facts).native_shared_reference_carrier(&shape.java_ty)
+}
+
+fn lower_native_system_identity_hash_code(target:&CallTargetPlan<'_>,args:&[Expr],env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements)->Option<RustExpr>{
+    if !matches!(target,CallTargetPlan::NativeJavaStatic{method:crate::call_plan::NativeJavaStaticMethod::SystemIdentityHashCode}){return None;}
+    let [argument]=args else{return Some(crate::unsupported::compile_error_expr("System.identityHashCode requires one reference operand"));};
+    if matches!(argument,Expr::Literal(Literal::Null)){return Some(RustExpr::Literal("0".into()));}
+    if is_this_receiver_expr(argument) && ctx.current_self_handle.is_none(){return Some(crate::unsupported::compile_error_expr("System.identityHashCode(this) requires its actual owning header entry"));}
+    if is_this_receiver_expr(argument) {
+        let handle=ctx.current_self_handle.expect("checked owning identity entry");
+        return Some(function_call_projection(RustExpr::path(["java_system_identity_hash_code"]),vec![option_some_projection(force_shared_borrow_projection(RustExpr::Var(handle.into())))]));
+    }
+    let shape=physical_call_value_shape(argument,env,ctx);
+    if !system_identity_operand_has_canonical_header(&shape,ctx){return Some(crate::unsupported::compile_error_expr("System.identityHashCode requires a proved canonical reference header"));}
+    Some(function_call_projection(RustExpr::path(["java_system_identity_hash_code"]),vec![canonical_reference_identity_operand(argument,&shape,env,ctx,refinements)]))
+}
+
 fn lower_generic_reference_identity(
     op: BinaryOp,
     left: &Expr,
@@ -81370,66 +81841,7 @@ fn lower_generic_reference_identity(
     {
         return None;
     }
-    let borrow = |expr: &Expr, shape: &RustSlotShape| {
-        if owning_reference_array_identity_header(shape, ctx) {
-            // Snapshot the existing owning view before the next Java operand
-            // can change its source slot. This clones the header, never the
-            // array payload, and releases any checked source/index read first.
-            let mut owned = shape.clone();
-            owned.ownership = OwnershipShape::Owned;
-            let value = lower_expr_for_slot_with_refinements(
-                expr, env, Slot::Assignment(owned), ctx, refinements,
-            );
-            return if shape.optional_element_type().is_some() {
-                receiver_method_call_projection_exact(value, "as_ref", vec![])
-            } else { option_some_projection(force_shared_borrow_projection(value)) };
-        }
-        if crate::erased_reference_storage::canonical_header_slot(shape,ctx.facts) {
-            let mut target=shape.clone();target.ownership=OwnershipShape::Owned;
-            let value=lower_argument_for_explicit_slot(expr,env,argument_slot(target),ctx);
-            return if shape.optional_element_type().is_some(){receiver_method_call_projection_exact(value,"as_ref",vec![])}else{option_some_projection(force_shared_borrow_projection(value))};
-        }
-        if enum_carrier(shape) {
-            // Enum metadata and source discriminants copy canonical constant
-            // handles. Materialize that actual carrier before borrowing: a
-            // constructor-backed static constant is Option<E> even though
-            // its Java declaration is the non-null nominal E.
-            let mut target = shape.clone();
-            target.ownership = OwnershipShape::Owned;
-            let value = lower_argument_for_explicit_slot(expr, env, argument_slot(target), ctx);
-            return if shape.optional_element_type().is_some() {
-                receiver_method_call_projection_exact(value, "as_ref", vec![])
-            } else {
-                option_some_projection(force_shared_borrow_projection(value))
-            };
-        }
-        if is_this_receiver_expr(expr)
-            && let Some(handle) = ctx.current_self_handle
-        {
-            // Companion methods carry the canonical allocation. A plain
-            // `self` expression is subsequently rewritten to a Ref/RefMut
-            // payload guard, which cannot implement allocation identity.
-            return option_some_projection(force_shared_borrow_projection(RustExpr::Var(
-                handle.to_string(),
-            )));
-        }
-        let mut target = shape.clone();
-        target.ownership = OwnershipShape::SharedBorrow;
-        target.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
-        let borrowed = lower_expr_for_slot_with_refinements(
-            expr,
-            env,
-            argument_slot(target),
-            ctx,
-            refinements,
-        );
-        let borrowed = if shape.optional_element_type().is_some() {
-            borrowed
-        } else {
-            option_some_projection(borrowed)
-        };
-        borrowed
-    };
+    let borrow = |expr: &Expr, shape: &RustSlotShape| canonical_reference_identity_operand(expr,shape,env,ctx,refinements);
     let identity = function_call_projection(
         RustExpr::path(["java_reference_equals"]),
         vec![borrow(left, left_shape), borrow(right, right_shape)],
@@ -84074,6 +84486,7 @@ fn lower_anonymous_source_class_override_method(
     }
     let method_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         current_type: Some(&base.name),
         current_method: Some(&method.name),
@@ -84085,6 +84498,7 @@ fn lower_anonymous_source_class_override_method(
         current_constructor_decl: None,
         constructor_frame_owner: None,
         current_field_initializer: None,
+        current_initializer_type_scope:None,
         current_return_shape: return_shape.as_ref(),
         result_propagation_mode: if exceptions.wrap_returns_in_result() {
             ResultPropagationMode::Propagate
@@ -84198,6 +84612,7 @@ fn lower_anonymous_source_class_helper_method(
     let helper_return = RustSlotShape::for_storage(method.return_type.clone());
     let helper_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         liveness: &helper_liveness,
         current_return_shape: Some(&helper_return),
@@ -84211,6 +84626,7 @@ fn lower_anonymous_source_class_helper_method(
         current_constructor_decl: None,
         constructor_frame_owner: None,
         current_field_initializer: None,
+        current_initializer_type_scope:None,
         current_self_handle: None,
         ..ctx
     };
@@ -88444,6 +88860,7 @@ fn lower_object_backed_anonymous_interface_expr(
         let returns_result = native_sam.is_some() || exceptions.wrap_returns_in_result();
         let method_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
             liveness: &liveness,
             current_method: Some(&trait_method.name),
@@ -88782,6 +89199,7 @@ fn lower_object_backed_anonymous_interface_expr(
         let helper_returns_result = anonymous_method_returns_result(helper, ctx);
         let helper_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
             liveness: &helper_liveness,
             current_method: Some(&helper.name),
@@ -89669,6 +90087,7 @@ fn lower_stateful_functional_anonymous_interface_expr(
     let liveness = crate::liveness::LivenessAnalysis::for_body(implementation_body);
     let method_ctx = LowerCtx {
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
         liveness: &liveness,
         current_method: Some(&trait_method.name),
@@ -92025,6 +92444,10 @@ fn lower_expr_for_slot_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if selected_source_field_missing_slot(expr,env,ctx){
+        return crate::unsupported::compile_error_expr("selected SOURCE static field is missing its exact solved storage slot");
+    }
+
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
     // Assignment materialization owns its produced RESULT schema. Consume
     // the pair before a logical RHS/loan guess can adapt an actual storage
@@ -96673,20 +97096,7 @@ fn source_constructor_call_returns_result(
     arg_count: usize,
     ctx: LowerCtx,
 ) -> Option<bool> {
-    let constructors = ty
-        .members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Constructor(ctor) if ctor.params.len() == arg_count => Some(ctor),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    constructors
-        .iter()
-        .copied()
-        .find(|ctor| crate::java_signature::source_constructor_rust_name(ty, ctor) == rust_name)
-        .or_else(|| (constructors.len() == 1).then(|| constructors[0]))
-        .map(|ctor| source_constructor_returns_result(ty, ctor, ctx))
+    constructor_result_graph::named_returns_result(ty, rust_name, arg_count, ctx)
 }
 
 fn lower_external_crate_constructor_expr_for_slot(
@@ -113968,7 +114378,7 @@ fn lower_erased_alias_inherited_source_super_call(
     rust_name: &str,
     lowered_args: &[RustExpr],
 ) -> Option<RustExpr> {
-    let super_program = Program {
+    let super_program = Program { initializer_type_context: None,
         package: None,
         imports: Vec::new(),
         types: vec![super_ty.clone()],
@@ -125216,6 +125626,9 @@ fn lower_external_call_expr_for_slot(
         env,
         ctx,
     );
+    if let Some(lowered)=lower_native_system_identity_hash_code(&target,args,env,ctx,refinements){
+        return Some(crate::coercion::LoweredExpr::new(lowered,LoweredType::from_java(JavaType::Primitive(PrimitiveType::Int))));
+    }
     if let Some(lowered) = lower_string_format_array_call(&target, args, env, ctx, refinements) {
         return Some(crate::coercion::LoweredExpr::new(
             lowered,
@@ -130119,6 +130532,36 @@ fn rewrite_do_while_continue_expr(
 #[cfg(test)]
 mod tests {
 
+    mod system_reference_identity_contracts {
+        use super::*;
+        use crate::types::TypeEnv;
+        #[test]
+        fn identity_hash_native_selection_rejects_source_shadow_and_override() {
+            use crate::call_plan::{NativeJavaStaticMethod,plan_native_java_static_owner_call_with_facts};
+            let source=crate::parser::parse_java_source("class System {static int identityHashCode(int value){return value;}}");
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();emission.add_program(&source.program);
+            let mut env=TypeEnv::new();env.set_source_emission(std::sync::Arc::new(emission));
+            let args=[Expr::Literal(Literal::Null)];
+            assert!(plan_native_java_static_owner_call_with_facts("System","identityHashCode",Some(&args),&env,&FactSet::default()).is_none());
+            assert!(matches!(plan_native_java_static_owner_call_with_facts("java.lang.System","identityHashCode",Some(&args),&TypeEnv::new(),&FactSet::default()),Some(CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode})));
+            let mut facts=FactSet::default();facts.external_rust_result_facts.push(crate::facts::ExternalRustResultFact {receiver_type:Some("java.lang.System".into()),method_name:"identityHashCode".into(),arg_count:Some(1),returns_result:false,provenance:crate::facts::FactProvenance::UserOverride});
+            assert!(plan_native_java_static_owner_call_with_facts("java.lang.System","identityHashCode",Some(&args),&TypeEnv::new(),&facts).is_none());
+
+        }
+        #[test]
+        fn identity_hash_null_and_missing_header_never_hash_payload_or_slot() {
+            let target=CallTargetPlan::NativeJavaStatic{method:crate::call_plan::NativeJavaStaticMethod::SystemIdentityHashCode};
+            let env=ShapeEnv::new();let ctx=lower_test_ctx();
+            let null=lower_native_system_identity_hash_code(&target,&[Expr::Literal(Literal::Null)],&env,ctx,&ExprRefinements::default()).unwrap();
+            assert_eq!(crate::emit::emit_expr(&null),"0");
+            let no_header=lower_native_system_identity_hash_code(&target,&[Expr::This],&env,ctx,&ExprRefinements::default()).unwrap();
+            assert!(crate::emit::emit_expr(&no_header).contains("requires its actual owning header entry"));
+            let mut generic=env.clone();generic.insert_local_shape("unknown",RustSlotShape::for_storage(JavaType::Unknown("T".into())));
+            let unknown=lower_native_system_identity_hash_code(&target,&[Expr::Var("unknown".into())],&generic,ctx,&ExprRefinements::default()).unwrap();
+            assert!(crate::emit::emit_expr(&unknown).contains("proved canonical reference header"));
+        }
+    }
+
     mod lexical_type_owner_lowering_contracts {
         use super::*;
         #[test]
@@ -130153,14 +130596,44 @@ mod tests {
             let mut namespace=original.program.clone();namespace.package=None;
             namespace.types.extend(primary.program.types.clone());
             let symbols=crate::resolve::source_symbols_from_program(&namespace);
+            // This test now also exercises physical declaration-scope rebuilding.
+            // Use the real solver on these exact parsed declarations, rather than
+            // lower_test_ctx's intentionally empty signature/representation plan.
+            let builtin=crate::stdlib::rust_stdlib_signature_facts();
+            let semantic=crate::semantic_analysis::analyze_program(&original.program,&builtin,&FactSet::default());
+            let mut facts=semantic.facts;
+            let mut representations=crate::representation::plan_representations(&original.program,&facts);
+            let signatures=crate::signature::solve_signatures_and_provider_storage(
+                &original.program,&mut representations,&semantic.usage,&mut facts,&original.program,None,
+            ).into_parts().0;
+            let external_index=facts.external_lookup_index();
             let cache=SourceContextFallbackSignatureCache::default();
+            let mut emission=crate::source_emission::SourceEmissionPlan::default();
+            emission.add_program(&original.program);emission.add_program(&primary.program);
+            let emission=std::sync::Arc::new(emission);
             let ctx=LowerCtx {program:&primary.program,support_local_type_program:&original.program,
                 source_symbols:&symbols,current_type:Some(owner.name.as_str()),
+                facts:&facts,representations:&representations,signatures:&signatures,external_index:&external_index,
                 current_constructor_decl:Some(constructor),source_context_fallback_signature_cache:&cache,
+                source_emission:&emission,constructor_frame_owner:Some(owner),
                 ..lower_test_ctx()};
             let arrays=crate::parser::parse_expr("Arrays");let tools=crate::parser::parse_expr("Tools");
             let env=ShapeEnv::new();
             assert_eq!(selected_lexical_type_owner(&arrays,&env,ctx).as_deref(),Some("java.util.Arrays"));
+            let value=field.initializer.as_ref().unwrap();
+            let field_plan=ConstructorFieldValuePlan::FieldInitializer {field_name:field.name.clone(),value,shape:RustSlotShape::for_storage(field.ty.clone())};
+            let mut shadow_env=env.clone();shadow_env.insert_local_shape("Arrays",RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int)));
+            let (scoped,field_scope)=constructor_field_value_scope(&field_plan,&shadow_env,ctx);
+            assert!(scoped.local_shape("Arrays").is_none(),"constructor bindings never enter field scope");
+            assert!(field_scope.current_constructor_decl.is_none());
+            assert!(field_scope.current_field_initializer.is_some_and(|(o,f)|std::ptr::eq(o,owner)&&std::ptr::eq(f,field)));
+            assert_eq!(selected_lexical_type_owner(&arrays,&scoped,field_scope).as_deref(),Some("java.util.Arrays"));
+            let foreign=value.clone();
+            let copied_plan=ConstructorFieldValuePlan::FieldInitializer {field_name:field.name.clone(),value:&foreign,shape:RustSlotShape::for_storage(field.ty.clone())};
+            assert!(current_constructor_field_initializer(&copied_plan,ctx).is_none(),"equal foreign expression is not declaration membership");
+            let parent_scope=LowerCtx {constructor_frame_owner:Some(&primary.program.types[0]),inherited_method_declaring_type:Some(owner),..ctx};
+            assert!(current_constructor_field_initializer(&field_plan,parent_scope).is_some_and(|(o,_)|std::ptr::eq(o,owner)),"parent lexical declaration owns imports, not physical Child");
+
             let field_ctx=LowerCtx {current_type:Some(primary.program.types[0].name.as_str()),
                 current_field_initializer:Some((owner,field)),..ctx};
             assert_eq!(selected_lexical_type_owner(&arrays,&env,field_ctx).as_deref(),Some("java.util.Arrays"));
@@ -136800,6 +137273,7 @@ class CallbackHolder {
             context_sources_are_emitted: false,
             current_stmt: None,
             current_field_initializer: None,
+        current_initializer_type_scope:None,
             null_diagnostic: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
@@ -136810,9 +137284,11 @@ class CallbackHolder {
             inherited_method_declaring_type: None,
             constructor_return_signal_only: false,
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
             clone_requirement_cache,
             source_context_fallback_signature_cache,
+            constructor_owners:None,
         }
     }
 
@@ -137074,7 +137550,7 @@ class CallbackHolder {
 
     #[test]
     fn source_subtype_reachability_uses_unique_context_simple_name() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137089,7 +137565,7 @@ class CallbackHolder {
 
     #[test]
     fn source_subtype_reachability_refuses_ambiguous_context_simple_name() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137107,7 +137583,7 @@ class CallbackHolder {
 
     #[test]
     fn source_class_upcast_hierarchy_guard_refuses_ambiguous_context_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137115,7 +137591,7 @@ class CallbackHolder {
                 empty_type_decl("a.Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137143,7 +137619,7 @@ class CallbackHolder {
 
     #[test]
     fn source_class_upcast_hierarchy_guard_uses_current_program() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137163,7 +137639,7 @@ class CallbackHolder {
 
     #[test]
     fn source_class_upcast_hierarchy_guard_keeps_package_identity_after_exact_lookup() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: vec![
@@ -137171,7 +137647,7 @@ class CallbackHolder {
                 empty_type_decl("Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("b".to_string()),
             imports: Vec::new(),
             types: vec![
@@ -137198,7 +137674,7 @@ class CallbackHolder {
 
     #[test]
     fn source_class_upcast_loud_names_use_resolved_context_identity() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137219,12 +137695,12 @@ class CallbackHolder {
 
     #[test]
     fn source_context_owner_key_resolution_refuses_same_simple_package_peer() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("b".to_string()),
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
@@ -137247,7 +137723,7 @@ class CallbackHolder {
 
     #[test]
     fn current_exception_supertype_guard_uses_current_program() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![type_decl_extending(
@@ -137272,7 +137748,7 @@ class CallbackHolder {
 
     #[test]
     fn source_subtype_conversion_uses_combined_context_identity() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137280,7 +137756,7 @@ class CallbackHolder {
                 empty_type_decl("a.Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137312,12 +137788,12 @@ class CallbackHolder {
             "b.Child", "b.Base", ctx
         ));
 
-        let local_target_program = Box::leak(Box::new(Program {
+        let local_target_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Base")],
         }));
-        let local_target_support = Box::leak(Box::new(Program {
+        let local_target_support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![type_decl_extending("a.Child", "a.Base")],
@@ -137334,7 +137810,7 @@ class CallbackHolder {
             local_target_ctx
         ));
 
-        let external_support = Box::leak(Box::new(Program {
+        let external_support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: vec![ImportDecl {
                 path: "com.acme.ExternalBase".to_string(),
@@ -137396,7 +137872,7 @@ interface Joined extends Relay<String>, Named {}
             members: vec![interface_method_with_param("render", JavaType::String)],
             ..empty_type_decl("LocalModule")
         };
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![local_interface],
@@ -137423,7 +137899,7 @@ interface Joined extends Relay<String>, Named {}
             "interfaces declared in the current program must be visible to abstract stubs"
         );
 
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137432,7 +137908,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Module")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137441,7 +137917,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("b.Module")
             }],
         }));
-        let signature_program = Box::leak(Box::new(Program {
+        let signature_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: support
@@ -137488,7 +137964,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn source_super_constructor_refuses_ambiguous_context_superclass() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137499,7 +137975,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Parent")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137544,7 +138020,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn emitted_source_super_boundary_call_does_not_borrow_summary_peer_for_support_super() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137572,7 +138048,7 @@ interface Joined extends Relay<String>, Named {}
                 },
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Base")],
@@ -137600,7 +138076,7 @@ interface Joined extends Relay<String>, Named {}
             "support superclass must not borrow source-summary handoff: {rendered}"
         );
 
-        let summary_only = Box::leak(Box::new(Program {
+        let summary_only = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137630,7 +138106,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn direct_source_summary_super_call_refuses_ambiguous_context_superclass() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137638,12 +138114,12 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("Child")
             }],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Base")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137664,7 +138140,7 @@ interface Joined extends Relay<String>, Named {}
             None
         );
 
-        let exact_program = Box::leak(Box::new(Program {
+        let exact_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137701,7 +138177,7 @@ interface Joined extends Relay<String>, Named {}
             extends: Some("a.Parent".to_string()),
             ..empty_type_decl("Child")
         };
-        let signature_program = Box::leak(Box::new(Program {
+        let signature_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![parent.clone(), child.clone()],
@@ -137715,12 +138191,12 @@ interface Joined extends Relay<String>, Named {}
                 signature_program,
             ),
         ));
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![parent],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -137767,7 +138243,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn erased_instanceof_hierarchy_guard_refuses_ambiguous_context_target() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137775,7 +138251,7 @@ interface Joined extends Relay<String>, Named {}
                 empty_type_decl("a.Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137842,7 +138318,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn erased_cast_hierarchy_guard_uses_resolved_target_alias() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137893,7 +138369,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn erased_instanceof_hierarchy_guard_refuses_ambiguous_bare_super_edge() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137901,7 +138377,7 @@ interface Joined extends Relay<String>, Named {}
                 empty_type_decl("a.Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Base")],
@@ -137954,7 +138430,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn erased_cast_hierarchy_guard_refuses_ambiguous_bare_super_edge() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -137962,7 +138438,7 @@ interface Joined extends Relay<String>, Named {}
                 empty_type_decl("a.Base"),
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Base")],
@@ -138012,7 +138488,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_lookup_refuses_ambiguous_simple_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("b.Item")],
@@ -138036,7 +138512,7 @@ interface Joined extends Relay<String>, Named {}
         );
         assert_eq!(find_context_type_by_key(&program, "Item"), None);
 
-        let unique = Program {
+        let unique = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Only")],
@@ -138049,17 +138525,17 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_lookup_refuses_cross_program_ambiguous_simple_package_peer() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("c.Helper")],
@@ -138101,7 +138577,7 @@ interface Joined extends Relay<String>, Named {}
         assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
         let program = Box::leak(Box::new(parsed.program));
         let support = Box::leak(Box::new(program.clone()));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: vec![],
             types: vec![],
@@ -138130,17 +138606,17 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_lookup_refuses_cross_program_duplicate_owner_name() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Helper")],
@@ -138160,7 +138636,7 @@ interface Joined extends Relay<String>, Named {}
         let mut support_box = empty_type_decl("a.Box");
         support_box.type_params = vec!["T".to_string()];
         let empty = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![support_box],
@@ -138185,12 +138661,12 @@ interface Joined extends Relay<String>, Named {}
         a_box.type_params = vec!["T".to_string()];
         let mut b_box = empty_type_decl("b.Box");
         b_box.type_params = vec!["T".to_string()];
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![a_box],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![b_box],
@@ -138214,12 +138690,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_key_is_summary_only_accounts_for_support_context() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138236,7 +138712,7 @@ interface Joined extends Relay<String>, Named {}
         assert!(context_type_key_is_summary_only(ctx, "b.Item"));
         assert!(context_type_key_is_summary_only(ctx, "BItem"));
 
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138253,12 +138729,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_key_is_summary_only_prefers_summary_exact_over_support_alias() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("AItem")],
@@ -138278,12 +138754,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_key_is_in_source_summary_refuses_ambiguous_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138303,7 +138779,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn context_type_lookup_prefers_real_owner_name_over_emitted_alias() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("AItem")],
@@ -138314,12 +138790,12 @@ interface Joined extends Relay<String>, Named {}
             Some("AItem")
         );
 
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("AItem")],
@@ -138346,12 +138822,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn erased_context_type_lookup_refuses_cross_program_ambiguous_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138376,7 +138852,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn current_type_implements_target_refuses_ambiguous_bare_super_owner() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138384,7 +138860,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("Use")
             }],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138392,7 +138868,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138423,12 +138899,12 @@ interface Joined extends Relay<String>, Named {}
             ],
             ..empty_type_decl("a.Item")
         };
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![overloaded_support_type],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138469,7 +138945,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn source_instance_field_name_refuses_cross_context_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138480,7 +138956,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138504,7 +138980,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn current_type_source_field_name_refuses_cross_context_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138515,7 +138991,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138544,7 +139020,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn current_type_field_shape_refuses_ambiguous_context_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138552,7 +139028,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138585,7 +139061,7 @@ interface Joined extends Relay<String>, Named {}
     #[test]
     fn static_final_const_array_field_type_refuses_ambiguous_current_owner() {
         let array_ty = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138593,7 +139069,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138655,7 +139131,7 @@ interface Joined extends Relay<String>, Named {}
             }),
             span: Default::default(),
         });
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138664,7 +139140,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -138733,12 +139209,12 @@ interface Joined extends Relay<String>, Named {}
             )],
             ..empty_type_decl("b.Item")
         };
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![support_type.clone()],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![summary_type.clone()],
@@ -138763,7 +139239,7 @@ interface Joined extends Relay<String>, Named {}
             ..empty_type_decl("Child")
         };
         let child_program = Program::default();
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138771,7 +139247,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("a.Parent")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138808,12 +139284,12 @@ interface Joined extends Relay<String>, Named {}
             extends: Some("Parent".to_string()),
             ..empty_type_decl("Child")
         };
-        let child_program = Program {
+        let child_program = Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: Vec::new(),
         };
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138821,7 +139297,7 @@ interface Joined extends Relay<String>, Named {}
                 ..empty_type_decl("Parent")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("b".to_string()),
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138845,7 +139321,7 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn receiverless_summary_return_shape_refuses_ambiguous_current_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -138871,7 +139347,7 @@ interface Joined extends Relay<String>, Named {}
                 },
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Child")],
@@ -138906,12 +139382,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn receiver_summary_return_shape_refuses_ambiguous_current_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -138963,12 +139439,12 @@ interface Joined extends Relay<String>, Named {}
 
     #[test]
     fn local_receiver_summary_return_shape_refuses_ambiguous_context_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139147,7 +139623,7 @@ class Path {
             }),
             span: Default::default(),
         });
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139155,7 +139631,7 @@ class Path {
                 ..empty_type_decl("a.Holder")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Holder")],
@@ -139193,7 +139669,7 @@ class Path {
             name: "LogSpace".to_string(),
             args: Vec::new(),
         };
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139237,12 +139713,12 @@ class Path {
 
     #[test]
     fn source_constructor_concrete_slot_refuses_ambiguous_context_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -139306,7 +139782,7 @@ class Path {
 
     #[test]
     fn current_type_input_stream_facade_lookup_refuses_ambiguous_context_type() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139314,7 +139790,7 @@ class Path {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -139337,7 +139813,7 @@ class Path {
 
     #[test]
     fn source_input_stream_owner_shadows_native_jdk_read_shortcut() {
-        let source_program = Box::leak(Box::new(Program {
+        let source_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("InputStream")],
@@ -139376,7 +139852,7 @@ class Path {
             None
         );
 
-        let extending_source_program = Box::leak(Box::new(Program {
+        let extending_source_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139454,12 +139930,12 @@ class Path {
 
     #[test]
     fn resolved_static_owner_retarget_refuses_ambiguous_context_declaring_type() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -139548,7 +140024,7 @@ class Path {
 
     #[test]
     fn java_objects_equals_refuses_source_objects_owner_in_context() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Objects")],
@@ -139637,7 +140113,7 @@ class Path {
 
     #[test]
     fn enum_trait_lookup_refuses_cross_program_ambiguous_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139646,7 +140122,7 @@ class Path {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139678,7 +140154,7 @@ class Path {
 
     #[test]
     fn source_enum_type_decl_lookup_refuses_cross_program_ambiguous_simple_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139686,7 +140162,7 @@ class Path {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139746,7 +140222,7 @@ class Path {
 
     #[test]
     fn enum_target_interface_lookup_uses_summary_and_refuses_ambiguous_target() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139755,7 +140231,7 @@ class Path {
                 ..empty_type_decl("a.Mode")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139782,7 +140258,7 @@ class Path {
             Some("PChoice".to_string())
         );
 
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -139797,7 +140273,7 @@ class Path {
                 },
             ],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139827,7 +140303,7 @@ class Path {
 
     #[test]
     fn enum_static_field_owner_candidates_refuse_ambiguous_current_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -139838,7 +140314,7 @@ class Path {
                 ..empty_type_decl("a.Holder")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Holder")],
@@ -139873,17 +140349,17 @@ class Path {
             kind: TypeKind::Interface,
             ..empty_type_decl("b.Parent")
         };
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![support_parent.clone()],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![summary_parent.clone()],
         }));
-        let representation_program = Box::leak(Box::new(Program {
+        let representation_program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![support_parent, summary_parent],
@@ -139936,12 +140412,12 @@ class Path {
 
     #[test]
     fn object_to_string_fallback_refuses_cross_program_ambiguous_simple_package_peer() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -140043,7 +140519,7 @@ class Path {
         }
 
         fn signatures_for_type(ty: TypeDecl) -> &'static SignaturePlan {
-            let program = Program {
+            let program = Program { initializer_type_context: None,
                 package: None,
                 imports: Vec::new(),
                 types: vec![ty],
@@ -140063,12 +140539,12 @@ class Path {
             members: vec![Member::Method(optional_string_method("name"))],
             ..empty_type_decl("Item")
         });
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -140098,7 +140574,7 @@ class Path {
             "ambiguous simple owners must not consume stale simple-owner signature shapes"
         );
 
-        let exact_support = Box::leak(Box::new(Program {
+        let exact_support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
@@ -140121,7 +140597,7 @@ class Path {
             Some(JavaType::String)
         );
 
-        let resolved_program = Program {
+        let resolved_program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -140212,7 +140688,7 @@ class Path {
             }
         }
 
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -140373,7 +140849,7 @@ class Source {
             })
         }
 
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -140409,7 +140885,7 @@ class Source {
     #[test]
     fn static_storage_reference_uses_resolved_context_owner_identity() {
         let current = empty_type_decl("Current");
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140439,7 +140915,7 @@ class Source {
     #[test]
     fn static_storage_reference_refuses_ambiguous_simple_owner() {
         let current = empty_type_decl("Current");
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140450,7 +140926,7 @@ class Source {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140477,7 +140953,7 @@ class Source {
     #[test]
     fn static_storage_element_assignment_refuses_ambiguous_simple_owner() {
         let array_ty = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140485,7 +140961,7 @@ class Source {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140563,7 +141039,7 @@ class Source {
         }
 
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140574,7 +141050,7 @@ class Source {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140629,7 +141105,7 @@ class Source {
     #[test]
     fn source_context_static_fallback_uses_resolved_owner_not_receiver_spelling() {
         let program = Box::leak(Box::new(crate::parser::parse_java_source("import a.Util; class Caller {}").program));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140661,7 +141137,7 @@ class Source {
     #[test]
     fn source_context_static_fallback_accepts_package_qualified_receiver_owner() {
         let program = Box::leak(Box::new(crate::parser::parse_java_source("class Caller {}").program));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140701,7 +141177,7 @@ class Source {
         b_type.name = b_type.source_names.as_ref().unwrap().canonical.clone();
         let mut a_type = a_unit.types.remove(0);
         a_type.name = a_type.source_names.as_ref().unwrap().canonical.clone();
-        let support = Box::leak(Box::new(Program { package: None, imports: vec![], types: vec![a_type, b_type] }));
+        let support = Box::leak(Box::new(Program { initializer_type_context: None, package: None, imports: vec![], types: vec![a_type, b_type] }));
         let ctx = LowerCtx {
             program,
             support_local_type_program: support,
@@ -140755,7 +141231,7 @@ class Source {
     #[test]
     fn source_context_static_fallback_rejects_shadowed_package_qualified_receiver_owner() {
         let program = Box::leak(Box::new(crate::parser::parse_java_source("class Caller {}").program));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140799,7 +141275,7 @@ class Source {
     #[test]
     fn source_context_static_fallback_selects_summary_overload_by_arg_type() {
         let program = Box::leak(Box::new(crate::parser::parse_java_source("import dep.Util; class Caller {}").program));
-        let mut summary_program = Program {
+        let mut summary_program = Program { initializer_type_context: None,
             package: Some("dep".to_string()),
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140870,7 +141346,7 @@ class Source {
     #[test]
     fn source_context_static_overload_lowers_to_selected_name() {
         let program = Box::leak(Box::new(Program::default()));
-        let mut summary_program = Program {
+        let mut summary_program = Program { initializer_type_context: None,
             package: Some("dep".to_string()),
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140941,7 +141417,7 @@ class Source {
     #[test]
     fn resolved_static_fallback_accepts_package_qualified_receiver_owner() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -140986,7 +141462,7 @@ class Source {
     #[test]
     fn resolved_static_fallback_rejects_shadowed_package_qualified_receiver_owner() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141036,7 +141512,7 @@ class Source {
 
     #[test]
     fn explicit_source_static_receiver_type_uses_combined_context_lookup() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Util")],
@@ -141066,12 +141542,12 @@ class Source {
 
     #[test]
     fn explicit_source_static_receiver_type_refuses_cross_context_simple_owner() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -141097,12 +141573,12 @@ class Source {
 
     #[test]
     fn explicit_source_static_receiver_type_prefers_same_package_simple_owner() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: Vec::new(),
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Util"), empty_type_decl("b.Util")],
@@ -141183,7 +141659,7 @@ class Source {
     #[test]
     fn source_call_method_lookup_rejects_static_owner_shadowed_by_local() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141225,7 +141701,7 @@ class Source {
     #[test]
     fn resolved_static_fallback_uses_resolved_context_owner_not_declaring_spelling() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141267,12 +141743,12 @@ class Source {
     #[test]
     fn method_reference_static_type_alias_uses_resolved_context_owner() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Mapper")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Mapper")],
@@ -141298,7 +141774,7 @@ class Source {
     #[test]
     fn source_static_field_receiver_resolves_bare_field_type_in_owner_package() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -141346,7 +141822,7 @@ class Source {
     #[test]
     fn source_static_field_receiver_does_not_borrow_unique_wrong_package_field_type() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![
@@ -141390,7 +141866,7 @@ class Source {
     #[test]
     fn source_context_receiver_fallback_uses_resolved_owner_not_receiver_type_spelling() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141428,7 +141904,7 @@ class Source {
     #[test]
     fn fallback_receiver_signature_uses_resolved_context_owner_not_receiver_spelling() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141487,7 +141963,7 @@ class Source {
         }
 
         let program = Box::leak(Box::new(Program::default()));
-        let mut support_program = Program {
+        let mut support_program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -141613,7 +142089,7 @@ class Source {
 
     #[test]
     fn emitted_context_type_lookup_refuses_ambiguous_simple_package_peer() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("b.Item")],
@@ -141637,7 +142113,7 @@ class Source {
         );
         assert_eq!(find_emitted_context_type_by_key(&program, "Item"), None);
 
-        let unique = Program {
+        let unique = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Only")],
@@ -141650,17 +142126,17 @@ class Source {
 
     #[test]
     fn emitted_context_type_lookup_refuses_cross_program_ambiguous_simple_package_peer() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("c.Helper")],
@@ -141700,17 +142176,17 @@ class Source {
 
     #[test]
     fn emitted_context_type_lookup_refuses_cross_program_duplicate_owner_name() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Helper")],
@@ -141730,17 +142206,17 @@ class Source {
 
     #[test]
     fn emitted_context_rust_use_name_lookup_refuses_cross_program_duplicate_owner_name() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Helper")],
@@ -141760,17 +142236,17 @@ class Source {
 
     #[test]
     fn emitted_context_nested_path_lookup_refuses_cross_program_duplicate_owner_name() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("Helper")],
@@ -141787,7 +142263,7 @@ class Source {
 
     #[test]
     fn emitted_context_type_lookup_refuses_wrong_package_path_simple_fallback() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item"), empty_type_decl("Outer.Inner")],
@@ -141802,7 +142278,7 @@ class Source {
 
     #[test]
     fn emitted_context_type_lookup_prefers_real_owner_name_over_emitted_alias() {
-        let program = Program {
+        let program = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("AItem")],
@@ -141813,12 +142289,12 @@ class Source {
             Some("AItem")
         );
 
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("AItem")],
@@ -141838,12 +142314,12 @@ class Source {
 
     #[test]
     fn static_context_owner_emitted_check_uses_combined_ambiguous_lookup() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -141863,17 +142339,17 @@ class Source {
 
     #[test]
     fn non_program_emitted_context_owner_check_is_combined_but_current_program_aware() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("c.Helper")],
@@ -141897,12 +142373,12 @@ class Source {
 
     #[test]
     fn static_owner_receiver_program_type_check_uses_emitted_owner_lookup() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("b.Item")],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("c.Item")],
@@ -142037,12 +142513,12 @@ class ResourceInitializerLiveness {
 
     #[test]
     fn source_call_owner_candidates_refuse_ambiguous_emitted_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item")],
@@ -142094,12 +142570,12 @@ class ResourceInitializerLiveness {
     #[test]
     fn context_alias_seeding_refuses_cross_program_ambiguous_simple_name() {
         let program = Box::leak(Box::new(Program::default()));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("a.FooBar")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Item"), empty_type_decl("b.Foo_Bar")],
@@ -142144,12 +142620,12 @@ class ResourceInitializerLiveness {
         b_item
             .members
             .push(Member::Type(empty_type_decl("b.Item.Inner")));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![a_item],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![b_item],
@@ -142391,7 +142867,7 @@ class ResourceInitializerLiveness {
 
     #[test]
     fn explicit_static_receiver_refuses_ambiguous_simple_package_peer() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("b.Item")],
@@ -142440,12 +142916,12 @@ class ResourceInitializerLiveness {
 
     #[test]
     fn explicit_static_receiver_matches_same_package_simple_owner() {
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: Some("a".to_string()),
             imports: Vec::new(),
             types: Vec::new(),
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Item"), empty_type_decl("b.Item")],
@@ -149383,6 +149859,7 @@ class NumericBox {
             context_sources_are_emitted: false,
             current_stmt: None,
             current_field_initializer: None,
+        current_initializer_type_scope:None,
             null_diagnostic: None,
             null_operation_override: None,
             parameter_null_diagnostics_enabled: true,
@@ -149393,9 +149870,11 @@ class NumericBox {
             inherited_method_declaring_type: None,
             constructor_return_signal_only: false,
         control_completion: None,
+        constructor_virtual_view: None,
         completion_boundary: None,
             clone_requirement_cache,
             source_context_fallback_signature_cache,
+            constructor_owners:None,
         };
 
         let lowered = lower_expr(&Expr::Raw("helper(value.unwrap())".to_string()), &env, ctx);
@@ -151014,12 +151493,12 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
 
     #[test]
     fn same_outer_inner_constructor_owner_refuses_ambiguous_emitted_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Inner")],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Inner")],
@@ -151039,12 +151518,12 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
             Some("a.Inner")
         );
 
-        let duplicate_support = Box::leak(Box::new(Program {
+        let duplicate_support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Inner")],
         }));
-        let duplicate_summary = Box::leak(Box::new(Program {
+        let duplicate_summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Inner")],
@@ -151069,12 +151548,12 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
         defaultable.kind = TypeKind::Class;
         let mut non_defaultable = empty_type_decl("AB.C");
         non_defaultable.kind = TypeKind::Interface;
-        let program = Box::leak(Box::new(Program {
+        let program = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![defaultable],
         }));
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![non_defaultable],
@@ -151153,7 +151632,7 @@ let e = OuterB::new_with_outer::<T>(__outer.clone());
 
     #[test]
     fn concrete_source_supertype_conversion_is_not_fabricated() {
-        let support = Program {
+        let support = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151475,7 +151954,7 @@ class NullableBulkSet {
 
     #[test]
     fn source_supertype_conversion_impls_do_not_fabricate_concrete_context_super_conversion() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("a.Parent")],
@@ -151494,7 +151973,7 @@ class NullableBulkSet {
             "a concrete superclass needs a real hierarchy carrier, not a panic-only From impl"
         );
 
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![empty_type_decl("b.Parent")],
@@ -151511,7 +151990,7 @@ class NullableBulkSet {
 
     #[test]
     fn source_instance_field_names_for_conversion_refuses_cross_program_ambiguous_simple_super() {
-        let support = Program {
+        let support = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151522,7 +152001,7 @@ class NullableBulkSet {
                 ..empty_type_decl("a.Base")
             }],
         };
-        let summary = Program {
+        let summary = Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151564,7 +152043,7 @@ class NullableBulkSet {
 
     #[test]
     fn anonymous_interface_constructor_trait_name_uses_combined_context_lookup() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151572,7 +152051,7 @@ class NullableBulkSet {
                 ..empty_type_decl("a.Item")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151653,7 +152132,7 @@ class NullableBulkSet {
 
     #[test]
     fn resolved_anonymous_interface_constructor_uses_import_alias_owner() {
-        let support = Box::leak(Box::new(Program {
+        let support = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -151661,7 +152140,7 @@ class NullableBulkSet {
                 ..empty_type_decl("a.I")
             }],
         }));
-        let summary = Box::leak(Box::new(Program {
+        let summary = Box::leak(Box::new(Program { initializer_type_context: None,
             package: None,
             imports: Vec::new(),
             types: vec![TypeDecl {
@@ -153753,6 +154232,51 @@ mod whole_carrier_argument_contracts {
         for (index,temp) in staged.temporaries.iter().enumerate() {
             assert_eq!(emit::emit_expr(&temp.value),before[index],"exact source argument once in Java order");
             assert_eq!(staged.args[index],RustExpr::Var(temp.name.clone()));
+        }
+    }
+}
+
+#[path = "constructor_result_graph.rs"]
+mod constructor_result_graph;
+
+#[cfg(test)]
+mod initializer_native_string_erasure_contracts {
+    fn source_run(rust: &str) -> &str {
+        rust.split("impl CanonicalStringErasureProbe").nth(1).expect("source owner implementation")
+            .split("pub fn run").nth(1).expect("actual source method")
+    }
+    #[test]
+    fn canonical_native_string_live_after_object_erasure_clones_the_existing_header() {
+        for spelling in ["String", "java.lang.String"] {
+            let source = format!("class CanonicalStringErasureProbe {{ static int run() {{ {spelling} text = \"12\"; Object erased = text; return text.length() + (({spelling}) erased).length(); }} }}");
+            let translated = crate::translate_source(&source);
+            assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+            let body = source_run(&translated.rust);
+            assert!(body.contains("Box::new(text.clone())"), "the erased slot retains the same native header without consuming a live binding: {body}");
+        }
+        let mut facts=crate::facts::FactSet::default();
+        let effective=crate::effective_facts::EffectiveFacts::new(&facts);
+        assert!(crate::native_jdk_string::owner(&crate::parser::parse_type("p.String"),&effective).is_none());
+        assert!(crate::native_jdk_string::owner(&crate::parser::parse_type("java.lang.String"),&effective).is_some());
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"java.lang.String".into(),rust_type_name:"SelectedString".into(),reference_identity_method:None,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        let effective=crate::effective_facts::EffectiveFacts::new(&facts);
+        for ty in [crate::java_ir::JavaType::String,crate::parser::parse_type("java.lang.String"),crate::parser::parse_type("p.String")] {
+            assert!(crate::native_jdk_string::owner(&ty,&effective).is_none(),"a custom/source backend never acquires this erasure-header recipe");
+        }
+    }
+    #[test]
+    fn native_string_object_erasure_gate_does_not_force_clone_for_dead_or_nullable_locals() {
+        for source in [
+            "class CanonicalStringErasureProbe { static Object run() { java.lang.String text = \"12\"; Object erased = text; return erased; } }",
+            "class CanonicalStringErasureProbe { static int run() { java.lang.String text = null; Object erased = text; return text == null ? 0 : 1; } }",
+        ] {
+            let translated=crate::translate_source(source);
+            assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+            let body=source_run(&translated.rust);
+            assert!(!body.contains("Box::new(text.clone())"),"the retained-header branch requires a later binding read AND a nonnullable native local: {body}");
         }
     }
 }

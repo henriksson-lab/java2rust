@@ -31,6 +31,9 @@ impl BinderCatalog {
     }
 
     pub(crate) fn normalize(&self, program: &mut Program) {
+        crate::original_java_authority::normalize_initializer_binders(self,program);
+    }
+    pub(crate) fn normalize_implementation(&self, program: &mut Program) {
         if !self
             .binders
             .keys()
@@ -235,7 +238,7 @@ fn walk_members(
     for member in members {
         match member {
             Member::Type(ty) => walk_type(ty, parent, visitor, values),
-            Member::Method(method) => {
+            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
                 let scope = format!("{parent}/method:{}", method.name);
                 visitor.method(method, &scope, values);
                 let mut callable_values = values.clone();
