@@ -3621,3 +3621,19 @@ argument-effect and explicit-super contracts. Preserve escaping char[] identity,
 header/close state and buffered upstream separation. Evidence/plans:
 .tmp/a384-native-base-override-alias/DISPATCH-AUDIT.json and
 .tmp/a380-inherited-native-method-abi/WHOLE-PATH-REWRITE.json.
+
+2026-11-14: source9 preservation439 and fresh fullCSV12 after field-scope batch
+
+A383 verifies exact prior397 on the frozen combined-constructor source9 host:
+396pass/0fail/1historicalignore. Its42 new focused tests are disjoint and ran on
+the same source/host, giving439 selected/438pass/1ignore. This does not assert
+current main/390/366 or full-corpus acceptance.
+
+A391 builds actual optimized main1f455e3 (1779b790 producer/c58d1f3 pairednormal),
+then freshly compiles all12 untouched CSV production units and both oracles,
+executes32 original JVM rows, and translates the complete12-source closure.
+Original+pin/source/producer/JDK guards pass. Rust16->15: only ExtendedBufferedReader
+lastChar's imported UNDEFINED E0425 disappears; all other error families/counts,
+2translation failures and2invalid files remain. No generated behavior or full
+Builder/SQL acceptance. Concurrent timing observations are not isolatedbenchmarks.
+Evidence: .tmp/a391-main-field-scope-csv-baseline/ROOT-TERMINAL-REVIEW.json.

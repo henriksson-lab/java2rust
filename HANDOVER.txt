@@ -1,3 +1,29 @@
+2026-11-14 SOURCE9 PRESERVATION439 +FRESH MAIN CSV MEASUREMENT — ALL8 ACTIVE.
+
+A383 completed on frozen360source9/actual1672e89b libtest: prior397 catalogue
+396PASS/0FAIL/1historicalignore, exact disjoint42 focused PASS on SAME host/source.
+Cumulative439=438PASS/1ignore; source+host bookends TRUE, explicit8MiB recipe.
+Receipt: .tmp/a383-constructor-batch-preservation/CUMULATIVE439.json. This is
+source9 preservation, not currentMain387/current390 or corpus acceptance.
+
+A391 actual fresh optimized Main1f455e3 producer1779b790/pairedc58d1f3 built with
+all source guards. Full untouched CSV12 +both original oracles javac PASS; fresh
+32JVM rows PASS. Full12 Rust falls16->15 errors, while2translation failures,
+2invalid files and all other error families/counts stayunchanged. Real removed
+E0425: ExtendedBufferedReader lastChar now Constants::UNDEFINED ratherthan
+org.apache.commons.csv.constants.UNDEFINED. Builder/SQL/fullAPI and generated
+32-row runtime remain blocked by fullcrate errors. No existing outputs adopted.
+A391 ROOT-TERMINAL-REVIEW.json records code evidence and profile/timing limits;
+original first-run label delimiter typo is preserved, fresh original-r2 passed
+32-label census+pin/JDK guards before translation. Pin untouched.
+
+Pending isolated work: A390 exact scoped System TYPE-prefix/FIELD model priority/
+PrintStream backend contract after A38814/15; A366 named initializer TYPE12units
++actualruntime PASS, anonymousowner/binder current-New tightening underway.
+Reader owningnativeview/virtualdispatch/buffering redesign remains required:
+A384 compiles but returnsRust1 vsJava0. Do not substitute ABI-only name fixes.
+CURRENT-ROOT.json is current operational authority; all8 goal stillincomplete.
+
 2026-11-14 INHERITED FIELD LEXICAL SCOPE VERIFIED — ALL8 ACTIVE.
 
 A387 repair promoted: resolver parameters bind real Java source names before
