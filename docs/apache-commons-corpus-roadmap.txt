@@ -3567,3 +3567,39 @@ consumed-Result propagation; generic Converter/Class recovery, collection
 identity/overloads, Properties/Enumeration and platform paths remain explicit.
 Evidence: cli-source-spliterator-r19-{profile-equivalence,rewrite}-audit.json.
 No CLI acceptance or scope reduction is implied; the overall goal remains2/8.
+
+2026-11-14: reader runtime audit after qualified-carrier repair (ALL8 active)
+
+Committed411b691 aligns exact qualified reader storage, constructor and embedded
+base names with existing runtime carriers. Three new units, two existing
+constructor-path units and original/generated Readers -4 pass; this is a local
+emission milestone. Stronger unchanged A376 alias/read/close/error original0
+passes but generated Rust fails capacity-super admission and inherited read0
+ABI. A377 compares the same original bytes with the prior frozen producer;
+capacity rejection already existed, and actual-carrier method ABI gaps are now
+exposed after the missing-type/conversion errors disappear. Runtime not reached.
+
+A378 adds an original-JDK buffering counterexample using an escaped raw upstream
+Reader. Capacity1 produces reads97/98/99, capacity2 produces97/99/98, and size0
+throws IllegalArgumentException. These ordinary six-character inputs make the
+positive capacity observable. Existing BufferedReader::new_2 ignores capacity;
+From<BufferedReader> for Reader returns its underlying reader. Extending the
+constructor arity alone cannot establish correct buffering or buffered aliases.
+
+The whole-path plan separates selected native method ABI transport from a
+Reader backend representation redesign. Source inherited/direct-super/transitive
+calls must preserve selected overload, receiver/argument/return ABI and source
+overrides. Reader storage must preserve an owning buffered header, separate
+upstream header, refill/capacity and UTF16 cursor state through all aliases,
+including readLine, mark/readAhead/reset, bulk/skip/ready, close and errors.
+Source callback readers, sync domains, identity/metadata and serialization
+remain explicit full-IO requirements; this audit grants no admission for them.
+Architecture, exact inputs/JVM observations and remaining gates:
+.tmp/a378-reader-buffering-architecture/ARCHITECTURE.json.
+
+A374 also exposed an inherited SOURCE field-scope defect after constructor
+parameter resolution was repaired: unchanged original7/9/99 becomes9/9/99,
+because static import lookup still consults the physical Child program during
+Parent field initialization. The next source-scope batch must rebase the exact
+lexical imports/environment as well as retain the field expression's origin.
+Keep A374's failed runtime proof; do not waive its behavior gate or promote it.

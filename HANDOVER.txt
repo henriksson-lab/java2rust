@@ -1,3 +1,20 @@
+2026-11-14 INHERITED FIELD/READER AUDITS — ALL8 ACTIVE.
+
+A374 isolated candidate has4focused units and actualnormal build PASS, then
+unchanged four-unit original7/9/99 versus Rust9/9/99 FAIL (all guards TRUE).
+Constructor source-param resolution now selects Int/StrictFixed, and inherited
+initializer is no longer substituted with ctor99, but lexical static import
+lookup still uses Child's program. A379 successor must rebase exact field-owner
+imports/environment and all relevant constant/enum consumers; no A374 promotion.
+
+A378 actual JDK buffering oracle passes: capacity1/2 produce97,98,99 versus
+97,99,98 through a raw-reader alias; size0 throws. Existing new_2 ignores capacity
+and buffered-to-Reader conversion unwraps the upstream reader. Native method ABI
+transport plus buffered Reader backend redesign are separate required batches.
+Read A378 ARCHITECTURE.json and roadmap's final dated audit; no full IO or alias
+acceptance implied. A360 constructor/header/System and A366 initializer TYPE
+verification continue independently. CURRENT-ROOT.json is live-state authority.
+
 2026-11-14 QUALIFIED READER CARRIER COHERENCE — ALL8 ACTIVE.
 
 Exact java.io.Reader/StringReader/BufferedReader now use the existing runtime
