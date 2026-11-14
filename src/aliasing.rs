@@ -38,6 +38,9 @@ use crate::usage::{MethodUsageFacts, UsageFacts};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObservableAlias {
     native_allocation_preserved: bool,
+    /// Actual binding-keyed physical slots at a direct local copy boundary.
+    /// Nominal subtype names alone cannot certify an owning conversion.
+    source_transfer_shapes: Option<(crate::slot_shape::RustSlotShape, crate::slot_shape::RustSlotShape)>,
     /// `Type.member`, for the diagnostic message.
     callable: String,
     /// The binding whose value is copied because it is still needed.
@@ -71,6 +74,7 @@ impl ObservableAlias {
     ) -> Self {
         Self {
             native_allocation_preserved: false,
+            source_transfer_shapes: None,
             callable,
             original,
             alias,
@@ -168,6 +172,7 @@ fn observable_aliases_with_signatures(
 /// decision that a human has to make.
 pub(crate) fn report_observable_aliases(
     program: &Program,
+    support_program: &Program,
     usage: &UsageFacts,
     facts: &FactSet,
     representations: &RepresentationPlan,
@@ -176,6 +181,7 @@ pub(crate) fn report_observable_aliases(
 ) {
     for alias in observable_aliases_with_signatures(program, usage, facts, Some(signatures)) {
         if alias.native_allocation_preserved
+            || source_parent_reference_copy_is_represented(&alias, support_program, facts, representations)
             || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
@@ -205,6 +211,20 @@ pub(crate) fn report_observable_aliases(
             None,
         );
     }
+}
+
+fn source_parent_reference_copy_is_represented(
+    alias: &ObservableAlias,
+    support_program: &Program,
+    facts: &FactSet,
+    representations: &RepresentationPlan,
+) -> bool {
+    let Some((actual, target)) = &alias.source_transfer_shapes else { return false; };
+    let plan = crate::conversion_plan::plan_slot_conversion(
+        actual.clone(), crate::conversion_plan::Slot::Assignment(target.clone()), facts,
+    );
+    representations.source_parent_wrap_reference_placement(&plan, facts, support_program)
+        .is_some_and(|placement| placement.interior_mutable())
 }
 
 fn native_protocol_reference_alias_is_represented(
@@ -746,7 +766,7 @@ fn collect_in_body(
             point.original_is_live_native_map_entry,
             site.kind.clone(),
         );
-        if !native_storage.allocations.is_empty() || !native_storage.fields.is_empty() {
+        if !native_storage.shapes.is_empty() || !native_storage.fields.is_empty() {
             let binding_at = |name: &str| {
                 if let Some(site) = liveness.declaration_site_at(point.stmt, name) {
                     statements.iter().find_map(|stmt| {
@@ -768,6 +788,24 @@ fn collect_in_body(
                 Some(binding) => native_storage.allocations.get(binding),
                 None => native_storage.fields.get(name),
             };
+            // Preserve the exact physical slots selected for these bindings.
+            // Field/array stores and reconstructed nominal shapes are not
+            // admitted by this direct-local reference transfer proof.
+            let copy = match point.stmt {
+                Stmt::VarDecl { binding: Some(target), initializer: Some(Expr::Var(source)), .. }
+                    if source == &point.original => native_storage.shapes.get(target)
+                        .map(|target| (source.as_str(), (*target).clone())),
+                Stmt::Assign { target: Expr::Var(target), value: Expr::Var(source) }
+                    if source == &point.original => binding_at(target)
+                        .and_then(|binding| native_storage.shapes.get(binding))
+                        .map(|target| (source.as_str(), (*target).clone())),
+                _ => None,
+            };
+            alias.source_transfer_shapes = copy.and_then(|(source, target)| {
+                let binding = binding_at(source)?;
+                let actual = native_storage.shapes.get(binding)?;
+                Some(((*actual).clone(), target))
+            });
             alias.native_allocation_preserved = matches!(point.stmt, Stmt::VarDecl { .. })
                 && point.alias.local_name().is_some_and(|name| {
                     placement_at(&point.original)
@@ -1919,6 +1957,7 @@ mod tests {
         let mut diagnostics = DiagnosticBag::default();
 
         report_observable_aliases(
+            &resolved.program,
             &resolved.program,
             &usage,
             &FactSet::default(),

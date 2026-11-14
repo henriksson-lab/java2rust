@@ -2820,6 +2820,31 @@ impl RepresentationPlan {
         self.source_parent_payload_constructor(actual, target, facts, program, false)
     }
 
+    /// The selected consuming parent conversion retains the actual source
+    /// allocation. Both lowering and alias diagnostics consume this physical
+    /// conversion proof against the complete current source namespace.
+    pub(crate) fn source_parent_wrap_reference_placement(
+        &self,
+        plan: &crate::conversion_plan::SlotExprConversionPlan,
+        facts: &FactSet,
+        program: &Program,
+    ) -> Option<crate::storage_strategy::StoragePlacement> {
+        use crate::conversion_plan::{DispatchCoercionPolicy, SlotConversionPlan};
+        let SlotConversionPlan::Shape(shape) = plan.conversion() else { return None; };
+        let DispatchCoercionPolicy::WrapClosedEnum { enum_name, variant_name } = shape.dispatch()
+            else { return None; };
+        let expected = format!("{enum_name}::{}",
+            crate::representation_lowering::closed_enum_payload_constructor_name(variant_name));
+        if self.source_existing_parent_payload_constructor(
+            shape.actual(), shape.target(), facts, program,
+        )? != expected { return None; }
+        let JavaType::Named { name, args } = shape.actual().nominal_java_type() else { return None; };
+        if !args.is_empty() { return None; }
+        let owner = self.current_source_owner_in_program(name, facts, program)?;
+        let placement = self.storage_placement_for(owner);
+        (placement.shared() && placement.is_implemented()).then_some(placement)
+    }
+
     fn source_parent_payload_constructor(
         &self, actual: &crate::slot_shape::RustSlotShape,
         target: &crate::slot_shape::RustSlotShape, facts: &FactSet, program: &Program,

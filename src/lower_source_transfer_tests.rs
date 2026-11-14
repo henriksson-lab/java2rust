@@ -84,6 +84,36 @@ fn qualified_live_parent_wrap_copies_header_before_consuming_selected_variant() 
     });
 }
 
+#[test]
+fn owning_parent_alias_diagnostic_requires_binding_slots_and_complete_source_proof() {
+    let build = planned(&[
+        include_str!("../tests/fixtures/parent_transfer/OwningParentTransferProbe.java"),
+        include_str!("../tests/fixtures/parent_transfer/contract/Parent.java")]);
+    with_context(&build, |ctx| {
+        let ty = owner(ctx, "OwningParentTransferProbe");
+        let mut primary = ctx.program.clone();
+        primary.types.retain(|candidate| candidate.name == ty.name);
+        let report = |support: &Program, representations: &RepresentationPlan,
+                      signatures: &SignaturePlan| {
+            let mut diagnostics = DiagnosticBag::default();
+            crate::aliasing::report_observable_aliases(
+                &primary, support, &build.context.semantic.usage, ctx.facts,
+                representations, signatures, &mut diagnostics,
+            );
+            diagnostics.iter().filter(|diagnostic| diagnostic.code() == "observable_alias").count()
+        };
+        assert_eq!(report(ctx.program, ctx.representations, ctx.signatures), 0,
+            "the actual local binding slots and selected conversion retain one mutable header");
+        assert!(report(&primary, ctx.representations, ctx.signatures) > 0,
+            "a primary-file subset cannot stand in for the complete current source namespace");
+        assert!(report(ctx.program, ctx.representations, &SignaturePlan::default()) > 0,
+            "nominal source ancestry does not establish physical binding storage");
+        let raw = crate::representation::plan_representations(ctx.program, ctx.facts);
+        assert!(report(ctx.program, &raw, ctx.signatures) > 0,
+            "an unprepared representation has no original source transfer receipt");
+    });
+}
+
 const CONSTRUCTORS: &str = r#"
 class Single<U> { final U payload; Single(U payload) { this.payload = payload; } }
 class Moved<U> extends Single<U> { Moved(U payload) { super(payload); } }

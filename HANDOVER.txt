@@ -1,3 +1,24 @@
+2026-11-14 VERIFIED PARENT-ALIAS DIAGNOSTIC REPAIR — ALL EIGHT ACTIVE.
+
+The alias diagnostic now consumes the same selected owning-parent conversion
+proof as lowering, using exact binding-keyed physical slots and the complete
+current support namespace. Missing signatures, primary-only support and
+unprepared representations retain the diagnostic. No ZERO gate was waived.
+A326 verification: source compiles, 3 transfer +30 alias-analysis units PASS,
+and actual original-Java/generated-Rust owning-parent and generic-Number
+runtime contracts both PASS. Source and log hashes are recorded at
+/tmp/java2rust-a326-alias-transfer-verification.json; independent review at
+/tmp/java2rust-a326-alias-transfer-review/PLAN.json. No new CLI producer has
+been built for this batch; frozen ce916 below remains the baseline producer.
+Actual A312 integration was23PASS/4FAIL: new Number PASS, parent alias blocked
+by the now-repaired diagnostic, plus3 known FieldNumber/array failures.
+Fresh A313 Gamma48/361 and Combinatorics PASS; remaining Numbers work continues.
+Full CLI26/Codec80+128resources and RNG9 fresh baselines completed with failures;
+A322/A327 record representative whole-path audits. A318 later3 baseline is live,
+with all original Lang249/Text353(actual Lang3.14)/IO253 javac steps PASS.
+Full CSV12/32 A325 is sealed; its fresh execution is still pending.
+Read .tmp/commons-sweep/s41/CURRENT-ROOT.json for current live handles/results.
+
 2026-11-14 NEW VERIFIED TRANSFER BATCH — ALL EIGHT STILL ACTIVE.
 
 Main now includes the source311 transfer fixes: actual inherited-member

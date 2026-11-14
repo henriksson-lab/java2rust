@@ -93999,14 +93999,9 @@ fn lower_live_source_parent_wrap(
 fn selected_source_parent_wrap_preserves_header(
     plan: &crate::conversion_plan::SlotExprConversionPlan, ctx: LowerCtx,
 ) -> bool {
-    let SlotConversionPlan::Shape(shape) = plan.conversion() else { return false; };
-    let crate::conversion_plan::DispatchCoercionPolicy::WrapClosedEnum { enum_name, variant_name } = shape.dispatch()
-        else { return false; };
-    let expected = format!("{enum_name}::{}",
-        crate::representation_lowering::closed_enum_payload_constructor_name(variant_name));
-    ctx.representations.source_existing_parent_payload_constructor(
-        shape.actual(), shape.target(), ctx.facts, ctx.support_local_type_program,
-    ).is_some_and(|constructor| constructor == expected)
+    ctx.representations.source_parent_wrap_reference_placement(
+        plan, ctx.facts, ctx.support_local_type_program,
+    ).is_some()
 }
 
 /// Recover the concrete Rust carrier selected for a method type parameter

@@ -1854,6 +1854,7 @@ fn translate_parsed_source_with_batch_context(
     }
     report_post_lowering_translation_diagnostics(
         &resolved.program,
+        &context.support_program,
         &context.semantic.usage,
         &context.semantic.facts,
         &context.representations,
@@ -2163,6 +2164,7 @@ fn translate_parsed_source_with_context(
     }
     report_post_lowering_translation_diagnostics(
         &resolved.program,
+        support_program,
         &semantic.usage,
         &semantic.facts,
         &representations,
@@ -2375,6 +2377,7 @@ fn local_type_with_synthetic_capture_constructor(
 
 fn report_post_lowering_translation_diagnostics(
     program: &Program,
+    support_program: &Program,
     usage: &usage::UsageFacts,
     facts: &FactSet,
     representations: &representation::RepresentationPlan,
@@ -2387,6 +2390,7 @@ fn report_post_lowering_translation_diagnostics(
     // rather than left to be discovered downstream.
     aliasing::report_observable_aliases(
         program,
+        support_program,
         usage,
         facts,
         representations,
