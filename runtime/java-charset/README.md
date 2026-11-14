@@ -45,6 +45,35 @@ The session returns unbuffered byte chunks; it does not implement bounded output
 consumption, sink errors, writer buffering or aliases. Reader/writer charset
 integration remains open. Neither this session nor snapshot support implements
 the NIO encoder/decoder lifecycle, custom error actions or replacement settings.
+The separate raw `ReplacementEncoder` exposes bounded `encode_into(input,
+output, end)` and retryable `finish_into(output)` operations. `EncodeStep` reports
+exact consumed UTF-16 units, produced bytes and Underflow/Overflow. Unlike the
+Vec session, a nonfinal trailing high surrogate remains caller-owned and
+unconsumed; a JIS combining BMP prefix is consumed into the encoder. The caller
+must retain/resubmit the unconsumed suffix, and must not submit nonfinal input
+after requesting end. Final input Underflow permits finish; terminal output can
+overflow and be retried, and completed finish emits nothing on repetition.
+
+The bounded policy is measured against pinned JDK19 array-backed CharBuffer and
+ByteBuffer calls: 136,658 original call observations with 1..8 output space plus
+187,403 observations with 0..8 space and exact-fill cases, across all 171
+encodable profiles (the other two names preserve NoEncoder). Unicode preambles,
+Japanese designations and EBCDIC shifts can commit output before consuming the
+character. CN/KR designation, single-shift and payload commit atomically instead.
+Exhausted output takes priority over trailing-high underflow for 103 native
+single-byte profiles (all single-byte profiles except the distinct US-ASCII
+kernel); marked Unicode preambles account for four more initial-overflow cases.
+This is native registry profile identity, not a Java source-name fallback. The
+nonsurrogate BMP inventory found precisely 21 consumed-but-unemitted prefixes in
+each JIS0213 encoder and none in the other encoders.
+
+These are bounded default-REPLACE codec operations, not an implementation of
+arbitrary Java NIO buffers, reset/error-state contracts, custom actions,
+replacement settings or Charset providers. No Writer byte/character buffer,
+partial sink-error recovery, alias/monitor or source callback capability follows
+from this API. In particular a Writer must stop at byte-buffer capacity before
+sink failure and must keep ordinary flush distinct from encoder end/finish.
+
 The latest preserved translator remains S24; accepted corpus count remains 2/8.
 
 ## Generation and validation

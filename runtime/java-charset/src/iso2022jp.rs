@@ -85,6 +85,13 @@ impl Table {
         Self::finish_encoding(&mut mode, &mut bytes);
         bytes
     }
+    pub(crate) fn encoding_atom(&self, units: &[u16], mode: usize) -> (Vec<u8>, usize, usize) {
+        let mut target = mode;
+        let bytes = self.encode_chunk(units, &mut target);
+        let prefix = if target != mode { ESC[target].len() } else { 0 };
+        (bytes, prefix, target)
+    }
+
     pub(crate) fn encode_chunk(&self, units: &[u16], mode: &mut usize) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(units.len());
         let mut position = 0;

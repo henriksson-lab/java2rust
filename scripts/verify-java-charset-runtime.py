@@ -144,6 +144,9 @@ def main():
         ("JapaneseAutoOracle", "japanese-auto", [], "japanese-auto.tsv", None),
         ("CharsetNameOracle", "name-grammar", [], "name-grammar.tsv", None),
         ("WriterCharsetOracle", "writer-stream-events", [core / "data/registry.tsv"], "writer-stream-events.tsv", None),
+        ("BoundedCharsetEncoderOracle", "bounded-encoder-events", [], "bounded-encoder-events.tsv", None),
+        ("BoundedCharsetEncoderZeroOracle", "bounded-encoder-zero-events", [], "bounded-encoder-zero-events.tsv", None),
+        ("PendingPrefixInventory", "pending-encoder-prefixes", [], "pending-encoder-prefixes.tsv", None),
     ):
         run([*java, main_class, *arguments], label)
         same(out / (label + ".stdout"), fixtures / stdout)

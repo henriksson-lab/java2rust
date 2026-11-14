@@ -1,3 +1,46 @@
+2026-11-14 BOUNDED CHARSET CORE VERIFIED; WRITER/CONSTRUCTOR GATES OPEN — ALL8 ACTIVE.
+
+A395 exact14 paths promoted from immutable source-final manifest2222275d...:
+ReplacementEncoder raw bounded REPLACE API retains per-profile state, exact
+consumed/produced/status, retryable end/finish and actual JDK prefix atomicity.
+New3focused +15preserved tests PASS, including136658 ordinary-capacity and
+187403 zero/exact-fill observations across171 encodable profiles, bothNoEncoder
+profiles, and exhaustive BMP pending-prefix inventory (only21each JIS0213).
+Root review caught zero-capacity IBM-Thai mismatch after first17PASS; failed
+first source/report retained, final source-r2 repair tests103 native singlebyte
+kernels before trailing-high parsing, distinct from nativeUSASCII and4BOM cases.
+
+A400 actual production runtime_assets modules compiled standalone; all142assets
+exported byteexact. Exported runtime crate builds and4bounded/Vec tests PASS;
+full translator library check PASS45.21s; all source/artifact guards TRUE.
+This exporter is NOT a translator CLI; no new normal translation producer or
+Writer acceptance is claimed. Evidence: .tmp/a400-bounded-charset-bundle-verification/
+{ROOT-REVIEW.json,RESULTS.json,main-libcheck/RESULTS.json,ASSET-EXPORT-ROLE.json}.
+
+Native writer/platform gates remain real failures against frozen Main391
+producer1779b790/pairedc58d1f3; src/stdlib.rs byteexact to current main:
+A396 original0/fullcrateRust1: bytes visible before flush. A397 original0 then
+2E0308: BufferedWriter only accepts OutputStreamWriter and has no Writer upcast.
+A398 original0/fullcrateRust1: FileOutputStream success defers missing-parent
+FileNotFoundException, so Java catch bypassed. All original/source/pair guards
+TRUE, all root children reaped. Whole rewrite plan: A396 WHOLE-PATH-REWRITE-R2.json.
+Actual JDK19 bytecode additionally proves initial bytebuffer512, adaptive growth
+up to8192 using remainingChars*Math.round(maxBytesPerChar), draining old bytes
+before growth; do not implement a fixed8192 buffer. growth-original verifies
+ordinary UTF8 writes100+200 expose0 then100bytes, close300; all171 max-byte/char
+properties recorded. Writer activation needs this behavior and callback/array/
+monitor/source-native view/eager-constructor contracts, not just codec parity.
+
+A393 current held b00b7364... integrated all library/test code cheap compile
+PASS; root TYPEtransport review and independent parent-view/field-scope review
+clear bounded static integration. Library focused65 +disjoint397 same-host gate
+is starting; exact selector intersections recorded, expected union462.
+Normal/runtime explicitly HELD for final namespace repair: Opsidentity test
+required, no skip/ignore/waiver. A390 frozen615f/c8 normal PASS, actual18runtime
+16PASS2FAIL (source field logical-type/slotshape consumers), A363 PASS. Old15
+runtimes ALLPASS. A399 isolated successor owns coherent shared SOURCEfield-carrier
+repair plus same-System utility localTYPE audit. Do not merge failing390 asREADY.
+
 2026-11-14 INCREMENTAL CHARSET CORE VERIFIED — ALL8 ACTIVE.
 
 A394 promoted only the general runtime Encoder foundation, exact compiled bytes

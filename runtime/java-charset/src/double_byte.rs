@@ -116,7 +116,7 @@ impl Table {
         self.encode_chunk(units, replacement, &mut None, true)
     }
 
-    fn combination_prefix(&self, unit: u16) -> bool {
+    pub(crate) fn combination_prefix(&self, unit: u16) -> bool {
         let key = (unit as u32) << 16;
         let (mut start, mut end) = (0, self.combination_count);
         while start < end {
@@ -129,6 +129,20 @@ impl Table {
         }
         start < self.combination_count
             && word(self.bytes, self.combinations + start * 8) >> 16 == unit as u32
+    }
+
+    pub(crate) fn combination_bytes(&self, first: u16, second: u16) -> Option<Vec<u8>> {
+        let value = self.find(
+            self.combinations,
+            self.combination_count,
+            ((first as u32) << 16) | second as u32,
+        )?;
+        let mut bytes = Vec::with_capacity(2);
+        if value >> 16 == 2 {
+            bytes.push((value >> 8) as u8);
+        }
+        bytes.push(value as u8);
+        Some(bytes)
     }
 
     pub(crate) fn encode_chunk(

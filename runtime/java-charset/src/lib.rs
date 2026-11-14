@@ -17,6 +17,8 @@ mod iso2022jp;
 mod japanese_auto;
 mod streaming;
 pub use streaming::Encoder;
+mod bounded;
+pub use bounded::{EncodeStatus, EncodeStep, ReplacementEncoder};
 pub use japanese_auto::detect_snapshot as detect_japanese_snapshot;
 #[allow(dead_code)]
 #[path = "../../../src/java_text.rs"]
