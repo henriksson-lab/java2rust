@@ -2,6 +2,9 @@ use crate::diagnostics::Span;
 
 use crate::binding_id::BindingId;
 
+// Public opaque payload; only the compiler recipe producer can construct it.
+pub use crate::java_number_plan::MaterializedNumberDefaultOrigin;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
     pub package: Option<String>,
@@ -184,6 +187,9 @@ pub enum Modifier {
     /// An abstract surface contract materialized from a source/native parent.
     /// This is derived IR provenance, not a declared Java source modifier.
     InheritedContract,
+    /// Resolver-produced Number byte/short narrowing recipe, not Java syntax
+    /// or original declaration authority. Inherited copies retain its owner.
+    MaterializedNumberDefault(MaterializedNumberDefaultOrigin),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -344,8 +350,85 @@ pub enum ConstructorInvocationKind {
     Super,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvocationPhase { StrictFixed, LooseFixed, VariableArity }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvocationLayout {
+    Fixed,
+    ExpandedVarargs { fixed_count: usize, component_type: JavaType, erased_component_type: JavaType },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvocationDeclaration {
+    pub rust_name: String,
+    pub declaring_type: String,
+    pub java_name: String,
+    pub declared_params: Vec<Param>,
+    pub owner_type_params: Vec<String>,
+    pub owner_type_param_bounds: Vec<Option<JavaType>>,
+    pub type_params: Vec<String>,
+    pub type_param_bounds: Vec<Option<JavaType>>,
+}
+
+/// Resolution proof for a source callable. Native/synthetic calls carry None.
+/// Declaration formals remain separate from invocation inference and ABI slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedInvocation {
+    pub validation_error: Option<String>,
+    pub pending_poly_arguments: Vec<usize>,
+    pub caller_type_param_bounds: Vec<(String, JavaType)>,
+    /// Arguments whose Java signature contains a generic binder, independently
+    /// of whether the Java conversion itself is boxing or reference identity.
+    pub generic_argument_indices: Vec<usize>,
+    pub phase: InvocationPhase,
+    pub layout: InvocationLayout,
+    pub declaration: InvocationDeclaration,
+    pub owner_substitutions: Vec<(String, JavaType)>,
+    pub substitutions: Vec<(String, JavaType)>,
+    /// Binders fixed by argument constraints or explicit witnesses, not defaults.
+    pub inference_witnesses: Vec<String>,
+    pub instantiated_params: Vec<Param>,
+    pub argument_targets: Vec<JavaType>,
+    pub argument_coercions: Vec<JavaCoercionEvidence>,
+}
+
+impl SelectedInvocation {
+    pub fn structurally_valid(&self) -> bool {
+        if self.validation_error.is_some() || !self.pending_poly_arguments.is_empty()
+            || self.argument_targets.len()!=self.argument_coercions.len() { return false; }
+        if !self.argument_coercions.iter().enumerate().all(|(i,e)|e.arg_index==i && e.target==self.argument_targets[i]) {return false;}
+        match &self.layout {
+            InvocationLayout::Fixed => self.phase!=InvocationPhase::VariableArity
+                && self.instantiated_params.len()==self.argument_targets.len()
+                && self.instantiated_params.iter().zip(&self.argument_targets).all(|(p,t)|p.ty==*t),
+            InvocationLayout::ExpandedVarargs{fixed_count,component_type,..} => {
+                self.phase==InvocationPhase::VariableArity && self.instantiated_params.len()==fixed_count+1
+                    && self.argument_targets.len()>=*fixed_count
+                    && matches!(self.instantiated_params.last(),Some(Param{ty:JavaType::Array(t),is_varargs:true,..}) if **t==*component_type)
+                    && self.argument_targets.iter().enumerate().all(|(i,t)|if i<*fixed_count{*t==self.instantiated_params[i].ty}else{t==component_type})
+            }
+        }
+    }
+    /// The caller supplies a FORMAL ABI slot index; provenance is per ACTUAL.
+    pub fn generic_formal_argument(&self,index:usize)->bool {
+        if !self.structurally_valid(){return false;}
+        fn contains(ty:&JavaType,names:&[&String])->bool {
+            match ty {
+                JavaType::Named{name,args}=>names.iter().any(|n|*n==name)||args.iter().any(|t|contains(t,names)),
+                JavaType::Array(t)|JavaType::Nullable(t)=>contains(t,names),
+                JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>contains(t,names),
+                JavaType::Intersection(ts)=>ts.iter().any(|t|contains(t,names)),_=>false,
+            }
+        }
+        let names=self.declaration.owner_type_params.iter().chain(&self.declaration.type_params).collect::<Vec<_>>();
+        self.declaration.declared_params.get(index).is_some_and(|p|contains(&p.ty,&names))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedConstructor {
+    pub invocation: Option<Box<SelectedInvocation>>,
     pub declaring_type: String,
     pub rust_name: String,
     pub constructed_type: JavaType,
@@ -632,6 +715,7 @@ fn expr_mentions_this_or_super(expr: &Expr) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCall {
+    pub invocation: Option<Box<SelectedInvocation>>,
     pub declaring_type: String,
     pub rust_name: String,
     pub kind: CallKind,
@@ -640,6 +724,22 @@ pub struct ResolvedCall {
     pub return_type: JavaType,
     pub arg_target_types: Vec<JavaType>,
     pub arg_coercions: Vec<JavaCoercionEvidence>,
+}
+
+impl ResolvedCall {
+    pub fn invocation_is_consistent(&self)->bool {
+        self.invocation.as_ref().is_none_or(|r|r.structurally_valid()
+            && r.declaration.declaring_type==self.declaring_type && r.declaration.rust_name==self.rust_name
+            && r.instantiated_params.iter().map(|p|p.ty.clone()).collect::<Vec<_>>()==self.arg_target_types
+            && r.argument_coercions==self.arg_coercions)
+    }
+}
+impl ResolvedConstructor {
+    pub fn invocation_is_consistent(&self)->bool {
+        self.invocation.as_ref().is_none_or(|r|r.structurally_valid()
+            && r.declaration.declaring_type==self.declaring_type && r.declaration.rust_name==self.rust_name
+            && r.instantiated_params==self.params && r.argument_coercions==self.arg_coercions)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

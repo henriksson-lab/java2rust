@@ -6493,12 +6493,12 @@ fn trait_item_for_type(
 /// `Box<dyn Parent>`.  Java does, so materialize a local carrier for every
 /// reachable source parent: the derived box implements the parent's canonical
 /// abstract surface, then `From` can box that carrier without losing identity.
-struct InterfaceAncestorInstantiation<'a> {
-    interface: &'a TypeDecl,
-    args: Vec<JavaType>,
+pub(crate) struct InterfaceAncestorInstantiation<'a> {
+    pub(crate) interface: &'a TypeDecl,
+    pub(crate) args: Vec<JavaType>,
 }
 
-fn interface_ancestor_instantiations<'a>(
+pub(crate) fn interface_ancestor_instantiations<'a>(
     program: &'a Program,
     interface: &'a TypeDecl,
 ) -> Vec<InterfaceAncestorInstantiation<'a>> {
@@ -6720,7 +6720,7 @@ fn boxed_interface_upcast_impls(
                             facts,
                             trait_method_exception_plan(owner, method, program, exceptions),
                             trait_method_receiver_plan(owner, method, program, signatures, representations),
-                            return_shape,
+                            return_shape.clone(),
                             program,
                             Some(&param_types),
                             representations,
@@ -6737,17 +6737,32 @@ fn boxed_interface_upcast_impls(
                             interface_contract_return_refines(program, &derived.return_type, &return_type)
                                 && matches!(&return_type, JavaType::Named { name, .. } if matches!(name.as_str(), "Object" | "java.lang.Object"))
                         });
-                        (signature, covariant_erased_return, callee_name)
+                        let source_return = selected.and_then(|derived| {
+                            let actual = specialized_interface_method_return_shape(
+                                derived.owner, derived.method, &derived.return_type, program, signatures, representations,
+                            )?;
+                            let target = return_shape.clone()?;
+                            let actual_effect = trait_method_exception_plan(derived.owner, derived.method, program, exceptions);
+                            let target_effect = trait_method_exception_plan(owner, method, program, exceptions);
+                            Some((actual, target, actual_effect, target_effect))
+                        });
+                        (signature, covariant_erased_return, callee_name, source_return)
                     })
                     .collect::<Vec<_>>();
                 parent_signatures.extend(
                     trait_object_support_method_signatures(&parent_trait_path)
                         .into_iter()
-                        .map(|signature| (signature, false, None)),
+                        .map(|signature| (signature, false, None, None)),
                 );
                 let methods = parent_signatures
                     .iter()
-                    .map(|(signature, covariant_erased_return, callee_name)| {
+                    .map(|(signature, covariant_erased_return, callee_name, source_return)| {
+                        if let Some((actual, target, actual_effect, target_effect)) = source_return {
+                            if let Some(method) = forwarded_covariant_source_upcast_method(
+                                signature, callee_name.as_deref(), actual, target,
+                                *actual_effect, *target_effect, facts, representations, program,
+                            ) { return Some(method); }
+                        }
                         if *covariant_erased_return {
                             return forwarded_covariant_object_upcast_method(signature, callee_name.as_deref());
                         }
@@ -6777,6 +6792,52 @@ fn boxed_interface_upcast_impls(
             .collect::<Vec<_>>()
             .join("\n\n")
     })
+}
+
+// A typed proper-source parent result conversion, shared by both kinds of
+// source interface bridges. It consumes a returned header exactly once and
+// never invokes the source method during capability/shape construction.
+pub(crate) fn adapt_covariant_source_parent_result(
+    call: &str, actual: &RustSlotShape, target: &RustSlotShape,
+    actual_effect: MethodExceptionPlan, target_effect: MethodExceptionPlan,
+    facts: &FactSet, representations: &RepresentationPlan, program: &Program,
+) -> Option<String> {
+    let constructor = representations.source_covariant_parent_payload_constructor(actual, target, facts, program)?;
+    let actual_nullable = actual.optional_element_type().is_some();
+    let target_nullable = target.optional_element_type().is_some();
+    // Covariance itself never checks Java null. If a non-null schema cannot
+    // admit the actual nullable result, leave this unsupported for the solver.
+    if actual_nullable && !target_nullable { return None; }
+    let adapt = |value: &str| match (actual_nullable, target_nullable) {
+        (true, true) => format!("{value}.map(|__java_covariant| {constructor}(__java_covariant))"),
+        (false, true) => format!("Some({constructor}({value}))"),
+        (false, false) => format!("{constructor}({value})"),
+        (true, false) => unreachable!(),
+    };
+    match (actual_effect.wrap_returns_in_result(), target_effect.wrap_returns_in_result()) {
+        (true, true) => Some(format!("{call}.map(|__java_covariant_result| {})", adapt("__java_covariant_result"))),
+        (false, true) => Some(format!("Ok({})", adapt(call))),
+        (false, false) => Some(adapt(call)),
+        // Do not convert a checked failure to panic or discard it.
+        (true, false) => None,
+    }
+}
+
+fn forwarded_covariant_source_upcast_method(
+    signature: &str, callee_name: Option<&str>, actual: &RustSlotShape, target: &RustSlotShape,
+    actual_effect: MethodExceptionPlan, target_effect: MethodExceptionPlan,
+    facts: &FactSet, representations: &RepresentationPlan, program: &Program,
+) -> Option<String> {
+    let declaration = signature.trim().strip_suffix(';')?;
+    let body = declaration.strip_prefix("fn ")?;
+    if !declaration.contains("&self") && !declaration.contains("&mut self") { return None; }
+    let open = body.find('(')?;
+    let name = callee_name.unwrap_or(body[..open].split('<').next()?.trim());
+    let close = matching_paren(body, open)?;
+    let args = forwarded_argument_names(&body[open + 1..close])?;
+    let call = format!("(*self.0).{name}({})", args.join(", "));
+    let adapted = adapt_covariant_source_parent_result(&call, actual, target, actual_effect, target_effect, facts, representations, program)?;
+    Some(format!("    {declaration} {{ {adapted} }}"))
 }
 
 fn forwarded_covariant_object_upcast_method(
@@ -8306,6 +8367,7 @@ fn trait_impl_for_type(
                         program,
                         exceptions,
                     ),
+                    exceptions,
                     representations,
                     shared_adapter,
                     &contract.owner_substitutions,
@@ -9041,6 +9103,7 @@ fn trait_impl_method(
     signatures: &SignaturePlan,
     facts: &FactSet,
     interface_exceptions: MethodExceptionPlan,
+    exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
     shared_adapter: Option<SharedTraitAdapter>,
     owner_substitutions: &HashMap<String, JavaType>,
@@ -9312,7 +9375,15 @@ fn trait_impl_method(
     } else {
         format!("{implementing_owner_name}::{rust_name}({receiver_arg})")
     };
-    let call = if covariant_return(&effective_implementation) {
+    let source_parent_return = implementation_signature.return_shape().and_then(|actual|
+        trait_return_shape_for_body.as_ref().or(interface_signature.return_shape()).and_then(|target|
+            adapt_covariant_source_parent_result(&call, actual, target,
+                exceptions.method_plan(implementing_owner, implementing_method), interface_exceptions,
+                facts, representations, program)));
+    let source_parent_result_adapted = source_parent_return.is_some();
+    let call = if let Some(adapted) = source_parent_return {
+        adapted
+    } else if covariant_return(&effective_implementation) {
         adapt_covariant_trait_impl_return(
             call,
             trait_return_shape_for_body
@@ -9327,7 +9398,7 @@ fn trait_impl_method(
     } else {
         call
     };
-    let call = if covariant_return(&effective_implementation) {
+    let call = if source_parent_result_adapted || covariant_return(&effective_implementation) {
         call
     } else {
         adapt_trait_impl_forwarded_return(
@@ -11052,7 +11123,7 @@ pub(crate) fn selected_interface_implementation<'a>(
     select_compatible_interface_implementation(ty, contract, program, &candidates, None)
 }
 
-fn implementing_method_candidates_in_hierarchy<'a>(
+pub(crate) fn implementing_method_candidates_in_hierarchy<'a>(
     ty: &'a TypeDecl,
     interface_method: &MethodDecl,
     program: &'a Program,

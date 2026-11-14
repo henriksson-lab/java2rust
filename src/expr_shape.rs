@@ -2269,10 +2269,14 @@ fn infer_expr_shape_with_context_and_external_index(
                         args.len(),
                         signatures,
                         ctx.representations,
+                        ctx.facts,
                     )
                     .or_else(|| {
                         signatures
                             .method_return_shape_by_rust_name(&call.declaring_type, &call.rust_name)
+                            .map(|shape| specialize_selected_call_return_shape(
+                                call, &shape, ctx.representations, ctx.facts,
+                            ))
                     })
                 })
             })
@@ -2505,20 +2509,33 @@ fn resolved_call_return_shape_by_java_key(
     arg_count: usize,
     signatures: &SignaturePlan,
     representations: Option<&RepresentationPlan>,
+    facts: Option<&FactSet>,
 ) -> Option<RustSlotShape> {
     if call.arg_target_types.len() != arg_count {
         return None;
     }
     let shape = signatures.resolved_source_method_return_shape(call, source_name)?;
-    Some(if let Some(representations) = representations {
-        crate::shape_projection::specialize_nominal_resolved_return_shape(
-            representations,
-            &shape,
-            &call.return_type,
-        )
+    Some(specialize_selected_call_return_shape(call, &shape, representations, facts))
+}
+
+fn specialize_selected_call_return_shape(
+    call: &crate::java_ir::ResolvedCall,
+    shape: &RustSlotShape,
+    representations: Option<&RepresentationPlan>,
+    facts: Option<&FactSet>,
+) -> RustSlotShape {
+    if let Some(representations) = representations {
+        match facts {
+            Some(facts) => crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
+                representations, facts, &shape, &call.return_type,
+            ),
+            None => crate::shape_projection::specialize_nominal_resolved_return_shape(
+                representations, &shape, &call.return_type,
+            ),
+        }
     } else {
-        crate::shape_projection::specialize_nominal_slot_shape_java_type(&shape, &call.return_type)
-    })
+        crate::shape_projection::specialize_nominal_slot_shape_java_type(shape, &call.return_type)
+    }
 }
 
 pub(crate) fn native_cursor_shape_with_element(owner:&str, child:RustSlotShape)->RustSlotShape {
@@ -2660,7 +2677,7 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
                 ctx.source_symbols?, env.type_env(), facts,
             )?;
             ctx.signatures.and_then(|signatures| resolved_call_return_shape_by_java_key(
-                &call, method, 0, signatures, ctx.representations,
+                &call, method, 0, signatures, ctx.representations, ctx.facts,
             )).unwrap_or_else(|| value_shape_or_conservative(ctx, call.return_type.clone()))
         },
         Expr::Lambda { params, body } if params.is_empty() => match body {
@@ -2679,8 +2696,8 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
                     env.type_env(), facts,
                 )?;
                 match ctx.representations {
-                    Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape(
-                        representations, &actual, &nominal,
+                    Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
+                        representations, facts, &actual, &nominal,
                     ),
                     None => crate::shape_projection::specialize_nominal_slot_shape_java_type(&actual, &nominal),
                 }
@@ -2694,8 +2711,8 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
             let actual = native_stream_generate_supplier_result_shape(expr, env, ctx)
                 .unwrap_or_else(|| value_shape_or_conservative(ctx, nominal.clone()));
             match ctx.representations {
-                Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape(
-                    representations, &actual, &nominal,
+                Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
+                    representations, facts, &actual, &nominal,
                 ),
                 None => crate::shape_projection::specialize_nominal_slot_shape_java_type(&actual, &nominal),
             }
@@ -2717,7 +2734,7 @@ pub(crate) fn native_stream_generate_supplier_result_shape(
                     ctx.source_symbols?, env.type_env(), facts,
                 )?;
                 resolved_call_return_shape_by_java_key(
-                    &call, "get", 0, ctx.signatures?, ctx.representations,
+                    &call, "get", 0, ctx.signatures?, ctx.representations, ctx.facts,
                 )?
             }
         },
@@ -2822,8 +2839,8 @@ pub(crate) fn native_iterator_stream_factory_shape(
         let nominal_child = nominal_args.first()?;
         let child = native_stream_generate_supplier_result_shape(&args[0], env, ctx)
             .map(|actual| match ctx.representations {
-                Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape(
-                    representations, &actual, nominal_child,
+                Some(representations) => crate::shape_projection::specialize_nominal_resolved_return_shape_with_facts(
+                    representations, facts, &actual, nominal_child,
                 ),
                 None => crate::shape_projection::specialize_nominal_slot_shape_java_type(
                     &actual, nominal_child,
@@ -2866,6 +2883,7 @@ pub(crate) fn native_iterator_stream_factory_shape(
             0,
             ctx.signatures?,
             ctx.representations,
+            ctx.facts,
         )?
     } else {
         return None;
@@ -4412,6 +4430,7 @@ mod tests {
             receiver: Some(Box::new(Expr::Var("Stream".into()))), name: "generate".into(),
             type_args: vec![parse("java.util.Optional<Value>")], args: vec![Expr::Var("supplier".into())],
             resolved: Some(ResolvedCall {
+                invocation: None,
                 declaring_type: "java.util.stream.Stream".into(), rust_name: "generate".into(),
                 kind: CallKind::Static, type_args: vec![parse("java.util.Optional<Value>")],
                 return_type: parse("java.util.stream.Stream<java.util.Optional<Value>>"),
@@ -4522,6 +4541,7 @@ mod tests {
                 let mut get = crate::parser::parse_expr("values.get(0)");
                 let Expr::Call { resolved, .. } = &mut get else { unreachable!(); };
                 *resolved = Some(crate::java_ir::ResolvedCall {
+                    invocation: None,
                     declaring_type: "java.util.List".into(), rust_name: "get".into(),
                     kind: crate::java_ir::CallKind::Instance, type_args: vec![],
                     return_type: JavaType::Unknown("E".into()),
@@ -5664,3 +5684,7 @@ mod field_binding_publication_contracts {
         assert!(method("read").contains("self.instance"),"explicit this-field must not become the shadowing parameter: {}",method("read"));
     }
 }
+
+#[cfg(test)]
+#[path = "expr_shape_source_result_tests.rs"]
+mod source_result_header_contracts;

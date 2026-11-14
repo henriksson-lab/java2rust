@@ -3,6 +3,10 @@
 //! Audited on OpenJDK 19.0.2; JVM metadata queried twice with identical bytes.
 //! Evidence: formatter-index-dd0-entry/r18-jdk-member-inventory/results.json.
 //! Same-package package-private visibility deliberately remains Pending.
+//! FileFilter/FilenameFilter/PathMatcher/FileVisitor extension: guarded
+//! OpenJDK 19.0.2 queries in java2rust-a166-io-jdk-member-inventory, twice byteexact.
+//! ThreadFactory/InvocationHandler extension: guarded OpenJDK 19.0.2 queries
+//! in java2rust-a164-jdk-member-inventory/metadata-results.json, twice byteexact.
 
 pub(super) fn inherited_types(
     owner: &str,
@@ -16,6 +20,8 @@ pub(super) fn inherited_types(
         "java.io.CharConversionException" => "java.io",
         "java.io.Closeable" => "java.io",
         "java.io.EOFException" => "java.io",
+        "java.io.FileFilter" => "java.io",
+        "java.io.FilenameFilter" => "java.io",
         "java.io.FileNotFoundException" => "java.io",
         "java.io.FilterInputStream" => "java.io",
         "java.io.FilterOutputStream" => "java.io",
@@ -78,6 +84,7 @@ pub(super) fn inherited_types(
         "java.lang.StringIndexOutOfBoundsException" => "java.lang",
         "java.lang.Throwable" => "java.lang",
         "java.lang.UnsupportedOperationException" => "java.lang",
+        "java.lang.reflect.InvocationHandler" => "java.lang.reflect",
         "java.net.BindException" => "java.net",
         "java.net.ConnectException" => "java.net",
         "java.net.MalformedURLException" => "java.net",
@@ -91,7 +98,9 @@ pub(super) fn inherited_types(
         "java.nio.channels.ClosedChannelException" => "java.nio.channels",
         "java.nio.file.AccessDeniedException" => "java.nio.file",
         "java.nio.file.FileAlreadyExistsException" => "java.nio.file",
+        "java.nio.file.FileVisitor" => "java.nio.file",
         "java.nio.file.FileSystemException" => "java.nio.file",
+        "java.nio.file.PathMatcher" => "java.nio.file",
         "java.nio.file.NoSuchFileException" => "java.nio.file",
         "java.util.AbstractCollection" => "java.util",
         "java.util.AbstractList" => "java.util",
@@ -124,6 +133,7 @@ pub(super) fn inherited_types(
         "java.util.Spliterator.OfLong" => "java.util",
         "java.util.Spliterator.OfPrimitive" => "java.util",
         "java.util.concurrent.ExecutionException" => "java.util.concurrent",
+        "java.util.concurrent.ThreadFactory" => "java.util.concurrent",
         "java.util.concurrent.atomic.AtomicInteger" => "java.util.concurrent.atomic",
         "java.util.concurrent.atomic.AtomicLong" => "java.util.concurrent.atomic",
         "java.util.concurrent.atomic.AtomicReference" => "java.util.concurrent.atomic",
@@ -209,6 +219,8 @@ pub(super) fn inherited_types(
         | "java.io.CharConversionException"
         | "java.io.Closeable"
         | "java.io.EOFException"
+        | "java.io.FileFilter"
+        | "java.io.FilenameFilter"
         | "java.io.FileNotFoundException"
         | "java.io.FilterInputStream"
         | "java.io.FilterOutputStream"
@@ -268,6 +280,7 @@ pub(super) fn inherited_types(
         | "java.lang.StringIndexOutOfBoundsException"
         | "java.lang.Throwable"
         | "java.lang.UnsupportedOperationException"
+        | "java.lang.reflect.InvocationHandler"
         | "java.net.BindException"
         | "java.net.ConnectException"
         | "java.net.MalformedURLException"
@@ -281,7 +294,9 @@ pub(super) fn inherited_types(
         | "java.nio.channels.ClosedChannelException"
         | "java.nio.file.AccessDeniedException"
         | "java.nio.file.FileAlreadyExistsException"
+        | "java.nio.file.FileVisitor"
         | "java.nio.file.FileSystemException"
+        | "java.nio.file.PathMatcher"
         | "java.nio.file.NoSuchFileException"
         | "java.util.AbstractCollection"
         | "java.util.AbstractList"
@@ -305,6 +320,7 @@ pub(super) fn inherited_types(
         | "java.util.Set"
         | "java.util.SortedSet"
         | "java.util.concurrent.ExecutionException"
+        | "java.util.concurrent.ThreadFactory"
         | "java.util.concurrent.atomic.AtomicInteger"
         | "java.util.concurrent.atomic.AtomicLong"
         | "java.util.concurrent.atomic.AtomicReference"
@@ -375,4 +391,290 @@ pub(super) fn implicit_java_lang_owner(name: &str) -> Option<&'static str> {
         "UnsupportedOperationException" => "java.lang.UnsupportedOperationException",
         _ => return None,
     })
+}
+
+
+#[cfg(test)]
+mod audited_empty_member_type_binding_contracts {
+    use crate::java_ir::{Expr, JavaType, Member, MethodDecl, Program, Stmt, TypeDecl};
+
+    fn bind(source: &str) -> (Program, Vec<String>) {
+        let mut parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let pending = crate::original_string_type_binding::bind_raw_units(
+            &mut [(&mut parsed.program, source)],
+        );
+        (parsed.program, pending)
+    }
+    fn host(program: &Program) -> &TypeDecl {
+        program.types.iter().find(|ty| ty.name == "Host").expect("source Host")
+    }
+    fn method<'a>(program: &'a Program, name: &str) -> &'a MethodDecl {
+        host(program).members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method),
+            _ => None,
+        }).expect("source method")
+    }
+    fn returned_birth(program: &Program) -> &JavaType {
+        let method = method(program, "make");
+        let Stmt::Return(Some(Expr::New { ty, .. })) =
+            &method.body.as_ref().expect("body").statements[0]
+        else { panic!("source constructor expression") };
+        ty
+    }
+    fn nominal(name: &str) -> JavaType {
+        JavaType::Named { name: name.into(), args: vec![] }
+    }
+
+    #[test]
+    fn audited_thread_factory_string_qualifier_binds_original_scope() {
+        let (program, pending) = bind(r#"
+            import java.util.concurrent.ThreadFactory;
+            abstract class Host implements ThreadFactory {
+                String text() { return String.format("%d", 7); }
+            }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        let text = method(&program, "text");
+        assert_eq!(text.return_type, JavaType::String);
+        let Stmt::Return(Some(Expr::Call { receiver: Some(receiver), name, .. })) =
+            &text.body.as_ref().unwrap().statements[0]
+        else { panic!("original static qualifier call") };
+        assert_eq!(receiver.as_ref(), &Expr::Var("String".into()));
+        assert_eq!(name, "format");
+    }
+
+    #[test]
+    fn audited_invocation_handler_hash_set_birth_binds_original_scope() {
+        let (program, pending) = bind(r#"
+            import java.lang.reflect.InvocationHandler;
+            import java.util.HashSet;
+            abstract class Host implements InvocationHandler {
+                Object make() { return new HashSet<String>(); }
+            }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        assert_eq!(returned_birth(&program), &JavaType::Named {
+            name: "java.util.HashSet".into(), args: vec![JavaType::String],
+        });
+    }
+
+    #[test]
+    fn audited_empty_jdk_scope_preserves_source_inherited_string() {
+        let (program, pending) = bind(r#"
+            import java.util.concurrent.ThreadFactory;
+            class Base { public static class String {} }
+            abstract class Host extends Base implements ThreadFactory {
+                String selected;
+            }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        let field = host(&program).members.iter().find_map(|member| match member {
+            Member::Field(field) if field.name == "selected" => Some(field), _ => None,
+        }).unwrap();
+        assert_eq!(field.ty, nominal("Base$String"));
+    }
+
+    #[test]
+    fn audited_empty_jdk_scope_preserves_source_inherited_hash_set() {
+        let (program, pending) = bind(r#"
+            import java.lang.reflect.InvocationHandler;
+            import java.util.HashSet;
+            class Base { public static class HashSet {} }
+            abstract class Host extends Base implements InvocationHandler {
+                Object make() { return new HashSet(); }
+            }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        assert_eq!(returned_birth(&program), &nominal("Base$HashSet"));
+    }
+
+    #[test]
+    fn audited_owner_leaf_never_grants_inventory_to_source_interface() {
+        let (program, pending) = bind(r#"
+            interface ThreadFactory { class String {} }
+            abstract class Host implements ThreadFactory { String selected; }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        let Member::Field(field) = &host(&program).members[0] else { panic!() };
+        assert_eq!(field.ty, nominal("ThreadFactory$String"));
+        let (program, pending) = bind(r#"
+            interface InvocationHandler { class HashSet {} }
+            abstract class Host implements InvocationHandler {
+                Object make() { return new HashSet(); }
+            }
+        "#);
+        assert!(pending.is_empty(), "{pending:?}");
+        assert_eq!(returned_birth(&program), &nominal("InvocationHandler$HashSet"));
+    }
+
+    #[test]
+    fn audited_inventory_unknown_parent_stays_pending() {
+        for source in [
+            "import foreign.Parent; class Host extends Parent { Object make(){return String.valueOf(1);} }",
+            "import foreign.Parent; import java.util.HashSet; class Host extends Parent { Object make(){return new HashSet();} }",
+        ] {
+            let (_, pending) = bind(source);
+            assert!(!pending.is_empty(), "unknown inherited namespace: {source}");
+        }
+        assert_eq!(super::inherited_types("foreign.ThreadFactory", None), None);
+        assert_eq!(super::inherited_types("foreign.InvocationHandler", None), None);
+    }
+
+    #[test]
+    fn audited_inventory_same_package_remains_pending() {
+        for (owner, package) in [
+            ("java.util.concurrent.ThreadFactory", "java.util.concurrent"),
+            ("java.lang.reflect.InvocationHandler", "java.lang.reflect"),
+        ] {
+            assert_eq!(super::inherited_types(owner, Some(package)), None);
+            assert_eq!(super::inherited_types(owner, Some("client")), Some(&[][..]));
+        }
+        for source in [
+            "package java.util.concurrent; import java.util.concurrent.ThreadFactory; abstract class Host implements ThreadFactory { Object make(){return String.valueOf(1);} }",
+            "package java.lang.reflect; import java.lang.reflect.InvocationHandler; import java.util.HashSet; abstract class Host implements InvocationHandler { Object make(){return new HashSet();} }",
+        ] {
+            let (_, pending) = bind(source);
+            assert!(!pending.is_empty(), "same-package visibility remains unknown: {source}");
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod audited_io_member_type_binding_contracts {
+    use crate::java_ir::{Expr, JavaType, Member, Program, Stmt};
+
+    const OWNERS: [(&str, &str); 4] = [
+        ("java.io.FileFilter", "java.io"),
+        ("java.io.FilenameFilter", "java.io"),
+        ("java.nio.file.PathMatcher", "java.nio.file"),
+        ("java.nio.file.FileVisitor", "java.nio.file"),
+    ];
+    fn bind(source: &str) -> (Program, Vec<String>) {
+        let mut parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let pending = crate::original_string_type_binding::bind_raw_units(
+            &mut [(&mut parsed.program, source)],
+        );
+        (parsed.program, pending)
+    }
+    fn returned<'a>(program: &'a Program, name: &str) -> &'a Expr {
+        let host = program.types.iter().find(|ty| ty.name == "Host").unwrap();
+        let method = host.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap();
+        let Stmt::Return(Some(value)) = &method.body.as_ref().unwrap().statements[0]
+        else { panic!("source return") };
+        value
+    }
+    fn nominal(name: &str) -> JavaType {
+        JavaType::Named { name: name.into(), args: vec![] }
+    }
+    fn composed_source(body: &str) -> String {
+        format!(r#"
+            import java.io.FileFilter;
+            import java.io.FilenameFilter;
+            import java.nio.file.PathMatcher;
+            import java.nio.file.FileVisitor;
+            interface SourceFilter extends FileFilter, FilenameFilter, PathMatcher {{}}
+            interface SourceVisitor extends FileVisitor<java.nio.file.Path> {{}}
+            abstract class Base implements SourceFilter, SourceVisitor {{}}
+            abstract class Host extends Base implements java.io.Serializable {{ {body} }}
+        "#)
+    }
+
+    #[test]
+    fn audited_io_each_interface_preserves_string_array_type_scope() {
+        for (owner, _) in OWNERS {
+            let source = format!("abstract class Host implements {owner} {{ String[] make() {{ return new String[] {{\"x\"}}; }} }}");
+            let (program, pending) = bind(&source);
+            assert!(pending.is_empty(), "{owner}: {pending:?}");
+            let Expr::ArrayCreation { element_type, .. } = returned(&program, "make")
+            else { panic!("source array creation") };
+            assert_eq!(element_type, &JavaType::String);
+        }
+    }
+
+    #[test]
+    fn audited_io_transitive_source_parents_bind_string_constructor() {
+        let source = composed_source("String make(byte[] bytes) { return new String(bytes, java.nio.charset.StandardCharsets.UTF_8); }");
+        let (program, pending) = bind(&source);
+        assert!(pending.is_empty(), "{pending:?}");
+        let Expr::New { ty, args, .. } = returned(&program, "make")
+        else { panic!("source String constructor") };
+        assert_eq!(ty, &JavaType::String);
+        assert_eq!(args.len(), 2);
+    }
+
+    #[test]
+    fn audited_io_transitive_source_parents_bind_string_array() {
+        let source = composed_source("String[] make(String value) { return new String[] {value}; }");
+        let (program, pending) = bind(&source);
+        assert!(pending.is_empty(), "{pending:?}");
+        let Expr::ArrayCreation { element_type, initializer: Some(values), .. } = returned(&program, "make")
+        else { panic!("source String array") };
+        assert_eq!(element_type, &JavaType::String);
+        assert_eq!(values, &vec![Expr::Var("value".into())]);
+    }
+
+    #[test]
+    fn audited_io_transitive_source_parents_bind_intersection_cast_string_child() {
+        let source = composed_source("Object make() { return (java.util.function.Function<java.nio.file.Path, String> & java.io.Serializable) java.nio.file.Path::toString; }");
+        let (program, pending) = bind(&source);
+        assert!(pending.is_empty(), "{pending:?}");
+        let Expr::Cast { ty, expr } = returned(&program, "make")
+        else { panic!("original intersection cast") };
+        assert_eq!(ty, &JavaType::Intersection(vec![JavaType::Named {
+            name: "java.util.function.Function".into(),
+            args: vec![nominal("java.nio.file.Path"), JavaType::String],
+        }, nominal("java.io.Serializable")]));
+        assert!(matches!(expr.as_ref(), Expr::MethodReference { method, .. } if method == "toString"));
+    }
+
+    #[test]
+    fn audited_io_source_member_string_keeps_precedence_over_empty_inventory() {
+        let source = r#"
+            import java.io.FileFilter;
+            import java.io.FilenameFilter;
+            import java.nio.file.PathMatcher;
+            import java.nio.file.FileVisitor;
+            interface SourceFilter extends FileFilter, FilenameFilter, PathMatcher { class String {} }
+            interface SourceVisitor extends FileVisitor<java.nio.file.Path> {}
+            abstract class Base implements SourceFilter, SourceVisitor {}
+            abstract class Host extends Base { String[] make(){return new String[] {};} }
+        "#;
+        let (program, pending) = bind(source);
+        assert!(pending.is_empty(), "{pending:?}");
+        let Expr::ArrayCreation { element_type, .. } = returned(&program, "make")
+        else { panic!("source shadow array") };
+        assert_eq!(element_type, &nominal("SourceFilter$String"));
+    }
+
+    #[test]
+    fn audited_io_source_owner_leaf_never_receives_platform_inventory() {
+        for leaf in ["FileFilter", "FilenameFilter", "PathMatcher", "FileVisitor"] {
+            let source = format!("interface {leaf} {{ class String {{}} }} abstract class Host implements {leaf} {{ String[] make(){{return new String[] {{}};}} }}");
+            let (program, pending) = bind(&source);
+            assert!(pending.is_empty(), "{leaf}: {pending:?}");
+            let Expr::ArrayCreation { element_type, .. } = returned(&program, "make")
+            else { panic!("source interface shadow") };
+            assert_eq!(element_type, &nominal(&format!("{leaf}$String")));
+        }
+    }
+
+    #[test]
+    fn audited_io_unknown_and_same_package_namespaces_stay_pending() {
+        for (owner, package) in OWNERS {
+            assert_eq!(super::inherited_types(owner, Some(package)), None);
+            assert_eq!(super::inherited_types(owner, Some("client")), Some(&[][..]));
+            assert_eq!(super::inherited_types(&format!("foreign.{}", owner.rsplit('.').next().unwrap()), None), None);
+            let source = format!("package {package}; abstract class Host implements {owner} {{ String[] make(){{return new String[] {{}};}} }}");
+            let (_, pending) = bind(&source);
+            assert!(!pending.is_empty(), "same-package veto: {owner}");
+        }
+        let source = composed_source("String[] make(){return new String[] {};}").replace("implements SourceFilter, SourceVisitor", "implements SourceFilter, SourceVisitor, foreign.Unknown");
+        let (_, pending) = bind(&source);
+        assert!(!pending.is_empty(), "one known branch cannot erase unknown ancestors");
+    }
 }

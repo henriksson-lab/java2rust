@@ -1,0 +1,1 @@
+package p; abstract class String implements java.lang.CharSequence{} class Target {Target(java.lang.CharSequence x){} Target(int x){}} class Probe {static Target make(String x){return new Target(x);}}

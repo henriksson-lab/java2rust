@@ -27825,6 +27825,7 @@ mod tests {
                 None
             );
             let mut call = ResolvedCall {
+                invocation: None,
                 declaring_type: "Alpha.Builder".into(),
                 rust_name: "create".into(),
                 kind: crate::java_ir::CallKind::Instance,

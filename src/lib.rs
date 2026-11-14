@@ -4289,6 +4289,29 @@ mod prepared_original_type_contracts {
         let symbols=resolve::source_symbols_from_prepared_original_types(&namespace,catalogue).unwrap();
         (programs,namespace,symbols)
     }
+    #[test]
+    fn resolved_nested_source_owners_retain_exact_prepared_alias_lease() {
+        // Exercise the actual owned-census/resolver path. A nested declaration
+        // must not revoke all unrelated source-owner identity conversions.
+        let cases = [
+            "package p; class Thing { static class Meta {} Thing pass(Thing value){return value;} }",
+            "package p; class Thing { enum Mode { FIRST, SECOND } Thing pass(Thing value){return value;} }",
+            "package p; class Thing { static class Meta<T> {} Thing pass(Thing value){return value;} }",
+        ];
+        for source in cases {
+            let (_, namespace, symbols) = prepared(&[source]);
+            let facts = effective_external_facts_with_stdlib(&FactSet::default(), None);
+            let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
+                &namespace, DiagnosticBag::new(), &symbols, &facts);
+            let support = program_with_synthetic_local_capture_types(resolved.program, &resolved.facts);
+            let admission = symbols.current_prepared_source_aliases_diagnostic(&support);
+            assert!(admission.is_ok(), "{source}: {:?}", admission.as_ref().err());
+            let lease = admission.unwrap();
+            let aliases = lease.aliases_for(&support).unwrap();
+            let owner = support.types.iter().find(|ty| ty.source_names.as_ref().is_some_and(|names| names.canonical == "p.Thing")).unwrap();
+            assert_eq!(aliases.get("p.Thing").and_then(Option::as_deref), Some(owner.name.as_str()));
+        }
+    }
     fn returned(program: &Program) -> &JavaType {
         program.types.iter().flat_map(|ty|&ty.members).find_map(|member| match member {
             Member::Method(method) if method.name=="toString" || method.name=="to_string" => Some(&method.return_type),
@@ -4823,3 +4846,6 @@ mod original_replay_summary_entry_contracts {
         assert!(body[..end].contains("Peer::value("),"current source call remains in its real owner frame: {}",&body[..end]);
     }
 }
+
+#[cfg(test)]
+mod invocation_phase_regressions;

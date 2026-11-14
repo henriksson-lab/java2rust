@@ -8,6 +8,19 @@ type Substitutions = HashMap<String, JavaType>;
 // Not a legal Java identifier; it can never substitute a user declaration.
 const ORIGINAL_SCOPE_BOUNDARY: &str = "\0original-anonymous-scope-boundary";
 
+// A caller may transport binder identity only through these declaration-index
+// rename APIs. Ordinary Named specialization never manufactures a binder.
+fn binder_rename_context(
+    old: String, new_name: String, mut bound: Option<JavaType>,
+    values: &crate::types::TypeEnv,
+) -> (Substitutions, crate::types::TypeEnv) {
+    let substitutions=HashMap::from([(old,JavaType::Named{name:new_name.clone(),args:vec![]})]);
+    if let Some(bound)=&mut bound {ty(bound,&substitutions);}
+    let mut values=values.clone();
+    values.insert_type_param_declaration(new_name,bound);
+    (substitutions,values)
+}
+
 pub(crate) fn rename_class_parameter(declaration: &mut TypeDecl, index: usize, new_name: String) {
     rename_class_parameter_in_value_scope(
         declaration,
@@ -24,17 +37,9 @@ pub(crate) fn rename_class_parameter_in_value_scope(
     values: &crate::types::TypeEnv,
 ) {
     let old = std::mem::replace(&mut declaration.type_params[index], new_name.clone());
-    declaration_contents(
-        declaration,
-        &HashMap::from([(
-            old,
-            JavaType::Named {
-                name: new_name,
-                args: vec![],
-            },
-        )]),
-        values,
-    );
+    let (substitutions, binder_values)=binder_rename_context(old,new_name,
+        declaration.type_param_bounds.get(index).cloned().flatten(),values);
+    declaration_contents(declaration,&substitutions,&binder_values);
 }
 
 pub(crate) fn rename_method_parameter(method: &mut MethodDecl, index: usize, new_name: String) {
@@ -48,17 +53,9 @@ pub(crate) fn rename_method_parameter_in_value_scope(
     values: &crate::types::TypeEnv,
 ) {
     let old = std::mem::replace(&mut method.type_params[index], new_name.clone());
-    method_types(
-        method,
-        &HashMap::from([(
-            old,
-            JavaType::Named {
-                name: new_name,
-                args: vec![],
-            },
-        )]),
-        values,
-    );
+    let (substitutions, binder_values)=binder_rename_context(old,new_name,
+        method.type_param_bounds.get(index).cloned().flatten(),values);
+    method_types(method,&substitutions,&binder_values);
 }
 
 pub(crate) fn rename_constructor_parameter(
@@ -81,17 +78,9 @@ pub(crate) fn rename_constructor_parameter_in_value_scope(
     values: &crate::types::TypeEnv,
 ) {
     let old = std::mem::replace(&mut constructor.type_params[index], new_name.clone());
-    constructor_types(
-        constructor,
-        &HashMap::from([(
-            old,
-            JavaType::Named {
-                name: new_name,
-                args: vec![],
-            },
-        )]),
-        values,
-    );
+    let (substitutions, binder_values)=binder_rename_context(old,new_name,
+        constructor.type_param_bounds.get(index).cloned().flatten(),values);
+    constructor_types(constructor,&substitutions,&binder_values);
 }
 
 pub(crate) fn specialized_method(method: &MethodDecl, substitutions: &Substitutions) -> MethodDecl {
@@ -729,7 +718,7 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
                 expr(value, substitutions, values);
             }
             if let Some(call) = resolved {
-                constructor(call, substitutions);
+                constructor(call, substitutions, values);
             }
         }
         Stmt::Block(body) | Stmt::LabeledBlock { body, .. } => block(body, substitutions, values),
@@ -737,7 +726,41 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
     }
 }
 
-fn constructor(call: &mut ResolvedConstructor, substitutions: &Substitutions) {
+fn invocation(receipt:&mut SelectedInvocation, substitutions:&Substitutions, values:&crate::types::TypeEnv){
+    // The declaration/binder identities remain the original frame; only the
+    // controlled owner/runtime view is substituted alongside legacy fields.
+    for (_,value) in receipt.owner_substitutions.iter_mut().chain(&mut receipt.substitutions).chain(&mut receipt.caller_type_param_bounds){ty(value,substitutions);}
+    for (name,value) in substitutions {
+        if receipt.declaration.owner_type_params.contains(name)&&!receipt.owner_substitutions.iter().any(|(key,_)|key==name){receipt.owner_substitutions.push((name.clone(),value.clone()));}
+    }
+    let mut caller_bounds:Vec<(String,JavaType)>=Vec::new();
+    for (name,bound) in std::mem::take(&mut receipt.caller_type_param_bounds) {
+        let selected=match substitutions.get(&name) {
+            None=>Some(name),
+            Some(JavaType::Named{name:new,args}) if args.is_empty() && new==&name=>Some(name),
+            // Only a declaration-owned rename context can attest a new binder.
+            Some(JavaType::Named{name:new,args}) if args.is_empty() && values.is_type_parameter_name(new)=>Some(new.clone()),
+            // Concrete specialization retires the old caller binder. Keep the
+            // already-certified layout erasure below; it is not re-inferred.
+            Some(_)=>None,
+        };
+        if let Some(name)=selected {
+            if let Some((_,prior))=caller_bounds.iter().find(|(n,_)|n==&name) {
+                if prior!=&bound {receipt.validation_error=Some("conflicting caller binder rename bounds".into());}
+            }else{caller_bounds.push((name,bound));}
+        }
+    }
+    receipt.caller_type_param_bounds=caller_bounds;
+    for param in &mut receipt.instantiated_params{ty(&mut param.ty,substitutions);}
+    for target in &mut receipt.argument_targets{ty(target,substitutions);}
+    for evidence in &mut receipt.argument_coercions{ty(&mut evidence.actual,substitutions);ty(&mut evidence.target,substitutions);}
+    if let InvocationLayout::ExpandedVarargs{component_type,erased_component_type,..}=&mut receipt.layout {
+        ty(component_type,substitutions);ty(erased_component_type,substitutions);
+    }
+}
+
+fn constructor(call: &mut ResolvedConstructor, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+    if let Some(receipt)=&mut call.invocation{invocation(receipt,substitutions,values);}
     ty(&mut call.constructed_type, substitutions);
     for param in &mut call.params {
         ty(&mut param.ty, substitutions);
@@ -814,6 +837,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
                 expr(value, substitutions, values);
             }
             if let Some(call) = resolved {
+                if let Some(receipt)=&mut call.invocation{invocation(receipt,substitutions,values);}
                 ty(&mut call.return_type, substitutions);
                 for target in &mut call.arg_target_types {
                     ty(target, substitutions);
@@ -851,7 +875,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
                 }
             }
             if let Some(call) = resolved {
-                constructor(call, substitutions);
+                constructor(call, substitutions, values);
             }
         }
         Expr::Cast {
@@ -1080,5 +1104,73 @@ mod original_anonymous_residual_boundary_contracts {
         taint_unproved_original_string_residual_scoped(&mut item);
         let (Expr::New { body: after, .. }, Expr::New { body: before, .. }) = (construction(&item), before) else { unreachable!() };
         assert_eq!(after, before, "enclosing taint cannot destroy independently completed anonymous slots");
+    }
+}
+
+// Append as a separate probe-local test module in java_type_substitution.rs.
+#[cfg(test)]
+mod invocation_binder_transport_regression {
+    use super::*;
+
+    fn owner() -> TypeDecl {
+        let source="class Carrier<T> { static <U> U[] pack(U... xs){return xs;} T[] owner(T value){return pack(value);} <V> V[] member(V value){return pack(value);} <W> Carrier(W value){pack(value);} }";
+        let parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let resolved=crate::resolve::resolve_program_with_source_program_and_facts(
+            &parsed.program,parsed.diagnostics.clone(),&parsed.program,
+            &crate::stdlib::rust_stdlib_signature_facts());
+        assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
+        let mut types=resolved.program.types.into_iter().filter(|t|t.name=="Carrier");
+        let owner=types.next().unwrap();assert!(types.next().is_none());owner
+    }
+    fn method(owner:&TypeDecl,name:&str)->MethodDecl {
+        let mut methods=owner.members.iter().filter_map(|m|match m{Member::Method(m)if m.name==name=>Some(m),_=>None});
+        let method=methods.next().unwrap();assert!(methods.next().is_none());method.clone()
+    }
+    fn call(body:&Block)->ResolvedCall {
+        let mut calls=Vec::new();
+        crate::semantic_analysis::walk_block_exprs(body,&mut |e|if let Expr::Call{resolved:Some(c),..}=e {
+            if c.invocation.as_ref().is_some_and(|r|r.declaration.java_name=="pack"){calls.push(c.clone());}
+        });
+        assert_eq!(calls.len(),1);calls.pop().unwrap()
+    }
+    fn renamed(call:&ResolvedCall,old:&str,new:&str) {
+        assert!(call.invocation_is_consistent());
+        let receipt=call.invocation.as_ref().unwrap();
+        assert!(!receipt.caller_type_param_bounds.iter().any(|(n,_)|n==old));
+        let bounds=receipt.caller_type_param_bounds.iter().filter(|(n,_)|n==new).collect::<Vec<_>>();
+        assert_eq!(bounds.len(),1);
+        assert!(matches!(&bounds[0].1,JavaType::Named{name,args}if args.is_empty()&&(name=="Object"||name=="java.lang.Object")));
+    }
+    #[test]
+    fn concrete_specialization_does_not_publish_nominal_type_as_caller_binder() {
+        let owner=owner();let method=method(&owner,"owner");
+        let original=call(method.body.as_ref().unwrap());
+        for concrete in ["java.lang.String","Payload"] {
+            let specialized=specialized_method(&method,&HashMap::from([("T".into(),JavaType::Named{name:concrete.into(),args:vec![]})]));
+            let selected=call(specialized.body.as_ref().unwrap());
+            assert!(selected.invocation_is_consistent());
+            let receipt=selected.invocation.as_ref().unwrap();
+            assert!(!receipt.caller_type_param_bounds.iter().any(|(n,_)|n==concrete),"concrete {concrete} is not a binder");
+            assert!(!receipt.caller_type_param_bounds.iter().any(|(n,_)|n=="T"));
+            assert_eq!(receipt.declaration,original.invocation.as_ref().unwrap().declaration,"original callee declaration is unchanged");
+            let InvocationLayout::ExpandedVarargs{erased_component_type,..}=&receipt.layout else{panic!("real expanded pack")};
+            let InvocationLayout::ExpandedVarargs{erased_component_type:original_erased,..}=&original.invocation.as_ref().unwrap().layout else{panic!("original expanded pack")};
+            assert_eq!(erased_component_type,original_erased,"Rust specialization cannot reify original Java caller T");
+        }
+    }
+    #[test]
+    fn declaration_owned_alpha_renames_transfer_caller_bounds() {
+        let mut class=owner();
+        rename_class_parameter(&mut class,0,"RenamedOwner".into());
+        renamed(&call(method(&class,"owner").body.as_ref().unwrap()),"T","RenamedOwner");
+
+        let owner=owner();let mut member=method(&owner,"member");
+        rename_method_parameter(&mut member,0,"RenamedMember".into());
+        renamed(&call(member.body.as_ref().unwrap()),"V","RenamedMember");
+
+        let mut constructor=owner.members.iter().find_map(|m|match m{Member::Constructor(c)=>Some(c.clone()),_=>None}).unwrap();
+        rename_constructor_parameter(&mut constructor,0,"RenamedConstructor".into());
+        renamed(&call(constructor.body.as_ref().unwrap()),"W","RenamedConstructor");
     }
 }

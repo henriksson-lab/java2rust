@@ -74,7 +74,9 @@ pub(crate) fn bind_raw_units_with_original_type_context(
         }
     } else { None };
     let refs = originals.iter().collect::<Vec<_>>();
-    let hierarchy = match OriginalTypeNameScopes::from_original_units(&refs) {
+    let hierarchy = match OriginalTypeNameScopes::from_original_units_with_type_census(
+        &refs, selections.as_ref(),
+    ) {
         Ok(context) => context,
         Err(error) => {
             for (current, _) in units.iter_mut() {
@@ -2640,5 +2642,273 @@ mod parent_declaration_owner_transport_contracts {
         let mut stale=crate::parser::parse_java_source(source).program;
         stale.types[0].implements[0]="java.util.Spliterator<Integer>".into();
         assert!(bind_raw_units_with_receipt(&mut[(&mut stale,source)]).is_err(),"atomic original census failure discards candidate parent owners");
+    }
+}
+
+
+#[cfg(test)]
+mod owned_source_header_namespace_contracts {
+    use super::*;
+    use crate::original_java_authority::{OwnedOriginalAnalysisRequest, OriginalEncoding,
+        VerifiedOriginalEnvironment};
+    use std::{path::PathBuf, sync::Arc};
+
+    // Exact bytes from the eleven independently javac/javap-measured A165
+    // namespace inputs. Tests execute the real original-authority route.
+    const CASES: &[(&str, bool, &[(&str, &str)])] = &[
+        ("qualified_source_supplier", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; import java.util.HashSet; public class Outer { public static abstract class Builder implements q.api.Builder<String> { Object make(){ return new HashSet<>(); } } }
+"####),
+        ]),
+        ("qualified_source_generic_array_arg", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; import java.util.HashSet; public class Outer { public static abstract class Child<U extends CharSequence> implements q.api.Builder<U[]> { Object make(){ return new HashSet<>(); } } }
+"####),
+        ]),
+        ("lexical_prefix_selects_member", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; public class Outer { public static class q { public static class api { public interface Builder<T> extends java.util.function.Supplier<T> {} } } public static abstract class Child implements q.api.Builder<String> {} }
+"####),
+        ]),
+        ("lexical_prefix_missing_member_rejects", false, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; public class Outer { public static class q {} public static abstract class Child implements q.api.Builder<String> {} }
+"####),
+        ]),
+        ("type_binder_prefix_rejects", false, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; public class Outer<q> { public abstract class Child implements q.api.Builder<String> {} }
+"####),
+        ]),
+        ("imported_type_prefix_selects_member", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("shadow/q.java", r####"package shadow; public class q { public static class api { public interface Builder<T> extends java.util.function.Supplier<T> {} } }
+"####),
+            ("p/Outer.java", r####"package p; import shadow.q; public class Outer { public static abstract class Child implements q.api.Builder<String> {} }
+"####),
+        ]),
+        ("imported_type_prefix_missing_member_rejects", false, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("shadow/q.java", r####"package shadow; public class q {}
+"####),
+            ("p/Outer.java", r####"package p; import shadow.q; public class Outer { public static abstract class Child implements q.api.Builder<String> {} }
+"####),
+        ]),
+        ("inaccessible_source_parent_rejects", false, &[
+            ("hidden/Hidden.java", r####"package hidden; interface Hidden<T> extends java.util.function.Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; public abstract class Outer implements hidden.Hidden<String> {}
+"####),
+        ]),
+        ("own_member_not_in_header_scope", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> {}
+"####),
+            ("p/Outer.java", r####"package p; import java.util.HashSet; public abstract class Outer implements q.api.Builder<String> { public static class q {} Object make(){ return new HashSet<>(); } }
+"####),
+        ]),
+        ("known_class_unknown_namespace_stays_pending", true, &[
+            ("p/Outer.java", r####"package p; import java.util.HashSet; public abstract class Outer extends java.awt.Component { Object make(){ return new HashSet<>(); } }
+"####),
+        ]),
+        ("inherited_source_member_keeps_precedence", true, &[
+            ("q/api/Builder.java", r####"package q.api; import java.util.function.Supplier; public interface Builder<T> extends Supplier<T> { interface HashSet {} }
+"####),
+            ("p/Outer.java", r####"package p; import java.util.HashSet; public class Outer { public static abstract class Child implements q.api.Builder<String> { HashSet value(){ return null; } } }
+"####),
+        ]),
+    ];
+    struct Fixture {
+        root: PathBuf, paths: Vec<PathBuf>, sources: Vec<String>,
+        parsed: Vec<crate::parser::ParsedProgram>,
+    }
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let (_, _, sources) = CASES.iter().find(|(case, _, _)| *case == name).unwrap();
+            let root = std::env::temp_dir().join(format!("owned-source-header-{}-{}",
+                std::process::id(), std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            std::fs::create_dir(&root).unwrap();
+            let mut paths = Vec::new(); let mut texts = Vec::new(); let mut parsed = Vec::new();
+            for (relative, source) in *sources {
+                let path = root.join(relative); std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, source).unwrap();
+                let unit = crate::parser::parse_java_source(source);
+                assert!(!unit.diagnostics.has_errors(), "{name}: {:?}", unit.diagnostics);
+                paths.push(path); texts.push((*source).to_string()); parsed.push(unit);
+            }
+            Self { root, paths, sources: texts, parsed }
+        }
+        fn role(&self, index: usize) -> OriginalTypeUnitRole {
+            if self.paths[index].ends_with("p/Outer.java") { OriginalTypeUnitRole::Primary }
+            else { OriginalTypeUnitRole::Context }
+        }
+        fn environment(&self) -> Result<Arc<VerifiedOriginalEnvironment>, String> {
+            VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest {
+                jdk_home: PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"),
+                source_files: self.paths.clone(), encoding: OriginalEncoding::Utf8,
+                workspace: self.root.join("analysis"),
+            }).map(Arc::new)
+        }
+        fn context(&self) -> VerifiedOriginalTypeSelectionContext {
+            self.environment().expect("original Java accepted this measured input")
+                .type_selection_context(&self.parsed.iter().enumerate().map(|(i, unit)|
+                    (self.paths[i].clone(), self.role(i), unit)).collect::<Vec<_>>()).unwrap()
+        }
+        fn inputs(&self) -> Vec<OriginalTypeSelectionInput<'_>> {
+            self.parsed.iter().enumerate().map(|(i, unit)| OriginalTypeSelectionInput {
+                path: Some(self.paths[i].as_path()), role: self.role(i),
+                source: self.sources[i].as_str(), program: &unit.program,
+            }).collect()
+        }
+        fn bind(&self, context: Option<&VerifiedOriginalTypeSelectionContext>) -> Result<Vec<Program>, Vec<String>> {
+            let mut current = self.parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+            let identities = self.paths.iter().enumerate().map(|(i, path)|
+                (Some(path.as_path()), self.role(i))).collect::<Vec<_>>();
+            let result = {
+                let mut units = current.iter_mut().zip(&self.sources)
+                    .map(|(program, source)|(program, source.as_str())).collect::<Vec<_>>();
+                bind_raw_units_with_receipt_and_original_type_context(&mut units,
+                    context.map(|context| OriginalTypeContextBinding { context, units: &identities }))
+                    .map(|_| ())
+            };
+            result.map(|_|current)
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); }
+    }
+    fn births(programs: &[Program]) -> Vec<JavaType> {
+        let mut types = Vec::new();
+        fn visit(ty: &TypeDecl, types: &mut Vec<JavaType>) {
+            for member in &ty.members {
+                match member {
+                    Member::Type(child) => visit(child, types),
+                    Member::Method(method) => if let Some(body) = &method.body {
+                        crate::semantic_analysis::walk_block_exprs(body, &mut |expr| {
+                            if let Expr::New { ty, .. } = expr { types.push(ty.clone()); }
+                        });
+                    },
+                    _ => {},
+                }
+            }
+        }
+        for program in programs { for ty in &program.types { visit(ty, &mut types); } }
+        types
+    }
+    fn headers(programs: &[Program]) -> Vec<(String, Option<String>, Vec<String>)> {
+        fn visit(ty: &TypeDecl, out: &mut Vec<(String, Option<String>, Vec<String>)>) {
+            out.push((ty.source_names.as_ref().unwrap().canonical.clone(),
+                ty.extends.clone(), ty.implements.clone()));
+            for member in &ty.members { if let Member::Type(child) = member { visit(child, out); } }
+        }
+        let mut out = Vec::new();
+        for program in programs { for ty in &program.types { visit(ty, &mut out); } }
+        out
+    }
+
+    #[test]
+    fn owned_source_header_package_supplier_closes_only_current_raw_namespace() {
+        let f = Fixture::new("qualified_source_supplier");
+        assert!(f.bind(None).is_err(), "default entry cannot mint package-prefix authority");
+        let context = f.context(); let programs = f.bind(Some(&context)).unwrap();
+        assert!(births(&programs).iter().any(|ty| matches!(ty,
+            JavaType::Named { name, args } if name == "java.util.HashSet" && args.is_empty())));
+    }
+
+    #[test]
+    fn owned_source_header_generic_arguments_and_original_header_text_survive() {
+        let f = Fixture::new("qualified_source_generic_array_arg");
+        let before = f.parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let context = f.context(); let after = f.bind(Some(&context)).unwrap();
+        assert_eq!(headers(&before), headers(&after));
+        assert!(headers(&after).iter().any(|(_, _, parents)|
+            parents.iter().any(|header| header.contains("q.api.Builder<U[]>"))));
+    }
+
+    #[test]
+    fn owned_source_header_lexical_and_imported_type_prefixes_keep_precedence() {
+        for name in ["lexical_prefix_selects_member", "imported_type_prefix_selects_member",
+            "own_member_not_in_header_scope"] {
+            let f = Fixture::new(name); let context = f.context();
+            assert!(f.bind(Some(&context)).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn owned_source_header_inherited_source_member_never_becomes_native_hash_set() {
+        let f = Fixture::new("inherited_source_member_keeps_precedence");
+        let context = f.context(); let programs = f.bind(Some(&context)).unwrap();
+        let outer = programs.iter().find(|program| program.package.as_deref() == Some("p"))
+            .unwrap().types.iter().find(|ty| ty.name == "Outer").unwrap();
+        let child = outer.members.iter().find_map(|member| match member {
+            Member::Type(child) if child.source_names.as_ref().is_some_and(|names|
+                names.canonical == "p.Outer.Child") => Some(child), _ => None,
+        }).unwrap();
+        let value = child.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "value" => Some(method), _ => None,
+        }).unwrap();
+        assert_eq!(value.return_type, JavaType::Named {
+            name: "q.api.Builder$HashSet".into(), args: vec![],
+        });
+        assert_ne!(value.return_type, JavaType::Named {
+            name: "java.util.HashSet".into(), args: vec![],
+        });
+    }
+
+    #[test]
+    fn owned_source_header_class_owner_does_not_grant_external_namespace_inventory() {
+        let f = Fixture::new("known_class_unknown_namespace_stays_pending");
+        let context = f.context();
+        assert!(f.bind(Some(&context)).is_err(), "SOURCE-only bridge cannot admit java.awt.Component");
+    }
+
+    #[test]
+    fn owned_source_header_measured_invalid_prefix_and_access_inputs_mint_no_context() {
+        for (name, accepted, _) in CASES {
+            if *accepted { continue; }
+            let f = Fixture::new(name);
+            assert!(f.environment().is_err(), "invalid original namespace cannot mint authority: {name}");
+        }
+    }
+
+    #[test]
+    fn owned_source_header_stale_foreign_and_incomplete_receipts_are_rejected() {
+        let f = Fixture::new("qualified_source_supplier"); let context = f.context();
+        let foreign = Fixture::new("qualified_source_supplier");
+        assert!(foreign.bind(Some(&context)).is_err(), "foreign paths cannot borrow identical source bytes");
+        let inputs = f.inputs(); let census = context.validate_raw_units(&inputs).unwrap();
+        let bad_roles = f.paths.iter().map(|path| (Some(path.as_path()), OriginalTypeUnitRole::Context))
+            .collect::<Vec<_>>();
+        let mut role_current = f.parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let mut role_units = role_current.iter_mut().zip(&f.sources)
+            .map(|(program, source)|(program, source.as_str())).collect::<Vec<_>>();
+        assert!(bind_raw_units_with_receipt_and_original_type_context(&mut role_units,
+            Some(OriginalTypeContextBinding { context: &context, units: &bad_roles })).is_err(),
+            "changed original role cannot borrow a validated header census");
+        let refs = f.parsed.iter().map(|unit|&unit.program).collect::<Vec<_>>();
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&refs, Some(&census)).is_ok());
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&refs[..1], Some(&census)).is_err());
+        let mut reordered = refs.clone(); reordered.reverse();
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&reordered, Some(&census)).is_err());
+        let mut changed = f.parsed.iter().map(|unit|unit.program.clone()).collect::<Vec<_>>();
+        let outer = changed.iter_mut().flat_map(|unit|&mut unit.types)
+            .find(|ty|ty.name == "Outer").unwrap();
+        let child = outer.members.iter_mut().find_map(|member| match member {
+            Member::Type(child) if child.name == "Builder" => Some(child), _ => None,
+        }).unwrap();
+        child.implements[0] = "q.api.Builder<Object>".into();
+        let changed_refs = changed.iter().collect::<Vec<_>>();
+        assert!(OriginalTypeNameScopes::from_original_units_with_type_census(&changed_refs, Some(&census)).is_err(),
+            "copied declaration IDs cannot hide changed header arguments");
+        std::fs::write(&f.paths[0], format!("{}\n// changed", f.sources[0])).unwrap();
+        assert!(f.bind(Some(&context)).is_err(), "stale source file invalidates complete original authority");
     }
 }

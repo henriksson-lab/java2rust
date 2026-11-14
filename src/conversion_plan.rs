@@ -1100,6 +1100,26 @@ impl LoweredType {
         })
     }
 
+    /// Record the selected argument's borrow role without replacing the
+    /// producer's element storage/view/allocation. The caller must prove the
+    /// selected physical ABI and any source alias before transporting Carrier.
+    pub(crate) fn optional_element_borrow_from_option_shape_for_target(
+        option_shape: RustSlotShape,
+        element_ty: JavaType,
+        target: &RustSlotShape,
+        facts: &FactSet,
+    ) -> Option<Self> {
+        if !matches!(target.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+            return None;
+        }
+        let mut actual = Self::optional_element_borrow_from_option_shape(
+            option_shape, element_ty, Some(target.ownership), facts,
+        )?;
+        let Self::OptionalElementBorrow { element_shape, .. } = &mut actual else { return None; };
+        element_shape.borrow_target = target.borrow_target;
+        Some(actual)
+    }
+
     pub fn optional_rust_borrowed_return(
         element_ty: JavaType,
         recovery: Option<RustBorrowedFacadeReturnRecovery>,

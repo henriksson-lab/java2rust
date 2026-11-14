@@ -1,0 +1,1 @@
+package p; class List<T>{} class Target {Target(java.util.Collection<java.lang.String> x){} Target(int x){}} class Probe {static Target make(List<java.lang.String> x){return new Target(x);}}

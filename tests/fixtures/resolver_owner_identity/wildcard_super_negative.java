@@ -1,0 +1,1 @@
+package p; class Target {Target(java.util.Collection<? super java.lang.CharSequence> x){} Target(int x){}} class Probe {static Target make(java.util.List<java.lang.String> x){return new Target(x);}}

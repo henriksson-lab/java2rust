@@ -44,6 +44,13 @@ pub struct RepresentationPlan {
     /// Scoped original-source aliases published for this resolved plan. This
     /// is separate from compatibility lookup (which can use simple names).
     prepared_source_aliases: HashMap<String, Option<String>>,
+    /// Original identity transported only from the same program admitted by
+    /// CurrentPreparedSourceAliases. Parser-attached IDs alone cannot mint it.
+    prepared_source_identities: HashMap<String, Option<crate::java_ir::SourceTypeNames>>,
+    prepared_source_namespace: Option<(Option<String>, Vec<crate::java_ir::ImportDecl>)>,
+    prepared_source_decl_census: HashMap<String, Option<CurrentSourceDeclarationIdentity>>,
+    /// Proper-parent view demand minted from the exact current source lease.
+    covariant_parent_view_roots: BTreeSet<String>,
     /// Non-generic namespaces for statics of actual parsed source interfaces.
     source_interface_static_owners: HashMap<String, String>,
     /// Admitted canonical source-reference interfaces; bool selects Arc vs Rc.
@@ -274,27 +281,222 @@ fn source_alias_has_selected_override(alias: &str, owner: &str, facts: &FactSet)
     selected(alias) || selected(owner)
 }
 
+/// Explicitly selected source backend/capability/member rules remain strict.
+/// This nominal identity gate grants no body, storage or callable ABI proof.
+fn source_owner_spelling_has_selected_override(name: &str, owner: &str, facts: &FactSet) -> bool {
+    source_alias_has_selected_override(name, owner, facts)
+        || facts.external_rust_crate_mapping_pack_for_type(name).is_some()
+        || facts.facade_abi_facts.iter().any(|fact| fact.provenance == FactProvenance::UserOverride && fact.key.owner_type() == name)
+        || facts.external_crate_api_mapping_facts.iter().any(|fact| fact.receiver_type == name)
+        || facts.external_api_effect_facts.iter().any(|fact| fact.provenance == FactProvenance::UserOverride && fact.receiver_type.as_deref() == Some(name))
+        || facts.external_rust_result_facts.iter().any(|fact| fact.provenance == FactProvenance::UserOverride && fact.receiver_type.as_deref() == Some(name))
+        || facts.external_rust_return_type_facts.iter().any(|fact| fact.provenance == FactProvenance::UserOverride && fact.receiver_type.as_deref() == Some(name))
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CurrentSourceDeclarationIdentity {
+    names: Option<crate::java_ir::SourceTypeNames>,
+    enclosing_owner: Option<String>,
+    kind: TypeKind,
+    span: crate::diagnostics::Span,
+    type_params: Vec<String>,
+    type_param_bounds: Vec<Option<JavaType>>,
+}
+fn source_declaration_identity_census(program: &Program) -> HashMap<String, Option<CurrentSourceDeclarationIdentity>> {
+    fn collect(ty: &TypeDecl, parent: Option<&str>, census: &mut HashMap<String, Option<CurrentSourceDeclarationIdentity>>) {
+        if ty.compiler_anonymous_origin.is_some() { return; }
+        census.entry(ty.name.clone()).and_modify(|old| *old = None).or_insert_with(|| Some(CurrentSourceDeclarationIdentity {
+            names: ty.source_names.clone(), enclosing_owner: parent.map(str::to_owned),
+            kind: ty.kind, span: ty.span, type_params: ty.type_params.clone(), type_param_bounds: ty.type_param_bounds.clone(),
+        }));
+        for member in &ty.members {
+            if let Member::Type(nested) = member { collect(nested, Some(&ty.name), census); }
+        }
+    }
+    let mut census = HashMap::new();
+    for ty in &program.types { collect(ty, None, &mut census); }
+    census
+}
+/// Caller must obtain aliases from CurrentPreparedSourceAliases::aliases_for
+/// on THIS immutable program. No raw compatibility lookup can call this into
+/// source authority; ObjectModelInput's crate-private lease setter enforces it.
+pub(crate) fn source_owner_aliases_for_prepared_program(
+    program: &Program, facts: &FactSet,
+    aliases: &std::collections::BTreeMap<String, Option<String>>,
+) -> HashMap<String, Option<String>> {
+    let census = source_declaration_identity_census(program);
+    let mut blocked = HashSet::new();
+    for (owner, identity) in &census {
+        let Some(identity) = identity.as_ref().and_then(|identity| identity.names.as_ref()).filter(|names| names.original_declaration.is_some()) else { blocked.insert(owner.clone()); continue; };
+        for spelling in [owner.as_str(), identity.canonical.as_str(), identity.binary.as_str()] {
+            if source_owner_spelling_has_selected_override(spelling, owner, facts) { blocked.insert(owner.clone()); }
+        }
+    }
+    for (alias, owner) in aliases {
+        if let Some(owner) = owner {
+            if source_owner_spelling_has_selected_override(alias, owner, facts) { blocked.insert(owner.clone()); }
+        }
+    }
+    aliases.iter().map(|(alias, owner)| {
+        let owner = owner.as_ref().filter(|owner| !blocked.contains(*owner)
+            && census.get(*owner).is_some_and(|identity| identity.as_ref().and_then(|identity| identity.names.as_ref()).is_some_and(|names| names.original_declaration.is_some()))).cloned();
+        (alias.clone(), owner)
+    }).collect()
+}
+
 pub(crate) fn plan_representations_with_prepared_source_aliases(
     program: &Program, facts: &FactSet,
     source: Option<&crate::resolve::CurrentPreparedSourceAliases<'_>>,
 ) -> RepresentationPlan {
-    let mut plan = plan_representations(program, facts);
-    if let Some(aliases) = source.and_then(|source| source.aliases_for(program)) {
-        plan.prepared_source_aliases = aliases.iter().map(|(alias, owner)| {
-            let owner = owner.as_ref().filter(|owner| {
-                // A semantic alias must not erase an explicitly selected
-                // carrier/capability keyed to just one spelling. Leave those
-                // slots on their prior strict/custom path until paired.
-                !source_alias_has_selected_override(alias, owner, facts)
-            }).cloned();
-            (alias.clone(), owner)
-        }).collect();
+    let aliases = source.and_then(|source| source.aliases_for(program));
+    let owned_aliases = aliases.map(|aliases| source_owner_aliases_for_prepared_program(program, facts, aliases));
+    let demand_aliases = owned_aliases.as_ref().map(|aliases| aliases.iter()
+        .map(|(name, owner)| (name.clone(), owner.clone())).collect::<std::collections::BTreeMap<_, _>>());
+    let demand = demand_aliases.as_ref().map(|aliases| source_covariant_view_demand(program, facts, aliases)).unwrap_or_default();
+    let mut plan = plan_representations_with_covariant_views(program, facts, &demand, source);
+    if aliases.is_some() {
+        plan.prepared_source_namespace = Some((program.package.clone(), program.imports.clone()));
+        plan.prepared_source_decl_census = source_declaration_identity_census(program);
+        plan.prepared_source_aliases = owned_aliases.unwrap_or_default();
+        for ty in all_types(program) {
+            if ty.compiler_anonymous_origin.is_some() { continue; }
+            let identity = ty.source_names.as_ref().filter(|names|
+                names.original_declaration.is_some()
+                    && plan.prepared_source_aliases.get(&ty.name)
+                        .is_some_and(|owner| owner.as_deref() == Some(ty.name.as_str())))
+                .cloned();
+            plan.prepared_source_identities.entry(ty.name.clone())
+                .and_modify(|old| *old = None).or_insert(identity);
+        }
     }
     plan
 }
 
 pub fn plan_representations(program: &Program, facts: &FactSet) -> RepresentationPlan {
+    plan_representations_with_covariant_views(program, facts, &SourceCovariantViewDemand::default(), None)
+}
+
+#[derive(Default)]
+struct SourceCovariantViewDemand {
+    roots: BTreeSet<String>,
+    owning_headers: BTreeSet<String>,
+}
+
+// This demand is constructed only with the exact current prepared namespace.
+// It describes a proper Java subtype view, never permission to alias two owners.
+fn source_covariant_view_demand(
+    program: &Program, facts: &FactSet,
+    aliases: &std::collections::BTreeMap<String, Option<String>>,
+) -> SourceCovariantViewDemand {
+    let types = all_types(program);
+    let exact_owner = |name: &str| -> Option<&TypeDecl> {
+        let owner = aliases.get(name)?.as_deref()?;
+        if source_alias_has_selected_override(name, owner, facts) { return None; }
+        let mut matching = types.iter().copied().filter(|ty| ty.name == owner);
+        let ty = matching.next()?;
+        (matching.next().is_none() && ty.source_names.as_ref().is_some_and(|names|
+            names.original_declaration.is_some()
+                && !source_alias_has_selected_override(&names.canonical, owner, facts)
+                && !source_alias_has_selected_override(&names.binary, owner, facts))).then_some(ty)
+    };
+    let owner_for_type = |ty: &JavaType| -> Option<&TypeDecl> {
+        let ty = match ty { JavaType::Nullable(inner) => inner.as_ref(), _ => ty };
+        let JavaType::Named { name, args } = ty else { return None; };
+        // Generic source hierarchy carriers need a separately proved invariant
+        // substitution map. Do not erase their arguments to obtain a witness.
+        if !args.is_empty() { return None; }
+        let owner = exact_owner(name)?;
+        (owner.type_params.is_empty() && matches!(owner.kind, TypeKind::Class | TypeKind::Record)).then_some(owner)
+    };
+    let parent = |ty: &TypeDecl| -> Option<&TypeDecl> {
+        let edge = ty.extends.as_deref()?;
+        owner_for_type(&crate::parser::parse_hierarchy_type(edge))
+    };
+    let descends = |child: &TypeDecl, root: &TypeDecl| {
+        let mut current = child;
+        let mut seen = BTreeSet::new();
+        while seen.insert(current.name.clone()) {
+            let Some(next) = parent(current) else { return false; };
+            if next.name == root.name { return true; }
+            current = next;
+        }
+        false
+    };
+    // Inventory nominal edges separately from the strict subtype proof.
+    // Arguments may block a supported view, but must never hide a known
+    // runtime variant from the family's all-variants obligation.
+    let inventory_descends = |child: &TypeDecl, root: &TypeDecl| {
+        let mut current = child;
+        let mut seen = BTreeSet::new();
+        while seen.insert(current.name.clone()) {
+            let Some(edge) = current.extends.as_deref() else { return false; };
+            let JavaType::Named { name, .. } = crate::parser::parse_hierarchy_type(edge) else { return false; };
+            let Some(next) = exact_owner(&name) else { return false; };
+            if next.name == root.name { return true; }
+            current = next;
+        }
+        false
+    };
+    let mut relations = Vec::new();
+    for interface in types.iter().copied().filter(|ty| ty.kind == TypeKind::Interface) {
+        if exact_owner(&interface.name).is_none() { continue; }
+        let selected = crate::representation_lowering::specialized_interface_instance_contracts(program, interface, &HashMap::new());
+        for ancestor in crate::representation_lowering::interface_ancestor_instantiations(program, interface) {
+            let substitutions = ancestor.interface.type_params.iter().cloned()
+                .zip(ancestor.args.iter().cloned()).collect();
+            let inherited = crate::representation_lowering::specialized_interface_instance_contracts(program, ancestor.interface, &substitutions);
+            for target in inherited {
+                let key = crate::java_signature::JavaCallableSlotKey::source_method_with_substitutions(target.method, &target.owner_substitutions);
+                for actual in &selected {
+                    let actual_key = crate::java_signature::JavaCallableSlotKey::source_method_with_substitutions(actual.method, &actual.owner_substitutions);
+                    if !actual_key.matches_with_type_aliases(&key) || actual.param_types != target.param_types { continue; }
+                    relations.push((actual.return_type.clone(), target.return_type.clone()));
+                }
+            }
+        }
+    }
+    // A covariant concrete implementation also needs this view when there
+    // is no child-interface diamond. Use the same actual source candidate
+    // inventory as trait forwarding, requiring a unique full formal match.
+    for implementor in types.iter().copied().filter(|ty| matches!(ty.kind, TypeKind::Class | TypeKind::Record)) {
+        if exact_owner(&implementor.name).is_none() { continue; }
+        for interface_name in crate::representation_lowering::implemented_interfaces_for_type(program, implementor) {
+            let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(&interface_name) else { continue; };
+            let Some(interface) = exact_owner(&name) else { continue; };
+            if interface.kind != TypeKind::Interface || args.len() != interface.type_params.len() { continue; }
+            let substitutions = interface.type_params.iter().cloned().zip(args).collect();
+            for target in crate::representation_lowering::specialized_interface_instance_contracts(program, interface, &substitutions) {
+                let matches = crate::representation_lowering::implementing_method_candidates_in_hierarchy(implementor, target.method, program)
+                    .into_iter().filter(|(owner, method)| exact_owner(&owner.name).is_some()
+                        && method.type_params.is_empty()
+                        && !method.modifiers.contains(&Modifier::Static)
+                        && !method.modifiers.contains(&Modifier::Private)
+                        && method.params.iter().map(|param| &param.ty).eq(target.param_types.iter())).collect::<Vec<_>>();
+                if let [(.., method)] = matches.as_slice() {
+                    relations.push((method.return_type.clone(), target.return_type.clone()));
+                }
+            }
+        }
+    }
+    let mut demand = SourceCovariantViewDemand::default();
+    for (actual, target) in relations {
+        let (Some(child), Some(root)) = (owner_for_type(&actual), owner_for_type(&target)) else { continue; };
+        if !descends(child, root) { continue; }
+        let family = types.iter().copied().filter(|ty| ty.name == root.name || inventory_descends(ty, root)).collect::<Vec<_>>();
+        // A known generic variant must not silently disappear from this
+        // carrier's physical allocation/signature obligation.
+        if family.iter().any(|ty| !ty.type_params.is_empty() || exact_owner(&ty.name).is_none()) { continue; }
+        demand.roots.insert(root.name.clone());
+        demand.owning_headers.extend(family.into_iter().map(|ty| ty.name.clone()));
+    }
+    demand
+}
+
+fn plan_representations_with_covariant_views(
+    program: &Program, facts: &FactSet, demand: &SourceCovariantViewDemand,
+    source: Option<&crate::resolve::CurrentPreparedSourceAliases<'_>>,
+) -> RepresentationPlan {
     let mut plan = RepresentationPlan::default();
+    plan.covariant_parent_view_roots = demand.roots.clone();
     for ty in all_types(program) {
         if ty.kind == TypeKind::Interface
             && crate::effective_facts::EffectiveFacts::new(facts)
@@ -349,13 +551,13 @@ pub fn plan_representations(program: &Program, facts: &FactSet) -> Representatio
     let effective_facts = EffectiveFacts::new(facts);
     let usage = crate::usage::analyze_usage_with_facts(program, facts);
     plan.storage =
-        crate::storage_strategy::plan_storage_strategies_from_facts(program, &usage, facts);
+        crate::storage_strategy::plan_storage_with_covariant_view_headers(program, &usage, facts, &demand.owning_headers);
     let object_plan = plan_object_model_from_input(ObjectModelInput::new(
         program,
         facts,
         &effective_facts,
         Some(&usage),
-    ));
+    ).with_covariant_parent_views(&demand.roots).with_current_prepared_source_aliases(source));
     let (strategies, hierarchy_edges, diagnostics) = object_plan.into_parts();
     plan.diagnostics.extend(diagnostics);
     for strategy in strategies.into_values() {
@@ -2387,6 +2589,51 @@ impl RepresentationPlan {
         (!source_alias_has_selected_override(alias, owner, facts)).then_some(owner)
     }
 
+    /// SAME original named source declaration only. Validate against the
+    /// complete current support view, not an arbitrary primary-file subset.
+    /// Inputs must already denote normalized nominal source owners; this API
+    /// does not select a name in a caller's method-local binder scope.
+    pub(crate) fn current_source_owner_in_program<'a>(
+        &'a self, alias: &str, facts: &FactSet, current: &Program,
+    ) -> Option<&'a str> {
+        // Reject unknown/native names before scanning the current source census.
+        let owner = self.prepared_source_aliases.get(alias)?.as_deref()?;
+        let identity = self.prepared_source_identities.get(owner)?.as_ref()?;
+        let (package, imports) = self.prepared_source_namespace.as_ref()?;
+        if &current.package != package || &current.imports != imports
+            || source_declaration_identity_census(current) != self.prepared_source_decl_census { return None; }
+        if identity.original_declaration.is_none()
+            || [alias, owner, identity.canonical.as_str(), identity.binary.as_str()].into_iter()
+                .any(|name| source_owner_spelling_has_selected_override(name, owner, facts))
+            || self.prepared_source_aliases.iter().any(|(spelling, selected)| selected.as_deref() == Some(owner)
+                && source_owner_spelling_has_selected_override(spelling, owner, facts)) { return None; }
+        let mut declarations = all_types(current).into_iter().filter(|ty| ty.name == owner);
+        let declaration = declarations.next()?;
+        (declarations.next().is_none() && declaration.compiler_anonymous_origin.is_none()
+            && declaration.source_names.as_ref() == Some(identity)).then_some(owner)
+    }
+    pub(crate) fn same_current_source_owner_in_program(
+        &self, left: &str, right: &str, facts: &FactSet, current: &Program,
+    ) -> bool {
+        let Some(left_owner) = self.prepared_source_aliases.get(left).and_then(Option::as_deref) else { return false; };
+        if self.prepared_source_aliases.get(right).and_then(Option::as_deref) != Some(left_owner) { return false; }
+        // Both spellings select the same saved owner. Its entire current
+        // namespace and every related override spelling are checked once.
+        self.current_source_owner_in_program(left, facts, current).is_some()
+    }
+
+    /// A declaration view may use current source aliases only while its
+    /// original identity still matches the program that minted the lease.
+    /// This grants no body, conversion or storage permission.
+    pub(crate) fn matches_current_source_identity(&self, declaration: &TypeDecl, facts: &FactSet) -> bool {
+        let Some(owner) = self.current_parsed_source_owner_with_facts(&declaration.name, facts) else { return false; };
+        owner == declaration.name
+            && declaration.compiler_anonymous_origin.is_none()
+            && declaration.source_names.as_ref().is_some_and(|identity|
+                self.prepared_source_identities.get(owner)
+                    .is_some_and(|saved| saved.as_ref() == Some(identity)))
+    }
+
     /// A semantic view for existing representation-aware consumers. Only
     /// proven names change; null shells, generic arguments and all physical
     /// slot axes remain intact. Unknown descriptors are never source proof.
@@ -2540,6 +2787,84 @@ impl RepresentationPlan {
         matches
             .all(|candidate| candidate == first)
             .then_some((first, variant))
+    }
+
+    /// A result view of a DIFFERENT proved original source owner. This is
+    /// intentionally separate from same-owner ABI alias specialization.
+    pub(crate) fn source_covariant_parent_payload_constructor(
+        &self, actual: &crate::slot_shape::RustSlotShape,
+        target: &crate::slot_shape::RustSlotShape, facts: &FactSet, program: &Program,
+    ) -> Option<String> {
+        use crate::slot_shape::{DispatchShape, OwnershipShape};
+        if actual.ownership != OwnershipShape::Owned || target.ownership != OwnershipShape::Owned { return None; }
+        let owner = |ty: &JavaType| -> Option<&str> {
+            let ty = match ty { JavaType::Nullable(inner) => inner.as_ref(), _ => ty };
+            let JavaType::Named { name, args } = ty else { return None; };
+            if !args.is_empty() { return None; }
+            let owner = self.prepared_source_aliases.get(name)?.as_deref()?;
+            let identity = self.prepared_source_identities.get(owner)?.as_ref()?;
+            if identity.original_declaration.is_none()
+                || source_alias_has_selected_override(name, owner, facts)
+                || source_alias_has_selected_override(&identity.canonical, owner, facts)
+                || source_alias_has_selected_override(&identity.binary, owner, facts)
+            { return None; }
+            Some(owner)
+        };
+        let child = owner(actual.nominal_java_type())?;
+        let root = owner(target.nominal_java_type())?;
+        if !self.covariant_parent_view_roots.contains(root) { return None; }
+        // Original source identity leases aliases, not a cached inheritance
+        // graph. Every current owner/edge must still match the prepared plan.
+        let current_declaration = |owner: &str| -> Option<&TypeDecl> {
+            let mut declarations = all_types(program).into_iter().filter(|ty| ty.name == owner);
+            let declaration = declarations.next()?;
+            let identity = self.prepared_source_identities.get(owner)?.as_ref()?;
+            if declarations.next().is_some() || declaration.compiler_anonymous_origin.is_some()
+                || !declaration.type_params.is_empty()
+                || !matches!(declaration.kind, TypeKind::Class | TypeKind::Record)
+                || declaration.source_names.as_ref() != Some(identity)
+                || identity.original_declaration.is_none()
+                || source_alias_has_selected_override(owner, owner, facts)
+                || source_alias_has_selected_override(&identity.canonical, owner, facts)
+                || source_alias_has_selected_override(&identity.binary, owner, facts)
+            { return None; }
+            Some(declaration)
+        };
+        for owner in [child, root] { current_declaration(owner)?; }
+        if child == root || !self.storage_placement_for(child).shared() { return None; }
+        // The nominal subtype alone is not a physical owning-header receipt.
+        // Require the selected actual ABI to render the exact existing header;
+        // slices, borrowed payloads and other native views cannot enter here.
+        let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(actual, facts, self);
+        let payload = match &rendered { crate::rust_ir::RustType::Option(inner) => inner.as_ref(), other => other };
+        let expected = self.storage_placement_for(child).wrap(crate::java_naming::rust_name_for_java_named_type(child));
+        if crate::emit::emit_type(payload) != expected { return None; }
+        // An already-tagged child carrier is not a concrete variant payload.
+        if matches!(self.representation_for(&JavaType::Named { name: child.into(), args: vec![] }),
+            ObjectRepresentation::SourceHierarchyCarrier { .. } | ObjectRepresentation::ClosedEnum { .. }) { return None; }
+        let mut current = child;
+        let mut seen = BTreeSet::new();
+        let mut proven = false;
+        while seen.insert(current.to_owned()) {
+            let declaration = current_declaration(current)?;
+            let current_parent = crate::parser::parse_hierarchy_type(declaration.extends.as_deref()?);
+            let JavaType::Named { args, .. } = &current_parent else { return None; };
+            if !args.is_empty() { return None; }
+            let parent_owner = owner(&current_parent)?;
+            let saved_parent = self.declared_supertype_by_subtype.get(current)?;
+            let saved_parent_owner = self.prepared_source_aliases.get(saved_parent)?.as_deref()?;
+            if parent_owner != saved_parent_owner
+                || source_alias_has_selected_override(saved_parent, saved_parent_owner, facts)
+            { return None; }
+            current = parent_owner;
+            if current == root { proven = true; break; }
+        }
+        if !proven { return None; }
+        let (carrier, variant) = self.source_hierarchy_carrier_parts_for_target(root, child)?;
+        let projected = crate::shape_projection::project_java_value_shape(Some(self), target.java_ty.clone());
+        let dispatch = if matches!(target.dispatch, DispatchShape::Concrete) { &projected.dispatch } else { &target.dispatch };
+        if !matches!(dispatch, DispatchShape::ClosedEnum { enum_name } if enum_name == carrier) { return None; }
+        Some(format!("{carrier}::{}", crate::representation_lowering::closed_enum_payload_constructor_name(&variant)))
     }
 
     pub(crate) fn source_hierarchy_carrier_parts_for_target(
@@ -6958,3 +7283,11 @@ class Bridge { static Object erase(View value){return value;}
             .any(|diagnostic| diagnostic.code() == "unsupported_inheritance"));
     }
 }
+
+#[cfg(test)]
+#[path = "representation_covariant_view_tests.rs"]
+mod covariant_parent_view_contracts;
+
+#[cfg(test)]
+#[path = "representation_owned_hierarchy_tests.rs"]
+mod owned_hierarchy_contracts;

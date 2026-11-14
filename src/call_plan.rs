@@ -8263,7 +8263,7 @@ pub(crate) fn resolved_signature_arg_shape(
         // request an impossible conversion between two identical carriers.
         // Protect the witness positions, not ordinary sibling method binders
         // which still need the resolver's caller-frame instantiation.
-        return resolved_call_arg_target_type(call, index)
+        return call.arg_target_types.get(index)
             .map(|inferred| {
                 crate::shape_projection::specialize_resolved_argument_preserving_source_wildcards(
                     solved, inferred,
@@ -8271,7 +8271,7 @@ pub(crate) fn resolved_signature_arg_shape(
             })
             .unwrap_or_else(|| solved.clone());
     }
-    resolved_call_arg_target_type(call, index)
+    call.arg_target_types.get(index)
         .filter(|specialized| {
             // The emitted signature may have selected a more concrete native
             // carrier than the Java declaration (for example `Map<K,V>`
@@ -8281,6 +8281,7 @@ pub(crate) fn resolved_signature_arg_shape(
             // Overlay only a true same-constructor generic specialization, or
             // a resolver-proven generic inference such as `T -> String`.
             java_types_have_same_erased_identity(&solved.java_ty, specialized)
+                || call.invocation.as_ref().is_some_and(|r|call.invocation_is_consistent() && r.generic_formal_argument(index))
                 || call.arg_coercions.iter().any(|coercion| {
                     coercion.arg_index == index
                         && coercion.kind == crate::java_ir::JavaCoercionKind::GenericInference
@@ -8375,6 +8376,9 @@ pub(crate) fn resolved_call_arg_target_type(
     call: &ResolvedCall,
     index: usize,
 ) -> Option<&JavaType> {
+    if let Some(receipt)=&call.invocation {
+        return call.invocation_is_consistent().then(||receipt.argument_targets.get(index)).flatten();
+    }
     // Coercion evidence describes each actual argument after overload and
     // variable-arity selection; arg_target_types retains formal array slots.
     call.arg_coercions
@@ -10727,6 +10731,7 @@ mod tests {
         let row = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double)));
         let matrix = JavaType::Array(Box::new(row.clone()));
         let mut call = ResolvedCall {
+            invocation: None,
             declaring_type: "Rows".into(),
             rust_name: "accept".into(),
             kind: CallKind::Static,
@@ -10918,6 +10923,7 @@ mod tests {
             "java.util.TreeMap<Key, Integer>",
         ));
         let call = ResolvedCall {
+            invocation: None,
             type_args: Vec::new(),
             declaring_type: "Use".into(),
             rust_name: "accept".into(),
@@ -11259,6 +11265,7 @@ mod tests {
 
     fn resolved_instance_call(owner: &str, rust_name: &str) -> ResolvedCall {
         ResolvedCall {
+            invocation: None,
             type_args: Vec::new(),
             declaring_type: owner.to_string(),
             rust_name: rust_name.to_string(),
@@ -11861,6 +11868,7 @@ mod tests {
     #[test]
     fn resolved_external_constructor_recovers_overload_arity_from_contract() {
         let resolved = ResolvedConstructor {
+            invocation: None,
             declaring_type: "java.io.File".to_string(),
             rust_name: "new".to_string(),
             constructed_type: JavaType::Named {
@@ -12176,6 +12184,7 @@ mod tests {
                 }
             ));
             let overload = ResolvedCall {
+                invocation: None,
                 declaring_type: owner.name.clone(),
                 rust_name: "equals_string".into(),
                 kind: CallKind::Instance,
@@ -12526,6 +12535,7 @@ mod indexed_call_naming_equivalence_tests {
         }
         let index = facts.external_lookup_index();
         let mut call = ResolvedCall {
+            invocation: None,
             declaring_type: "dep.Reader".into(),
             rust_name: "read_value".into(),
             kind: CallKind::Instance,
@@ -12811,6 +12821,7 @@ mod source_static_value_owner_tests {
         );
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
         let selected = ResolvedCall {
+            invocation: None,
             declaring_type: "CustomFactory".into(),
             rust_name: "abs".into(),
             kind: CallKind::Static,

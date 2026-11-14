@@ -1,0 +1,1 @@
+package p; class Integer{} class Target {Target(java.lang.Number x){} Target(int x){}} class Probe {static Target make(Integer x){return new Target(x);}}

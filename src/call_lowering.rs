@@ -5188,6 +5188,7 @@ mod certified_identity_set_owner_contracts {
             "the native FQName is independent from an unrelated simple binder; raw simple TYPEs still decline"
         );
         let wrong_constructor = crate::java_ir::ResolvedConstructor {
+            invocation: None,
             declaring_type: "foreign.HashSet".into(),
             rust_name: "new".into(),
             constructed_type: named("java.util.HashSet"),

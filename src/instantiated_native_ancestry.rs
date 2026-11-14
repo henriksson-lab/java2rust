@@ -1705,6 +1705,14 @@ pub(crate) struct OriginalTypeNameScopes<'a> {
 }
 impl<'a> OriginalTypeNameScopes<'a> {
     pub(crate) fn from_original_units(units: &[&'a Program]) -> Result<Self, BindError> {
+        Self::from_original_units_with_type_census(units, None)
+    }
+    /// Header NAME authority from this exact complete raw parser census only.
+    /// A failed owned transport cannot silently become the JVM-free route.
+    pub(crate) fn from_original_units_with_type_census(
+        units: &[&'a Program],
+        census: Option<&crate::original_java_authority::OriginalTypeSelectionCensus<'_>>,
+    ) -> Result<Self, BindError> {
         let mut scopes=Vec::new();
         for unit in units {
             if let Some(first)=unit.types.first() {
@@ -1729,9 +1737,20 @@ impl<'a> OriginalTypeNameScopes<'a> {
             let entry=OriginalPackageSource{canonical:scope.key.clone(),package:package.into(),public:scope.ty.modifiers.contains(&crate::java_ir::Modifier::Public)};
             if package_types.insert(names.binary.clone(),entry).is_some(){return Err(BindError::AmbiguousOwner(names.binary.clone()));}
         }
+        // The prepared transport owns no new observations. Preparation checks
+        // all raw units/roles/original declarations/headers, not just this edge.
+        let owned_headers = match census {
+            Some(census) => {
+                let originals = units.iter().map(|unit| (**unit).clone()).collect::<Vec<_>>();
+                Some(census.hierarchy_owners().prepare_captured_units(&originals)
+                    .ok_or_else(|| BindError::MissingSourceOwner(
+                        "owned raw TYPE hierarchy census mismatch".into()))?)
+            }
+            None => None,
+        };
         let mut context=Self {scopes,sources,package_types,frames:BTreeMap::new()};
         let mut states=HashMap::new();
-        for index in 0..context.scopes.len() { context.resolve_names(index,&mut states); }
+        for index in 0..context.scopes.len() { context.resolve_names(index,&mut states,owned_headers.as_ref()); }
         Ok(context)
     }
     fn visible_package_sources(&self,scope:&DeclarationScope<'_>)->std::borrow::Cow<'_,HashSet<String>> {
@@ -1740,7 +1759,8 @@ impl<'a> OriginalTypeNameScopes<'a> {
         // package. Their canonical dots are not external package authority.
         std::borrow::Cow::Owned(self.scopes.iter().filter(|candidate|candidate.unit.package.as_deref().is_some_and(|package|!package.is_empty())).map(|candidate|candidate.key.clone()).collect())
     }
-    fn resolve_names(&mut self,index:usize,states:&mut HashMap<String,u8>) {
+    fn resolve_names(&mut self,index:usize,states:&mut HashMap<String,u8>,
+        owned_headers:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>) {
         let raw=self.scopes[index].clone();
         match states.get(&raw.key) {Some(2)=>return,Some(1)|Some(3)=>{self.frames.entry(raw.key).or_default().unknown=true;return},_=>{}}
         states.insert(raw.key.clone(),1);
@@ -1748,26 +1768,34 @@ impl<'a> OriginalTypeNameScopes<'a> {
         let mut frame=OriginalNameFrame::default();
         for owner in &scope.enclosing {
             let Some(enclosing)=self.scopes.iter().position(|s|&s.key==owner) else {frame.unknown=true;continue};
-            self.resolve_names(enclosing,states);
+            self.resolve_names(enclosing,states,owned_headers);
             let inherited=self.frames.get(owner).cloned().unwrap_or_else(||OriginalNameFrame{unknown:true,..Default::default()});
             scope.enclosing_inherited.insert(owner.clone(),(inherited.inherited,inherited.unknown));
         }
         // Header lookup excludes the declaration's own future inherited frame.
         scope.header=true;
-        for edge in raw.ty.extends.iter().chain(&raw.ty.implements) {
+        for (position,edge) in raw.ty.extends.iter().chain(&raw.ty.implements).enumerate() {
             let Some(written)=original_parent_owner_path(edge) else {frame.unknown=true;continue};
             let selected=match self.lexical_name(&scope,&written) {
                 Ok(Some(OriginalTypeNameBinding::Source(owner)))=>Some(BoundOwner::Source(owner)),
                 Ok(Some(OriginalTypeNameBinding::External(owner)))=>Some(BoundOwner::External(owner)),
                 Ok(Some(OriginalTypeNameBinding::Binder(_)))|Err(_)=>None,
-                Ok(None)=>original_name_selected_owner(&written,&scope,&self.visible_package_sources(&scope),&self.package_types,&self.scopes,&self.frames).ok(),
+                Ok(None)=>match original_name_selected_owner(&written,&scope,&self.visible_package_sources(&scope),&self.package_types,&self.scopes,&self.frames) {
+                    Ok(owner)=>Some(owner),
+                    // Only the unresolved package-qualified header route may
+                    // consume this receipt. Known lexical/import/binder TYPE
+                    // prefixes above keep precedence, including their errors.
+                    Err(BindError::UnresolvedQualifiedTypeScope(_)) if written.contains('.') =>
+                        self.owned_source_header_owner(&scope,edge,position,owned_headers),
+                    Err(_)=>None,
+                },
             };
             let Some(selected)=selected else {frame.unknown=true;continue};
             let mut members=BTreeMap::new();
             let owner=match selected {
                 BoundOwner::Source(owner)=>{
                     let Some(parent)=self.scopes.iter().position(|s|s.key==owner) else {frame.unknown=true;continue};
-                    self.resolve_names(parent,states);
+                    self.resolve_names(parent,states,owned_headers);
                     let parent_frame=self.frames.get(&owner).cloned().unwrap_or_else(||OriginalNameFrame{unknown:true,..Default::default()});
                     members.extend(parent_frame.inherited);frame.unknown|=parent_frame.unknown;
                     let parent_scope=&self.scopes[parent];
@@ -1799,6 +1827,36 @@ impl<'a> OriginalTypeNameScopes<'a> {
         }
         if states.get(&raw.key)==Some(&3) {frame.unknown=true;}
         self.frames.insert(raw.key.clone(),frame);states.insert(raw.key,2);
+    }
+    fn owned_source_header_owner(
+        &self, scope:&DeclarationScope<'a>, edge:&str, position:usize,
+        owned_headers:Option<&crate::original_java_authority::PreparedOriginalHierarchyOwners>,
+    )->Option<BoundOwner> {
+        use crate::original_java_authority::{OriginalHierarchyRelation as R, OriginalHierarchySelectedOwner as O};
+        let (relation,ordinal)=if scope.ty.kind==crate::java_ir::TypeKind::Interface {(R::Extends,position)}
+            else if scope.ty.extends.is_some()&&position==0 {(R::Extends,0)}
+            else {(R::Implements,position-usize::from(scope.ty.extends.is_some()))};
+        // Preserve the entire original argument AST. The stripped owner path
+        // used for lexical lookup is never an original-header witness.
+        let written=crate::parser::parse_hierarchy_type(edge);
+        let O::Source{canonical,binary,declaration}=owned_headers?
+            .selected_owner(scope.unit,scope.ty,relation,ordinal,&written)? else{return None};
+        // A dotted source alias is not enough. The selected original SOURCE
+        // declaration must be unique independently in both naming domains.
+        if self.scopes.iter().filter(|candidate|candidate.ty.source_names.as_ref()
+            .is_some_and(|names|&names.canonical==canonical)).count()!=1
+            || self.scopes.iter().filter(|candidate|candidate.ty.source_names.as_ref()
+                .is_some_and(|names|&names.binary==binary)).count()!=1
+            || self.scopes.iter().filter(|candidate|candidate.ty.source_names.as_ref()
+                .is_some_and(|names|names.original_declaration.as_ref()==Some(declaration))).count()!=1 {
+            return None;
+        }
+        let selected=self.scopes.iter().find(|candidate|candidate.key==*canonical
+            &&candidate.ty.source_names.as_ref().is_some_and(|names|
+                &names.canonical==canonical&&&names.binary==binary
+                &&names.original_declaration.as_ref()==Some(declaration)))?;
+        // NAME-only source parent identity. No generic/native ABI capability.
+        Some(BoundOwner::Source(selected.key.clone()))
     }
     fn scope(&self,owner:&str,role:OriginalTypeNameRole)->Result<DeclarationScope<'a>,BindError> {
         let mut matches=self.scopes.iter().filter(|scope|scope.key==owner);

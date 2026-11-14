@@ -929,6 +929,29 @@ pub(crate) fn specialize_nominal_resolved_return_shape(
     reproject_resolved_return_shape(representations, shape, specialized_shape)
 }
 
+/// Specialize a selected Java result without replacing a proven emitted
+/// source owner by its semantic alias. Both the current prepared-source lease
+/// and the same facts must admit the physical owner projection. Missing or
+/// overridden identities retain the existing strict specialization path.
+///
+/// Existing qualifier replay/reprojection still owns every physical axis and
+/// generic substitution; the selected canonical Java descriptor stays nominal.
+pub(crate) fn specialize_nominal_resolved_return_shape_with_facts(
+    representations: &RepresentationPlan,
+    facts: &FactSet,
+    shape: &RustSlotShape,
+    nominal_result: &JavaType,
+) -> RustSlotShape {
+    let physical_result = representations
+        .current_source_java_type(nominal_result, facts)
+        .unwrap_or_else(|| nominal_result.clone());
+    let mut specialized = specialize_nominal_resolved_return_shape(
+        representations, shape, &physical_result,
+    );
+    specialized.retain_nominal_java_type(nominal_result);
+    specialized
+}
+
 /// Project a selected nominal Java type without representation context. The
 /// physical carrier differences come only from the original declaration pair;
 /// they must not consume a genuine Optional in the new Java descriptor.

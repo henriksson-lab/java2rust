@@ -1,0 +1,1 @@
+public class Probe { static void f(Runnable x) { System.out.println("Runnable"); } static void f(java.util.function.Supplier<Integer> x) { System.out.println("Supplier"); } static void action() {} public static void main(String[] a) { f(() -> action()); } }

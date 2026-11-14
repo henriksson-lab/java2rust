@@ -3682,6 +3682,7 @@ fn emit_stream_method_reference_body_expr(
                 vec![Expr::Var(lambda.param_name().to_string())]
             },
             resolved: Some(crate::java_ir::ResolvedCall {
+                invocation: None,
                 type_args: Vec::new(),
                 declaring_type: owner,
                 rust_name,
@@ -3727,6 +3728,7 @@ fn emit_stream_method_reference_body_expr(
             .and_then(|shape| source_bound_method_reference_signature(target, method, shape, ctx))
             .map(
                 |(owner, rust_name, signature)| crate::java_ir::ResolvedCall {
+                    invocation: None,
                     type_args: Vec::new(),
                     declaring_type: owner,
                     rust_name,

@@ -662,6 +662,7 @@ public class GammaContractsOracle {
         catch (RuntimeException ex) { System.out.println("Gamma.policy-failure=ERROR:" + ex.getClass().getSimpleName()); }
         try { out("Gamma.upper-policy-failure", IncompleteGamma.Upper.value(20, 10, 1e-14, 1)); }
         catch (RuntimeException ex) { System.out.println("Gamma.upper-policy-failure=ERROR:" + ex.getClass().getSimpleName()); }
+        // These historical labels exercise a low-limit finite path, not nonconvergence.
         try { out("Beta.policy-failure", RegularizedBeta.value(.4, 20, 30, 1e-14, 1)); }
         catch (RuntimeException ex) { System.out.println("Beta.policy-failure=ERROR:" + ex.getClass().getSimpleName()); }
         try { out("Beta.complement-policy-failure", IncompleteBeta.complement(.4, 20, 30, 1e-14, 1)); }
@@ -669,5 +670,75 @@ public class GammaContractsOracle {
         System.out.println("Policy.singleton=" + (Policy.getDefault() == Policy.getDefault()));
         out("Policy.epsilon", Policy.getDefault().getEps());
         System.out.println("Policy.max=" + Policy.getDefault().getMaxIterations());
+
+        // Ordinary noninteger series path: actual JVM nonconvergence plus same-input controls.
+        // Preserve exception class/message and the same exact-bit finite-value policy.
+        try { out("Beta.series-policy.regularized.limit1", RegularizedBeta.value(.1, .5, .7, 1e-14, 1)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.regularized.limit1=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.regularized-complement.limit1", RegularizedBeta.complement(.1, .5, .7, 1e-14, 1)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.regularized-complement.limit1=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.incomplete.limit1", IncompleteBeta.value(.1, .5, .7, 1e-14, 1)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.incomplete.limit1=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.incomplete-complement.limit1", IncompleteBeta.complement(.1, .5, .7, 1e-14, 1)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.incomplete-complement.limit1=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.regularized.converged", RegularizedBeta.value(.1, .5, .7, 1e-14, 10000)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.regularized.converged=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.regularized-complement.converged", RegularizedBeta.complement(.1, .5, .7, 1e-14, 10000)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.regularized-complement.converged=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.incomplete.converged", IncompleteBeta.value(.1, .5, .7, 1e-14, 10000)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.incomplete.converged=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+        try { out("Beta.series-policy.incomplete-complement.converged", IncompleteBeta.complement(.1, .5, .7, 1e-14, 10000)); }
+        catch (RuntimeException ex) { System.out.println("Beta.series-policy.incomplete-complement.converged=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage()); }
+
+        continuedFractionSqrt();
+        continuedFractionGolden();
+    }
+
+    // Independent ordinary continued fractions retain callback state through the abstract API.
+    static final class ContinuedFractionSqrt2CF extends org.apache.commons.numbers.fraction.ContinuedFraction {
+        int aCalls, bCalls, lastA, lastB;
+        protected double getA(int n, double x) { aCalls++; lastA = n; return 1; }
+        protected double getB(int n, double x) { bCalls++; lastB = n; return n == 0 ? 1 : x; }
+    }
+    static final class ContinuedFractionGoldenCF extends org.apache.commons.numbers.fraction.ContinuedFraction {
+        int aCalls, bCalls, lastA, lastB;
+        protected double getA(int n, double x) { aCalls++; lastA = n; return x; }
+        protected double getB(int n, double x) { bCalls++; lastB = n; return 1; }
+    }
+    static void continuedFractionEvaluate(String label, org.apache.commons.numbers.fraction.ContinuedFraction fraction, double x, int limit, boolean defaults) {
+        try {
+            double value = defaults ? fraction.evaluate(x, 1e-14) : fraction.evaluate(x, 1e-14, limit);
+            System.out.println(label + "=" + Double.doubleToLongBits(value));
+        } catch (ArithmeticException ex) {
+            System.out.println(label + "=ERROR:" + ex.getClass().getName() + ":" + ex.getMessage());
+        }
+    }
+    static void continuedFractionSqrt() {
+        ContinuedFractionSqrt2CF value = new ContinuedFractionSqrt2CF();
+        org.apache.commons.numbers.fraction.ContinuedFraction alias = value;
+        continuedFractionEvaluate("ContinuedFraction.sqrt2.default", alias, 2, 0, true);
+        System.out.println("ContinuedFraction.sqrt2.default.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.sqrt2.explicit", alias, 2, 10000, false);
+        System.out.println("ContinuedFraction.sqrt2.explicit.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.sqrt2.repeat", alias, 2, 0, true);
+        System.out.println("ContinuedFraction.sqrt2.repeat.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.sqrt2.limit1", alias, 2, 1, false);
+        System.out.println("ContinuedFraction.sqrt2.limit1.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.sqrt2.limit0", alias, 2, 0, false);
+        System.out.println("ContinuedFraction.sqrt2.limit0.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+    }
+    static void continuedFractionGolden() {
+        ContinuedFractionGoldenCF value = new ContinuedFractionGoldenCF();
+        org.apache.commons.numbers.fraction.ContinuedFraction alias = value;
+        continuedFractionEvaluate("ContinuedFraction.golden.default", alias, 1, 0, true);
+        System.out.println("ContinuedFraction.golden.default.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.golden.explicit", alias, 1, 10000, false);
+        System.out.println("ContinuedFraction.golden.explicit.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.golden.repeat", alias, 1, 0, true);
+        System.out.println("ContinuedFraction.golden.repeat.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.golden.limit1", alias, 1, 1, false);
+        System.out.println("ContinuedFraction.golden.limit1.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
+        continuedFractionEvaluate("ContinuedFraction.golden.limit0", alias, 1, 0, false);
+        System.out.println("ContinuedFraction.golden.limit0.state=" + value.aCalls + ":" + value.bCalls + ":" + value.lastA + ":" + value.lastB);
     }
 }

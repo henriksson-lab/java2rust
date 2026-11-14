@@ -25,6 +25,8 @@ done
 require_metric cargo_check ok
 java -Xmx256m -cp "$out/corpus/java-classes" \
   org.apache.commons.numbers.gamma.GammaContractsOracle > "$out/java.out"
+expected_rows=361
+[[ "$(wc -l < "$out/java.out")" -eq "$expected_rows" ]] || { echo "Gamma original observation count: expected $expected_rows" >&2; exit 1; }
 crate="$out/corpus/translation/generated-crate"
 mkdir -p "$crate/examples"
 cat > "$crate/examples/gamma_contracts.rs" <<'RUST'
@@ -35,5 +37,6 @@ RUST
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo_root/.tmp/focused-cargo-target}" \
   cargo run --quiet --offline --manifest-path "$crate/Cargo.toml" \
     --example gamma_contracts > "$out/rust.out" 2> "$out/rust.stderr.log"
+[[ "$(wc -l < "$out/rust.out")" -eq "$expected_rows" ]] || { echo "Gamma Rust observation count: expected $expected_rows" >&2; exit 1; }
 diff -u "$out/java.out" "$out/rust.out" > "$out/diff.txt"
 printf 'Gamma: complete 47-file production closure compiles; %s original JVM observations match exactly\n' "$(wc -l < "$out/java.out")"

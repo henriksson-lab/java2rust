@@ -16391,6 +16391,7 @@ class DirectedTransfers {
 
     fn resolved_instance_call(declaring_type: &str) -> ResolvedCall {
         ResolvedCall {
+            invocation: None,
             type_args: Vec::new(),
             declaring_type: declaring_type.to_string(),
             rust_name: "read".to_string(),

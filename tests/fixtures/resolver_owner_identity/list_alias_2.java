@@ -1,0 +1,7 @@
+package p;
+import java.util.List;
+import java.util.Collection;
+import java.util.Map;
+
+class Target { Target(List<String> value) {} Target(int sentinel) {} }
+class Probe { static Target make(List<String> x) { return new Target(x); } }

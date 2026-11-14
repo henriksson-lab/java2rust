@@ -524,6 +524,46 @@ pub fn replace_rust_identifier(source: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// Java's unary result type, independent of operand evaluation/storage.
+/// Reference unboxing is admitted only by a caller's native-owner proof;
+/// the facts-free TypeEnv inference path cannot mint that authority by name.
+pub(crate) fn unary_result_type(
+    op: crate::java_ir::UnaryOp,
+    operand: &JavaType,
+    proven_unboxed: Option<PrimitiveType>,
+) -> Option<JavaType> {
+    use crate::java_ir::UnaryOp;
+    let primitive = match operand {
+        JavaType::Primitive(primitive) => *primitive,
+        JavaType::Named { args, .. } if args.is_empty() => proven_unboxed?,
+        _ => return None,
+    };
+    let numeric = matches!(primitive, PrimitiveType::Byte | PrimitiveType::Short |
+        PrimitiveType::Char | PrimitiveType::Int | PrimitiveType::Long |
+        PrimitiveType::Float | PrimitiveType::Double);
+    let promoted = || JavaType::Primitive(match primitive {
+        PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char => PrimitiveType::Int,
+        primitive => primitive,
+    });
+    match op {
+        UnaryOp::Neg | UnaryOp::Pos if numeric => Some(promoted()),
+        UnaryOp::BitNot if matches!(primitive, PrimitiveType::Byte | PrimitiveType::Short |
+            PrimitiveType::Char | PrimitiveType::Int | PrimitiveType::Long) => Some(promoted()),
+        UnaryOp::Not if primitive == PrimitiveType::Boolean => Some(JavaType::Primitive(PrimitiveType::Boolean)),
+        // The update performs its narrowing/boxing writeback, but the Java
+        // prefix/postfix expression has the original variable's type.
+        UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec if numeric => Some(operand.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn unknown_unary_operand(operand: JavaType) -> JavaType {
+    match operand {
+        JavaType::Unknown(_) => operand,
+        _ => JavaType::Unknown("unproven_unary_operand".into()),
+    }
+}
+
 pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
     match expr {
         Expr::Literal(lit) => literal_type(lit),
@@ -565,20 +605,11 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
                 JavaType::Array(Box::new(JavaType::Unknown("array_initializer".to_string())))
             }),
         Expr::Binary { op, left, right } => infer_binary_type(*op, left, right, env),
-        Expr::Unary {
-            op: crate::java_ir::UnaryOp::BitNot,
-            expr,
-        } => match infer_expr_type(expr, env) {
-            JavaType::Primitive(PrimitiveType::Long) => JavaType::Primitive(PrimitiveType::Long),
-            JavaType::Primitive(
-                PrimitiveType::Byte
-                | PrimitiveType::Short
-                | PrimitiveType::Char
-                | PrimitiveType::Int,
-            ) => JavaType::Primitive(PrimitiveType::Int),
-            other => other,
-        },
-        Expr::Unary { expr, .. } => infer_expr_type(expr, env),
+        Expr::Unary { op, expr } => {
+            let operand = infer_expr_type(expr, env);
+            unary_result_type(*op, &operand, None)
+                .unwrap_or_else(|| unknown_unary_operand(operand))
+        }
         Expr::Ternary {
             then_expr,
             else_expr,

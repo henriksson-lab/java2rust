@@ -17731,7 +17731,7 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
     } else { String::new() };
     let java_class_to_string_downcast =
         java_class_erased_object_to_string_downcast(programs, facts);
-    let external_to_string_downcasts = external_erased_object_to_string_downcasts(programs, facts);
+    let external_to_string_downcasts = external_erased_object_to_string_downcasts(programs, facts, representations);
     let collection_to_string_downcasts = collection_erased_object_to_string_downcasts(programs);
     let typed_map_entry_to_string_downcasts =
         typed_map_entry_erased_object_to_string_downcasts(programs, facts, representations);
@@ -17780,6 +17780,8 @@ impl JavaErasedValue {
         include_str!("java_erased_storage.rs"),
         "\n",
         include_str!("java_source_interface_projection.rs"),
+        "\n",
+        include_str!("java_number_projection.rs"),
         "\n",
         include_str!("java_object_equals_capability.rs"),
         "\n",
@@ -20406,7 +20408,25 @@ fn program_imports_external_type(program: &Program, external_type: &str) -> bool
         })
 }
 
-fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &FactSet) -> String {
+/// Match original Java source identities before rendering an external facade.
+/// Canonical/binary owners are descriptor identities; Rust mangling and leaves
+/// are not evidence that a foreign owner is supplied by this source program.
+fn program_owns_external_java_identity(program: &Program, java_name: &str, facts: &FactSet, representations: Option<&RepresentationPlan>) -> bool {
+    let Some(representations) = representations else { return false; };
+    let Some(wire) = representations.current_parsed_source_owner_with_facts(java_name, facts) else { return false; };
+    fn collect<'a>(ty: &'a TypeDecl, wire: &str, found: &mut Vec<&'a TypeDecl>) {
+        if ty.compiler_anonymous_origin.is_some() { return; }
+        if ty.name == wire { found.push(ty); }
+        for member in &ty.members {
+            if let Member::Type(nested) = member { collect(nested, wire, found); }
+        }
+    }
+    let mut found = Vec::new();
+    for ty in &program.types { collect(ty, wire, &mut found); }
+    matches!(found.as_slice(), [ty] if representations.matches_current_source_identity(ty, facts))
+}
+
+fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &FactSet, representations: Option<&RepresentationPlan>) -> String {
     let mut arms = BTreeSet::new();
     for fact in &facts.external_api_effect_facts {
         if !external_api_effect_is_display_to_string_fact(fact) {
@@ -20423,6 +20443,11 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
         {
             // Collection erasure is dispatched by instantiated native carrier
             // above, not by a nonexistent nominal List/Set/Map facade.
+            continue;
+        }
+        if programs.iter().any(|program| program_owns_external_java_identity(program, external_type, facts, representations)) {
+            // Source Object protocols already own dispatch and header storage.
+            // A qualified semantic signature must not invent an external type.
             continue;
         }
         for rust_name in external_display_downcast_rust_names(programs, external_type) {
@@ -30514,6 +30539,12 @@ impl<'a> ExternalApiFacadeSupport<'a> {
     ) -> Option<(String, Option<NativeConversionEndpoint>)> {
         let legacy_name = external_conversion_adapter_endpoint_rust_name(java_name, canonical);
         if let Some((facts, representations)) = self.native_definition_universe {
+            if representations.current_parsed_source_owner_with_facts(java_name, facts).is_some() {
+                // The current owned source declaration supplies its conversion
+                // protocol. Do not publish a panic-only external From surface.
+                // Selected overrides are vetoed by this same-facts query.
+                return None;
+            }
             let owner = native_functional_owner(canonical);
             if !owner.contains('.') && functional_interface_shape(owner).is_some() {
                 if self.declared_external_type_exclusions.contains(java_name)
@@ -48381,7 +48412,7 @@ class Probe {
             parsed.facts(),
         );
         let rendered =
-            external_erased_object_to_string_downcasts(&[&resolved.program], parsed.facts());
+            external_erased_object_to_string_downcasts(&[&resolved.program], parsed.facts(), None);
         assert!(
             rendered.contains("downcast_ref::<widget_runtime::Widget>"),
             "{rendered}"
@@ -50713,7 +50744,7 @@ mod current_source_alias_discovery_completion_contracts {
     use crate::java_ir::Program;
     use crate::facts::FactSet;
     use crate::{prepare_program_after_parse, qualify_duplicate_program_type_names, effective_external_facts_with_stdlib, semantic_analysis_config_from_facts};
-    fn planned(source: &str) -> (Program, FactSet, resolve::SourceSymbols, representation::RepresentationPlan) {
+    pub(super) fn planned(source: &str) -> (Program, FactSet, resolve::SourceSymbols, representation::RepresentationPlan) {
         let mut parsed = parser::parse_java_source(source);
         assert!(!parsed.diagnostics.has_errors());
         let census = original_string_type_binding::bind_raw_units_with_receipt(
@@ -51209,3 +51240,11 @@ class NamedOrder implements Serializable {
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     }
 }
+
+#[cfg(test)]
+#[path = "stdlib_field_identity_tests.rs"]
+mod field_source_identity_contracts;
+
+#[cfg(test)]
+#[path = "java_number_projection_tests.rs"]
+mod java_number_projection_tests;

@@ -274,3 +274,112 @@ mod floating_bits_member_contracts {
         assert!(native_floating_bits_member("java.lang.Float","floatToRawIntBits",&resolved.facts).is_none());
     }
 }
+
+/// Opaque compiler recipe provenance. This is not original Java declaration
+/// or backend authority: consumers must join owned ancestry/override evidence
+/// and actual emitted ABI. Java syntax cannot construct this marker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterializedNumberDefaultOrigin {
+    owner: Option<crate::java_ir::SourceTypeNames>,
+    owner_wire: String,
+    owner_span: crate::diagnostics::Span,
+    owner_kind: crate::java_ir::TypeKind,
+    primitive: PrimitiveType,
+    recipe_version: u8,
+}
+impl MaterializedNumberDefaultOrigin {
+    pub(crate) fn matches_owner(&self, owner: &TypeDecl, primitive: PrimitiveType) -> bool {
+        self.recipe_version == 1 && self.owner == owner.source_names
+            && (self.owner.is_some() || self.owner_wire == owner.name)
+            && self.owner_span == owner.span && self.owner_kind == owner.kind
+            && owner.kind == crate::java_ir::TypeKind::Class && self.primitive == primitive
+    }
+}
+/// The sole recipe constructor, shared with the actual resolver producer.
+/// Native-parent selection remains the producer's separate eligibility gate.
+pub(crate) fn materialized_number_default_method(owner: &TypeDecl, primitive: PrimitiveType) -> Option<MethodDecl> {
+    use crate::java_ir::{Block, Expr, Stmt, TypeKind};
+    if owner.kind != TypeKind::Class { return None; }
+    let name = match primitive { PrimitiveType::Byte => "byteValue", PrimitiveType::Short => "shortValue", _ => return None };
+    let origin = MaterializedNumberDefaultOrigin { owner: owner.source_names.clone(), owner_wire: owner.name.clone(), owner_span: owner.span,
+        owner_kind: owner.kind, primitive, recipe_version: 1 };
+    Some(MethodDecl {
+        original_type_context: None, name: name.into(), rust_name: None,
+        type_params: vec![], type_param_bounds: vec![], return_type: JavaType::Primitive(primitive),
+        throws: vec![], params: vec![], modifiers: vec![Modifier::Public, Modifier::MaterializedNumberDefault(origin)],
+        body: Some(Block { statements: vec![Stmt::Return(Some(Expr::Cast { ty: JavaType::Primitive(primitive),
+            expr: Box::new(Expr::Call { receiver: Some(Box::new(Expr::This)), name: "intValue".into(), type_args: vec![],args: vec![],resolved: None }) }))] }),
+        span: owner.span,
+    })
+}
+/// Validate the current resolved body against the producer recipe. Only Rust
+/// name and call-resolution decorations may differ; no extra source effects.
+pub(crate) fn materialized_number_default_call<'a>(owner: &TypeDecl, method: &'a MethodDecl,
+    operation: NumberConversion) -> Option<(&'a MaterializedNumberDefaultOrigin, &'a crate::java_ir::ResolvedCall)> {
+    use crate::java_ir::{CallKind, Expr, Stmt};
+    if !operation.has_native_default || !operation.matches(method) || method.original_type_context.is_some()
+        || method.span != owner.span || !method.type_params.is_empty() || !method.type_param_bounds.is_empty()
+        || !method.throws.is_empty() || method.modifiers.len() != 2 || method.modifiers[0] != Modifier::Public { return None; }
+    let Modifier::MaterializedNumberDefault(origin) = &method.modifiers[1] else { return None; };
+    if !origin.matches_owner(owner, operation.primitive) { return None; }
+    let [Stmt::Return(Some(Expr::Cast { ty: JavaType::Primitive(primitive), expr }))] = method.body.as_ref()?.statements.as_slice() else { return None; };
+    if *primitive != operation.primitive { return None; }
+    let Expr::Call { receiver: Some(receiver), name, type_args, args, resolved: Some(call) } = expr.as_ref() else { return None; };
+    if receiver.as_ref() != &Expr::This || name != "intValue" || !type_args.is_empty() || !args.is_empty()
+        || call.kind != CallKind::Instance || call.return_type != JavaType::Primitive(PrimitiveType::Int)
+        || !call.type_args.is_empty() || !call.arg_target_types.is_empty() || !call.arg_coercions.is_empty()
+        || !call.invocation_is_consistent() { return None; }
+    let invocation = call.invocation.as_ref()?;
+    if invocation.declaration.java_name != "intValue" || !invocation.declaration.declared_params.is_empty()
+        || !matches!(invocation.layout, crate::java_ir::InvocationLayout::Fixed) { return None; }
+    Some((origin, call))
+}
+
+#[cfg(test)]
+mod materialized_default_origin_contracts {
+    use super::*;
+    use crate::java_ir::{Member, Stmt, Expr};
+    fn resolved() -> Program {
+        let parsed=crate::parser::parse_java_source("class N extends java.lang.Number {public int intValue(){return 3;} public long longValue(){return 3;} public float floatValue(){return 3;} public double doubleValue(){return 3;}} class Other {}");
+        crate::resolve::resolve_program(&parsed.program,parsed.diagnostics).program
+    }
+    #[test]
+    fn actual_resolver_defaults_bind_owner_and_selected_virtual_int_recipe() {
+        let program=resolved();let owner=&program.types[0];
+        for operation in NUMBER_CONVERSIONS.into_iter().filter(|op|op.has_native_default) {
+            let method=owner.members.iter().find_map(|member|match member{Member::Method(method)if operation.matches(method)=>Some(method),_=>None}).unwrap();
+            let (origin,call)=materialized_number_default_call(owner,method,operation).expect("actual resolver-owned narrowing recipe");
+            assert!(origin.matches_owner(owner,operation.primitive));
+            assert!(!origin.matches_owner(&program.types[1],operation.primitive));
+            assert_eq!(call.return_type,JavaType::Primitive(PrimitiveType::Int));
+        }
+    }
+    #[test]
+    fn missing_foreign_and_mutated_default_recipe_markers_are_not_proof() {
+        let program=resolved();let owner=&program.types[0];let operation=NUMBER_CONVERSIONS[4];
+        let method=owner.members.iter().find_map(|member|match member{Member::Method(method)if operation.matches(method)=>Some(method),_=>None}).unwrap();
+        for mode in 0..3 {
+            let mut changed=method.clone();
+            match mode {
+                0=>changed.modifiers.retain(|modifier|!matches!(modifier,Modifier::MaterializedNumberDefault(_))),
+                1=>changed.modifiers=materialized_number_default_method(&program.types[1],PrimitiveType::Byte).unwrap().modifiers,
+                _=>changed.body.as_mut().unwrap().statements.push(Stmt::Return(None)),
+            }
+            assert!(materialized_number_default_call(owner,&changed,operation).is_none());
+        }
+        let mut changed=method.clone();
+        let Stmt::Return(Some(Expr::Cast{ty,..}))=&mut changed.body.as_mut().unwrap().statements[0]else{panic!()};
+        *ty=JavaType::Primitive(PrimitiveType::Short);
+        assert!(materialized_number_default_call(owner,&changed,operation).is_none());
+    }
+    #[test]
+    fn inherited_default_copy_keeps_the_declaring_owner_origin() {
+        let parsed=crate::parser::parse_java_source("abstract class Base<T> extends java.lang.Number {} abstract class Child extends Base<String> {}");
+        let program=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics).program;
+        let base=&program.types[0];let child=&program.types[1];let operation=NUMBER_CONVERSIONS[4];
+        let inherited=crate::inherited_members::inherited_instance_method_refs_for_type(child,&program).into_iter().find(|entry|operation.matches(entry.method())).unwrap();
+        let Modifier::MaterializedNumberDefault(origin)=&inherited.method().modifiers[1]else{panic!("copied provenance lost");};
+        assert!(origin.matches_owner(base,PrimitiveType::Byte));
+        assert!(!origin.matches_owner(child,PrimitiveType::Byte));
+    }
+}

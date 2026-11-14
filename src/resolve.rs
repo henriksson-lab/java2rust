@@ -1,3 +1,9 @@
+#[path = "resolve_unit_imports.rs"]
+mod unit_imports;
+#[path = "resolve_source_abi.rs"]
+mod source_abi;
+#[path = "resolve_invocation.rs"]
+mod invocation;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -163,6 +169,7 @@ pub struct SourceSymbols {
     prepared_original_types: Option<std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>>,
     symbols: ProgramSymbols,
     type_parameter_catalog: crate::scoped_type_parameters::BinderCatalog,
+    abi_naming: source_abi::Naming,
 }
 
 /// An immutable lease on this exact resolved source program. Only the
@@ -173,6 +180,22 @@ pub(crate) struct CurrentPreparedSourceAliases<'a> {
     program: &'a Program,
     aliases: std::collections::BTreeMap<String, Option<String>>,
 }
+/// Structured reasons for the existing exact-current alias admission gates.
+/// This describes proof failure; it is never an alternative source of proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CurrentPreparedSourceAliasRejection {
+    MissingPrepared,
+    NamespaceMismatch { package_changed: bool, imports_changed: bool },
+    BinderFixedPoint { current_catalog_changed: bool, changed_owner: Option<String> },
+    NoOriginalMapping { owner: String, canonical: String, binary: String },
+    ReusedOriginal { owner: String },
+    AmbiguousOriginal { owner: String },
+    MissingSymbolOwner { owner: String },
+    ChangedWireOwner { owner: String, saved_owner: String },
+    ChangedDeclarationParent { owner: String },
+    MissingOriginal { owner: String },
+}
+
 impl CurrentPreparedSourceAliases<'_> {
     pub(crate) fn aliases_for(&self, program: &Program)
         -> Option<&std::collections::BTreeMap<String, Option<String>>>
@@ -192,10 +215,24 @@ impl SourceSymbols {
     pub(crate) fn current_prepared_source_aliases<'a>(
         &self, current: &'a Program,
     ) -> Option<CurrentPreparedSourceAliases<'a>> {
-        let prepared = self.prepared_original_types.as_ref()?;
+        self.current_prepared_source_aliases_diagnostic(current).ok()
+    }
+
+    /// Expose the first existing admission failure for focused diagnostics.
+    /// This preserves the Option API's authority and does not publish aliases
+    /// on a failed check or reinterpret an unproved program.
+    pub(crate) fn current_prepared_source_aliases_diagnostic<'a>(
+        &self, current: &'a Program,
+    ) -> Result<CurrentPreparedSourceAliases<'a>, CurrentPreparedSourceAliasRejection> {
+        use CurrentPreparedSourceAliasRejection as Rejection;
+        let prepared = self.prepared_original_types.as_ref()
+            .ok_or(Rejection::MissingPrepared)?;
         if current.package != prepared.namespace().package
             || current.imports != prepared.namespace().imports
-        { return None; }
+        { return Err(Rejection::NamespaceMismatch {
+            package_changed: current.package != prepared.namespace().package,
+            imports_changed: current.imports != prepared.namespace().imports,
+        }); }
         // Resolution must already have applied the very same scoped binder
         // identities. Do not reinterpret a raw or subsequently shadowed AST.
         let mut checked = current.clone();
@@ -204,25 +241,38 @@ impl SourceSymbols {
         // evade its fast-path merely because that binder did not exist yet.
         let current_binders = crate::scoped_type_parameters::BinderCatalog::collect(&mut checked);
         current_binders.normalize(&mut checked);
+        let current_catalog_changed = checked != *current;
         self.type_parameter_catalog.normalize(&mut checked);
-        if checked != *current { return None; }
-        fn declarations<'a>(types: &'a [TypeDecl], out: &mut Vec<&'a TypeDecl>) {
+        if checked != *current {
+            let changed_owner = current.types.iter().zip(&checked.types)
+                .find(|(before, after)| before != after)
+                .map(|(before, _)| before.name.clone());
+            return Err(Rejection::BinderFixedPoint { current_catalog_changed, changed_owner });
+        }
+        fn declarations<'a>(
+            types: &'a [TypeDecl], parent: Option<usize>,
+            out: &mut Vec<(&'a TypeDecl, Option<usize>)>,
+        ) {
             for ty in types {
-                out.push(ty);
+                let index = out.len();
+                out.push((ty, parent));
                 for member in &ty.members {
                     if let Member::Type(nested) = member {
-                        declarations(std::slice::from_ref(nested), out);
+                        declarations(std::slice::from_ref(nested), Some(index), out);
                     }
                 }
             }
         }
         let mut originals = Vec::new();
-        declarations(&prepared.namespace().types, &mut originals);
+        declarations(&prepared.namespace().types, None, &mut originals);
         let mut used = vec![false; originals.len()];
         let mut declarations_now = Vec::new();
-        declarations(&current.types, &mut declarations_now);
+        declarations(&current.types, None, &mut declarations_now);
+        let current_owners = declarations_now.iter().map(|(ty, _)| ty.name.clone())
+            .collect::<Vec<_>>();
+        let mut admitted_originals = vec![None; declarations_now.len()];
         let mut aliases = std::collections::BTreeMap::new();
-        for ty in declarations_now {
+        for (current_index, (ty, current_parent)) in declarations_now.into_iter().enumerate() {
             if ty.compiler_anonymous_origin.is_some() { continue; }
             let Some(names) = &ty.source_names else {
                 // Derived/unproved declarations do not certify aliases, and
@@ -236,7 +286,7 @@ impl SourceSymbols {
                 }
                 continue;
             };
-            let mut matching = originals.iter().enumerate().filter(|(_, saved)| {
+            let mut matching = originals.iter().enumerate().filter(|(_, (saved, _))| {
                 saved.compiler_anonymous_origin.is_none()
                     && saved.source_names.as_ref().is_some_and(|saved| {
                         saved.original_declaration.as_ref() == Some(original)
@@ -244,16 +294,52 @@ impl SourceSymbols {
                             && saved.binary == names.binary
                     })
             });
-            let (saved_index, saved) = matching.next()?;
-            if used[saved_index] || matching.next().is_some() || !self.has_source_type(&ty.name)
-                || (ty.name != saved.name
-                    && ![names.canonical.as_str(), names.binary.as_str()]
-                        .contains(&ty.name.as_str()))
-            { return None; }
+            let (saved_index, (saved, saved_parent)) = matching.next()
+                .ok_or_else(|| Rejection::NoOriginalMapping {
+                    owner: ty.name.clone(), canonical: names.canonical.clone(),
+                    binary: names.binary.clone(),
+                })?;
+            if used[saved_index] {
+                return Err(Rejection::ReusedOriginal { owner: ty.name.clone() });
+            }
+            if matching.next().is_some() {
+                return Err(Rejection::AmbiguousOriginal { owner: ty.name.clone() });
+            }
+            if !self.has_source_type(&ty.name) {
+                return Err(Rejection::MissingSymbolOwner { owner: ty.name.clone() });
+            }
+            // Declaration identity alone cannot authorize moving a saved
+            // member into another source owner. Both traversals retain the
+            // actual parent relation, and parent admission precedes children.
+            let parent_matches=match(current_parent,*saved_parent){
+                (None,None)=>true,
+                (Some(current),Some(saved))=>admitted_originals[current]==Some(saved),
+                _=>false,
+            };
+            if !parent_matches {
+                return Err(Rejection::ChangedDeclarationParent { owner: ty.name.clone() });
+            }
+            // The resolver deliberately uses an emitted enclosing-owner path
+            // for nested declarations (Outer.Inner), while the sealed Java
+            // canonical/binary identities retain their package. Admit exactly
+            // that same transformation under the already-proven parent; no
+            // leaf/suffix or package-stripping comparison grants identity.
+            let resolved_nested_owner = current_parent
+                .map(|parent| nested_source_symbol_key(&current_owners[parent], saved));
+            if ty.name != saved.name
+                && ![names.canonical.as_str(), names.binary.as_str()]
+                    .contains(&ty.name.as_str())
+                && resolved_nested_owner.as_deref() != Some(ty.name.as_str())
+            {
+                return Err(Rejection::ChangedWireOwner {
+                    owner: ty.name.clone(), saved_owner: saved.name.clone(),
+                });
+            }
             // A packaged top-level declaration can retain its simple emitted
             // name. Only this exact sealed declaration's saved name is another
             // valid wire owner; do not synthesize aliases from matching leaves.
             used[saved_index] = true;
+            admitted_originals[current_index] = Some(saved_index);
             for alias in [&ty.name, &names.canonical, &names.binary] {
                 // A real source nested java.lang.String has a binary identity
                 // distinct from the platform class. Preserve that distinction.
@@ -265,12 +351,12 @@ impl SourceSymbols {
                 }).or_insert_with(|| Some(ty.name.clone()));
             }
         }
-        if originals.iter().enumerate().any(|(index, ty)|
+        if let Some((_, (missing, _))) = originals.iter().enumerate().find(|(index, (ty, _))|
             ty.compiler_anonymous_origin.is_none()
                 && ty.source_names.as_ref().is_some_and(|names| names.original_declaration.is_some())
-                && !used[index])
-        { return None; }
-        Some(CurrentPreparedSourceAliases { program: current, aliases })
+                && !used[*index])
+        { return Err(Rejection::MissingOriginal { owner: missing.name.clone() }); }
+        Ok(CurrentPreparedSourceAliases { program: current, aliases })
     }
 
     pub(crate) fn has_source_type(&self, owner: &str) -> bool {
@@ -312,6 +398,7 @@ impl SourceSymbols {
         let method = self.symbols.source_functional_interface_method(ty)?;
         let substitutions = functional_interface_type_substitutions(ty, &self.symbols);
         Some(ResolvedCall {
+            invocation: None,
             declaring_type: method.declaring_type.clone(),
             rust_name: method.rust_name.clone(),
             kind: CallKind::Instance,
@@ -739,6 +826,7 @@ pub enum OverloadRejectionReason {
         varargs: bool,
     },
     MissingVarargsArrayParam,
+    UnprovenInvocation { message: String },
     ArgumentTypeMismatch {
         arg_index: usize,
         actual: JavaType,
@@ -791,6 +879,7 @@ impl OverloadArgumentApplicability {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverloadApplicabilityReport {
+    phase: Option<crate::java_ir::InvocationPhase>,
     mode: Option<OverloadApplicabilityMode>,
     score: Option<u32>,
     arguments: Vec<OverloadArgumentApplicability>,
@@ -798,6 +887,7 @@ pub struct OverloadApplicabilityReport {
 }
 
 impl OverloadApplicabilityReport {
+    pub fn phase(&self) -> Option<crate::java_ir::InvocationPhase> { self.phase }
     pub fn mode(&self) -> Option<OverloadApplicabilityMode> {
         self.mode
     }
@@ -875,7 +965,9 @@ fn source_symbols_from_program_mode(
 ) -> SourceSymbols {
     // Capture original HEADER authority while the caller's exact input is
     // still intact. Later String/binder/nested-name rewrites change spelling.
+    let abi_authority=source_abi::InputMembers::capture(source_program,prepared_original_types.as_deref());
     let native_parents=OriginalNativeParentInventory::capture(source_program,prepared_original_types.as_deref());
+    let member_scopes=unit_imports::MemberScopes::capture(source_program,prepared_original_types.as_deref());
     let mut symbol_program = source_program.clone();
     if prepared_original_types.is_none() {
         crate::original_string_type_binding::bind_owned_raw_program(&mut symbol_program);
@@ -886,25 +978,18 @@ fn source_symbols_from_program_mode(
     if !canonical { normalize_native_optional_units(&mut [&mut symbol_program]); }
     crate::class_initialization::materialize(&mut symbol_program);
     let mut diagnostics = DiagnosticBag::new();
-    qualify_nested_type_names(&mut symbol_program);
-    materialize_inherited_interface_contracts(&mut symbol_program);
-    fn has_number_parent(ty: &TypeDecl) -> bool {
-        matches!(ty.extends.as_deref(), Some("Number" | "java.lang.Number"))
-            || ty
-                .members
-                .iter()
-                .any(|member| matches!(member, Member::Type(nested) if has_number_parent(nested)))
-    }
-    if symbol_program.types.iter().any(has_number_parent) {
-        let original_symbols = ProgramSymbols::from_program(&symbol_program);
-        materialize_platform_number_defaults(&mut symbol_program, &original_symbols);
-    }
+    let mut naming_program=symbol_program.clone();
+    prepare_symbol_declaration_surface(&mut naming_program);
+    member_scopes.qualify(&mut symbol_program);
+    prepare_symbol_declaration_surface(&mut symbol_program);
+    let abi_naming=source_abi::Naming::from_views(abi_authority,&naming_program,&symbol_program);
     let mut program_counts = ProgramMethodCounts::new();
     for ty in &symbol_program.types {
         collect_program_method_counts(ty, &mut program_counts);
     }
+    let naming_symbols=ProgramSymbols::from_program(&symbol_program);
     for ty in &mut symbol_program.types {
-        assign_type_rust_names(ty, &mut diagnostics, &program_counts);
+        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, &naming_symbols, Some(&abi_naming));
     }
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
     native_parents.install(&symbol_program,&mut symbols);
@@ -913,6 +998,23 @@ fn source_symbols_from_program_mode(
         prepared_original_types,
         symbols,
         type_parameter_catalog,
+        abi_naming,
+    }
+}
+
+fn prepare_symbol_declaration_surface(program:&mut Program){
+    qualify_nested_type_names(program);
+    materialize_inherited_interface_contracts(program);
+    fn has_number_parent(ty: &TypeDecl) -> bool {
+        matches!(ty.extends.as_deref(), Some("Number" | "java.lang.Number"))
+            || ty
+                .members
+                .iter()
+                .any(|member| matches!(member, Member::Type(nested) if has_number_parent(nested)))
+    }
+    if program.types.iter().any(has_number_parent) {
+        let original_symbols = ProgramSymbols::from_program(program);
+        materialize_platform_number_defaults(program, &original_symbols);
     }
 }
 
@@ -1025,8 +1127,9 @@ fn resolve_program_after_original_type_interpretation(
     for ty in &program.types {
         collect_program_method_counts(ty, &mut program_counts);
     }
+    let abi_naming=source_symbols.abi_naming.for_program(&program);
     for ty in &mut program.types {
-        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, symbols);
+        assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, symbols, Some(&abi_naming));
     }
     let external_facts = ResolverExternalFacts::new(external_facts).with_imports(&program);
     let mut resolver_facts = FactSet::default();
@@ -1320,30 +1423,9 @@ fn materialize_platform_number_defaults(program: &mut Program, symbols: &Program
             if has_method(ty, name) {
                 continue;
             }
-            ty.members.push(Member::Method(MethodDecl {
-            original_type_context: None,
-                name: name.into(),
-                rust_name: None,
-                type_params: Vec::new(),
-                type_param_bounds: Vec::new(),
-                return_type: JavaType::Primitive(primitive),
-                throws: Vec::new(),
-                params: Vec::new(),
-                modifiers: vec![Modifier::Public],
-                body: Some(Block {
-                    statements: vec![Stmt::Return(Some(Expr::Cast {
-                        ty: JavaType::Primitive(primitive),
-                        expr: Box::new(Expr::Call {
-                            receiver: Some(Box::new(Expr::This)),
-                            name: "intValue".into(),
-                            type_args: Vec::new(),
-                            args: Vec::new(),
-                            resolved: None,
-                        }),
-                    }))],
-                }),
-                span: ty.span,
-            }));
+            let method = crate::java_number_plan::materialized_number_default_method(ty, primitive)
+                .expect("only concrete Number narrowing recipes are materialized");
+            ty.members.push(Member::Method(method));
         }
         if ty.modifiers.contains(&Modifier::Abstract) {
             // A Java abstract subclass may inherit these abstract declarations
@@ -2580,6 +2662,12 @@ fn assign_type_rust_names(
     diagnostics: &mut DiagnosticBag,
     program_counts: &ProgramMethodCounts,
 ) {
+    assign_type_rust_names_with_naming(ty,diagnostics,program_counts,None)
+}
+fn assign_type_rust_names_with_naming(
+    ty:&mut TypeDecl,diagnostics:&mut DiagnosticBag,program_counts:&ProgramMethodCounts,
+    naming:Option<&source_abi::Naming>,
+){
     let method_counts = method_counts_including_supertypes(ty, program_counts);
     let mut ctor_count = 0usize;
     for member in &ty.members {
@@ -2587,7 +2675,7 @@ fn assign_type_rust_names(
             ctor_count += 1;
         }
     }
-    assign_type_rust_names_with_counts(ty, diagnostics, program_counts, method_counts, ctor_count)
+    assign_type_rust_names_with_counts(ty, diagnostics, program_counts, method_counts, ctor_count,naming)
 }
 
 fn assign_type_rust_names_with_source_symbols(
@@ -2595,6 +2683,7 @@ fn assign_type_rust_names_with_source_symbols(
     diagnostics: &mut DiagnosticBag,
     program_counts: &ProgramMethodCounts,
     symbols: &ProgramSymbols,
+    naming: Option<&source_abi::Naming>,
 ) {
     let method_counts = method_counts_including_source_hierarchy(ty, program_counts, symbols);
     let mut ctor_count = 0usize;
@@ -2610,6 +2699,7 @@ fn assign_type_rust_names_with_source_symbols(
         symbols,
         method_counts,
         ctor_count,
+        naming,
     )
 }
 
@@ -2635,13 +2725,27 @@ fn assign_type_rust_names_with_counts(
     program_counts: &ProgramMethodCounts,
     method_counts: HashMap<String, usize>,
     ctor_count: usize,
+    naming: Option<&source_abi::Naming>,
 ) {
     let extends = ty.extends.clone();
-    for member in &mut ty.members {
+    let naming_params=naming.map(|n|n.params_for_type(ty)).unwrap_or_else(||vec![None;ty.members.len()]);
+    for (index,member) in ty.members.iter_mut().enumerate() {
         match member {
-            Member::Method(method) => resolve_method(method, &method_counts, extends.as_deref()),
-            Member::Constructor(ctor) => resolve_constructor(ctor, ctor_count),
-            Member::Type(nested) => assign_type_rust_names(nested, diagnostics, program_counts),
+            Member::Method(method) => {
+                let original=naming_params[index].as_ref().map(|params|std::mem::replace(&mut method.params,params.clone()));
+                resolve_method(method, &method_counts, extends.as_deref());
+                if let Some(params)=original{method.params=params}
+            },
+            Member::Constructor(ctor) => {
+                let original=naming_params[index].as_ref().map(|params|std::mem::replace(&mut ctor.params,params.clone()));
+                // A real owned naming projection, rather than an earlier
+                // caller cache, determines this declaration's emitted ABI.
+                // Unproved/derived constructors keep their existing policy.
+                if original.is_some(){ctor.rust_name=None;}
+                resolve_constructor(ctor, ctor_count);
+                if let Some(params)=original{ctor.params=params}
+            },
+            Member::Type(nested) => assign_type_rust_names_with_naming(nested, diagnostics, program_counts,naming),
             Member::Unsupported { reason, .. } => {
                 diagnostics.unsupported("unsupported_member", reason.clone());
             }
@@ -2658,17 +2762,32 @@ fn assign_type_rust_names_with_source_symbols_and_counts(
     symbols: &ProgramSymbols,
     method_counts: HashMap<String, usize>,
     ctor_count: usize,
+    naming: Option<&source_abi::Naming>,
 ) {
     let extends = ty.extends.clone();
-    for member in &mut ty.members {
+    let naming_params=naming.map(|n|n.params_for_type(ty)).unwrap_or_else(||vec![None;ty.members.len()]);
+    for (index,member) in ty.members.iter_mut().enumerate() {
         match member {
-            Member::Method(method) => resolve_method(method, &method_counts, extends.as_deref()),
-            Member::Constructor(ctor) => resolve_constructor(ctor, ctor_count),
+            Member::Method(method) => {
+                let original=naming_params[index].as_ref().map(|params|std::mem::replace(&mut method.params,params.clone()));
+                resolve_method(method, &method_counts, extends.as_deref());
+                if let Some(params)=original{method.params=params}
+            },
+            Member::Constructor(ctor) => {
+                let original=naming_params[index].as_ref().map(|params|std::mem::replace(&mut ctor.params,params.clone()));
+                // A real owned naming projection, rather than an earlier
+                // caller cache, determines this declaration's emitted ABI.
+                // Unproved/derived constructors keep their existing policy.
+                if original.is_some(){ctor.rust_name=None;}
+                resolve_constructor(ctor, ctor_count);
+                if let Some(params)=original{ctor.params=params}
+            },
             Member::Type(nested) => assign_type_rust_names_with_source_symbols(
                 nested,
                 diagnostics,
                 program_counts,
                 symbols,
+                naming,
             ),
             Member::Unsupported { reason, .. } => {
                 diagnostics.unsupported("unsupported_member", reason.clone());
@@ -2964,6 +3083,7 @@ struct MethodResolution {
 
 #[derive(Debug, Clone)]
 struct ConstructorSymbol {
+    type_param_bounds: Vec<Option<JavaType>>,
     declaring_type: String,
     outer_type: Option<String>,
     rust_name: String,
@@ -3099,6 +3219,7 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .iter()
         .filter_map(|member| match member {
             Member::Constructor(ctor) => Some(ConstructorSymbol {
+                type_param_bounds: ctor.type_param_bounds.clone(),
                 declaring_type: ty.name.clone(),
                 outer_type: outer.map(|outer| outer.name.clone()),
                 rust_name: ctor.rust_name.clone().unwrap_or_else(|| "new".to_string()),
@@ -3110,6 +3231,7 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .collect::<Vec<_>>();
     if constructors.is_empty() && matches!(ty.kind, TypeKind::Class | TypeKind::Record) {
         constructors.push(ConstructorSymbol {
+            type_param_bounds: Vec::new(),
             declaring_type: ty.name.clone(),
             outer_type: outer.map(|outer| outer.name.clone()),
             rust_name: "new".to_string(),
@@ -3316,6 +3438,10 @@ struct ProgramSymbols {
     // external parent edges. A global simple-name alias is not this proof.
     original_native_parent_names: Vec<(crate::original_java_authority::OriginalDeclarationId, usize, String)>,
     original_declarations_by_type: HashMap<String, crate::original_java_authority::OriginalDeclarationId>,
+    // Java source aliases only; excludes canonical_type_names Rust conveniences.
+    original_signature_owners: HashMap<String, String>,
+    // Unique current declaration association, not an inferred signature/body guess.
+    source_method_body_contracts: HashMap<(String, String), Option<(bool, bool)>>,
     top_level_by_package: HashMap<(String, String), Option<String>>,
     inherited_member_type_aliases: HashMap<String, String>,
     kind_by_type: HashMap<String, TypeKind>,
@@ -3356,8 +3482,13 @@ impl ProgramSymbols {
         let identities = source_type_identity_aliases(program);
         symbols.inherited_member_type_aliases = identities.inherited;
         for (alias, target) in identities.aliases {
-            if let Some(target) = target { symbols.canonical_type_names.insert(alias, target); }
-            else { symbols.canonical_type_names.remove(&alias); }
+            if let Some(target) = target {
+                symbols.original_signature_owners.insert(alias.clone(), target.clone());
+                symbols.canonical_type_names.insert(alias, target);
+            } else {
+                symbols.original_signature_owners.remove(&alias);
+                symbols.canonical_type_names.remove(&alias);
+            }
         }
         symbols.canonicalize_source_hierarchy();
         symbols.rebuild_hierarchy_indexes();
@@ -3435,6 +3566,19 @@ impl ProgramSymbols {
             self.original_declarations_by_type.insert(ty.name.clone(), id.clone());
         }
         let methods = collect_method_symbols(ty);
+        for member in &ty.members {
+            let Member::Method(method) = member else { continue; };
+            let rust_name = method.rust_name.clone().unwrap_or_else(|| crate::parser::to_snake_case(&method.name));
+            let key = (ty.name.clone(), rust_name);
+            let abstract_contract = ty.kind == TypeKind::Interface && method.body.is_none()
+                && !method.modifiers.contains(&Modifier::Static)
+                && !method.modifiers.contains(&Modifier::Private);
+            let concrete_class_method = matches!(ty.kind, TypeKind::Class | TypeKind::Enum)
+                && method.body.is_some() && !method.modifiers.contains(&Modifier::Static)
+                && !method.modifiers.contains(&Modifier::Private);
+            self.source_method_body_contracts.entry(key)
+                .and_modify(|state| *state = None).or_insert(Some((abstract_contract, concrete_class_method)));
+        }
         self.methods_by_type
             .insert(ty.name.clone(), methods.clone());
         self.constructors_by_type
@@ -3808,26 +3952,12 @@ impl ProgramSymbols {
         if let Some(methods) = self.methods_by_type.get(&type_name) {
             for method in methods {
                 let substituted = substitute_method_symbol(method, substitutions);
-                let key = method_signature_key_with_scope(&substituted, scope_bounds);
+                let key = semantic_hierarchy_method_signature(&substituted, scope_bounds, self);
                 if let Some(&index) = seen_signatures.get(&key) {
-                    let inherited = &out[index];
-                    let facts = FactSet::default();
-                    if inherited.inherited_contract {
-                        out[index] = substituted;
-                        continue;
-                    }
-                    if java_type_assignable(
-                        &substituted.return_type,
-                        &inherited.return_type,
-                        self,
-                        &facts,
-                    ) && !java_type_assignable(
-                        &inherited.return_type,
-                        &substituted.return_type,
-                        self,
-                        &facts,
-                    ) {
-                        out[index] = substituted;
+                    match effective_hierarchy_method_preference(&out[index], &substituted, self, &FactSet::default()) {
+                        Some(true) => out[index] = substituted,
+                        Some(false) => {},
+                        None => out.push(substituted),
                     }
                 } else {
                     seen_signatures.insert(key, out.len());
@@ -3890,14 +4020,16 @@ impl ProgramSymbols {
         let current_type_is_static = self.type_is_static(type_name);
         for (index, lexical_type) in self.lexical_type_scope(type_name).into_iter().enumerate() {
             let scope_bounds = self.erasure_bounds_for_type(&lexical_type);
+            let mut frame_signatures = HashSet::new();
             for method in self.methods_for_hierarchy(&lexical_type) {
                 if index > 0 && current_type_is_static && !method.is_static {
                     continue;
                 }
-                if seen_signatures.insert(method_signature_key_with_scope(&method, &scope_bounds)) {
-                    out.push(method);
-                }
+                let key = semantic_hierarchy_method_signature(&method, &scope_bounds, self);
+                if !seen_signatures.contains(&key) { out.push(method); }
+                frame_signatures.insert(key);
             }
+            seen_signatures.extend(frame_signatures);
         }
         out
     }
@@ -4297,10 +4429,12 @@ impl ProgramSymbols {
             if type_name == target {
                 return Some(distance);
             }
-            if self.fact_subtype_reaches(type_name, target, external_facts) {
+            if self.source_type_kind(type_name).is_none()
+                && self.source_type_kind(target).is_none()
+                && self.fact_subtype_reaches(type_name, target, external_facts) {
                 return Some(distance + 2);
             }
-            if crate::stdlib::is_known_java_subtype(type_name, target) {
+            if native_subtype_matches(type_name, target, self, external_facts) {
                 return Some(distance + 5);
             }
         }
@@ -4606,6 +4740,172 @@ fn method_signature_key_with_scope(
     }
     key.push(')');
     key
+}
+
+/// Java override identity is distinct from the original spelling used for Rust
+/// ABI names. Erase binders before considering source aliases: a binder named
+/// `Item` must not acquire the identity of a source declaration named `Item`.
+fn semantic_hierarchy_method_signature(
+    method: &MethodSymbol,
+    scope_bounds: &HashMap<String, JavaType>,
+    symbols: &ProgramSymbols,
+) -> String {
+    let mut bounds = type_param_erasure_bounds(&method.owner_type_params, &method.owner_type_param_bounds);
+    bounds.extend(scope_bounds.clone());
+    bounds.extend(type_param_erasure_bounds(&method.method_type_params, &method.method_type_param_bounds));
+    let mut key = format!("{}:{}(", method.java_name.len(), method.java_name);
+    fn erased_key(ty: &JavaType, bounds: &HashMap<String, JavaType>, symbols: &ProgramSymbols, visiting: &mut HashSet<String>) -> String {
+        match ty {
+            JavaType::Nullable(inner) => erased_key(inner, bounds, symbols, visiting),
+            JavaType::Named { name, args } if args.is_empty() && bounds.contains_key(name) => {
+                if !visiting.insert(name.clone()) { return "spelling:16:java.lang.Object".into(); }
+                let key = erased_key(&bounds[name], bounds, symbols, visiting);
+                visiting.remove(name);
+                key
+            },
+            JavaType::Array(inner) => format!("array:{}", erased_key(inner, bounds, symbols, visiting)),
+            JavaType::Intersection(items) => items.first().map_or_else(
+                || "spelling:16:java.lang.Object".into(), |ty| erased_key(ty, bounds, symbols, visiting)),
+            JavaType::Named { name, .. } => {
+                // Only an exact published alias to one original declaration
+                // admits normalization. No leaf, suffix or external matching.
+                let (tag, owner) = exact_original_signature_owner(name, symbols)
+                    .map_or(("spelling", name.as_str()), |owner| ("source", owner));
+                format!("{tag}:{}:{owner}", owner.len())
+            },
+            JavaType::Unknown(name) => format!("unknown:{}:{name}", name.len()),
+            _ => {
+                let erased = crate::java_signature::erased_type_name_with_bounds(ty, bounds);
+                format!("spelling:{}:{erased}", erased.len())
+            },
+        }
+    }
+    for param in &method.params {
+        let identity = erased_key(&param.ty, &bounds, symbols, &mut HashSet::new());
+        key.push_str(&format!("{}:{identity};", identity.len()));
+    }
+    key.push(')');
+    key
+}
+
+fn exact_original_signature_owner<'a>(name: &str, symbols: &'a ProgramSymbols) -> Option<&'a str> {
+    let owner = symbols.original_signature_owners.get(name)?;
+    symbols.kind_by_type.get(owner)?;
+    let original = symbols.original_declarations_by_type.get(owner)?;
+    // Reused or foreign original identities are not interchangeable owners.
+    if symbols.original_declarations_by_type.values().filter(|id| *id == original).count() != 1 {
+        return None;
+    }
+    Some(owner)
+}
+
+fn source_override_types_equal(a: &JavaType, b: &JavaType, symbols: &ProgramSymbols, facts: &FactSet) -> bool {
+    if matches!(a, JavaType::Unknown(_)) || matches!(b, JavaType::Unknown(_)) { return false; }
+    if crate::native_jdk_string::same_default_backend_owner(a, b, &crate::effective_facts::EffectiveFacts::new(facts)) { return true; }
+    match (a, b) {
+        (JavaType::Nullable(a), b) => source_override_types_equal(a, b, symbols, facts),
+        (a, JavaType::Nullable(b)) => source_override_types_equal(a, b, symbols, facts),
+        (JavaType::Named { name: a, args: aa }, JavaType::Named { name: b, args: ba }) => {
+            let owners_equal = match (exact_original_signature_owner(a, symbols), exact_original_signature_owner(b, symbols)) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => a == b,
+                _ => false,
+            };
+            owners_equal && aa.len() == ba.len() && aa.iter().zip(ba).all(|(a,b)| source_override_types_equal(a,b,symbols,facts))
+        },
+        (JavaType::Array(a), JavaType::Array(b)) => source_override_types_equal(a,b,symbols,facts),
+        (JavaType::Intersection(a), JavaType::Intersection(b)) => a.len() == b.len()
+            && a.iter().zip(b).all(|(a,b)| source_override_types_equal(a,b,symbols,facts)),
+        (JavaType::Wildcard(a), JavaType::Wildcard(b)) => match (a,b) {
+            (None,None) => true,
+            (Some(WildcardBound::Extends(a)),Some(WildcardBound::Extends(b)))
+            | (Some(WildcardBound::Super(a)),Some(WildcardBound::Super(b))) => source_override_types_equal(a,b,symbols,facts),
+            _ => false,
+        },
+        _ => a == b,
+    }
+}
+
+fn override_alpha_substitutions(method: &MethodSymbol) -> HashMap<String, JavaType> {
+    method.method_type_params.iter().enumerate().map(|(index,name)|
+        (name.clone(), JavaType::Named { name: format!("#override_method#{index}"), args: vec![] })).collect()
+}
+
+fn source_override_formals_equivalent(a: &MethodSymbol, b: &MethodSymbol, symbols: &ProgramSymbols, facts: &FactSet) -> bool {
+    if a.method_type_params.len() != b.method_type_params.len() || a.params.len() != b.params.len() { return false; }
+    let first = override_alpha_substitutions(a);
+    let second = override_alpha_substitutions(b);
+    let bounds = |method: &MethodSymbol, substitutions: &HashMap<String, JavaType>| {
+        method.method_type_params.iter().enumerate().map(|(index,_)| {
+            let bound = method.method_type_param_bounds.get(index).and_then(Clone::clone)
+                .unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: vec![] });
+            substitute_method_type_variables(&bound, substitutions)
+        }).collect::<Vec<_>>()
+    };
+    let ab = bounds(a, &first); let bb = bounds(b, &second);
+    ab.iter().zip(&bb).all(|(a,b)| source_override_types_equal(a,b,symbols,facts))
+        && a.params.iter().zip(&b.params).all(|(a,b)| source_override_types_equal(
+            &substitute_method_type_variables(&a.ty,&first), &substitute_method_type_variables(&b.ty,&second), symbols,facts))
+}
+
+/// `Some(true)` replaces an ancestor, `Some(false)` retains the effective
+/// declaration; `None` preserves competitors for normal ambiguity rejection.
+fn effective_hierarchy_method_preference(
+    existing: &MethodSymbol,
+    candidate: &MethodSymbol,
+    symbols: &ProgramSymbols,
+    facts: &FactSet,
+) -> Option<bool> {
+    if existing.is_static != candidate.is_static
+        || !source_override_formals_equivalent(existing, candidate, symbols, facts) { return None; }
+    let forward = invocation::override_return_subtype(candidate, existing, symbols, facts);
+    let reverse = invocation::override_return_subtype(existing, candidate, symbols, facts);
+    let existing_owner = exact_original_signature_owner(&existing.declaring_type, symbols);
+    let candidate_owner = exact_original_signature_owner(&candidate.declaring_type, symbols);
+    if let (Some(a), Some(b)) = (existing_owner, candidate_owner) {
+        if a == b { return (forward && reverse).then_some(false); }
+        let descends = |child: &str, parent: &str| symbols.source_hierarchy_walk(child).iter()
+            .any(|(owner, _)| exact_original_signature_owner(owner, symbols) == Some(parent));
+        let candidate_descends = descends(b, a);
+        let existing_descends = descends(a, b);
+        let body_contract = |method: &MethodSymbol| symbols.source_method_body_contracts
+            .get(&(method.declaring_type.clone(), method.rust_name.clone())).copied().flatten();
+        let existing_contract = body_contract(existing);
+        let candidate_contract = body_contract(candidate);
+        // An inherited abstract summary on a child is not a Java declaration
+        // overriding the actual ancestor. Prefer the compatible real abstract
+        // contract before applying declared-owner priority. The flag alone is
+        // insufficient: require unique abstract-only body receipts, exact
+        // source ancestry, equal full formals and a covariant return proof.
+        let existing_abstract = existing_contract == Some((true, false));
+        let candidate_abstract = candidate_contract == Some((true, false));
+        if existing.inherited_contract && !candidate.inherited_contract
+            && existing_abstract && candidate_abstract
+            && existing_descends && !candidate_descends && forward { return Some(true); }
+        if candidate.inherited_contract && !existing.inherited_contract
+            && existing_abstract && candidate_abstract
+            && candidate_descends && !existing_descends && reverse { return Some(false); }
+        if candidate_descends && !existing_descends { return forward.then_some(true); }
+        if existing_descends && !candidate_descends { return reverse.then_some(false); }
+        let existing_interface = symbols.kind_by_type.get(a) == Some(&TypeKind::Interface);
+        let candidate_interface = symbols.kind_by_type.get(b) == Some(&TypeKind::Interface);
+        // A concrete inherited class method wins over an interface default even
+        // when the declaring class itself does not implement that interface.
+        if existing_contract.is_some_and(|(_, concrete)| concrete) && candidate_interface {
+            return reverse.then_some(false);
+        }
+        if candidate_contract.is_some_and(|(_, concrete)| concrete) && existing_interface {
+            return forward.then_some(true);
+        }
+        if !existing_contract.is_some_and(|(abstract_interface, _)| abstract_interface)
+            || !candidate_contract.is_some_and(|(abstract_interface, _)| abstract_interface) { return None; }
+    }
+    // Preserve the existing synthesized-contract and compatible covariant
+    // interface merge rules, without discarding incompatible return contracts.
+    if existing.inherited_contract && forward { return Some(true); }
+    if forward && !reverse { return Some(true); }
+    if reverse { return Some(false); }
+    None
 }
 
 fn collect_field_env(ty: &TypeDecl, symbols: &ProgramSymbols) -> TypeEnv {
@@ -5169,6 +5469,9 @@ fn resolve_stmt_calls(
                             symbols,
                             external_facts,
                         );
+                        if let Some(receipt)=&mut constructor.invocation {
+                            if let Err(message)=invocation::finish_poly(receipt,args,current_type,symbols,env,external_facts){diagnostics.error("unproven_invocation_poly_argument",message.clone());receipt.validation_error=Some(message);}
+                        }
                         *resolved = Some(constructor);
                     }
                     Ok(None) => facts.unresolved_target_facts.push(UnresolvedTargetFact {
@@ -5438,8 +5741,10 @@ fn apply_constructor_param_targets(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) {
-    for (arg, param) in args.iter_mut().zip(&constructor.params) {
-        apply_target_type_to_constructor_expr(arg, &param.ty, symbols, external_facts);
+    if let Some(receipt)=&constructor.invocation {
+        for(arg,target)in args.iter_mut().zip(&receipt.argument_targets){apply_target_type_to_constructor_expr(arg,target,symbols,external_facts);}
+    }else{
+        for (arg, param) in args.iter_mut().zip(&constructor.params) {apply_target_type_to_constructor_expr(arg, &param.ty, symbols, external_facts);}
     }
 }
 
@@ -5505,6 +5810,14 @@ fn refresh_constructor_derived_fields(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) {
+    if let Some(receipt)=constructor.invocation.as_deref() {
+        let actuals=arg_types.map(<[JavaType]>::to_vec).unwrap_or_else(||receipt.argument_coercions.iter().map(|e|e.actual.clone()).collect());
+        match invocation::refresh_constructor(receipt,&constructor.constructed_type,&actuals,symbols,external_facts) {
+            Ok(updated)=>{constructor.params=updated.instantiated_params.clone();constructor.arg_coercions=updated.argument_coercions.clone();constructor.invocation=Some(Box::new(updated));}
+            Err(message)=>{if let Some(receipt)=&mut constructor.invocation{receipt.validation_error=Some(message);}}
+        }
+        return;
+    }
     let recovered_arg_types = arg_types
         .is_none()
         .then(|| constructor_arg_actual_types(constructor))
@@ -6098,7 +6411,7 @@ fn resolve_expr_calls(
                 } else {
                     methods.to_vec()
                 };
-                match resolve_same_class_call_with_type_args(
+                match resolve_same_class_call_with_type_args_and_exprs(
                     name,
                     &arg_types,
                     &unqualified_methods,
@@ -6107,8 +6420,9 @@ fn resolve_expr_calls(
                     None,
                     env,
                     type_args,
+                    Some((args.as_slice(), current_type)),
                 ) {
-                    Ok(Some(selection)) => {
+                    Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
                             args,
                             &selection.params,
@@ -6121,6 +6435,11 @@ fn resolve_expr_calls(
                             external_facts,
                             enclosing_member,
                         );
+                        if let Some(receipt)=&mut selection.call.invocation {
+                            if let Err(message)=invocation::finish_poly(receipt,args,current_type,symbols,env,external_facts) {
+                                diagnostics.error("unproven_invocation_poly_argument",message.clone());receipt.validation_error=Some(message);
+                            }
+                        }
                         *resolved = Some(selection.call);
                     }
                     Ok(None) => facts.unresolved_target_facts.push(UnresolvedTargetFact {
@@ -6154,7 +6473,7 @@ fn resolve_expr_calls(
                     .into_iter()
                     .filter(|method| method.is_static)
                     .collect::<Vec<_>>();
-                match resolve_same_class_call_with_type_args(
+                match resolve_same_class_call_with_type_args_and_exprs(
                     name,
                     &arg_types,
                     &receiver_methods,
@@ -6163,8 +6482,9 @@ fn resolve_expr_calls(
                     None,
                     env,
                     type_args,
+                    Some((args.as_slice(), current_type)),
                 ) {
-                    Ok(Some(selection)) => {
+                    Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
                             args,
                             &selection.params,
@@ -6177,6 +6497,11 @@ fn resolve_expr_calls(
                             external_facts,
                             enclosing_member,
                         );
+                        if let Some(receipt)=&mut selection.call.invocation {
+                            if let Err(message)=invocation::finish_poly(receipt,args,current_type,symbols,env,external_facts) {
+                                diagnostics.error("unproven_invocation_poly_argument",message.clone());receipt.validation_error=Some(message);
+                            }
+                        }
                         *resolved = Some(selection.call);
                     }
                     Ok(None) => facts.unresolved_target_facts.push(UnresolvedTargetFact {
@@ -6207,7 +6532,7 @@ fn resolve_expr_calls(
                 })
             {
                 let receiver_methods = symbols.methods_for_hierarchy(&receiver_ty);
-                match resolve_same_class_call_with_type_args(
+                match resolve_same_class_call_with_type_args_and_exprs(
                     name,
                     &arg_types,
                     &receiver_methods,
@@ -6216,8 +6541,9 @@ fn resolve_expr_calls(
                     Some(&receiver_actual_ty),
                     env,
                     type_args,
+                    Some((args.as_slice(), current_type)),
                 ) {
-                    Ok(Some(selection)) => {
+                    Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
                             args,
                             &selection.params,
@@ -6230,6 +6556,11 @@ fn resolve_expr_calls(
                             external_facts,
                             enclosing_member,
                         );
+                        if let Some(receipt)=&mut selection.call.invocation {
+                            if let Err(message)=invocation::finish_poly(receipt,args,current_type,symbols,env,external_facts) {
+                                diagnostics.error("unproven_invocation_poly_argument",message.clone());receipt.validation_error=Some(message);
+                            }
+                        }
                         *resolved = Some(selection.call);
                     }
                     Ok(None) => facts.unresolved_target_facts.push(UnresolvedTargetFact {
@@ -6270,6 +6601,7 @@ fn resolve_expr_calls(
                 )?;
                 let index = target.checked_identity_argument_index()?;
                 Some(ResolvedCall {
+                    invocation: None,
                     type_args: Vec::new(),
                     declaring_type: crate::stdlib::canonical_external_receiver_type_key(owner),
                     rust_name: crate::parser::to_snake_case(name),
@@ -6412,9 +6744,10 @@ fn resolve_expr_calls(
                             symbols,
                             external_facts,
                         );
+                        let actual_params=constructor.invocation.as_deref().map(invocation::actual_params).unwrap_or_else(||constructor.params.clone());
                         resolve_target_typed_lambda_args(
                             args,
-                            &constructor.params,
+                            &actual_params,
                             current_type,
                             symbols,
                             methods,
@@ -6424,6 +6757,9 @@ fn resolve_expr_calls(
                             external_facts,
                             enclosing_member,
                         );
+                        if let Some(receipt)=&mut constructor.invocation {
+                            if let Err(message)=invocation::finish_poly(receipt,args,current_type,symbols,env,external_facts){diagnostics.error("unproven_invocation_poly_argument",message.clone());receipt.validation_error=Some(message);}
+                        }
                         *resolved = Some(constructor);
                     }
                     Ok(None) => facts.unresolved_target_facts.push(UnresolvedTargetFact {
@@ -6809,7 +7145,9 @@ fn target_uninferred_source_method_call(
     let Some(actuals) = actuals else {
         return;
     };
-    let mut substitutions = method_type_substitutions(method, &actuals, symbols, env);
+    let mut substitutions = if let Some(receipt)=&call.invocation {
+        receipt.substitutions.iter().filter(|(name,_)|receipt.inference_witnesses.contains(name)||receipt.declaration.owner_type_params.contains(name)).cloned().collect()
+    }else{method_type_substitutions(method, &actuals, symbols, env)};
     substitutions.extend(
         method
             .method_type_params
@@ -6844,12 +7182,18 @@ fn target_uninferred_source_method_call(
     {
         return;
     }
-    call.return_type = substitute_method_type_variables(&call.return_type, &substitutions);
+    call.return_type = substitute_method_type_variables(&method.return_type, &substitutions);
     for target in &mut call.arg_target_types {
         *target = substitute_method_type_variables(target, &substitutions);
     }
     for argument in &mut call.arg_coercions {
         argument.target = substitute_method_type_variables(&argument.target, &substitutions);
+    }
+    if let Some(old)=call.invocation.as_deref() {
+        match invocation::refresh_call(old,&substitutions,symbols,external_facts) {
+            Ok(updated)=>{call.arg_target_types=updated.instantiated_params.iter().map(|p|p.ty.clone()).collect();call.arg_coercions=updated.argument_coercions.clone();call.invocation=Some(Box::new(updated));}
+            Err(message)=>{if let Some(r)=&mut call.invocation{r.validation_error=Some(message);}}
+        }
     }
 }
 
@@ -7594,6 +7938,21 @@ fn infer_resolver_expr_type_with_facts(
             )
             .unwrap_or_else(|| JavaType::Unknown(name.clone()))
         }
+        Expr::Unary { op, expr: inner } => {
+            // Keep nested fields/calls on the same source-aware resolver.
+            // TypeEnv alone does not contain arbitrary receiver fields.
+            let operand = infer_resolver_expr_type_with_facts(
+                inner, current_type, symbols, env, external_facts,
+            );
+            let proven_unboxed = match &operand {
+                JavaType::Named { name, args } if args.is_empty()
+                    && !env.is_type_parameter_name(name) =>
+                    native_boxed_primitive_type(name, symbols, external_facts),
+                _ => None,
+            };
+            crate::types::unary_result_type(*op, &operand, proven_unboxed)
+                .unwrap_or_else(|| crate::types::unknown_unary_operand(operand))
+        }
         // Compound assignment produces the converted LHS type. Keep this
         // source-aware: TypeEnv alone does not contain arbitrary source
         // receiver fields, including fields reached through resolved calls.
@@ -7702,6 +8061,7 @@ fn source_enum_synthetic_call(
         _ => return None,
     };
     Some(ResolvedCall {
+        invocation: None,
         type_args: Vec::new(),
         declaring_type: current_type.to_string(),
         rust_name: crate::parser::to_snake_case(name),
@@ -7748,6 +8108,7 @@ fn external_enum_synthetic_call_for_type(
         arg_count,
     )?;
     Some(ResolvedCall {
+        invocation: None,
         type_args: Vec::new(),
         declaring_type: crate::stdlib::canonical_external_receiver_type_key(&receiver_name),
         rust_name: crate::parser::to_snake_case(name),
@@ -8124,6 +8485,7 @@ fn native_optional_empty_call(
         })).filter(|ty| !is_null_type(ty))
         .unwrap_or_else(|| JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() });
     Some(ResolvedCall {
+        invocation: None,
         declaring_type: canonical_owner.clone(), rust_name: crate::parser::to_snake_case(name), kind: CallKind::Static,
         type_args: if primitive.is_some() { vec![] } else { vec![result.clone()] },
         return_type: JavaType::Named { name: canonical_owner, args: if primitive.is_some() { vec![] } else { vec![result.clone()] } },
@@ -8167,6 +8529,7 @@ fn native_stream_generate_call(
         JavaType::Named { name: "java.lang.Object".into(), args: Vec::new() }
     } else { result };
     Some(ResolvedCall {
+        invocation: None,
         declaring_type: "java.util.stream.Stream".into(), rust_name: "generate".into(),
         kind: CallKind::Static, type_args: vec![result.clone()],
         return_type: JavaType::Named {
@@ -8321,6 +8684,7 @@ fn native_iterator_factory_call(
             return None;
         }
         return Some(ResolvedCall {
+            invocation: None,
             declaring_type: format!("java.util.stream.{}", kind.java_name()),
             rust_name: "generate".into(),
             kind: CallKind::Static,
@@ -8376,6 +8740,7 @@ fn native_iterator_factory_call(
             .flatten()
     })?;
     Some(ResolvedCall {
+        invocation: None,
         declaring_type: owner.into(),
         rust_name: crate::parser::to_snake_case(name),
         kind: CallKind::Static,
@@ -9425,6 +9790,20 @@ fn resolve_same_class_call_with_type_args(
     scope: &TypeEnv,
     explicit_type_args: &[JavaType],
 ) -> Result<Option<MethodResolution>, String> {
+    resolve_same_class_call_with_type_args_and_exprs(name,arg_types,methods,symbols,external_facts,receiver_actual_ty,scope,explicit_type_args,None)
+}
+
+fn resolve_same_class_call_with_type_args_and_exprs(
+    name: &str,
+    arg_types: &[JavaType],
+    methods: &[MethodSymbol],
+    symbols: &ProgramSymbols,
+    external_facts: &FactSet,
+    receiver_actual_ty: Option<&JavaType>,
+    scope: &TypeEnv,
+    explicit_type_args: &[JavaType],
+    expressions: Option<(&[Expr], &str)>,
+) -> Result<Option<MethodResolution>, String> {
     let candidates = methods
         .iter()
         .filter(|method| {
@@ -9461,148 +9840,16 @@ fn resolve_same_class_call_with_type_args(
         (captures.types.as_slice(), &captures.scope)
     });
 
-    let exact = candidates
-        .iter()
-        .copied()
-        .filter(|method| {
-            if !method_arguments_satisfy_contract(
-                method,
-                arg_types,
-                &method_call_type_substitutions_with_explicit(
-                    method,
-                    arg_types,
-                    receiver_actual_ty,
-                    symbols,
-                    scope,
-                    explicit_type_args,
-                ),
-                scope,
-                symbols,
-                external_facts,
-            ) {
-                return false;
-            }
-            let substitutions = receiver_type_substitutions(method, receiver_actual_ty, symbols);
-            fixed_arity_exact_match(&method.params, arg_types, &substitutions)
-        })
-        .collect::<Vec<_>>();
-    let assignable = candidates
-        .iter()
-        .copied()
-        .filter(|method| {
-            let substitutions = method_call_type_substitutions_with_explicit(
-                method,
-                arg_types,
-                receiver_actual_ty,
-                symbols,
-                scope,
-                explicit_type_args,
-            );
-            if !method_arguments_satisfy_contract(
-                method,
-                arg_types,
-                &substitutions,
-                scope,
-                symbols,
-                external_facts,
-            ) {
-                return false;
-            }
-            callable_assignable_score(
-                &method.params,
-                arg_types,
-                symbols,
-                external_facts,
-                Some(&substitutions),
-            )
-            .is_some()
-        })
-        .collect::<Vec<_>>();
-    let best_assignable = best_method_match_with_type_args(
-        &candidates,
-        arg_types,
-        symbols,
-        external_facts,
-        receiver_actual_ty,
-        scope,
-        explicit_type_args,
-    );
-
-    let selected = if let [one] = exact.as_slice() {
-        *one
-    } else if !exact.is_empty() {
-        return Err(format!(
-            "ambiguous overload of {name} for argument types {:?}",
-            source_arg_types
-        ));
-    } else if let Some(one) = best_assignable {
-        one
-    } else if assignable.len() == 1 {
-        assignable[0]
-    } else if assignable.is_empty()
-        && candidates.len() == 1
-        && explicit_type_args.is_empty()
-        && method_arguments_satisfy_contract(
-            candidates[0],
-            arg_types,
-            &method_call_type_substitutions_with_explicit(
-                candidates[0],
-                arg_types,
-                receiver_actual_ty,
-                symbols,
-                scope,
-                explicit_type_args,
-            ),
-            scope,
-            symbols,
-            external_facts,
-        )
-    {
-        candidates[0]
-    } else if assignable.is_empty() {
-        return Err(format!(
-            "no overload of {name} matches argument types {:?}",
-            source_arg_types
-        ));
-    } else {
-        return Err(format!(
-            "ambiguous overload of {name} for argument types {:?}",
-            source_arg_types
-        ));
-    };
-
-    let substitutions = method_call_type_substitutions_with_explicit(
-        selected,
-        arg_types,
-        receiver_actual_ty,
-        symbols,
-        scope,
-        explicit_type_args,
-    );
-    let substituted_params: Vec<Param> = selected
-        .params
-        .iter()
-        .map(|param| Param {
-            name: param.name.clone(),
-            source_name: param.source_name.clone(),
-            ty: substitute_method_type_variables(&param.ty, &substitutions),
-            is_varargs: param.is_varargs,
-            binding: param.binding.clone(),
-        })
-        .collect();
-    let param_types = substituted_params
-        .iter()
-        .map(|param| param.ty.clone())
-        .collect::<Vec<_>>();
-    let arg_coercions = java_coercion_evidence_for_params(
-        &selected.params,
-        &param_types,
-        arg_types,
-        symbols,
-        external_facts,
-    );
+    let Some((selected, invocation_receipt)) = invocation::methods(
+        &candidates, arg_types, symbols, external_facts, receiver_actual_ty, scope, explicit_type_args, expressions,
+    )? else { return Err(format!("no overload of {name} matches argument types {source_arg_types:?}")); };
+    let substitutions = invocation_receipt.substitutions.iter().cloned().collect::<HashMap<_,_>>();
+    let substituted_params = invocation::actual_params(&invocation_receipt);
+    let param_types = invocation_receipt.instantiated_params.iter().map(|p|p.ty.clone()).collect::<Vec<_>>();
+    let arg_coercions = invocation_receipt.argument_coercions.clone();
     let mut resolution = MethodResolution {
         call: ResolvedCall {
+            invocation: Some(Box::new(invocation_receipt)),
             type_args: if selected.method_type_params.is_empty() {
                 Vec::new()
             } else {
@@ -9633,6 +9880,15 @@ fn resolve_same_class_call_with_type_args(
         for param in &mut resolution.params {
             param.ty = captures.restore(&param.ty);
         }
+        if let Some(receipt)=&mut resolution.call.invocation {
+            for (_,ty) in receipt.substitutions.iter_mut().chain(&mut receipt.owner_substitutions).chain(&mut receipt.caller_type_param_bounds){*ty=captures.restore(ty);}
+            for param in &mut receipt.instantiated_params {param.ty=captures.restore(&param.ty);}
+            for ty in &mut receipt.argument_targets {*ty=captures.restore(ty);}
+            for e in &mut receipt.argument_coercions {e.actual=captures.restore(&e.actual);e.target=captures.restore(&e.target);}
+            if let crate::java_ir::InvocationLayout::ExpandedVarargs{component_type,erased_component_type,..}=&mut receipt.layout {
+                *component_type=captures.restore(component_type);*erased_component_type=captures.restore(erased_component_type);
+            }
+        }
     }
     Ok(Some(resolution))
 }
@@ -9652,27 +9908,16 @@ fn deduplicated_effective_method_candidates<'a>(
     for method in candidates {
         let substitutions = receiver_type_substitutions(method, receiver_actual_ty, symbols);
         let substituted = substitute_method_symbol(method, &substitutions);
-        let key = method_signature_key_with_scope(&substituted, &scope_bounds);
+        let key = semantic_hierarchy_method_signature(&substituted, &scope_bounds, symbols);
         if let Some(&index) = indexes.get(&key) {
             let existing: &MethodSymbol = selected[index];
             let existing_substitutions =
                 receiver_type_substitutions(existing, receiver_actual_ty, symbols);
             let existing_effective = substitute_method_symbol(existing, &existing_substitutions);
-            // A Java interface inherits one contract for matching parameter
-            // signatures, with the most specific covariant return regardless
-            // of the parents' source order.
-            if java_type_assignable(
-                &substituted.return_type,
-                &existing_effective.return_type,
-                symbols,
-                external_facts,
-            ) && !java_type_assignable(
-                &existing_effective.return_type,
-                &substituted.return_type,
-                symbols,
-                external_facts,
-            ) {
-                selected[index] = method;
+            match effective_hierarchy_method_preference(&existing_effective, &substituted, symbols, external_facts) {
+                Some(true) => selected[index] = method,
+                Some(false) => {},
+                None => selected.push(method),
             }
         } else {
             indexes.insert(key, selected.len());
@@ -10231,111 +10476,13 @@ fn resolve_same_class_constructor(
         return Ok(None);
     }
 
-    let exact = candidates
-        .iter()
-        .copied()
-        .filter(|constructor| {
-            let substitutions =
-                constructor_type_substitutions(constructor, arg_types, symbols, constructed_type);
-            fixed_arity_exact_match(&constructor.params, arg_types, &substitutions)
-        })
-        .collect::<Vec<_>>();
-    let assignable = candidates
-        .iter()
-        .copied()
-        .filter(|constructor| {
-            let substitutions =
-                constructor_type_substitutions(constructor, arg_types, symbols, constructed_type);
-            if !constructor_arguments_respect_scope(
-                constructor,
-                arg_types,
-                &substitutions,
-                scope,
-                symbols,
-                external_facts,
-            ) {
-                return false;
-            }
-            callable_assignable_score(
-                &constructor.params,
-                arg_types,
-                symbols,
-                external_facts,
-                Some(&substitutions),
-            )
-            .is_some()
-        })
-        .collect::<Vec<_>>();
-    let best_assignable = best_constructor_match(
-        &candidates,
-        arg_types,
-        symbols,
-        external_facts,
-        constructed_type,
-        scope,
-    );
-
-    let selected = if let [one] = exact.as_slice() {
-        *one
-    } else if !exact.is_empty() {
-        return Err(format!(
-            "ambiguous constructor for argument types {:?}",
-            arg_types
-        ));
-    } else if let Some(one) = best_assignable {
-        one
-    } else if assignable.len() == 1 {
-        assignable[0]
-    } else if assignable.is_empty()
-        && candidates.len() == 1
-        && constructor_arguments_respect_scope(
-            candidates[0],
-            arg_types,
-            &constructor_type_substitutions(candidates[0], arg_types, symbols, constructed_type),
-            scope,
-            symbols,
-            external_facts,
-        )
-    {
-        candidates[0]
-    } else if assignable.is_empty() {
-        return Err(format!(
-            "no constructor matches argument types {:?}",
-            arg_types
-        ));
-    } else {
-        return Err(format!(
-            "ambiguous constructor for argument types {:?}",
-            arg_types
-        ));
-    };
-
-    let substitutions =
-        constructor_type_substitutions(selected, arg_types, symbols, constructed_type);
-    let params = selected
-        .params
-        .iter()
-        .map(|param| Param {
-            name: param.name.clone(),
-            source_name: param.source_name.clone(),
-            ty: substitute_method_type_variables(&param.ty, &substitutions),
-            is_varargs: param.is_varargs,
-            binding: param.binding.clone(),
-        })
-        .collect::<Vec<_>>();
-    let param_types = params
-        .iter()
-        .map(|param| param.ty.clone())
-        .collect::<Vec<_>>();
-    let arg_coercions = java_coercion_evidence_for_params(
-        &selected.params,
-        &param_types,
-        arg_types,
-        symbols,
-        external_facts,
-    );
-
+    let Some((selected, invocation_receipt)) = invocation::constructors(
+        &candidates, arg_types, symbols, external_facts, constructed_type, scope,
+    )? else { return Err(format!("no constructor matches argument types {arg_types:?}")); };
+    let arg_coercions = invocation_receipt.argument_coercions.clone();
+    let selected_params=invocation_receipt.instantiated_params.clone();
     Ok(Some(ResolvedConstructor {
+        invocation: Some(Box::new(invocation_receipt)),
         declaring_type: selected.declaring_type.clone(),
         rust_name: selected.rust_name.clone(),
         constructed_type: constructed_type
@@ -10344,7 +10491,7 @@ fn resolve_same_class_constructor(
                 name: selected.declaring_type.clone(),
                 args: Vec::new(),
             }),
-        params: selected.params.clone(),
+        params: selected_params,
         arg_coercions,
     }))
 }
@@ -10360,6 +10507,7 @@ fn resolve_anonymous_class_constructor(
 ) -> Result<Option<ResolvedConstructor>, String> {
     match symbols.source_type_kind(target_name) {
         Some(TypeKind::Interface) if arg_types.is_empty() => Ok(Some(ResolvedConstructor {
+            invocation: None,
             declaring_type: symbols.source_type_name(target_name).to_string(),
             rust_name: "anonymous".to_string(),
             constructed_type: JavaType::Named {
@@ -10635,138 +10783,6 @@ fn scoped_type_arguments_are_compatible(
     }
 }
 
-fn best_method_match_with_type_args<'a>(
-    candidates: &[&'a MethodSymbol],
-    arg_types: &[JavaType],
-    symbols: &ProgramSymbols,
-    external_facts: &FactSet,
-    receiver_actual_ty: Option<&JavaType>,
-    scope: &TypeEnv,
-    explicit_type_args: &[JavaType],
-) -> Option<&'a MethodSymbol> {
-    let scored = candidates
-        .iter()
-        .filter_map(|method| {
-            let substitutions = method_call_type_substitutions_with_explicit(
-                method,
-                arg_types,
-                receiver_actual_ty,
-                symbols,
-                scope,
-                explicit_type_args,
-            );
-            if !method_arguments_satisfy_contract(
-                method,
-                arg_types,
-                &substitutions,
-                scope,
-                symbols,
-                external_facts,
-            ) {
-                return None;
-            }
-            let param_types = method
-                .params
-                .iter()
-                .map(|param| substitute_method_type_variables(&param.ty, &substitutions))
-                .collect::<Vec<_>>();
-            callable_match_score(
-                &method.params,
-                &param_types,
-                arg_types,
-                symbols,
-                external_facts,
-            )
-            .map(|score| (*method, score, param_types))
-        })
-        .collect::<Vec<_>>();
-    select_best_callable(scored, arg_types, symbols, external_facts)
-}
-
-fn best_constructor_match<'a>(
-    candidates: &[&'a ConstructorSymbol],
-    arg_types: &[JavaType],
-    symbols: &ProgramSymbols,
-    external_facts: &FactSet,
-    constructed_type: Option<&JavaType>,
-    scope: &TypeEnv,
-) -> Option<&'a ConstructorSymbol> {
-    let scored = candidates
-        .iter()
-        .filter_map(|constructor| {
-            let substitutions =
-                constructor_type_substitutions(constructor, arg_types, symbols, constructed_type);
-            if !constructor_arguments_respect_scope(
-                constructor,
-                arg_types,
-                &substitutions,
-                scope,
-                symbols,
-                external_facts,
-            ) {
-                return None;
-            }
-            let param_types = constructor
-                .params
-                .iter()
-                .map(|param| substitute_method_type_variables(&param.ty, &substitutions))
-                .collect::<Vec<_>>();
-            callable_match_score(
-                &constructor.params,
-                &param_types,
-                arg_types,
-                symbols,
-                external_facts,
-            )
-            .map(|score| (*constructor, score, param_types))
-        })
-        .collect::<Vec<_>>();
-    select_best_callable(scored, arg_types, symbols, external_facts)
-}
-
-/// Share the final specificity comparison between method and constructor
-/// overloads. Equal conversion costs do not imply ambiguity when exactly one
-/// instantiated parameter list is strictly narrower than every other one.
-fn select_best_callable<'a, T>(
-    mut scored: Vec<(&'a T, u32, Vec<JavaType>)>,
-    arg_types: &[JavaType],
-    symbols: &ProgramSymbols,
-    external_facts: &FactSet,
-) -> Option<&'a T> {
-    let best_score = scored.iter().map(|(_, score, _)| *score).min()?;
-    scored.retain(|(_, score, _)| *score == best_score);
-    if scored.len() == 1 {
-        return Some(scored[0].0);
-    }
-    // Unknown receiver/call results are not proof of applicability. Do not
-    // manufacture a target merely because one overload has a narrower type.
-    if arg_types
-        .iter()
-        .any(type_contains_unresolved_overload_evidence)
-    {
-        return None;
-    }
-    scored
-        .iter()
-        .enumerate()
-        .find_map(|(index, (callable, _, params))| {
-            scored
-                .iter()
-                .enumerate()
-                .all(|(other_index, (_, _, other_params))| {
-                    index == other_index
-                        || (params.len() == other_params.len()
-                            && params.iter().zip(other_params).all(|(param, other)| {
-                                java_type_assignable(param, other, symbols, external_facts)
-                            })
-                            && params.iter().zip(other_params).any(|(param, other)| {
-                                !java_type_assignable(other, param, symbols, external_facts)
-                            }))
-                })
-                .then_some(*callable)
-        })
-}
-
 fn type_contains_unresolved_overload_evidence(ty: &JavaType) -> bool {
     match ty {
         JavaType::Unknown(name) => name != "null",
@@ -10897,67 +10913,7 @@ fn callable_applicability_report(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) -> OverloadApplicabilityReport {
-    if !params.last().is_some_and(|param| param.is_varargs) {
-        return fixed_arity_applicability_report(param_types, arg_types, symbols, external_facts);
-    }
-
-    if arg_types.len() < params.len().saturating_sub(1) {
-        return OverloadApplicabilityReport {
-            mode: None,
-            score: None,
-            arguments: Vec::new(),
-            rejections: vec![OverloadRejectionReason::ArityMismatch {
-                expected: params.len().saturating_sub(1),
-                actual: arg_types.len(),
-                varargs: true,
-            }],
-        };
-    }
-
-    if params.len() == arg_types.len() {
-        let fixed =
-            fixed_arity_applicability_report(param_types, arg_types, symbols, external_facts);
-        if fixed.is_applicable() {
-            return fixed;
-        }
-    }
-
-    let fixed_count = params.len().saturating_sub(1);
-    let JavaType::Array(vararg_element) = &param_types[fixed_count] else {
-        return OverloadApplicabilityReport {
-            mode: None,
-            score: None,
-            arguments: Vec::new(),
-            rejections: vec![OverloadRejectionReason::MissingVarargsArrayParam],
-        };
-    };
-    let mut report = fixed_arity_prefix_applicability_report(
-        &param_types[..fixed_count],
-        &arg_types[..fixed_count],
-        symbols,
-        external_facts,
-        OverloadApplicabilityMode::VariableArity,
-    );
-    if !report.rejections.is_empty() {
-        return report;
-    }
-    for (offset, arg_ty) in arg_types[fixed_count..].iter().enumerate() {
-        let arg_index = fixed_count + offset;
-        push_argument_applicability(
-            &mut report,
-            arg_index,
-            arg_ty,
-            vararg_element,
-            symbols,
-            external_facts,
-        );
-    }
-    if report.rejections.is_empty() {
-        let total = report.arguments.iter().map(|arg| arg.score).sum::<u32>() + 5;
-        report.score = Some(total);
-    }
-
-    report
+    invocation::report(params, param_types, arg_types, symbols, external_facts)
 }
 
 fn java_coercion_evidence_for_params(
@@ -11017,6 +10973,57 @@ fn overload_match_score(
         .sum()
 }
 
+// A source declaration's canonical, binary and emitted aliases share the
+// ProgramSymbols owner key. External alias expansion is never source identity.
+fn same_resolved_nominal_owner(actual: &str, target: &str, symbols: &ProgramSymbols) -> bool {
+    let actual_source = symbols.source_type_kind(actual).is_some();
+    let target_source = symbols.source_type_kind(target).is_some();
+    if actual_source || target_source {
+        return actual_source && target_source
+            && symbols.source_type_name(actual) == symbols.source_type_name(target);
+    }
+    crate::facts::external_type_name_matches(actual, target)
+}
+
+// Explicit adapter overrides may describe a source owner. ProgramSymbols
+// provides its alias identity when available. A capability-only endpoint has
+// no declaration alias receipt, so preserve exact spelling instead of using
+// the broad external alias index to equate two different source owners.
+fn explicit_adapter_endpoint_matches(
+    actual: &str, declared: &str, symbols: &ProgramSymbols, facts: &FactSet,
+) -> bool {
+    if symbols.source_type_kind(actual).is_some() || symbols.source_type_kind(declared).is_some() {
+        return same_resolved_nominal_owner(actual, declared, symbols);
+    }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if effective.has_parsed_source_type_capability_for_name(actual)
+        || effective.has_parsed_source_type_capability_for_name(declared) {
+        return actual == declared;
+    }
+    crate::facts::external_type_name_matches(actual, declared)
+}
+
+fn allows_native_owner(name: &str, symbols: &ProgramSymbols, facts: &FactSet) -> bool {
+    symbols.source_type_kind(name).is_none()
+        && crate::effective_facts::EffectiveFacts::new(facts)
+            .allows_platform_hierarchy_fallback(name)
+}
+
+fn native_boxed_primitive_type(name: &str, symbols: &ProgramSymbols, facts: &FactSet) -> Option<PrimitiveType> {
+    allows_native_owner(name, symbols, facts)
+        .then(|| crate::stdlib::boxed_primitive_type(name.strip_prefix("java.lang.").unwrap_or(name)))
+        .flatten()
+}
+
+fn native_subtype_matches(actual: &str, target: &str, symbols: &ProgramSymbols, facts: &FactSet) -> bool {
+    allows_native_owner(actual, symbols, facts) && allows_native_owner(target, symbols, facts)
+        && crate::stdlib::is_known_java_subtype(actual, target)
+}
+
+fn native_object_target(name: &str, symbols: &ProgramSymbols, facts: &FactSet) -> bool {
+    matches!(name, "Object" | "java.lang.Object") && allows_native_owner(name, symbols, facts)
+}
+
 fn java_type_applicability(
     actual: &JavaType,
     target: &JavaType,
@@ -11028,7 +11035,7 @@ fn java_type_applicability(
     if actual == target || crate::native_jdk_string::same_default_backend_owner(actual, target, &crate::effective_facts::EffectiveFacts::new(external_facts)) {
         return Ok((OverloadArgumentConversion::Exact, 0));
     }
-    if array_reference_widens_to(actual, target, symbols) {
+    if array_reference_widens_to(actual, target, symbols, external_facts) {
         return Ok((OverloadArgumentConversion::ReferenceWidening, 60));
     }
     match (actual, target) {
@@ -11038,7 +11045,7 @@ fn java_type_applicability(
                 args: actual_args,
             },
             JavaType::Named { name: target, .. },
-        ) if actual_args.is_empty() && is_method_type_variable(actual_name, None) => {
+        ) if actual_args.is_empty() && symbols.source_type_kind(actual_name).is_none() && is_method_type_variable(actual_name, None) => {
             let score = if crate::stdlib::is_known_structural_reference_target(target) {
                 45
             } else {
@@ -11047,7 +11054,7 @@ fn java_type_applicability(
             Ok((OverloadArgumentConversion::GenericInference, score))
         }
         (_, JavaType::Named { name, args })
-            if args.is_empty() && is_method_type_variable(name, None) =>
+            if args.is_empty() && symbols.source_type_kind(name).is_none() && is_method_type_variable(name, None) =>
         {
             Ok((
                 OverloadArgumentConversion::GenericInference,
@@ -11069,31 +11076,21 @@ fn java_type_applicability(
                 .ok_or_else(|| argument_type_mismatch(&actual_java, &target_java))
         }
         (JavaType::Primitive(actual), JavaType::Named { name: target, .. }) => {
-            if target == "Object" {
+            if native_object_target(target, symbols, external_facts) {
                 Ok((OverloadArgumentConversion::BoxingWidening, 70))
-            } else if target == "Number" {
+            } else if matches!(target.as_str(), "Number" | "java.lang.Number") && allows_native_owner(target, symbols, external_facts) {
                 primitive_can_box_to_number(*actual)
                     .then_some((OverloadArgumentConversion::BoxingWidening, 65))
                     .ok_or_else(|| argument_type_mismatch(&actual_java, &target_java))
             } else {
-                crate::stdlib::boxed_primitive_type(target)
-                    .and_then(|target| {
-                        primitive_widening_distance(*actual, target).map(|distance| {
-                            (
-                                if distance == 0 {
-                                    OverloadArgumentConversion::Boxing
-                                } else {
-                                    OverloadArgumentConversion::BoxingWidening
-                                },
-                                2 + u32::from(distance),
-                            )
-                        })
-                    })
+                native_boxed_primitive_type(target, symbols, external_facts)
+                    .filter(|target| *actual == *target)
+                    .map(|_| (OverloadArgumentConversion::Boxing, 2))
                     .ok_or_else(|| argument_type_mismatch(&actual_java, &target_java))
             }
         }
         (JavaType::Named { name: actual, .. }, JavaType::Primitive(target)) => {
-            crate::stdlib::boxed_primitive_type(actual)
+            native_boxed_primitive_type(actual, symbols, external_facts)
                 .and_then(|actual| {
                     primitive_widening_distance(actual, *target).map(|distance| {
                         (
@@ -11104,14 +11101,14 @@ fn java_type_applicability(
                 })
                 .ok_or_else(|| argument_type_mismatch(&actual_java, &target_java))
         }
-        (JavaType::Named { .. }, JavaType::Named { name, .. }) if name == "Object" => {
+        (JavaType::Named { .. }, JavaType::Named { name, .. }) if native_object_target(name, symbols, external_facts) => {
             Ok((OverloadArgumentConversion::ReferenceWidening, 60))
         }
-        (JavaType::String, JavaType::Named { name, .. }) if name == "Object" => {
+        (JavaType::String, JavaType::Named { name, .. }) if native_object_target(name, symbols, external_facts) => {
             Ok((OverloadArgumentConversion::ReferenceWidening, 60))
         }
         (JavaType::String, JavaType::Named { name, .. }) => {
-            crate::stdlib::is_known_java_subtype("String", name)
+            native_subtype_matches("java.lang.String", name, symbols, external_facts)
                 .then_some((OverloadArgumentConversion::ReferenceWidening, 10))
                 .ok_or_else(|| argument_type_mismatch(&actual_java, &target_java))
         }
@@ -11227,6 +11224,7 @@ fn fixed_arity_prefix_applicability_report(
 ) -> OverloadApplicabilityReport {
     if param_types.len() != arg_types.len() {
         return OverloadApplicabilityReport {
+            phase: None,
             mode: None,
             score: None,
             arguments: Vec::new(),
@@ -11238,6 +11236,7 @@ fn fixed_arity_prefix_applicability_report(
         };
     }
     let mut report = OverloadApplicabilityReport {
+        phase: None,
         mode: Some(mode),
         score: None,
         arguments: Vec::new(),
@@ -11317,11 +11316,12 @@ fn array_reference_widens_to(
     actual: &JavaType,
     target: &JavaType,
     symbols: &ProgramSymbols,
+    external_facts: &FactSet,
 ) -> bool {
     matches!(actual, JavaType::Array(_))
         && matches!(target, JavaType::Named { name, args } if args.is_empty()
             && matches!(name.as_str(), "Object" | "java.lang.Object" | "Cloneable" | "java.lang.Cloneable" | "Serializable" | "java.io.Serializable")
-            && symbols.source_type_kind(name).is_none())
+            && allows_native_owner(name, symbols, external_facts))
 }
 
 fn java_type_match_score(
@@ -11333,7 +11333,7 @@ fn java_type_match_score(
     if actual == target || crate::native_jdk_string::same_default_backend_owner(actual, target, &crate::effective_facts::EffectiveFacts::new(external_facts)) {
         return Some(0);
     }
-    if array_reference_widens_to(actual, target, symbols) {
+    if array_reference_widens_to(actual, target, symbols, external_facts) {
         return Some(60);
     }
     // Fixed JDK Comparable<Self> supertypes have no type arguments on the
@@ -11368,7 +11368,7 @@ fn java_type_match_score(
                 args: actual_args,
             },
             JavaType::Named { name: target, .. },
-        ) if actual_args.is_empty() && is_method_type_variable(actual_name, None) => {
+        ) if actual_args.is_empty() && symbols.source_type_kind(actual_name).is_none() && is_method_type_variable(actual_name, None) => {
             if crate::stdlib::is_known_structural_reference_target(target) {
                 Some(45)
             } else {
@@ -11376,7 +11376,7 @@ fn java_type_match_score(
             }
         }
         (_, JavaType::Named { name, args })
-            if args.is_empty() && is_method_type_variable(name, None) =>
+            if args.is_empty() && symbols.source_type_kind(name).is_none() && is_method_type_variable(name, None) =>
         {
             Some(if matches!(actual, JavaType::Primitive(_)) {
                 65
@@ -11388,26 +11388,25 @@ fn java_type_match_score(
             primitive_widening_distance(*actual, *target).map(|distance| 1 + u32::from(distance))
         }
         (JavaType::Primitive(actual), JavaType::Named { name: target, .. }) => {
-            if target == "Object" {
+            if native_object_target(target, symbols, external_facts) {
                 Some(70)
-            } else if target == "Number" {
+            } else if matches!(target.as_str(), "Number" | "java.lang.Number") && allows_native_owner(target, symbols, external_facts) {
                 primitive_can_box_to_number(*actual).then_some(65)
             } else {
-                crate::stdlib::boxed_primitive_type(target).and_then(|target| {
-                    primitive_widening_distance(*actual, target)
-                        .map(|distance| 2 + u32::from(distance))
-                })
+                native_boxed_primitive_type(target, symbols, external_facts)
+                    .filter(|target| *actual == *target)
+                    .map(|_| 2)
             }
         }
         (JavaType::Named { name: actual, .. }, JavaType::Primitive(target)) => {
-            crate::stdlib::boxed_primitive_type(actual).and_then(|actual| {
+            native_boxed_primitive_type(actual, symbols, external_facts).and_then(|actual| {
                 primitive_widening_distance(actual, *target).map(|distance| 2 + u32::from(distance))
             })
         }
-        (JavaType::Named { .. }, JavaType::Named { name, .. }) if name == "Object" => Some(60),
-        (JavaType::String, JavaType::Named { name, .. }) if name == "Object" => Some(60),
+        (JavaType::Named { .. }, JavaType::Named { name, .. }) if native_object_target(name, symbols, external_facts) => Some(60),
+        (JavaType::String, JavaType::Named { name, .. }) if native_object_target(name, symbols, external_facts) => Some(60),
         (JavaType::String, JavaType::Named { name, .. }) => {
-            crate::stdlib::is_known_java_subtype("String", name).then_some(10)
+            native_subtype_matches("java.lang.String", name, symbols, external_facts).then_some(10)
         }
         (JavaType::Array(actual_inner), JavaType::Array(target_inner)) => {
             if !array_component_conversion_allowed(actual_inner, target_inner) {
@@ -11482,29 +11481,46 @@ fn named_reference_match_score(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) -> Option<u32> {
-    if actual == target {
+    if actual == target || (symbols.source_type_kind(actual).is_some()
+        && same_resolved_nominal_owner(actual, target, symbols)) {
         return generic_arguments_match_score(actual_args, target_args, symbols, external_facts);
     }
 
-    if crate::facts::external_type_name_matches(actual, target) {
+    if same_resolved_nominal_owner(actual, target, symbols) {
         return generic_arguments_match_score(actual_args, target_args, symbols, external_facts)
             .map(|score| score + 1);
     }
 
-    if target == "Enum" && symbols.is_source_enum_type(actual) {
+    if matches!(target, "Enum" | "java.lang.Enum") && allows_native_owner(target, symbols, external_facts) && symbols.is_source_enum_type(actual) {
         return generic_arguments_match_score(actual_args, target_args, symbols, external_facts)
             .or_else(|| target_args.iter().all(is_unbounded_wildcard).then_some(12));
     }
 
-    if crate::stdlib::is_known_single_arg_generic_supertype(actual, target) {
+    if allows_native_owner(actual, symbols, external_facts)
+        && allows_native_owner(target, symbols, external_facts)
+        && crate::stdlib::is_known_single_arg_generic_supertype(actual, target) {
         return generic_supertype_match_score(actual_args, target_args, symbols, external_facts)
             .map(|score| 10 + score);
     }
 
-    if external_facts
-        .external_conversion_adapter_for(actual, target)
-        .is_some()
-        || crate::external_packs::external_conversion_adapter_for(actual, target).is_some()
+    if external_facts.external_conversion_adapter_for(actual, target)
+        .is_some_and(|adapter| {
+            if adapter.provenance == crate::facts::FactProvenance::UserOverride {
+                explicit_adapter_endpoint_matches(actual, &adapter.from_type, symbols, external_facts)
+                    && explicit_adapter_endpoint_matches(target, &adapter.to_type, symbols, external_facts)
+            } else {
+                // Builtin adapter declarations live in their external
+                // namespace. Source declarations cannot capture an actual
+                // endpoint, nor reinterpret a builtin's short metadata name.
+                allows_native_owner(actual, symbols, external_facts)
+                    && allows_native_owner(target, symbols, external_facts)
+                    && crate::facts::external_type_name_matches(actual, &adapter.from_type)
+                    && crate::facts::external_type_name_matches(target, &adapter.to_type)
+            }
+        })
+        || (allows_native_owner(actual, symbols, external_facts)
+            && allows_native_owner(target, symbols, external_facts)
+            && crate::external_packs::external_conversion_adapter_for(actual, target).is_some())
     {
         return generic_arguments_match_score(actual_args, target_args, symbols, external_facts)
             .map(|score| 20 + score);
@@ -11543,7 +11559,7 @@ fn named_reference_match_score(
         );
     }
 
-    crate::stdlib::is_known_java_subtype(actual, target).then(|| {
+    native_subtype_matches(actual, target, symbols, external_facts).then(|| {
         generic_arguments_match_score(actual_args, target_args, symbols, external_facts)
             .unwrap_or(10)
     })
@@ -11591,24 +11607,24 @@ fn generic_argument_match_score(
     symbols: &ProgramSymbols,
     external_facts: &FactSet,
 ) -> Option<u32> {
-    if actual == target {
+    if actual == target || crate::native_jdk_string::same_default_backend_owner(
+        actual, target, &crate::effective_facts::EffectiveFacts::new(external_facts)) {
         return Some(0);
     }
     match (actual, target) {
         (JavaType::Primitive(actual), JavaType::Named { name: target, .. }) => {
-            if target == "Object" {
+            if native_object_target(target, symbols, external_facts) {
                 Some(70)
-            } else if target == "Number" {
+            } else if matches!(target.as_str(), "Number" | "java.lang.Number") && allows_native_owner(target, symbols, external_facts) {
                 primitive_can_box_to_number(*actual).then_some(65)
             } else {
-                crate::stdlib::boxed_primitive_type(target).and_then(|target| {
-                    primitive_widening_distance(*actual, target)
-                        .map(|distance| 2 + u32::from(distance))
-                })
+                native_boxed_primitive_type(target, symbols, external_facts)
+                    .filter(|target| *actual == *target)
+                    .map(|_| 2)
             }
         }
         (JavaType::Named { name: actual, .. }, JavaType::Primitive(target)) => {
-            crate::stdlib::boxed_primitive_type(actual).and_then(|actual| {
+            native_boxed_primitive_type(actual, symbols, external_facts).and_then(|actual| {
                 primitive_widening_distance(actual, *target).map(|distance| 2 + u32::from(distance))
             })
         }
@@ -11641,12 +11657,12 @@ fn generic_argument_match_score(
                 name: target_name,
                 args: target_args,
             },
-        ) if crate::facts::external_type_name_matches(actual_name, target_name) => {
+        ) if same_resolved_nominal_owner(actual_name, target_name, symbols) => {
             generic_arguments_match_score(actual_args, target_args, symbols, external_facts)
                 .map(|score| score + 2)
         }
         (_, JavaType::Named { name, args })
-            if args.is_empty() && is_method_type_variable(name, None) =>
+            if args.is_empty() && symbols.source_type_kind(name).is_none() && is_method_type_variable(name, None) =>
         {
             Some(if matches!(actual, JavaType::Primitive(_)) {
                 45
@@ -14011,6 +14027,317 @@ mod tests {
             method.return_type,
             crate::parser::parse_type("java.lang.Object")
         );
+    }
+
+    // Real parsed source fixtures exercise the same resolver/public callable
+    // selection path as the independent javac-checked constructor probe.
+    fn owner_identity_fixture_new(source: &str) -> Option<crate::java_ir::ResolvedConstructor> {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let resolved = super::resolve_program_with_source_program_and_facts(
+            &parsed.program, parsed.diagnostics.clone(), &parsed.program, &facts);
+        let mut owners = resolved.program.types.iter().filter(|ty| ty.name == "Probe"
+            || ty.source_names.as_ref().is_some_and(|n| n.canonical == "p.Probe"));
+        let owner = owners.next().expect("fixture Probe owner");
+        assert!(owners.next().is_none());
+        let mut methods = owner.members.iter().filter_map(|member| match member {
+            crate::java_ir::Member::Method(method) if method.name == "make" => Some(method), _ => None,
+        });
+        let method = methods.next().expect("fixture make method");
+        assert!(methods.next().is_none());
+        let [crate::java_ir::Stmt::Return(Some(crate::java_ir::Expr::New { resolved, .. }))] =
+            method.body.as_ref().expect("fixture method body").statements.as_slice()
+            else { panic!("fixture must directly return constructor expression") };
+        resolved.clone()
+    }
+
+    #[test]
+    fn resolver_owner_identity_constructor_matrix_keeps_aliases_and_rejects_shadows() {
+        let fixtures = [
+            ("collection_exact", include_str!("../tests/fixtures/resolver_owner_identity/collection_exact.java"), true),
+            ("list_alias_0", include_str!("../tests/fixtures/resolver_owner_identity/list_alias_0.java"), true),
+            ("list_alias_1", include_str!("../tests/fixtures/resolver_owner_identity/list_alias_1.java"), true),
+            ("list_alias_2", include_str!("../tests/fixtures/resolver_owner_identity/list_alias_2.java"), true),
+            ("list_alias_3", include_str!("../tests/fixtures/resolver_owner_identity/list_alias_3.java"), true),
+            ("list_collection_00", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_00.java"), true),
+            ("list_collection_01", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_01.java"), true),
+            ("list_collection_10", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_10.java"), true),
+            ("list_collection_11", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_11.java"), true),
+            ("list_collection_mixed_elements", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_mixed_elements.java"), true),
+            ("list_collection_qualified_elements", include_str!("../tests/fixtures/resolver_owner_identity/list_collection_qualified_elements.java"), true),
+            ("map_alias_0", include_str!("../tests/fixtures/resolver_owner_identity/map_alias_0.java"), true),
+            ("map_alias_1", include_str!("../tests/fixtures/resolver_owner_identity/map_alias_1.java"), true),
+            ("map_alias_2", include_str!("../tests/fixtures/resolver_owner_identity/map_alias_2.java"), true),
+            ("map_alias_3", include_str!("../tests/fixtures/resolver_owner_identity/map_alias_3.java"), true),
+            ("map_qualified_exact", include_str!("../tests/fixtures/resolver_owner_identity/map_qualified_exact.java"), true),
+            ("negative_arity", include_str!("../tests/fixtures/resolver_owner_identity/negative_arity.java"), false),
+            ("negative_invariant_list", include_str!("../tests/fixtures/resolver_owner_identity/negative_invariant_list.java"), false),
+            ("negative_invariant_map", include_str!("../tests/fixtures/resolver_owner_identity/negative_invariant_map.java"), false),
+            ("negative_shadow_generic", include_str!("../tests/fixtures/resolver_owner_identity/negative_shadow_generic.java"), false),
+            ("negative_shadow_scalar", include_str!("../tests/fixtures/resolver_owner_identity/negative_shadow_scalar.java"), false),
+            ("qualified_list_alias", include_str!("../tests/fixtures/resolver_owner_identity/qualified_list_alias.java"), true),
+            ("scalar_alias_0", include_str!("../tests/fixtures/resolver_owner_identity/scalar_alias_0.java"), true),
+            ("scalar_alias_1", include_str!("../tests/fixtures/resolver_owner_identity/scalar_alias_1.java"), true),
+            ("scalar_alias_2", include_str!("../tests/fixtures/resolver_owner_identity/scalar_alias_2.java"), true),
+            ("scalar_alias_3", include_str!("../tests/fixtures/resolver_owner_identity/scalar_alias_3.java"), true),
+            ("shadow_generic_valid", include_str!("../tests/fixtures/resolver_owner_identity/shadow_generic_valid.java"), true),
+            ("shadow_native_generic_valid", include_str!("../tests/fixtures/resolver_owner_identity/shadow_native_generic_valid.java"), true),
+            ("shadow_scalar_valid", include_str!("../tests/fixtures/resolver_owner_identity/shadow_scalar_valid.java"), true),
+            ("string_charsequence_00", include_str!("../tests/fixtures/resolver_owner_identity/string_charsequence_00.java"), true),
+            ("string_charsequence_01", include_str!("../tests/fixtures/resolver_owner_identity/string_charsequence_01.java"), true),
+            ("string_charsequence_10", include_str!("../tests/fixtures/resolver_owner_identity/string_charsequence_10.java"), true),
+            ("string_charsequence_11", include_str!("../tests/fixtures/resolver_owner_identity/string_charsequence_11.java"), true),
+            ("source_list_shadow_negative", include_str!("../tests/fixtures/resolver_owner_identity/source_list_shadow_negative.java"), false),
+            ("source_integer_shadow_negative", include_str!("../tests/fixtures/resolver_owner_identity/source_integer_shadow_negative.java"), false),
+            ("source_string_charsequence_shadow_negative", include_str!("../tests/fixtures/resolver_owner_identity/source_string_charsequence_shadow_negative.java"), false),
+            ("real_source_implements_native_positive", include_str!("../tests/fixtures/resolver_owner_identity/real_source_implements_native_positive.java"), true),
+            ("distinct_nested_source_owner_negative", include_str!("../tests/fixtures/resolver_owner_identity/distinct_nested_source_owner_negative.java"), false),
+            ("same_nested_source_owner_alias_positive", include_str!("../tests/fixtures/resolver_owner_identity/same_nested_source_owner_alias_positive.java"), true),
+            ("wildcard_extends_positive", include_str!("../tests/fixtures/resolver_owner_identity/wildcard_extends_positive.java"), true),
+            ("wildcard_super_positive", include_str!("../tests/fixtures/resolver_owner_identity/wildcard_super_positive.java"), true),
+            ("wildcard_super_negative", include_str!("../tests/fixtures/resolver_owner_identity/wildcard_super_negative.java"), false),
+            ("implicit_object_positive", include_str!("../tests/fixtures/resolver_owner_identity/implicit_object_positive.java"), true),
+        ];
+        for (name, source, applicable) in fixtures {
+            assert_eq!(owner_identity_fixture_new(source).is_some(), applicable, "{name}");
+        }
+        // The wrong List<p.String> overload is cheaper under broad leaf-name
+        // alias matching; assert the actual selected signature, not just Some.
+        let selected = owner_identity_fixture_new(include_str!("../tests/fixtures/resolver_owner_identity/shadow_native_generic_valid.java")).unwrap();
+        assert_eq!(selected.rust_name, "new_collection");
+        let crate::java_ir::JavaType::Named { name, args } = &selected.params[0].ty else { panic!("selected collection signature") };
+        assert!(matches!(name.as_str(), "Collection" | "java.util.Collection"));
+        assert_eq!(args.len(), 1);
+        assert!(crate::native_jdk_string::same_default_backend_owner(&args[0], &crate::java_ir::JavaType::String,
+            &crate::effective_facts::EffectiveFacts::new(&crate::stdlib::rust_stdlib_signature_facts())));
+    }
+
+    #[test]
+    fn resolver_owner_identity_invariant_arguments_use_guarded_native_string_owner() {
+        use super::*;
+        let source = source_symbols_from_program(&crate::parser::parse_java_source("class Empty {}").program);
+        let normal = crate::stdlib::rust_stdlib_signature_facts();
+        let intrinsic = JavaType::Named {name:"List".into(), args:vec![JavaType::String]};
+        let qualified = JavaType::Named {name:"java.util.List".into(), args:vec![JavaType::Named {name:"java.lang.String".into(),args:vec![]}]};
+        assert!(java_type_match_score(&intrinsic, &qualified, &source.symbols, &normal).is_some());
+        assert!(java_type_applicability(&qualified, &intrinsic, &source.symbols, &normal).is_ok());
+        let mut custom = normal.clone();
+        custom.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name:"java.lang.String".into(),rust_type_name:"CustomString".into(),reference_identity_method:None,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(java_type_match_score(&intrinsic, &qualified, &source.symbols, &custom).is_none());
+        assert!(java_type_applicability(&qualified, &intrinsic, &source.symbols, &custom).is_err());
+        let sequence = JavaType::Named {name:"List".into(), args:vec![JavaType::Named {name:"java.lang.CharSequence".into(),args:vec![]}]};
+        assert!(java_type_match_score(&intrinsic, &sequence, &source.symbols, &normal).is_none(), "invariance is not widening");
+        assert!(generic_argument_match_score(&JavaType::String, &crate::parser::parse_type("java.lang.String"), &source.symbols, &normal).is_some());
+        assert!(generic_argument_match_score(&JavaType::String, &crate::parser::parse_type("java.lang.String"), &source.symbols, &custom).is_none());
+    }
+
+    #[test]
+    fn resolver_owner_identity_public_pipeline_selects_native_collection_over_source_string_list() {
+        let translation = crate::translate_source(include_str!("../tests/fixtures/resolver_owner_identity/shadow_native_generic_valid.java"));
+        assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+        let mut implementations = translation.rust.split("impl Probe {")
+            .skip(1).filter(|implementation| implementation.contains("pub fn make("));
+        let implementation = implementations.next().expect("actual source Probe.make implementation");
+        assert!(implementations.next().is_none(), "unique source make owner");
+        let method = implementation.split("pub fn make(").nth(1).unwrap();
+        assert!(method.contains("Target::new_collection("));
+        assert!(!method.contains("Target::new_list("));
+    }
+
+    #[test]
+    fn resolver_owner_identity_boxing_never_widens_primitive_before_wrapper() {
+        use super::*;
+        let source = source_symbols_from_program(&crate::parser::parse_java_source("class Empty {}").program);
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        for (primitive, wrapper) in [
+            (PrimitiveType::Boolean,"Boolean"),(PrimitiveType::Byte,"Byte"),
+            (PrimitiveType::Short,"Short"),(PrimitiveType::Char,"Character"),
+            (PrimitiveType::Int,"Integer"),(PrimitiveType::Long,"Long"),
+            (PrimitiveType::Float,"Float"),(PrimitiveType::Double,"Double"),
+        ] {
+            for name in [wrapper.to_string(),format!("java.lang.{wrapper}")] {
+                let actual = JavaType::Primitive(primitive);
+                let target = JavaType::Named {name,args:vec![]};
+                assert_eq!(java_type_applicability(&actual,&target,&source.symbols,&facts).unwrap().0,OverloadArgumentConversion::Boxing);
+                assert!(java_type_match_score(&actual,&target,&source.symbols,&facts).is_some());
+                assert!(generic_argument_match_score(&actual,&target,&source.symbols,&facts).is_some());
+            }
+        }
+        for (primitive, wrapper) in [
+            (PrimitiveType::Byte,"Integer"),(PrimitiveType::Short,"Integer"),
+            (PrimitiveType::Char,"Integer"),(PrimitiveType::Int,"Long"),
+            (PrimitiveType::Long,"Float"),(PrimitiveType::Float,"Double"),
+        ] {
+            for name in [wrapper.to_string(),format!("java.lang.{wrapper}")] {
+                let actual = JavaType::Primitive(primitive);
+                let target = JavaType::Named {name,args:vec![]};
+                assert!(java_type_applicability(&actual,&target,&source.symbols,&facts).is_err(),"{actual:?} -> {target:?}");
+                assert!(java_type_match_score(&actual,&target,&source.symbols,&facts).is_none());
+                assert!(generic_argument_match_score(&actual,&target,&source.symbols,&facts).is_none());
+            }
+        }
+        // Java allows unboxing followed by widening, independently of the
+        // forbidden primitive-widen-then-box path above.
+        for name in ["Integer","java.lang.Integer"] {
+            let actual = JavaType::Named {name:name.into(),args:vec![]};
+            let target = JavaType::Primitive(PrimitiveType::Long);
+            assert!(java_type_applicability(&actual,&target,&source.symbols,&facts).is_ok());
+            assert!(java_type_match_score(&actual,&target,&source.symbols,&facts).is_some());
+            assert!(generic_argument_match_score(&actual,&target,&source.symbols,&facts).is_some());
+        }
+    }
+
+    #[test]
+    fn resolver_owner_identity_boxing_constructor_selection_keeps_object_and_number() {
+        use crate::java_ir::JavaType;
+        let fixtures = [
+            ("boxing_int_long_object_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_long_object_short.java"),Some("Object")),
+            ("boxing_int_long_object_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_long_object_qualified.java"),Some("Object")),
+            ("boxing_byte_integer_object_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_byte_integer_object_short.java"),Some("Object")),
+            ("boxing_byte_integer_object_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_byte_integer_object_qualified.java"),Some("Object")),
+            ("boxing_int_integer_object_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_integer_object_short.java"),Some("Integer")),
+            ("boxing_int_integer_object_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_integer_object_qualified.java"),Some("Integer")),
+            ("boxing_double_number_object_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_double_number_object_short.java"),Some("Number")),
+            ("boxing_double_number_object_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_double_number_object_qualified.java"),Some("Number")),
+            ("boxing_byte_integer_reject_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_byte_integer_reject_short.java"),None),
+            ("boxing_byte_integer_reject_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_byte_integer_reject_qualified.java"),None),
+            ("boxing_int_constant_byte_object_short",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_constant_byte_object_short.java"),Some("Object")),
+            ("boxing_int_constant_byte_object_qualified",include_str!("../tests/fixtures/resolver_owner_identity/boxing_int_constant_byte_object_qualified.java"),Some("Object")),
+            ("unbox_integer_long_short",include_str!("../tests/fixtures/resolver_owner_identity/unbox_integer_long_short.java"),Some("long")),
+            ("unbox_integer_long_qualified",include_str!("../tests/fixtures/resolver_owner_identity/unbox_integer_long_qualified.java"),Some("long")),
+        ];
+        for (name,source,expected) in fixtures {
+            let selected = owner_identity_fixture_new(source);
+            let Some(expected) = expected else {
+                assert!(selected.is_none(),"{name}: widening then boxing must be rejected");
+                continue;
+            };
+            let selected = selected.unwrap_or_else(||panic!("{name}: valid constructor"));
+            assert_eq!(selected.params.len(),1);
+            if expected == "long" {
+                assert_eq!(selected.params[0].ty,JavaType::Primitive(crate::java_ir::PrimitiveType::Long),"{name}");
+            } else {
+                let JavaType::Named {name:target,args} = &selected.params[0].ty else {panic!("{name}: wrapper/reference target")};
+                assert!(args.is_empty());
+                assert!(target == expected || target == &format!("java.lang.{expected}"),"{name}: selected {target}");
+            }
+        }
+    }
+
+    fn owner_identity_source_capability(name: &str) -> crate::facts::TypeCapabilityOverride {
+        crate::facts::TypeCapabilityOverride {
+            type_name:name.into(),copy:None,clone:None,string_like:None,sequence_like:None,
+            implements:vec![],extends:None,final_type:None,object_safe_trait:None,
+            provenance:crate::facts::FactProvenance::ParsedSource,
+        }
+    }
+
+    #[test]
+    fn resolver_owner_identity_boxing_checks_both_source_endpoints() {
+        use super::*;
+        let source = source_symbols_from_program(&crate::parser::parse_java_source(
+            "package p; class Integer {} class Object {} class Number {}"
+        ).program);
+        let facts = crate::stdlib::rust_stdlib_signature_facts();
+        let int = JavaType::Primitive(PrimitiveType::Int);
+        let named = |name:&str| JavaType::Named {name:name.into(),args:vec![]};
+        for (actual, target) in [
+            (named("p.Integer"),int.clone()),
+            (named("p.Integer"),named("java.lang.Number")),
+            (int.clone(),named("p.Integer")),
+            (int.clone(),named("p.Number")),
+            (int.clone(),named("p.Object")),
+        ] {
+            assert!(java_type_applicability(&actual,&target,&source.symbols,&facts).is_err(), "{actual:?} -> {target:?}");
+            assert!(java_type_match_score(&actual,&target,&source.symbols,&facts).is_none());
+            assert!(generic_argument_match_score(&actual,&target,&source.symbols,&facts).is_none());
+        }
+        // Source leaf declarations do not replace explicitly qualified JDK
+        // boxing targets or unboxing owners.
+        for (actual,target) in [
+            (int.clone(),named("java.lang.Integer")),
+            (int.clone(),named("java.lang.Number")),
+            (int.clone(),named("java.lang.Object")),
+            (named("java.lang.Integer"),int),
+        ] {
+            assert!(java_type_applicability(&actual,&target,&source.symbols,&facts).is_ok(), "{actual:?} -> {target:?}");
+            assert!(java_type_match_score(&actual,&target,&source.symbols,&facts).is_some());
+        }
+    }
+
+    #[test]
+    fn resolver_owner_identity_adapter_uses_source_facts_without_capturing_native_metadata() {
+        use super::*;
+        let source = source_symbols_from_program(&crate::parser::parse_java_source("class Empty {}").program);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.type_capability_overrides.push(owner_identity_source_capability("String"));
+        let named = |name:&str| JavaType::Named {name:name.into(),args:vec![]};
+        let source_string = named("String");
+        let sequence = named("java.lang.CharSequence");
+        assert!(java_type_applicability(&source_string,&sequence,&source.symbols,&facts).is_err());
+        assert!(java_type_match_score(&source_string,&sequence,&source.symbols,&facts).is_none());
+        // An unrelated source leaf capability is not authority over the fully
+        // qualified native String owner, including the builtin adapter's short
+        // metadata spelling. Intrinsic String retains its language owner too.
+        for actual in [named("java.lang.String"),JavaType::String] {
+            assert!(java_type_applicability(&actual,&sequence,&source.symbols,&facts).is_ok());
+            assert!(java_type_match_score(&actual,&sequence,&source.symbols,&facts).is_some());
+        }
+        facts.external_conversion_adapter_facts.push(crate::facts::ExternalConversionAdapterFact {
+            from_type:"String".into(),to_type:"java.lang.CharSequence".into(),
+            kind:crate::facts::ExternalConversionAdapterKind::Into,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(java_type_applicability(&source_string,&sequence,&source.symbols,&facts).is_ok(), "exact source override stays authoritative");
+        assert!(java_type_match_score(&source_string,&sequence,&source.symbols,&facts).is_some());
+        facts.type_capability_overrides.push(owner_identity_source_capability("p.String"));
+        facts.type_capability_overrides.push(owner_identity_source_capability("q.String"));
+        facts.external_conversion_adapter_facts.push(crate::facts::ExternalConversionAdapterFact {
+            from_type:"q.String".into(),to_type:"java.lang.CharSequence".into(),
+            kind:crate::facts::ExternalConversionAdapterKind::Into,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(!explicit_adapter_endpoint_matches("p.String","q.String",&source.symbols,&facts));
+        assert!(java_type_applicability(&named("p.String"),&sequence,&source.symbols,&facts).is_err(), "leaf aliases are not exact source overrides");
+        // When the actual source declarations are available, their controlled
+        // canonical/short aliases remain valid for an explicit override.
+        let source = source_symbols_from_program(&crate::parser::parse_java_source("package p; class String {}").program);
+        assert!(explicit_adapter_endpoint_matches("p.String","String",&source.symbols,&facts));
+        let mut exact = crate::stdlib::rust_stdlib_signature_facts();
+        exact.external_conversion_adapter_facts.push(crate::facts::ExternalConversionAdapterFact {
+            from_type:"p.String".into(),to_type:"java.lang.CharSequence".into(),
+            kind:crate::facts::ExternalConversionAdapterKind::Into,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        assert!(java_type_applicability(&named("p.String"),&sequence,&source.symbols,&exact).is_ok());
+    }
+
+    #[test]
+    fn resolver_owner_identity_array_reference_targets_obey_native_authority() {
+        use super::*;
+        let source = source_symbols_from_program(&crate::parser::parse_java_source("class Empty {}").program);
+        let normal = crate::stdlib::rust_stdlib_signature_facts();
+        let array = JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)));
+        for name in ["Object","java.lang.Object","Cloneable","java.lang.Cloneable","Serializable","java.io.Serializable"] {
+            let target = JavaType::Named {name:name.into(),args:vec![]};
+            assert!(java_type_applicability(&array,&target,&source.symbols,&normal).is_ok(), "default {name}");
+            assert!(java_type_match_score(&array,&target,&source.symbols,&normal).is_some());
+            let mut denied = normal.clone();
+            denied.hierarchy_overrides.push(crate::facts::HierarchyOverride {
+                type_name:name.into(),strategy:crate::facts::HierarchyStrategy::ErasedObject,
+                provenance:crate::facts::FactProvenance::UserOverride,
+            });
+            assert!(java_type_applicability(&array,&target,&source.symbols,&denied).is_err(), "veto {name}");
+            assert!(java_type_match_score(&array,&target,&source.symbols,&denied).is_none());
+            let mut parsed = normal.clone();
+            parsed.type_capability_overrides.push(owner_identity_source_capability(name));
+            assert!(java_type_applicability(&array,&target,&source.symbols,&parsed).is_err(), "source fact {name}");
+            assert!(java_type_match_score(&array,&target,&source.symbols,&parsed).is_none());
+        }
     }
 
     #[test]
@@ -16497,3 +16824,353 @@ abstract class Plain implements java.util.Spliterator<String> { int read() { ret
         assert_eq!(unqualified_inherited_native_constant_owner("SIZED","Cursor",&symbols.symbols,&env,&facts).as_deref(),Some("java.util.Spliterator"));
     }
 }
+
+
+#[cfg(test)]
+mod prepared_nested_wire_owner_contracts {
+    use super::*;
+
+    fn resolved(source: &str) -> (SourceSymbols, Program) {
+        let mut parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let census = crate::original_string_type_binding::bind_raw_units_with_receipt(
+            &mut [(&mut parsed.program, source)],
+        ).expect("exact original census");
+        crate::prepare_program_after_parse(&mut parsed.program, source);
+        crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+        normalize_native_optional_units(&mut [&mut parsed.program]);
+        let prepared = census.seal_prepared(
+            &parsed.program, &[&parsed.program],
+            crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput,
+        ).expect("original namespace publication");
+        let symbols = source_symbols_from_prepared_original_types(&parsed.program, prepared).unwrap();
+        let output = resolve_prepared_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &FactSet::default(),
+        );
+        assert!(!output.diagnostics.has_errors(), "{:?}", output.diagnostics);
+        (symbols, output.program)
+    }
+
+    const SOURCE: &str = "package lease; class Left {static class Inner {} static class Generic<T> {T value;}} class Right {static class Inner {}}";
+
+    #[test]
+    fn exact_prepared_nested_wire_owner_follows_its_matched_parent() {
+        let (symbols, program) = resolved(SOURCE);
+        let lease = symbols.current_prepared_source_aliases_diagnostic(&program)
+            .unwrap_or_else(|reason| panic!("{reason:?}"));
+        let aliases = lease.aliases_for(&program).unwrap();
+        for (alias, owner) in [
+            ("lease.Left.Inner", "Left.Inner"),
+            ("lease.Left$Inner", "Left.Inner"),
+            ("lease.Left.Generic", "Left.Generic"),
+            ("lease.Right.Inner", "Right.Inner"),
+        ] {
+            assert_eq!(aliases.get(alias).and_then(|owner| owner.as_deref()), Some(owner));
+        }
+        assert!(!aliases.contains_key("Inner"), "a shared leaf does not certify either owner");
+    }
+
+    #[test]
+    fn exact_prepared_nested_wire_owner_rejects_reparenting_and_reused_origin() {
+        let (symbols, program) = resolved(SOURCE);
+        let mut moved = program.clone();
+        let index = moved.types[0].members.iter().position(|member|
+            matches!(member, Member::Type(ty) if ty.name == "Left.Inner")).unwrap();
+        let child = moved.types[0].members.remove(index);
+        moved.types[1].members.push(child);
+        assert!(matches!(symbols.current_prepared_source_aliases_diagnostic(&moved),
+            Err(CurrentPreparedSourceAliasRejection::ChangedDeclarationParent { owner }) if owner == "Left.Inner"));
+
+        let mut duplicated = program.clone();
+        let child = duplicated.types[0].members.iter().find(|member|
+            matches!(member, Member::Type(ty) if ty.name == "Left.Inner")).unwrap().clone();
+        duplicated.types[0].members.push(child);
+        assert!(matches!(symbols.current_prepared_source_aliases_diagnostic(&duplicated),
+            Err(CurrentPreparedSourceAliasRejection::ReusedOriginal { owner }) if owner == "Left.Inner"));
+    }
+
+    #[test]
+    fn exact_prepared_nested_wire_owner_rejects_foreign_identity_and_missing_peer() {
+        let (symbols, program) = resolved(SOURCE);
+        let mut foreign = program.clone();
+        let Member::Type(child) = foreign.types[0].members.iter_mut().find(|member|
+            matches!(member, Member::Type(ty) if ty.name == "Left.Inner")).unwrap() else { unreachable!() };
+        child.source_names.as_mut().unwrap().canonical = "foreign.Left.Inner".into();
+        assert!(matches!(symbols.current_prepared_source_aliases_diagnostic(&foreign),
+            Err(CurrentPreparedSourceAliasRejection::NoOriginalMapping { .. })));
+
+        let mut missing = program.clone();
+        missing.types[1].members.retain(|member|
+            !matches!(member, Member::Type(ty) if ty.name == "Right.Inner"));
+        assert!(matches!(symbols.current_prepared_source_aliases_diagnostic(&missing),
+            Err(CurrentPreparedSourceAliasRejection::MissingOriginal { .. })));
+    }
+}
+
+#[cfg(test)]
+#[path="resolve_source_abi_tests.rs"]
+mod source_abi_contracts;
+
+#[cfg(test)]
+mod semantic_hierarchy_signature_contracts {
+    use super::*;
+
+    fn prepared(source: &str) -> (SourceSymbols, Program, DiagnosticBag) {
+        let mut parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let census = crate::original_string_type_binding::bind_raw_units_with_receipt(
+            &mut [(&mut parsed.program, source)],
+        ).unwrap();
+        crate::prepare_program_after_parse(&mut parsed.program, source);
+        crate::qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
+        let catalog = crate::scoped_type_parameters::BinderCatalog::collect(&mut parsed.program);
+        catalog.normalize(&mut parsed.program);
+        normalize_native_optional_units(&mut [&mut parsed.program]);
+        let owned = census.seal_prepared(&parsed.program, &[&parsed.program],
+            crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+        let symbols = source_symbols_from_prepared_original_types(&parsed.program, owned).unwrap();
+        let result = resolve_prepared_program_with_source_symbols_and_facts(
+            &parsed.program, parsed.diagnostics, &symbols, &crate::stdlib::rust_stdlib_signature_facts());
+        (symbols, result.program, result.diagnostics)
+    }
+    fn named(name: &str) -> JavaType { JavaType::Named { name: name.into(), args: vec![] } }
+    const SOURCE: &str = "package p; interface Addition<T>{T add(T a);} interface Operators<T> extends Addition<T>{} class DD implements Operators<DD>{public DD add(DD y){return y;} public DD add(double y){return this;}} class Use{DD go(DD x,DD y){return x.add(y).add(y);}}";
+
+    #[test]
+    fn semantic_hierarchy_signature_projected_generic_override_is_one_effective_method() {
+        let (symbols, _, diagnostics) = prepared(SOURCE);
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let methods = symbols.symbols.methods_for_hierarchy("DD");
+        let candidates = methods.iter().filter(|m| m.java_name == "add"
+            && matches!(&m.params[0].ty, JavaType::Named { .. })).collect::<Vec<_>>();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].declaring_type, "DD");
+        assert_eq!(candidates[0].rust_name, "add_d_d", "original ABI name is retained");
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_override_winner_is_independent_of_candidate_order() {
+        let (source, _, diagnostics) = prepared(SOURCE);
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let symbols = &source.symbols;
+        let concrete = symbols.methods_by_type["DD"].iter().find(|m|
+            matches!(&m.params[0].ty, JavaType::Named { .. })).unwrap();
+        let declaration = &symbols.methods_by_type["Addition"][0];
+        let ancestor = substitute_method_symbol(declaration,
+            &HashMap::from([(declaration.owner_type_params[0].clone(), named("DD"))]));
+        let receiver = named("p.DD");
+        for candidates in [vec![concrete, &ancestor], vec![&ancestor, concrete]] {
+            let result = deduplicated_effective_method_candidates(candidates, Some(&receiver), symbols, &FactSet::default());
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].declaring_type, "DD");
+            assert_eq!(result[0].rust_name, concrete.rust_name);
+        }
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_erases_binders_before_source_aliases_and_keeps_alpha_equivalence() {
+        let (source, _, _) = prepared(SOURCE);
+        let symbols = &source.symbols;
+        let original = symbols.methods_by_type["DD"][0].clone();
+        let mut binder = original.clone();
+        binder.params[0].ty = named("DD");
+        binder.method_type_params = vec!["DD".into()];
+        binder.method_type_param_bounds = vec![Some(named("java.lang.Object"))];
+        let key = |m: &MethodSymbol| semantic_hierarchy_method_signature(m, &HashMap::new(), symbols);
+        assert_ne!(key(&original), key(&binder));
+        let mut alpha = binder.clone();
+        alpha.method_type_params = vec!["X".into()]; alpha.params[0].ty = named("X");
+        assert_eq!(key(&binder), key(&alpha));
+        let mut owner = original.clone();
+        owner.params[0].ty = named("DD"); owner.owner_type_params = vec!["DD".into()];
+        owner.owner_type_param_bounds = vec![Some(named("java.lang.Object"))];
+        assert_eq!(key(&owner), key(&binder));
+        // The method binder shadows a receiver bound with the same spelling.
+        assert_eq!(key(&binder), semantic_hierarchy_method_signature(&binder,
+            &HashMap::from([("DD".into(), named("p.DD"))]), symbols));
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_nested_binary_aliases_arrays_and_same_leaf_guards() {
+        let (source, _, diagnostics) = prepared("package p;class A{static class Item{}}class B{static class Item{}}class Host{void take(A.Item[] x){}}");
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let symbols = &source.symbols;
+        let mut method = symbols.methods_by_type["Host"][0].clone();
+        let key = |m: &MethodSymbol| semantic_hierarchy_method_signature(m, &HashMap::new(), symbols);
+        method.params[0].ty = JavaType::Array(Box::new(named("p.A.Item")));
+        let canonical = key(&method);
+        method.params[0].ty = JavaType::Array(Box::new(named("p.A$Item")));
+        assert_eq!(canonical, key(&method));
+        method.params[0].ty = JavaType::Array(Box::new(named("A.Item")));
+        assert_eq!(canonical, key(&method));
+        for distinct in ["p.B.Item", "q.A.Item", "Item"] {
+            method.params[0].ty = JavaType::Array(Box::new(named(distinct)));
+            assert_ne!(canonical, key(&method));
+        }
+        method.params[0].ty = named("p.A.Item"); assert_ne!(canonical, key(&method));
+        method.params[0].ty = JavaType::Array(Box::new(JavaType::Unknown("p.A.Item".into())));
+        assert_ne!(canonical, key(&method), "unresolved syntax is not a source identity");
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_covariant_interface_diamond_preserves_both_parent_orders() {
+        for parents in ["A,B", "B,A"] {
+            let source = format!("package p;class Value{{}}class Sub extends Value{{}}interface A{{Value value();}}interface B{{Sub value();}}interface Both extends {parents}{{}}");
+            let (symbols, program, diagnostics) = prepared(&source);
+            assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+            let child = program.types.iter().find(|owner| owner.name == "Both").unwrap();
+            for summary in child.members.iter().filter_map(|member| match member {
+                Member::Method(method) if method.modifiers.contains(&Modifier::InheritedContract) => Some(method),
+                _ => None,
+            }) {
+                assert!(summary.body.is_none());
+                let index = summary.original_type_context.as_ref().expect("summary retains original method context");
+                assert_eq!(index.original_source_text(), source);
+                let origin = index.named_declaration_at(summary.span, "method_declaration")
+                    .expect("summary retains original ancestor method declaration span");
+                assert!(program.types.iter().filter(|owner| matches!(owner.name.as_str(), "A" | "B"))
+                    .flat_map(|owner| owner.members.iter()).any(|member| match member {
+                        Member::Method(method) => method.original_type_context.as_ref().and_then(|context|
+                            context.named_declaration_at(method.span, "method_declaration")) == Some(origin),
+                        _ => false,
+                    }), "summary provenance is an actual A/B method, not a declared Both override");
+            }
+            let current = &symbols.symbols;
+            let summaries = current.methods_by_type["Both"].iter()
+                .filter(|method| method.java_name == "value" && method.inherited_contract).collect::<Vec<_>>();
+            assert!(!summaries.is_empty(), "prepared child carries inherited abstract summaries");
+            for summary in &summaries {
+                assert_eq!(current.source_method_body_contracts.get(&(summary.declaring_type.clone(), summary.rust_name.clone())),
+                    Some(&Some((true, false))), "summary is uniquely abstract-only, not a default body");
+            }
+            let a = current.methods_by_type["A"].iter().find(|method| method.java_name == "value").unwrap();
+            let b = current.methods_by_type["B"].iter().find(|method| method.java_name == "value").unwrap();
+            assert!(invocation::override_return_subtype(b, a, current, &FactSet::default()));
+            assert!(!invocation::override_return_subtype(a, b, current, &FactSet::default()));
+            for candidates in [vec![summaries[0], a, b], vec![b, a, summaries[0]]] {
+                let selected = deduplicated_effective_method_candidates(candidates,
+                    Some(&named("Both")), current, &FactSet::default());
+                assert_eq!(selected.len(), 1, "actual abstract contracts refine child summary");
+                assert_eq!(selected[0].declaring_type, "B");
+            }
+            let methods = current.methods_for_hierarchy("Both");
+            let methods = methods.iter().filter(|m| m.java_name == "value").collect::<Vec<_>>();
+            assert_eq!(methods.len(), 1, "prepared child summary must not become a competing override");
+            assert_eq!(methods[0].declaring_type, "B");
+        }
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_conflicting_returns_and_unrelated_overloads_remain_rejected() {
+        let (symbols, _, _) = prepared("package p;interface A{int value();}interface B{boolean value();}");
+        let a = &symbols.symbols.methods_by_type["A"][0];
+        let b = &symbols.symbols.methods_by_type["B"][0];
+        assert_eq!(deduplicated_effective_method_candidates(vec![a,b], None,
+            &symbols.symbols, &FactSet::default()).len(), 2, "incompatible contracts are not merged");
+        let (_, _, diagnostics) = prepared("package p;class Left{}class Right{}class Host{int f(Left x){return 1;}int f(Right x){return 2;}int go(){return f(null);}}");
+        assert!(diagnostics.has_errors());
+        assert!(format!("{diagnostics:?}").contains("ambiguous invocation"));
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_concrete_class_method_wins_unrelated_interface_default() {
+        let (source, _, diagnostics) = prepared("package p;class Base{public int f(){return 1;}}interface I{default int f(){return 2;}}class Child extends Base implements I{}");
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let symbols = &source.symbols;
+        let base = &symbols.methods_by_type["Base"][0];
+        let interface = &symbols.methods_by_type["I"][0];
+        for candidates in [vec![base, interface], vec![interface, base]] {
+            let selected = deduplicated_effective_method_candidates(candidates,
+                Some(&named("Child")), symbols, &FactSet::default());
+            assert_eq!(selected.len(), 1); assert_eq!(selected[0].declaring_type, "Base");
+        }
+        let hierarchy = symbols.methods_for_hierarchy("Child");
+        let selected = hierarchy.iter().filter(|m| m.java_name == "f").collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1); assert_eq!(selected[0].declaring_type, "Base");
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_unrelated_default_bodies_are_not_abstract_contracts() {
+        for other in ["default DD add(DD x){return x;}", "DD add(DD x);"] {
+            let text = format!("package p;interface A<T>{{default T add(T x){{return x;}}}}interface B{{{other}}}class DD{{}}");
+            let (source, _, diagnostics) = prepared(&text);
+            assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+            let symbols = &source.symbols;
+            let generic = &symbols.methods_by_type["A"][0];
+            let mut a = substitute_method_symbol(generic,
+                &HashMap::from([(generic.owner_type_params[0].clone(), named("DD"))]));
+            let b = &symbols.methods_by_type["B"][0];
+            // Preserve the actual projected wire/canonical mismatch.
+            a.params[0].ty = named("DD"); a.return_type = named("DD");
+            for candidates in [vec![&a, b], vec![b, &a]] {
+                assert_eq!(deduplicated_effective_method_candidates(candidates, None,
+                    symbols, &FactSet::default()).len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_rust_convenience_alias_is_not_a_java_owner() {
+        let (source, _, diagnostics) = prepared("package p;class FooBar{}class Host{void f(FooBar x){}}");
+        assert!(!diagnostics.has_errors(), "{diagnostics:?}");
+        let symbols = &source.symbols;
+        assert_eq!(exact_original_signature_owner("FooBar", symbols), Some("FooBar"));
+        assert_eq!(exact_original_signature_owner("p.FooBar", symbols), Some("FooBar"));
+        assert_eq!(exact_original_signature_owner("foo_bar", symbols), None);
+        let mut method = symbols.methods_by_type["Host"][0].clone();
+        method.params[0].ty = named("p.FooBar");
+        let source_key = semantic_hierarchy_method_signature(&method, &HashMap::new(), symbols);
+        method.params[0].ty = named("foo_bar");
+        assert_ne!(source_key, semantic_hierarchy_method_signature(&method, &HashMap::new(), symbols));
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_reference_return_cannot_be_implemented_by_boxing_or_primitive_widening() {
+        let (source, _, _) = prepared("package p;class DD{}interface A<T>{Object f(T x);}class C{public int f(DD x){return 1;}}");
+        let symbols = &source.symbols;
+        let parent = &symbols.methods_by_type["A"][0];
+        let parent = substitute_method_symbol(parent, &HashMap::from([(parent.owner_type_params[0].clone(), named("DD"))]));
+        let child = &symbols.methods_by_type["C"][0];
+        assert!(!invocation::override_return_subtype(child, &parent, symbols, &FactSet::default()));
+        assert_eq!(deduplicated_effective_method_candidates(vec![&parent,child], None, symbols, &FactSet::default()).len(), 2);
+        let mut wide = child.clone(); wide.return_type = JavaType::Primitive(PrimitiveType::Long);
+        assert!(!invocation::override_return_subtype(child, &wide, symbols, &FactSet::default()));
+        let mut unknown = child.clone(); unknown.return_type = JavaType::Unknown("same".into());
+        assert!(!invocation::override_return_subtype(&unknown, &unknown, symbols, &FactSet::default()));
+        for ty in [JavaType::Array(Box::new(JavaType::Unknown("unresolved".into()))),
+            JavaType::Named { name: "java.util.List".into(), args: vec![JavaType::Unknown("unresolved".into())] }] {
+            unknown.return_type = ty;
+            assert!(!invocation::override_return_subtype(&unknown, &unknown, symbols, &FactSet::default()));
+        }
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_erasure_bucket_does_not_prove_invariant_generic_override() {
+        let (source, _, _) = prepared("package p;class G<U>{}interface A<T>{void f(T x);}class C{public void f(G<String> x){}}");
+        let symbols = &source.symbols;
+        let parent = &symbols.methods_by_type["A"][0];
+        let parent = substitute_method_symbol(parent, &HashMap::from([(parent.owner_type_params[0].clone(), JavaType::Named {
+            name:"G".into(), args:vec![named("java.lang.Integer")] })]));
+        let child = &symbols.methods_by_type["C"][0];
+        assert_eq!(semantic_hierarchy_method_signature(&parent,&HashMap::new(),symbols),
+            semantic_hierarchy_method_signature(child,&HashMap::new(),symbols));
+        assert!(!source_override_formals_equivalent(&parent,child,symbols,&FactSet::default()));
+        for candidates in [vec![&parent,child],vec![child,&parent]] {
+            assert_eq!(deduplicated_effective_method_candidates(candidates,None,symbols,&FactSet::default()).len(),2);
+        }
+    }
+
+    #[test]
+    fn semantic_hierarchy_signature_reused_original_owner_does_not_grant_alias_equivalence() {
+        let (source, _, _) = prepared(SOURCE);
+        let mut symbols = source.symbols;
+        let id = symbols.original_declarations_by_type["DD"].clone();
+        symbols.original_declarations_by_type.insert("foreign".into(), id);
+        assert_eq!(exact_original_signature_owner("p.DD", &symbols), None);
+        assert_eq!(exact_original_signature_owner("DD", &symbols), None);
+    }
+}
+
+#[cfg(test)]
+#[path = "resolve_unary_contracts.rs"]
+mod unary_contracts;

@@ -6552,6 +6552,7 @@ fn callable_type_param_reaches_source_capability<'a>(
                         return;
                     };
                     selected_call = crate::java_ir::ResolvedCall {
+                        invocation: None,
                         declaring_type: owner.name.clone(),
                         rust_name,
                         kind: if method.modifiers.contains(&Modifier::Static) {

@@ -14,6 +14,8 @@ pub struct ObjectModelInput<'a> {
     facts: &'a FactSet,
     effective_facts: &'a EffectiveFacts<'a>,
     usage: Option<&'a UsageFacts>,
+    covariant_parent_views: Option<&'a BTreeSet<String>>,
+    current_source_aliases: Option<&'a BTreeMap<String, Option<String>>>,
 }
 
 impl<'a> ObjectModelInput<'a> {
@@ -28,7 +30,22 @@ impl<'a> ObjectModelInput<'a> {
             facts,
             effective_facts,
             usage,
+            covariant_parent_views: None,
+            current_source_aliases: None,
         }
+    }
+
+    pub(crate) fn with_covariant_parent_views(mut self, roots: &'a BTreeSet<String>) -> Self {
+        self.covariant_parent_views = Some(roots);
+        self
+    }
+
+    /// Only a lease for this exact prepared namespace can join source spellings.
+    pub(crate) fn with_current_prepared_source_aliases(
+        mut self, source: Option<&'a crate::resolve::CurrentPreparedSourceAliases<'_>>,
+    ) -> Self {
+        self.current_source_aliases = source.and_then(|lease| lease.aliases_for(self.program));
+        self
     }
 
     pub fn program(&self) -> &'a Program {
@@ -583,16 +600,30 @@ pub fn plan_object_model_with_effective_facts(
 }
 
 pub fn plan_object_model_from_input(input: ObjectModelInput<'_>) -> ObjectModelPlan {
-    let _facts = input.facts();
+    let source_aliases = input.current_source_aliases.map(|aliases|
+        crate::representation::source_owner_aliases_for_prepared_program(input.program(), input.facts(), aliases));
     let usage_requirements = input
         .usage()
         .map(dispatch_requirements_from_usage)
         .unwrap_or_default();
-    plan_object_model_from_effective_facts_and_usage(
-        input.program(),
-        input.effective_facts(),
-        &usage_requirements,
-    )
+    let mut plan = plan_object_model_from_effective_facts_and_usage(
+        input.program(), input.effective_facts(), &usage_requirements, source_aliases.as_ref(),
+    );
+    if let Some(roots) = input.covariant_parent_views {
+        for root in roots {
+            let Some(strategy) = plan.strategies.get_mut(root) else { continue; };
+            if matches!(strategy.strategy, ObjectRepresentation::ConcreteStruct)
+                && strategy.has_provenance(FactProvenance::ParsedSource)
+                && !strategy.has_provenance(FactProvenance::UserOverride)
+            {
+                strategy.strategy = ObjectRepresentation::SourceHierarchyCarrier {
+                    carrier_name: runtime_case_split_type_name(root),
+                    variants: source_hierarchy_carrier_variant_names(strategy),
+                };
+            }
+        }
+    }
+    plan
 }
 
 fn plan_object_model_from_effective_facts(
@@ -603,6 +634,7 @@ fn plan_object_model_from_effective_facts(
         program,
         facts,
         &UsageDispatchRequirements::new(),
+        None,
     )
 }
 
@@ -610,13 +642,27 @@ fn plan_object_model_from_effective_facts_and_usage(
     program: &Program,
     facts: &EffectiveFacts<'_>,
     usage_requirements: &UsageDispatchRequirements,
+    source_aliases: Option<&std::collections::HashMap<String, Option<String>>>,
 ) -> ObjectModelPlan {
     let mut plan = ObjectModelPlan::default();
+    // Normalize before strategy insertion. A second exact canonical fallback
+    // node must never mask the original wire owner's parsed-source strategy.
+    let normalized_requirements = source_aliases.map(|aliases| {
+        let mut normalized = UsageDispatchRequirements::new();
+        for (name, requirements) in usage_requirements {
+            for requirement in requirements {
+                push_usage_dispatch_requirement(&mut normalized,
+                    current_source_owner_name(name, Some(aliases)), requirement.clone());
+            }
+        }
+        normalized
+    });
+    let usage_requirements = normalized_requirements.as_ref().unwrap_or(usage_requirements);
     let usage_aliases = usage_requirement_aliases(program);
     for ty in &program.types {
         collect_type_strategy(ty, facts, usage_requirements, &usage_aliases, &mut plan);
     }
-    collect_hierarchy_edges_for_strategy_plan(facts, usage_requirements, &usage_aliases, &mut plan);
+    collect_hierarchy_edges_for_strategy_plan(facts, usage_requirements, &usage_aliases, source_aliases, &mut plan);
     apply_hierarchy_overrides_to_strategy_plan(facts, &mut plan);
     apply_closed_enum_strategy_selection(facts, &mut plan);
     plan
@@ -1412,10 +1458,18 @@ fn collect_type_strategy(
     }
 }
 
+fn current_source_owner_name<'a>(
+    name: &'a str,
+    aliases: Option<&'a std::collections::HashMap<String, Option<String>>>,
+) -> &'a str {
+    aliases.and_then(|aliases| aliases.get(name)).and_then(Option::as_deref).unwrap_or(name)
+}
+
 fn collect_hierarchy_edges_for_strategy_plan(
     facts: &EffectiveFacts<'_>,
     usage_requirements: &UsageDispatchRequirements,
     usage_aliases: &UsageRequirementAliases,
+    source_aliases: Option<&std::collections::HashMap<String, Option<String>>>,
     plan: &mut ObjectModelPlan,
 ) {
     let roots = plan.strategies.keys().cloned().collect::<Vec<_>>();
@@ -1424,12 +1478,12 @@ fn collect_hierarchy_edges_for_strategy_plan(
             name: root,
             args: Vec::new(),
         };
-        record_object_hierarchy_edges_for_type(facts, plan, &java_ty);
+        record_object_hierarchy_edges_for_type(facts, plan, &java_ty, source_aliases);
         for edge in facts.hierarchy_edges_for_type(&java_ty) {
             add_direct_subtype_to_strategy(
                 plan,
-                &edge.super_name,
-                &edge.sub_name,
+                current_source_owner_name(&edge.super_name, source_aliases),
+                current_source_owner_name(&edge.sub_name, source_aliases),
                 facts,
                 usage_requirements,
                 usage_aliases,
@@ -1442,6 +1496,7 @@ fn record_object_hierarchy_edges_for_type(
     facts: &EffectiveFacts<'_>,
     plan: &mut ObjectModelPlan,
     java_ty: &JavaType,
+    source_aliases: Option<&std::collections::HashMap<String, Option<String>>>,
 ) {
     let Some(sub_name) = java_type_name_for_object_model(java_ty).map(str::to_string) else {
         return;
@@ -1454,8 +1509,8 @@ fn record_object_hierarchy_edges_for_type(
         record_object_hierarchy_edge(
             plan,
             ObjectHierarchyEdge::new(
-                super_name,
-                sub_name.clone(),
+                current_source_owner_name(super_name, source_aliases),
+                current_source_owner_name(&sub_name, source_aliases),
                 ObjectHierarchyEdgeKind::Extends,
             ),
         );
@@ -1468,8 +1523,8 @@ fn record_object_hierarchy_edges_for_type(
         record_object_hierarchy_edge(
             plan,
             ObjectHierarchyEdge::new(
-                super_name,
-                sub_name.clone(),
+                current_source_owner_name(super_name, source_aliases),
+                current_source_owner_name(&sub_name, source_aliases),
                 ObjectHierarchyEdgeKind::Implements,
             ),
         );

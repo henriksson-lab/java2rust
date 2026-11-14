@@ -854,6 +854,18 @@ pub fn plan_storage_strategies_from_facts(
     plan_storage_strategies_with_facts(program, usage, Some(facts))
 }
 
+/// Covariant source returns lend the same allocation through a parent view.
+/// Seed every live variant before the ordinary capture/domain closure. This
+/// requests an owning header, not a payload clone or a synchronized upgrade.
+pub(crate) fn plan_storage_with_covariant_view_headers(
+    program: &Program, usage: &UsageFacts, facts: &FactSet,
+    headers: &BTreeSet<String>,
+) -> StoragePlan {
+    let requirements = headers.iter().cloned().map(|name|
+        (name, StoragePlacement::new(true, false, false))).collect();
+    plan_storage_strategies_with_provider_requirements(program, usage, Some(facts), &requirements, &[])
+}
+
 /// Retained native providers impose source ownership/domain obligations. Run
 /// them through the same containment/capture closure as ordinary source roots.
 pub(crate) fn plan_storage_with_provider_requirements(

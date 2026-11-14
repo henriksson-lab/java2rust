@@ -1806,7 +1806,7 @@ mod owned_primitive_stream_plan_contracts {
         env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.LongStream"));
         let mut stale = crate::parser::parse_expr("source.toArray()");
         if let Expr::Call { resolved, .. } = &mut stale {
-            *resolved = Some(crate::java_ir::ResolvedCall { type_args: vec![], declaring_type: "java.util.stream.DoubleStream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double))), arg_target_types: vec![], arg_coercions: vec![] });
+            *resolved = Some(crate::java_ir::ResolvedCall { invocation: None, type_args: vec![], declaring_type: "java.util.stream.DoubleStream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Double))), arg_target_types: vec![], arg_coercions: vec![] });
         }
         assert!(fresh_primitive_stream_array_result_shape(&stale, &env, &facts).is_none(), "stale selected descriptor cannot inherit the receiver's component");
         env.insert_local("source", crate::parser::parse_hierarchy_type("java.util.stream.Stream<Integer>"));
@@ -1820,7 +1820,7 @@ mod owned_primitive_stream_plan_contracts {
         assert!(rejected.contains("compile_error!") && !rejected.contains("collect") && !rejected.contains("to_array_result"), "Object[] must remain visibly unsupported: {rejected}");
         let mut generic_call = reference_call.clone();
         if let Expr::Call { resolved, .. } = &mut generic_call {
-            *resolved = Some(crate::java_ir::ResolvedCall { type_args: vec![], declaring_type: "java.util.stream.Stream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Named { name: "java.lang.Object".into(), args: vec![] })), arg_target_types: vec![], arg_coercions: vec![] });
+            *resolved = Some(crate::java_ir::ResolvedCall { invocation: None, type_args: vec![], declaring_type: "java.util.stream.Stream".into(), rust_name: "to_array".into(), kind: crate::java_ir::CallKind::Instance, return_type: JavaType::Array(Box::new(JavaType::Named { name: "java.lang.Object".into(), args: vec![] })), arg_target_types: vec![], arg_coercions: vec![] });
         }
         env.insert_local("source", crate::parser::parse_hierarchy_type("T"));
         assert!(native_reference_stream_array_is_unsupported(&generic_call, &env, &facts), "selected Object[] descriptor remains unsupported through a generic receiver");

@@ -1,0 +1,1 @@
+package p; class A {static class Item{}} class B {static class Item{}} class Target {Target(java.util.List<A.Item> x){} Target(int x){}} class Probe {static Target make(java.util.List<B.Item> x){return new Target(x);}}

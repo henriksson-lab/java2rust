@@ -1,3 +1,22 @@
+2026-11-14 ACTIVE CHECKPOINT — ALL EIGHT REMAIN INCOMPLETE.
+
+Authoritative live state: .tmp/commons-sweep/s41/CURRENT-ROOT.json.
+Read it BEFORE relying on older checkpoints below; it records actual producer
+paths/hashes, frozen private sources, live/reaped handles and verification gates.
+Main translator promotion is pending. Source302 is frozen (3156 files/1915 Java;
+manifest e9761c1b94eb9989fb3dcf82b1810f07737ad20639d7a738c6c5a58758939ef8),
+and passed fresh OPT0 compilation, all18 new tests, and299/0/1 selected library
+contracts. Actual OPT1 production build also PASSED with final guards TRUE:
+ .tmp/a303-owned-hierarchy-build/normal-target/debug/new-java2rust
+ SHA fbf6ea207ad4eb5091bb592958e45c24dc73c497e662472f66cb10381d55515f.
+Main code now matches this verified candidate. A303 integration and A307 fresh
+Numbers5199 verification are active; corpus acceptance remains unproven.
+Current main HEAD7fa2c38 includes the independently verified multiline-alias
+assembly repair; preserve main handover/roadmap when promoting private source.
+Historical artifact archives remain lossless; read .tmp/retired-build-artifacts/
+README.txt and restore.py before rerunning a historical guard. The latest CSV
+cleanup receipt records another1.535GiB reclaimed, preserving current work.
+
 2026-11-13 LATEST CHECKPOINT — seven Numbers gates PASS; ALL EIGHT STILL ACTIVE.
 
 A251 has now FINISHED:all7 steps terminal/reaped, all guards TRUE, full original

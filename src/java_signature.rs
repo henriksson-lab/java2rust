@@ -9,6 +9,17 @@ pub(crate) fn resolved_argument_storage_projection(
     call: &crate::java_ir::ResolvedCall,
     actual_index: usize,
 ) -> Option<(usize, Vec<usize>, JavaType, JavaType)> {
+    if let Some(receipt)=&call.invocation {
+        if !call.invocation_is_consistent(){return None}
+        let actual=receipt.argument_targets.get(actual_index)?.clone();
+        return match &receipt.layout {
+            crate::java_ir::InvocationLayout::Fixed=>Some((actual_index,vec![],actual.clone(),actual)),
+            crate::java_ir::InvocationLayout::ExpandedVarargs{fixed_count,..}=>{
+                if actual_index<*fixed_count{Some((actual_index,vec![],actual.clone(),actual))}
+                else{Some((*fixed_count,vec![0],actual,receipt.instantiated_params[*fixed_count].ty.clone()))}
+            }
+        };
+    }
     let last = call.arg_target_types.len().checked_sub(1)?;
     if actual_index >= last
         && let JavaType::Array(element) = &call.arg_target_types[last]
