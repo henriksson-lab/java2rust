@@ -1,3 +1,36 @@
+2026-11-14 CURRENT CONTINUATION CHECKPOINT — ALL8 ACTIVE, INCOMPLETE.
+
+Latest production commits: bea3358 incremental sessions; 0d8e057 bounded raw
+encoder. Both compiling/verified, no Writer activation or new corpus acceptance.
+Root A400 export/mainlib checks and all root396/397/398 diagnostic children are
+terminal/reaped. Operational CURRENT-ROOT.json tracks later agent progress.
+
+A393 first frozen b00b source/libhost remains retained:65focused terminal
+64PASS1FAIL, remaining397 NOTRUN. Failure is a concrete test-context integration:
+SOURCE9 extended main387 scope test into physical field planning but kept empty
+SignaturePlan from lower_test_ctx. New source-r2 uses real solved signature/
+representation for the SAME actual parsed program, preserves every membership/
+foreign-import/detached-field assertion; no production fallback. Adds composed
+Parent HashSet<String> initializer+earlyThis/defaultvirtualread+Child7->9 fixture.
+OriginalJDK0 verified; generated behavior stillunrun. Source-r2 cheap tests check
+ongoing; next exact65 +disjoint397 must share actual discovered current host.
+
+Do not build/promote normal393 with known required Ops test waived. Final399
+namespace repair is a prerequisite. Frozen390/615f+c8 passed all15older runtimes
+and native sibling positive, but two valid scoped SOURCEfield cases fail (wrong
+CALL logical result owner /missing ArcMutexFIELD projection). All guards TRUE;
+noReady/merge. Cleanup owns new399 successor, including same-System localTYPE
+utility audit, to reconcile selection+logicaltype+fullslotshape centrally.
+
+A401 new isolated shared boundedUTF8 kernel work is delegated to batch_gate_review
+from main0d8e057. It must share java_text conversion between existing owned Vec
+session/core rawUTF8/future defaultWriter; no divergent algorithm or Writerwiring.
+This prepares sound usage-sensitive charset dependency selection: current IO
+monolith emits dead concrete helpers even for defaultprinting; see pinned audit
+/tmp/java2rust-a396-writer-support-selection-audit/PLAN.json. Internal PrintStream
+drain differs from sink.flush, so its routing must change with OSW buffering.
+Root writer whole-path plan successor is A396 WHOLE-PATH-REWRITE-R3.json.
+
 2026-11-14 BOUNDED CHARSET CORE VERIFIED; WRITER/CONSTRUCTOR GATES OPEN — ALL8 ACTIVE.
 
 A395 exact14 paths promoted from immutable source-final manifest2222275d...:
