@@ -121,6 +121,9 @@ def main():
     for file in expected.iterdir():
         same(out / "iscii" / file.name, file)
 
+    run([*java, "EncoderPropertiesOracle", core / "data/registry.tsv"], "encoder-properties")
+    same(out / "encoder-properties.stdout", core / "data/encoder-properties.tsv")
+
     for main_class, label, arguments, stdout, stderr in (
         ("CharsetProviderOracle", "provider", [], "java.tsv", "inputs.tsv"),
         ("UnicodeCodecOracle", "unicode", [], "unicode.tsv", "unicode-inputs.tsv"),

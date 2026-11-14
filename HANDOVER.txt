@@ -1,5 +1,80 @@
 2026-11-14 CURRENT CONTINUATION CHECKPOINT — ALL8 ACTIVE, INCOMPLETE.
 
+Native Writer batch A402 is verified and promoted into the main worktree;
+main cargo check --lib --tests PASS84.44s with unchanged source. Commit title:
+"Preserve native writer buffering, charset selection, and shared views".
+See .tmp/a402-native-writer-contracts/
+PROMOTED.json and SOURCE-FINAL-MANIFEST.json for exact paths and bytes. The final
+production code equals frozen build-r4; its only later source changes are the
+two independently tested thin Rust caller ABI updates listed in PROMOTED.json.
+
+OutputStreamWriter now retains bounded encoder state, selected charset,
+UTF-16 leftovers, actual JDK512->8192 growth and failure/retry buffer positions.
+BufferedWriter retains its own shared buffer/close identity through Writer and
+Appendable views, including partial String-range progress before an exception.
+FileOutputStream constructors eagerly report failures and close their file.
+PrintStream drains encoder bytes separately from flushing the underlying sink.
+A401's shared pure-std bounded UTF8 kernel is included; charset max-byte/char
+metadata comes from all173 pinned JDK19 profiles. Argument-only BorrowedCarrier
+preserves actual nullable/allocation/header shape through Writer array calls;
+selected backend facts govern constructor Result and native shared identity.
+The assembler obtains JavaPathArg from the exact producer instead of a fork.
+
+Verification: build-r4 actual normal CLI a98503d1fbe1ba493b1ec5e08e371967d90b125e1ecd8569625b6990cd0354f8;
+paired normal rlib287bf4d9274777ff174a0e350b7b6fae8382559409a21266c84c000de4a3e937.
+Discover exact artifact paths/roles in build-r4/RESULT.json and run-r4/ROLES.json;
+never substitute an ambient target/debug producer. Eight maintained original-
+Java/generated-Rust Writer runtime probes PASS; focused library38 PASS; bounded
+core/shared UTF8/session6 PASS; mixed nullable/borrowed path12 checks PASS.
+Existing IO2 and unchanged Java154-row text transport parity PASS against the
+same actual r4 pair after constructor/literal ABI-only caller adaptations.
+All recorded source/producer/pair/JDK guards TRUE; all these children reaped.
+The standalone test helper exports compiled producer runtime bundles and links
+them; generated bodies and behavioral assertions were not patched or weakened.
+
+No full Commons component is newly accepted. Source-defined Reader/Writer
+subclass/header/callback and array-domain work remains; FileDescriptor and
+CharsetEncoder object overloads are not established by the native batch. Full
+profile support is deliberately installed with native IO until dependency
+selection can account for every emitted helper and peer. Full-scope corpus
+translation, compilation and independent behavior gates remain mandatory.
+
+A393 source-r2 library union462 =461PASS1 historical ignore, exact shared host,
+all guards TRUE. It is not promoted. Required normal/runtime construction Ops
+and composed initializer/header tests remain held for the scoped owner repair;
+never skip or waive those cases. R2 CHECKPOINT2-READY.json records the library
+milestone, not construction behavior acceptance.
+
+A405 M3 has60 focused PASS and fresh OPT1 producer033896b5.../paired0f3989fa...;
+actual unchanged runtime19 =18PASS1 generation failure, plus A363 PASS.
+The remaining local System utility SOURCE call uses a synthetic JavaLangSystem
+owner while the real System body42 is emitted. Cleanup agent owns A407 in
+.tmp/a407-scoped-source-owner-identity: align the already admitted local-type
+emission inventory with actual wire/emitter names and declaration authority,
+then let committed SOURCE proof govern both late owner repair helpers. Preserve
+405 source/pair/failure evidence. Run cheap4+56, fresh normal, unchanged19+A363
+and actual emitted-owner/body audit before promotion. Do not rename generated
+calls or replace SOURCE code with a native stub. A407 never edits main/393/402.
+
+A broad library diagnostic was intentionally interrupted after489PASS6FAIL;
+it is not a full-suite pass. Bounded replays retained all six failures. A406
+proves both anonymous cases already return TYPE-pending/empty Rust in baseline
+391 and candidate before the desired anonymous-body gate (original Java0).
+The four other helper assertions omit existing structured recovery wrappers or
+expect Dog(_) instead of Dog(..); relevant modules equal baseline bytes, but
+no old private libtest execution is claimed. These remain honest open tests.
+See .tmp/a406-anonymous-baseline-classification/CLASSIFICATION.json.
+
+Cleanup reclaimed1.0877GiB of rebuildable incremental caches, preserving pins,
+source, saved producers and evidence. Receipt .tmp/cleanup-incremental-20261114-followup/RECEIPT.json.
+Keep frozen source/role hashes, use private build/output namespaces and8MiB
+standalone stacks. Continue parallel semantic reviews before expensive builds.
+Stage/commit coherent compiling verified changes as authorized; no push.
+
+EARLIER CHECKPOINTS BELOW ARE HISTORICAL AND SUPERSEDED BY THE CURRENT BLOCK.
+
+2026-11-14 CURRENT CONTINUATION CHECKPOINT — ALL8 ACTIVE, INCOMPLETE.
+
 Latest production commits: bea3358 incremental sessions; 0d8e057 bounded raw
 encoder. Both compiling/verified, no Writer activation or new corpus acceptance.
 Root A400 export/mainlib checks and all root396/397/398 diagnostic children are

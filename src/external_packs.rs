@@ -34133,6 +34133,8 @@ fn java_platform_conversion_adapters() -> Vec<ExternalConversionAdapterFact> {
         "Writer",
         "java.io.OutputStreamWriter",
         "OutputStreamWriter",
+        "java.io.BufferedWriter",
+        "BufferedWriter",
         "java.io.StringWriter",
         "StringWriter",
     ]
@@ -34148,6 +34150,8 @@ fn java_platform_conversion_adapters() -> Vec<ExternalConversionAdapterFact> {
         [
             "java.io.OutputStreamWriter",
             "OutputStreamWriter",
+            "java.io.BufferedWriter",
+            "BufferedWriter",
             "java.io.StringWriter",
             "StringWriter",
         ]

@@ -8981,7 +8981,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
     assert!(!external_crate_new_target_source.contains("pub rust_name: String"));
 
     let receiver = Expr::Var("helper".to_string());
-    let resolved_static = new_java2rust::java_ir::ResolvedCall {
+    let resolved_static = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Owner".to_string(),
         rust_name: "make".to_string(),
@@ -9016,7 +9016,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             rust_name
         } if owner == "Owner" && rust_name == "make"
     ));
-    let resolved_snake_static = new_java2rust::java_ir::ResolvedCall {
+    let resolved_snake_static = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "g_a_t_k_genomics_d_b_utils".to_string(),
         rust_name: "get_protobuf_vid_mapping_from_json_file".to_string(),
@@ -9056,7 +9056,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             rust_name
         } if owner == "GenomicsDBColumn" && rust_name == "new_builder"
     ));
-    let resolved_instance = new_java2rust::java_ir::ResolvedCall {
+    let resolved_instance = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Helper".to_string(),
         rust_name: "read_name".to_string(),
@@ -9137,7 +9137,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
         None
     );
 
-    let resolved_println = ResolvedCall {
+    let resolved_println = ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "PrintStream".to_string(),
         rust_name: "println".to_string(),
@@ -10029,7 +10029,7 @@ fn call_plan_owns_call_and_new_target_selection_before_argument_lowering() {
             right: Box::new(RustExpr::Var("right".to_string())),
         }
     );
-    let resolved_equals = new_java2rust::java_ir::ResolvedCall {
+    let resolved_equals = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Value".to_string(),
         rust_name: "equals".to_string(),
@@ -10819,7 +10819,7 @@ class Uses {
             _ => None,
         })
         .unwrap();
-    let call = new_java2rust::java_ir::ResolvedCall {
+    let call = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Uses".to_string(),
         rust_name: echo.rust_name.clone().unwrap(),
@@ -10828,7 +10828,7 @@ class Uses {
         arg_target_types: Vec::new(),
         arg_coercions: Vec::new(),
     };
-    let constructor = new_java2rust::java_ir::ResolvedConstructor {
+    let constructor = new_java2rust::java_ir::ResolvedConstructor { invocation: None,
         declaring_type: "Uses".to_string(),
         rust_name: ctor.rust_name.clone().unwrap(),
         constructed_type: JavaType::Named {
@@ -14949,7 +14949,7 @@ class ParsedFacadeNames {
 #[test]
 fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
     let receiver = Expr::Var("other".to_string());
-    let resolved_getter = new_java2rust::java_ir::ResolvedCall {
+    let resolved_getter = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Bean".to_string(),
         rust_name: "get_value".to_string(),
@@ -14958,7 +14958,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
         arg_target_types: Vec::new(),
         arg_coercions: Vec::new(),
     };
-    let resolved_setter = new_java2rust::java_ir::ResolvedCall {
+    let resolved_setter = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Bean".to_string(),
         rust_name: "set_value".to_string(),
@@ -26838,7 +26838,7 @@ class MethodElemUse {
 #[test]
 fn resolved_external_print_stream_uses_arity_name_before_generic_receiver_plan() {
     let receiver = Expr::Var("out".to_string());
-    let resolved_println = ResolvedCall {
+    let resolved_println = ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "PrintStream".to_string(),
         rust_name: "println".to_string(),
@@ -29915,7 +29915,7 @@ class Reader {
             && rendered.contains("impl std::fmt::Display for JavaException"),
         "{rendered}"
     );
-    let resolved_throwing_call = new_java2rust::java_ir::ResolvedCall {
+    let resolved_throwing_call = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Reader".to_string(),
         rust_name: "read".to_string(),
@@ -29944,7 +29944,7 @@ class Reader {
         ),
         CallExceptionPropagationPlan::PropagateResult
     );
-    let resolved_camel_throwing_call = new_java2rust::java_ir::ResolvedCall {
+    let resolved_camel_throwing_call = new_java2rust::java_ir::ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Reader".to_string(),
         rust_name: "read_header_from_path".to_string(),
@@ -41260,7 +41260,7 @@ fn resolved_source_static_owner_shadows_native_jdk_static_owner() {
         Expr::Var("left".to_string()),
         Expr::Var("right".to_string()),
     ];
-    let resolved_source_math = ResolvedCall {
+    let resolved_source_math = ResolvedCall { invocation: None,
         type_args: Vec::new(),
         declaring_type: "Math".to_string(),
         rust_name: "floor_div".to_string(),

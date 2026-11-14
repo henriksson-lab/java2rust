@@ -57,6 +57,7 @@ fn values_call(resolved: bool, element: JavaType) -> Expr {
         name: "values".to_string(),
         args: vec![],
         resolved: resolved.then(|| ResolvedCall {
+            invocation: None,
             type_args: Vec::new(),
             declaring_type: "neutral.Bucket".to_string(),
             rust_name: "values".to_string(),

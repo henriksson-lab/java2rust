@@ -67,7 +67,7 @@ mod generated_tests {
     fn wrappers_retain_the_memory_sink() {
         let bytes = ByteArrayOutputStream::new();
         let stream: OutputStream = bytes.clone().into();
-        let writer = BufferedWriter::new(OutputStreamWriter::new(stream), 32);
+        let writer = BufferedWriter::new(OutputStreamWriter::new(stream).unwrap(), 32).unwrap();
         writer.write("@r\nAC\n+\n!!\n").unwrap();
         writer.flush().unwrap();
         writer.close().unwrap();
@@ -185,7 +185,7 @@ mod generated_tests {
     fn charset_overload_decodes_the_shared_memory_sink() {
         let output = ByteArrayOutputStream::new();
         output.write_1(&[104, 105]).unwrap();
-        assert_eq!(IoAdapterProbe::decode(&output).unwrap(), "hi".to_string());
+        assert_eq!(IoAdapterProbe::decode(&output).unwrap(), JavaString::from("hi"));
     }
 
     #[test]

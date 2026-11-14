@@ -57107,6 +57107,17 @@ fn mapped_method_has_string_parameter(
             .is_some_and(|pattern| matches!(pattern, crate::facts::TypePattern::Exact(key) | crate::facts::TypePattern::Erased(key) if matches!(key.as_str(), "String" | "java.lang.String")))
 }
 
+fn stage_whole_carrier_arguments(values: Vec<RustExpr>, env: &ShapeEnv) -> LoweredCallArgs {
+    let mut args = Vec::with_capacity(values.len());
+    let mut temporaries = Vec::with_capacity(values.len());
+    for (index, value) in values.into_iter().enumerate() {
+        let name = env.fresh_local_name(&format!("__java_carrier_argument_{index}"));
+        args.push(RustExpr::Var(name.clone()));
+        temporaries.push(CallArgumentTemporary::new(name, value));
+    }
+    LoweredCallArgs { args, temporaries }
+}
+
 fn lower_args_for_call_target_with_java_temporaries(
     target: &CallTargetPlan<'_>,
     call_receiver: Option<&Expr>,
@@ -57133,6 +57144,15 @@ fn lower_args_for_call_target_with_java_temporaries(
         ctx,
         fallback_signature,
     );
+    if matches!(&plan, ArgumentLoweringPlan::Slotted(slots)
+        if slots.iter().any(|slot| matches!(slot, Slot::BorrowedCarrier(_))))
+    {
+        // The deferred whole-carrier slot must not disable Java argument
+        // sequencing, nor enter content/optional-element staging. Each value
+        // was lowered once above; let bindings retain reference temporaries
+        // while completing all sibling evaluations before method entry.
+        return stage_whole_carrier_arguments(rust_args, env);
+    }
     if target.checked_identity_argument_index() == Some(0) {
         // Reading a stable local Java reference has no observable effect. A
         // Rust mutable loan of it, however, cannot span a message expression
@@ -58790,12 +58810,64 @@ fn lower_source_iterator_argument_for_slot(
     lower_source_subtype_to_supertype_slot(&value, &actual, slot, env, ctx)
 }
 
+/// A facade which accepts the entire carrier must not select an allocation,
+/// remove nullability, or project a payload from a merely logical ABI slot.
+/// Resolve this deferred boundary using the actual current argument shape.
+fn lower_whole_carrier_argument(
+    arg: &Expr,
+    env: &ShapeEnv,
+    declared: &JavaType,
+    ctx: LowerCtx,
+) -> RustExpr {
+    if matches!(arg, Expr::Literal(Literal::Null)) {
+        if matches!(declared, JavaType::Unknown(_) | JavaType::Primitive(_) | JavaType::Void) {
+            return crate::unsupported::compile_error_expr("whole-carrier null argument has no selected reference formal");
+        }
+        // Null has no allocation/header to borrow. Only its selected logical
+        // formal supplies the type of an absent carrier; no storage is minted.
+        let shape = value_shape(crate::types::optional_java_type(declared.clone()));
+        return typed_none_for_slot(&argument_slot(shape), ctx)
+            .map(force_shared_borrow_projection)
+            .unwrap_or_else(|| crate::unsupported::compile_error_expr("whole-carrier null argument has no physical null carrier"));
+    }
+    let actual = physical_call_value_shape(arg, env, ctx);
+    fn known(ty: &JavaType) -> bool {
+        match ty {
+            JavaType::Unknown(_) => false,
+            JavaType::Nullable(inner) | JavaType::Array(inner) => known(inner),
+            JavaType::Named { args, .. } | JavaType::Intersection(args) => args.iter().all(known),
+            JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(inner)))
+                | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(inner))) => known(inner),
+            _ => true,
+        }
+    }
+    if !known(&actual.java_ty) {
+        return crate::unsupported::compile_error_expr("whole-carrier argument requires its current solved physical shape");
+    }
+    // This boundary lends the actual value. An Owned argument slot would
+    // request a Java reference transfer and deliberately clone Rc/Arc headers
+    // (or select a payload conversion) before the outer borrow. Ordinary
+    // expression lowering already owns exact source/field/call selection;
+    // retain its physical value and discharge only its actual effects.
+    let value = apply_result_propagation_policy_from_ctx(
+        lower_expr_with_refinements(arg, env, ctx, &ExprRefinements::default()),
+        arg, env, ctx,
+    );
+    match actual.ownership {
+        OwnershipShape::SharedBorrow => value,
+        _ => force_shared_borrow_projection(value),
+    }
+}
+
 fn lower_argument_for_explicit_slot(
     arg: &Expr,
     env: &ShapeEnv,
     slot: Slot,
     ctx: LowerCtx,
 ) -> RustExpr {
+    if let Slot::BorrowedCarrier(declared) = &slot {
+        return lower_whole_carrier_argument(arg, env, declared, ctx);
+    }
     if slot_target_shape(&slot).is_some_and(|shape|matches!(shape.view,ViewShape::ArrayRootQuery(_))){
         // The complete call stager captures this operand in Java order.
         return RustExpr::Raw("compile_error!(\"source array query operand was not staged by its selected call\")".into());
@@ -102954,7 +103026,8 @@ fn refined_non_null_optional_element_shape_for_slot(
 fn typed_none_for_slot(slot: &Slot, ctx: LowerCtx) -> Option<RustExpr> {
     let shape = match slot {
         Slot::Assignment(shape) | Slot::Return(shape) | Slot::Argument(shape) => shape,
-        Slot::Value
+        Slot::BorrowedCarrier(_)
+        | Slot::Value
         | Slot::Condition
         | Slot::Index
         | Slot::StringConcatSegment
@@ -110204,7 +110277,8 @@ fn external_receiver_name_from_shape_type(java_ty: &JavaType) -> Option<&str> {
 fn slot_expects_optional(slot: &Slot) -> bool {
     let shape = match slot {
         Slot::Assignment(shape) | Slot::Return(shape) | Slot::Argument(shape) => shape,
-        Slot::Value
+        Slot::BorrowedCarrier(_)
+        | Slot::Value
         | Slot::Condition
         | Slot::Index
         | Slot::StringConcatSegment
@@ -110742,7 +110816,8 @@ fn map_entry_accessor_type_or_slot_target(actual_ty: &JavaType, slot: &Slot) -> 
         Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target) => {
             Some(target.java_ty.clone())
         }
-        Slot::Value
+        Slot::BorrowedCarrier(_)
+        | Slot::Value
         | Slot::Condition
         | Slot::Index
         | Slot::StringConcatSegment
@@ -153627,3 +153702,57 @@ mod scalar_field_source_scope_contracts;
 #[cfg(test)]
 #[path="lower_inherited_field_origin_tests.rs"]
 mod inherited_field_initializer_origin_contracts;
+
+#[cfg(test)]
+mod whole_carrier_argument_contracts {
+    use super::*;
+    #[test]
+    fn facade_carrier_borrow_preserves_actual_nullable_and_allocation_axes() {
+        let ctx=super::tests::lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let element=JavaType::Primitive(PrimitiveType::Char);
+        let declared=JavaType::Array(Box::new(element));
+        for nullable in [false,true] {
+            for placement in [crate::storage_strategy::StoragePlacement::new(false,false,false),crate::storage_strategy::StoragePlacement::new(true,true,false),crate::storage_strategy::StoragePlacement::new(true,true,true)] {
+                let ty=if nullable {crate::types::optional_java_type(declared.clone())} else {declared.clone()};
+                let mut actual=value_shape(ty);actual.native_allocation=placement;
+                let mut env=ShapeEnv::new();env.insert_local_shape("chars",actual.clone());
+                let arg=Expr::Var("chars".into());
+                let before=physical_call_value_shape(&arg,&env,ctx);
+                let rust=emit::emit_expr(&lower_argument_for_explicit_slot(&arg,&env,Slot::BorrowedCarrier(declared.clone()),ctx));
+                assert_eq!(rust,"&chars","whole actual carrier, no unwrap/content borrow/clone: {actual:?}");
+                assert_eq!(physical_call_value_shape(&arg,&env,ctx),before,"ABI cannot alter actual allocation, domain, nullability or header axes");
+            }
+        }
+    }
+    #[test]
+    fn facade_carrier_borrow_keeps_borrowed_arguments_and_types_only_literal_null() {
+        let ctx=super::tests::lower_test_ctx_with_facts(crate::stdlib::rust_stdlib_signature_facts());
+        let declared=JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char)));
+        let mut env=ShapeEnv::new();let mut actual=value_shape(declared.clone());actual.ownership=OwnershipShape::SharedBorrow;
+        env.insert_local_shape("chars",actual);
+        assert_eq!(emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("chars".into()),&env,Slot::BorrowedCarrier(declared.clone()),ctx)),"chars");
+        let null=emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Literal(Literal::Null),&env,Slot::BorrowedCarrier(declared.clone()),ctx));
+        assert!(null.contains("&None::<Vec<JavaCodeUnit>>"),"{null}");
+        assert!(!null.contains("unwrap")&&!null.contains("RefCell")&&!null.contains("Mutex"),"absent reference is not an allocation: {null}");
+        let unknown=emit::emit_expr(&lower_argument_for_explicit_slot(&Expr::Var("unknown".into()),&env,Slot::BorrowedCarrier(declared),ctx));
+        assert!(unknown.contains("compile_error!"),"missing physical shape must remain unsupported: {unknown}");
+    }
+
+    #[test]
+    fn facade_carrier_staging_retains_argument_order_once_and_avoids_source_bindings() {
+        let mut env=ShapeEnv::new();env.insert_local("__java_carrier_argument_0",JavaType::Primitive(PrimitiveType::Int));
+        let values=vec![
+            function_call_projection(RustExpr::Var("first".into()),Vec::new()),
+            function_call_projection(RustExpr::Var("second".into()),Vec::new()),
+        ];
+        let before=values.iter().map(emit::emit_expr).collect::<Vec<_>>();
+        let staged=stage_whole_carrier_arguments(values,&env);
+        assert_eq!(staged.temporaries.len(),2);
+        assert_ne!(staged.temporaries[0].name,"__java_carrier_argument_0");
+        assert_ne!(staged.temporaries[0].name,staged.temporaries[1].name);
+        for (index,temp) in staged.temporaries.iter().enumerate() {
+            assert_eq!(emit::emit_expr(&temp.value),before[index],"exact source argument once in Java order");
+            assert_eq!(staged.args[index],RustExpr::Var(temp.name.clone()));
+        }
+    }
+}

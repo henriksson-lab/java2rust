@@ -58,6 +58,87 @@ pub fn java_boolean_parse_text<T: JavaTextView>(value: Option<T>) -> bool {
     })
 }
 
+/// Native UTF-8 encoder bound per Java UTF-16 input unit (a supplementary
+/// scalar consumes two units). This is not the maximum scalar byte length.
+pub const JAVA_UTF8_MAX_BYTES_PER_CHAR: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaUtf8EncodeStatus {
+    Underflow,
+    Overflow,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JavaUtf8EncodeStep {
+    pub consumed: usize,
+    pub produced: usize,
+    pub status: JavaUtf8EncodeStatus,
+}
+
+/// Allocation-free default-REPLACE UTF-8 encoding over contiguous slices.
+/// A nonfinal trailing high surrogate remains caller-owned and unconsumed,
+/// even with no output space. A scalar/replacement is committed only when all
+/// its bytes fit. Session lifecycle, leftover ownership, buffering and IO are
+/// deliberately the caller's responsibility.
+pub fn java_utf8_encode_into(input: &[u16], output: &mut [u8], end: bool) -> JavaUtf8EncodeStep {
+    let mut consumed = 0;
+    let mut produced = 0;
+    while consumed < input.len() {
+        let first = input[consumed];
+        let mut encoded = [0u8; 4];
+        let (width, length) = if (0xd800..=0xdbff).contains(&first) {
+            if consumed + 1 == input.len() && !end {
+                return JavaUtf8EncodeStep {
+                    consumed,
+                    produced,
+                    status: JavaUtf8EncodeStatus::Underflow,
+                };
+            }
+            if let Some(&low) = input
+                .get(consumed + 1)
+                .filter(|&&unit| (0xdc00..=0xdfff).contains(&unit))
+            {
+                let point = 0x10000 + (((first as u32 - 0xd800) << 10) | (low as u32 - 0xdc00));
+                (
+                    2,
+                    char::from_u32(point)
+                        .expect("surrogate pair")
+                        .encode_utf8(&mut encoded)
+                        .len(),
+                )
+            } else {
+                encoded[0] = b'?';
+                (1, 1)
+            }
+        } else if (0xdc00..=0xdfff).contains(&first) {
+            encoded[0] = b'?';
+            (1, 1)
+        } else {
+            (
+                1,
+                char::from_u32(first as u32)
+                    .expect("BMP scalar")
+                    .encode_utf8(&mut encoded)
+                    .len(),
+            )
+        };
+        if length > output.len() - produced {
+            return JavaUtf8EncodeStep {
+                consumed,
+                produced,
+                status: JavaUtf8EncodeStatus::Overflow,
+            };
+        }
+        output[produced..produced + length].copy_from_slice(&encoded[..length]);
+        consumed += width;
+        produced += length;
+    }
+    JavaUtf8EncodeStep {
+        consumed,
+        produced,
+        status: JavaUtf8EncodeStatus::Underflow,
+    }
+}
+
 /// Stateful UTF-8 transport encoder, separate from Java logical text.
 /// A high surrogate can be completed by a later write; flushing bytes does
 /// not end input. Java's UTF-8 encoder replaces malformed input with '?'.
@@ -75,45 +156,47 @@ impl JavaUtf8Encoder {
     pub fn encode(&mut self, units: &[u16]) -> Vec<u8> {
         assert!(!self.closed, "encoding after end of input");
         let mut bytes = Vec::with_capacity(units.len());
-        for &unit in units {
-            if let Some(high) = self.pending_high.take() {
-                if (0xdc00..=0xdfff).contains(&unit) {
-                    let point = 0x10000 + ((high as u32 - 0xd800) << 10) + unit as u32 - 0xdc00;
-                    let mut buffer = [0; 4];
-                    bytes.extend_from_slice(
-                        char::from_u32(point)
-                            .expect("surrogate pair")
-                            .encode_utf8(&mut buffer)
-                            .as_bytes(),
-                    );
-                    continue;
-                }
-                bytes.push(b'?');
+        let mut consumed = 0;
+        if let Some(high) = self.pending_high.take() {
+            let Some(&first) = units.first() else {
+                self.pending_high = Some(high);
+                return bytes;
+            };
+            let prefix = [high, first];
+            let mut output = [0u8; 8];
+            let step = java_utf8_encode_into(&prefix, &mut output, false);
+            debug_assert_eq!(step.status, JavaUtf8EncodeStatus::Underflow);
+            bytes.extend_from_slice(&output[..step.produced]);
+            // If the new first unit is another high, only the old high was
+            // consumed; the new one belongs to the remaining input below.
+            consumed = step.consumed - 1;
+        }
+        let mut output = [0u8; 1024];
+        loop {
+            let step = java_utf8_encode_into(&units[consumed..], &mut output, false);
+            bytes.extend_from_slice(&output[..step.produced]);
+            consumed += step.consumed;
+            if step.status == JavaUtf8EncodeStatus::Underflow {
+                break;
             }
-            if (0xd800..=0xdbff).contains(&unit) {
-                self.pending_high = Some(unit);
-            } else if (0xdc00..=0xdfff).contains(&unit) {
-                bytes.push(b'?');
-            } else {
-                let mut buffer = [0; 4];
-                bytes.extend_from_slice(
-                    char::from_u32(unit as u32)
-                        .expect("BMP scalar")
-                        .encode_utf8(&mut buffer)
-                        .as_bytes(),
-                );
-            }
+            debug_assert!(step.consumed != 0 || step.produced != 0);
+        }
+        if consumed < units.len() {
+            debug_assert_eq!(consumed + 1, units.len());
+            self.pending_high = Some(units[consumed]);
         }
         bytes
     }
 
     pub fn finish(&mut self) -> Vec<u8> {
         self.closed = true;
-        if self.pending_high.take().is_some() {
-            vec![b'?']
-        } else {
-            Vec::new()
-        }
+        let Some(high) = self.pending_high.take() else {
+            return Vec::new();
+        };
+        let mut output = [0u8; 4];
+        let step = java_utf8_encode_into(&[high], &mut output, true);
+        debug_assert_eq!(step.status, JavaUtf8EncodeStatus::Underflow);
+        output[..step.produced].to_vec()
     }
 }
 

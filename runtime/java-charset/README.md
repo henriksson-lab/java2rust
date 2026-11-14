@@ -67,6 +67,16 @@ This is native registry profile identity, not a Java source-name fallback. The
 nonsurrogate BMP inventory found precisely 21 consumed-but-unemitted prefixes in
 each JIS0213 encoder and none in the other encoders.
 
+The UTF-8 byte mapping is a single allocation-free pure-std kernel in the
+producer-owned `src/java_text.rs`: `java_utf8_encode_into` returns explicit
+consumed/produced/status and retains no input or IO state. Both the raw bounded
+UTF-8 profile and the existing Vec `JavaUtf8Encoder` session use this algorithm.
+The Vec wrapper still owns its unfinished high surrogate and close state;
+the raw kernel leaves nonfinal trailing input caller-owned. Its verified native
+maximum is three bytes per UTF-16 input unit. A default writer can use this same
+kernel without linking the full charset-profile crate; buffering, errors and
+Writer lifecycle still belong to that writer, not the kernel.
+
 These are bounded default-REPLACE codec operations, not an implementation of
 arbitrary Java NIO buffers, reset/error-state contracts, custom actions,
 replacement settings or Charset providers. No Writer byte/character buffer,

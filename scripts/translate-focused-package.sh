@@ -3047,100 +3047,11 @@ impl From<&File> for std::path::PathBuf {
     }
 }
 
-pub trait JavaPathArg {
-    fn into_path_value(self) -> String;
-}
-
-impl JavaPathArg for String {
-    fn into_path_value(self) -> String {
-        self
-    }
-}
-
-impl JavaPathArg for &String {
-    fn into_path_value(self) -> String {
-        self.clone()
-    }
-}
-
-impl JavaPathArg for &str {
-    fn into_path_value(self) -> String {
-        self.to_string()
-    }
-}
-
-impl JavaPathArg for Option<String> {
-    fn into_path_value(self) -> String {
-        self.unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<String> {
-    fn into_path_value(self) -> String {
-        self.clone().unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for Path {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &Path {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for Option<Path> {
-    fn into_path_value(self) -> String {
-        self.map(|path| path.value).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<Path> {
-    fn into_path_value(self) -> String {
-        self.as_ref().map(|path| path.value.clone()).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for URI {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &URI {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for File {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &File {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for Option<File> {
-    fn into_path_value(self) -> String {
-        self.map(|file| file.value).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<File> {
-    fn into_path_value(self) -> String {
-        self.as_ref().map(|file| file.value.clone()).unwrap_or_default()
-    }
-}
-
+RUST
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    java-path-argument "$out_dir/producer-runtime-java-path-argument.rs" \
+    >> "$shared_support_path" || exit 1
+  cat >> "$shared_support_path" <<'RUST'
 pub struct IOUtils;
 
 impl IOUtils {

@@ -3201,6 +3201,12 @@ fn add_jdk_collection_abi_facts(facts: &mut FactSet) {
 
 fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     add_jdk_charset_facts(facts);
+    for owner in ["FileOutputStream", "java.io.FileOutputStream", "OutputStreamWriter", "java.io.OutputStreamWriter", "BufferedWriter", "java.io.BufferedWriter"] {
+        for arity in [1, 2] {
+            facts.external_constructor_rust_result_facts.push(jdk_constructor_result_fact(owner, arity));
+        }
+    }
+
     for owner in ["FileInputStream", "java.io.FileInputStream"] {
         facts
             .external_constructor_rust_result_facts
@@ -4230,6 +4236,10 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         ("BufferedWriter", "BufferedWriter"),
         ("java.io.BufferedWriter", "BufferedWriter"),
     ] {
+        for primitive in ["int","char"] {
+            facts.facade_abi_facts.push(jdk_result_method_abi_with_params(owner,"write",&format!("{rust_owner}::write_int"),
+                vec![TypePattern::exact(primitive)],vec![FacadeSlot::Owned],FacadeSlot::Owned));
+        }
         let mut single_arg_effect = jdk_instance_api_fact(owner, "write", 1, JavaType::Void);
         single_arg_effect.thrown = vec![JavaType::Named {
             name: "IOException".to_string(),
@@ -4273,7 +4283,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                 "write",
                 &format!("{rust_owner}::write_chars"),
                 vec![TypePattern::exact("char[]")],
-                vec![FacadeSlot::Slice(Box::new(FacadeSlot::Borrowed))],
+                vec![FacadeSlot::BorrowedCarrier],
                 FacadeSlot::Owned,
             ));
         facts
@@ -4288,7 +4298,7 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
                     TypePattern::exact("int"),
                 ],
                 vec![
-                    FacadeSlot::Slice(Box::new(FacadeSlot::Borrowed)),
+                    FacadeSlot::BorrowedCarrier,
                     FacadeSlot::Owned,
                     FacadeSlot::Owned,
                 ],
@@ -8411,6 +8421,7 @@ pub(crate) const NATIVE_SHARED_REFERENCE_TYPES: &[&str] = &[
     "CharBuffer",
     "StringWriter",
     "OutputStreamWriter",
+    "BufferedWriter",
     "Writer",
     "PrintStream",
     "Appendable",
@@ -8511,6 +8522,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         "java.lang.Appendable" | "JavaLangAppendable" | "java_lang_appendable" => "Appendable",
         "java.io.Writer" | "JavaIoWriter" | "java_io_writer" => "Writer",
         "java.io.StringWriter" | "JavaIoStringWriter" | "java_io_string_writer" => "StringWriter",
+        "java.io.BufferedWriter" | "JavaIoBufferedWriter" | "java_io_buffered_writer" => "BufferedWriter",
         "java.io.OutputStreamWriter"
         | "JavaIoOutputStreamWriter"
         | "java_io_output_stream_writer" => "OutputStreamWriter",
@@ -11360,12 +11372,18 @@ java_native_appendable_reference!(OutputStreamWriter,
     |sink: &OutputStreamWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 java_native_appendable_reference!(Writer,
     |sink: &Writer| { let _ = sink; matches!(sink, Writer::String(_)) },
-    |sink: &Writer| match sink { Writer::String(value) => value.to_string(), Writer::OutputStream(value) => java_appendable_identity_text("java.io.OutputStreamWriter", value) },
+    |sink: &Writer| match sink { Writer::String(value) => value.to_string(), Writer::OutputStream(value) => java_appendable_identity_text("java.io.OutputStreamWriter", value), Writer::Buffered(value) => java_appendable_identity_text("java.io.BufferedWriter", value) },
     |sink: &Writer, value: JavaUtf16| sink.write(value),
     |sink: &Writer| -> Box<dyn std::any::Any> { match sink {
         Writer::String(value) => Box::new(value.clone()),
         Writer::OutputStream(value) => Box::new(value.clone()),
+        Writer::Buffered(value) => Box::new(value.clone()),
     } });
+java_native_appendable_reference!(BufferedWriter,
+    |sink: &BufferedWriter| { let _ = sink; false },
+    |sink: &BufferedWriter| java_appendable_identity_text("java.io.BufferedWriter", sink),
+    |sink: &BufferedWriter, value: JavaUtf16| sink.write(value),
+    |sink: &BufferedWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 java_native_appendable_reference!(PrintStream,
     |sink: &PrintStream| { let _ = sink; true },
     |sink: &PrintStream| java_appendable_identity_text("java.io.PrintStream", sink),
@@ -11382,11 +11400,15 @@ impl JavaReferenceIdentity for StringWriter {
 impl JavaReferenceIdentity for OutputStreamWriter {
     fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.encoder) as *const () }
 }
+impl JavaReferenceIdentity for BufferedWriter {
+    fn java_reference_identity(&self) -> *const () { std::sync::Arc::as_ptr(&self.state) as *const () }
+}
 impl JavaReferenceIdentity for Writer {
     fn java_reference_identity(&self) -> *const () {
         match self {
             Self::String(value) => value.java_reference_identity(),
             Self::OutputStream(value) => value.java_reference_identity(),
+            Self::Buffered(value) => value.java_reference_identity(),
         }
     }
 }
@@ -11590,6 +11612,9 @@ impl<S> From<Writer> for JavaAppendableCarrier<S> {
     fn from(value: Writer) -> Self { Self::Writer(value) }
 }
 
+impl<S> From<BufferedWriter> for JavaAppendableCarrier<S> {
+    fn from(value: BufferedWriter) -> Self { Self::Writer(value.into()) }
+}
 impl<S> From<OutputStreamWriter> for JavaAppendableCarrier<S> {
     fn from(value: OutputStreamWriter) -> Self { Self::Writer(value.into()) }
 }
@@ -15030,102 +15055,7 @@ impl From<&File> for std::path::PathBuf {
     }
 }
 
-pub trait JavaPathArg {
-    fn into_path_value(self) -> String;
-    fn into_path_value_result(self) -> Result<String, JavaException> where Self: Sized {
-        Ok(self.into_path_value())
-    }
-}
-
-impl JavaPathArg for String {
-    fn into_path_value(self) -> String {
-        self
-    }
-}
-
-impl JavaPathArg for &String {
-    fn into_path_value(self) -> String {
-        self.clone()
-    }
-}
-
-impl JavaPathArg for &str {
-    fn into_path_value(self) -> String {
-        self.to_string()
-    }
-}
-
-impl JavaPathArg for Option<String> {
-    fn into_path_value(self) -> String {
-        self.unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<String> {
-    fn into_path_value(self) -> String {
-        self.clone().unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for Path {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &Path {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for Option<Path> {
-    fn into_path_value(self) -> String {
-        self.map(|path| path.value).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<Path> {
-    fn into_path_value(self) -> String {
-        self.as_ref().map(|path| path.value.clone()).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for URI {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &URI {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for File {
-    fn into_path_value(self) -> String {
-        self.value
-    }
-}
-
-impl JavaPathArg for &File {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
-}
-
-impl JavaPathArg for Option<File> {
-    fn into_path_value(self) -> String {
-        self.map(|file| file.value).unwrap_or_default()
-    }
-}
-
-impl JavaPathArg for &Option<File> {
-    fn into_path_value(self) -> String {
-        self.as_ref().map(|file| file.value.clone()).unwrap_or_default()
-    }
-}
+__JAVA_PATH_ARG_RUNTIME__
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FileInputStream {
@@ -15956,6 +15886,7 @@ impl std::fmt::Display for BufferedReader {
 }
 
 enum JavaOutputTarget {
+    Closed,
     Memory(Vec<u8>),
     File(std::fs::File),
     Stdout,
@@ -16039,6 +15970,7 @@ impl OutputStream {
             JavaOutputTarget::Stderr => std::io::stderr()
                 .write_all(bytes)
                 .map_err(|error| JavaException::from_display("IOException", error)),
+            JavaOutputTarget::Closed => Err(JavaException::new("IOException","stream closed")),
             JavaOutputTarget::Failed(message) => {
                 Err(JavaException::new("IOException", message.clone()))
             }
@@ -16087,20 +16019,19 @@ impl OutputStream {
     pub fn flush(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if state.closed {
-            return Err(JavaException::new("IOException", "stream closed".to_string()));
-        }
+        // FileOutputStream inherits OutputStream.flush's no-op, including
+        // after close. Buffered writer state must not turn this into a failure.
+        if state.closed { return Ok(()); }
         match &mut state.target {
             JavaOutputTarget::Memory(_) => Ok(()),
-            JavaOutputTarget::File(output) => output
-                .flush()
-                .map_err(|error| JavaException::from_display("IOException", error)),
+            JavaOutputTarget::File(_) => Ok(()),
             JavaOutputTarget::Stdout => std::io::stdout()
                 .flush()
                 .map_err(|error| JavaException::from_display("IOException", error)),
             JavaOutputTarget::Stderr => std::io::stderr()
                 .flush()
                 .map_err(|error| JavaException::from_display("IOException", error)),
+            JavaOutputTarget::Closed => Ok(()),
             JavaOutputTarget::Failed(message) => {
                 Err(JavaException::new("IOException", message.clone()))
             }
@@ -16125,6 +16056,7 @@ impl OutputStream {
             JavaOutputTarget::Stderr => std::io::stderr()
                 .flush()
                 .map_err(|error| JavaException::from_display("IOException", error)),
+            JavaOutputTarget::Closed => Err(JavaException::new("IOException","stream closed")),
             JavaOutputTarget::Failed(message) => {
                 Err(JavaException::new("IOException", message.clone()))
             }
@@ -16134,6 +16066,8 @@ impl OutputStream {
             JavaOutputTarget::Memory(_) | JavaOutputTarget::Stdout | JavaOutputTarget::Stderr
         ) {
             state.closed = true;
+            // Drop the native file now, not when the last Java wrapper dies.
+            drop(std::mem::replace(&mut state.target,JavaOutputTarget::Closed));
         }
         result
     }
@@ -16177,8 +16111,23 @@ impl std::fmt::Display for OutputStream {
 
 pub trait JavaIntoOutputStream {
     fn into_output_stream(self) -> OutputStream;
+    fn into_output_stream_result(self) -> Result<OutputStream,JavaException> where Self:Sized {
+        Ok(self.into_output_stream())
+    }
 }
 
+impl<T:JavaIntoOutputStream> JavaIntoOutputStream for Option<T> {
+    fn into_output_stream(self)->OutputStream {
+        self.into_output_stream_result().unwrap_or_else(|error|panic!("uncaught Java exception: {:?}",error))
+    }
+    fn into_output_stream_result(self)->Result<OutputStream,JavaException> {
+        self.ok_or_else(||JavaException::from_constructor("NullPointerException",None,None))?.into_output_stream_result()
+    }
+}
+impl<T:JavaIntoOutputStream+Clone> JavaIntoOutputStream for &T {
+    fn into_output_stream(self)->OutputStream {(*self).clone().into_output_stream()}
+    fn into_output_stream_result(self)->Result<OutputStream,JavaException> {(*self).clone().into_output_stream_result()}
+}
 impl JavaIntoOutputStream for OutputStream {
     fn into_output_stream(self) -> OutputStream { self }
 }
@@ -16209,8 +16158,16 @@ pub struct FileOutputStream {
 }
 
 impl FileOutputStream {
-    pub fn new<P: JavaPathArg>(path: P) -> FileOutputStream {
-        FileOutputStream { stream: OutputStream::from_path(path.into_path_value()) }
+    pub fn new<P: JavaPathArg>(path: P) -> Result<FileOutputStream,JavaException> { Self::new_2(path,false) }
+    pub fn new_1<P: JavaPathArg>(path: P) -> Result<FileOutputStream,JavaException> { Self::new(path) }
+    pub fn new_2<P: JavaPathArg>(path: P, append: bool) -> Result<FileOutputStream,JavaException> {
+        let path=path.into_file_path_value_result()?;
+        if path.contains('\0') {return Err(JavaException::new("FileNotFoundException","Invalid file path"));}
+        let file=std::fs::OpenOptions::new().write(true).create(true).append(append).truncate(!append)
+            .open(&path).map_err(|error|JavaException::new("FileNotFoundException",format!("{path} ({error})")))?;
+        Ok(FileOutputStream {stream:OutputStream {state:std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
+            target:JavaOutputTarget::File(file),closed:false,
+        }))}})
     }
 
     pub fn write(&self, value: i32) -> Result<(), JavaException> { self.stream.write(value) }
@@ -16347,36 +16304,36 @@ impl JavaIntoPrintStream for PrintStream {
 }
 
 impl JavaIntoPrintStream for OutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::from_stream(self.into())) }
 }
 
 impl JavaIntoPrintStream for JavaIoOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::from_stream(self.into())) }
 }
 
 impl JavaIntoPrintStream for FileOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::from_stream(self.into())) }
 }
 
 impl JavaIntoPrintStream for ByteArrayOutputStream {
-    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::new(self)) }
+    fn into_print_stream(self) -> PrintStream { PrintStream::from_writer(OutputStreamWriter::from_stream(self.into())) }
 }
 
 impl JavaIntoPrintStream for File {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self.get_path())))
+        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_path(self.get_path())))
     }
 }
 
 impl JavaIntoPrintStream for String {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self)))
+        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_path(self)))
     }
 }
 
 impl JavaIntoPrintStream for &str {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::from_writer(OutputStreamWriter::new(OutputStream::from_path(self.to_string())))
+        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_path(self.to_string())))
     }
 }
 
@@ -16406,7 +16363,7 @@ impl PrintStream {
     }
 
     fn write_text<T: JavaTextView>(&self, text: T) -> Result<(), JavaException> {
-        let result = if let Self::Stream(state) = self { state.writer.write(text) }
+        let result = if let Self::Stream(state) = self { state.writer.write(text).and_then(|()| state.writer.drain_bytes()) }
         else { java_standard_write_text(matches!(self, Self::Stderr), text)
             .map_err(|error| JavaException::from_display("IOException", error)) };
         self.record_io_result(result)
@@ -16419,7 +16376,7 @@ impl PrintStream {
                 .map_err(|error| JavaException::from_display("IOException", error)),
             Self::Stderr => std::io::stderr().write_all(bytes)
                 .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stream(writer) => writer.writer.stream.write_bytes(bytes),
+            Self::Stream(writer) => writer.writer.drain_bytes().and_then(|()| writer.writer.stream.write_bytes(bytes)),
         };
         self.record_io_result(result)
     }
@@ -16589,252 +16546,7 @@ impl JavaIntoOutputStream for ByteArrayOutputStream {
     fn into_output_stream(self) -> OutputStream { self.into() }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct OutputStreamWriter {
-    stream: OutputStream,
-    encoder: std::sync::Arc<std::sync::Mutex<JavaUtf8Encoder>>,
-}
-
-impl OutputStreamWriter {
-    pub fn new<S: JavaIntoOutputStream>(stream: S) -> OutputStreamWriter {
-        OutputStreamWriter { stream: stream.into_output_stream(), encoder: Default::default() }
-    }
-
-    pub fn new_1<S: JavaIntoOutputStream>(stream: S) -> OutputStreamWriter {
-        Self::new(stream)
-    }
-
-    pub fn new_2<S: JavaIntoOutputStream>(stream: S, _charset: JavaNioCharsetCharset) -> OutputStreamWriter {
-        // This facade currently selects UTF-8. Retaining the
-        // selected charset in this facade will be needed when non-UTF-8
-        // encoder behavior is exercised.
-        Self::new(stream)
-    }
-
-    pub fn write<S: JavaTextView>(&self, value: S) -> Result<(), JavaException> {
-        let text = value.java_text_view();
-        let mut encoder = self.encoder.lock().expect("Java output encoder mutex poisoned");
-        if encoder.is_closed() { return Err(JavaException::new("IOException", "Stream closed".to_string())); }
-        self.stream.write_bytes(&encoder.encode(text.units()))
-    }
-
-    pub fn write_chars<T: JavaTextView>(&self, value: T) -> Result<(), JavaException> {
-        self.write(value)
-    }
-
-    pub fn write_string_3<T: JavaTextView>(&self, value: T, offset: i32, length: i32) -> Result<(), JavaException> {
-        self.write_3(value, offset, length)
-    }
-
-    pub fn write_3<T: JavaTextView>(
-        &self,
-        value: T,
-        offset: i32,
-        length: i32,
-    ) -> Result<(), JavaException> {
-        self.write(java_writer_char_range(value, offset, length)?)
-    }
-
-    pub fn flush(&self) -> Result<(), JavaException> { self.stream.flush() }
-    pub fn close(&self) -> Result<(), JavaException> {
-        let mut encoder = self.encoder.lock().expect("Java output encoder mutex poisoned");
-        if encoder.is_closed() { return Ok(()); }
-        self.stream.write_bytes(&encoder.finish())?;
-        self.stream.close()
-    }
-}
-
-impl PartialEq for OutputStreamWriter {
-    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.encoder, &other.encoder) }
-}
-impl Eq for OutputStreamWriter {}
-impl std::hash::Hash for OutputStreamWriter {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::sync::Arc::as_ptr(&self.encoder).hash(state);
-    }
-}
-
-/// Stateful carrier for the abstract `java.io.Writer` base class.
-///
-/// Concrete writer upcasts must retain the same output sink.  A facade that
-/// stores the concrete writer does that while presenting the base-class ABI
-/// used by translated method signatures.
-#[derive(Clone, Debug, Default)]
-pub struct StringWriter {
-    value: std::sync::Arc<std::sync::Mutex<JavaUtf16>>,
-}
-
-impl StringWriter {
-    pub fn new() -> Self { Self::default() }
-
-    pub fn write<S: JavaTextView>(&self, value: S) -> Result<(), JavaException> {
-        let text = value.java_text_view();
-        self.value
-            .lock()
-            .expect("Java StringWriter mutex poisoned")
-            .push_text(&text);
-        Ok(())
-    }
-
-    pub fn write_chars<T: JavaTextView>(&self, value: T) -> Result<(), JavaException> {
-        self.write(value)
-    }
-
-    pub fn write_string_3<T: JavaTextView>(&self, value: T, offset: i32, length: i32) -> Result<(), JavaException> {
-        self.write_3(value, offset, length)
-    }
-
-    pub fn write_3<T: JavaTextView>(&self, value: T, offset: i32, length: i32) -> Result<(), JavaException> {
-        self.write(java_writer_char_range(value, offset, length)?)
-    }
-
-    pub fn flush(&self) -> Result<(), JavaException> { Ok(()) }
-    pub fn close(&self) -> Result<(), JavaException> { Ok(()) }
-    pub fn to_string(&self) -> JavaString {
-        JavaString::from_payload(self.value.lock().expect("Java StringWriter mutex poisoned").clone())
-    }
-}
-
-impl PartialEq for StringWriter {
-    fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.value, &other.value) }
-}
-
-impl Eq for StringWriter {}
-
-impl std::hash::Hash for StringWriter {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::sync::Arc::as_ptr(&self.value).hash(state);
-    }
-}
-
-impl std::fmt::Display for StringWriter {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        java_native_format_text(f, &self.to_string())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Writer {
-    OutputStream(OutputStreamWriter),
-    String(StringWriter),
-}
-
-impl Default for Writer {
-    fn default() -> Self { Self::OutputStream(OutputStreamWriter::default()) }
-}
-
-impl Writer {
-    pub fn write_string_3<T: JavaTextView>(&self, value: T, offset: i32, length: i32) -> Result<(), JavaException> {
-        self.write_3(value, offset, length)
-    }
-    pub fn write<S: JavaTextView>(&self, value: S) -> Result<(), JavaException> {
-        match self {
-            Self::OutputStream(writer) => writer.write(value),
-            Self::String(writer) => writer.write(value),
-        }
-    }
-
-    pub fn write_chars<T: JavaTextView>(&self, value: T) -> Result<(), JavaException> {
-        match self {
-            Self::OutputStream(writer) => writer.write_chars(value),
-            Self::String(writer) => writer.write_chars(value),
-        }
-    }
-
-    pub fn write_3<T: JavaTextView>(
-        &self,
-        value: T,
-        offset: i32,
-        length: i32,
-    ) -> Result<(), JavaException> {
-        match self {
-            Self::OutputStream(writer) => writer.write_3(value, offset, length),
-            Self::String(writer) => writer.write_3(value, offset, length),
-        }
-    }
-
-    pub fn flush(&self) -> Result<(), JavaException> {
-        match self {
-            Self::OutputStream(writer) => writer.flush(),
-            Self::String(writer) => writer.flush(),
-        }
-    }
-
-    pub fn close(&self) -> Result<(), JavaException> {
-        match self {
-            Self::OutputStream(writer) => writer.close(),
-            Self::String(writer) => writer.close(),
-        }
-    }
-}
-
-impl From<OutputStreamWriter> for Writer {
-    fn from(writer: OutputStreamWriter) -> Writer {
-        Writer::OutputStream(writer)
-    }
-}
-
-impl From<StringWriter> for Writer {
-    fn from(writer: StringWriter) -> Writer { Writer::String(writer) }
-}
-
-impl std::fmt::Display for Writer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::String(writer) => std::fmt::Display::fmt(writer, f),
-            Self::OutputStream(_) => write!(f, "java.io.Writer@0"),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct BufferedWriter {
-    writer: OutputStreamWriter,
-}
-
-impl BufferedWriter {
-    pub fn write_string_3<T: JavaTextView>(&self, value: T, offset: i32, length: i32) -> Result<(), JavaException> {
-        self.writer.write_string_3(value, offset, length)
-    }
-    pub fn new(writer: OutputStreamWriter, _capacity: i32) -> BufferedWriter {
-        BufferedWriter { writer }
-    }
-
-    pub fn new_1(writer: OutputStreamWriter) -> BufferedWriter { BufferedWriter { writer } }
-
-    pub fn write<S: JavaTextView>(&self, value: S) -> Result<(), JavaException> {
-        self.writer.write(value)
-    }
-
-    pub fn write_chars<T: JavaTextView>(&self, value: T) -> Result<(), JavaException> {
-        self.writer.write_chars(value)
-    }
-
-    pub fn write_3<T: JavaTextView>(
-        &self,
-        value: T,
-        offset: i32,
-        length: i32,
-    ) -> Result<(), JavaException> {
-        self.writer.write_3(value, offset, length)
-    }
-
-    pub fn flush(&self) -> Result<(), JavaException> { self.writer.flush() }
-    pub fn close(&self) -> Result<(), JavaException> { self.writer.close() }
-}
-
-fn java_writer_char_range<T: JavaTextView>(
-    value: T,
-    offset: i32,
-    length: i32,
-) -> Result<JavaUtf16, JavaException> {
-    let bounds_error = || JavaException::new(
-        "IndexOutOfBoundsException", "Writer character range out of bounds".to_string(),
-    );
-    if offset < 0 || length < 0 { return Err(bounds_error()); }
-    let end = offset.checked_add(length).ok_or_else(bounds_error)?;
-    value.java_text_view().substring(offset, end).map_err(|_| bounds_error())
-}
+__JAVA_WRITER_RUNTIME__
 
 pub fn java_math_floor_div_i32_result(left: i32, right: i32) -> Result<i32, JavaException> {
     if right == 0 {
@@ -16965,6 +16677,8 @@ pub mod logger {
         include_str!("java_byte_buffer.rs"),
         include_str!("java_float_parse.rs"),
     ].concat()
+        .replace("__JAVA_WRITER_RUNTIME__", include_str!("java_io_writer.rs"))
+        .replace("__JAVA_PATH_ARG_RUNTIME__", include_str!("java_path_arg.rs"))
         .replace("__JAVA_CHARSET_TEXT__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_CHARSET_NAME_VALUE__", if lossless { "JavaString::intern_literal(self.object.canonical_name)" } else { "self.object.canonical_name.to_string()" })
         .replace("__JAVA_REGEX_EXCEPTION_TEXT__", if lossless { "JavaString" } else { "String" })
@@ -22850,6 +22564,7 @@ impl JavaPathArg for JavaString {
     fn into_path_value_result(self) -> Result<String, JavaException> {
         java_string_path_value_result(&self)
     }
+    fn into_file_path_value_result(self)->Result<String,JavaException> {java_legacy_file_path_value_result(&self)}
 }
 
 impl JavaPathArg for &JavaString {
@@ -22859,8 +22574,15 @@ impl JavaPathArg for &JavaString {
     fn into_path_value_result(self) -> Result<String, JavaException> {
         java_string_path_value_result(self)
     }
+    fn into_file_path_value_result(self)->Result<String,JavaException> {java_legacy_file_path_value_result(self)}
 }
 
+fn java_legacy_file_path_value_result(value:&JavaString)->Result<String,JavaException> {
+    if value.units().contains(&0) {return Err(JavaException::new("FileNotFoundException","Invalid file path"));}
+    let mut encoder=JavaUtf8Encoder::default();
+    let mut bytes=encoder.encode(value.units());bytes.extend(encoder.finish());
+    Ok(String::from_utf8(bytes).expect("native UTF8 filename"))
+}
 fn java_string_path_value_result(value: &JavaString) -> Result<String, JavaException> {
     if value.units().contains(&0) {
         return Err(JavaException::new("InvalidPathException", "Nul character not allowed".to_string()));
@@ -33685,14 +33407,14 @@ fn main() {{
         assert!(
             support.contains("pub fn resolve_sibling<P: JavaPathArg>(&self, sibling: P) -> Path")
         );
-        assert!(support.contains("impl JavaPathArg for Option<Path>"));
+        assert!(support.contains("impl<T:JavaPathArg> JavaPathArg for Option<T>"));
         assert!(support.contains("impl AsRef<std::path::Path> for File"));
         assert!(support.contains("impl From<&File> for std::path::PathBuf"));
         assert!(support.contains("impl AsRef<std::path::Path> for Path"));
         assert!(support.contains("impl From<&Path> for std::path::PathBuf"));
         assert!(support.contains("pub enum PrintStream"));
-        assert!(support.contains("pub fn write_3<T: JavaTextView>("));
-        assert!(support.contains("fn java_writer_char_range<T: JavaTextView>("));
+        assert!(support.contains("pub fn write_3<T: JavaWriterTextInput>("));
+        assert!(support.contains("fn java_writer_char_range<T: JavaWriterTextInput>("));
         assert!(support.contains("Writer character range out of bounds"));
         assert!(support.contains("impl JavaAppendValue for &char"));
         assert!(support.contains("pub trait JavaPrintValue"));
@@ -36048,6 +35770,7 @@ fn external_facade_slot_return_type(
 ) -> Option<String> {
     match slot {
         FacadeSlot::Owned => Some(base.to_string()),
+        FacadeSlot::BorrowedCarrier => None, // argument-only ABI; no invented return recovery
         FacadeSlot::Index => Some("usize".to_string()),
         FacadeSlot::Borrowed => Some(format!(
             "&{}",
@@ -41258,6 +40981,12 @@ fn external_facade_argument_rust_type(
     arg_count: usize,
     index: usize,
 ) -> Option<String> {
+    if external_facade_argument_abi_for_method(facts, receiver_key, method, arg_count, index)
+        .is_some_and(|abi| matches!(abi.args.get(index), Some(FacadeSlot::BorrowedCarrier)))
+    {
+        // Carrier shape is selected at the actual call; it has no monomorphic stub type.
+        return None;
+    }
     if external_facade_method_uses_generic_append_handoff(receiver_key, method, index) {
         return None;
     }
@@ -41295,6 +41024,9 @@ fn external_facade_argument_rust_type_from_abi(
 ) -> Option<String> {
     let abi =
         external_facade_argument_abi_for_method(facts, receiver_key, method, arg_count, index)?;
+    if matches!(abi.args.get(index), Some(FacadeSlot::BorrowedCarrier)) {
+        return None;
+    }
     let pattern = abi.key.params().get(index)?;
     let java_ty = java_type_from_callable_type_pattern(pattern)?;
     let effective_facts = EffectiveFacts::new(facts);
@@ -41394,6 +41126,9 @@ fn external_facade_argument_abi_shape(
             && abi.key.member_name() == method
             && abi.args.get(index).is_some()
     })?;
+    if matches!(abi.args.get(index), Some(FacadeSlot::BorrowedCarrier)) {
+        return None;
+    }
     let java_ty = effect.parameter_type.clone()?;
     let effective_facts = EffectiveFacts::new(facts);
     Some(rust_slot_shape_from_facade_arg_slot(
@@ -41747,8 +41482,10 @@ fn is_allowed_builtin_external_from_impl(from: &str, to: &str) -> bool {
             | ("PrintStream", "Appendable")
             | ("Writer", "Appendable")
             | ("OutputStreamWriter", "Writer")
+            | ("BufferedWriter", "Writer")
             | ("StringWriter", "Writer")
             | ("OutputStreamWriter", "Appendable")
+            | ("BufferedWriter", "Appendable")
             | ("StringWriter", "Appendable")
     ) || (to == "InputStream"
         && matches!(
@@ -41783,8 +41520,10 @@ fn builtin_external_from_impl_requires_surface(from: &str, to: &str) -> bool {
             | ("PrintStream", "Appendable")
             | ("Writer", "Appendable")
             | ("OutputStreamWriter", "Writer")
+            | ("BufferedWriter", "Writer")
             | ("StringWriter", "Writer")
             | ("OutputStreamWriter", "Appendable")
+            | ("BufferedWriter", "Appendable")
             | ("StringWriter", "Appendable")
     )
 }
@@ -41805,8 +41544,10 @@ fn builtin_external_from_impl_is_runtime_modeled(from: &str, to: &str) -> bool {
             | ("PrintStream", "Appendable")
             | ("Writer", "Appendable")
             | ("OutputStreamWriter", "Writer")
+            | ("BufferedWriter", "Writer")
             | ("StringWriter", "Writer")
             | ("OutputStreamWriter", "Appendable")
+            | ("BufferedWriter", "Appendable")
             | ("StringWriter", "Appendable")
     )
 }
@@ -49385,7 +49126,7 @@ fn main() {
     assert!(stream_view.java_append_sequence(None).is_ok());
     assert!(stream_view.java_append_sequence(Some(JavaLocalCharSequence::from_native("ignored"))).is_ok());
     assert!(stream.check_error());
-    let writer = OutputStreamWriter::new(ByteArrayOutputStream::new());
+    let writer = OutputStreamWriter::new(ByteArrayOutputStream::new()).unwrap();
     writer.close().unwrap();
     assert_eq!(writer.java_append_sequence(None).unwrap_err().class_name(), "IOException");
     fn send_sync<T: ::std::marker::Send + ::std::marker::Sync>() {}
@@ -49439,31 +49180,56 @@ fn main() {
                 .unwrap()
                 .as_nanos()
         );
-        let source_path = std::env::temp_dir().join(format!("{stem}.rs"));
-        let binary_path = std::env::temp_dir().join(stem);
-        std::fs::write(&source_path, source).expect("write generated callback support regression");
-        let compile = std::process::Command::new("rustc")
-            .arg("--edition=2024")
-            .arg(&source_path)
-            .arg("-o")
-            .arg(&binary_path)
-            .output()
-            .expect("compile generated callback support regression");
-        assert!(
-            compile.status.success(),
-            "{}",
-            String::from_utf8_lossy(&compile.stderr)
-        );
-        let run = std::process::Command::new(&binary_path)
-            .output()
-            .expect("run callback support regression");
-        let _ = std::fs::remove_file(&source_path);
-        let _ = std::fs::remove_file(&binary_path);
-        assert!(
-            run.status.success(),
-            "{}",
-            String::from_utf8_lossy(&run.stderr)
-        );
+        let scratch = std::env::temp_dir().join(stem);
+        std::fs::create_dir(&scratch).expect("create fresh generated support regression directory");
+        let source_path = scratch.join("probe.rs");
+        let binary_path = scratch.join("probe");
+        std::fs::write(&source_path, &source).expect("write unedited generated callback support regression");
+        let mut runtime_libraries = Vec::new();
+        for bundle in crate::runtime_assets::RuntimeBundle::required_by_rust(&source) {
+            // The compiled producer supplies its own complete runtime assets.
+            // Never link a similarly named checkout/cache library or omit a
+            // required marker merely to make a standalone probe compile.
+            let export = scratch.join(format!("runtime-bundle-{}", bundle.name()));
+            bundle.write_to(&export).unwrap_or_else(|error| panic!(
+                "export {}: {error}; retained regression: {}", bundle.name(), scratch.display()));
+            let crate_name = bundle.cargo_package_name().replace('-', "_");
+            let library = scratch.join(format!("lib{crate_name}.rlib"));
+            let runtime_source = bundle.cargo_path_at(&export).join("src/lib.rs");
+            let mut command = std::process::Command::new("rustc");
+            command.args(["--edition=2024", "--crate-type=rlib", "--crate-name"])
+                .arg(&crate_name).args(["-C", "debuginfo=0", "-C", "debug-assertions=on", "-C", "overflow-checks=on"])
+                .arg(&runtime_source).arg("-o").arg(&library);
+            std::fs::write(scratch.join(format!("{}.command", bundle.name())), format!("{command:?}\n"))
+                .expect("retain runtime compiler command");
+            let compiled = command.output().expect("compile producer-owned runtime bundle");
+            std::fs::write(scratch.join(format!("{}.stdout", bundle.name())), &compiled.stdout).unwrap();
+            std::fs::write(scratch.join(format!("{}.stderr", bundle.name())), &compiled.stderr).unwrap();
+            assert!(compiled.status.success(), "{}\nretained regression: {}",
+                String::from_utf8_lossy(&compiled.stderr), scratch.display());
+            runtime_libraries.push((crate_name, library));
+        }
+        let mut command = std::process::Command::new("rustc");
+        command.arg("--edition=2024").arg(&source_path).arg("-o").arg(&binary_path);
+        for (crate_name, library) in &runtime_libraries {
+            command.arg("--extern").arg(format!("{crate_name}={}", library.display()));
+        }
+        std::fs::write(scratch.join("probe.command"), format!("{command:?}\n"))
+            .expect("retain generated probe compiler command");
+        let compile = command.output().expect("compile generated callback support regression");
+        std::fs::write(scratch.join("compile.stdout"), &compile.stdout).unwrap();
+        std::fs::write(scratch.join("compile.stderr"), &compile.stderr).unwrap();
+        assert!(compile.status.success(), "{}\nretained regression: {}",
+            String::from_utf8_lossy(&compile.stderr), scratch.display());
+        let run = std::process::Command::new(&binary_path).current_dir(&scratch)
+            .output().expect("run callback support regression");
+        std::fs::write(scratch.join("run.stdout"), &run.stdout).unwrap();
+        std::fs::write(scratch.join("run.stderr"), &run.stderr).unwrap();
+        assert!(run.status.success(), "{}\nretained regression: {}",
+            String::from_utf8_lossy(&run.stderr), scratch.display());
+        // Failed source, exports and command/output records survive every
+        // failure above. Only a completely successful probe is disposable.
+        let _ = std::fs::remove_dir_all(scratch);
     }
 
     #[test]

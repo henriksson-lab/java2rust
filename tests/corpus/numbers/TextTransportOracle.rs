@@ -53,7 +53,7 @@ fn transport_observations() -> Vec<String> {
         alias.write_chars(vec![JavaCodeUnit(0xd800)]).unwrap();
         out.push(units(&strings.to_string()));
         let encoded_bytes = ByteArrayOutputStream::new();
-        let encoded = OutputStreamWriter::new(encoded_bytes.clone());
+        let encoded = OutputStreamWriter::new(encoded_bytes.clone()).unwrap();
         let alias = Writer::from(encoded.clone());
         encoded.write(&text).unwrap();
         encoded.flush().unwrap();

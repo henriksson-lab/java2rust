@@ -1524,6 +1524,14 @@ pub fn rust_slot_shape_from_facade_arg_slot(
             shape.java_ty = optional_java_type(java_ty);
             shape
         }
+        FacadeSlot::BorrowedCarrier => {
+            // Only a provisional logical view: call argument lowering retains
+            // the actual solved physical carrier before borrowing it.
+            let mut shape = RustSlotShape::conservative(java_ty);
+            shape.ownership = OwnershipShape::SharedBorrow;
+            shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            shape
+        }
         FacadeSlot::Borrowed => {
             let mut shape = RustSlotShape::conservative(java_ty.clone());
             if java_ty == JavaType::String {

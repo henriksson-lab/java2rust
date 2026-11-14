@@ -5458,6 +5458,21 @@ fn adapt_stream_lambda_arg_for_explicit_slot_expr(
     param_shape: Option<&RustSlotShape>,
 ) -> StreamLambdaRenderedExpr {
     match slot {
+        Slot::BorrowedCarrier(declared) => {
+            // Retain the already rendered value's complete carrier. This path
+            // must not run sequence-content or nullable-element conversion.
+            let value = if matches!(arg, Expr::Literal(crate::java_ir::Literal::Null)) {
+                if matches!(declared, JavaType::Unknown(_) | JavaType::Primitive(_) | JavaType::Void) {
+                    return stream_lambda_expr(crate::unsupported::compile_error_expr(
+                        "whole-carrier null argument has no selected reference formal"), 11);
+                }
+                let shape = RustSlotShape::for_storage(declared.clone());
+                crate::coercion::typed_none_projection(&render_stream_lambda_param_type(&shape, ctx))
+            } else {
+                lowered.expr
+            };
+            stream_lambda_expr(crate::coercion::force_shared_borrow_projection(value), 11)
+        }
         Slot::Argument(shape) => adapt_stream_lambda_arg_for_slot_expr(
             arg,
             lowered,

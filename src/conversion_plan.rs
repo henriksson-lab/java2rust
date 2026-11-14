@@ -26,6 +26,8 @@ pub enum Slot {
     Assignment(RustSlotShape),
     Return(RustSlotShape),
     Argument(RustSlotShape),
+    /// Deferred until the actual argument shape is available at emission.
+    BorrowedCarrier(JavaType),
     StringConcatSegment,
     DisplaySegment,
 }
@@ -5610,7 +5612,8 @@ pub(crate) fn reused_optional_unwrap_plan_for_slot(
 fn slot_target_shape(slot: &Slot) -> Option<&RustSlotShape> {
     match slot {
         Slot::Assignment(shape) | Slot::Return(shape) | Slot::Argument(shape) => Some(shape),
-        Slot::Value
+        Slot::BorrowedCarrier(_)
+        | Slot::Value
         | Slot::Condition
         | Slot::Index
         | Slot::StringConcatSegment
@@ -5820,6 +5823,7 @@ fn slot_conversion_plan_by_value(
         ));
     }
     match slot {
+        Slot::BorrowedCarrier(_) => panic!("deferred carrier argument requires its actual emission shape"),
         Slot::Assignment(target) | Slot::Return(target) | Slot::Argument(target) => {
             SlotConversionPlan::Shape(shape_coercion_plan_with_facts(actual, target, facts))
         }

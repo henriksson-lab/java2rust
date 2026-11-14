@@ -687,10 +687,25 @@ impl<'a> EffectiveFacts<'a> {
     /// These native values own their reference-counted Java state internally.
     /// An owned Rust Clone retains identity rather than copying the payload.
     pub(crate) fn native_shared_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
+        let Some(name) = capability_type_name(&ty) else { return false; };
+        // A replacement Rust backend supplies its own identity and clone ABI.
+        // The builtin model cannot certify that its Clone retains a Java header.
+        if self.external_rust_crate_mapping_pack_for_type(name).is_some()
+            || self.facts.external_crate_type_mapping_for(name)
+                .is_some_and(|fact| fact.provenance != FactProvenance::BuiltinExternalModel)
+            || self.object_representation_override_strategy_for(&ty).is_some_and(|selected| {
+                self.facts.hierarchy_overrides.iter().any(|fact| {
+                    std::ptr::eq(selected, &fact.strategy)
+                        && fact.provenance != FactProvenance::BuiltinExternalModel
+                })
+            })
+        {
+            return false;
+        }
         if self.native_erased_object_carrier(java_ty) {
             return true;
         }
-        let ty = crate::types::optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
         capability_type_name(&ty).is_some_and(|name| {
             crate::stdlib::NATIVE_SHARED_REFERENCE_TYPES
                 .contains(&crate::stdlib::canonical_external_receiver_type_key(name).as_str())
@@ -1233,6 +1248,8 @@ mod type_fact_lookup_session_tests {
             "StringBuffer",
             "StringWriter",
             "java.io.OutputStreamWriter",
+            "BufferedWriter",
+            "java.io.BufferedWriter",
             "Writer",
             "PrintStream",
             "java.io.PrintStream",
@@ -1274,6 +1291,36 @@ mod type_fact_lookup_session_tests {
         facts.type_capability_overrides.push(source);
         assert!(!query("PrintStream", &facts));
         assert!(query("java.io.PrintStream", &facts));
+    }
+
+    #[test]
+    fn native_shared_writer_carrier_requires_the_selected_native_backend() {
+        let mut facts = facts_for(false);
+        let ty = crate::parser::parse_hierarchy_type("java.io.BufferedWriter");
+        let nullable = JavaType::Nullable(Box::new(ty.clone()));
+        assert!(EffectiveFacts::new(&facts).native_shared_reference_carrier(&ty));
+        assert!(EffectiveFacts::new(&facts).native_shared_reference_carrier(&nullable));
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.io.BufferedWriter".into(), rust_type_name: "MappedWriter".into(),
+            reference_identity_method: Some("same_writer".into()), provenance: FactProvenance::UserOverride,
+        });
+        for actual in [&ty, &nullable, &crate::parser::parse_hierarchy_type("BufferedWriter")] {
+            assert!(!EffectiveFacts::new(&facts).native_shared_reference_carrier(actual));
+        }
+        facts.external_crate_type_mapping_facts.clear();
+        for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+            facts.hierarchy_overrides.push(HierarchyOverride {
+                type_name: "java.io.BufferedWriter".into(), strategy: HierarchyStrategy::ConcreteStruct,
+                provenance,
+            });
+            assert!(!EffectiveFacts::new(&facts).native_shared_reference_carrier(&ty));
+            facts.hierarchy_overrides.clear();
+        }
+        let mut source = facts.type_capability_overrides[0].clone();
+        source.type_name = "BufferedWriter".into(); source.provenance = FactProvenance::ParsedSource;
+        facts.type_capability_overrides.push(source);
+        assert!(!EffectiveFacts::new(&facts).native_shared_reference_carrier(&crate::parser::parse_hierarchy_type("BufferedWriter")));
+        assert!(EffectiveFacts::new(&facts).native_shared_reference_carrier(&ty));
     }
 
     #[test]

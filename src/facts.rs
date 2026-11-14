@@ -1734,6 +1734,9 @@ pub enum ReceiverAbi {
 pub enum FacadeSlot {
     Owned,
     Borrowed,
+    /// Borrow the complete current physical argument, including nullability.
+    /// Argument-only ABI; never projects array/string content.
+    BorrowedCarrier,
     MutBorrowed,
     Index,
     Optional(Box<FacadeSlot>),
@@ -1745,7 +1748,7 @@ pub enum FacadeSlot {
 impl FacadeSlot {
     pub fn contains_shared_borrow(&self) -> bool {
         match self {
-            FacadeSlot::Borrowed => true,
+            FacadeSlot::Borrowed | FacadeSlot::BorrowedCarrier => true,
             FacadeSlot::Optional(inner) | FacadeSlot::Slice(inner) => {
                 inner.contains_shared_borrow()
             }
@@ -1764,6 +1767,7 @@ impl FacadeSlot {
             FacadeSlot::Owned
             | FacadeSlot::Index
             | FacadeSlot::Borrowed
+            | FacadeSlot::BorrowedCarrier
             | FacadeSlot::DynTrait(_)
             | FacadeSlot::CrateHandle(_) => false,
         }
@@ -3419,6 +3423,25 @@ impl FactSet {
             )
         })
         .or_else(|| {
+            // A builtin Java signature does not establish the ABI of a selected
+            // replacement backend. Its explicit result fact, if any, won above.
+            if self.external_rust_crate_mapping_pack_for_type(type_name).is_some()
+                || self.external_crate_type_mapping_for(type_name).is_some_and(|fact| fact.provenance != FactProvenance::BuiltinExternalModel)
+                || self.external_crate_constructor_mapping_for(type_name, arg_count).is_some_and(|fact| fact.provenance != FactProvenance::BuiltinExternalModel)
+                || {
+                    let ty = JavaType::Named { name: type_name.to_string(), args: vec![] };
+                    let effective = crate::effective_facts::EffectiveFacts::new(self);
+                    effective.parsed_source_controls_native_carrier(&ty)
+                        || effective.object_representation_override_strategy_for(&ty).is_some_and(|selected| {
+                            self.hierarchy_overrides.iter().any(|fact| {
+                                std::ptr::eq(selected, &fact.strategy)
+                                    && fact.provenance != FactProvenance::BuiltinExternalModel
+                            })
+                        })
+                }
+            {
+                return None;
+            }
             find_external_constructor_rust_result_for(
                 &self.external_constructor_rust_result_facts,
                 type_name,
@@ -6267,5 +6290,54 @@ mod tests {
             "example.BoxedThing",
             "BoxedThing"
         ));
+    }
+}
+
+#[cfg(test)]
+mod constructor_backend_result_contracts {
+    use super::*;
+    fn mapping(facts: &mut FactSet) {
+        facts.external_library_packs.push(ExternalLibraryPackFact {
+            pack_name: "writer_backend".into(), package_prefix: "java.io".into(),
+            mode: ExternalLibraryMode::RustCrateMapping, coverage: ExternalApiCoverage::Mapped,
+            rust_target: Some("mapped_writer".into()), string_abi: ExternalStringAbi::Utf8,
+            provenance: FactProvenance::ExternalLibraryPack,
+        });
+        facts.external_constructor_facts.push(ExternalConstructorFact {
+            type_name: "java.io.OutputStreamWriter".into(),
+            arg_types: vec![JavaType::Unknown("_".into())],
+            provenance: FactProvenance::ExternalLibraryPack,
+        });
+        facts.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact {
+            pack_name: Some("writer_backend".into()), type_name: "java.io.OutputStreamWriter".into(),
+            arg_count: 1, rust_type_name: Some("MappedWriter".into()), rust_name: "new".into(),
+            provenance: FactProvenance::ExternalLibraryPack,
+        });
+    }
+    #[test]
+    fn selected_mapped_constructor_cannot_borrow_builtin_result_abi() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        assert!(facts.external_constructor_rust_result_for("java.io.OutputStreamWriter",1).unwrap().returns_result);
+        mapping(&mut facts);
+        let ty=JavaType::Named{name:"java.io.OutputStreamWriter".into(),args:vec![]};
+        let target=crate::call_plan::plan_new_target_with_facts(&ty,None,&crate::representation::RepresentationPlan::default(),&facts,1);
+        assert!(target.external_crate().is_some(),"the selected backend is genuinely a mapped constructor");
+        assert!(facts.external_constructor_rust_result_for("java.io.OutputStreamWriter",1).is_none());
+        assert!(!crate::call_plan::external_constructor_returns_rust_result(&ty,1,&facts));
+        facts.external_constructor_rust_result_facts.push(ExternalConstructorRustResultFact{type_name:"java.io.OutputStreamWriter".into(),arg_count:1,returns_result:true,provenance:FactProvenance::ExternalLibraryPack});
+        assert!(facts.external_constructor_rust_result_for("java.io.OutputStreamWriter",1).unwrap().returns_result);
+        facts.external_constructor_rust_result_facts.push(ExternalConstructorRustResultFact{type_name:"java.io.OutputStreamWriter".into(),arg_count:1,returns_result:false,provenance:FactProvenance::UserOverride});
+        assert!(!facts.external_constructor_rust_result_for("java.io.OutputStreamWriter",1).unwrap().returns_result);
+    }
+    #[test]
+    fn constructor_result_backend_veto_retains_unmodified_native_and_explicit_abi() {
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        for name in ["FileOutputStream","java.io.FileOutputStream","OutputStreamWriter","java.io.OutputStreamWriter","BufferedWriter","java.io.BufferedWriter"] {
+            for arity in [1,2] {assert!(facts.external_constructor_rust_result_for(name,arity).unwrap().returns_result);}
+        }
+        facts.hierarchy_overrides.push(HierarchyOverride{type_name:"java.io.BufferedWriter".into(),strategy:HierarchyStrategy::ConcreteStruct,provenance:FactProvenance::UserOverride});
+        assert!(facts.external_constructor_rust_result_for("java.io.BufferedWriter",2).is_none());
+        facts.external_constructor_rust_result_facts.push(ExternalConstructorRustResultFact{type_name:"java.io.BufferedWriter".into(),arg_count:2,returns_result:true,provenance:FactProvenance::UserOverride});
+        assert!(facts.external_constructor_rust_result_for("java.io.BufferedWriter",2).unwrap().returns_result);
     }
 }

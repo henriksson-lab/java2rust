@@ -104,6 +104,18 @@ impl ReplacementEncoder {
         assert!(!self.end_seen || end, "nonfinal input after end requested");
         self.end_seen |= end;
         self.end_complete = false;
+        if matches!(
+            unicode::profile(self.charset.name()),
+            Some(unicode::Profile::Utf8)
+        ) {
+            let step = crate::text::java_utf8_encode_into(input, output, end);
+            let status = match step.status {
+                crate::text::JavaUtf8EncodeStatus::Underflow => EncodeStatus::Underflow,
+                crate::text::JavaUtf8EncodeStatus::Overflow => EncodeStatus::Overflow,
+            };
+            self.end_complete = end && status == EncodeStatus::Underflow;
+            return Self::step(step.consumed, step.produced, status);
+        }
         let mut consumed = 0;
         let mut produced = 0;
         // A preamble is committed independently from the first character. An

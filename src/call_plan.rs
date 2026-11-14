@@ -2337,7 +2337,7 @@ pub(crate) fn lowered_type_for_facade_abi(abi: &FacadeAbiFact, return_ty: &JavaT
                 return_ty.clone()
             }))
         }
-        FacadeSlot::Optional(_) => None,
+        FacadeSlot::BorrowedCarrier | FacadeSlot::Optional(_) => None,
     }
 }
 
@@ -9420,6 +9420,10 @@ fn facade_abi_argument_lowering_plan(
             .map(|java_ty| facade_abi_effective_argument_java_type(abi, index, java_ty, facts))
             .unwrap_or_else(|| JavaType::Unknown("Object".to_string()));
         match slot {
+            FacadeSlot::BorrowedCarrier => {
+                has_explicit_slot = true;
+                slots.push(Slot::BorrowedCarrier(java_ty));
+            }
             FacadeSlot::Index => {
                 has_explicit_slot = true;
                 slots.push(index_slot());
@@ -12922,4 +12926,23 @@ public class OrdinaryNativeAnonymousProbe {
  #[test]fn anonymous_construction_unsupported_bodies_do_not_emit_plain_or_runtime_anonymous_fallback(){
   for (name,source) in [("AnonymousObjectEqualsProbe",include_str!("../tests/fixtures/AnonymousObjectEqualsProbe.java")),("AnonymousInterfaceEqualsProbe",include_str!("../tests/fixtures/AnonymousInterfaceEqualsProbe.java"))]{let output=crate::translate_source(source);assert!(output.rust.contains("compile_error!(\"unsupported Java expression: anonymous class body"));let owner=output.rust.find(&format!("impl {name} {{")).unwrap();let section=&output.rust[owner..];let make=section.find("pub fn make()").unwrap();let section=&section[make..];let section=&section[..section.find("pub fn run()").unwrap()];assert!(!section.contains("JavaPlainObject::new"));assert!(!section.contains("::anonymous()"));}
  }
+}
+
+#[cfg(test)]
+mod whole_carrier_facade_contracts {
+    use super::*;
+    #[test]
+    fn facade_whole_carrier_plan_defers_actual_allocation_and_nullable_shape() {
+        let mut abi=crate::stdlib::rust_stdlib_signature_facts().facade_abi_facts.into_iter().find(|fact| fact.rust_path=="OutputStreamWriter::write_chars").expect("actual writer char-array overload");
+        assert_eq!(abi.args.len(),1);
+        abi.args[0]=FacadeSlot::BorrowedCarrier;
+        let mut types=TypeEnv::new();
+        types.insert_local("chars",JavaType::Nullable(Box::new(JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Char))))));
+        let args=[Expr::Var("chars".into())];
+        let plan=facade_abi_argument_lowering_plan(&abi,1,Some(&args),&types,None,&FactSet::default()).unwrap();
+        assert!(matches!(plan,ArgumentLoweringPlan::Slotted(ref slots)if matches!(slots.as_slice(),[Slot::BorrowedCarrier(JavaType::Nullable(_))])),"{plan:?}");
+        let args=[Expr::Literal(crate::java_ir::Literal::Null)];
+        let plan=facade_abi_argument_lowering_plan(&abi,1,Some(&args),&types,None,&FactSet::default()).unwrap();
+        assert!(matches!(plan,ArgumentLoweringPlan::Slotted(ref slots)if matches!(slots.as_slice(),[Slot::BorrowedCarrier(JavaType::Array(_))])),"literal null must use the actual selected char[] formal: {plan:?}");
+    }
 }

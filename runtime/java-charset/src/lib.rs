@@ -60,6 +60,7 @@ struct Entry {
     aliases: Vec<&'static str>,
     can_encode: bool,
     encoder_replacement: Vec<u8>,
+    encoder_max_bytes_per_char: Option<f32>,
     decoder_replacement: Vec<u16>,
     single_byte: Option<SingleByte>,
     double_byte: Option<double_byte::Table>,
@@ -111,6 +112,7 @@ fn registry() -> &'static Registry {
                     .filter(|alias| !alias.is_empty())
                     .collect(),
                 encoder_replacement: hex_bytes(fields[3]),
+                encoder_max_bytes_per_char: None,
                 decoder_replacement: hex_units(fields[4]),
                 single_byte: None,
                 double_byte: None,
@@ -129,6 +131,30 @@ fn registry() -> &'static Registry {
             }
             entries.push(entry);
         }
+        let mut properties = vec![false; entries.len()];
+        for line in include_str!("../data/encoder-properties.tsv").lines() {
+            let fields: Vec<_> = line.split('\t').collect();
+            assert_eq!(fields.len(), 2, "encoder property schema");
+            let charset = names[&fields[0].to_ascii_lowercase()];
+            let entry = &mut entries[charset.0];
+            assert_eq!(entry.name, fields[0], "encoder property canonical identity");
+            assert!(!properties[charset.0], "duplicate encoder properties");
+            properties[charset.0] = true;
+            if fields[1] == "-" {
+                assert!(!entry.can_encode);
+            } else {
+                assert!(entry.can_encode);
+                let value = f32::from_bits(
+                    u32::from_str_radix(fields[1], 16).expect("encoder property bits"),
+                );
+                assert!(value.is_finite() && value > 0.0);
+                entry.encoder_max_bytes_per_char = Some(value);
+            }
+        }
+        assert!(
+            properties.into_iter().all(|present| present),
+            "incomplete encoder property census"
+        );
         let mut decoder_counts = vec![0; entries.len()];
         for line in include_str!("../data/single-byte.tsv").lines() {
             let fields: Vec<_> = line.split('\t').collect();
@@ -304,6 +330,15 @@ impl Charset {
             return Err(CodecError::NoEncoder(entry.name));
         }
         Ok(&entry.encoder_replacement)
+    }
+    pub fn encoder_max_bytes_per_char(self) -> Result<f32, CodecError> {
+        let entry = self.entry();
+        if !entry.can_encode {
+            return Err(CodecError::NoEncoder(entry.name));
+        }
+        Ok(entry
+            .encoder_max_bytes_per_char
+            .expect("validated encoder properties"))
     }
     pub fn decoder_replacement(self) -> &'static [u16] {
         &self.entry().decoder_replacement

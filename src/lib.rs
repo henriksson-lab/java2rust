@@ -30,6 +30,7 @@ pub enum RuntimeSupport {
     LosslessJavaText,
     CheckedIterator,
     CheckedEnumeration,
+    JavaPathArgument,
 }
 
 impl RuntimeSupport {
@@ -39,6 +40,7 @@ impl RuntimeSupport {
             "lossless-java-text" => Some(Self::LosslessJavaText),
             "checked-iterator" => Some(Self::CheckedIterator),
             "checked-enumeration" => Some(Self::CheckedEnumeration),
+            "java-path-argument" => Some(Self::JavaPathArgument),
             _ => None,
         }
     }
@@ -49,6 +51,7 @@ impl RuntimeSupport {
             Self::LosslessJavaText => stdlib::java_utf16_string_support_item(),
             Self::CheckedIterator => stdlib::java_iterator_runtime_support_item(),
             Self::CheckedEnumeration => stdlib::java_enumeration_runtime_support_item(),
+            Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").to_string()),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
     }

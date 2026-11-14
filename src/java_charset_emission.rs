@@ -11,6 +11,7 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         decoding: bool,
         registry: bool,
         output_text: bool,
+        writer_profiles: bool,
     }
     impl Uses {
         fn path(&mut self, name: &str) {
@@ -29,6 +30,12 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
             );
         }
         fn raw(&mut self, text: &str) {
+            // This marker belongs to the committed native facade recipe,
+            // not a Java spelling or main-reachability test. Until typed
+            // profile-factory selection is installed, keep its full closure.
+            self.writer_profiles |= text
+                .lines()
+                .any(|line| line == "// java2rust-writer-encoder-factory-needed");
             for name in [
                 "java_string_get_bytes_result",
                 "java_string_from_byte_array_result",
@@ -55,8 +62,12 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         fn visit_expr(&mut self, expr: &mut RustExpr) {
             match expr {
                 RustExpr::Path(path) if path.len() == 1 => self.path(&path[0]),
-                RustExpr::Path(path) if path.len() == 2 && path[0] == "ByteArrayOutputStream" => self.path(&path[1]),
-                RustExpr::MethodCall { method, .. } if method == "java_to_string_name_result" => self.output_text = true,
+                RustExpr::Path(path) if path.len() == 2 && path[0] == "ByteArrayOutputStream" => {
+                    self.path(&path[1])
+                }
+                RustExpr::MethodCall { method, .. } if method == "java_to_string_name_result" => {
+                    self.output_text = true
+                }
                 RustExpr::Path(path)
                     if path.len() == 2
                         && path[0] == "JavaNioCharsetCharset"
@@ -100,7 +111,12 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
             _ => {}
         }
     }
-    if !uses.encoding && !uses.decoding && !uses.registry && !uses.output_text {
+    if !uses.encoding
+        && !uses.decoding
+        && !uses.registry
+        && !uses.output_text
+        && !uses.writer_profiles
+    {
         return;
     }
     let message = if lossless {
@@ -114,8 +130,11 @@ pub(crate) fn install_snapshot_support(file: &mut RustFile, lossless: bool, nati
         support.push_str(include_str!("java_string_byte_constructors.rs"));
     }
     if uses.output_text {
-        let result = if lossless { "JavaString::from_units(units)" }
-            else { "String::from_utf16(&units).expect(\"raw UTF-16 requires the lossless String ABI\")" };
+        let result = if lossless {
+            "JavaString::from_units(units)"
+        } else {
+            "String::from_utf16(&units).expect(\"raw UTF-16 requires the lossless String ABI\")"
+        };
         support.push_str(&format!(r#"
 impl ByteArrayOutputStream {{
     pub fn java_to_string_name_result<C: JavaStringCharsetInput>(&self, charset: C) -> Result<JavaString, JavaException> {{
@@ -129,6 +148,9 @@ impl ByteArrayOutputStream {{
     }
     if native_charset {
         support.push_str(include_str!("java_string_native_charset_input.rs"));
+    }
+    if uses.writer_profiles {
+        support.push_str(include_str!("java_io_writer_charset.rs"));
     }
     if uses.registry {
         support.push_str(
