@@ -1038,7 +1038,7 @@ fn rust_expr_is_path_name(expr: &RustExpr, segments: &[&str]) -> bool {
     }
 }
 
-fn catch_guard_pattern(catch: &CatchRenderArm) -> String {
+pub(crate) fn catch_guard_pattern(catch: &CatchRenderArm) -> String {
     let classes = catch
         .class_names()
         .iter()
@@ -1217,7 +1217,7 @@ fn result_scope_call_let_stmt(
     }
 }
 
-fn result_scope_call_expr(result_type: RustType, body: Vec<RustStmt>) -> RustExpr {
+pub(crate) fn result_scope_call_expr(result_type: RustType, body: Vec<RustStmt>) -> RustExpr {
     RustExpr::Call {
         function: Box::new(RustExpr::Grouped(Box::new(RustExpr::Closure {
             is_move: false,
@@ -1252,7 +1252,7 @@ pub(crate) fn try_resource_invocation_result_expr(invocation: RustExpr) -> RustE
 // It is also true for pre-existing value-return scopes. A partial return plus
 // fallthrough needs the separate pending-completion protocol; this bool does
 // not establish that broader contract.
-fn try_resource_acquisitions_result_expr(
+pub(crate) fn try_resource_acquisitions_result_expr(
     ok_type: RustType,
     acquisitions: Vec<TryResourceAcquisition>,
     mut body: Vec<RustStmt>,

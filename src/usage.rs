@@ -12040,18 +12040,36 @@ fn analyze_expr_with_context(
                 result_returned,
             )
         }
-        Expr::Unary { expr, .. } => analyze_expr(
-            expr,
-            facts,
-            current_type,
-            current_super_type,
-            internal_methods,
-            field_names,
-            field_types,
-            semantic_facts,
-            type_env,
-            source_return_nullability,
-        ),
+        Expr::Unary { op, expr: operand } => {
+            if matches!(op, UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec) {
+                // An update reads and writes the same live declaration even
+                // when nested in a condition, return, argument or initializer.
+                // Field/array contents do not rebind their receiver local.
+                if let Expr::Var(name) = operand.as_ref()
+                    && !is_unshadowed_field_name(facts, field_names, name)
+                {
+                    record_use(facts, name, BindingUse::Mutated);
+                }
+                if expr_mutates_self_field(
+                    expr, facts, current_type, current_super_type,
+                    field_names, field_types, semantic_facts,
+                ) {
+                    facts.mutates_self = true;
+                }
+            }
+            analyze_expr(
+                operand,
+                facts,
+                current_type,
+                current_super_type,
+                internal_methods,
+                field_names,
+                field_types,
+                semantic_facts,
+                type_env,
+                source_return_nullability,
+            );
+        }
         Expr::InstanceOf { expr, ty, .. } => {
             if let Expr::Var(binding) = expr.as_ref() {
                 record_use(
@@ -18842,5 +18860,137 @@ mod retained_primitive_stream_backing_contracts {
         assert!(usage.native_callback_environment_domains().iter().any(|(source,target)| source.path.is_empty() && target.path.is_empty()
             && matches!(&source.root,NativeCollectionStorageRoot::Binding(binding) if binding.name()=="captured")),
             "callback environment retention is distinct from scalar yielded-value storage");
+    }
+}
+
+#[cfg(test)]
+mod unary_binding_write_contracts {
+    use super::*;
+
+    fn resolve(source: &str) -> crate::resolve::ResolvedProgram {
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        resolved
+    }
+
+    fn event_count(binding: &BindingUseFacts, event: BindingUse) -> usize {
+        binding.uses().iter().filter(|actual| **actual == event).count()
+    }
+
+    #[test]
+    fn do_condition_updates_write_exact_local_and_solve_mutable_binding() {
+        for (update, condition, mutated) in [
+            ("++c", "< 3", true), ("c++", "< 3", true),
+            ("--c", "> 0", true), ("c--", "> 0", true),
+            ("-c", "< 3", false), ("+c", "< 3", false),
+            ("~c", "< 3", false),
+        ] {
+            let resolved = resolve(&format!(
+                "class UpdateSite {{ static int run() {{ int c=1; do {{}} while ({update} {condition}); return c; }} }}"
+            ));
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program, &resolved.facts, &FactSet::default(),
+            );
+            let owner = &resolved.program.types[0];
+            let method = owner.members.iter().find_map(|member| match member {
+                Member::Method(method) if method.name == "run" => Some(method), _ => None,
+            }).unwrap();
+            let body = method.body.as_ref().unwrap();
+            let Stmt::VarDecl { binding: Some(id), .. } = &body.statements[0] else {
+                panic!("resolved local declaration identity");
+            };
+            let usage = semantic.usage.source_method_usage(owner, method).unwrap();
+            let binding = usage.binding_facts_for_declaration_id(id).unwrap();
+            assert_eq!(binding.binding(), Some(id));
+            assert_eq!(event_count(binding, BindingUse::Mutated), usize::from(mutated), "{update}: {binding:?}");
+            assert_eq!(event_count(binding, BindingUse::ContentRead), 2, "condition and return each read once: {update}");
+            let representations = crate::representation::plan_representations(&resolved.program, &semantic.facts);
+            let signatures = crate::signature::solve_signatures_with_facts(
+                &resolved.program, &representations, &semantic.usage, &semantic.facts,
+            );
+            let local = signatures.method_signature(owner, method).unwrap().locals().iter()
+                .find(|local| local.binding() == id).unwrap();
+            assert_eq!(local.binding_mutable(), mutated, "{update}: {local:?}");
+        }
+    }
+
+    #[test]
+    fn nested_and_statement_updates_record_one_write_and_one_operand_read() {
+        let resolved = resolve(r#"
+            class UpdateEvents {
+                static int id(int value) { return value; }
+                static int statement(int c) { c++; return 0; }
+                static int returned(int c) { return --c; }
+                static int initialized(int c) { int result=++c; return result; }
+                static int argument(int c) { return id(c--); }
+                static int observed(int c) { return -c; }
+            }
+        "#);
+        let usage = analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        let owner = &resolved.program.types[0];
+        for method in owner.members.iter().filter_map(|member| match member {
+            Member::Method(method) if method.name != "id" => Some(method), _ => None,
+        }) {
+            let facts = usage.source_method_usage(owner, method).unwrap();
+            let binding = facts.binding_facts_for_param(&method.params[0]).unwrap();
+            assert_eq!(binding.binding(), method.params[0].binding.as_ref());
+            assert_eq!(event_count(binding, BindingUse::Mutated), usize::from(method.name != "observed"), "{}: {binding:?}", method.name);
+            assert_eq!(event_count(binding, BindingUse::ContentRead), 1, "{}: {binding:?}", method.name);
+        }
+    }
+
+    #[test]
+    fn scoped_updates_distinguish_declarations_fields_and_array_contents() {
+        let resolved = resolve(r#"
+            class ScopedUpdates {
+                int c;
+                static void siblings() {
+                    { int c=0; int observed=c; }
+                    { int c=0; do {} while (++c<3); }
+                }
+                int fieldCondition() { do { int c=0; c++; } while (++c<3); return c; }
+                static int arrayElement(int[] values) { return values[0]++; }
+            }
+        "#);
+        let usage = analyze_usage_with_facts(&resolved.program, &resolved.facts);
+        let owner = &resolved.program.types[0];
+        let method = |name: &str| owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == name => Some(method), _ => None,
+        }).unwrap();
+        let siblings = method("siblings");
+        let mut declarations = Vec::new();
+        crate::semantic_analysis::walk_block_stmts(siblings.body.as_ref().unwrap(), &mut |stmt| {
+            if let Stmt::VarDecl { source_name, binding: Some(id), .. } = stmt
+                && source_name == "c"
+            {
+                declarations.push(id.clone());
+            }
+        });
+        assert_eq!(declarations.len(), 2);
+        assert_ne!(declarations[0], declarations[1]);
+        let facts = usage.source_method_usage(owner, siblings).unwrap();
+        for (id, writes) in declarations.iter().zip([0, 1]) {
+            let binding = facts.binding_facts_for_declaration_id(id).unwrap();
+            assert_eq!(event_count(binding, BindingUse::Mutated), writes, "{binding:?}");
+            assert_eq!(event_count(binding, BindingUse::ContentRead), 1, "{binding:?}");
+        }
+        assert!(!facts.mutates_self(), "both local declarations shadow the field");
+        let field = usage.source_method_usage(owner, method("fieldCondition")).unwrap();
+        assert!(field.mutates_self(), "the do body local is out of scope in the field update condition");
+        let Stmt::DoWhile { body, .. } = &method("fieldCondition").body.as_ref().unwrap().statements[0] else {
+            panic!("actual do-while statement");
+        };
+        let Stmt::VarDecl { binding: Some(local_id), .. } = &body.statements[0] else {
+            panic!("actual body-local declaration");
+        };
+        let local = field.binding_facts_for_declaration_id(local_id).unwrap();
+        assert_eq!(event_count(local, BindingUse::Mutated), 1, "the field update must not write the expired local again");
+        let array_method = method("arrayElement");
+        let array = usage.source_method_usage(owner, array_method).unwrap()
+            .binding_facts_for_param(&array_method.params[0]).unwrap();
+        assert_eq!(event_count(array, BindingUse::Mutated), 0, "updating an array element does not rebind its header");
+        assert_eq!(event_count(array, BindingUse::ContentRead), 1);
     }
 }

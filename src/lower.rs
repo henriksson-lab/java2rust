@@ -350,6 +350,8 @@ impl LoweredProgram {
 
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
+    control_completion: Option<&'a crate::control_completion_plan::ControlCompletionPlan<'a>>,
+    completion_boundary: Option<&'a Block>,
     prepared_original_types: Option<&'a crate::original_string_type_binding::PreparedOriginalTypeReplay>,
     runtime_frame: Option<&'a crate::runtime_support::RuntimeSupportFrame>,
     program: &'a Program,
@@ -899,6 +901,8 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         current_constructor: None,
         current_constructor_decl: None,
         constructor_return_signal_only: false,
+        control_completion: None,
+        completion_boundary: None,
         constructor_frame_owner: None,
         current_receiver: None,
         current_self_handle: None,
@@ -6288,6 +6292,8 @@ fn interface_default_trait_method_item(
             .map(|shape| representation_aware_return_shape_for_body_lowering(shape, ctx))
     });
     let method_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         liveness: liveness.as_ref().unwrap_or(&empty_liveness),
         current_type: Some(&emitted_ty.name),
         current_method: Some(&method.name),
@@ -10991,7 +10997,12 @@ fn lower_constructor(
         .body
         .as_ref()
         .map(crate::liveness::LivenessAnalysis::for_body);
+    let completion_plan = ctor.body.as_ref()
+        .and_then(|body| crate::control_completion_plan::ControlCompletionPlan::for_body(body).ok())
+        .filter(|plan| plan.requires_constructor_completion_transport());
     let constructor_ctx = LowerCtx {
+        control_completion: completion_plan.as_ref(),
+        completion_boundary: None,
         liveness: liveness.as_ref().unwrap_or(&empty_liveness),
         current_type: Some(&ty.name),
         current_method: None,
@@ -12382,6 +12393,8 @@ fn constructor_field_value_scope<'env, 'ctx>(
         (
             std::borrow::Cow::Owned(env.without_local_scope()),
             LowerCtx {
+                control_completion: None,
+                completion_boundary: None,
                 current_constructor_decl: None,
                 current_local_shapes: locals,
                 current_field_initializer: initializer_declaration,
@@ -12677,10 +12690,13 @@ fn constructor_compound_declaration_phase_body(
     prefix.extend(lower_delegated_constructor_trailing_stmts(ty, &remaining, env, ctx, returns_result));
     // The parent proof above admits only the implicit Object root. Consume
     // its explicit no-argument super invocation, never a real/delegating base.
-    let statements = body.statements.iter().filter(|stmt| !matches!(stmt,
+    let mut trailing = Vec::new();
+    for statement in body.statements.iter().filter(|stmt| !matches!(stmt,
         Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super, args, .. }
-            if args.is_empty())).cloned().collect::<Vec<_>>();
-    let Some(trailing) = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(&statements) else { return unsupported(); };
+            if args.is_empty())) {
+        let Some(mut planned) = crate::constructor_plan::delegated_constructor_trailing_stmts_for_lowering(std::slice::from_ref(statement)) else { return unsupported(); };
+        trailing.append(&mut planned);
+    }
     prefix.extend(lower_delegated_constructor_trailing_stmts(ty, &trailing, env, ctx, returns_result));
     let returned = RustExpr::Var("__java_self".into());
     prefix.push(RustStmt::Return(Some(if returns_result {
@@ -14357,6 +14373,8 @@ fn source_super_constructor_fields_and_trailing<'a>(
         .map(|(name, expr)| (name.as_str(), expr))
         .collect::<Vec<_>>();
     let nested_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         current_type: Some(&super_ty.name),
         current_constructor: Some(super_ctor.rust_name.as_deref().unwrap_or("new")),
         current_constructor_decl: Some(super_ctor),
@@ -14806,20 +14824,16 @@ fn source_super_constructor_fields_and_trailing<'a>(
         nested_explicit_trailing.extend(trailing.into_iter().skip(child_prefix_len));
         nested_explicit_trailing
     } else if ordered_super_replay {
-        super_body
-            .statements
-            .iter()
-            .filter(|stmt| !matches!(stmt, Stmt::ConstructorInvocation { .. }))
-            .map(|stmt| DelegatedConstructorTrailingStmt::OwnedStatement {
-                stmt: substitute_source_constructor_param_stmt_vars_by_name_compat(
-                    stmt,
-                    &super_bindings,
-                ),
-                lexical_declaring_type: Some(super_ty),
-                initializer_scope: false,
-            })
-            .chain(trailing.into_iter().skip(child_prefix_len))
-            .collect::<Vec<_>>()
+        // Keep the substituted superclass body as ONE phase. A parent
+        // constructor return completes this phase, not child construction.
+        std::iter::once(DelegatedConstructorTrailingStmt::OwnedStatement {
+            stmt: Stmt::Block(Block { statements: super_body.statements.iter()
+                .filter(|stmt| !matches!(stmt, Stmt::ConstructorInvocation { .. }))
+                .map(|stmt| substitute_source_constructor_param_stmt_vars_by_name_compat(stmt, &super_bindings))
+                .collect() }),
+            lexical_declaring_type: Some(super_ty),
+            initializer_scope: false,
+        }).chain(trailing.into_iter().skip(child_prefix_len)).collect::<Vec<_>>()
     } else {
         trailing
             .into_iter()
@@ -16677,6 +16691,39 @@ fn delegated_constructor_trailing_stmt_can_throw(
     }
 }
 
+fn lower_constructor_completion_phase(
+    phase: &Block, env: &ShapeEnv, ctx: LowerCtx, returns_result: bool,
+) -> RustStmt {
+    let Ok(plan) = crate::control_completion_plan::ControlCompletionPlan::for_body(phase) else {
+        return unsupported_try_catch_finally_stmt();
+    };
+    let liveness = crate::liveness::LivenessAnalysis::for_body(phase);
+    let phase_ctx = LowerCtx {
+        control_completion: Some(&plan), completion_boundary: Some(phase),
+        liveness: &liveness, result_propagation_mode: ResultPropagationMode::Propagate,
+        ..ctx
+    };
+    let phase_body = lower_block(phase, &mut env.clone(), true, phase_ctx);
+    let mut names = env.clone();
+    let pending = names.fresh_local_name("__java_constructor_phase_pending");
+    let error = names.fresh_local_name("__java_constructor_phase_error");
+    let result = crate::control_completion_lowering::region_expr(
+        RustType::Unit, vec![], phase_body, vec![], None, pending);
+    RustStmt::Expr(RustExpr::Match { expr: Box::new(result), arms: vec![
+        RustMatchArm {
+            pattern: "Ok(::std::ops::ControlFlow::Break(())) | Ok(::std::ops::ControlFlow::Continue(::std::ops::ControlFlow::Continue(())))".into(),
+            body: RustExpr::Block { stmts: vec![], tail: None },
+        },
+        RustMatchArm {
+            pattern: format!("Err({error})"),
+            body: RustExpr::Block { stmts: vec![throw_stmt_with_result_policy(RustExpr::Var(error), returns_result)], tail: None },
+        },
+        RustMatchArm { pattern: "_".into(), body: RustExpr::MacroCall {
+            macro_name: "unreachable".into(), args: vec![RustExpr::Literal("\"constructor phase control target escaped its body\"".into())],
+        } },
+    ] })
+}
+
 fn lower_delegated_constructor_trailing_stmts(
     ty: &TypeDecl,
     trailing: &[DelegatedConstructorTrailingStmt<'_>],
@@ -16693,6 +16740,19 @@ fn lower_delegated_constructor_trailing_stmts(
             _ => None,
         };
         if let Some(source_stmt) = source_stmt {
+            if let DelegatedConstructorTrailingStmt::OwnedStatement {
+                stmt: Stmt::Block(phase), lexical_declaring_type: Some(declaring), initializer_scope: false,
+            } = stmt {
+                let phase = lower_constructor_completion_phase(phase, &local_env, LowerCtx {
+                    lowering_inherited_method_body: true,
+                    inherited_method_declaring_type: Some(declaring),
+                    ..constructor_self_temporary_lower_ctx(ctx)
+                }, returns_result);
+                body.push(replace_self_receiver_in_stmt_with_replacement(
+                    phase, &constructor_self_replacement(ctx),
+                ));
+                continue;
+            }
             let future_reads = delegated_constructor_trailing_read_names(&trailing[index + 1..]);
             let lexical_ctx = match stmt {
                 DelegatedConstructorTrailingStmt::OwnedStatement {
@@ -16714,6 +16774,8 @@ fn lower_delegated_constructor_trailing_stmts(
             ) {
                 let mut initializer_env = local_env.without_local_scope();
                 let initializer_ctx = LowerCtx {
+                    control_completion: None,
+                    completion_boundary: None,
                     current_constructor_decl: None,
                     current_local_shapes: &[],
                     ..lexical_ctx
@@ -18057,10 +18119,15 @@ fn lower_method_with_exception_owner(
         .body
         .as_ref()
         .map(crate::liveness::LivenessAnalysis::for_body);
+    let completion_plan = method.body.as_ref()
+        .and_then(|body| crate::control_completion_plan::ControlCompletionPlan::for_body(body).ok())
+        .filter(|plan| plan.requires_crossing_try());
     let return_shape_for_body = method_signature
         .return_shape()
         .map(|shape| representation_aware_return_shape_for_body_lowering(&shape, ctx));
     let mut method_ctx = LowerCtx {
+        control_completion: completion_plan.as_ref(),
+        completion_boundary: None,
         liveness: liveness.as_ref().unwrap_or(&empty_liveness),
         current_type: Some(&ty.name),
         current_method: Some(&method.name),
@@ -19931,6 +19998,8 @@ fn lower_lambda_block_with_result_carrier(
     wrap_returns_in_ok: bool,
 ) -> Vec<RustStmt> {
     let ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         parameter_null_diagnostics_enabled: false,
         null_diagnostic: None,
         ..ctx
@@ -20434,8 +20503,14 @@ fn lower_stmt(
         return;
     }
     if let Some(kind) = plan_unsupported_statement(stmt) {
-        out.push(unsupported_statement_stmt(kind));
-        return;
+        // The old classifier uses the unit/value-only exception protocol.
+        // The checked completion backend owns its broader executable scope.
+        let has_completion_backend = matches!(stmt, Stmt::Try { .. })
+            && ctx.control_completion.is_some_and(|plan| plan.enclosing_targets(stmt).is_some());
+        if !has_completion_backend {
+            out.push(unsupported_statement_stmt(kind));
+            return;
+        }
     }
 
     if let Stmt::Expr(Expr::Binary {op:BinaryOp::CompoundAssign(operation),left,right})=stmt {
@@ -20481,6 +20556,22 @@ fn lower_stmt(
             }
         }
         _ => {}
+    }
+
+    let ctx = if ctx.control_completion.is_some_and(|plan| plan.enclosing_targets(stmt).is_some()) {
+        LowerCtx { current_stmt: Some(stmt), ..ctx }
+    } else { ctx };
+    if let Some(transfer) = completion_loop_transfer_stmt(stmt, ctx) {
+        out.push(transfer);
+        return;
+    }
+    if ctx.completion_boundary.is_some()
+        && ctx.control_completion.and_then(|plan| plan.transfer(stmt))
+            == Some(crate::control_completion_plan::ControlTransfer::Return)
+        && let Stmt::Return(value) = stmt
+    {
+        out.push(completion_return_stmt(value.as_ref(), env, ctx, refinements));
+        return;
     }
 
     match stmt {
@@ -21375,7 +21466,10 @@ fn lower_stmt(
             condition,
             body,
             label,
-        } => match plan_while_stmt(condition, body) {
+        } => {
+            let selected_label = selected_control_label(stmt, label.as_deref(), ctx).map(str::to_owned);
+            let label = &selected_label;
+            match plan_while_stmt(condition, body) {
             WhileStmtPlan::AssignmentInCondition {
                 local_name,
                 value,
@@ -21461,12 +21555,14 @@ fn lower_stmt(
                     lower_block_for_body(body, &[], &mut env.clone(), wrap_returns_in_ok, body_ctx)
                 },
             }),
-        },
+        } }
         Stmt::DoWhile {
             body,
             condition,
             label,
         } => {
+            let selected_label = selected_control_label(stmt, label.as_deref(), ctx).map(str::to_owned);
+            let label = &selected_label;
             let lowered_condition = lower_condition_expr_with_result_policy(
                 condition,
                 env,
@@ -21495,6 +21591,8 @@ fn lower_stmt(
             body,
             label,
         } => {
+            let selected_label = selected_control_label(stmt, label.as_deref(), ctx).map(str::to_owned);
+            let label = &selected_label;
             for init_stmt in init {
                 lower_stmt(init_stmt, env, wrap_returns_in_ok, ctx, refinements, out);
                 if !matches!(init_stmt, Stmt::VarDecl { .. }) {
@@ -21533,7 +21631,9 @@ fn lower_stmt(
             body,
             label,
             binding,
-        } => out.push(lower_enhanced_for_stmt(
+        } => {
+            let selected_label = selected_control_label(stmt, label.as_deref(), ctx);
+            out.push(lower_enhanced_for_stmt(
             var_type,
             var_name,
             source_var_name,
@@ -21544,9 +21644,14 @@ fn lower_stmt(
             wrap_returns_in_ok,
             ctx,
             refinements,
-            label.as_deref(),
-        )),
+            selected_label,
+        )); }
         Stmt::Switch { selector, cases } => {
+            if let Some(label) = selected_control_label(stmt, None, ctx) {
+                let plan = plan_switch(selector, cases).with_break_label(label);
+                out.extend(lower_switch(&plan, env, wrap_returns_in_ok, ctx));
+                return;
+            }
             if let Some(stmt) = lower_switch_assignment(selector, cases, env, ctx) {
                 out.push(stmt);
             } else if let Some(plan) = plan_simple_return_switch(selector, cases)
@@ -21631,6 +21736,8 @@ fn lower_stmt(
                 out.push(render_block_stmt(&lowered));
                 return;
             }
+            let selected_label = selected_control_label(stmt, Some(label), ctx).unwrap().to_owned();
+            let label = &selected_label;
             let mut body = lower_block_with_refinements(
                 body,
                 &mut env.clone(),
@@ -28396,7 +28503,8 @@ fn lower_switch_case_statements(
         // liveness is keyed on, which would silently fall back to the textual
         // suffix scan inside switch cases.
         let rewritten;
-        let stmt: &Stmt = if crate::switch_plan::switch_case_stmt_needs_break_rewrite(stmt) {
+        let stmt: &Stmt = if ctx.control_completion.is_none()
+            && crate::switch_plan::switch_case_stmt_needs_break_rewrite(stmt) {
             rewritten = rewrite_switch_breaks(stmt, switch_label);
             &rewritten
         } else {
@@ -30227,6 +30335,119 @@ fn exception_try_ok_type_for_callable(ctx: LowerCtx<'_>) -> RustType {
     exception_try_ok_type(ctx.current_return_shape, ctx.facts, ctx.representations)
 }
 
+fn selected_control_label<'a>(stmt: &Stmt, fallback: Option<&'a str>, ctx: LowerCtx<'a>) -> Option<&'a str> {
+    ctx.control_completion.and_then(|plan| plan.target_for_stmt(stmt))
+        .map(|target| target.rust_label()).or(fallback)
+}
+
+fn completion_return_stmt(
+    expr: Option<&Expr>, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> RustStmt {
+    let ordinary = lower_return_stmt_with_refinements(expr, env, true,
+        LowerCtx { constructor_return_signal_only: ctx.current_constructor.is_some(), ..ctx }, refinements);
+    let RustStmt::Return(Some(value)) = ordinary else {
+        return RustStmt::Expr(crate::unsupported::compile_error_expr("unproved Java completion return payload"));
+    };
+    let mut names = env.clone();
+    let name = names.fresh_local_name("__java_completion_return");
+    RustStmt::Return(Some(receiver_method_call_projection_exact(value, "map", vec![RustExpr::Closure {
+        is_move: false,
+        params: vec![RustClosureParam { pattern: name.clone(), ty: None }],
+        return_type: None,
+        body: RustClosureBody::Expr(Box::new(crate::control_completion_lowering::return_value(RustExpr::Var(name)))),
+    }])))
+}
+
+fn completion_loop_transfer_stmt(
+    stmt: &Stmt, ctx: LowerCtx,
+) -> Option<RustStmt> {
+    use crate::control_completion_plan::ControlTransfer;
+    let plan = ctx.control_completion?;
+    let (target, is_continue) = match plan.transfer(stmt)? {
+        ControlTransfer::Break(target) => (target, false),
+        ControlTransfer::Continue(target) => (target, true),
+        ControlTransfer::Return => return None,
+    };
+    if ctx.completion_boundary.is_some_and(|body| !plan.target_is_within(target, body)) {
+        return Some(return_stmt(Some(crate::control_completion_lowering::loop_value(target.get(), is_continue)), true));
+    }
+    let label = Some(plan.target(target)?.rust_label().to_string());
+    Some(if is_continue { continue_stmt(label) } else { break_stmt(label) })
+}
+
+fn lower_control_completion_try(
+    stmt: &Stmt, resources: &[Stmt], body: &Block, catches: &[CatchClause],
+    finally_block: Option<&Block>, env: &ShapeEnv, wrap_returns_in_ok: bool, ctx: LowerCtx,
+) -> RustStmt {
+    use crate::control_completion_plan::ControlTargetKind;
+    let plan = ctx.control_completion.expect("active callable completion plan");
+    let Some(targets) = plan.enclosing_targets(stmt) else {
+        return unsupported_try_catch_finally_stmt();
+    };
+    if resources.iter().any(|resource| !matches!(resource, Stmt::VarDecl { initializer: Some(_), .. })) {
+        // The existing acquisition backend admits declared resources only.
+        // A Java 9 resource-reference form needs its own checked binding plan.
+        return unsupported_try_catch_finally_stmt();
+    }
+    let mut resource_env = env.clone();
+    let body_ctx = LowerCtx { completion_boundary: Some(body), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx };
+    let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, body_ctx);
+    let protected = lower_block(body, &mut resource_env, true, body_ctx);
+    let catch_arms = catches.iter().enumerate().map(|(index, catch)| {
+        let mut catch_env = env.clone();
+        catch_env.insert_catch_param_with_access_name_and_binding(
+            catch.source_name.clone(), catch.name.clone(), JavaType::Named { name: "JavaException".into(), args: vec![] }, catch.binding.clone());
+        CatchRenderArm::new(catch.name.clone(),
+            catch_match_class_names(ctx.current_type, ctx.current_method, index, catch, ctx.facts),
+            lower_block(&catch.body, &mut catch_env, true, LowerCtx {
+                completion_boundary: Some(&catch.body), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
+            }))
+    }).collect();
+    let finally = finally_block.map(|block| lower_block(block, &mut env.clone(), true, LowerCtx {
+        completion_boundary: Some(block), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
+    }));
+    let return_type = if ctx.current_constructor.is_some() { RustType::Unit }
+        else { exception_try_ok_type_for_callable(ctx) };
+    let mut names = env.clone();
+    let pending = names.fresh_local_name("__java_completion_pending");
+    let returned = names.fresh_local_name("__java_completion_value");
+    let error = names.fresh_local_name("__java_completion_error");
+    let expression = crate::control_completion_lowering::region_expr(
+        return_type, acquisitions, protected, catch_arms, finally, pending);
+    let return_value = if ctx.completion_boundary.is_some() {
+        crate::control_completion_lowering::return_value(RustExpr::Var(returned.clone()))
+    } else if ctx.current_constructor.is_some() {
+        RustExpr::Var("__java_self".into())
+    } else { RustExpr::Var(returned.clone()) };
+    let mut arms = vec![RustMatchArm {
+        pattern: format!("Ok(::std::ops::ControlFlow::Break({returned}))"),
+        body: RustExpr::Block { stmts: vec![return_stmt(Some(return_value), wrap_returns_in_ok || ctx.completion_boundary.is_some())], tail: None },
+    }, RustMatchArm {
+        pattern: "Ok(::std::ops::ControlFlow::Continue(::std::ops::ControlFlow::Continue(())))".into(),
+        body: RustExpr::Block { stmts: vec![], tail: None },
+    }];
+    for id in targets {
+        let target = plan.target(*id).expect("same callable target");
+        for is_continue in [false, true] {
+            if is_continue && target.kind() != ControlTargetKind::Loop { continue; }
+            let action = if ctx.completion_boundary.is_some_and(|outer| !plan.target_is_within(*id, outer)) {
+                return_stmt(Some(crate::control_completion_lowering::loop_value(id.get(), is_continue)), true)
+            } else if is_continue { continue_stmt(Some(target.rust_label().into())) }
+                else { break_stmt(Some(target.rust_label().into())) };
+            arms.push(RustMatchArm {
+                pattern: format!("Ok(::std::ops::ControlFlow::Continue(::std::ops::ControlFlow::Break(({}, {is_continue}))))", id.get() as i32),
+                body: RustExpr::Block { stmts: vec![action], tail: None },
+            });
+        }
+    }
+    arms.push(RustMatchArm { pattern: format!("Err({error})"),
+        body: RustExpr::Block { stmts: vec![throw_stmt_with_result_policy(RustExpr::Var(error), wrap_returns_in_ok || ctx.completion_boundary.is_some())], tail: None } });
+    arms.push(RustMatchArm { pattern: "_".into(), body: RustExpr::MacroCall {
+        macro_name: "unreachable".into(), args: vec![RustExpr::Literal("\"completion target is not a lexical ancestor\"".into())],
+    } });
+    RustStmt::Expr(RustExpr::Match { expr: Box::new(expression), arms })
+}
+
 fn lower_try_stmt(
     resources: &[Stmt],
     body: &Block,
@@ -30236,6 +30457,11 @@ fn lower_try_stmt(
     wrap_returns_in_ok: bool,
     ctx: LowerCtx,
 ) -> RustStmt {
+    if ctx.control_completion.is_some()
+        && let Some(stmt @ Stmt::Try { .. }) = ctx.current_stmt
+    {
+        return lower_control_completion_try(stmt, resources, body, catches, finally_block, env, wrap_returns_in_ok, ctx);
+    }
     let plan = plan_try_stmt(resources, body, catches, finally_block);
     // Catch-only scopes can encode an early constructor completion without
     // transferring ownership of the object into their closure.  The closure
@@ -35204,6 +35430,8 @@ fn lower_iterable_for_each_stmt(
             let lambda_ctx = LowerCtx {
                 current_return_shape: None,
                 callback_return_boundary: true,
+                control_completion: None,
+                completion_boundary: None,
                 ..ctx
             };
             lower_lambda_block_with_result_carrier(
@@ -44451,6 +44679,8 @@ fn lower_callback_lambda_expr_with_shapes(
     let ctx = LowerCtx {
         current_return_shape: effective_return_shape,
         callback_return_boundary: true,
+                control_completion: None,
+                completion_boundary: None,
         result_propagation_mode: result_propagation_mode_for_block(wrap_returns_in_ok),
         ..ctx
     };
@@ -44554,6 +44784,8 @@ fn lower_callback_lambda_expr_with_shapes(
             let lambda_ctx = LowerCtx {
                 current_return_shape: effective_return_shape,
                 callback_return_boundary: true,
+                control_completion: None,
+                completion_boundary: None,
                 liveness: &lambda_liveness,
                 ..ctx
             };
@@ -83663,6 +83895,8 @@ fn lower_anonymous_source_class_override_method(
         crate::expr_shape::insert_param_shapes_with_access_names(&mut method_env, &method.params, param_plans, &parameter_names);
     }
     let method_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         current_type: Some(&base.name),
         current_method: Some(&method.name),
         current_method_decl: Some(method),
@@ -83785,6 +84019,8 @@ fn lower_anonymous_source_class_helper_method(
     let helper_liveness = crate::liveness::LivenessAnalysis::for_body(&scoped_body);
     let helper_return = RustSlotShape::for_storage(method.return_type.clone());
     let helper_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         liveness: &helper_liveness,
         current_return_shape: Some(&helper_return),
         result_propagation_mode: ResultPropagationMode::UncaughtPanic,
@@ -88029,6 +88265,8 @@ fn lower_object_backed_anonymous_interface_expr(
             trait_method_exception_plan(exception_owner, trait_method, ctx.program, ctx.exceptions);
         let returns_result = native_sam.is_some() || exceptions.wrap_returns_in_result();
         let method_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
             liveness: &liveness,
             current_method: Some(&trait_method.name),
             current_method_decl: Some(trait_method),
@@ -88365,6 +88603,8 @@ fn lower_object_backed_anonymous_interface_expr(
         let helper_liveness = crate::liveness::LivenessAnalysis::for_body(helper_body);
         let helper_returns_result = anonymous_method_returns_result(helper, ctx);
         let helper_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
             liveness: &helper_liveness,
             current_method: Some(&helper.name),
             current_method_decl: Some(helper),
@@ -89250,6 +89490,8 @@ fn lower_stateful_functional_anonymous_interface_expr(
     });
     let liveness = crate::liveness::LivenessAnalysis::for_body(implementation_body);
     let method_ctx = LowerCtx {
+        control_completion: None,
+        completion_boundary: None,
         liveness: &liveness,
         current_method: Some(&trait_method.name),
         current_method_decl: Some(trait_method),
@@ -127564,6 +127806,10 @@ fn lower_stmt_for_body(
     ctx: LowerCtx,
     out: &mut Vec<RustStmt>,
 ) {
+    if ctx.control_completion.is_some() {
+        lower_stmt(stmt, env, wrap_returns_in_ok, LowerCtx { current_stmt: Some(stmt), ..ctx }, &ExprRefinements::default(), out);
+        return;
+    }
     if let Some(stmts) =
         lower_simple_loop_try_finally_stmt(stmt, update, env, wrap_returns_in_ok, ctx)
     {
@@ -129635,57 +129881,58 @@ fn prepend_finally_to_loop_abrupts(
 }
 
 fn prepend_do_while_condition_to_continues(
-    body: &mut Vec<RustStmt>,
-    condition: &RustExpr,
-    label: &Option<String>,
+    body: &mut Vec<RustStmt>, condition: &RustExpr, label: &Option<String>,
+) {
+    rewrite_do_while_continues(body, condition, label, true);
+}
+
+fn rewrite_do_while_continues(
+    body: &mut Vec<RustStmt>, condition: &RustExpr, label: &Option<String>,
+    include_unlabelled: bool,
 ) {
     let mut rewritten = Vec::with_capacity(body.len());
     for mut stmt in std::mem::take(body) {
         match &mut stmt {
-            RustStmt::If {
-                then_body,
-                else_body,
-                ..
-            } => {
-                prepend_do_while_condition_to_continues(then_body, condition, label);
-                prepend_do_while_condition_to_continues(else_body, condition, label);
-                rewritten.push(stmt);
+            RustStmt::If { then_body, else_body, .. }
+            | RustStmt::IfLet { then_body, else_body, .. } => {
+                rewrite_do_while_continues(then_body, condition, label, include_unlabelled);
+                rewrite_do_while_continues(else_body, condition, label, include_unlabelled);
             }
-            RustStmt::IfLet {
-                then_body,
-                else_body,
-                ..
-            } => {
-                prepend_do_while_condition_to_continues(then_body, condition, label);
-                prepend_do_while_condition_to_continues(else_body, condition, label);
-                rewritten.push(stmt);
+            RustStmt::While { body, .. } | RustStmt::WhileLet { body, .. }
+            | RustStmt::For { body, .. } | RustStmt::Loop { body, .. } => {
+                // A labelled outer continuation can cross an inner loop, but
+                // that loop's own unlabelled continuation cannot exit it.
+                rewrite_do_while_continues(body, condition, label, false);
             }
-            RustStmt::Expr(RustExpr::Block { stmts, .. }) => {
-                prepend_do_while_condition_to_continues(stmts, condition, label);
-                rewritten.push(stmt);
+            RustStmt::Expr(expr) => rewrite_do_while_continue_expr(expr, condition, label, include_unlabelled),
+            RustStmt::Continue(target)
+                if (include_unlabelled && target.is_none())
+                    || (target.is_some() && target == label) => {
+                rewritten.push(if_stmt(logical_not_projection(condition.clone()),
+                    vec![break_stmt(label.clone())], Vec::new()));
             }
-            RustStmt::Expr(RustExpr::Match { arms, .. }) => {
-                for arm in arms {
-                    if let RustExpr::Block { stmts, .. } = &mut arm.body {
-                        prepend_do_while_condition_to_continues(stmts, condition, label);
-                    }
-                }
-                rewritten.push(stmt);
-            }
-            RustStmt::Continue(continue_label)
-                if continue_label.is_none() || continue_label == label =>
-            {
-                rewritten.push(if_stmt(
-                    logical_not_projection(condition.clone()),
-                    vec![break_stmt(label.clone())],
-                    Vec::new(),
-                ));
-                rewritten.push(stmt);
-            }
-            _ => rewritten.push(stmt),
+            _ => {}
         }
+        rewritten.push(stmt);
     }
     *body = rewritten;
+}
+
+fn rewrite_do_while_continue_expr(
+    expr: &mut RustExpr, condition: &RustExpr, label: &Option<String>,
+    include_unlabelled: bool,
+) {
+    match expr {
+        RustExpr::WithRuntime { expr, .. } | RustExpr::Shaped { expr, .. }
+        | RustExpr::Grouped(expr) => rewrite_do_while_continue_expr(expr, condition, label, include_unlabelled),
+        RustExpr::Block { stmts, .. } => rewrite_do_while_continues(stmts, condition, label, include_unlabelled),
+        RustExpr::Match { arms, .. } => {
+            for arm in arms { rewrite_do_while_continue_expr(&mut arm.body, condition, label, include_unlabelled); }
+        }
+        // Source callbacks have independent control targets. Never descend
+        // their closures while finalizing a surrounding Java loop.
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -130790,7 +131037,7 @@ mod tests {
         (resolved.program, semantic.facts, symbols, representations)
     }
 
-    fn owner_method<'a>(rust: &'a str, owner: &str, name: &str) -> &'a str {
+    pub(super) fn owner_method<'a>(rust: &'a str, owner: &str, name: &str) -> &'a str {
         // Locate the actual source impl first. Both impl and method may carry
         // generics/lifetimes; do not select a same-named runtime helper.
         let mut search = 0;
@@ -136363,6 +136610,8 @@ class CallbackHolder {
             lowering_inherited_method_body: false,
             inherited_method_declaring_type: None,
             constructor_return_signal_only: false,
+        control_completion: None,
+        completion_boundary: None,
             clone_requirement_cache,
             source_context_fallback_signature_cache,
         }
@@ -141783,19 +142032,12 @@ class ResourceInitializerLiveness {
         )
         .rust;
 
-        assert!(
-            !translation.contains("TODO(translation): Java exception construct"),
-            "{translation}"
-        );
-        assert!(
-            translation.contains("JavaString::intern_literal(\"try\");"),
-            "{translation}"
-        );
-        assert!(translation.contains("break;"), "{translation}");
-        assert!(
-            translation.contains("return JavaString::intern_literal(\"after\");"),
-            "{translation}"
-        );
+        let method = current_source_checked_cast_completion_contracts::owner_method(
+            &translation, "FinallyBreakOverridesReturn", "f");
+        assert!(!method.contains("compile_error!"), "{method}");
+        assert_eq!(method.matches("JavaString::intern_literal(\"try\")").count(), 1, "{method}");
+        assert!(method.contains("break '"), "{method}");
+        assert!(method.contains("return JavaString::intern_literal(\"after\");"), "{method}");
     }
 
     #[test]
@@ -141824,19 +142066,12 @@ class ResourceInitializerLiveness {
         )
         .rust;
 
-        assert!(
-            !translation.contains("return Ok(JavaString::intern_literal(\"catch\"))"),
-            "{translation}"
-        );
-        assert!(
-            translation.contains("JavaString::intern_literal(\"catch\");"),
-            "{translation}"
-        );
-        assert!(translation.contains("break;"), "{translation}");
-        assert!(
-            translation.contains("return Ok(JavaString::intern_literal(\"after\"));"),
-            "{translation}"
-        );
+        let method = current_source_checked_cast_completion_contracts::owner_method(
+            &translation, "FinallyBreakOverridesCatchReturn", "f");
+        assert!(!method.contains("compile_error!"), "{method}");
+        assert_eq!(method.matches("JavaString::intern_literal(\"catch\")").count(), 1, "{method}");
+        assert!(method.contains("break '"), "{method}");
+        assert!(method.contains("return Ok(JavaString::intern_literal(\"after\"));"), "{method}");
     }
 
     #[test]
@@ -141901,19 +142136,15 @@ class ResourceInitializerLiveness {
         )
         .rust;
 
-        assert!(
-            !translation.contains("|| -> Result<(), JavaException>"),
-            "{translation}"
-        );
-        assert!(translation.contains("sb.append(i);"), "{translation}");
-        assert!(
-            translation.matches("JavaString::intern_literal(\"f\")").count() == 2
-                && translation.matches("__java_call_receiver.append(__java_call_argument_0)").count() == 3,
-            "{translation}"
-        );
-        assert!(translation.contains("if !(i < 3) {"), "{translation}");
-        assert!(translation.contains("break;"), "{translation}");
-        assert!(translation.contains("continue;"), "{translation}");
+        let method = current_source_checked_cast_completion_contracts::owner_method(
+            &translation, "FinallyDoWhileContinue", "run");
+        assert!(!method.contains("compile_error!"), "{method}");
+        assert!(!method.contains("|| -> Result<(), JavaException>"), "{method}");
+        assert!(method.contains("sb.append(i);"), "{method}");
+        assert_eq!(method.matches("JavaString::intern_literal(\"f\")").count(), 1, "one finally body, executed for each completion: {method}");
+        assert_eq!(method.matches(".append(").count(), 3, "{method}");
+        assert!(method.contains("if !(i < 3) {"), "{method}");
+        assert!(method.contains("break '") && method.contains("continue '"), "{method}");
     }
 
     #[test]
@@ -148962,6 +149193,8 @@ class NumericBox {
             lowering_inherited_method_body: false,
             inherited_method_declaring_type: None,
             constructor_return_signal_only: false,
+        control_completion: None,
+        completion_boundary: None,
             clone_requirement_cache,
             source_context_fallback_signature_cache,
         };

@@ -59,6 +59,8 @@ mod class_initialization;
 pub mod coercion;
 pub mod constructor_plan;
 mod control_flow_lowering;
+mod control_completion_plan;
+mod control_completion_lowering;
 mod conversion_lowering;
 pub mod conversion_plan;
 pub mod dependency_mode;

@@ -8,7 +8,7 @@ pub const SWITCH_MATCHED: &str = "__java_switch_matched";
 pub struct SwitchPlan<'a> {
     selector: &'a Expr,
     cases: &'a [SwitchCase],
-    break_label: &'static str,
+    break_label: &'a str,
     value_binding: &'static str,
     matched_binding: &'static str,
 }
@@ -22,8 +22,13 @@ impl<'a> SwitchPlan<'a> {
         self.cases
     }
 
-    pub fn break_label(&self) -> &'static str {
+    pub fn break_label(&self) -> &'a str {
         self.break_label
+    }
+
+    pub(crate) fn with_break_label(mut self, label: &'a str) -> Self {
+        self.break_label = label;
+        self
     }
 
     pub fn value_binding(&self) -> &'static str {

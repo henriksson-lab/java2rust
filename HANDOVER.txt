@@ -1,3 +1,34 @@
+2026-11-14 VERIFIED TYPED LOOP/EXCEPTION COMPLETION — ALL EIGHT ACTIVE.
+
+New callable-local exact-AST target planning carries Normal/Return/Break/
+Continue through typed Result scopes. Catch selection applies only to errors;
+finally preserves or replaces pending completion; original resource cleanup
+retains close order/suppression. Return payloads remain typed/non-Clone; no
+source algorithms, generated bodies or ZERO gates were replaced or weakened.
+Most-derived constructor headers survive protected returns; replayed parent
+returns finish their own phase so child initialization continues. Ordered root
+statements retain identity. Unary updates now record exact binding write facts,
+including do-while conditions, without rebinding array/field receivers.
+
+A338 verification: source compiles;15new+77existing=92focused tests PASS;
+original Java and unedited generated Rust aggregate runtime both PASS0. The
+aggregate retains all8 A330 cases and adds switch/callback/resource/constructor/
+StringBuilder/nested-do cases. Broader prior305 preservation is LIVE55607;
+union397 is not yet claimed PASS. Read /tmp/java2rust-a338-control-completion-
+verification.json and final92/runtime-v3 logs for exact hashes and limits.
+A335/337/339 are initial ownership receipts; root's final report supersedes
+source hashes after integrated fixes and added constructor/runtime regressions.
+
+A318 full later3 baseline is TERMINAL, all original javac PASS, finalguardsTRUE.
+Lang249/Text353 fail anonymous initializer/TYPE entry; IO253 aborts per-unit
+lowering with stack overflow (no summary/compile metrics). Never report these
+as0errors. A345 audits6completed IO modules; A346 is investigating the boundary
+with bounded diagnostics, no full restart or stack-limit workaround.
+Frozen source311/producerce916 and all prior outputs remain unchanged; current
+baseline Numbers7steps/5199rows PASS, CLI95/Codec346/fullRNG9/CSV16 remain open.
+No new frozen normal producer for this source batch has been built yet.
+Read .tmp/commons-sweep/s41/CURRENT-ROOT.json before the older notes below.
+
 2026-11-14 VERIFIED ASSEMBLY OPTIMIZATION — ALL EIGHT ACTIVE.
 
 Parser-local delimiter accumulation now uses cached immutable balance deltas;
