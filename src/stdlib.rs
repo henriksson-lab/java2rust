@@ -8515,6 +8515,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         | "JavaIoOutputStreamWriter"
         | "java_io_output_stream_writer" => "OutputStreamWriter",
         "java.io.Reader" | "JavaIoReader" | "java_io_reader" => "Reader",
+        "java.io.BufferedReader" => "BufferedReader",
         "java.io.StringReader" | "JavaIoStringReader" | "java_io_string_reader" => "StringReader",
         "java.io.StreamTokenizer"
         | "JavaIoStreamTokenizer"

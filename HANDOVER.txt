@@ -1,3 +1,23 @@
+2026-11-14 QUALIFIED READER CARRIER COHERENCE — ALL8 ACTIVE.
+
+Exact java.io.Reader/StringReader/BufferedReader now use the existing runtime
+reader carriers for value storage and constructor owner paths. The exact
+BufferedReader receiver key also aligns embedded parent fields/conversions.
+Parsed-source carrier overrides and source lookalikes retain their own names.
+A375 exact compiled source:3 new units +2 existing constructor-path units PASS;
+unchanged A361 Readers/Constants original Java -4 and complete generated-crate/
+Rust runtime -4 PASS with owned JDK19 TYPE context. Frozen actual OPT0 normal
+producer6b8a1582 and paired3c489365; see A375 RESULTS.json and producer roles.
+No claim of full native Reader or IO acceptance: stronger A376 reader-alias/
+read/close/IOException original0 PASS but generated crate fails capacity-super
+admission and inherited read0 overload ABI. Exact-input A377 prior369 comparison
+confirms capacity rejection was already present; phantom carrier/missing-type
+errors are removed, exposing read0 ABI gaps. Both final source/producer/JDK/
+input guards PASS. A376 PRIOR-PRODUCER-COMPARISON.json records the limits.
+A374 separately repairs constructor source-param resolution and inherited field
+initializer scope; A360 combined constructor/header/System and A366 initializer
+TYPE batches remain isolated. Consult CURRENT-ROOT.json for actual live state.
+
 2026-11-14 SCALAR FIELD INITIALIZER SOURCE SCOPE — ALL8 ACTIVE.
 
 Scalar field initialization now keeps the exact emitted field declaration's

@@ -3771,6 +3771,12 @@ pub(crate) fn constructor_owner_associated_path_projection(
         // Keep this exact-qualified: a source builder lookalike is not a JDK
         // builder and retains its ordinary declaration name.
         let owner = crate::java_append_plan::qualified_native_builder_name(name)
+            .or_else(|| {
+                (!crate::effective_facts::EffectiveFacts::new(facts)
+                    .parsed_source_controls_native_carrier(&owner_shape.java_ty))
+                    .then(|| crate::slot_render::qualified_native_reader_carrier_name(name))
+                    .flatten()
+            })
             .map(str::to_owned)
             .unwrap_or_else(|| crate::java_naming::rust_name_for_java_named_type(name));
         if let JavaType::Named { args, .. } = &owner_shape.java_ty

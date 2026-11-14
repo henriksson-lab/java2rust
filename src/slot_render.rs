@@ -3423,6 +3423,17 @@ pub fn slot_content_capability_policy_with_effective_facts(
     )
 }
 
+/// Exact JDK owners whose executable reader carriers already back native IO.
+/// Source-controlled declarations are rejected by callers before this policy.
+pub(crate) fn qualified_native_reader_carrier_name(name: &str) -> Option<&'static str> {
+    match name {
+        "java.io.Reader" => Some("Reader"),
+        "java.io.StringReader" => Some("StringReader"),
+        "java.io.BufferedReader" => Some("BufferedReader"),
+        _ => None,
+    }
+}
+
 pub(crate) fn native_named_java_rust_type_policy(name: &str) -> NativeNamedJavaRustTypePolicy {
     let rust_name = rust_name_for_java_named_type(name);
     let policy = match name {
@@ -3446,12 +3457,11 @@ pub(crate) fn native_named_java_rust_type_policy(name: &str) -> NativeNamedJavaR
         "Object" | "java.lang.Object" => NativeJavaRustTypePolicy::Direct {
             ty: erased_object_rust_type(),
         },
-        "java.io.Reader" => NativeJavaRustTypePolicy::Direct {
-            // Constructor/API contracts may retain the qualified JDK owner
-            // even when no Reader declaration appears in the source. It names
-            // the same executable carrier used by StringReader conversions.
-            ty: RustType::Named("Reader".to_string()),
-        },
+        name if qualified_native_reader_carrier_name(name).is_some() => {
+            NativeJavaRustTypePolicy::Direct {
+                ty: RustType::Named(qualified_native_reader_carrier_name(name).unwrap().into()),
+            }
+        }
         "java.nio.CharBuffer" => NativeJavaRustTypePolicy::Direct {
             ty: RustType::Named("CharBuffer".into()),
         },
@@ -6236,3 +6246,7 @@ mod boxed_boolean_storage_authority_tests {
         assert!(crate::emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&source, &facts, &representations)).contains("Rc<"), "actual source owner keeps canonical source storage");
     }
 }
+
+#[cfg(test)]
+#[path = "qualified_reader_carrier_tests.rs"]
+mod qualified_reader_carrier_contracts;
