@@ -1,3 +1,23 @@
+2026-11-14 CUMULATIVE PRESERVATION397 COMPLETE — ALL EIGHT ACTIVE.
+
+Committed code8d858c9 now has92focused PASS plus the disjoint broader305
+selection:304PASS/0FAIL/1existingignore. Exact union397 verified against both
+raw logs and the unchanged actual d84be9d4 libtest host. The corrected run
+used the established8MiB recipe; the earlier default-stack launcher abort
+is retained separately. Aggregate receipt:
+/tmp/java2rust-a338-control-completion-cumulative397-result.json.
+Original Java/generated Rust aggregate runtime also remains PASS0.
+
+Frozen source349 contains the complete committed8d858c9 tree:3165files,
+1918Java, manifesteed91f0293a7d1248c6ffd9f9bef88965b5db85ac8c87b281196702da867a93f.
+Source/normal-role build records are in .tmp/a349-current-source-verification.
+Do not claim its cumulative main397 evidence is a fresh frozen349libtest.
+Read CURRENT-ROOT.json for live normal build, agent-owned selected-full-context
+IO debugger and next CLI/Codec baseline preparation. No new corpus acceptance.
+Cleanup losslessly archived49historical executable groups/92paths, reclaiming
+at least3.6827GiB; verified restore and current controls preserved. Restore
+instructions/receipt remain in .tmp/retired-build-artifacts.
+
 2026-11-14 VERIFIED TYPED LOOP/EXCEPTION COMPLETION — ALL EIGHT ACTIVE.
 
 New callable-local exact-AST target planning carries Normal/Return/Break/
