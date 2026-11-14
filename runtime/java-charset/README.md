@@ -37,8 +37,14 @@ The native boundary preserves all 173 provider names and 790 aliases, including
 their observed object and canonical-name identities in the pinned JDK workload.
 Byte-array String decoding constructors, the remaining Charset API, custom
 providers/subclasses, and reader/writer charset behavior remain open.
-Snapshot support does not implement the NIO encoder/decoder lifecycle, custom
-error actions, replacement configuration, overflow, or persistent stream state.
+The incremental `Encoder` session retains surrogate/JIS combining prefixes,
+Unicode BOM state and stateful charset shifts across chunk boundaries. It has
+replacement semantics and an explicit end-of-input operation. Its 7,697 pinned
+original-Java writer observations cover all 173 registered charset names.
+The session returns unbuffered byte chunks; it does not implement bounded output
+consumption, sink errors, writer buffering or aliases. Reader/writer charset
+integration remains open. Neither this session nor snapshot support implements
+the NIO encoder/decoder lifecycle, custom error actions or replacement settings.
 The latest preserved translator remains S24; accepted corpus count remains 2/8.
 
 ## Generation and validation

@@ -46,8 +46,13 @@ impl Table {
         None
     }
     pub(crate) fn encode(&self, units: &[u16], replacement: &[u8]) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(units.len());
         let mut db = false;
+        let mut bytes = self.encode_chunk(units, replacement, &mut db);
+        Self::finish_encoding(&mut db, &mut bytes);
+        bytes
+    }
+    pub(crate) fn encode_chunk(&self, units: &[u16], replacement: &[u8], db: &mut bool) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(units.len());
         let mut position = 0;
         while position < units.len() {
             let unit = units[position];
@@ -69,19 +74,22 @@ impl Table {
                 continue;
             };
             let target = value >> 16 == 2;
-            if db != target {
+            if *db != target {
                 bytes.push(if target { 14 } else { 15 });
             }
             if target {
                 bytes.push((value >> 8) as u8);
             }
             bytes.push(value as u8);
-            db = target;
-        }
-        if db {
-            bytes.push(15);
+            *db = target;
         }
         bytes
+    }
+    pub(crate) fn finish_encoding(db: &mut bool, bytes: &mut Vec<u8>) {
+        if *db {
+            bytes.push(15);
+            *db = false;
+        }
     }
     pub(crate) fn decode(&self, bytes: &[u8], replacement: &[u16]) -> Vec<u16> {
         let mut units = Vec::with_capacity(bytes.len());

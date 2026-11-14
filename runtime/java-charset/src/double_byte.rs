@@ -113,10 +113,46 @@ impl Table {
     }
 
     pub(crate) fn encode(&self, units: &[u16], replacement: &[u8]) -> Vec<u8> {
+        self.encode_chunk(units, replacement, &mut None, true)
+    }
+
+    fn combination_prefix(&self, unit: u16) -> bool {
+        let key = (unit as u32) << 16;
+        let (mut start, mut end) = (0, self.combination_count);
+        while start < end {
+            let middle = start + (end - start) / 2;
+            if word(self.bytes, self.combinations + middle * 8) < key {
+                start = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        start < self.combination_count
+            && word(self.bytes, self.combinations + start * 8) >> 16 == unit as u32
+    }
+
+    pub(crate) fn encode_chunk(
+        &self,
+        units: &[u16],
+        replacement: &[u8],
+        pending: &mut Option<u16>,
+        end: bool,
+    ) -> Vec<u8> {
+        let mut input = Vec::with_capacity(units.len() + 1);
+        input.extend(pending.take());
+        input.extend_from_slice(units);
+        let units = input.as_slice();
         let mut bytes = Vec::with_capacity(units.len());
         let mut position = 0;
         while position < units.len() {
             let unit = units[position];
+            if !end
+                && position + 1 == units.len()
+                && ((0xd800..=0xdbff).contains(&unit) || self.combination_prefix(unit))
+            {
+                *pending = Some(unit);
+                break;
+            }
             position += 1;
             if position < units.len() {
                 let key = ((unit as u32) << 16) | units[position] as u32;

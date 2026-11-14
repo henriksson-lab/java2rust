@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Regenerate pinned JDK mappings/oracles and test the private charset core.
 
-This verifies implemented snapshot profiles, not translator or stream support.
+This verifies snapshot profiles and incremental replacement-encoder sessions,
+not translator writer buffering, sink errors or the NIO codec lifecycle.
 Output must be fresh; all observations, command logs and hashes are preserved.
 """
 import argparse
@@ -142,6 +143,7 @@ def main():
         ("IsciiContextOracle", "iscii-context", [], "iscii-context.tsv", None),
         ("JapaneseAutoOracle", "japanese-auto", [], "japanese-auto.tsv", None),
         ("CharsetNameOracle", "name-grammar", [], "name-grammar.tsv", None),
+        ("WriterCharsetOracle", "writer-stream-events", [core / "data/registry.tsv"], "writer-stream-events.tsv", None),
     ):
         run([*java, main_class, *arguments], label)
         same(out / (label + ".stdout"), fixtures / stdout)

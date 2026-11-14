@@ -88,10 +88,17 @@ impl Table {
         self.can_encode
     }
     pub(crate) fn encode(&self, units: &[u16], replacement: &[u8]) -> Vec<u8> {
+        self.encode_chunk(units, replacement, &mut false, &mut 0)
+    }
+    pub(crate) fn encode_chunk(
+        &self,
+        units: &[u16],
+        replacement: &[u8],
+        shift: &mut bool,
+        flags: &mut u8,
+    ) -> Vec<u8> {
         assert!(self.can_encode);
         let mut bytes = Vec::with_capacity(units.len());
-        let mut shift = false;
-        let mut flags = 0;
         let mut position = 0;
         while position < units.len() {
             let unit = units[position];
@@ -113,28 +120,28 @@ impl Table {
             }
             let kind = value >> 24;
             if kind == 0 {
-                if shift {
+                if *shift {
                     bytes.push(15);
-                    shift = false;
+                    *shift = false;
                 }
                 bytes.push(value as u8);
                 if unit == 10 {
-                    flags = 0;
+                    *flags = 0;
                 }
             } else {
                 let bit = 1 << (kind - 1);
-                if flags & bit == 0 {
+                if *flags & bit == 0 {
                     if kind == 1 {
                         bytes.extend_from_slice(&[27, 36, 41, self.primary]);
                     } else {
                         bytes.extend_from_slice(if kind == 2 { b"\x1b$*H" } else { b"\x1b$+I" });
                     }
-                    flags |= bit;
+                    *flags |= bit;
                 }
                 if kind == 1 {
-                    if !shift {
+                    if !*shift {
                         bytes.push(14);
-                        shift = true;
+                        *shift = true;
                     }
                 } else {
                     bytes.extend([27, if kind == 2 { 78 } else { 79 }]);

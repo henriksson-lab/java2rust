@@ -80,8 +80,13 @@ impl Table {
         *mode = target;
     }
     pub(crate) fn encode(&self, units: &[u16]) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(units.len());
         let mut mode = 0;
+        let mut bytes = self.encode_chunk(units, &mut mode);
+        Self::finish_encoding(&mut mode, &mut bytes);
+        bytes
+    }
+    pub(crate) fn encode_chunk(&self, units: &[u16], mode: &mut usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(units.len());
         let mut position = 0;
         while position < units.len() {
             let unit = units[position];
@@ -92,20 +97,23 @@ impl Table {
                     && (0xdc00..=0xdfff).contains(&units[position])
                 {
                     position += 1;
-                    word(self.bytes, UNMAPPED + mode * 4)
+                    word(self.bytes, UNMAPPED + *mode * 4)
                 } else {
-                    word(self.bytes, MALFORMED + mode * 4)
+                    word(self.bytes, MALFORMED + *mode * 4)
                 }
             } else {
-                let row = word(self.bytes, ROW_INDEX + mode * 4) as usize;
+                let row = word(self.bytes, ROW_INDEX + *mode * 4) as usize;
                 word(self.bytes, self.encoded + (row * 65536 + unit as usize) * 4)
             };
-            Self::emit(&mut bytes, &mut mode, value);
-        }
-        if mode != 0 {
-            bytes.extend_from_slice(ESC[0]);
+            Self::emit(&mut bytes, mode, value);
         }
         bytes
+    }
+    pub(crate) fn finish_encoding(mode: &mut usize, bytes: &mut Vec<u8>) {
+        if *mode != 0 {
+            bytes.extend_from_slice(ESC[0]);
+            *mode = 0;
+        }
     }
     pub(crate) fn decode(&self, bytes: &[u8], replacement: &[u16]) -> Vec<u16> {
         self.decode_snapshot_or_probe(bytes, replacement, false)

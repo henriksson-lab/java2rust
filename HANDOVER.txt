@@ -1,3 +1,37 @@
+2026-11-14 INCREMENTAL CHARSET CORE VERIFIED — ALL8 ACTIVE.
+
+A394 promoted only the general runtime Encoder foundation, exact compiled bytes
+from .tmp/a394-streaming-charset-writer/source. Actual original JDK19 observed
+7697 rows over all173 registry names: split writes/flush/close, whole writes,
+surrogate pairs/malformed tails, empty close, JIS combining prefixes, NoEncoder.
+Fresh runtime parity PASS plus14 snapshot/state/JIS preservation tests PASS;
+translator library cargo check PASS, source/artifact bookends TRUE. Independent
+review: /tmp/java2rust-a394-streaming-core-independent-review/REVIEW.json.
+Runtime bundle assets and maintained oracle regeneration hook updated together.
+
+This is an unbounded replacement-encoder session, NOT writer-buffer/NIO/alias/
+sink-error acceptance. A392 actual frozen Main391 producer1779b790/pairedc58d1f3
+compiles but returnsRust1 vsoriginalJava0 for actual selectedLatin1 writer bytes.
+OutputStreamWriter still ignores its Charset; do not claim that bug repaired.
+A395 separate bounded engine follows verified JDK overflow behavior: UTF16 BOM,
+ISO2022JP escape and EBCDIC shift can emit bytes while consuming0input. Rawhigh
+surrogates stay caller-owned; JIS prefixes can be consumed into encoder state.
+See /tmp/java2rust-a392-bounded-charsetencoder-oracle/RESULTS.json and writer
+whole-path/BOUNDED-ENCODER-ADDENDUM under architecture-audit. No eager full-write
+snapshot/reencode or whole-input advance before possible sink failure.
+
+A366 final frozen READY.json:19focused+maintained original/generated runtime PASS,
+all actual source/JDK/artifact guards TRUE. Named and rawanonymous initializer
+TYPE authority remains separate from statefulanonymous backend readiness.
+A393 isolated integration now joins Main387+350initializerIR+360SOURCE9+366;
+requires fresh combined tests/preservation before promotion. A390 namespace
+candidate52focused PASS, first optimized normal build ongoing; no promotion.
+
+Disk cleanup completed:365obsoleteELF groups archived losslessly, net26.845GiB
+reclaimed, both restoration samples and736protected controls PASS. Restore old
+historical artifact paths with .tmp/retired-build-artifacts/restore.py before
+rerunning their guards. Receipt: .tmp/cleanup-legacy-elf-20261114/COMBINED-RECEIPT.json.
+
 2026-11-14 SOURCE9 PRESERVATION439 +FRESH MAIN CSV MEASUREMENT — ALL8 ACTIVE.
 
 A383 completed on frozen360source9/actual1672e89b libtest: prior397 catalogue
