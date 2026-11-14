@@ -472,6 +472,30 @@ _RUST_NEW_ITEM_AT_RE = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|t
 _RUST_DELIMITER_PAIRS = {")": "(", "]": "[", "}": "{"}
 
 
+@cache
+def _rust_masked_delimiter_delta(masked: str, start: int):
+    """Immutable balance deltas; independent of the caller's incoming depths."""
+    return (
+        masked.count("(", start) - masked.count(")", start),
+        masked.count("[", start) - masked.count("]", start),
+        masked.count("{", start) - masked.count("}", start),
+    )
+
+
+def _rust_advance_standard_delimiters(masked: str, depths: dict[str, int], start: int = 0):
+    """Advance parser-local three-int balances over plain masked code.
+
+    Only the four calls below use this path: they construct the depth dict
+    locally, receive plain strings from the lexical masker, and use zero or
+    nonnegative semicolon coordinates. No intermediate balance is observed.
+    The generic helper remains unchanged for all other input contracts.
+    """
+    paren, bracket, brace = _rust_masked_delimiter_delta(masked, start)
+    depths["("] += paren
+    depths["["] += bracket
+    depths["{"] += brace
+
+
 def _rust_advance_delimiters(masked, depths, start=0):
     for column in range(start, len(masked)):
         ch = masked[column]
@@ -521,10 +545,10 @@ def rust_semicolon_assembly_lines(text: str):
                     splits.setdefault(end, []).append(stop)
                 index, column = end, stop
                 if not _RUST_TYPE_ITEM_AT_RE.match(masks[index], column):
-                    _rust_advance_delimiters(masks[index], depths, column)
+                    _rust_advance_standard_delimiters(masks[index], depths, column)
                     break
         else:
-            _rust_advance_delimiters(masks[index], depths)
+            _rust_advance_standard_delimiters(masks[index], depths)
         index += 1
     result = []
     for index, line in enumerate(lines):
@@ -548,10 +572,10 @@ def rust_type_alias_line_extents(lines):
             result[index] = (end + 1, match.group(1))
             # The line adapter's caller normalizes same-line successors first;
             # retain their delimiter context even on unnormalized standalone input.
-            _rust_advance_delimiters(masks[end], depths, stop)
+            _rust_advance_standard_delimiters(masks[end], depths, stop)
             index = end + 1
             continue
-        _rust_advance_delimiters(masks[index], depths)
+        _rust_advance_standard_delimiters(masks[index], depths)
         index += 1
     return result
 

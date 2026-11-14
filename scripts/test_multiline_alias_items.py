@@ -281,5 +281,116 @@ class MultilineAliasTests(unittest.TestCase):
         self.assertEqual(list(rust_structural_brace_lines(lines)), [(1, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 1)])
 
 
+def _legacy_advance_delimiters(masked, depths, start=0):
+    closing = {")": "(", "]": "[", "}": "{"}
+    for column in range(start, len(masked)):
+        ch = masked[column]
+        if ch in depths:
+            depths[ch] += 1
+        elif ch in closing:
+            depths[closing[ch]] -= 1
+
+
+class DelimiterBalanceOptimizationTests(unittest.TestCase):
+    def assert_legacy_equal(self, text, initial, start, standard=True):
+        actual, legacy = dict(initial), dict(initial)
+        failures = []
+        selected = (rust_items._rust_advance_standard_delimiters if standard
+                    else rust_items._rust_advance_delimiters)
+        for advance, depths in [(selected, actual),
+                                (_legacy_advance_delimiters, legacy)]:
+            try:
+                value = advance(text, depths, start)
+                failures.append((None, value))
+            except Exception as error:
+                failures.append((type(error), None))
+        self.assertEqual(actual, legacy, (text, initial, start))
+        self.assertEqual(failures, failures[:1] * 2, (text, initial, start))
+
+    def test_balance_fast_path_matches_legacy_all_offsets_and_intermediate_negatives(self):
+        import random
+        randomizer = random.Random(331)
+        texts = ["", ")(", "][", "}{", ")]}([{", "type A=fn()->();type B=();",
+                 "λ🦀([{]})", " " * 4096, "([{ " * 200 + "]})" * 200]
+        texts += ["".join(randomizer.choice("()[]{} xyzλ🦀;\n")
+                          for _ in range(randomizer.randrange(40))) for _ in range(200)]
+        for text in texts:
+            for initial in [{"(":0,"[":0,"{":0}, {"(":3,"[":-2,"{":1}]:
+                for start in range(len(text) + 2):
+                    self.assert_legacy_equal(text, initial, start)
+
+    def test_unusual_values_offsets_and_keys_preserve_legacy_fallback(self):
+        class StrSubclass(str):
+            def count(self, *args):
+                raise AssertionError("subclass must not enter count fast path")
+        for text in ["()[]{}", StrSubclass("()[]{}")]:
+            for initial in [{"(":True,"[":False,"{":0}, {"(":0}, {"x":0},
+                            {"(":0,"[":0,"{":0,")":0}]:
+                for start in [-20, -1, False, True, 0, 2, 30]:
+                    self.assert_legacy_equal(text, initial, start, standard=False)
+        class TrackedDict(dict):
+            def __setitem__(self, key, value):
+                self.writes.append((key, value))
+                super().__setitem__(key, value)
+        for advance in [rust_items._rust_advance_delimiters, _legacy_advance_delimiters]:
+            depths=TrackedDict({"(":0,"[":0,"{":0});depths.writes=[]
+            advance(")([{}])",depths)
+            if advance is rust_items._rust_advance_delimiters:
+                actual_writes=depths.writes
+            else:
+                self.assertEqual(actual_writes,depths.writes)
+
+    def test_advance_consumes_masked_cross_line_literals_and_comments(self):
+        lines = ['fn f(){\n', 'let raw=r##"([{;\n', '})]"##; /* outer { /* ] */ } */\n',
+                 "let ch='}'; // ] )\n", 'const C:[i32;2]=[1,2];}\n']
+        masks=list(rust_items.rust_code_mask_lines(lines))
+        actual,legacy={"(":0,"[":0,"{":0},{"(":0,"[":0,"{":0}
+        for masked in masks:
+            rust_items._rust_advance_standard_delimiters(masked,actual)
+            _legacy_advance_delimiters(masked,legacy)
+            self.assertEqual(actual,legacy)
+        self.assertEqual(actual,{"(":0,"[":0,"{":0})
+
+    def test_cached_delta_is_incoming_depth_independent_and_offset_sensitive(self):
+        rust_items._rust_masked_delimiter_delta.cache_clear()
+        text="([{  ]}) ["
+        for initial in [{"(":0,"[":0,"{":0},{"(":4,"[":7,"{":-3}]:
+            self.assert_legacy_equal(text,initial,0)
+        self.assertEqual(rust_items._rust_masked_delimiter_delta.cache_info().misses,1)
+        self.assertEqual(rust_items._rust_masked_delimiter_delta.cache_info().hits,1)
+        self.assert_legacy_equal(text,{"(":0,"[":0,"{":0},3)
+        self.assertEqual(rust_items._rust_masked_delimiter_delta.cache_info().misses,2)
+
+    def test_internal_standard_calls_receive_only_parser_minted_preconditions(self):
+        original=rust_items._rust_advance_standard_delimiters
+        seen=[]
+        def checked(masked,depths,start=0):
+            self.assertIs(type(masked),str)
+            self.assertIs(type(depths),dict)
+            self.assertEqual(set(depths),{"(","[","{"})
+            self.assertTrue(all(type(value)is int for value in depths.values()))
+            self.assertIs(type(start),int)
+            self.assertGreaterEqual(start,0)
+            seen.append(start)
+            return original(masked,depths,start)
+        text='macro_rules! m { () => {[type Fake=();]} }\n'+ACTUAL+' type Next=();\nstruct Real;\n'
+        with mock.patch.object(rust_items,'_rust_advance_standard_delimiters',side_effect=checked):
+            lines=rust_semicolon_assembly_lines(text)
+            spans=rust_type_alias_line_extents(lines)
+        self.assertGreaterEqual(len(seen),4)
+        self.assertEqual({name for _,name in spans.values()},
+                         {"JavaNumberErasedProjector","Next"})
+
+    def test_repeated_support_line_cost_is_one_delta_computation_not_character_loops(self):
+        rust_items._rust_masked_delimiter_delta.cache_clear()
+        line=" " * 16384 + "[{(x)}]"
+        for count in range(300):
+            depths={"(":count,"[":0,"{":-count}
+            rust_items._rust_advance_standard_delimiters(line,depths)
+            self.assertEqual(depths,{"(":count,"[":0,"{":-count})
+        self.assertEqual(rust_items._rust_masked_delimiter_delta.cache_info().misses,1)
+        self.assertEqual(rust_items._rust_masked_delimiter_delta.cache_info().hits,299)
+
+
 if __name__ == '__main__':
     unittest.main()

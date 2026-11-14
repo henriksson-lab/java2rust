@@ -1,3 +1,27 @@
+2026-11-14 VERIFIED ASSEMBLY OPTIMIZATION — ALL EIGHT ACTIVE.
+
+Parser-local delimiter accumulation now uses cached immutable balance deltas;
+its four callers establish standard depth/mask/offset preconditions. Generic
+helper behavior and semicolon underflow/span scanning remain unchanged.
+A331 main validation: 46 structural tests PASS. Copied CLI helper diagnostic
+replay137.39s ->67.72s, same error and54byte/mode-identical copied outputs;
+this is NOT a measured full pipeline speedup or corpus acceptance.
+Receipt: /tmp/java2rust-a331-main-verification.json. Candidate/audit/profile:
+/tmp/java2rust-a331-delimiter-balance-optimization/READY.json.
+No frozen source311, producerce916, pipeline controls or outputs were changed.
+
+A313 preservation is now terminal: ALL7 steps PASS,5199rows, full17 Fraction
+translation, finalguardsTRUE. Gamma48/361 inclCF20 PASS; the extra6 A329 CF
+observations have original-JVM proof only, not Rust acceptance. CSV325 freshly
+passed original12+32 but generated12 retains16Rust/2translation/2invalid errors;
+all12generated modules byte-identical to historical293. CLI95/Codec346 and
+fullRNG9 still fail; full128Codecresources retained. A318 later3 is live with
+all originaljavac PASS; Lang/Text have an anonymous-instance-initializer/TYPE
+entry blocker requiring real ordered initialization and source-parent lifting.
+A330 records the separate typed loop-completion design for try/catch/finally.
+A333 nativeThrowable identity/state probes are running under an agent.
+Read .tmp/commons-sweep/s41/CURRENT-ROOT.json for active handles/current audits.
+
 2026-11-14 VERIFIED PARENT-ALIAS DIAGNOSTIC REPAIR — ALL EIGHT ACTIVE.
 
 The alias diagnostic now consumes the same selected owning-parent conversion
