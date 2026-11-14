@@ -6463,7 +6463,10 @@ fn resolve_expr_calls(
                         is_anonymous_class: false,
                         provenance: FactProvenance::ParsedSource,
                     }),
-                    Err(message) => diagnostics.error("resolve_call_ambiguous", message),
+                    Err(message) => diagnostics.error(
+                        "resolve_call_ambiguous",
+                        format!("{message}; caller={current_type}::{}; call={name}; actual_arguments={arg_types:?}; explicit_type_arguments={type_args:?}", enclosing_member.unwrap_or("<initializer>")),
+                    ),
                 }
             } else if let Some(receiver_ty) = receiver.as_deref().and_then(|receiver| {
                 source_static_type_receiver(receiver, current_type, symbols, env)
@@ -6517,7 +6520,10 @@ fn resolve_expr_calls(
                         is_anonymous_class: false,
                         provenance: FactProvenance::ParsedSource,
                     }),
-                    Err(message) => diagnostics.error("resolve_call_ambiguous", message),
+                    Err(message) => diagnostics.error(
+                        "resolve_call_ambiguous",
+                        format!("{message}; caller={current_type}::{}; call={name}; actual_arguments={arg_types:?}; explicit_type_arguments={type_args:?}", enclosing_member.unwrap_or("<initializer>")),
+                    ),
                 }
             } else if let Some((receiver_ty, receiver_actual_ty)) =
                 receiver.as_deref().and_then(|receiver| {
@@ -6576,7 +6582,10 @@ fn resolve_expr_calls(
                         is_anonymous_class: false,
                         provenance: FactProvenance::ParsedSource,
                     }),
-                    Err(message) => diagnostics.error("resolve_call_ambiguous", message),
+                    Err(message) => diagnostics.error(
+                        "resolve_call_ambiguous",
+                        format!("{message}; caller={current_type}::{}; call={name}; actual_arguments={arg_types:?}; explicit_type_arguments={type_args:?}", enclosing_member.unwrap_or("<initializer>")),
+                    ),
                 }
             } else if let Some(identity_call) = receiver.as_deref().and_then(|receiver| {
                 let receiver_ty = infer_resolver_expr_type_with_facts(

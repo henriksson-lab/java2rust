@@ -1,3 +1,21 @@
+2026-11-14 INVOCATION REJECTION CONTEXT — ALL EIGHT ACTIVE.
+
+Rejected source-method calls now retain caller/member/callee/actual types;
+evaluate rejection adds candidate owner, phase, declared formals and sorted
+owner/explicit bindings. Original failure prefixes, selection/admission and
+refuted-poly handling are unchanged. Actual13invocation+28disjoint phase/
+native-poly/unary tests PASS; exact compiled candidate production bytes were
+promoted, with no pinned/generated corpus edits. New diagnostic contracts
+prove rejected calls stay unselected and valid calls retain StrictFixed.
+Receipt: .tmp/a354-invocation-diagnostic-context/PROMOTION.json. A355 reviewed
+scope/limits: this is not universal attribution or exact source-span support.
+
+Prior397gate remains cumulative proof on8d858c9. Frozen349normal b8f700c3 +
+pairedd2e2da2 remains unchanged for fresh CLI26/Codec80+128 resources baseline
+A351. Read CURRENT-ROOT.json for live root11155 and agent-owned diagnostic352
+(which preserves full253IOemissionplan and schedules only73/74aftercontext).
+A350initializer work stays isolated, unverified for runtime; no acceptance.
+
 2026-11-14 CUMULATIVE PRESERVATION397 COMPLETE — ALL EIGHT ACTIVE.
 
 Committed code8d858c9 now has92focused PASS plus the disjoint broader305

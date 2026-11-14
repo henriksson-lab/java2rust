@@ -569,15 +569,32 @@ fn choose<'a,T>(candidates:&[&'a T],actual:&[JavaType],symbols:&ProgramSymbols,f
     Ok(None)
 }
 
+// Diagnostic context does not participate in phase selection or applicability.
+fn candidate_failure_context(
+    message: String,
+    declaration: &InvocationDeclaration,
+    phase: InvocationPhase,
+    owner: &HashMap<String, JavaType>,
+    explicit: &HashMap<String, JavaType>,
+) -> String {
+    let mut owner = owner.iter().collect::<Vec<_>>();
+    owner.sort_by(|a, b| a.0.cmp(b.0));
+    let mut explicit = explicit.iter().collect::<Vec<_>>();
+    explicit.sort_by(|a, b| a.0.cmp(b.0));
+    let parameters = declaration.declared_params.iter()
+        .map(|p| (&p.ty, p.is_varargs)).collect::<Vec<_>>();
+    format!("{message}; candidate={}::{}; phase={phase:?}; declared_parameters={parameters:?}; owner_bindings={owner:?}; explicit_bindings={explicit:?}", declaration.declaring_type, declaration.java_name)
+}
+
 pub(super) fn methods<'a>(candidates:&[&'a MethodSymbol],actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet,receiver:Option<&JavaType>,scope:&TypeEnv,explicit:&[JavaType],expressions:Option<(&[Expr],&str)>)->Result<Option<(&'a MethodSymbol,SelectedInvocation)>,String>{
     choose(candidates,actual,symbols,facts,|m,phase|{
         let declaration=InvocationDeclaration{rust_name:m.rust_name.clone(),declaring_type:m.declaring_type.clone(),java_name:m.java_name.clone(),declared_params:m.params.clone(),owner_type_params:m.owner_type_params.clone(),owner_type_param_bounds:m.owner_type_param_bounds.clone(),type_params:m.method_type_params.clone(),type_param_bounds:m.method_type_param_bounds.clone()};
         let owner=receiver_type_substitutions(m,receiver,symbols);
         let explicit=m.method_type_params.iter().cloned().zip(explicit.iter().cloned()).collect();
-        let mut evaluated=evaluate(&declaration,&owner,&explicit,actual,scope,symbols,facts,phase)?;
+        let mut evaluated=evaluate(&declaration,&owner,&explicit,actual,scope,symbols,facts,phase).map_err(|message| candidate_failure_context(message, &declaration, phase, &owner, &explicit))?;
         if let (Some(receipt),Some((args,current)))=(&mut evaluated,expressions) {
             if let Err(reason)=finish_poly(receipt,args,current,symbols,scope,facts){
-                if reason.starts_with("refuted "){return Ok(None)}return Err(reason);
+                if reason.starts_with("refuted "){return Ok(None)}return Err(candidate_failure_context(reason, &declaration, phase, &owner, &explicit));
             }
         }
         Ok(evaluated)
@@ -588,7 +605,7 @@ pub(super) fn constructors<'a>(candidates:&[&'a ConstructorSymbol],actual:&[Java
         let owner_params=symbols.type_params_for(&c.declaring_type).unwrap_or(&[]);
         let declaration=InvocationDeclaration{rust_name:c.rust_name.clone(),declaring_type:c.declaring_type.clone(),java_name:"<init>".into(),declared_params:c.params.clone(),owner_type_params:owner_params.to_vec(),owner_type_param_bounds:symbols.type_param_bounds_for(&c.declaring_type).unwrap_or(&[]).to_vec(),type_params:c.type_params.clone(),type_param_bounds:c.type_param_bounds.clone()};
         let owner=if let Some(JavaType::Named{args,..})=constructed{owner_type_argument_substitutions(owner_params,&c.type_params,args,symbols.type_param_bounds_for(&c.declaring_type).unwrap_or(&[]))}else{HashMap::new()};
-        evaluate(&declaration,&owner,&HashMap::new(),actual,scope,symbols,facts,phase)
+        evaluate(&declaration,&owner,&HashMap::new(),actual,scope,symbols,facts,phase).map_err(|message| candidate_failure_context(message, &declaration, phase, &owner, &HashMap::new()))
     })
 }
 
@@ -848,6 +865,27 @@ mod tests {
         let parsed=crate::parser::parse_java_source(source);
         assert!(!parsed.diagnostics.has_errors());
         resolve_program_with_source_program_and_facts(&parsed.program,parsed.diagnostics.clone(),&parsed.program,&crate::stdlib::rust_stdlib_signature_facts())
+    }
+    #[test]
+    fn rejected_invocation_diagnostic_identifies_caller_candidate_and_phase_without_admission() {
+        let result = resolve("class Integer {} class Probe { static void take(Object x) {} static void uses(Integer value) { take(-value); } }");
+        let failures = result.diagnostics.iter().filter(|d| d.code() == "resolve_call_ambiguous").collect::<Vec<_>>();
+        assert!(!failures.is_empty());
+        for failure in failures {
+            let message = failure.message();
+            for required in ["UnknownFallback", "candidate=Probe::take", "phase=StrictFixed", "declared_parameters=", "caller=Probe::uses", "call=take", "actual_arguments="] {
+                assert!(message.contains(required), "missing {required}: {message}");
+            }
+        }
+        assert!(calls(&result.program, "take").is_empty(), "diagnostic context must never admit an unproven call");
+    }
+    #[test]
+    fn applicable_invocation_does_not_acquire_rejection_diagnostic() {
+        let result = resolve("class Probe { static int take(int x) { return x; } static int uses() { return take(7); } }");
+        assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+        let selected = calls(&result.program, "take");
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].invocation.as_ref().unwrap().phase, InvocationPhase::StrictFixed);
     }
     fn calls(program:&Program,name:&str)->Vec<ResolvedCall>{
         let mut out=Vec::new();
