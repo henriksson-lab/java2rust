@@ -23,6 +23,7 @@
 - The user authorizes staging and committing coherent changes once they compile. Verify the batch before committing and keep temporary build outputs, scratch evidence and pinned corpus inputs out of commits.
 - Batch related translator fixes so that expensive compile and corpus-test cycles cover several coherent changes.
 - While building a batch, use focused regression tests and cheap checks to catch failures early.
+- Run standalone libtest hosts with the established `RUST_MIN_STACK=8388608` recipe and record the actual environment in the result. A launcher that omits it is a recipe error; recover on the same artifact before classifying a regression. Diagnose overflows that occur with the established value rather than increasing it to obtain a pass.
 - In generated-code assertions, locate the source owner's implementation before selecting a method. Shared runtime helpers reuse common method names, and emitted signatures may include lifetime or type parameters.
 - Put standalone Rust test helpers in a probe-local module so they cannot collide with generated source-type aliases such as `Value`.
 - Do not rerun the full real-world corpus after every individual fix. Rerun it after a substantial related batch, when a broad interaction needs verification, or when a fresh measurement is needed to choose the next work.

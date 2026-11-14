@@ -1,3 +1,25 @@
+2026-11-14 FRESH CLI/CODEC TERMINAL; IO STACK CAUSE VERIFIED — ALL8 ACTIVE.
+
+Fresh frozen349normal b8f700c3/pairedd2e2da2 measured complete CLI26 and Codec80
+plus128resources: originaljavac bothPASS, finalguardsTRUE, bothfail acceptance.
+CLI95Rust/5translation/5invalid unchanged; Codec346->344Rust,9translation/
+21invalid unchanged. The removed errors are real QuotedPrintableCodec E0267
+closure-continue and Rule Phoneme comparator E0384 counter mutability.
+Actual observations/limits: .tmp/a351-cli-codec-current-source-baseline/
+ROOT-TERMINAL-REVIEW.json. These are not behavior or all8 acceptance.
+
+A352 preserved full253IOinputs/307emissionowners and caught constructor Result
+query recursion at8MiB. Originalce916 reproduces it with THREE valid Date/
+Instant/long constructors in6.79s after independent originalJava passes.
+Plan/frames/repro: .tmp/a352-io-full-context-diagnostic/PLAN.json.
+A358 isolated fix uses finite explicit/implicit constructor graph reachability
+and shared ABI selection. No depth cut, false-on-cycle waiver or higherstack.
+A350 initializer prerequisite has3 runtime positives and1 stronger inherited
+publication failure; A360 now extends its verified clone with an owning-parent
+construction/header contract. No main promotion or complete-support claim yet.
+Read CURRENT-ROOT.json for live handles/owners. Standalone libtest stack recipe
+is now explicit in AGENTS.md to prevent repeated launcher omissions.
+
 2026-11-14 INVOCATION REJECTION CONTEXT — ALL EIGHT ACTIVE.
 
 Rejected source-method calls now retain caller/member/callee/actual types;
