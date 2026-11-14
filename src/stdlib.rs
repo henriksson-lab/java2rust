@@ -23316,13 +23316,14 @@ pub(crate) fn external_api_facade_support_items_with_semantic_plans(
     // Only a batch whose caller explicitly says those sources are emitted by
     // the surrounding crate may suppress those bodies as duplicate surfaces.
     if _context_sources_are_emitted {
-        support.add_emitted_source_method_signatures_excluding_types(
-            local_type_program,
-            &source_surface_types,
+        support.add_emitted_source_method_signatures_with_representations(
+            local_type_program, &source_surface_types, Some(representations),
         );
     }
     if !std::ptr::eq(program, local_type_program) {
-        support.add_emitted_source_method_signatures(program);
+        support.add_emitted_source_method_signatures_with_representations(
+            program, &BTreeSet::new(), Some(representations),
+        );
     }
     support.add_nested_type_aliases_from_fields(facts, &local_types);
     support.add_declared_external_types(program, &declared_external_type_exclusions);
@@ -25614,12 +25615,18 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         program: &Program,
         excluded_type_keys: &BTreeSet<String>,
     ) {
+        self.add_emitted_source_method_signatures_with_representations(program, excluded_type_keys, None);
+    }
+
+    fn add_emitted_source_method_signatures_with_representations(
+        &mut self,
+        program: &Program,
+        excluded_type_keys: &BTreeSet<String>,
+        representations: Option<&RepresentationPlan>,
+    ) {
         for ty in &program.types {
             self.add_emitted_source_method_signatures_from_type(
-                program,
-                ty,
-                None,
-                excluded_type_keys,
+                program, ty, None, excluded_type_keys, representations,
             );
         }
     }
@@ -25630,6 +25637,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
         ty: &crate::java_ir::TypeDecl,
         enclosing: Option<&str>,
         excluded_type_keys: &BTreeSet<String>,
+        representations: Option<&RepresentationPlan>,
     ) {
         let qualified = enclosing
             .map(|outer| format!("{outer}.{}", ty.name))
@@ -25664,6 +25672,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                         nested,
                         Some(&qualified),
                         excluded_type_keys,
+                        representations,
                     );
                 }
                 Member::Method(_)
@@ -25680,6 +25689,14 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 &mut HashSet::new(),
                 &mut inherited,
             );
+            // Use the same selected inherited operations as source emission.
+            // Raw parent text such as Base<U> is not a declaration lookup key.
+            // Construction-only owners publish no instance callable bodies.
+            if representations.is_some_and(|plan| !plan.abstract_owner_is_construction_only(&ty.name)) {
+                for method in crate::inherited_members::inherited_instance_method_refs_for_type(ty, program) {
+                    inherited.insert((method.rust_name().to_owned(), method.method().params.len()));
+                }
+            }
             for (rust_method, arg_count) in inherited {
                 for owner in &owners {
                     let rust_owner = rust_name_for_java_named_type(owner);
@@ -51248,3 +51265,7 @@ mod field_source_identity_contracts;
 #[cfg(test)]
 #[path = "java_number_projection_tests.rs"]
 mod java_number_projection_tests;
+
+#[cfg(test)]
+#[path = "stdlib_inherited_source_inventory_tests.rs"]
+mod inherited_source_inventory_contracts;

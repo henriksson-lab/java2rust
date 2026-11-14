@@ -2795,6 +2795,36 @@ impl RepresentationPlan {
         &self, actual: &crate::slot_shape::RustSlotShape,
         target: &crate::slot_shape::RustSlotShape, facts: &FactSet, program: &Program,
     ) -> Option<String> {
+        self.source_parent_payload_constructor(actual, target, facts, program, true)
+    }
+
+    /// Copying a live concrete header into an ALREADY selected owning carrier
+    /// does not introduce covariant view demand or change either allocation.
+    pub(crate) fn source_existing_parent_payload_constructor(
+        &self, actual: &crate::slot_shape::RustSlotShape,
+        target: &crate::slot_shape::RustSlotShape, facts: &FactSet, program: &Program,
+    ) -> Option<String> {
+        fn owner_name(ty: &JavaType) -> Option<&str> {
+            match ty {
+                JavaType::Named { name, args } if args.is_empty() => Some(name.as_str()),
+                _ => None,
+            }
+        }
+        // Scalar only: nominal names can remain required while the actual
+        // physical Java slot is nullable. Check both independent axes.
+        if actual.optional_element_type().is_some() || target.optional_element_type().is_some() {
+            return None;
+        }
+        self.current_source_owner_in_program(owner_name(actual.nominal_java_type())?, facts, program)?;
+        self.current_source_owner_in_program(owner_name(target.nominal_java_type())?, facts, program)?;
+        self.source_parent_payload_constructor(actual, target, facts, program, false)
+    }
+
+    fn source_parent_payload_constructor(
+        &self, actual: &crate::slot_shape::RustSlotShape,
+        target: &crate::slot_shape::RustSlotShape, facts: &FactSet, program: &Program,
+        require_covariant_demand: bool,
+    ) -> Option<String> {
         use crate::slot_shape::{DispatchShape, OwnershipShape};
         if actual.ownership != OwnershipShape::Owned || target.ownership != OwnershipShape::Owned { return None; }
         let owner = |ty: &JavaType| -> Option<&str> {
@@ -2812,7 +2842,7 @@ impl RepresentationPlan {
         };
         let child = owner(actual.nominal_java_type())?;
         let root = owner(target.nominal_java_type())?;
-        if !self.covariant_parent_view_roots.contains(root) { return None; }
+        if require_covariant_demand && !self.covariant_parent_view_roots.contains(root) { return None; }
         // Original source identity leases aliases, not a cached inheritance
         // graph. Every current owner/edge must still match the prepared plan.
         let current_declaration = |owner: &str| -> Option<&TypeDecl> {

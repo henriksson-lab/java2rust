@@ -12231,12 +12231,111 @@ fn source_constructor_frame_substitutions(
         })
 }
 
+/// A sole-store transfer crosses two lexical constructor frames. Keep their
+/// scoped binding identities distinct; replay aliases deliberately mint locals.
+struct SourceSuperFieldMoveReceipt<'value, 'source> {
+    value: &'value Expr,
+    child_constructor: &'source crate::java_ir::ConstructorDecl,
+    super_owner: &'source TypeDecl,
+    child_binding: BindingId,
+    replay_binding: BindingId,
+    access_name: String,
+    target: RustSlotShape,
+}
+
+fn source_super_field_move_receipt<'value, 'source>(
+    value: &'value Expr, original: &Expr, semantic_field: &str,
+    child: &'source TypeDecl, child_body: &Block, args: &[Expr],
+    parent: &'source TypeDecl, constructor: &'source crate::java_ir::ConstructorDecl,
+    parent_body: &Block, bindings: &[(&str, &Expr)],
+    original_env: &ShapeEnv, replay_env: &ShapeEnv,
+    shape: &RustSlotShape, child_storage: &str,
+    trailing_reads: &HashSet<String>, ctx: LowerCtx<'source>,
+) -> Option<SourceSuperFieldMoveReceipt<'value, 'source>> {
+    let Expr::Var(formal_name) = original else { return None; };
+    let Expr::Var(actual_name) = value else { return None; };
+    let child_constructor = ctx.current_constructor_decl?;
+    if ctx.current_type != Some(child.name.as_str())
+        || !std::ptr::eq(child_constructor.body.as_ref()?, child_body)
+        || !std::ptr::eq(constructor.body.as_ref()?, parent_body)
+        || constructor.params.len() != args.len()
+    { return None; }
+    let Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super,
+        args: original_args, .. } = child_body.statements.first()? else { return None; };
+    if original_args.as_slice() != args { return None; }
+    let mut formals = constructor.params.iter().enumerate().filter(|(_, param)| param.source_name == *formal_name);
+    let (index, formal) = formals.next()?;
+    if formals.next().is_some() || args.get(index) != Some(value)
+        || !bindings.iter().any(|(name, bound)| *name == formal_name && *bound == value)
+    { return None; }
+    let child_binding = original_env.binding_id(actual_name)?;
+    if child_binding.kind() != crate::binding_id::BindingKind::Param
+        || child_constructor.params.iter().filter(|param| param.binding() == Some(child_binding)).count() != 1
+        || args.iter().filter(|argument| matches!(argument, Expr::Var(name)
+            if original_env.binding_id(name) == Some(child_binding))).count() != 1
+        || ctx.callable_analysis.source_constructor_usage(child, child_constructor)?
+            .binding_facts_for_id(child_binding).is_none()
+    { return None; }
+    // Only a straight-line, unshadowed sequence of own-field atomic stores is
+    // admitted. Delegation, locals, captures and control flow retain old lowering.
+    if !parent_body.statements.iter().all(|stmt| match stmt {
+        Stmt::Assign { target: Expr::FieldAccess(receiver, _), value: Expr::Var(_) | Expr::Literal(_) }
+            => matches!(receiver.as_ref(), Expr::This),
+        Stmt::ConstructorInvocation { kind: crate::java_ir::ConstructorInvocationKind::Super, args, .. }
+            => args.is_empty(),
+        _ => false,
+    }) { return None; }
+    let uses = ctx.callable_analysis.source_constructor_usage(parent, constructor)?
+        .binding_facts_for_id(formal.binding()?)?.uses();
+    if uses.len() != 2
+        || !uses.iter().any(|use_site| matches!(use_site, BindingUse::ContentRead))
+        || !uses.iter().any(|use_site| matches!(use_site, BindingUse::StoredInField { field_name } if field_name == semantic_field))
+    { return None; }
+    let liveness = crate::liveness::LivenessAnalysis::for_body(child_body);
+    let statement = child_body.statements.first()?;
+    if liveness.binding_is_live_after(statement, actual_name) != Some(false)
+        || liveness.use_counts_in(statement).get(actual_name).copied() != Some(1)
+        || trailing_reads.contains(actual_name)
+    { return None; }
+    let element = shape.optional_element_type()?;
+    let actual = actual_shape_for_slot_expr(value, replay_env, ctx.expr_shape_context());
+    let required = optional_element_slot_shape_with_facts(shape, element.clone(), ctx.facts);
+    if actual.java_ty != element || actual.ownership != OwnershipShape::Owned
+        || required.ownership != OwnershipShape::Owned
+        || !java_type_is_in_scope_type_parameter(&element, ctx)
+        || rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations)
+            != rust_type_for_slot_with_facts_and_representations(&required, ctx.facts, ctx.representations)
+        || *shape != final_constructor_field_shape(&child.name, child_storage, shape, ctx)
+    { return None; }
+    Some(SourceSuperFieldMoveReceipt {
+        value, child_constructor, super_owner: parent, child_binding: child_binding.clone(),
+        replay_binding: replay_env.binding_id(actual_name)?.clone(),
+        access_name: replay_env.binding_access_name(actual_name)?.to_owned(), target: shape.clone(),
+    })
+}
+
 fn lower_constructor_field_value_expr_for_shape(
     value: &Expr,
     shape: &RustSlotShape,
     env: &ShapeEnv,
     ctx: LowerCtx,
+    transfer: Option<&SourceSuperFieldMoveReceipt<'_, '_>>,
 ) -> RustExpr {
+    if let Some(transfer) = transfer
+        && std::ptr::eq(transfer.value, value) && transfer.target == *shape
+        && ctx.current_constructor_decl.is_some_and(|constructor| std::ptr::eq(constructor, transfer.child_constructor))
+        && ctx.inherited_method_declaring_type.is_some_and(|owner| std::ptr::eq(owner, transfer.super_owner))
+        && transfer.child_constructor.params.iter().any(|param| param.binding() == Some(&transfer.child_binding))
+        && let Expr::Var(name) = value
+        && env.binding_id(name) == Some(&transfer.replay_binding)
+        && env.binding_access_name(name) == Some(transfer.access_name.as_str())
+        && let Some(element) = shape.optional_element_type()
+    {
+        return construct_preconverted_optional_value_for_target(
+            lower_expr_with_refinements(value, env, ctx, &ExprRefinements::default()),
+            preconverted_optional_slot_construction_plan(shape, element, ctx.facts),
+        );
+    }
     let slot = assignment_value_plan_for_shape(&shape).into_slot();
     let lowered = lower_expr_for_slot(value, env, slot.clone(), ctx);
     let lowered = wrap_optional_assignment_value_if_needed(value, env, slot.clone(), lowered, ctx);
@@ -14364,6 +14463,7 @@ fn source_super_constructor_fields_and_trailing<'a>(
         };
         prefix
     };
+    let direct_replay_arguments = argument_prefix.is_empty();
     let mut prefix = argument_prefix;
     let inherited_exception_state =
         direct_platform_exception_superclass(super_ty, nested_ctx).map(|base| {
@@ -14566,11 +14666,19 @@ fn source_super_constructor_fields_and_trailing<'a>(
                 value,
                 &super_bindings,
             );
+            let transfer = (direct_replay_arguments && !has_nested_explicit_super
+                && !ordered_super_replay && std::ptr::eq(declaring_ty, super_ty))
+                .then(|| source_super_field_move_receipt(
+                    &substituted, value, semantic_field_name, ty, body, args,
+                    super_ty, super_ctor, super_body, &super_bindings, env, &super_env,
+                    shape, &child_storage_name, &super_trailing_read_names, ctx,
+                )).flatten();
             let lowered = lower_constructor_field_value_expr_for_shape(
                 &substituted,
                 shape,
                 &super_env,
                 super_ctx,
+                transfer.as_ref(),
             );
             recover_reused_super_constructor_local_for_field(
                 lowered,
@@ -14589,11 +14697,19 @@ fn source_super_constructor_fields_and_trailing<'a>(
                         value,
                         &super_bindings,
                     );
+                    let transfer = (direct_replay_arguments && !has_nested_explicit_super
+                        && !ordered_super_replay && std::ptr::eq(declaring_ty, super_ty))
+                        .then(|| source_super_field_move_receipt(
+                            &substituted, value, semantic_field_name, ty, body, args,
+                            super_ty, super_ctor, super_body, &super_bindings, env, &super_env,
+                            shape, &child_storage_name, &super_trailing_read_names, ctx,
+                        )).flatten();
                     let lowered = lower_constructor_field_value_expr_for_shape(
                         &substituted,
                         shape,
                         &super_env,
                         super_ctx,
+                        transfer.as_ref(),
                     );
                     recover_reused_super_constructor_local_for_field(
                         lowered,
@@ -93841,6 +93957,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     let copy_erased_source = copy_source_before_conversion
         && slot_target_shape(&slot).is_some_and(|target| target.ownership == OwnershipShape::Owned);
     let plan = plan_slot_conversion(actual, slot, ctx.facts);
+    if let Some(copied) = lower_live_source_parent_wrap(
+        lowered_expr.clone(), &plan, copy_source_before_conversion, ctx,
+    ) { return copied; }
     if (copy_optional_source
         && matches!(plan.conversion(), SlotConversionPlan::Shape(shape)
             if matches!(shape.optional(), OptionalShapeCoercionPolicy::MapElement { .. })))
@@ -93861,6 +93980,33 @@ fn lower_expr_for_slot_with_refinements_impl(
         apply_slot_expr_conversion(lowered_expr, &plan),
         ctx,
     )
+}
+
+/// Copy and consume one selected source header as one operation. The caller's
+/// use proof is independent of proper-parent nominal identity.
+fn lower_live_source_parent_wrap(
+    value: RustExpr, plan: &crate::conversion_plan::SlotExprConversionPlan,
+    needs_copy: bool, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    if !needs_copy || !selected_source_parent_wrap_preserves_header(plan, ctx) { return None; }
+    Some(make_java_null_expect_catchable_in_propagating_ctx(
+        apply_slot_expr_conversion(apply_clone_projection(value), plan), ctx,
+    ))
+}
+
+/// The copy permission is about the source header and a selected consuming
+/// conversion, independently of same-owner Java spelling equality.
+fn selected_source_parent_wrap_preserves_header(
+    plan: &crate::conversion_plan::SlotExprConversionPlan, ctx: LowerCtx,
+) -> bool {
+    let SlotConversionPlan::Shape(shape) = plan.conversion() else { return false; };
+    let crate::conversion_plan::DispatchCoercionPolicy::WrapClosedEnum { enum_name, variant_name } = shape.dispatch()
+        else { return false; };
+    let expected = format!("{enum_name}::{}",
+        crate::representation_lowering::closed_enum_payload_constructor_name(variant_name));
+    ctx.representations.source_existing_parent_payload_constructor(
+        shape.actual(), shape.target(), ctx.facts, ctx.support_local_type_program,
+    ).is_some_and(|constructor| constructor == expected)
 }
 
 /// Recover the concrete Rust carrier selected for a method type parameter
@@ -153117,3 +153263,7 @@ mod source_number_access;
 #[cfg(test)]
 #[path = "lower_inherited_handle_contracts.rs"]
 mod inherited_handle_contracts;
+
+#[cfg(test)]
+#[path = "lower_source_transfer_tests.rs"]
+mod source_transfer_contracts;

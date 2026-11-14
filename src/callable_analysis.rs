@@ -24,6 +24,12 @@ impl<'a> CallableAnalysis<'a> {
         }
     }
 
+    pub(crate) fn source_constructor_usage(
+        &self, owner: &TypeDecl, constructor: &ConstructorDecl,
+    ) -> Option<&'a MethodUsageFacts> {
+        self.usage.source_constructor_usage(owner, constructor)
+    }
+
     pub(crate) fn current_rust_method_usage(
         &self,
         type_name: &str,

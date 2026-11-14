@@ -1,3 +1,20 @@
+2026-11-14 NEW VERIFIED TRANSFER BATCH — ALL EIGHT STILL ACTIVE.
+
+Main now includes the source311 transfer fixes: actual inherited-member
+publication prevents generic-parent fallback duplicates; scoped binding/replay
+proof moves a sole constructor argument into its inherited field; live canonical
+headers are copied before consuming proper-parent carrier conversion.
+Actual A312 library verification passed new4 + disjoint prior300 =303PASS/0FAIL/
+1existingignore. Actual OPT1 production library+binary also passed, guards TRUE.
+Producer: .tmp/a312-source-transfer-build/normal-target/debug/new-java2rust
+SHA ce916a339518c4192c99c3f1b6366d39540b8c76e621af0794df762aac33e646
+Paired rlib SHA3d8adea5b0b21965fe3e65b91cfb5fa393ae24b088673f6d8c76bad20b88556b.
+Frozen source311:3161files/1917Java, manifest87b2e06239337177d13bf0c5a5c1be908bedf826a480898efc93a230376d3349.
+Fresh Numbers313, CLI/Codec317, fullRNG320 and Lang/Text/IO318 measurements
+are being bound to this producer. These are not corpus acceptance claims.
+Read .tmp/commons-sweep/s41/CURRENT-ROOT.json for authoritative live handles,
+actual results and the unchanged all-eight scope before older notes below.
+
 2026-11-14 ACTIVE CHECKPOINT — ALL EIGHT REMAIN INCOMPLETE.
 
 Authoritative live state: .tmp/commons-sweep/s41/CURRENT-ROOT.json.
