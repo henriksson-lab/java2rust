@@ -12363,13 +12363,48 @@ fn constructor_field_plans_need_self_temporary(
         .any(|plan| constructor_field_value_needs_self_temporary(plan, env, ctx))
 }
 
+fn exact_declared_instance_initializer<'a>(
+    owner: &'a TypeDecl,
+    field_name: &str,
+    value: &Expr,
+) -> Option<&'a FieldDecl> {
+    let mut candidates = owner.members.iter().filter_map(|member| match member {
+        Member::Field(field)
+            if field.name == field_name && !field.modifiers.contains(&Modifier::Static) => Some(field),
+        _ => None,
+    });
+    let field = candidates.next()?;
+    if candidates.next().is_some()
+        || !field.initializer.as_ref().is_some_and(|original| std::ptr::eq(original, value))
+    {
+        return None;
+    }
+    Some(field)
+}
+
+/// Field scope is tied to its exact current declaration, not constructor locals.
+fn current_constructor_field_initializer<'a>(
+    plan: &ConstructorFieldValuePlan<'_>,
+    ctx: LowerCtx<'a>,
+) -> Option<(&'a TypeDecl, &'a FieldDecl)> {
+    let ConstructorFieldValuePlan::FieldInitializer { field_name, .. } = plan else {
+        return None;
+    };
+    let value = constructor_field_value_expr(plan)?;
+    let owner = ctx.inherited_method_declaring_type.or(ctx.constructor_frame_owner)?;
+    if !ctx.source_emission.contains_declaration(owner) {
+        return None;
+    }
+    Some((owner, exact_declared_instance_initializer(owner, field_name, value)?))
+}
+
 fn constructor_field_value_scope<'env, 'ctx>(
     plan: &ConstructorFieldValuePlan<'_>,
     env: &'env ShapeEnv,
     ctx: LowerCtx<'ctx>,
 ) -> (std::borrow::Cow<'env, ShapeEnv>, LowerCtx<'ctx>) {
     if let ConstructorFieldValuePlan::FieldInitializer { field_name, .. } = plan {
-        let initializer_declaration=if matches!(constructor_field_value_expr(plan),Some(Expr::ArrayInitializer(_))) {
+        let initializer_declaration=current_constructor_field_initializer(plan, ctx).or_else(|| if matches!(constructor_field_value_expr(plan),Some(Expr::ArrayInitializer(_))) {
             array_initializer_support_owner(ctx).and_then(|owner| {
             let fields=owner.members.iter().filter_map(|member|match member {
                 Member::Field(field) if field.name==*field_name=>Some(field),_=>None,
@@ -12378,7 +12413,7 @@ fn constructor_field_value_scope<'env, 'ctx>(
             (field.original_type_use.is_some() && field.initializer.as_ref()==constructor_field_value_expr(plan))
                 .then_some((owner,*field))
             })
-        }else{None};
+        }else{None});
         let locals = ctx
             .current_type
             .and_then(|owner| find_context_type_decl_by_erased_name(ctx, owner))
@@ -153495,3 +153530,7 @@ mod inherited_handle_contracts;
 #[cfg(test)]
 #[path = "lower_source_transfer_tests.rs"]
 mod source_transfer_contracts;
+
+#[cfg(test)]
+#[path="lower_field_initializer_scope_tests.rs"]
+mod scalar_field_source_scope_contracts;

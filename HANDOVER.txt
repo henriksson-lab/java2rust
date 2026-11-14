@@ -1,3 +1,22 @@
+2026-11-14 SCALAR FIELD INITIALIZER SOURCE SCOPE — ALL8 ACTIVE.
+
+Scalar field initialization now keeps the exact emitted field declaration's
+original unit/import scope. The current expression must be pointer-identical
+to its unique nonstatic declaration; equal clones/foreign/static/duplicate
+fields cannot supply authority. Constructor parameters remain excluded; the
+existing array-only fallback is retained. No source TYPE admission is added.
+A369 exact candidate: new origin unit +two existing scope units PASS; two
+independent original-javac/JVM and generated-crate/runtime tests PASS, including
+static-import VALUE versus constructor VALUE/p parameters. Full source guards
+and actual8MiB standalone recipe retained. RESULTS.json and
+EXISTING-UNIT-PRESERVATION.json under .tmp/a369-scalar-field-scope-regressions.
+A368's unchanged native Reader diagnostic now emits Constants::VALUE in both
+plain/native constructors, but full Rust compilation still fails unrelated
+Reader conversion/StringReader backend paths. Its failed evidence is retained;
+this is not native Reader or full-corpus acceptance. A371 inherited cross-unit
+competing-import diagnostic is independent and still pending. A360 constructor/
+header/System identity and A366 initializer TYPE work remain isolated.
+
 2026-11-14 FRESH CLI/CODEC TERMINAL; IO STACK CAUSE VERIFIED — ALL8 ACTIVE.
 
 Fresh frozen349normal b8f700c3/pairedd2e2da2 measured complete CLI26 and Codec80
