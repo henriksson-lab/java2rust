@@ -16,6 +16,7 @@ mod plan_contracts;
 pub mod representation_cost;
 mod representation_solver;
 mod scoped_type_parameters;
+mod original_binder_body_scopes;
 mod original_string_type_binding;
 mod native_jdk_string;
 mod java_charset_assets;
@@ -630,7 +631,7 @@ fn translate_source_with_facts_and_optional_original_type_context(
         parsed.diagnostics.error("original_anonymous_preparation_mismatch", reason);
         return Translation { rust: String::new(), diagnostics: parsed.diagnostics };
     }
-    prepare_program_after_parse(&mut parsed.program, source);
+    for reason in prepare_program_after_parse(&mut parsed.program, source){parsed.diagnostics.error("original_binder_body_scope_pending",reason);}
     qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
     resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
     let prepared_types = match type_census.seal_prepared(&parsed.program, &[&parsed.program], original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) {
@@ -674,7 +675,7 @@ fn translate_source_with_facts_and_optional_original_type_context(
         parsed.diagnostics.error("original_anonymous_preparation_mismatch", reason);
         return Translation { rust: String::new(), diagnostics: parsed.diagnostics };
     }
-        prepare_program_after_parse(&mut parsed.program, source);
+        for reason in prepare_program_after_parse(&mut parsed.program, source){parsed.diagnostics.error("original_binder_body_scope_pending",reason);}
         qualify_duplicate_program_type_names(&mut [&mut parsed.program]);
         resolve::normalize_native_optional_units(&mut [&mut parsed.program]);
         let prepared_types = match type_census.seal_prepared(&parsed.program, &[&parsed.program], original_string_type_binding::PreparedNamespaceMerge::PrimaryInput) {
@@ -815,10 +816,10 @@ fn translate_source_with_context_sources_and_summary_sources_and_optional_origin
         context_diagnostics.extend(parsed.diagnostics);
         return Translation { rust: String::new(), diagnostics: context_diagnostics };
     }
-    prepare_program_after_parse(&mut parsed.program, source);
-    for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
-        prepare_program_after_parse(&mut unit.program, text);
-    }
+    let binder_scopes={let mut units=vec![&parsed.program];units.extend(parsed_context.iter().map(|p|&p.program));units.extend(parsed_summaries.iter().map(|p|&p.program));scoped_type_parameters::original_scopes_for_programs(&units)};
+    let mut binder_names=BTreeSet::new();if let Ok(scopes)=&binder_scopes{scopes.reserve_identifiers(&mut binder_names);}
+    for reason in prepare_program_after_parse_with_scopes(&mut parsed.program,source,&binder_scopes,&mut binder_names){context_diagnostics.error("original_binder_body_scope_pending",reason);}
+    for (unit,text) in parsed_context.iter_mut().zip(context_sources){for reason in prepare_program_after_parse_with_scopes(&mut unit.program,text,&binder_scopes,&mut binder_names){context_diagnostics.error("original_binder_body_scope_pending",reason);}}
     let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(1 + parsed_context.len());
@@ -832,7 +833,7 @@ fn translate_source_with_context_sources_and_summary_sources_and_optional_origin
         }
         let binder_catalog = scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
         for program in &mut programs {
-            binder_catalog.normalize(program);
+            for reason in binder_catalog.normalize(program){context_diagnostics.error("original_binder_body_scope_pending",reason);}
         }
         resolve::normalize_native_optional_units(&mut programs);
         let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
@@ -1138,12 +1139,10 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         event_sink, "batch_context_prepare", "running",
         batch_start.elapsed().as_millis(), "normalize binders and assemble source context",
     );
-    for ((_, unit), source) in parsed_primary.iter_mut().zip(primary_sources) {
-        prepare_program_after_parse(&mut unit.program, source.source());
-    }
-    for (unit, text) in parsed_context.iter_mut().zip(context_sources) {
-        prepare_program_after_parse(&mut unit.program, text);
-    }
+    let binder_scopes={let mut units=parsed_primary.iter().map(|(_,p)|&p.program).collect::<Vec<_>>();units.extend(parsed_context.iter().map(|p|&p.program));units.extend(parsed_summaries.iter().map(|p|&p.program));scoped_type_parameters::original_scopes_for_programs(&units)};
+    let mut binder_names=BTreeSet::new();if let Ok(scopes)=&binder_scopes{scopes.reserve_identifiers(&mut binder_names);}
+    for ((_,unit),source) in parsed_primary.iter_mut().zip(primary_sources){for reason in prepare_program_after_parse_with_scopes(&mut unit.program,source.source(),&binder_scopes,&mut binder_names){context_diagnostics.error("original_binder_body_scope_pending",reason);}}
+    for (unit,text) in parsed_context.iter_mut().zip(context_sources){for reason in prepare_program_after_parse_with_scopes(&mut unit.program,text,&binder_scopes,&mut binder_names){context_diagnostics.error("original_binder_body_scope_pending",reason);}}
     let original_spliterator_ancestry;
     {
         let mut programs = Vec::with_capacity(parsed_primary.len() + parsed_context.len());
@@ -1159,7 +1158,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         }
         let binder_catalog = scoped_type_parameters::BinderCatalog::collect_many(&mut programs);
         for program in &mut programs {
-            binder_catalog.normalize(program);
+            for reason in binder_catalog.normalize(program){context_diagnostics.error("original_binder_body_scope_pending",reason);}
         }
         resolve::normalize_native_optional_units(&mut programs);
         let units = programs.iter().map(|program| &**program).collect::<Vec<_>>();
@@ -1296,6 +1295,7 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
         batch_start,
         Some(prepared_types),
     );
+    context_diagnostics.extend(context_build.diagnostics.clone());
     timings.global_analysis_ms = global_analysis_start.elapsed().as_millis();
     timings.global_resolve_ms = context_build.timings.global_resolve_ms;
     timings.global_semantic_ms = context_build.timings.global_semantic_ms;
@@ -1493,8 +1493,27 @@ struct BatchTranslationContext {
 
 struct BatchTranslationContextBuild {
     context: BatchTranslationContext,
+    diagnostics: DiagnosticBag,
     analysis_profile: BatchAnalysisProfile,
     timings: BatchTranslationTimings,
+}
+
+/// These invalidate the shared original declaration/TYPE frame. Ordinary
+/// body-resolution diagnostics remain owner-local and are produced again by
+/// per-file resolution; broadcasting them would reject unrelated batch files.
+fn shared_batch_scope_diagnostics(resolved:&DiagnosticBag)->DiagnosticBag {
+    let mut shared=DiagnosticBag::new();
+    for diagnostic in resolved.iter() {
+        if matches!(diagnostic.code(),
+            "original_binder_body_scope_pending"
+            |"original_string_type_binding_pending"
+            |"original_string_type_preparation_mismatch"
+            |"original_initializer_type_scope_pending"
+            |"original_initializer_type_derivation_pending") {
+            shared.push(diagnostic.severity(),diagnostic.code(),diagnostic.message(),diagnostic.span());
+        }
+    }
+    shared
 }
 
 fn build_batch_translation_context(
@@ -1529,13 +1548,14 @@ fn build_batch_translation_context(
             .expect("compiler-published TYPE namespace is unchanged before symbol construction"),
         None => resolve::source_symbols_from_canonical_program(&source_program),
     };
-    source_symbols.normalize_type_parameters(&mut summary_program);
+    let mut context_diagnostics=DiagnosticBag::new();
+    for reason in source_symbols.normalize_type_parameters(&mut summary_program){context_diagnostics.error("original_binder_body_scope_pending",reason);}
     let resolved_context = if prepared_types.is_some() {
         resolve::resolve_prepared_program_with_source_symbols_and_facts(
-            &source_program,DiagnosticBag::new(),&source_symbols,external_facts)
+            &source_program,context_diagnostics,&source_symbols,external_facts)
     } else {
         resolve::resolve_program_with_source_symbols_and_facts(
-            &source_program,DiagnosticBag::new(),&source_symbols,external_facts)
+            &source_program,context_diagnostics,&source_symbols,external_facts)
     };
     timings.global_resolve_ms = resolve_start.elapsed().as_millis();
     emit_batch_phase_progress(
@@ -1689,6 +1709,7 @@ fn build_batch_translation_context(
             signatures: signature_plan,
             callable_context,
         },
+        diagnostics: shared_batch_scope_diagnostics(&resolved_context.diagnostics),
         analysis_profile,
         timings,
     }
@@ -2074,7 +2095,7 @@ fn translate_parsed_source_with_context(
         Err(reason) => { parsed.diagnostics.error("original_string_type_preparation_mismatch",reason); return Translation{rust:String::new(),diagnostics:parsed.diagnostics}; }
     };
     if let Some(summary) = &mut summary_program_context {
-        source_symbols.normalize_type_parameters(summary);
+        for reason in source_symbols.normalize_type_parameters(summary){parsed.diagnostics.error("original_binder_body_scope_pending",reason);}
     }
     let resolved = resolve::resolve_prepared_program_with_source_symbols_and_facts(
         &parsed.program,
@@ -3065,10 +3086,32 @@ fn qualified_merge_type_name(package: &str, type_name: &str) -> Option<String> {
     Some(format!("{package}.{type_name}"))
 }
 
-fn prepare_program_after_parse(program: &mut Program, source: &str) { original_java_authority::prepare_initializer_unit(program,source); }
-pub(crate) fn prepare_program_after_parse_implementation(program: &mut Program, source: &str) {
-    rename_callable_type_params_shadowing_enclosing_type(program, source);
-    qualify_same_package_class_literals(program);
+fn prepare_program_after_parse(program:&mut Program,source:&str)->Vec<String>{
+    original_java_authority::prepare_initializer_unit(program,source)
+}
+pub(crate) fn prepare_program_after_parse_implementation(program:&mut Program,source:&str)->Vec<String>{
+    let scopes=scoped_type_parameters::original_scopes_for_programs(&[program]);
+    let mut used=BTreeSet::new();if let Ok(scopes)=&scopes{scopes.reserve_identifiers(&mut used);}
+    prepare_program_after_parse_with_scopes_implementation(program,source,&scopes,&mut used)
+}
+pub(crate) fn prepare_program_after_parse_with_scopes_implementation(
+    program:&mut Program,_source:&str,
+    scopes:&Result<std::sync::Arc<original_binder_body_scopes::OriginalBinderBodyScopes>,String>,
+    used:&mut BTreeSet<String>,
+)->Vec<String>{
+    // Compiler-owned names minted before this pass are collision reservations,
+    // never Java NAME authority or evidence a binder was already renamed.
+    fn reserve(ty:&TypeDecl,used:&mut BTreeSet<String>){used.insert(ty.name.clone());for m in &ty.members{if let Member::Type(child)=m{reserve(child,used);}}}
+    for ty in &program.types{reserve(ty,used);}
+    let pending=match scopes{Ok(scopes)=>scoped_type_parameters::prepare_alpha(program,std::sync::Arc::clone(scopes),used),Err(reason)=>vec![reason.clone()]};
+    qualify_same_package_class_literals(program);pending
+}
+fn prepare_program_after_parse_with_scopes(
+    program:&mut Program,source:&str,
+    scopes:&Result<std::sync::Arc<original_binder_body_scopes::OriginalBinderBodyScopes>,String>,
+    used:&mut BTreeSet<String>,
+)->Vec<String>{
+    original_java_authority::prepare_initializer_unit_with_scopes(program,source,scopes,used)
 }
 
 /// Java permits a method or constructor type parameter to shadow one declared
@@ -3077,94 +3120,8 @@ pub(crate) fn prepare_program_after_parse_implementation(program: &mut Program, 
 /// and Object spellings also need distinct identities before carrier mapping. Use
 /// binder-aware alpha-renaming before resolution so all later plans agree,
 /// without changing qualified references to the actual platform classes.
-fn rename_callable_type_params_shadowing_enclosing_type(program: &mut Program, source: &str) {
-    // Reserve source spellings (including references to other files) before
-    // alpha-renaming, so a fresh binder cannot capture an existing type name.
-    let mut used = source
-        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect::<BTreeSet<_>>();
-    for ty in &mut program.types {
-        rename_shadowing_callable_type_params_in_type(ty, &mut used, &crate::types::TypeEnv::new());
-    }
-}
-
-// These names otherwise select intrinsic scalar or erased-header carriers
-// after lexical scope has been lowered into name-based type facts.
-fn platform_type_parameter_requires_distinct_identity(name: &str) -> bool {
-    stdlib::boxed_primitive_type(name).is_some() || name == "Object"
-}
-
-fn rename_shadowing_callable_type_params_in_type(
-    ty: &mut TypeDecl,
-    used: &mut BTreeSet<String>,
-    values: &crate::types::TypeEnv,
-) {
-    let collisions = ty
-        .type_params
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| platform_type_parameter_requires_distinct_identity(name))
-        .map(|(index, name)| (index, name.clone()))
-        .collect::<Vec<_>>();
-    for (index, old) in collisions {
-        let new = unique_callable_type_param_name(&old, "Type", used);
-        used.insert(new.clone());
-        java_type_substitution::rename_class_parameter_in_value_scope(ty, index, new, values);
-    }
-    let enclosing = ty.type_params.iter().cloned().collect::<BTreeSet<_>>();
-    let member_values = java_type_substitution::value_scope_for_members(&ty.members, values);
-    let values = &member_values;
-    for member in &mut ty.members {
-        match member {
-            Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => {
-                used.extend(method.type_params.iter().cloned());
-                let collisions = method
-                    .type_params
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, name)| {
-                        enclosing.contains(*name) || platform_type_parameter_requires_distinct_identity(name)
-                    })
-                    .map(|(index, name)| (index, name.clone()))
-                    .collect::<Vec<_>>();
-                for (index, old_name) in collisions {
-                    let new_name = unique_callable_type_param_name(&old_name, "Method", used);
-                    used.insert(new_name.clone());
-                    java_type_substitution::rename_method_parameter_in_value_scope(
-                        method, index, new_name, values,
-                    );
-                }
-            }
-            Member::Constructor(constructor) => {
-                used.extend(constructor.type_params.iter().cloned());
-                let collisions = constructor
-                    .type_params
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, name)| {
-                        enclosing.contains(*name) || platform_type_parameter_requires_distinct_identity(name)
-                    })
-                    .map(|(index, name)| (index, name.clone()))
-                    .collect::<Vec<_>>();
-                for (index, old_name) in collisions {
-                    let new_name = unique_callable_type_param_name(&old_name, "Constructor", used);
-                    used.insert(new_name.clone());
-                    java_type_substitution::rename_constructor_parameter_in_value_scope(
-                        constructor,
-                        index,
-                        new_name,
-                        values,
-                    );
-                }
-            }
-            Member::Type(nested) => {
-                rename_shadowing_callable_type_params_in_type(nested, used, values)
-            }
-            Member::Field(_) | Member::Unsupported { .. } => {}
-        }
-    }
+fn platform_type_parameter_requires_distinct_identity(name:&str)->bool{
+    stdlib::boxed_primitive_type(name).is_some()||name=="Object"
 }
 
 fn unique_callable_type_param_name(original: &str, scope: &str, used: &BTreeSet<String>) -> String {
@@ -4871,3 +4828,74 @@ mod invocation_phase_regressions;
 
 #[cfg(test)]
 mod instance_initialization_contracts;
+
+#[cfg(test)]
+mod scoped_binder_preparation_contract_tests;
+
+#[cfg(test)]
+mod batch_binder_pending_diagnostic_contracts {
+    use super::*;
+    #[test]
+    fn declaration_only_summary_pending_reaches_each_serial_and_parallel_batch_output() {
+        let parsed=parser::parse_java_source("class Token{} class Outer<Token>{}");
+        assert!(!parsed.diagnostics.has_errors());
+        let mut stale_summary=parsed.program.clone();
+        stale_summary.types[1].extends=Some("unproved.Foreign".into());
+        let build=build_batch_translation_context(parsed.program,stale_summary,false,
+            &FactSet::default(),&source_emission::SourceEmissionPlan::default(),None,Instant::now(),None);
+        assert!(build.diagnostics.has_code("original_binder_body_scope_pending"),
+            "summary normalization must retain declaration-only refusal: {:?}",build.diagnostics);
+        // Exercise the two actual per-file diagnostic consumers. No receipt or
+        // diagnostic is synthesized for the regression.
+        for jobs in [1,2] {
+            let inputs=vec![(0,"One.java".into(),parser::parse_java_source("class One{}")),
+                            (1,"Two.java".into(),parser::parse_java_source("class Two{}"))];
+            let (outputs,_)=emit_batch_translations(inputs,&build.context,&build.diagnostics,jobs,None,None);
+            assert_eq!(outputs.len(),2);
+            for output in outputs {
+                assert!(output.diagnostics.has_code("original_binder_body_scope_pending"),
+                    "global pending reason must reach each actual output for jobs={jobs}: {:?}",output.diagnostics);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch_scope_diagnostic_isolation_contracts {
+    use super::*;
+    #[test]
+    fn unrelated_owner_does_not_receive_global_body_resolution_error() {
+        let sources=[
+            BatchSource::new("Broken.java","class Broken{static void only(int x){} void f(){only(true);}}"),
+            BatchSource::new("Healthy.java","class Healthy{int value(){return 7;}}"),
+        ];
+        for jobs in [1,2] {
+            let report=translate_batch_sources_with_context_sources_summary_sources_and_options(
+                &sources,&[],&[],false,&FactSet::default(),&BatchTranslationOptions::new(jobs,None));
+            assert_eq!(report.translations.len(),2);
+            let broken=report.translations.iter().find(|t|t.path()=="Broken.java").unwrap();
+            let healthy=report.translations.iter().find(|t|t.path()=="Healthy.java").unwrap();
+            assert!(broken.diagnostics().has_code("resolve_call_ambiguous"));
+            assert!(!healthy.diagnostics().has_code("resolve_call_ambiguous"),
+                "ordinary owner-local error was broadcast for jobs={jobs}: {:?}",healthy.diagnostics());
+            assert!(!healthy.rust().is_empty());
+        }
+    }
+    #[test]
+    fn shared_original_scope_failures_keep_severity_message_and_span_only() {
+        let codes=["original_binder_body_scope_pending","original_string_type_binding_pending",
+            "original_string_type_preparation_mismatch","original_initializer_type_scope_pending",
+            "original_initializer_type_derivation_pending"];
+        let mut all=DiagnosticBag::new();
+        let span=diagnostics::Span::default();
+        for code in codes {all.push(diagnostics::Severity::Error,code,"exact failure",Some(span));}
+        all.error("resolve_call_ambiguous","local body failure");
+        let shared=shared_batch_scope_diagnostics(&all);
+        assert_eq!(shared.len(),codes.len());
+        for (diagnostic,code)in shared.iter().zip(codes) {
+            assert_eq!(diagnostic.code(),code);assert_eq!(diagnostic.message(),"exact failure");
+            assert_eq!(diagnostic.severity(),diagnostics::Severity::Error);assert_eq!(diagnostic.span(),Some(span));
+        }
+        assert!(!shared.has_code("resolve_call_ambiguous"));
+    }
+}

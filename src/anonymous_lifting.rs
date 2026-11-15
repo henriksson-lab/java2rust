@@ -359,7 +359,7 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
             let lexical_owner=frames.last()?.source_names.as_ref()?.canonical.clone();let interface=interface.map(|i|i.source_names.as_ref().unwrap().canonical.clone());
             let original_members=origin.original_members()?;
             let origin=Arc::new(AnonymousTypeOrigin{original,verified,universe:universe.clone(),wire_owner:wire_owner.clone(),rust_owner,lexical_owner,methods,original_members,interface:interface.clone(),lexical_static_fields});
-            let mut lifted=TypeDecl{kind:TypeKind::Class,name:wire_owner.clone(),source_names:None,compiler_anonymous_origin:Some(origin.clone()),type_params:Vec::new(),type_param_bounds:Vec::new(),modifiers:vec![Modifier::Private,Modifier::Static,Modifier::Final],extends:None,implements:interface.into_iter().collect(),permits:Vec::new(),members:members.clone(),static_init_blocks:Vec::new(),span:crate::diagnostics::Span::default()};
+            let mut lifted=TypeDecl{kind:TypeKind::Class,name:wire_owner.clone(),source_names:None,original_declaration:None,compiler_anonymous_origin:Some(origin.clone()),type_params:Vec::new(),type_param_bounds:Vec::new(),modifiers:vec![Modifier::Private,Modifier::Static,Modifier::Final],extends:None,implements:interface.into_iter().collect(),permits:Vec::new(),members:members.clone(),static_init_blocks:Vec::new(),span:crate::diagnostics::Span::default()};
             lifted.members.push(Member::Constructor(ConstructorDecl{original_type_context:None,name:wire_owner.clone(),rust_name:Some("new".into()),type_params:Vec::new(),type_param_bounds:Vec::new(),params:Vec::new(),throws:Vec::new(),modifiers:vec![Modifier::Private],body:Some(Block{statements:Vec::new()}),span:crate::diagnostics::Span::default()}));
             Some((origin,lifted,wire_owner))
         })();
@@ -444,7 +444,7 @@ fn walk_expr_children(expr:&mut Expr,visit:&mut impl FnMut(&mut Expr)){match exp
         let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("owned")}).unwrap());
         let context=environment.anonymous_class_context(&[(file,&parsed)]).unwrap();(root,environment,parsed,context)
     }
-    fn lifted_types(program:&Program)->Vec<&TypeDecl>{let mut types=Vec::new();all_types(&program.types,&mut types);types.into_iter().filter(|t|t.compiler_anonymous_origin.is_some()).collect()}
+    fn lifted_types(program:&Program)->Vec<&TypeDecl>{let mut types=Vec::new();all_types(&program.types,&mut types);let lifted=types.into_iter().filter(|t|t.compiler_anonymous_origin.is_some()).collect::<Vec<_>>();assert!(lifted.iter().all(|t|t.original_declaration.is_none()),"compiler anonymous carrier must not acquire a parsed named/local declaration ID");lifted}
     #[test]fn anonymous_lift_original_two_have_compiler_owner_and_original_members(){
         for source in [include_str!("../tests/fixtures/AnonymousObjectEqualsProbe.java"),include_str!("../tests/fixtures/AnonymousInterfaceEqualsProbe.java")]{
             let(root,_env,mut parsed,context)=owned(source);let report=lift_stateless_anonymous(&mut parsed.program,Some(&context));assert_eq!(report.lifted,1,"{report:?}");

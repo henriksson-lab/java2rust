@@ -742,7 +742,8 @@ fn parse_class_decl(
 
     TypeDecl {
         source_names: None,
-        compiler_anonymous_origin: None,
+        original_declaration: None,
+            compiler_anonymous_origin: None,
         kind: TypeKind::Class,
         name,
         type_params: parse_type_parameter_names(node, source),
@@ -825,7 +826,8 @@ fn parse_interface_decl(
 
     TypeDecl {
         source_names: None,
-        compiler_anonymous_origin: None,
+        original_declaration: None,
+            compiler_anonymous_origin: None,
         static_init_blocks: Vec::new(),
         kind: TypeKind::Interface,
         name: field_text(node, "name", source).unwrap_or_else(|| "Unknown".to_string()),
@@ -863,7 +865,8 @@ fn parse_enum_decl(
 
     TypeDecl {
         source_names: None,
-        compiler_anonymous_origin: None,
+        original_declaration: None,
+            compiler_anonymous_origin: None,
         static_init_blocks,
         kind: TypeKind::Enum,
         name,
@@ -967,7 +970,8 @@ fn parse_record_decl(
 
     TypeDecl {
         source_names: None,
-        compiler_anonymous_origin: None,
+        original_declaration: None,
+            compiler_anonymous_origin: None,
         static_init_blocks: Vec::new(),
         kind: TypeKind::Record,
         name,
@@ -1222,7 +1226,8 @@ fn parse_annotation_type_decl(
 
     TypeDecl {
         source_names: None,
-        compiler_anonymous_origin: None,
+        original_declaration: None,
+            compiler_anonymous_origin: None,
         static_init_blocks: Vec::new(),
         kind: TypeKind::Interface,
         name: field_text(node, "name", source).unwrap_or_else(|| "Unknown".to_string()),

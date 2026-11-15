@@ -93,11 +93,14 @@ pub(crate) fn bind_raw_units(units:&mut[(&mut Program,&str)],binding:Option<crat
         }
     }}result
 }
-pub(crate) fn prepare(program:&mut Program,source:&str) {
-    let pass=begin(program);crate::prepare_program_after_parse_implementation(program,source);finish(pass,program);
+pub(crate) fn prepare(program:&mut Program,source:&str)->Vec<String>{
+    let pass=begin(program);let pending=crate::prepare_program_after_parse_implementation(program,source);finish(pass,program);pending
 }
-pub(crate) fn normalize_binders(catalog:&crate::scoped_type_parameters::BinderCatalog,program:&mut Program) {
-    let pass=begin(program);catalog.normalize_implementation(program);finish(pass,program);
+pub(crate) fn prepare_with_scopes(program:&mut Program,source:&str,scopes:&Result<Arc<crate::original_binder_body_scopes::OriginalBinderBodyScopes>,String>,used:&mut std::collections::BTreeSet<String>)->Vec<String>{
+    let pass=begin(program);let pending=crate::prepare_program_after_parse_with_scopes_implementation(program,source,scopes,used);finish(pass,program);pending
+}
+pub(crate) fn normalize_binders(catalog:&crate::scoped_type_parameters::BinderCatalog,program:&mut Program)->Vec<String>{
+    let pass=begin(program);let pending=catalog.normalize_implementation(program);finish(pass,program);pending
 }
 pub(crate) fn duplicate_names(programs:&mut[&mut Program]) {
     let passes=programs.iter().map(|program|begin(program)).collect::<Vec<_>>();

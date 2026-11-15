@@ -5,6 +5,36 @@ use crate::java_ir::*;
 use std::{borrow::Cow, collections::HashMap};
 
 type Substitutions = HashMap<String, JavaType>;
+// A rename-only lexical product travels with the value environment, never in
+// ordinary Java substitutions or invocation receipts.
+#[derive(Clone)]
+struct ValueScope<'a>{
+    values:Cow<'a,crate::types::TypeEnv>,
+    rename:Option<crate::original_binder_body_scopes::ActiveBinderRename>,
+    old_name:Option<String>,
+    pending:Option<std::rc::Rc<std::cell::RefCell<Vec<String>>>>,
+}
+impl std::ops::Deref for ValueScope<'_>{type Target=crate::types::TypeEnv;fn deref(&self)->&Self::Target{&self.values}}
+impl std::ops::DerefMut for ValueScope<'_>{fn deref_mut(&mut self)->&mut Self::Target{self.values.to_mut()}}
+impl<'a> ValueScope<'a>{
+    fn plain(values:&'a crate::types::TypeEnv)->Self{Self{values:Cow::Borrowed(values),rename:None,old_name:None,pending:None}}
+    fn owned(values:crate::types::TypeEnv)->ValueScope<'static>{ValueScope{values:Cow::Owned(values),rename:None,old_name:None,pending:None}}
+    fn with_values(&self,values:crate::types::TypeEnv)->ValueScope<'static>{ValueScope{values:Cow::Owned(values),rename:self.rename.clone(),old_name:self.old_name.clone(),pending:self.pending.clone()}}
+    fn pending(&self,reason:String){if let Some(pending)=&self.pending{let mut pending=pending.borrow_mut();if !pending.contains(&reason){pending.push(reason);}}}
+    fn take_pending(&self)->Vec<String>{self.pending.as_ref().map(|p|std::mem::take(&mut *p.borrow_mut())).unwrap_or_default()}
+    fn lexical_substitutions<'s>(&self,substitutions:&'s Substitutions,decision:crate::original_binder_body_scopes::RenameVisibility)->Cow<'s,Substitutions>{
+        use crate::original_binder_body_scopes::RenameVisibility as V;
+        let (Some(rename),Some(old))=(&self.rename,&self.old_name)else{return Cow::Borrowed(substitutions)};
+        if !substitutions.contains_key(old){return Cow::Borrowed(substitutions)}
+        let decision=if old!=rename.original_name(){V::Unproved}else{decision};
+        match decision{
+            V::Preserve=>Cow::Borrowed(substitutions),
+            V::Shadowed=>{let mut next=substitutions.clone();next.remove(old);Cow::Owned(next)},
+            V::Unproved=>{let mut next=substitutions.clone();next.insert(old.clone(),JavaType::Unknown("unproved original binder body scope".into()));Cow::Owned(next)},
+        }
+    }
+}
+
 // Not a legal Java identifier; it can never substitute a user declaration.
 const ORIGINAL_SCOPE_BOUNDARY: &str = "\0original-anonymous-scope-boundary";
 
@@ -26,7 +56,7 @@ pub(crate) fn rename_class_parameter(declaration: &mut TypeDecl, index: usize, n
         declaration,
         index,
         new_name,
-        &crate::types::TypeEnv::new(),
+        &ValueScope::owned(crate::types::TypeEnv::new()),
     );
 }
 
@@ -39,11 +69,11 @@ pub(crate) fn rename_class_parameter_in_value_scope(
     let old = std::mem::replace(&mut declaration.type_params[index], new_name.clone());
     let (substitutions, binder_values)=binder_rename_context(old,new_name,
         declaration.type_param_bounds.get(index).cloned().flatten(),values);
-    declaration_contents(declaration,&substitutions,&binder_values);
+    declaration_contents(declaration,&substitutions,&ValueScope::owned(binder_values));
 }
 
 pub(crate) fn rename_method_parameter(method: &mut MethodDecl, index: usize, new_name: String) {
-    rename_method_parameter_in_value_scope(method, index, new_name, &crate::types::TypeEnv::new());
+    rename_method_parameter_in_value_scope(method, index, new_name, &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 
 pub(crate) fn rename_method_parameter_in_value_scope(
@@ -55,7 +85,7 @@ pub(crate) fn rename_method_parameter_in_value_scope(
     let old = std::mem::replace(&mut method.type_params[index], new_name.clone());
     let (substitutions, binder_values)=binder_rename_context(old,new_name,
         method.type_param_bounds.get(index).cloned().flatten(),values);
-    method_types(method,&substitutions,&binder_values);
+    method_types(method,&substitutions,&ValueScope::owned(binder_values));
 }
 
 pub(crate) fn rename_constructor_parameter(
@@ -67,7 +97,7 @@ pub(crate) fn rename_constructor_parameter(
         constructor,
         index,
         new_name,
-        &crate::types::TypeEnv::new(),
+        &ValueScope::owned(crate::types::TypeEnv::new()),
     );
 }
 
@@ -80,12 +110,62 @@ pub(crate) fn rename_constructor_parameter_in_value_scope(
     let old = std::mem::replace(&mut constructor.type_params[index], new_name.clone());
     let (substitutions, binder_values)=binder_rename_context(old,new_name,
         constructor.type_param_bounds.get(index).cloned().flatten(),values);
-    constructor_types(constructor,&substitutions,&binder_values);
+    constructor_types(constructor,&substitutions,&ValueScope::owned(binder_values));
+}
+
+fn original_rename_values(
+    values:crate::types::TypeEnv, old:String,
+    scope:Result<crate::original_binder_body_scopes::ActiveBinderRename,String>,
+    substitutions:&mut Substitutions,
+)->ValueScope<'static>{
+    match scope{
+        Ok(rename)=>ValueScope{values:Cow::Owned(values),rename:Some(rename),old_name:Some(old),pending:Some(std::rc::Rc::new(std::cell::RefCell::new(Vec::new())))},
+        Err(reason)=>{
+            substitutions.insert(old.clone(),JavaType::Unknown("unproved original declaration-index rename scope".into()));
+            ValueScope{values:Cow::Owned(values),rename:None,old_name:Some(old),pending:Some(std::rc::Rc::new(std::cell::RefCell::new(vec![reason])))}
+        }
+    }
+}
+pub(crate) fn rename_class_parameter_in_original_scope(
+    declaration:&mut TypeDecl,index:usize,new_name:String,values:&crate::types::TypeEnv,
+    scope:Result<crate::original_binder_body_scopes::ActiveBinderRename,String>,
+)->Vec<String>{
+    let scope=scope.and_then(|scope|scope.matches_class(declaration,index).then_some(scope).ok_or_else(||"transplanted class rename scope".into()));
+    let scope=scope.map(|scope|scope.with_current_name(new_name.clone()));
+    let old=std::mem::replace(&mut declaration.type_params[index],new_name.clone());
+    let (mut substitutions,values)=binder_rename_context(old.clone(),new_name,declaration.type_param_bounds.get(index).cloned().flatten(),values);
+    let values=original_rename_values(values,old,scope,&mut substitutions);
+    declaration_contents(declaration,&substitutions,&values);
+    values.take_pending()
+}
+pub(crate) fn rename_method_parameter_in_original_scope(
+    method:&mut MethodDecl,index:usize,new_name:String,values:&crate::types::TypeEnv,
+    scope:Result<crate::original_binder_body_scopes::ActiveBinderRename,String>,
+)->Vec<String>{
+    let scope=scope.and_then(|scope|scope.matches_method(method,index).then_some(scope).ok_or_else(||"transplanted method rename scope".into()));
+    let scope=scope.map(|scope|scope.with_current_name(new_name.clone()));
+    let old=std::mem::replace(&mut method.type_params[index],new_name.clone());
+    let (mut substitutions,values)=binder_rename_context(old.clone(),new_name,method.type_param_bounds.get(index).cloned().flatten(),values);
+    let values=original_rename_values(values,old,scope,&mut substitutions);
+    method_types(method,&substitutions,&values);
+    values.take_pending()
+}
+pub(crate) fn rename_constructor_parameter_in_original_scope(
+    constructor:&mut ConstructorDecl,index:usize,new_name:String,values:&crate::types::TypeEnv,
+    scope:Result<crate::original_binder_body_scopes::ActiveBinderRename,String>,
+)->Vec<String>{
+    let scope=scope.and_then(|scope|scope.matches_constructor(constructor,index).then_some(scope).ok_or_else(||"transplanted constructor rename scope".into()));
+    let scope=scope.map(|scope|scope.with_current_name(new_name.clone()));
+    let old=std::mem::replace(&mut constructor.type_params[index],new_name.clone());
+    let (mut substitutions,values)=binder_rename_context(old.clone(),new_name,constructor.type_param_bounds.get(index).cloned().flatten(),values);
+    let values=original_rename_values(values,old,scope,&mut substitutions);
+    constructor_types(constructor,&substitutions,&values);
+    values.take_pending()
 }
 
 pub(crate) fn specialized_method(method: &MethodDecl, substitutions: &Substitutions) -> MethodDecl {
     let mut result = method.clone();
-    let values = &crate::types::TypeEnv::new();
+    let values = &ValueScope::owned(crate::types::TypeEnv::new());
     method_types(&mut result, substitutions, values);
     result
 }
@@ -137,20 +217,20 @@ const SCAN_ORIGINAL_NAMED_PENDING: &str = "\0scan-pending-original-named-type";
 pub(crate) fn unproved_original_named_type() -> JavaType { JavaType::Unknown(ORIGINAL_NAMED_PENDING.into()) }
 pub(crate) fn original_named_type_member_is_pending(item: &Member) -> bool {
     let mut probe=item.clone();
-    member(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+    member(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&ValueScope::owned(crate::types::TypeEnv::new()));
     probe!=*item
 }
 pub(crate) fn original_named_type_block_is_pending(body: &Block) -> bool {
     let mut probe=body.clone();
-    block(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+    block(&mut probe,&HashMap::from([(SCAN_ORIGINAL_NAMED_PENDING.into(),JavaType::Void)]),&ValueScope::owned(crate::types::TypeEnv::new()));
     probe!=*body
 }
 
 pub(crate) fn bind_original_named_type_member(item: &mut Member, written: &str, selected: &JavaType) {
-    bind_original_named_type_member_in_value_scope(item, written, selected, &crate::types::TypeEnv::new());
+    bind_original_named_type_member_in_value_scope(item, written, selected, &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 pub(crate) fn bind_original_named_type_member_in_value_scope(item: &mut Member, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
-    if !matches!(item, Member::Type(_)) { member(item, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values); }
+    if !matches!(item, Member::Type(_)) { member(item, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), &ValueScope::plain(values)); }
 }
 pub(crate) fn bind_original_named_type_residual(item: &mut Member, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
     original_string_member_residual_in_value_scope(item, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values);
@@ -159,10 +239,10 @@ pub(crate) fn bind_original_named_type(declared: &mut JavaType, written: &str, s
     ty(declared, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]));
 }
 pub(crate) fn bind_original_named_type_block(body: &mut Block, written: &str, selected: &JavaType) {
-    bind_original_named_type_block_in_value_scope(body, written, selected, &crate::types::TypeEnv::new());
+    bind_original_named_type_block_in_value_scope(body, written, selected, &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 pub(crate) fn bind_original_named_type_block_in_value_scope(body: &mut Block, written: &str, selected: &JavaType, values: &crate::types::TypeEnv) {
-    block(body, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), values);
+    block(body, &HashMap::from([(format!("{ORIGINAL_NAMED_TYPE}{written}"), selected.clone())]), &ValueScope::plain(values));
 }
 
 const PARSED_STRING_TYPE: &str = "\0original-parsed-String-type";
@@ -178,7 +258,7 @@ pub(crate) fn bind_original_string_type(declared: &mut JavaType, selected: &Java
     ty(declared, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]));
 }
 pub(crate) fn bind_original_string_block(body: &mut Block, selected: &JavaType) {
-    block(body, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]), &crate::types::TypeEnv::new());
+    block(body, &HashMap::from([(PARSED_STRING_TYPE.into(), selected.clone())]), &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 
 pub(crate) fn bind_original_qualified_string_member(item: &mut Member, selected: &JavaType) {
@@ -188,17 +268,17 @@ pub(crate) fn bind_original_qualified_string_type(declared: &mut JavaType, selec
     ty(declared, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]));
 }
 pub(crate) fn bind_original_qualified_string_block(body: &mut Block, selected: &JavaType) {
-    block(body, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]), &crate::types::TypeEnv::new());
+    block(body, &HashMap::from([(QUALIFIED_STRING_TYPE.into(), selected.clone())]), &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 
 pub(crate) fn taint_unproved_original_string_member(item: &mut Member) {
-    member(item,&HashMap::from([(TAINT_STRING_TYPES.into(),JavaType::Void)]),&crate::types::TypeEnv::new());
+    member(item,&HashMap::from([(TAINT_STRING_TYPES.into(),JavaType::Void)]),&ValueScope::owned(crate::types::TypeEnv::new()));
 }
 
 pub(crate) fn taint_unproved_original_string_types(program: &mut Program) {
     let substitutions=HashMap::from([(TAINT_STRING_TYPES.into(),JavaType::Void)]);
     for declaration in &mut program.types {
-        declaration_contents(declaration,&substitutions,&crate::types::TypeEnv::new());
+        declaration_contents(declaration,&substitutions,&ValueScope::owned(crate::types::TypeEnv::new()));
     }
 }
 
@@ -272,11 +352,11 @@ pub(crate) fn visit_original_anonymous_scope_roots(member: &mut Member, visit: &
     }
 }
 fn original_string_member_residual(item: &mut Member, substitutions: &Substitutions) {
-    original_string_member_residual_in_value_scope(item, substitutions, &crate::types::TypeEnv::new());
+    original_string_member_residual_in_value_scope(item, substitutions, &ValueScope::owned(crate::types::TypeEnv::new()));
 }
 fn original_string_member_residual_in_value_scope(item: &mut Member, substitutions: &Substitutions, outer: &crate::types::TypeEnv) {
     if matches!(item,Member::InstanceInitializer(init)if crate::original_java_authority::initializer_has_exact_raw_type_binding(init)){return;}
-    let mut values = outer.clone();
+    let mut values = ValueScope::plain(outer);
     match item {
         Member::Field(field) => {
             if let Some(value) = &mut field.initializer { expr(value, substitutions, &values); }
@@ -304,7 +384,52 @@ fn original_string_member_residual_in_value_scope(item: &mut Member, substitutio
 fn member_types_for_original_string(item: &mut Member, substitutions: &Substitutions) {
     // Each nested declaration has its own independently bound original scope.
     if !matches!(item, Member::Type(_)) {
-        member(item, substitutions, &crate::types::TypeEnv::new());
+        member(item, substitutions, &ValueScope::owned(crate::types::TypeEnv::new()));
+    }
+}
+
+fn binder_scope_pending(value:&JavaType)->bool{match value{
+    JavaType::Unknown(reason)=>reason=="unproved original binder body scope"||reason=="unproved original declaration-index rename scope",
+    JavaType::Named{args,..}|JavaType::Intersection(args)=>args.iter().any(binder_scope_pending),
+    JavaType::Array(t)|JavaType::Nullable(t)=>binder_scope_pending(t),
+    JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>binder_scope_pending(t),_=>false,
+}}
+fn ty_in_scope(value:&mut JavaType,substitutions:&Substitutions,values:&ValueScope<'_>){
+    if values.rename.is_some(){
+        fn qualified(value:&mut JavaType,substitutions:&Substitutions){match value{
+            JavaType::Named{name,args}=>{
+                if let Some((head,tail))=name.split_once('.'){
+                    match substitutions.get(head){
+                        Some(JavaType::Named{name:selected,args})if args.is_empty()=>*name=format!("{selected}.{tail}"),
+                        Some(unknown)if binder_scope_pending(unknown)=>{*value=unknown.clone();return;},_=>{},
+                    }
+                }
+                for child in args{qualified(child,substitutions);}
+            }
+            JavaType::Array(t)|JavaType::Nullable(t)=>qualified(t,substitutions),
+            JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>qualified(t,substitutions),
+            JavaType::Intersection(ts)=>for t in ts{qualified(t,substitutions)},_=>{},
+        }}
+        qualified(value,substitutions);
+    }
+    ty(value,substitutions);
+    if binder_scope_pending(value){values.pending("unproved original binder body TYPE occurrence".into());}
+}
+fn alpha_type_receiver(receiver:&mut Expr,substitutions:&Substitutions,values:&ValueScope<'_>){
+    if values.rename.is_none(){return;}
+    match receiver{
+        Expr::Var(name)if values.method_reference_value_binding(name,true).is_none()=>{
+            if let Some(selected)=substitutions.get(name){
+                match selected{
+                    JavaType::Named{name:fresh,args}if args.is_empty()=>*name=fresh.clone(),
+                    unknown if binder_scope_pending(unknown)=>{
+                        values.pending("unproved original binder TYPE receiver".into());
+                        *receiver=Expr::Unsupported{reason:"unproved original binder TYPE receiver".into(),span:crate::diagnostics::Span::default()};
+                    },_=>{},
+                }
+            }
+        }
+        Expr::FieldAccess(receiver,_)=>alpha_type_receiver(receiver,substitutions,values),_=>{},
     }
 }
 
@@ -416,20 +541,21 @@ pub(crate) fn value_scope_for_members(
     values
 }
 
-fn method_types(
-    method: &mut MethodDecl,
-    substitutions: &Substitutions,
-    values: &crate::types::TypeEnv,
-) {
+fn method_types(method:&mut MethodDecl,substitutions:&Substitutions,values:&ValueScope<'_>){
+    method_types_in_frame(method,substitutions,values,true);
+}
+fn method_types_in_frame(method:&mut MethodDecl,substitutions:&Substitutions,values:&ValueScope<'_>,source_callable:bool){
     let substitutions = without_shadowed_binders(substitutions, &method.type_params);
-    ty(&mut method.return_type, &substitutions);
+    let lexical=if source_callable{values.rename.as_ref().map(|scope|values.lexical_substitutions(&substitutions,scope.method_scope(method)))}else{None};
+    let substitutions=lexical.as_deref().unwrap_or(&substitutions);
+    ty_in_scope(&mut method.return_type, &substitutions, values);
     for param in &mut method.params {
-        ty(&mut param.ty, &substitutions);
+        ty_in_scope(&mut param.ty, &substitutions, values);
     }
     if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
-        for bound in method.type_param_bounds.iter_mut().flatten() { ty(bound, &substitutions); }
+        for bound in method.type_param_bounds.iter_mut().flatten() { ty_in_scope(bound, &substitutions, values); }
     }
-    for bound in &mut method.throws { ty(bound, &substitutions); }
+    for bound in &mut method.throws { ty_in_scope(bound, &substitutions, values); }
     let mut callable_values = values.clone();
     for param in &method.params {
         insert_value_binding(
@@ -445,16 +571,19 @@ fn method_types(
     }
 }
 
-fn member(member: &mut Member, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+fn member(member: &mut Member, substitutions: &Substitutions, values: &ValueScope<'_>) {
     if matches!(member,Member::InstanceInitializer(init)if crate::original_java_authority::initializer_has_exact_raw_type_binding(init))
         &&substitutions.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE)||matches!(key.as_str(),PARSED_STRING_TYPE|QUALIFIED_STRING_TYPE|TAINT_STRING_TYPES|SCAN_ORIGINAL_NAMED_PENDING)) {return;}
     match member {
-        Member::Method(method) | Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl { frame: method, .. }) => method_types(method, substitutions, values),
+        Member::Method(method) => method_types(method, substitutions, values),
+        // An instance initializer has its actual class BODY environment, not
+        // a Java callable binder frame. Its continuation is validated separately.
+        Member::InstanceInitializer(init) => method_types_in_frame(init.analysis_frame_mut(), substitutions, values, false),
         Member::Field(field) => {
-            ty(&mut field.ty, substitutions);
-            if let Some(value) = &mut field.initializer {
-                expr(value, substitutions, values);
-            }
+            let static_scope=field.modifiers.contains(&Modifier::Static).then(||values.lexical_substitutions(substitutions,crate::original_binder_body_scopes::RenameVisibility::Unproved));
+            let substitutions=static_scope.as_deref().unwrap_or(substitutions);
+            ty_in_scope(&mut field.ty, substitutions, values);
+            if let Some(value) = &mut field.initializer { expr(value, substitutions, values); }
         }
         Member::Constructor(constructor) => constructor_types(constructor, substitutions, values),
         Member::Type(declaration) => declaration_types(declaration, substitutions, values),
@@ -465,16 +594,18 @@ fn member(member: &mut Member, substitutions: &Substitutions, values: &crate::ty
 fn constructor_types(
     constructor: &mut ConstructorDecl,
     substitutions: &Substitutions,
-    values: &crate::types::TypeEnv,
+    values: &ValueScope<'_>,
 ) {
     let substitutions = without_shadowed_binders(substitutions, &constructor.type_params);
+    let lexical=values.rename.as_ref().map(|scope|values.lexical_substitutions(&substitutions,scope.constructor_scope(constructor)));
+    let substitutions=lexical.as_deref().unwrap_or(&substitutions);
     for param in &mut constructor.params {
-        ty(&mut param.ty, &substitutions);
+        ty_in_scope(&mut param.ty, &substitutions, values);
     }
     if !substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) {
-        for bound in constructor.type_param_bounds.iter_mut().flatten() { ty(bound, &substitutions); }
+        for bound in constructor.type_param_bounds.iter_mut().flatten() { ty_in_scope(bound, &substitutions, values); }
     }
-    for bound in &mut constructor.throws { ty(bound, &substitutions); }
+    for bound in &mut constructor.throws { ty_in_scope(bound, &substitutions, values); }
     let mut callable_values = values.clone();
     for param in &constructor.params {
         insert_value_binding(
@@ -493,7 +624,7 @@ fn constructor_types(
 fn declaration_types(
     declaration: &mut TypeDecl,
     substitutions: &Substitutions,
-    values: &crate::types::TypeEnv,
+    values: &ValueScope<'_>,
 ) {
     if substitutions.contains_key(PARSED_STRING_TYPE) || substitutions.contains_key(QUALIFIED_STRING_TYPE) || substitutions.keys().any(|key| key.starts_with(ORIGINAL_NAMED_TYPE)) { return; }
     let mut binders = declaration.type_params.clone();
@@ -512,12 +643,15 @@ fn declaration_types(
 fn declaration_contents(
     declaration: &mut TypeDecl,
     substitutions: &Substitutions,
-    values: &crate::types::TypeEnv,
+    values: &ValueScope<'_>,
 ) {
-    let declaration_values = value_scope_for_members(&declaration.members, values);
+    let declaration_values = values.with_values(value_scope_for_members(&declaration.members, values));
     let values = &declaration_values;
+    let header=substitutions;
+    let header_substitutions=values.rename.as_ref().map(|scope|values.lexical_substitutions(header,scope.declaration_header(declaration)));
+    let header=header_substitutions.as_deref().unwrap_or(header);
     for bound in declaration.type_param_bounds.iter_mut().flatten() {
-        ty(bound, &substitutions);
+        ty_in_scope(bound, header, values);
     }
     for name in declaration
         .extends
@@ -528,17 +662,20 @@ fn declaration_contents(
         // At this point a bare header String was positively selected as this
         // binder by original TYPE preparation. Explicit java.lang.String now
         // remains Named and cannot be captured by the compiler alpha rename.
-        if let Some(selected) = substitutions.get("String") {
+        if let Some(selected) = header.get("String") {
             bind_original_string_type(&mut specialized,selected);
         }
-        ty(&mut specialized,&substitutions);
+        ty_in_scope(&mut specialized, header, values);
         *name = java_type_text(&specialized);
     }
+    let body_substitutions=values.rename.as_ref().map(|scope|values.lexical_substitutions(substitutions,scope.declaration_body(declaration)));
+    let body_substitutions=body_substitutions.as_deref().unwrap_or(substitutions);
     for item in &mut declaration.members {
-        member(item, &substitutions, values);
+        member(item, body_substitutions, values);
     }
     for init in &mut declaration.static_init_blocks {
-        block(&mut init.block, &substitutions, values);
+        let static_substitutions=values.lexical_substitutions(body_substitutions,crate::original_binder_body_scopes::RenameVisibility::Unproved);
+        block(&mut init.block, &static_substitutions, values);
     }
 }
 
@@ -550,7 +687,7 @@ fn shadow_original_local_type(scope:&mut Cow<'_,Substitutions>,declaration:&Type
     for key in affected {scope.to_mut().insert(key,unproved_original_named_type());}
 }
 
-fn block(body: &mut Block, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+fn block(body: &mut Block, substitutions: &Substitutions, values: &ValueScope<'_>) {
     let mut scope = Cow::Borrowed(substitutions);
     let mut block_values = values.clone();
     for statement in &mut body.statements {
@@ -570,14 +707,14 @@ fn block(body: &mut Block, substitutions: &Substitutions, values: &crate::types:
     }
 }
 
-fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &ValueScope<'_>) {
     match statement {
         Stmt::VarDecl {
             ty: declared,
             initializer,
             ..
         } => {
-            ty(declared, substitutions);
+            ty_in_scope(declared, substitutions, values);
             if let Some(value) = initializer {
                 expr(value, substitutions, values);
             }
@@ -645,7 +782,7 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
             body,
             ..
         } => {
-            ty(var_type, substitutions);
+            ty_in_scope(var_type, substitutions, values);
             expr(iterable, substitutions, values);
             let mut loop_values = values.clone();
             insert_value_binding(&mut loop_values, var_name, source_var_name, var_type);
@@ -662,9 +799,7 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
                     }
                 }
                 for statement in &mut case.statements {
-                    if case_scope.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE)) {
-                        if let Stmt::LocalType(declaration)=statement {shadow_original_local_type(&mut case_scope,declaration);}
-                    }
+                    if let Stmt::LocalType(declaration)=statement {shadow_original_local_type(&mut case_scope,declaration);}
                     if let Stmt::VarDecl {
                         name,
                         source_name,
@@ -700,7 +835,7 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
             block(body, substitutions, &resource_values);
             for catch in catches {
                 for caught in &mut catch.types {
-                    ty(caught, substitutions);
+                    ty_in_scope(caught, substitutions, values);
                 }
                 let mut catch_values = values.clone();
                 let caught = catch
@@ -729,21 +864,21 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
     }
 }
 
-fn invocation(receipt:&mut SelectedInvocation, substitutions:&Substitutions, values:&crate::types::TypeEnv){
+fn invocation(receipt:&mut SelectedInvocation, substitutions:&Substitutions, values:&ValueScope<'_>){
     let filtered: Substitutions = substitutions.iter().filter(|(name,_)| !receipt.capture.as_ref().is_some_and(|capture| capture.rows.iter().any(|row| row.id==**name))).map(|(n,t)|(n.clone(),t.clone())).collect();
     let substitutions = &filtered;
     if let Some(capture) = &mut receipt.capture {
         for row in &mut capture.rows {
-            ty(&mut row.original,substitutions); ty(&mut row.upper,substitutions);
-            if let Some(lower) = &mut row.lower { ty(lower,substitutions); }
+            ty_in_scope(&mut row.original, substitutions, values); ty_in_scope(&mut row.upper, substitutions, values);
+            if let Some(lower) = &mut row.lower { ty_in_scope(lower, substitutions, values); }
         }
-        for actual in &mut capture.semantic_actuals { ty(actual,substitutions); }
-        for (_,value) in &mut capture.semantic_substitutions { ty(value,substitutions); }
+        for actual in &mut capture.semantic_actuals { ty_in_scope(actual, substitutions, values); }
+        for (_,value) in &mut capture.semantic_substitutions { ty_in_scope(value, substitutions, values); }
     }
 
     // The declaration/binder identities remain the original frame; only the
     // controlled owner/runtime view is substituted alongside legacy fields.
-    for (_,value) in receipt.owner_substitutions.iter_mut().chain(&mut receipt.substitutions).chain(&mut receipt.caller_type_param_bounds){ty(value,substitutions);}
+    for (_,value) in receipt.owner_substitutions.iter_mut().chain(&mut receipt.substitutions).chain(&mut receipt.caller_type_param_bounds){ty_in_scope(value, substitutions, values);}
     for (name,value) in substitutions {
         if receipt.declaration.owner_type_params.contains(name)&&!receipt.owner_substitutions.iter().any(|(key,_)|key==name){receipt.owner_substitutions.push((name.clone(),value.clone()));}
     }
@@ -765,31 +900,34 @@ fn invocation(receipt:&mut SelectedInvocation, substitutions:&Substitutions, val
         }
     }
     receipt.caller_type_param_bounds=caller_bounds;
-    for param in &mut receipt.instantiated_params{ty(&mut param.ty,substitutions);}
-    for target in &mut receipt.argument_targets{ty(target,substitutions);}
-    for evidence in &mut receipt.argument_coercions{ty(&mut evidence.actual,substitutions);ty(&mut evidence.target,substitutions);}
+    for param in &mut receipt.instantiated_params{ty_in_scope(&mut param.ty, substitutions, values);}
+    for target in &mut receipt.argument_targets{ty_in_scope(target, substitutions, values);}
+    for evidence in &mut receipt.argument_coercions{ty_in_scope(&mut evidence.actual, substitutions, values);ty_in_scope(&mut evidence.target, substitutions, values);}
     if let InvocationLayout::ExpandedVarargs{component_type,erased_component_type,..}=&mut receipt.layout {
-        ty(component_type,substitutions);ty(erased_component_type,substitutions);
+        ty_in_scope(component_type, substitutions, values);ty_in_scope(erased_component_type, substitutions, values);
     }
 }
 
-fn constructor(call: &mut ResolvedConstructor, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+fn constructor(call: &mut ResolvedConstructor, substitutions: &Substitutions, values: &ValueScope<'_>) {
     if let Some(receipt)=&mut call.invocation{invocation(receipt,substitutions,values);}
-    ty(&mut call.constructed_type, substitutions);
+    ty_in_scope(&mut call.constructed_type, substitutions, values);
     for param in &mut call.params {
-        ty(&mut param.ty, substitutions);
+        ty_in_scope(&mut param.ty, substitutions, values);
     }
     for coercion in &mut call.arg_coercions {
-        ty(&mut coercion.actual, substitutions);
-        ty(&mut coercion.target, substitutions);
+        ty_in_scope(&mut coercion.actual, substitutions, values);
+        ty_in_scope(&mut coercion.target, substitutions, values);
     }
 }
 
-fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::TypeEnv) {
+fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>) {
+    let anonymous_decision=match (&values.rename,&*value){
+        (Some(scope),Expr::New{origin,ty,body:Some(body),..})=>Some(scope.anonymous_body(origin,ty,body)),
+        _=>None,
+    };
     match value {
-        Expr::FieldAccess(receiver, _) | Expr::Unary { expr: receiver, .. } => {
-            expr(receiver, substitutions, values)
-        }
+        Expr::FieldAccess(receiver,_)=>{alpha_type_receiver(receiver,substitutions,values);expr(receiver,substitutions,values);}
+        Expr::Unary{expr:receiver,..}=>expr(receiver,substitutions,values),
         Expr::ArrayAccess(left, right) | Expr::Binary { left, right, .. } => {
             expr(left, substitutions, values);
             expr(right, substitutions, values);
@@ -799,7 +937,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             dimensions,
             initializer,
         } => {
-            ty(element_type, substitutions);
+            ty_in_scope(element_type, substitutions, values);
             for value in dimensions {
                 expr(value, substitutions, values);
             }
@@ -842,9 +980,10 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             ..
         } => {
             for argument in type_args {
-                ty(argument, substitutions);
+                ty_in_scope(argument, substitutions, values);
             }
             if let Some(receiver) = receiver {
+                alpha_type_receiver(receiver,substitutions,values);
                 expr(receiver, substitutions, values);
             }
             for value in args {
@@ -852,13 +991,13 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             }
             if let Some(call) = resolved {
                 if let Some(receipt)=&mut call.invocation{invocation(receipt,substitutions,values);}
-                ty(&mut call.return_type, substitutions);
+                ty_in_scope(&mut call.return_type, substitutions, values);
                 for target in &mut call.arg_target_types {
-                    ty(target, substitutions);
+                    ty_in_scope(target, substitutions, values);
                 }
                 for coercion in &mut call.arg_coercions {
-                    ty(&mut coercion.actual, substitutions);
-                    ty(&mut coercion.target, substitutions);
+                    ty_in_scope(&mut coercion.actual, substitutions, values);
+                    ty_in_scope(&mut coercion.target, substitutions, values);
                 }
             }
         }
@@ -874,8 +1013,8 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
                 // `receiver.new Inner<T>()` selects Inner from the receiver's
                 // owner, not the enclosing unit's imports. Keep that base;
                 // explicit arguments and value expressions stay outer-scoped.
-                if let JavaType::Named{args,..}=declared {for argument in args{ty(argument,substitutions);}}
-            } else { ty(declared, substitutions); }
+                if let JavaType::Named{args,..}=declared {for argument in args{ty_in_scope(argument, substitutions, values);}}
+            } else { ty_in_scope(declared, substitutions, values); }
             if let Some(value) = qualifier {
                 expr(value, substitutions, values);
             }
@@ -883,9 +1022,11 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
                 expr(value, substitutions, values);
             }
             if let Some(body) = body.as_mut().filter(|_| !substitutions.contains_key(ORIGINAL_SCOPE_BOUNDARY)) {
-                let anonymous_values = value_scope_for_members(body, values);
+                let anonymous_values = values.with_values(value_scope_for_members(body, values));
+                let scoped=anonymous_decision.map(|decision|values.lexical_substitutions(substitutions,decision));
+                let scoped=scoped.as_deref().unwrap_or(substitutions);
                 for item in body {
-                    member(item, substitutions, &anonymous_values);
+                    member(item, scoped, &anonymous_values);
                 }
             }
             if let Some(call) = resolved {
@@ -901,13 +1042,13 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             expr: value,
             ..
         } => {
-            ty(declared, substitutions);
+            ty_in_scope(declared, substitutions, values);
             expr(value, substitutions, values);
         }
         Expr::Lambda { params, body } => {
             for param in params.iter_mut() {
                 if let Some(declared) = &mut param.ty {
-                    ty(declared, substitutions);
+                    ty_in_scope(declared, substitutions, values);
                 }
             }
             let mut lambda_values = values.clone();
@@ -935,7 +1076,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
             // a same-spelled source class must not capture an alpha-renamed T.
             if method == "new" && target.trim_end().ends_with("[]") {
                 let mut array = crate::parser::parse_hierarchy_type(target);
-                ty(&mut array, substitutions);
+                ty_in_scope(&mut array, substitutions, values);
                 *target = java_type_text(&array);
                 return;
             }
@@ -946,13 +1087,14 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
                     if let Some(replacement)=substitutions.get(SCAN_ORIGINAL_NAMED_PENDING) {*target=java_type_text(replacement);return;}
                 }
                 if let Some(declared) = substitutions.get(target) {
+                    if binder_scope_pending(declared){values.pending("unproved original binder method-reference TYPE target".into());}
                     *target = java_type_text(declared);
                 } else if let Some(declared) = substitutions.get(&format!("{ORIGINAL_NAMED_TYPE}{target}")) {
                     *target = java_type_text(declared);
                 }
             }
         }
-        Expr::ClassLiteral(declared) => ty(declared, substitutions),
+        Expr::ClassLiteral(declared) => ty_in_scope(declared, substitutions, values),
         Expr::Literal(_)
         | Expr::Var(_)
         | Expr::This

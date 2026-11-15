@@ -91,7 +91,35 @@ impl MemberScopes {
             for m in &ty.members{if let Member::Type(t)=m{names(t,out)}}
         }
         for declaration in &namespace.types{names(declaration,&mut canonical)}
-        fn ty(value:&mut JavaType,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols){
+        // Unlike a missing name, an ambiguous nearest member must block import
+        // fallback. Keep the original identity index's tombstones for this query.
+        let identities=source_type_identity_aliases(&namespace);
+        fn lexical(name:&str,owner:&str,symbols:&ProgramSymbols,identities:&SourceTypeIdentityAliases)->Option<Option<String>>{
+            let mut parts=name.split('.');let first=parts.next()?;
+            for scope in symbols.lexical_type_scope(owner){
+                let selected=if let Some(member)=symbols.raw_member_types.get(&scope).and_then(|members|members.get(first)){
+                    Some(member.clone())
+                }else if identities.unknown_inherited.contains(&scope){
+                    Some(None)
+                }else if let Some(member)=identities.member_bindings.get(&scope).and_then(|members|members.get(first)){
+                    Some(member.clone())
+                }else if symbols.original_declarations_by_type.get(&scope).is_some_and(|id|id.original_name()==first){
+                    Some(Some(scope.clone()))
+                }else{None};
+                if let Some(selected)=selected{
+                    let Some(mut selected)=selected else{return Some(None)};
+                    if symbols.current_original_type_owner(&selected).is_none(){return Some(None)}
+                    for part in parts{
+                        let Some(member)=symbols.member_type_owner(&selected,part)else{return Some(None)};
+                        if symbols.current_original_type_owner(&member).is_none(){return Some(None)}
+                        selected=member;
+                    }
+                    return Some(Some(selected));
+                }
+            }
+            None
+        }
+        fn ty(value:&mut JavaType,owner:&str,binders:&[String],aliases:&HashMap<String,String>,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
             match value {
                 JavaType::Named{name,args}=>{
                     let first=name.split('.').next().unwrap_or(name).to_string();
@@ -100,41 +128,44 @@ impl MemberScopes {
                         binder|=symbols.type_params_for(scope).is_some_and(|ps|ps.contains(&first));
                         current=symbols.outer_by_type.get(scope).map(String::as_str);
                     }
-                    if !binder&&let Some(import)=aliases.get(&first){
-                        // A lexical/inherited member type wins over a single
-                        // import. A global same-leaf top-level alias does not.
-                        let lexical=symbols.lexical_source_type_name(name,owner);
-                        let nested=lexical.as_ref().is_some_and(|key|symbols.outer_by_type.contains_key(key));
-                        if !nested {
-                            let candidate=format!("{}{}",import,&name[first.len()..]);
-                            if symbols.source_type_kind(&candidate).is_some(){*name=candidate;}
+                    if !binder{
+                        match lexical(name,owner,symbols,identities){
+                            Some(Some(selected))=>{
+                                if let Some(Some(selected))=canonical.get(&selected){*name=selected.clone();}
+                                else{*value=JavaType::Unknown(format!("unproved lexical SOURCE type {owner}::{name}"));return;}
+                            }
+                            Some(None)=>{*value=JavaType::Unknown(format!("ambiguous lexical SOURCE type {owner}::{name}"));return;}
+                            None=>if let Some(import)=aliases.get(&first){
+                                let candidate=format!("{}{}",import,&name[first.len()..]);
+                                if symbols.source_type_kind(&candidate).is_some(){*name=candidate;}
+                            },
                         }
                     }
-                    for arg in args{ty(arg,owner,binders,aliases,symbols)}
+                    for arg in args{ty(arg,owner,binders,aliases,symbols,canonical,identities)}
                 }
-                JavaType::Array(t)|JavaType::Nullable(t)=>ty(t,owner,binders,aliases,symbols),
-                JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>ty(t,owner,binders,aliases,symbols),
-                JavaType::Intersection(ts)=>for t in ts{ty(t,owner,binders,aliases,symbols)},_=>{},
+                JavaType::Array(t)|JavaType::Nullable(t)=>ty(t,owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Wildcard(Some(WildcardBound::Extends(t)|WildcardBound::Super(t)))=>ty(t,owner,binders,aliases,symbols,canonical,identities),
+                JavaType::Intersection(ts)=>for t in ts{ty(t,owner,binders,aliases,symbols,canonical,identities)},_=>{},
             }
         }
-        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>){
+        fn walk(decl:&mut TypeDecl,scopes:&MemberScopes,symbols:&ProgramSymbols,canonical:&HashMap<String,Option<String>>,identities:&SourceTypeIdentityAliases){
             let owner=decl.source_names.as_ref().map(|n|symbols.source_type_name(&n.canonical).to_string()).unwrap_or_else(||decl.name.clone());
             for member in &mut decl.members{match member{
                 Member::Method(m)=>if let Some(unit)=scopes.unit_for(m.original_type_context.as_ref(),m.span,false){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    ty(&mut m.return_type,&owner,&m.type_params,&aliases,symbols);
-                    for p in &mut m.params{ty(&mut p.ty,&owner,&m.type_params,&aliases,symbols)}
-                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&m.type_params,&aliases,symbols)}
+                    ty(&mut m.return_type,&owner,&m.type_params,&aliases,symbols,canonical,identities);
+                    for p in &mut m.params{ty(&mut p.ty,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
+                    for b in m.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&m.type_params,&aliases,symbols,canonical,identities)}
                 },
                 Member::Constructor(c)=>if let Some(unit)=scopes.unit_for(c.original_type_context.as_ref(),c.span,true){
                     let aliases=scopes.aliases(unit,symbols,canonical);
-                    for p in &mut c.params{ty(&mut p.ty,&owner,&c.type_params,&aliases,symbols)}
-                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&c.type_params,&aliases,symbols)}
+                    for p in &mut c.params{ty(&mut p.ty,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
+                    for b in c.type_param_bounds.iter_mut().flatten(){ty(b,&owner,&c.type_params,&aliases,symbols,canonical,identities)}
                 },
-                Member::Type(t)=>walk(t,scopes,symbols,canonical),_=>{},
+                Member::Type(t)=>walk(t,scopes,symbols,canonical,identities),_=>{},
             }}
         }
-        for declaration in &mut program.types{walk(declaration,self,&symbols,&canonical)}
+        for declaration in &mut program.types{walk(declaration,self,&symbols,&canonical,&identities)}
     }
 }
 
@@ -152,12 +183,17 @@ mod tests {
     fn prepared(sources:&[&str])->std::sync::Arc<crate::original_string_type_binding::PreparedOriginalTypeUnits>{
         let mut parsed=sources.iter().map(|s|crate::parser::parse_java_source(s)).collect::<Vec<_>>();
         let receipt={let mut units=parsed.iter_mut().zip(sources).map(|(p,s)|(&mut p.program,*s)).collect::<Vec<_>>();bind_raw_units_with_receipt(&mut units).unwrap()};
-        for(p,s)in parsed.iter_mut().zip(sources){crate::prepare_program_after_parse(&mut p.program,s);}
+        let scopes=crate::scoped_type_parameters::original_scopes_for_programs(&parsed.iter().map(|p|&p.program).collect::<Vec<_>>());
+        let mut names=std::collections::BTreeSet::new();if let Ok(scopes)=&scopes{scopes.reserve_identifiers(&mut names);}
+        for(p,s)in parsed.iter_mut().zip(sources){
+            let pending=crate::prepare_program_after_parse_with_scopes(&mut p.program,s,&scopes,&mut names);
+            assert!(pending.is_empty(),"actual complete-census preparation: {pending:?}");
+        }
         {
             let mut units=parsed.iter_mut().map(|p|&mut p.program).collect::<Vec<_>>();
             crate::qualify_duplicate_program_type_names(&mut units);
             let binders=crate::scoped_type_parameters::BinderCatalog::collect_many(&mut units);
-            for unit in &mut units{binders.normalize(unit)}
+            for unit in &mut units{assert!(binders.normalize(unit).is_empty());}
             crate::resolve::normalize_native_optional_units(&mut units);
         }
         let mut namespace=Program::default();for p in &parsed{crate::merge_program_context(&mut namespace,p.program.clone())}
@@ -207,4 +243,87 @@ mod tests {
         let method=host.members.iter().find_map(|m|if let Member::Method(m)=m{Some(m)}else{None}).unwrap();
         assert!(!matches!(&method.params[0].ty,JavaType::Named{name,..}if name=="client.List"));
     }
+    fn scoped_symbols(sources:&[&str])->SourceSymbols{
+        let saved=prepared(sources);
+        source_symbols_from_prepared_original_types(saved.namespace(),std::sync::Arc::clone(&saved)).unwrap()
+    }
+    fn source_method<'a>(symbols:&'a SourceSymbols,owner:&str,name:&str)->&'a MethodSymbol{
+        let owner=symbols.symbols.current_original_type_owner(owner).expect("current original owner");
+        let selected=symbols.symbols.methods_by_type[owner].iter().filter(|m|m.java_name==name).collect::<Vec<_>>();
+        assert_eq!(selected.len(),1);selected[0]
+    }
+    fn assert_source_type(symbols:&SourceSymbols,ty:&JavaType,expected:&str){
+        let JavaType::Named{name,..}=ty else{panic!("expected SOURCE type, got {ty:?}")};
+        assert_eq!(symbols.symbols.current_original_type_owner(name),symbols.symbols.current_original_type_owner(expected));
+        assert!(symbols.symbols.current_original_type_owner(name).is_some());
+    }
+    #[test]
+    fn scoped_formals_inherited_context_actual_calls_and_qualified_equivalents(){
+        for (formal,import) in [("Context",""),("Base.Context",""),("Context","import p.Base.Context;")]{
+            let source=format!("package p; {import} class Base {{public static class Context {{int value;}} int hasData(Context c){{return c.value;}}}} class Child extends Base {{private static boolean validateCharacter(long mask,{formal} c){{return mask==c.value;}} int decode(Context c){{return validateCharacter(1L,c)?hasData(c):0;}}}} class Sibling {{private final Base.Context context=new Base.Context(); int call(Child child){{return child.decode(context);}}}}");
+            let saved=prepared(&[&source]);let symbols=source_symbols_from_prepared_original_types(saved.namespace(),std::sync::Arc::clone(&saved)).unwrap();
+            assert_source_type(&symbols,&source_method(&symbols,"p.Child","validateCharacter").params[1].ty,"p.Base.Context");
+            assert_source_type(&symbols,&source_method(&symbols,"p.Child","decode").params[0].ty,"p.Base.Context");
+            let resolved=resolve_program_after_original_type_interpretation(saved.namespace().clone(),DiagnosticBag::new(),&symbols,&FactSet::default());
+            assert!(!resolved.diagnostics.has_errors(),"actual prepared calls: {:?}",resolved.diagnostics);
+            let mut selected=0;
+            crate::semantic_analysis::walk_program_exprs(&resolved.program,&mut |e|if let Expr::Call{name,resolved:Some(receipt),..}=e{
+                if name=="validateCharacter"||name=="decode"{assert!(receipt.invocation.is_some()&&receipt.invocation_is_consistent());selected+=1;}
+            });
+            assert_eq!(selected,2,"actual target receipts, not alias-only assertions");
+        }
+    }
+    #[test]
+    fn scoped_formals_inherited_member_beats_import_and_unrelated_sameleaf(){
+        let sources=["package p; public class Base {public static class Context {}}", "package q; public class Context {}", "package p; import q.Context; class Child extends Base {Context f(Context x){return x;}}"];
+        for sources in [sources.to_vec(),sources.into_iter().rev().collect()]{
+            let symbols=scoped_symbols(&sources);
+            let method=source_method(&symbols,"p.Child","f");
+            assert_source_type(&symbols,&method.params[0].ty,"p.Base.Context");
+            assert_source_type(&symbols,&method.return_type,"p.Base.Context");
+            assert_ne!(symbols.symbols.current_original_type_owner("p.Base.Context"),symbols.symbols.current_original_type_owner("q.Context"));
+        }
+    }
+    #[test]
+    fn scoped_formals_nearest_ambiguous_member_blocks_import_fallback(){
+        let symbols=scoped_symbols(&["package p; interface Left {class Context{}} interface Right {class Context{}}", "package q; public class Context{}", "package p; import q.Context; class Child implements Left,Right {Context f(Context x){return x;}}"]);
+        let method=source_method(&symbols,"p.Child","f");
+        assert!(matches!(&method.params[0].ty,JavaType::Unknown(reason)if reason.contains("ambiguous lexical SOURCE type")));
+        assert!(matches!(&method.return_type,JavaType::Unknown(_)));
+    }
+    #[test]
+    fn scoped_formals_class_method_and_enclosing_binders_keep_identity(){
+        let symbols=scoped_symbols(&["package p; class Base {public static class Context{}} class Child<Context> extends Base {Context f(Context x){return x;}} class Other extends Base {<Context> Context g(Context x){return x;}} class Outer<Context>{class Inner {Context h(Context x){return x;}}}"]);
+        for (owner,name,method_binder) in [("p.Child","f",false),("p.Other","g",true),("p.Outer.Inner","h",false)]{
+            let method=source_method(&symbols,owner,name);let JavaType::Named{name:parameter,..}=&method.params[0].ty else{panic!("binder")};
+            assert_eq!(&method.return_type,&method.params[0].ty);
+            assert_ne!(symbols.symbols.current_original_type_owner(parameter),symbols.symbols.current_original_type_owner("p.Base.Context"));
+            if method_binder{assert!(method.method_type_params.contains(parameter));}
+            else{assert!(method.owner_type_params.contains(parameter)||symbols.symbols.lexical_type_scope(symbols.symbols.current_original_type_owner(owner).unwrap()).iter().any(|scope|symbols.symbols.type_params_for(scope).is_some_and(|ps|ps.contains(parameter))));}
+        }
+    }
+    #[test]
+    fn scoped_formals_recurse_arrays_generic_arguments_and_constructor_params(){
+        let symbols=scoped_symbols(&["package p; class Box<T>{} class Base {public static class Context{}} class Child extends Base {Child(Context[] xs){} Box<Context[]> f(Box<Context[]> x){return x;} Context[][] g(Context[][] x){return x;}}"]);
+        let method=source_method(&symbols,"p.Child","f");
+        let JavaType::Named{args,..}=&method.params[0].ty else{panic!("generic")};
+        let JavaType::Array(element)=&args[0]else{panic!("array argument")};assert_source_type(&symbols,element,"p.Base.Context");
+        let method=source_method(&symbols,"p.Child","g");let JavaType::Array(outer)=&method.return_type else{panic!("array")};let JavaType::Array(inner)=outer.as_ref()else{panic!("nested array")};assert_source_type(&symbols,inner,"p.Base.Context");
+        let owner=symbols.symbols.current_original_type_owner("p.Child").unwrap();let ctor=&symbols.symbols.constructors_by_type[owner][0];
+        let JavaType::Array(element)=&ctor.params[0].ty else{panic!("constructor array")};assert_source_type(&symbols,element,"p.Base.Context");
+    }
+
+    #[test]
+    fn scoped_formals_inherited_member_shadows_outer_binder_only_in_body(){
+        let symbols=scoped_symbols(&["package p; class Base<T>{public static class Context{}} class Outer<Context>{class Inner extends Base<Context>{Context f(Context x){return x;} <Context> Context own(Context x){return x;}} static class StaticInner extends Base<Object>{Context g(Context x){return x;}}}"]);
+        for (owner,name) in [("p.Outer.Inner","f"),("p.Outer.StaticInner","g")]{
+            let method=source_method(&symbols,owner,name);assert_source_type(&symbols,&method.params[0].ty,"p.Base.Context");assert_source_type(&symbols,&method.return_type,"p.Base.Context");
+        }
+        let outer=symbols.symbols.current_original_type_owner("p.Outer").unwrap();let binder=&symbols.symbols.type_params_for(outer).unwrap()[0];
+        let inner=symbols.symbols.current_original_type_owner("p.Outer.Inner").unwrap();
+        let JavaType::Named{args,..}=&symbols.symbols.extends_type_by_type[inner]else{panic!("generic parent")};
+        assert_eq!(&args[0],&JavaType::Named{name:binder.clone(),args:vec![]},"class header still sees enclosing binder");
+        let own=source_method(&symbols,"p.Outer.Inner","own");let JavaType::Named{name,..}=&own.params[0].ty else{panic!("method binder")};assert!(own.method_type_params.contains(name));
+    }
+
 }

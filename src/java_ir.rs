@@ -29,6 +29,9 @@ pub struct TypeDecl {
     /// Original Java runtime identity, preserved across emitted-name and
     /// compilation-unit merge rewrites. Synthetic/non-named types may lack it.
     pub source_names: Option<SourceTypeNames>,
+    /// Parser-owned named declaration syntax, including local classes with no
+    /// canonical/binary SOURCE alias. This is provenance, not a TYPE/body permit.
+    pub original_declaration: Option<crate::original_java_authority::OriginalDeclarationId>,
     /// Compiler-owned anonymous declaration; never a parsed named Java alias.
     pub compiler_anonymous_origin: Option<std::sync::Arc<crate::anonymous_lifting::AnonymousTypeOrigin>>,
     pub type_params: Vec<String>,

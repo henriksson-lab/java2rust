@@ -518,6 +518,7 @@ mod tests {
     fn test_type(members: Vec<Member>) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "NameCollision".to_string(),

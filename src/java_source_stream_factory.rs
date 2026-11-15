@@ -1922,7 +1922,7 @@ class Cursor implements Spliterator<Item> {
 }
 class Api { Stream<Item> make(long n){return StreamSupport.stream(new Cursor(n),false);} }
 "#;
-        let client = "package replay; import java.util.*; import java.util.stream.*; class Client { String label; static Item marker(){return new Item(){};} }";
+        let client = "package replay; import java.util.*; import java.util.stream.*; import java.util.random.*; class Client { String label; static Item marker(){return new Item(){};} }";
         let summary = "package replay; import java.util.*; class SummaryPeer { String label; }";
         let sources=[library,client,summary];
         let roles=[Role::Context,Role::Primary,Role::Summary];

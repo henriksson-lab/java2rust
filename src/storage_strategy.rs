@@ -4809,7 +4809,8 @@ mod tests {
                 empty_class("b.Item"),
                 TypeDecl {
                     source_names: None,
-                    compiler_anonymous_origin: None,
+                    original_declaration: None,
+            compiler_anonymous_origin: None,
                     kind: TypeKind::Class,
                     name: "b.Holder".to_string(),
                     type_params: Vec::new(),
@@ -4860,7 +4861,8 @@ mod tests {
                 empty_class("b.Base"),
                 TypeDecl {
                     source_names: None,
-                    compiler_anonymous_origin: None,
+                    original_declaration: None,
+            compiler_anonymous_origin: None,
                     kind: TypeKind::Class,
                     name: "b.Child".to_string(),
                     type_params: Vec::new(),
@@ -4886,6 +4888,7 @@ mod tests {
     fn empty_class(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),

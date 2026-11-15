@@ -1498,6 +1498,7 @@ mod tests {
     fn class(name: &str, extends: Option<&str>, members: Vec<Member>) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             static_init_blocks: Vec::new(),
             kind: TypeKind::Class,

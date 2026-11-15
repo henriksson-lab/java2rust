@@ -9,7 +9,7 @@ use crate::source_input::{LoadedSourcePlan, SourceEncoding};
 
 mod initializer_types;
 pub use initializer_types::{OriginalInitializerId,InitializerProgramContext};
-pub(crate) use initializer_types::{initializer_summary_declarations,normalize_initializer_optional,assign_initializer_context_names,capture_initializer_program,lift_initializer_anonymous,resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_initializer_scope,has_exact_raw_binding as initializer_has_exact_raw_type_binding,InitializerTypeContext,OriginalInitializerTypeSelection,bind_original_raw_units,prepare_initializer_unit,normalize_initializer_binders,normalize_initializer_duplicate_names,merge_initializer_units};
+pub(crate) use initializer_types::{initializer_summary_declarations,normalize_initializer_optional,assign_initializer_context_names,capture_initializer_program,lift_initializer_anonymous,resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_initializer_scope,has_exact_raw_binding as initializer_has_exact_raw_type_binding,InitializerTypeContext,OriginalInitializerTypeSelection,bind_original_raw_units,prepare_initializer_unit,prepare_initializer_unit_with_scopes,normalize_initializer_binders,normalize_initializer_duplicate_names,merge_initializer_units};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct OriginalDeclarationId {
@@ -27,6 +27,19 @@ impl OriginalDeclarationId {
     /// Original declaration spelling; this syntax identity grants no authority.
     pub(crate) fn original_name(&self)->&str { &self.raw_name }
     pub(crate) fn matches_declaration_span(&self,span:crate::diagnostics::Span)->bool{self.start==span.start()&&self.end==span.end()}
+    /// Exact parser site/kind only. Wire names can change; syntax identity does
+    /// not publish a local canonical name or endorse a transformed body.
+    pub(crate) fn matches_type_declaration(&self,ty:&crate::java_ir::TypeDecl)->bool {
+        use crate::java_ir::TypeKind;
+        self.matches_declaration_span(ty.span) && ty.compiler_anonymous_origin.is_none()
+            && matches!((self.kind.as_str(),ty.kind),
+                ("class_declaration",TypeKind::Class)
+                |("interface_declaration",TypeKind::Interface)
+                |("annotation_type_declaration",TypeKind::Interface)
+                |("record_declaration",TypeKind::Record)
+                |("enum_declaration",TypeKind::Enum))
+            && ty.source_names.as_ref().is_none_or(|names|names.original_declaration.as_ref()==Some(self))
+    }
     /// Syntax identity only: the original named type is a direct member of
     /// this exact original declaration, sharing its enclosing callable domain.
     pub(crate) fn is_direct_type_child_of(&self, parent: &Self) -> bool {
@@ -437,12 +450,16 @@ mod attach_syntax {
             Member::Type(t)=>walk(t,index),Member::Unsupported{..}=>{},
         }}
         pub(super) fn walk(ty: &mut crate::java_ir::TypeDecl, index: &Arc<OriginalSyntaxIndex>) {
-            if let Some(names) = &mut ty.source_names {
-                names.original_declaration = index.named_declarations.iter().find(|d|
-                    d.start == ty.span.start() && d.end == ty.span.end()
-                    && matches!(d.kind.as_str(), "class_declaration" | "interface_declaration" | "record_declaration" | "enum_declaration" | "annotation_type_declaration")
-                ).cloned();
-            }
+            let original=index.named_type_declaration_at(ty.span).filter(|id|
+                matches!((id.kind.as_str(),ty.kind),
+                    ("class_declaration",crate::java_ir::TypeKind::Class)
+                    |("interface_declaration",crate::java_ir::TypeKind::Interface)
+                    |("annotation_type_declaration",crate::java_ir::TypeKind::Interface)
+                    |("record_declaration",crate::java_ir::TypeKind::Record)
+                    |("enum_declaration",crate::java_ir::TypeKind::Enum))
+                &&ty.compiler_anonymous_origin.is_none()).cloned();
+            ty.original_declaration=original.clone();
+            if let Some(names)=&mut ty.source_names {names.original_declaration=original;}
             for value in &mut ty.members{member(value,index);}
             for init in &mut ty.static_init_blocks{block(&mut init.block,index);}
         }

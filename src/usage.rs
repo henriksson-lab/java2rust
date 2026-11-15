@@ -18256,6 +18256,7 @@ class TernaryPatternUsageScope {
         };
         let ty = TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "SwitchExpressionPatternUsageScope".to_string(),

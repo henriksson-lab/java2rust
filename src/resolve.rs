@@ -90,6 +90,8 @@ pub(crate) struct SourceStaticFieldSelection {
 pub(crate) struct SourceTypeIdentityAliases {
     pub aliases: std::collections::BTreeMap<String, Option<String>>,
     pub inherited: HashMap<String, String>,
+    pub member_bindings: HashMap<String, std::collections::BTreeMap<String, Option<String>>>,
+    pub unknown_inherited: HashSet<String>,
 }
 
 /// An actual SOURCE binary owner may differ from its canonical dots. Only
@@ -117,10 +119,17 @@ fn nested_source_symbol_key(parent:&str,ty:&TypeDecl)->String {
 }
 
 pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdentityAliases {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     #[derive(Clone)]
     struct Decl {
         name: String,
+        original: Option<crate::original_java_authority::OriginalDeclarationId>,
+        kind: TypeKind,
+        modifiers: Vec<Modifier>,
+        current_parameters: Vec<String>,
+        current_bounds: Vec<Option<JavaType>>,
+        source_identity: Option<(String,String)>,
+        enclosing_wire: Option<String>,
         aliases: Vec<String>,
         package: String,
         lexical_name: String,
@@ -134,7 +143,7 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
     fn add(map: &mut BTreeMap<String, Option<String>>, alias: String, target: Option<String>) {
         map.entry(alias).and_modify(|old| { if *old != target { *old = None; } }).or_insert(target);
     }
-    fn collect(ty: &TypeDecl, outer: &[String], package: &str, implicit_public: bool, descriptor_rewrite_safe: bool, decls: &mut Vec<Decl>, aliases: &mut BTreeMap<String, Option<String>>) {
+    fn collect(ty: &TypeDecl, outer: &[String], package: &str, implicit_public: bool, descriptor_rewrite_safe: bool, enclosing_wire: Option<&str>, decls: &mut Vec<Decl>, aliases: &mut BTreeMap<String, Option<String>>) {
         if ty.compiler_anonymous_origin.is_some(){return;}
         let mut own = vec![ty.name.clone()];
         if let Some(names) = &ty.source_names { own.extend([names.canonical.clone(), names.binary.clone()]); }
@@ -143,72 +152,190 @@ pub(crate) fn source_type_identity_aliases(program: &Program) -> SourceTypeIdent
         own.sort(); own.dedup();
         for alias in &own { add(aliases, alias.clone(), Some(ty.name.clone())); }
         let members = ty.members.iter().filter_map(|m| match m { Member::Type(t) if t.compiler_anonymous_origin.is_none() => source_owned_raw_member_name(ty,t).map(|raw|(raw.to_string(),t.name.clone())), _=>None }).collect();
-        decls.push(Decl {platform_string_collision:source_string_platform_collision_binary(ty).is_some(),lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
-        for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),decls,aliases);}}
+        decls.push(Decl {enclosing_wire:enclosing_wire.map(str::to_owned),source_identity:ty.source_names.as_ref().map(|names|(names.canonical.clone(),names.binary.clone())),current_parameters:ty.type_params.clone(),current_bounds:ty.type_param_bounds.clone(),kind:ty.kind,modifiers:ty.modifiers.clone(),original:ty.original_declaration.as_ref().filter(|id|id.matches_type_declaration(ty)).cloned(),platform_string_collision:source_string_platform_collision_binary(ty).is_some(),lexical_name:ty.source_names.as_ref().map(|n|n.canonical.clone()).unwrap_or_else(||ty.name.clone()),descriptor_rewrite_safe,name:ty.name.clone(),aliases:own.clone(),package:package.into(),parents:ty.extends.iter().chain(&ty.implements).map(|p|crate::parser::parse_hierarchy_type(p)).collect(),members,private:ty.modifiers.contains(&Modifier::Private),package_only:!implicit_public && !ty.modifiers.iter().any(|m|matches!(m,Modifier::Public|Modifier::Protected|Modifier::Private))});
+        for m in &ty.members {if let Member::Type(t)=m {collect(t,&own,package,ty.kind==TypeKind::Interface,!t.has_enclosing_instance_in(ty.kind) || (descriptor_rewrite_safe && ty.type_params.is_empty()),Some(&ty.name),decls,aliases);}}
     }
+    // Deduplicate exact parser-owned unit bytes, not current names/imports.
+    let mut originals = BTreeMap::new();
+    fn original_units(types:&[TypeDecl],out:&mut BTreeMap<Arc<str>,Program>){
+        for ty in types {
+            if let Some(id)=ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref()).filter(|id|id.matches_declaration_span(ty.span)){
+                let source=id.original_source_arc();out.entry(source).or_insert_with_key(|source|crate::parser::parse_java_source(source).program);
+            }
+            for member in &ty.members {if let Member::Type(child)=member{original_units(std::slice::from_ref(child),out);}}
+        }
+    }
+    original_units(&program.types,&mut originals);
     let mut decls=Vec::new();let mut aliases=BTreeMap::new();
     for ty in &program.types {
-        let package=ty.source_names.as_ref().and_then(|n|n.canonical.strip_suffix(&format!(".{}",ty.name.rsplit('.').next().unwrap_or(&ty.name)))).or(program.package.as_deref()).unwrap_or("");
-        collect(ty,&[],package,false,true,&mut decls,&mut aliases);
+        let package=ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())
+            .and_then(|id|originals.get(&id.original_source_arc())).and_then(|unit|unit.package.as_deref())
+            .or(program.package.as_deref()).unwrap_or("");
+        collect(ty,&[],package,false,true,None,&mut decls,&mut aliases);
     }
-    fn member_owner(name: &str, aliases: &BTreeMap<String, Option<String>>, members: &HashMap<String, BTreeMap<String, Option<String>>>) -> Option<Option<String>> {
-        if let Some(owner) = aliases.get(name) { return Some(owner.clone()); }
-        let (prefix, member) = name.rsplit_once('.')?;
-        let Some(owner) = member_owner(prefix, aliases, members)? else { return Some(None); };
-        members.get(&owner)?.get(member).cloned()
+    // Parent selection uses each exact ORIGINAL declaring unit. A merged
+    // unit's imports or a globally unique source leaf cannot select a parent.
+    // This is a NAME-only product, never a TYPE/backend/header certificate.
+    let mut wire_counts=HashMap::new();
+    for decl in &decls{*wire_counts.entry(decl.name.clone()).or_insert(0usize)+=1;}
+    for target in aliases.values_mut(){if target.as_ref().is_some_and(|name|wire_counts.get(name)!=Some(&1)){*target=None;}}
+    decls.retain(|decl|wire_counts.get(&decl.name)==Some(&1));
+    let raw_units=originals.values().collect::<Vec<_>>();
+    let original_scopes=crate::instantiated_native_ancestry::OriginalTypeNameScopes::from_original_units(&raw_units).ok();
+    fn raw_declaration<'a>(types:&'a[TypeDecl],id:&crate::original_java_authority::OriginalDeclarationId)->Option<&'a TypeDecl>{
+        for ty in types {
+            if ty.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==Some(id){return Some(ty);}
+            for member in &ty.members {if let Member::Type(child)=member {
+                if let Some(found)=raw_declaration(std::slice::from_ref(child),id){return Some(found);}
+            }}
+        }
+        None
     }
+    let mut invalid_metadata=decls.iter().filter(|decl|{
+        let Some(id)=decl.original.as_ref()else{return true};
+        let Some(raw)=raw_units.iter().find_map(|unit|raw_declaration(&unit.types,id))else{return true};
+        raw.kind!=decl.kind||raw.modifiers!=decl.modifiers
+            || raw.source_names.as_ref().map(|names|(names.canonical.clone(),names.binary.clone()))!=decl.source_identity
+            || decls.iter().filter(|peer|peer.original.as_ref()==Some(id)).count()!=1
+    }).map(|decl|decl.name.clone()).collect::<HashSet<_>>();
+    fn raw_parent<'a>(types:&'a[TypeDecl],id:&crate::original_java_authority::OriginalDeclarationId)->Option<&'a TypeDecl>{
+        for parent in types{for member in &parent.members{if let Member::Type(child)=member{
+            if child.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())==Some(id){return Some(parent);}
+            if let Some(found)=raw_parent(std::slice::from_ref(child),id){return Some(found);}
+        }}}None
+    }
+    // NAME identity supports both actual producer surfaces: own declaration
+    // binders before layout, and the exact enclosing-derived capture suffix
+    // appended by materialize_non_static_inner_type_params. Neither grants an
+    // ABI, call argument or construction readiness certificate.
+    fn valid_parameter_surface(
+        name:&str,decls:&HashMap<String,&Decl>,raw_units:&[&Program],
+        metadata_invalid:&HashSet<String>,states:&mut HashMap<String,u8>,
+    )->bool {
+        match states.get(name){Some(2)=>return true,Some(1)|Some(3)=>return false,_=>{}}
+        states.insert(name.to_string(),1);
+        let valid=(||{
+            let decl=*decls.get(name)?;if metadata_invalid.contains(name){return None;}
+            let id=decl.original.as_ref()?;let raw=raw_units.iter().find_map(|unit|raw_declaration(&unit.types,id))?;
+            let own=raw.type_params.len();
+            let expected_parent=raw_units.iter().find_map(|unit|raw_parent(&unit.types,id));
+            let Some(parent_name)=decl.enclosing_wire.as_ref()else{
+                return (expected_parent.is_none()&&crate::scoped_type_parameters::declared_or_captured_parameter_surface(own,&decl.current_parameters,&decl.current_bounds,None,false)).then_some(());
+            };
+            let parent=*decls.get(parent_name)?;let parent_id=parent.original.as_ref()?;
+            let original_parent=expected_parent?;
+            if original_parent.source_names.as_ref().and_then(|names|names.original_declaration.as_ref())!=Some(parent_id)
+                || !id.is_direct_type_child_of(parent_id)||!valid_parameter_surface(parent_name,decls,raw_units,metadata_invalid,states){return None;}
+            let captures=raw.has_enclosing_instance_in(original_parent.kind);
+            crate::scoped_type_parameters::declared_or_captured_parameter_surface(own,&decl.current_parameters,&decl.current_bounds,Some(&parent.current_parameters),captures).then_some(())
+        })().is_some();
+        states.insert(name.to_string(),if valid{2}else{3});valid
+    }
+    let parameter_decls=decls.iter().map(|decl|(decl.name.clone(),decl)).collect::<HashMap<_,_>>();
+    let metadata_invalid=invalid_metadata.clone();let mut parameter_states=HashMap::new();
+    for decl in &decls{if !valid_parameter_surface(&decl.name,&parameter_decls,&raw_units,&metadata_invalid,&mut parameter_states){invalid_metadata.insert(decl.name.clone());}}
+    loop {
+        let children=decls.iter().filter(|decl|decl.enclosing_wire.as_ref().is_some_and(|parent|invalid_metadata.contains(parent))).map(|decl|decl.name.clone()).collect::<Vec<_>>();
+        let mut changed=false;for child in children{changed|=invalid_metadata.insert(child);}if !changed{break;}
+    }
+    for target in aliases.values_mut(){if target.as_ref().is_some_and(|target|invalid_metadata.contains(target)){*target=None;}}
     let declarations=decls.iter().map(|d|(d.name.clone(),d)).collect::<HashMap<_,_>>();
-    let mut members=decls.iter().map(|d|(d.name.clone(),d.members.iter().map(|(n,t)|(n.clone(),Some(t.clone()))).collect::<BTreeMap<_,_>>())).collect::<HashMap<_,_>>();
-    // Finite declaration graph; no expansion of recursive source spellings.
-    // Qualified chains are resolved on demand below instead.
+    enum Parent { Source(String), External(BTreeMap<String,String>), Unproved }
+    let selected_parents=decls.iter().map(|decl| {
+        let selected=(|| {
+            if invalid_metadata.contains(&decl.name){return None;}
+            let id=decl.original.as_ref()?;
+            if decls.iter().filter(|peer|peer.original.as_ref()==Some(id)).count()!=1{return None;}
+            let original=raw_units.iter().find_map(|unit|raw_declaration(&unit.types,id))?;
+            let written=original.extends.iter().chain(&original.implements).collect::<Vec<_>>();
+            if written.len()!=decl.parents.len(){return None;}
+            Some(written.iter().zip(&decl.parents).map(|(written,current)| {
+                let selected=(|| {
+                    let JavaType::Named{name:raw_name,..}=crate::parser::parse_hierarchy_type(written)else{return None};
+                    let JavaType::Named{name:current_name,..}=current else{return None};
+                    let scopes=original_scopes.as_ref()?;
+                    match scopes.bind_name(&decl.lexical_name,None,None,&raw_name,crate::instantiated_native_ancestry::OriginalTypeNameRole::Header).ok()? {
+                        crate::instantiated_native_ancestry::OriginalTypeNameBinding::Source(owner)=>{
+                            let target=aliases.get(&owner)?.as_ref()?;
+                            if current_name!=&raw_name && aliases.get(current_name).and_then(Option::as_ref)!=Some(target){return None;}
+                            declarations.contains_key(target).then(||Parent::Source(target.clone()))
+                        }
+                        crate::instantiated_native_ancestry::OriginalTypeNameBinding::External(owner)=>{
+                            if current_name!=&raw_name && current_name!=&owner{return None;}
+                            let (inventory,unknown)=scopes.inheritable_member_types(&owner,&decl.lexical_name).ok()?;
+                            if unknown{return None;}
+                            let inventory=inventory.into_iter().map(|(raw,target)|Some((raw,target?))).collect::<Option<BTreeMap<_,_>>>()?;
+                            Some(Parent::External(inventory))
+                        }
+                        crate::instantiated_native_ancestry::OriginalTypeNameBinding::Binder(_)=>None,
+                    }
+                })();
+                selected.unwrap_or(Parent::Unproved)
+            }).collect::<Vec<_>>())
+        })().unwrap_or_else(||if decl.parents.is_empty(){Vec::new()}else{vec![Parent::Unproved]});
+        (decl.name.clone(),selected)
+    }).collect::<HashMap<_,_>>();
+    // Preserve every original candidate until EACH inheritance edge filters
+    // access. An ambiguity can become unique in another package; an already
+    // lost package-private candidate can never resurrect on a later edge.
+    let mut members=decls.iter().map(|d|(d.name.clone(),d.members.iter().map(|(n,t)|(n.clone(),BTreeSet::from([t.clone()]))).collect::<BTreeMap<_,_>>())).collect::<HashMap<_,_>>();
+    let mut unknown_inherited=invalid_metadata.clone();
     loop {
         let mut changed=false;
         for decl in &decls {
-            let mut visible=decl.members.iter().map(|(n,t)|(n.clone(),Some(t.clone()))).collect::<BTreeMap<_,_>>();
-            for parent in &decl.parents {
-                let JavaType::Named{name,..}=parent else {continue};
-                let lexical_owner = |first: &str| {
-                    // Own member types are not in scope in the class header.
-                    let mut scope = decl.lexical_name.rsplit_once('.').map(|(outer, _)| outer).unwrap_or("");
-                    loop {
-                        let local = if scope.is_empty() { first.to_owned() } else { format!("{scope}.{first}") };
-                        if let Some(found) = member_owner(&local, &aliases, &members) { return Some(found); }
-                        if scope == decl.package { break; }
-                        let Some((outer, _)) = scope.rsplit_once('.') else { break; };
-                        scope = outer;
+            let mut unknown=false;
+            let mut visible=decl.members.iter().map(|(n,t)|(n.clone(),BTreeSet::from([t.clone()]))).collect::<BTreeMap<_,_>>();
+            for parent in &selected_parents[&decl.name] {
+                let external;
+                let inherited=match parent {
+                    Parent::Unproved=>{unknown=true;continue;}
+                    Parent::Source(parent)=>{
+                        unknown|=unknown_inherited.contains(parent);
+                        let Some(inherited)=members.get(parent)else{unknown=true;continue};inherited
                     }
-                    None
-                };
-                // Bind a lexical source qualifier by identity, not capitalization.
-                // An explicit external package never gains a source leaf alias.
-                let (first, tail) = name.split_once('.').map_or((name.as_str(),None), |(first,tail)|(first,Some(tail)));
-                let parent_name = match lexical_owner(first) {
-                    Some(Some(owner)) => match tail { Some(tail) => member_owner(&format!("{owner}.{tail}"), &aliases, &members).flatten(), None => Some(owner) },
-                    Some(None) => None,
-                    None => member_owner(name, &aliases, &members).flatten(),
-                };
-                let Some(inherited)=parent_name.as_ref().and_then(|p|members.get(p)) else {continue};
-                for (name,target) in inherited {
-                    if decl.members.contains_key(name) {continue;}
-                    if let Some(target)=target {
-                        let Some(member)=declarations.get(target) else {continue};
-                        if member.private || (member.package_only && member.package!=decl.package) {continue;}
+                    Parent::External(inventory)=>{
+                        external=inventory.iter().map(|(raw,target)|(raw.clone(),BTreeSet::from([target.clone()]))).collect::<BTreeMap<_,_>>();&external
                     }
-                    add(&mut visible,name.clone(),target.clone());
+                };
+                for (name,targets)in inherited {
+                    if decl.members.contains_key(name){continue;}
+                    for target in targets {
+                        if invalid_metadata.contains(target){unknown=true;continue;}
+                        if let Some(member)=declarations.get(target) {
+                            if member.private||(member.package_only&&member.package!=decl.package){continue;}
+                        }else{
+                            // Only the closed original JDK NAME inventory may
+                            // transport an external member; never a SOURCE leaf.
+                            let visible=target.rsplit_once('.').and_then(|(parent,_)|original_scopes.as_ref()?.inheritable_member_types(parent,&decl.lexical_name).ok())
+                                .is_some_and(|(inventory,u)|!u&&inventory.values().any(|member|member.as_ref()==Some(target)));
+                            if !visible {unknown=true;continue;}
+                        }
+                        visible.entry(name.clone()).or_default().insert(target.clone());
+                    }
                 }
             }
-            if members.get(&decl.name)!=Some(&visible) {members.insert(decl.name.clone(),visible);changed=true;}
+            if unknown&&unknown_inherited.insert(decl.name.clone()){changed=true;}
+            if members.get(&decl.name)!=Some(&visible){members.insert(decl.name.clone(),visible);changed=true;}
         }
-        if !changed {break;}
+        if !changed{break;}
     }
     let direct=aliases.clone();
-    for decl in &decls {for (name,target) in &members[&decl.name] {for owner in &decl.aliases {
+    for decl in &decls {for (name,targets) in &members[&decl.name] {
+        let target=((!unknown_inherited.contains(&decl.name)||decl.members.contains_key(name))&&targets.len()==1).then(||targets.iter().next().unwrap().clone()).filter(|target|declarations.contains_key(target)&&!invalid_metadata.contains(target));
+        for owner in &decl.aliases {
         let alias=format!("{owner}.{name}");
         if alias=="java.lang.String"&&target.as_ref().and_then(|key|declarations.get(key)).is_some_and(|decl|decl.platform_string_collision){continue;}
         add(&mut aliases,alias,target.clone());
     }}}
     let inherited=aliases.iter().filter(|(alias,_)|!direct.contains_key(*alias)).filter_map(|(alias,target)|target.as_ref().filter(|target|declarations.get(*target).is_some_and(|decl|decl.descriptor_rewrite_safe)).map(|target|(alias.clone(),target.clone()))).collect();
-    SourceTypeIdentityAliases{aliases,inherited}
+    let member_bindings=members.into_iter().map(|(owner,members)|{
+        let unproved=unknown_inherited.contains(&owner);
+        let bindings=members.into_iter().map(|(raw,targets)|{
+            let target=((!unproved||declarations.get(&owner).is_some_and(|decl|decl.members.contains_key(&raw)))&&targets.len()==1).then(||targets.into_iter().next().unwrap()).filter(|target|declarations.contains_key(target)&&!invalid_metadata.contains(target));(raw,target)
+        }).collect();
+        (owner,bindings)
+    }).collect();
+    SourceTypeIdentityAliases{aliases,inherited,member_bindings,unknown_inherited}
 }
 
 pub(crate) fn resolve_qualified_source_alias<'a>(name: &str, lookup: &impl Fn(&str)->Option<&'a str>) -> Option<&'a str> {
@@ -493,8 +620,8 @@ impl SourceSymbols {
         result
     }
 
-    pub(crate) fn normalize_type_parameters(&self, program: &mut Program) {
-        self.type_parameter_catalog.normalize(program);
+    pub(crate) fn normalize_type_parameters(&self,program:&mut Program)->Vec<String>{
+        self.type_parameter_catalog.normalize(program)
     }
 
     /// Constructor references use the same candidate visibility, overload
@@ -1141,7 +1268,10 @@ pub(crate) fn source_symbols_from_prepared_original_types(
         return Err("source-symbol namespace does not match prepared original TYPE catalog".into());
     }
     let retained = std::sync::Arc::clone(&prepared);
-    Ok(source_symbols_from_program_mode(namespace, true, Some(retained)))
+    let symbols=source_symbols_from_program_mode(namespace,true,Some(retained));
+    // NAME pending is a diagnostic at actual resolution, not a namespace
+    // association failure or a panic in the compiler-owned prepared entry.
+    Ok(symbols)
 }
 
 fn source_symbols_from_program_mode(
@@ -1154,12 +1284,15 @@ fn source_symbols_from_program_mode(
     let native_parents=OriginalNativeParentInventory::capture(source_program,prepared_original_types.as_deref());
     let member_scopes=unit_imports::MemberScopes::capture(source_program,prepared_original_types.as_deref());
     let mut symbol_program = source_program.clone();
+    // Compatibility binding may perform the first alpha rename. Retain the
+    // actual caller declaration-index recipe before that pass so raw summary
+    // and primary inputs are normalized (or refused) by the same catalogue.
+    let type_parameter_catalog =
+        crate::scoped_type_parameters::BinderCatalog::collect(&mut symbol_program);
     if prepared_original_types.is_none() {
         crate::original_string_type_binding::bind_owned_raw_program(&mut symbol_program);
     }
-    let type_parameter_catalog =
-        crate::scoped_type_parameters::BinderCatalog::collect(&mut symbol_program);
-    type_parameter_catalog.normalize(&mut symbol_program);
+    let binder_body_scope_pending=type_parameter_catalog.normalize(&mut symbol_program);
     if !canonical { normalize_native_optional_units(&mut [&mut symbol_program]); }
     crate::class_initialization::materialize(&mut symbol_program);
     let mut diagnostics = DiagnosticBag::new();
@@ -1177,6 +1310,7 @@ fn source_symbols_from_program_mode(
         assign_type_rust_names_with_source_symbols(ty, &mut diagnostics, &program_counts, &naming_symbols, Some(&abi_naming));
     }
     let mut symbols = ProgramSymbols::from_program(&symbol_program);
+    symbols.binder_body_scope_pending=binder_body_scope_pending;
     native_parents.install(&symbol_program,&mut symbols);
     SourceSymbols {
         native_optional_units_canonical: canonical,
@@ -1283,7 +1417,9 @@ pub(crate) fn resolve_prepared_program_with_source_symbols_and_facts(
     resolve_program_after_original_type_interpretation(program.clone(), diagnostics, source_symbols, external_facts)
 }
 
-fn resolve_program_after_original_type_interpretation(program:Program,diagnostics:DiagnosticBag,source_symbols:&SourceSymbols,external_facts:&FactSet)->ResolvedProgram {
+fn resolve_program_after_original_type_interpretation(program:Program,mut diagnostics:DiagnosticBag,source_symbols:&SourceSymbols,external_facts:&FactSet)->ResolvedProgram {
+    for reason in &source_symbols.symbols.binder_body_scope_pending { diagnostics.error("original_binder_body_scope_pending",reason.clone()); }
+
     crate::original_java_authority::resolve_initializer_program(program,diagnostics,source_symbols,external_facts)
 }
 /// Actual declaration preparation, executed only by the initializer transport
@@ -1291,7 +1427,7 @@ fn resolve_program_after_original_type_interpretation(program:Program,diagnostic
 pub(crate) fn prepare_resolver_declarations_implementation(
     mut program:&mut Program,mut diagnostics:&mut DiagnosticBag,source_symbols:&SourceSymbols,
 ){
-    source_symbols.normalize_type_parameters(&mut program);
+    for reason in source_symbols.normalize_type_parameters(&mut program){diagnostics.error("original_binder_body_scope_pending",reason);}
     if !source_symbols.native_optional_units_canonical { normalize_native_optional_units(&mut [&mut program]); }
     crate::class_initialization::materialize(&mut program);
     qualify_explicitly_imported_nested_type_names(&mut program);
@@ -3680,6 +3816,7 @@ impl OriginalNativeParentInventory {
 
 #[derive(Debug, Clone, Default)]
 struct ProgramSymbols {
+    binder_body_scope_pending:Vec<String>,
     methods_by_type: HashMap<String, Vec<MethodSymbol>>,
     constructors_by_type: HashMap<String, Vec<ConstructorSymbol>>,
     fields_by_type: HashMap<String, Vec<FieldSymbol>>,
@@ -3713,6 +3850,8 @@ struct ProgramSymbols {
     source_method_body_contracts: HashMap<(String, String), Option<(bool, bool)>>,
     top_level_by_package: HashMap<(String, String), Option<String>>,
     inherited_member_type_aliases: HashMap<String, String>,
+    inherited_member_type_bindings: HashMap<String, std::collections::BTreeMap<String, Option<String>>>,
+    unknown_inherited_member_types: HashSet<String>,
     kind_by_type: HashMap<String, TypeKind>,
     declaration_modifiers_by_type: HashMap<String, Vec<Modifier>>,
     type_params_by_type: HashMap<String, Vec<String>>,
@@ -3751,6 +3890,8 @@ impl ProgramSymbols {
         }
         let identities = source_type_identity_aliases(program);
         symbols.inherited_member_type_aliases = identities.inherited;
+        symbols.inherited_member_type_bindings = identities.member_bindings;
+        symbols.unknown_inherited_member_types = identities.unknown_inherited;
         for (alias, target) in identities.aliases {
             if let Some(target) = target {
                 symbols.original_signature_owners.insert(alias.clone(), target.clone());
@@ -4408,20 +4549,35 @@ impl ProgramSymbols {
 
     fn member_type_owner(&self,owner:&str,member:&str)->Option<String>{
         if let Some(selected)=self.raw_member_types.get(owner).and_then(|members|members.get(member)){return selected.clone();}
-        self.inherited_member_type_aliases.get(&format!("{owner}.{member}")).and_then(|selected|self.current_original_type_owner(selected)).map(str::to_string)
+        if self.unknown_inherited_member_types.contains(owner){return None;}
+        self.inherited_member_type_bindings.get(owner)?.get(member)?.as_ref()
+            .and_then(|selected|self.current_original_type_owner(selected)).map(str::to_string)
     }
     fn member_type_bindings(&self,owner:&str)->std::collections::BTreeMap<String,Option<String>>{
-        let mut members=self.raw_member_types.get(owner).cloned().unwrap_or_default();let prefix=format!("{owner}.");
-        for (alias,selected) in &self.inherited_member_type_aliases {
-            if let Some(raw)=alias.strip_prefix(&prefix).filter(|raw|!raw.is_empty()&&!raw.contains('.')) {
-                members.entry(raw.to_string()).or_insert_with(||self.current_original_type_owner(selected).map(str::to_string));
-            }
+        let mut members=self.raw_member_types.get(owner).cloned().unwrap_or_default();
+        if let Some(inherited)=self.inherited_member_type_bindings.get(owner){
+            for(raw,selected)in inherited{members.entry(raw.clone()).or_insert_with(||selected.clone());}
         }
         members
+    }
+    /// BODY lookup: own members, complete inherited frame, then class self.
+    /// Some(None) is a nearest ambiguity/unknown and must stop all fallback.
+    fn lexical_source_type_binding(&self,raw:&str,current_type:&str)->Option<Option<String>>{
+        for scope in self.lexical_type_scope(current_type){
+            if self.current_original_type_owner(&scope).is_none(){continue;}
+            if let Some(member)=self.raw_member_types.get(&scope).and_then(|m|m.get(raw)){return Some(member.clone());}
+            if self.unknown_inherited_member_types.contains(&scope){return Some(None);}
+            if let Some(member)=self.inherited_member_type_bindings.get(&scope).and_then(|m|m.get(raw)){return Some(member.clone());}
+            if self.original_declarations_by_type.get(&scope).is_some_and(|id|id.original_name()==raw){return Some(Some(scope));}
+        }
+        None
     }
 
     fn source_type_name_in_body(&self,name:&str,current_type:&str,env:&TypeEnv)->Option<String>{
         let mut parts=name.split('.');let first=parts.next()?;
+        if env.active_local_type_owner(first).is_none()
+            && (env.scoped_type_prefix_bindings().and_then(|scope|scope.get(first))==Some(None)
+                || self.lexical_source_type_binding(first,current_type)==Some(None)){return None;}
         let selected=env.active_local_type_owner(first).map(str::to_string).or_else(||
             env.scoped_type_prefix_bindings().and_then(|scope|scope.get(first)).flatten().map(|owner|self.source_type_name(owner).to_string()));
         if let Some(mut owner)=selected {
@@ -4476,6 +4632,7 @@ impl ProgramSymbols {
             let owner=self.source_type_name(&import.path).to_string();
             if import.is_static && self.static_field_for_from(self.source_type_name(prefix),raw,current).is_some_and(|field|!field.is_type_selector){value_prefixes.insert(raw.to_string());}
             if lexical.contains(raw){continue;}
+            if self.lexical_source_type_binding(raw,current)==Some(None){selected.insert(raw.to_string(),None);continue;}
             if !import.is_static || self.kind_by_type.contains_key(&owner){
                 let owner=(!self.kind_by_type.contains_key(&owner)||self.current_original_type_owner(&owner).is_some()).then_some(owner);
                 merge(&mut selected,raw.into(),owner);
@@ -4507,6 +4664,7 @@ impl ProgramSymbols {
             }
         }
         for (raw,owner) in demanded {selected.entry(raw).or_insert(owner);}
+        for(raw,owner)in &mut selected{if self.lexical_source_type_binding(raw,current)==Some(None){*owner=None;}}
         Some(std::sync::Arc::new(ScopedTypePrefixBindings{selected,value_prefixes,symbols:self.clone(),lexical_owner:current.to_string()}))
     }
 
@@ -4526,49 +4684,20 @@ impl ProgramSymbols {
     }
 
     fn lexical_source_type_aliases(&self, current_type: &str) -> Vec<(String, String)> {
-        let Some(current) = self.current_original_type_owner(current_type) else { return vec![]; };
-        let mut selected = std::collections::BTreeMap::new();
-        if let Some(id)=self.original_declarations_by_type.get(current){selected.insert(id.original_name().to_string(),Some(current.to_string()));}
-        for scope in self.lexical_type_scope(current) {
-            if self.current_original_type_owner(&scope).is_none() { continue; }
-            if let Some(id)=self.original_declarations_by_type.get(&scope){selected.entry(id.original_name().to_string()).or_insert_with(||Some(scope.clone()));}
-            if let Some(members) = self.raw_member_types.get(&scope) {
-                for (raw, owner) in members {
-                    // A duplicate in the nearest scope blocks outer aliases too.
-                    selected.entry(raw.clone()).or_insert_with(|| owner.clone().filter(|owner|
-                        self.current_original_type_owner(owner).is_some()));
-                }
-            }
-            let prefix=format!("{scope}.");
-            for (alias,owner) in &self.inherited_member_type_aliases {
-                if let Some(raw)=alias.strip_prefix(&prefix).filter(|raw|!raw.is_empty()&&!raw.contains('.')) {
-                    selected.entry(raw.to_string()).or_insert_with(||self.current_original_type_owner(owner).map(str::to_string));
-                }
-            }
+        let Some(current)=self.current_original_type_owner(current_type)else{return vec![]};
+        let mut names=std::collections::BTreeSet::new();
+        for scope in self.lexical_type_scope(current){
+            if let Some(id)=self.original_declarations_by_type.get(&scope){names.insert(id.original_name().to_string());}
+            names.extend(self.member_type_bindings(&scope).into_keys());
         }
-        selected.into_iter().filter_map(|(raw, owner)| owner.map(|owner| (raw, owner))).collect()
+        names.into_iter().filter_map(|raw|self.lexical_source_type_binding(&raw,current).flatten()
+            .filter(|owner|self.current_original_type_owner(owner).is_some()).map(|owner|(raw,owner))).collect()
     }
-
     fn lexical_source_type_name(&self, type_name: &str, current_type: &str) -> Option<String> {
-        let mut parts = type_name.split('.');
-        if let Some(first) = parts.next()
-            && let Some((_, mut owner)) = self.lexical_source_type_aliases(current_type).into_iter().find(|(raw, _)| raw == first)
-        {
-            for segment in parts {
-                owner = self.member_type_owner(&owner,segment)?;
-                self.current_original_type_owner(&owner)?;
-            }
-            return Some(owner);
-        }
-        self.lexical_type_scope(current_type)
-            .into_iter()
-            .filter_map(|scope_type| {
-                let candidate = format!("{scope_type}.{type_name}");
-                let source_name = self.source_type_name(&candidate).to_string();
-                (self.kind_by_type.contains_key(&source_name) && !self.is_body_local_type(&source_name)
-                    && self.inherited_member_type_aliases.get(&candidate).is_some_and(|owner|self.source_type_name(owner)==source_name)).then_some(source_name)
-            })
-            .next()
+        let mut parts=type_name.split('.');let first=parts.next()?;
+        let mut owner=self.lexical_source_type_binding(first,current_type)??;
+        for segment in parts{owner=self.member_type_owner(&owner,segment)?;self.current_original_type_owner(&owner)?;}
+        Some(owner)
     }
 
     fn member_type_in_owner(
@@ -4583,6 +4712,9 @@ impl ProgramSymbols {
                     || self
                         .type_params_for(owner)
                         .is_some_and(|params| params.contains(name));
+                if !is_parameter && self.lexical_source_type_binding(name.split('.').next().unwrap_or(name),owner)==Some(None){
+                    return JavaType::Unknown(format!("unproved or ambiguous inherited TYPE in {owner}: {name}"));
+                }
                 let name = if is_parameter {
                     name.clone()
                 } else {
@@ -13656,6 +13788,7 @@ impl CaptureAnalyzer<'_> {
         let synthetic = TypeDecl {
             source_names: None,
             compiler_anonymous_origin: None,
+            original_declaration: None,
             static_init_blocks: Vec::new(),
             kind: crate::java_ir::TypeKind::Class,
             name: "Anonymous".to_string(),
@@ -18071,3 +18204,152 @@ mod cli_generation_contracts;
 #[cfg(test)]
 #[path="resolve_native_schema_widening_tests.rs"]
 mod native_schema_widening_contracts;
+#[cfg(test)]
+mod inherited_source_identity_candidate_contracts {
+    use super::*;
+    fn prepared(sources:&[&str])->Program {
+        let mut units=sources.iter().map(|source|{
+            let parsed=crate::parser::parse_java_source(source);
+            assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);parsed.program
+        }).collect::<Vec<_>>();
+        let mut refs=units.iter_mut().zip(sources).map(|(unit,source)|(unit,*source)).collect::<Vec<_>>();
+        let receipt=crate::original_string_type_binding::bind_raw_units_with_receipt(&mut refs).expect("complete original SOURCE census");
+        drop(refs);
+        for(unit,source)in units.iter_mut().zip(sources){crate::prepare_program_after_parse(unit,source);}
+        let mut namespace=Program::default();
+        for unit in units{crate::merge_program_context(&mut namespace,unit);}
+        // This test needs actual prepared names/IDs; a TYPE publication lease
+        // is not needed to inspect the NAME product and raw ProgramSymbols.
+        drop(receipt);qualify_nested_type_names(&mut namespace);namespace
+    }
+    fn owner(program:&Program,canonical:&str)->String {
+        fn find(types:&[TypeDecl],canonical:&str)->Option<String>{
+            for ty in types {
+                if ty.source_names.as_ref().is_some_and(|names|names.canonical==canonical){return Some(ty.name.clone());}
+                for member in &ty.members {if let Member::Type(child)=member{
+                    if let Some(found)=find(std::slice::from_ref(child),canonical){return Some(found);}
+                }}
+            }None
+        }
+        find(&program.types,canonical).expect("actual SOURCE owner")
+    }
+    #[test]
+    fn inherited_source_candidates_recover_accessible_origin_after_package_filter() {
+        let program=prepared(&[
+            "package p; public class A { static class Nominal {} }",
+            "package p; public interface PublicI { class Nominal {} }",
+            "package p; public class B extends A implements PublicI {}",
+            "package q; public class C extends p.B { Nominal field; }",
+        ]);
+        let ids=source_type_identity_aliases(&program);let b=owner(&program,"p.B");let c=owner(&program,"q.C");let target=owner(&program,"p.PublicI.Nominal");
+        assert_eq!(ids.member_bindings[&b].get("Nominal"),Some(&None));
+        assert_eq!(ids.member_bindings[&c].get("Nominal"),Some(&Some(target.clone())));
+        let symbols=ProgramSymbols::from_program(&program);
+        assert_eq!(symbols.member_type_owner(&c,"Nominal"),Some(target.clone()));
+        assert_eq!(symbols.member_type_in_owner(&crate::parser::parse_hierarchy_type("Nominal"),&c,&[]),crate::parser::parse_hierarchy_type(&target));
+        assert!(matches!(symbols.member_type_in_owner(&crate::parser::parse_hierarchy_type("Nominal"),&b,&[]),JavaType::Unknown(_)));
+    }
+    #[test]
+    fn inherited_source_candidates_cannot_resurrect_or_leak_unrelated_parent_import() {
+        let program=prepared(&[
+            "package p; public class A { static class Nominal {} }",
+            "package q; public class B extends p.A {}",
+            "package p; public class C extends q.B {}",
+            "package other; public class Unrelated { public static class Nominal {} }",
+            "package use; import external.Unrelated; public class Host extends Unrelated {}",
+        ]);
+        let ids=source_type_identity_aliases(&program);let b=owner(&program,"q.B");let c=owner(&program,"p.C");let host=owner(&program,"use.Host");
+        assert!(!ids.member_bindings[&b].contains_key("Nominal"));assert!(!ids.member_bindings[&c].contains_key("Nominal"));
+        assert!(!ids.member_bindings[&host].contains_key("Nominal"));assert!(ids.unknown_inherited.contains(&host));
+        let symbols=ProgramSymbols::from_program(&program);
+        assert_eq!(symbols.lexical_source_type_binding("Nominal",&host),Some(None));
+        assert!(!symbols.lexical_source_type_aliases(&host).iter().any(|(raw,_)|raw=="Nominal"));
+        assert!(matches!(symbols.member_type_in_owner(&crate::parser::parse_hierarchy_type("Nominal"),&host,&[]),JavaType::Unknown(_)));
+    }
+    #[test]
+    fn inherited_source_identity_requires_matching_independent_declaration_carrier() {
+        let program=prepared(&["package p; class Base { public static class Nominal {} }"]);
+        let base=owner(&program,"p.Base");
+        let foreign=crate::parser::parse_java_source("package p; class Peer { public static class Nominal {} }").program;
+        assert_eq!(program.types[0].span,foreign.types[0].span,"foreign identity has the same span and kind");
+        for replacement in [None,foreign.types[0].original_declaration.clone()]{
+            let mut stale=program.clone();stale.types[0].original_declaration=replacement;
+            let ids=source_type_identity_aliases(&stale);
+            assert!(ids.unknown_inherited.contains(&base));
+            assert_eq!(ids.aliases.get("p.Base"),Some(&None));
+            assert_eq!(ids.aliases.get("p.Base.Nominal"),Some(&None));
+            assert!(!ids.inherited.values().any(|owner|owner==&base));
+        }
+    }
+    #[test]
+    fn inherited_source_identity_accepts_only_declared_or_exact_captured_surfaces() {
+        let program=prepared(&[
+            "package p; class Box<T> { class Inner<U> {} static class Static<V> {} class Mid<V> { class Deep<W> {} } } class Other<T> {}",
+        ]);
+        fn declaration_mut<'a>(types:&'a mut[TypeDecl],name:&str)->Option<&'a mut TypeDecl>{
+            for ty in types{
+                if ty.name==name{return Some(ty);}
+                for member in &mut ty.members{if let Member::Type(child)=member{
+                    if let Some(found)=declaration_mut(std::slice::from_mut(child),name){return Some(found);}
+                }}
+            }None
+        }
+        let inner=owner(&program,"p.Box.Inner");let stat=owner(&program,"p.Box.Static");let deep=owner(&program,"p.Box.Mid.Deep");
+        let ids=source_type_identity_aliases(&program);
+        assert!(!ids.unknown_inherited.contains(&inner));assert!(!ids.unknown_inherited.contains(&deep));
+        assert_eq!(ids.aliases.get("p.Box.Inner"),Some(&Some(inner.clone())));
+        let mut declared=program.clone();let own=declaration_mut(&mut declared.types,&inner).unwrap();
+        own.type_params.truncate(1);own.type_param_bounds.truncate(1);
+        assert!(!source_type_identity_aliases(&declared).unknown_inherited.contains(&inner),"authentic own-only NAME surface is not a physical ABI receipt");
+        for mutation in ["extra","wrong","bound","static"]{
+            let mut stale=program.clone();let name=if mutation=="static"{&stat}else{&inner};let ty=declaration_mut(&mut stale.types,name).unwrap();
+            match mutation{
+                "extra"|"static"=>{ty.type_params.push("invented".into());ty.type_param_bounds.push(None);}
+                "wrong"=>{*ty.type_params.last_mut().unwrap()="unrelated".into();}
+                "bound"=>{*ty.type_param_bounds.last_mut().unwrap()=Some(crate::parser::parse_hierarchy_type("java.lang.Number"));}
+                _=>unreachable!(),
+            }
+            assert!(source_type_identity_aliases(&stale).unknown_inherited.contains(name),"{mutation}");
+        }
+        let mut reparented=program.clone();let box_name=owner(&program,"p.Box");let other_name=owner(&program,"p.Other");
+        let parent=declaration_mut(&mut reparented.types,&box_name).unwrap();let position=parent.members.iter().position(|m|matches!(m,Member::Type(child)if child.name==inner)).unwrap();let child=parent.members.remove(position);
+        declaration_mut(&mut reparented.types,&other_name).unwrap().members.push(child);
+        assert!(source_type_identity_aliases(&reparented).unknown_inherited.contains(&inner),"a matching suffix under a foreign current parent is not capture transport");
+    }
+    #[test]
+    fn inherited_source_candidates_changed_parent_cannot_replay_original_edge() {
+        let mut program=prepared(&[
+            "package p; public class Base { public static class Nominal {} }",
+            "package p; public class Child extends Base {}",
+        ]);
+        let child=owner(&program,"p.Child");
+        assert!(source_type_identity_aliases(&program).member_bindings[&child].get("Nominal").is_some_and(Option::is_some));
+        let changed=program.types.iter_mut().find(|ty|ty.name==child).unwrap();changed.extends=Some("other.Unproved".into());
+        let ids=source_type_identity_aliases(&program);
+        assert!(ids.unknown_inherited.contains(&child));assert!(!ids.member_bindings[&child].contains_key("Nominal"));
+        assert!(!ids.inherited.contains_key("p.Child.Nominal"));
+        for binary in [false,true]{
+            let mut forged=prepared(&["package p; public class Base { public static class Nominal {} }"]);
+            let base=owner(&forged,"p.Base");let names=forged.types[0].source_names.as_mut().unwrap();
+            if binary{names.binary="foreign.Base".into();}else{names.canonical="foreign.Base".into();}
+            let invalid=source_type_identity_aliases(&forged);
+            assert!(invalid.unknown_inherited.contains(&base));
+            assert_eq!(invalid.aliases.get("foreign.Base"),Some(&None));
+            assert_eq!(invalid.aliases.get("foreign.Base.Nominal"),Some(&None));
+            assert!(!invalid.inherited.values().any(|target|target==&base));
+        }
+    }
+    #[test]
+    fn inherited_source_candidates_preserve_protected_private_and_body_self_precedence() {
+        let program=prepared(&[
+            "package p; public class Base { protected static class Kept {} private static class Hidden {} public static class Child {} }",
+            "package q; public class Child extends p.Base {}",
+        ]);
+        let ids=source_type_identity_aliases(&program);let child=owner(&program,"q.Child");let kept=owner(&program,"p.Base.Kept");let self_shadow=owner(&program,"p.Base.Child");
+        assert_eq!(ids.member_bindings[&child].get("Kept"),Some(&Some(kept)));
+        assert!(!ids.member_bindings[&child].contains_key("Hidden"));
+        let symbols=ProgramSymbols::from_program(&program);
+        assert_eq!(symbols.lexical_source_type_binding("Child",&child),Some(Some(self_shadow)));
+        assert_eq!(symbols.member_type_in_header(&crate::parser::parse_hierarchy_type("q.Child"),&child),crate::parser::parse_hierarchy_type(&child));
+    }
+}

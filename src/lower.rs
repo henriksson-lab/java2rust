@@ -88380,6 +88380,7 @@ fn lower_object_backed_anonymous_interface_expr(
             kind: TypeKind::Interface,
             name: constructed_name.into(),
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             type_params: Vec::new(),
             type_param_bounds: Vec::new(),
@@ -137706,6 +137707,7 @@ class CallbackHolder {
     fn empty_type_decl(name: &str) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: name.to_string(),

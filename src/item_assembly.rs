@@ -7822,6 +7822,7 @@ mod tests {
     fn test_type_decl(name: &str, kind: TypeKind, extends: Option<&str>) -> TypeDecl {
         TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind,
             name: name.to_string(),
@@ -9391,6 +9392,7 @@ class Holder {
     fn constructor_return_field_recovery_happens_before_move_reordering() {
         let ty = TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "Owner".to_string(),
@@ -9431,6 +9433,7 @@ class Holder {
     fn constructor_return_block_field_recovery_happens_before_move_reordering() {
         let ty = TypeDecl {
             source_names: None,
+            original_declaration: None,
             compiler_anonymous_origin: None,
             kind: TypeKind::Class,
             name: "Owner".to_string(),

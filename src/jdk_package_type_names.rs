@@ -225,9 +225,35 @@ pub(super) fn public_top_level_name(package: &str, simple: &str) -> Option<Packa
             ("Vector", "java.util.Vector"),
             ("WeakHashMap", "java.util.WeakHashMap"),
         ],
+        "java.util.stream" => &[
+            ("BaseStream", "java.util.stream.BaseStream"),
+            ("Collector", "java.util.stream.Collector"),
+            ("Collectors", "java.util.stream.Collectors"),
+            ("DoubleStream", "java.util.stream.DoubleStream"),
+            ("IntStream", "java.util.stream.IntStream"),
+            ("LongStream", "java.util.stream.LongStream"),
+            ("Stream", "java.util.stream.Stream"),
+            ("StreamSupport", "java.util.stream.StreamSupport"),
+        ],
         _ => return None,
     };
     Some(entries.binary_search_by_key(&simple, |(name, _)| *name)
         .map(|index| PackageTypeName::Present(entries[index].1))
         .unwrap_or(PackageTypeName::ProvenAbsent))
+}
+
+#[cfg(test)]
+mod stream_package_name_contracts {
+    use super::*;
+    #[test]
+    fn stream_package_name_projection_is_complete_and_does_not_close_unknown_packages() {
+        // Exact java.util.stream projection of retained catalog eb7456c1...;
+        // no nested names, backend, class layout or callable facts are added.
+        for simple in ["BaseStream", "Collector", "Collectors", "DoubleStream", "IntStream", "LongStream", "Stream", "StreamSupport"] {
+            let Some(PackageTypeName::Present(owner)) = public_top_level_name("java.util.stream", simple) else { panic!("missing original public stream TYPE: {simple}"); };
+            assert_eq!(owner, format!("java.util.stream.{simple}"));
+        }
+        assert_eq!(public_top_level_name("java.util.stream", "UniformRandomProvider"), Some(PackageTypeName::ProvenAbsent));
+        assert_eq!(public_top_level_name("unknown.external", "UniformRandomProvider"), None);
+    }
 }
