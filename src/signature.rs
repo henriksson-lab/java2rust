@@ -3018,6 +3018,7 @@ fn collect_signature_constraints_with_optional_representations(
     }
     index_original_storage_origins(program, &mut constraints);
     seed_verified_raw_collection_declarations(program,facts,&mut constraints);
+    array_factory_demands::seed(program,facts,&mut constraints);
     install_verified_erased_positions(program,facts,&mut constraints);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
     seed_native_appendable_overrides(program, facts, &mut constraints);
@@ -9221,6 +9222,11 @@ fn collection_storage_edges(
             .native_collection_storage_flows()
             .iter()
             .map(|edge| (edge, true, CollectionStorageProjection::Alias))
+            .chain(facts.native_checked_array_result_aliases().iter()
+                // All builds dependency edges; NullableTransfer alone must
+                // not infer a nullable successful checked result.
+                .filter(|_|matches!(kind,CollectionStorageEdgeKind::NativeAllocation|CollectionStorageEdgeKind::All))
+                .map(|edge|(edge,true,CollectionStorageProjection::Alias)))
             .chain(
                 facts
                     .native_collection_reference_transfers()
@@ -45062,3 +45068,6 @@ mod exact_source_field_slot_contracts {
         assert!(plan.exact_source_field_shape("Owner.System","missing").is_none());
     }
 }
+
+#[path="signature_array_factory_demands.rs"]
+mod array_factory_demands;

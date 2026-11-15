@@ -6583,6 +6583,9 @@ pub fn known_external_method_return_type_for_call(
     {
         return Some(java_ty);
     }
+    if let Some(receiver) = receiver_type
+        && let Some(result) = known_generic_external_method_return_type_for_call(receiver,name,arg_types)
+    { return Some(result); }
     known_external_method_return_type_for_receiver(receiver_type, name, arg_types.len())
 }
 
@@ -7396,7 +7399,8 @@ fn known_generic_iterator_return_type(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
-    if !is_known_iterator_type(receiver) {
+    if !is_known_iterator_type(receiver)
+        && !matches!(receiver,"java.util.Iterator"|"JavaIterator"|"java.util.ListIterator"|"JavaListIterator"|"java.util.Enumeration") {
         return None;
     }
     match (name, arg_count, args) {
@@ -7490,7 +7494,53 @@ fn class_token_element_type(ty: &JavaType) -> Option<JavaType> {
     }
 }
 
-fn known_generic_external_method_return_type(
+/// Static native member-set capability, deliberately independent of the broad
+/// JavaCollectionKind storage category. SOURCE/provider precedence is checked
+/// by the caller before using this native schema.
+pub(crate) fn native_collection_remove_has_indexed_overload(receiver: &JavaType) -> Option<bool> {
+    let mut receiver=receiver;
+    while let JavaType::Nullable(inner)=receiver { receiver=inner; }
+    let JavaType::Named { name, .. }=receiver else { return None; };
+    let owner=if name=="java.util.concurrent.ArrayBlockingQueue" { "ArrayBlockingQueue" }
+        else if let Some(short)=name.strip_prefix("java.util.") {
+            if short.contains('.') || short=="ArrayBlockingQueue" { return None; }
+            short
+        } else if !name.contains('.') { name.as_str() } else { return None; };
+    if is_known_list_type(owner) { Some(true) }
+    else if is_known_set_type(owner) || is_known_queue_type(owner) || matches!(owner,"Collection"|"AbstractCollection") { Some(false) }
+    else { None }
+}
+
+/// Logical native collection remove/real-List index schema. Caller selection must already have
+/// enforced SOURCE/selected-provider/backend precedence; this does not mint a
+/// native body receipt or infer a concrete stored header from an erased type.
+pub(crate) fn known_generic_external_method_return_type_for_call(
+    receiver_type: &JavaType,
+    name: &str,
+    arg_types: &[JavaType],
+) -> Option<JavaType> {
+    if arg_types.len()==1 && let Some(indexed)=native_collection_remove_has_indexed_overload(receiver_type) {
+        if indexed && matches!(name,"indexOf"|"index_of") { return Some(JavaType::Primitive(PrimitiveType::Int)); }
+        if name=="remove" {
+            use crate::call_plan::NativeListRemoveArgument;
+            return Some(match NativeListRemoveArgument::for_receiver_and_java_type(receiver_type,&arg_types[0]) {
+                NativeListRemoveArgument::Index => {
+                    let mut receiver=receiver_type;
+                    while let JavaType::Nullable(inner)=receiver { receiver=inner; }
+                    match receiver {
+                        JavaType::Named { args, .. } if args.len()==1 => crate::types::generic_read_type(&args[0]),
+                        _ => JavaType::Unknown("unproved raw native List.remove element schema".into()),
+                    }
+                }
+                NativeListRemoveArgument::Object => JavaType::Primitive(PrimitiveType::Boolean),
+                NativeListRemoveArgument::Unproven => JavaType::Unknown("unproven native collection remove overload".into()),
+            });
+        }
+    }
+    known_generic_external_method_return_type(receiver_type,name,arg_types.len())
+}
+
+pub(crate) fn known_generic_external_method_return_type(
     receiver_type: &JavaType,
     name: &str,
     arg_count: usize,
@@ -7554,6 +7604,7 @@ fn known_generic_external_method_return_type(
             name: receiver,
             args,
         } if is_known_list_type(receiver) => match (name, arg_count, args.as_slice()) {
+            ("indexOf" | "index_of", 1, _) => Some(JavaType::Primitive(PrimitiveType::Int)),
             ("size", 0, _) => Some(JavaType::Primitive(PrimitiveType::Int)),
             ("isEmpty", 0, _) => Some(JavaType::Primitive(PrimitiveType::Boolean)),
             ("stream", 0, [element]) => Some(stream_return_type(generic_read_type(element))),
@@ -16836,6 +16887,41 @@ pub struct JavaStream<T> {
     root: std::rc::Rc<JavaStreamRoot>,
     source_stage: bool,
 }
+/// A single consumed terminal retains the source's actual traversal metadata.
+/// Generator failures drop this holder; they never make the stream reusable.
+pub struct JavaStreamArrayTerminal<T> {
+    traversal: JavaLocalStreamTraversal<T>,
+    exact_size: Option<i64>,
+}
+impl<T:'static> JavaStreamArrayTerminal<T> {
+    pub fn exact_size_if_known(&self)->Option<i64>{self.exact_size}
+    pub fn fill_result<A:'static,F>(self,array:A,store:F)->Result<A,JavaException>
+    where F:std::ops::Fn(&mut A,i32,T)->Result<(),JavaException>+'static {
+        let size=self.exact_size.ok_or_else(||JavaException::new("IllegalStateException","missing fixed array size".to_string()))?;
+        let array=std::rc::Rc::new(std::cell::RefCell::new(Some(array)));
+        let output=array.clone();let index=std::rc::Rc::new(std::cell::Cell::new(0_i64));let position=index.clone();
+        // User-visible array identity is the A returned by the generator. The
+        // private cell only carries ownership through the native sink API.
+        self.traversal.for_each_owned_result(JavaLocalStreamSink::new(move|value|{
+            let index=position.get();
+            if index>=size {return Err(JavaException::new("IllegalStateException","fixed array builder exceeded size".to_string()));}
+            let mut holder=output.borrow_mut();
+            let array=holder.as_mut().ok_or_else(||JavaException::new("IllegalStateException","fixed array builder ended".to_string()))?;
+            store(array,index as i32,value)?;position.set(index+1);Ok(())
+        }))?;
+        if index.get()!=size {return Err(JavaException::new("IllegalStateException","fixed array builder size mismatch".to_string()));}
+        let result=array.borrow_mut().take().ok_or_else(||JavaException::new("IllegalStateException","fixed array builder ended".to_string()))?;
+        Ok(result)
+    }
+    pub fn collect_result(self)->Result<Vec<T>,JavaException>{
+        let values=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output=values.clone();
+        self.traversal.for_each_owned_result(JavaLocalStreamSink::new(move|value|{
+            output.borrow_mut().push(value);Ok(())
+        }))?;
+        let result=std::mem::take(&mut *values.borrow_mut());Ok(result)
+    }
+}
 struct JavaStreamRoot {
     source_closed: std::cell::Cell<bool>,
     close_handlers: std::cell::RefCell<Vec<Box<dyn std::ops::Fn() -> Result<(),JavaException>>>>,
@@ -16919,6 +17005,12 @@ impl Collectors {
     pub fn to_list() {}
     #[allow(non_snake_case)]
     pub fn toList() { Self::to_list() }
+}
+
+impl JavaStream<Option<Box<dyn std::any::Any>>> {
+    pub fn from_reference_array<V:JavaReferenceArrayAccess>(values:V)->Self{
+        Self::from_owned_traversal(java_owned_traversal_from_reference_array(values))
+    }
 }
 
 impl<T> JavaStream<T> {
@@ -17103,6 +17195,11 @@ impl<T: 'static> JavaStream<T> {
     }
     /// Internal builder storage is detached only after successful traversal.
     /// No Clone bound or snapshot of a Java object payload is introduced.
+    pub fn begin_array_terminal_result(&self)->Result<JavaStreamArrayTerminal<T>,JavaException>{
+        let traversal=self.take_source()?.into_owned_traversal();
+        let exact_size=traversal.exact_size_if_known_result()?;
+        Ok(JavaStreamArrayTerminal{traversal,exact_size})
+    }
     pub fn to_array_result(&self)->Result<Vec<T>,JavaException>{
         let values=std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let output=values.clone();
@@ -51189,5 +51286,79 @@ mod boxed_character_call_contracts {
         let owner=translated.rust.find("impl ShadowCharProbe").expect("source owner implementation");
         let body=&translated.rust[owner..];
         assert!(body.contains("JavaString"), "SOURCE charValue result must retain String ABI: {body}");
+    }
+}
+
+#[cfg(test)]
+mod native_list_logical_operation_contracts {
+    use super::*;
+    fn list(owner:&str)->JavaType { JavaType::Named { name:owner.into(),args:vec![JavaType::Named{name:"Element".into(),args:vec![]}] } }
+    #[test]
+    fn native_list_logical_remove_result_follows_shared_selected_argument_kind() {
+        let receiver=list("java.util.List");
+        for primitive in [PrimitiveType::Byte,PrimitiveType::Short,PrimitiveType::Char,PrimitiveType::Int] {
+            assert_eq!(known_generic_external_method_return_type_for_call(&receiver,"remove",&[JavaType::Primitive(primitive)]),Some(JavaType::Named{name:"Element".into(),args:vec![]}));
+        }
+        for argument in [JavaType::Primitive(PrimitiveType::Long),JavaType::Primitive(PrimitiveType::Double),JavaType::Primitive(PrimitiveType::Boolean),JavaType::Named{name:"java.lang.Integer".into(),args:vec![]},JavaType::Unknown("null".into())] {
+            assert_eq!(known_generic_external_method_return_type_for_call(&receiver,"remove",&[argument]),Some(JavaType::Primitive(PrimitiveType::Boolean)));
+        }
+        assert!(matches!(known_generic_external_method_return_type_for_call(&receiver,"remove",&[JavaType::Unknown("unresolved_call".into())]),Some(JavaType::Unknown(_))));
+    }
+    #[test]
+    fn native_list_index_schema_covers_exact_owners_and_never_foreign_leaf() {
+        for owner in ["List","ArrayList","java.util.List","java.util.ArrayList"] {
+            assert_eq!(known_generic_external_method_return_type_for_call(&list(owner),"indexOf",&[JavaType::String]),Some(JavaType::Primitive(PrimitiveType::Int)));
+        }
+        assert!(known_generic_external_method_return_type_for_call(&list("q.List"),"indexOf",&[JavaType::String]).is_none());
+        assert!(known_generic_external_method_return_type_for_call(&list("q.List"),"remove",&[JavaType::Primitive(PrimitiveType::Int)]).is_none());
+        assert!(known_generic_external_method_return_type_for_call(&list("List"),"lastIndexOf",&[JavaType::String]).is_none(),"no unimplemented lastIndexOf recipe claimed");
+    }
+}
+
+#[cfg(test)]
+mod native_collection_static_remove_contracts {
+    use super::*;
+    fn receiver(owner:&str)->JavaType { JavaType::Named { name:owner.into(),args:vec![JavaType::Named{name:"Integer".into(),args:vec![]}] } }
+    #[test]
+    fn static_collection_receiver_api_distinguishes_list_and_object_only_remove() {
+        for owner in ["List","ArrayList","LinkedList","java.util.List","java.util.LinkedList"] {
+            assert_eq!(native_collection_remove_has_indexed_overload(&receiver(owner)),Some(true));
+            assert_eq!(known_generic_external_method_return_type_for_call(&receiver(owner),"remove",&[JavaType::Primitive(PrimitiveType::Int)]),Some(JavaType::Named{name:"Integer".into(),args:vec![]}));
+        }
+        for owner in ["Collection","Queue","Deque","ArrayDeque","PriorityQueue","Set","java.util.Collection","java.util.Queue","java.util.ArrayDeque","ArrayBlockingQueue","java.util.concurrent.ArrayBlockingQueue"] {
+            assert_eq!(native_collection_remove_has_indexed_overload(&receiver(owner)),Some(false));
+            assert_eq!(known_generic_external_method_return_type_for_call(&receiver(owner),"remove",&[JavaType::Primitive(PrimitiveType::Int)]),Some(JavaType::Primitive(PrimitiveType::Boolean)));
+            assert!(known_generic_external_method_return_type_for_call(&receiver(owner),"indexOf",&[JavaType::String]).is_none());
+        }
+        for owner in ["q.List","q.Queue","java.util.concurrent.Queue","java.util.ArrayBlockingQueue","java.util.IntervalList","UnknownOwner","Map"] {
+            assert_eq!(native_collection_remove_has_indexed_overload(&receiver(owner)),None, "{owner}");
+        }
+    }
+    fn resolved_calls(source:&str,facts:&FactSet,selected_name:&str)->Vec<crate::java_ir::ResolvedCall> {
+        let parsed=crate::parser::parse_java_source(source);assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let result=crate::resolve::resolve_program_with_source_program_and_facts(&parsed.program,parsed.diagnostics,&parsed.program,facts);
+        assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+        let mut calls=vec![];crate::semantic_analysis::walk_program_exprs(&result.program,&mut|expr|if let crate::java_ir::Expr::Call{name,resolved:Some(call),..}=expr {if name==selected_name && call.invocation.is_some() {calls.push(call.clone());}});calls
+    }
+    #[test]
+    fn declared_queue_alias_keeps_boolean_while_actual_linked_list_has_element_result() {
+        let java="import java.util.*;class P{void flag(boolean x){}void item(Integer x){}void q(LinkedList<Integer>x){Queue<Integer>alias=x;flag(alias.remove(0));}void l(LinkedList<Integer>x){item(x.remove(0));}}";
+        let flags=resolved_calls(java,&rust_stdlib_signature_facts(),"flag");
+        let items=resolved_calls(java,&rust_stdlib_signature_facts(),"item");
+        assert_eq!(flags.len(),1);assert_eq!(items.len(),1);
+        assert!(flags[0].invocation.as_ref().unwrap().structurally_valid());
+        assert_eq!(flags[0].arg_coercions[0].actual,JavaType::Primitive(PrimitiveType::Boolean));
+        assert!(items[0].invocation.as_ref().unwrap().structurally_valid());
+        assert!(matches!(&items[0].arg_coercions[0].actual,JavaType::Named{name,..} if name=="Integer"||name=="java.lang.Integer"),"{:?}",items[0]);
+    }
+    #[test]
+    fn source_remove_declaration_and_selected_provider_outrank_builtin_schema() {
+        let source=resolved_calls("class Collection<T>{long remove(int x){return 7L;}}class P{long f(Collection<Integer>x){return x.remove(0);}}",&rust_stdlib_signature_facts(),"remove");
+        assert_eq!(source.len(),1);assert!(source[0].invocation.is_some());assert_eq!(source[0].return_type,JavaType::Primitive(PrimitiveType::Long));
+        let mut facts=rust_stdlib_signature_facts();
+        let mut provider=jdk_instance_api_fact("java.util.Collection","remove",1,JavaType::Primitive(PrimitiveType::Long));provider.provenance=FactProvenance::UserOverride;facts.external_api_effect_facts.push(provider);
+        let calls=resolved_calls("class P{void number(long x){}void f(java.util.Collection<Integer>x){number(x.remove(0));}}",&facts,"number");
+        assert_eq!(calls.len(),1);assert!(calls[0].invocation.as_ref().unwrap().structurally_valid());
+        assert_eq!(calls[0].arg_coercions[0].actual,JavaType::Primitive(PrimitiveType::Long),"a selected explicit provider is not replaced by builtin boolean");
     }
 }

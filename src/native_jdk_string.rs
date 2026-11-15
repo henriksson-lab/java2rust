@@ -11,6 +11,24 @@ pub(crate) struct NativeJdkStringOwner {
     _private: (),
 }
 
+/// A selected crate backend owns its physical representation. A constructor
+/// mapping can supply the type without a direct type-map row; that route is
+/// not a builtin header/layout certificate either.
+pub(crate) fn replacement_backend_selected(owner:&str,facts:&EffectiveFacts<'_>)->bool {
+    let base=facts.base_facts();
+    let direct=base.external_crate_type_mapping_for(owner);
+    let selected_type=facts.external_crate_rust_type_name_for(owner);
+    facts.external_rust_crate_mapping_pack_for_type(owner).is_some()
+        || direct.is_some_and(|mapping|mapping.provenance!=FactProvenance::BuiltinExternalModel)
+        || (direct.is_none() && selected_type.is_some())
+        || (selected_type.is_some() && base.external_crate_constructor_mapping_facts.iter()
+            .filter(|candidate|candidate.rust_type_name.is_some()
+                && candidate.provenance!=FactProvenance::BuiltinExternalModel
+                && crate::facts::external_type_name_matches(&candidate.type_name,owner))
+            .any(|candidate|base.external_crate_constructor_mapping_for(owner,candidate.arg_count)
+                .is_some_and(|selected|selected.rust_type_name.is_some()&&selected.provenance!=FactProvenance::BuiltinExternalModel)))
+}
+
 /// Permission for the existing DEFAULT native owning-header backend, not
 /// merely language String identity. Intrinsic literal identity is separate.
 pub(crate) fn owner(ty: &JavaType, facts: &EffectiveFacts<'_>) -> Option<NativeJdkStringOwner> {
@@ -21,7 +39,8 @@ pub(crate) fn owner(ty: &JavaType, facts: &EffectiveFacts<'_>) -> Option<NativeJ
         JavaType::Named{name,args} if name=="java.lang.String" && args.is_empty()=>{},
         _=>return None,
     }
-    if !facts.allows_platform_hierarchy_fallback("java.lang.String") {return None;}
+    if !facts.allows_platform_hierarchy_fallback("java.lang.String")
+        || replacement_backend_selected("java.lang.String",facts) {return None;}
     if let Some(mapping)=facts.base_facts().external_crate_type_mapping_for("java.lang.String") {
         if mapping.provenance==FactProvenance::UserOverride || mapping.rust_type_name!="JavaString" {return None;}
     }
@@ -143,6 +162,31 @@ mod tests {
         JavaType::Named {
             name: "java.lang.String".into(),
             args: vec![],
+        }
+    }
+    #[test]
+    fn native_jdk_string_selected_pack_and_constructor_backends_veto_default_owner() {
+        use crate::facts::{ExternalLibraryPackFact,ExternalLibraryMode,ExternalApiCoverage,ExternalStringAbi,ExternalCrateConstructorMappingFact};
+        let base=crate::stdlib::rust_stdlib_signature_facts();
+        for constructor in [false,true] {
+            let mut facts=base.clone();
+            if constructor {
+                facts.external_crate_constructor_mapping_facts.push(ExternalCrateConstructorMappingFact{
+                    pack_name:None,type_name:"java.lang.String".into(),arg_count:1,rust_type_name:Some("MappedString".into()),rust_name:"create".into(),provenance:FactProvenance::UserOverride,
+                });
+                assert_eq!(facts.external_crate_rust_type_name_for("java.lang.String"),Some("MappedString"));
+            } else {
+                facts.external_library_packs.push(ExternalLibraryPackFact{
+                    pack_name:"mapped-string".into(),package_prefix:"java.lang.String".into(),mode:ExternalLibraryMode::RustCrateMapping,coverage:ExternalApiCoverage::Mapped,rust_target:Some("mapped_string".into()),string_abi:ExternalStringAbi::Utf16,provenance:FactProvenance::UserOverride,
+                });
+                assert!(facts.external_rust_crate_mapping_pack_for_type("java.lang.String").is_some());
+            }
+            for ty in [JavaType::String,fq()] {
+                assert!(owner(&ty,&EffectiveFacts::new(&base)).is_some());
+                assert!(owner(&ty,&EffectiveFacts::new(&facts)).is_none());
+                assert!(!same_default_backend_owner(&ty,&fq(),&EffectiveFacts::new(&facts)));
+                assert!(projected_slot(&RustSlotShape::for_storage(fq()),&EffectiveFacts::new(&facts)).is_none());
+            }
         }
     }
     #[test]

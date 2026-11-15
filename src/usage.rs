@@ -666,6 +666,8 @@ pub struct MethodUsageFacts {
     // are consumed on entering the callback and cleared before publishing facts.
     callback_value_domains: HashMap<(u8, usize), NativeCallbackValueDomains>,
     active_callback_result: Option<NativeCollectionStorageSlot>,
+    checked_array_callback_results: HashSet<(u8,usize)>,
+    active_checked_array_callback_result: bool,
     source_local_slots: Option<std::sync::Arc<crate::null_diagnostic::SourceLocalSlots>>,
     bindings: HashMap<String, BindingUseFacts>,
     bindings_by_id: HashMap<BindingId, BindingUseFacts>,
@@ -694,6 +696,10 @@ pub struct MethodUsageFacts {
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     native_retained_input_domains:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot, bool, bool)>,
+    // Successful checked array results retain the SAME complete header and
+    // nested domains. Allocation aliasing excludes root null-value flow.
+    native_checked_array_result_aliases:
+        Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     nullable_collection_storage_flows:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     native_collection_retention_requirements: Vec<NativeCollectionStorageSlot>,
@@ -1652,6 +1658,10 @@ impl MethodUsageFacts {
         &self,
     ) -> &[(NativeCollectionStorageSlot, NativeCollectionStorageSlot)] {
         &self.native_collection_storage_flows
+    }
+
+    pub(crate) fn native_checked_array_result_aliases(&self)->&[(NativeCollectionStorageSlot,NativeCollectionStorageSlot)]{
+        &self.native_checked_array_result_aliases
     }
 
     pub(crate) fn native_retained_input_domains(
@@ -3535,6 +3545,13 @@ fn collect_typed_callback_body(
             method,
             receiver,
         } => {
+            // Array allocation and length unboxing are invocation effects,
+            // never effects of evaluating the constructor-reference value.
+            if method == "new" && target.trim_end().ends_with("[]") {
+                graph.callback_adapter_throws.insert(formal.clone());
+                context.consumed_callback_bodies.insert(SourceLambdaBodyKey::Expr(expr));
+                return;
+            }
             if method == "new"
                 && let Some(call) = context
                     .source_symbols
@@ -5204,6 +5221,9 @@ fn analyze_stmt(
         }
         Stmt::Return(Some(expr)) => {
             if let Some(destination) = facts.active_callback_result.clone() {
+                if facts.active_checked_array_callback_result{
+                    record_checked_array_result_storage(expr,destination,facts,current_type,type_env,semantic_facts);
+                }else{
                 record_native_value_domain_storage(
                     expr,
                     destination,
@@ -5212,6 +5232,7 @@ fn analyze_stmt(
                     type_env,
                     semantic_facts,
                 );
+                }
                 analyze_expr(
                     expr,
                     facts,
@@ -6714,6 +6735,13 @@ fn record_native_call_input_domains(
     else {
         return;
     };
+    if crate::call_plan::native_reference_stream_array_generator(expr,&native_storage_type_env(&[expr],facts,owner,types,context),context.facts){
+        let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
+        if let Some(produced)=native_array_generator_result_slot(&args[0],facts,owner,&storage_types,context){
+            if !facts.native_collection_retention_requirements.contains(&produced){facts.native_collection_retention_requirements.push(produced.clone());}
+            record_native_stream_item_domains(receiver,&produced,facts,owner,&storage_types,context);
+        }
+    }
     // Map values views copy the backing map's actual value headers. Seed only
     // the selected native operation; declaration authority is checked later by
     // the signature solver at the exact receiver binding/child path.
@@ -8393,6 +8421,80 @@ fn record_source_header_retention(
     if !retentions.contains(&retention) { retentions.push(retention); }
 }
 
+fn native_array_generator_result_slot(generator:&Expr,facts:&MethodUsageFacts,owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->Option<NativeCollectionStorageSlot>{
+    if let Some(root)=native_collection_storage_slot(generator,facts,owner,types,context){
+        let ty=crate::types::without_nullable(&root.ty);
+        return matches!(ty,JavaType::Named{name,..} if crate::stdlib::canonical_external_receiver_type_key(name)=="IntFunction")
+            .then(||native_functional_value_slot(&root,None,context)).flatten();
+    }
+    let Expr::MethodReference{target,method,receiver}=generator else{return None;};
+    let call=crate::resolve::resolve_source_method_reference_with_receiver(target,receiver.as_deref(),method,
+        &[JavaType::Primitive(crate::java_ir::PrimitiveType::Int)],owner,context.source_symbols.as_ref()?,types,context.facts)?;
+    if !matches!(crate::types::without_nullable(&call.return_type),JavaType::Array(_)){return None;}
+    Some(NativeCollectionStorageSlot{root:NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call.clone())),
+        path:vec![],ty:call.return_type.clone(),root_ty:call.return_type})
+}
+
+fn record_checked_array_header_alias(source:NativeCollectionStorageSlot,target:NativeCollectionStorageSlot,facts:&mut MethodUsageFacts){
+    if !facts.native_checked_array_result_aliases.contains(&(source.clone(),target.clone())){
+        facts.native_checked_array_result_aliases.push((source.clone(),target.clone()));
+    }
+    if !facts.native_collection_retention_requirements.contains(&source){facts.native_collection_retention_requirements.push(source.clone());}
+    if !facts.native_collection_retention_requirements.contains(&target){facts.native_collection_retention_requirements.push(target.clone());}
+    if let (Some(source),Some(target))=(source.child(&[0]),target.child(&[0]))
+        && !matches!(crate::types::without_nullable(&source.ty),JavaType::Primitive(_)|JavaType::Void){
+        facts.nullable_collection_storage_flows.push((source,target));
+    }
+}
+
+fn record_checked_array_result_storage(expr:&Expr,destination:NativeCollectionStorageSlot,facts:&mut MethodUsageFacts,owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>){
+    if expr_is_null_literal(expr){return;} // terminal checks this after invocation
+    if let Expr::Ternary{then_expr,else_expr,..}=expr{
+        record_checked_array_result_storage(then_expr,destination.clone(),facts,owner,types,context);
+        record_checked_array_result_storage(else_expr,destination,facts,owner,types,context);return;
+    }
+    if let Some(source)=native_collection_storage_slot(expr,facts,owner,types,context)
+        && matches!(crate::types::without_nullable(&source.ty),JavaType::Array(_)){
+        record_checked_array_header_alias(source,destination,facts);return;
+    }
+    // A fresh array is non-null; ordinary allocation/default-element facts
+    // remain applicable to its actual checked-result destination.
+    if matches!(expr,Expr::ArrayCreation{..}){
+        record_native_value_domain_storage(expr,destination,facts,owner,types,context);
+    }
+}
+
+fn record_native_stream_item_domains(expr:&Expr,destination:&NativeCollectionStorageSlot,facts:&mut MethodUsageFacts,owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>)->bool{
+    if !crate::call_plan::native_reference_stream_expression(expr,types,context.facts){return false;}
+    let Some(target)=destination.child(&[0]) else{return false;};
+    // External inline factories have no source method-return storage node.
+    // Follow their actual argument producer before considering stored roots.
+    let call=match expr{Expr::Call{receiver:Some(receiver),name,args,resolved,..}=>Some((receiver,name,args,resolved)),_=>None};
+    if !call.is_some_and(|(_,name,_,_)|name=="of"||name=="filter"){
+        let real_root=matches!(expr,Expr::Var(_)|Expr::FieldAccess(_, _))
+            || call.is_some_and(|(_,_,_,resolved)|resolved.as_ref().is_some_and(|call|
+                context.source_symbols.as_ref().is_some_and(|symbols|symbols.has_source_type(&call.declaring_type))));
+        if real_root && let Some(source)=native_collection_storage_slot(expr,facts,owner,types,context).and_then(|root|root.child(&[0])){
+            record_functional_value_domain_transfer(source,target,facts,types,context);return true;
+        }
+        return false;
+    }
+    let Some((receiver,name,args,_))=call else{return false;};
+    if name=="filter"&&args.len()==1{return record_native_stream_item_domains(receiver,destination,facts,owner,types,context);}
+    if name!="of"{return false;}
+    if let [array]=args.as_slice()
+        && matches!(crate::types::without_nullable(&native_storage_expr_type(array,facts,owner,types,context)),JavaType::Array(_)){
+        if let Some(source)=native_collection_storage_slot(array,facts,owner,types,context).and_then(|root|root.child(&[0])){
+            record_functional_value_domain_transfer(source,target,facts,types,context);
+        }else if let Expr::ArrayCreation{initializer:Some(values),..}=array{
+            for value in values{record_native_value_domain_storage(value,target.clone(),facts,owner,types,context);}
+        }
+        return true;
+    }
+    for value in args{record_native_value_domain_storage(value,target.clone(),facts,owner,types,context);}
+    true
+}
+
 fn record_native_value_domain_storage(
     expr: &Expr,
     destination: NativeCollectionStorageSlot,
@@ -8403,6 +8505,40 @@ fn record_native_value_domain_storage(
 ) {
     let destination=physical_raw_storage_destination(destination,facts,context);
     record_native_stream_backing_retention(expr, &destination, facts, owner, types, context);
+
+    // toArray(generator) returns the array actually supplied by the selected
+    // callback. Its null result is checked by the terminal, so transfer the
+    // retained allocation without widening the successful result to Option.
+    if crate::call_plan::native_reference_stream_array_generator(expr,&native_storage_type_env(&[expr],facts,owner,types,context),context.facts)
+        && let Expr::Call{args,..}=expr
+    {
+        let generator=&args[0];
+        let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
+        let produced=native_array_generator_result_slot(generator,facts,owner,&storage_types,context);
+        if let Expr::Lambda{params,body}=generator && params.len()==1{
+            let key=SourceLambdaBodyKey::for_lambda(body).domain_key();
+            facts.checked_array_callback_results.insert(key);
+            facts.callback_value_domains.insert(key,NativeCallbackValueDomains{result:Some(destination.clone()),
+                inputs:vec![JavaType::Primitive(crate::java_ir::PrimitiveType::Int)]});
+        }
+        if !facts.native_collection_retention_requirements.contains(&destination){
+            facts.native_collection_retention_requirements.push(destination.clone());
+        }
+        if let Some(produced)=produced
+            && matches!(crate::types::without_nullable(&produced.ty),JavaType::Array(_))
+            && matches!(crate::types::without_nullable(&destination.ty),JavaType::Array(_))
+        {
+            record_checked_array_header_alias(produced.clone(),destination.clone(),facts);
+            if let Expr::Call{receiver:Some(stream),..}=expr{
+                record_native_stream_item_domains(stream,&produced,facts,owner,&storage_types,context);
+            }
+        }
+    }
+
+    if crate::call_plan::native_reference_stream_array_generator(expr,&native_storage_type_env(&[expr],facts,owner,types,context),context.facts)
+        && let Expr::Call{receiver:Some(stream),..}=expr{
+        record_native_stream_item_domains(stream,&destination,facts,owner,types,context);
+    }
 
     // Native calls have no source method-return node. Their selected physical
     // nullable result still qualifies the destination, including a SAM's
@@ -12497,6 +12633,8 @@ fn analyze_lambda_body(
     source_return_nullability: &HashMap<(String, usize), NullabilityState>,
 ) {
     let previous_result = facts.active_callback_result.take();
+    let previous_checked=facts.active_checked_array_callback_result;
+    facts.active_checked_array_callback_result=facts.checked_array_callback_results.remove(&SourceLambdaBodyKey::for_lambda(body).domain_key());
     let domain = facts
         .callback_value_domains
         .remove(&SourceLambdaBodyKey::for_lambda(body).domain_key());
@@ -12527,6 +12665,9 @@ fn analyze_lambda_body(
     match body {
         LambdaBody::Expr(expr) => {
             if let Some(result) = facts.active_callback_result.clone() {
+                if facts.active_checked_array_callback_result{
+                    record_checked_array_result_storage(expr,result,facts,current_type,&lambda_env,semantic_facts);
+                }else{
                 record_native_value_domain_storage(
                     expr,
                     result,
@@ -12535,6 +12676,7 @@ fn analyze_lambda_body(
                     &lambda_env,
                     semantic_facts,
                 );
+                }
             }
             analyze_expr(
                 expr,
@@ -12572,6 +12714,7 @@ fn analyze_lambda_body(
         restore_binding_use_facts(facts, name, saved);
     }
     facts.active_callback_result = previous_result;
+    facts.active_checked_array_callback_result=previous_checked;
 }
 
 fn record_returned_call_result_use(

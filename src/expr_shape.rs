@@ -1951,15 +1951,7 @@ fn native_stream_shape_contract_overridden(owner: &str, method: &str, arity: usi
         || facts.hierarchy_overrides.iter().any(|row|row.provenance==P::UserOverride && same_owner(&row.type_name))
 }
 
-pub(crate) fn native_array_stream_factory_shape(
-    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
-) -> Option<RustSlotShape> {
-    let Expr::Call { receiver:Some(receiver),name,args,resolved,.. }=expr else{return None;};
-    if name!="stream" || !matches!(args.len(),1|3) {return None;}
-    let facts=ctx.facts?;
-    if resolved.as_ref().is_some_and(|call| call.kind!=crate::java_ir::CallKind::Static
-        || !crate::call_plan::native_static_owner_matches(&call.declaring_type,"Arrays")
-        || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)) {return None;}
+fn selected_native_stream_factory_owner(receiver:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<String>{
     let selected=if let (Some(symbols),Some(physical))=(ctx.source_symbols,ctx.current_type) {
         let scope=ctx.native_type_scope;
         let imports=match scope {Some(scope)=>Some(scope.imports()?),None=>None};
@@ -1968,7 +1960,7 @@ pub(crate) fn native_array_stream_factory_shape(
                 scope.map_or(physical,|scope|scope.lexical_owner),physical,env.type_env(),imports.as_deref().unwrap_or(&[]))?
         }
     }else{
-        let written=match receiver.as_ref(){Expr::Var(name)=>name.clone(),
+        let written=match receiver{Expr::Var(name)=>name.clone(),
             receiver=>crate::stdlib::qualified_static_owner_java_name(receiver)?};
         let root=written.split('.').next()?;
         if env.type_env().local_type(root).is_some() || env.type_env().field_type(root).is_some()
@@ -1978,6 +1970,45 @@ pub(crate) fn native_array_stream_factory_shape(
         env.type_env().static_type_alias(&written).map(str::to_string)
             .or_else(||written.contains('.').then_some(written))?
     };
+    Some(selected)
+}
+
+fn native_reference_stream_of_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShapeContext<'_>)->Option<RustSlotShape>{
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
+    if name!="of" || args.is_empty(){return None;}
+    let facts=ctx.facts?;
+    let owner=selected_native_stream_factory_owner(receiver,env,ctx)?;
+    if !crate::call_plan::native_reference_stream_operation_backend(name,&crate::call_plan::native_reference_stream_argument_types(name,args,env.type_env()),facts)
+        || !crate::call_plan::native_static_owner_matches(&owner,"Stream")
+        || ctx.source_symbols.is_some_and(|symbols|symbols.has_source_type(&owner))
+        || crate::call_plan::java_type_owner_is_parsed_source(&owner,env.type_env(),facts)
+        || native_stream_shape_contract_overridden(&owner,name,args.len(),facts)
+        || resolved.as_ref().is_some_and(|call|call.kind!=crate::java_ir::CallKind::Static
+            || !crate::call_plan::native_static_owner_matches(&call.declaring_type,"Stream")) {return None;}
+    let first=infer_expr_shape_with_context(&args[0],env,ctx);
+    let child=if args.len()==1 && matches!(crate::types::without_nullable(&first.java_ty),JavaType::Array(_)) {
+        crate::shape_projection::indexed_read_shape_for_access_with_effective_facts(&first,
+            &crate::effective_facts::EffectiveFacts::new(facts))?
+    }else{
+        // Exact equal produced carriers need no guessed Java LUB or erased
+        // payload. Heterogeneous factories retain their existing solver path.
+        if args[1..].iter().any(|arg|infer_expr_shape_with_context(arg,env,ctx).java_ty!=first.java_ty){return None;}
+        first
+    };
+    if matches!(crate::types::without_nullable(&child.java_ty),JavaType::Unknown(_)|JavaType::Void){return None;}
+    Some(native_cursor_shape_with_element("java.util.stream.Stream",child))
+}
+
+pub(crate) fn native_array_stream_factory_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver:Some(receiver),name,args,resolved,.. }=expr else{return None;};
+    if name!="stream" || !matches!(args.len(),1|3) {return None;}
+    let facts=ctx.facts?;
+    if resolved.as_ref().is_some_and(|call| call.kind!=crate::java_ir::CallKind::Static
+        || !crate::call_plan::native_static_owner_matches(&call.declaring_type,"Arrays")
+        || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)) {return None;}
+    let selected=selected_native_stream_factory_owner(receiver,env,ctx)?;
     if !crate::call_plan::native_static_owner_matches(&selected,"Arrays")
         // `selected` is already the lexical TYPE declaration identity. Do
         // not remap a real short source key through an unrelated env alias
@@ -2027,6 +2058,7 @@ pub(crate) fn native_owned_stream_stage_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprS
         || resolved.as_ref().is_some_and(|call|call.kind!=crate::java_ir::CallKind::Instance
             || !crate::call_plan::native_static_owner_matches(&call.declaring_type,
                 &crate::stdlib::canonical_external_receiver_type_key(owner))) {return None;}
+    if primitive.is_none()&&!crate::call_plan::native_reference_stream_operation_backend(name,&crate::call_plan::native_reference_stream_argument_types(name,args,env.type_env()),facts){return None;}
     if name=="distinct" && !crate::stream::native_integral_stream_type(ty){return None;}
     let result=match name.as_str(){
         "mapToInt"|"map_to_int"=>Some("java.util.stream.IntStream"),
@@ -2034,8 +2066,14 @@ pub(crate) fn native_owned_stream_stage_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprS
         "mapToDouble"|"map_to_double"=>Some("java.util.stream.DoubleStream"),
         "filter"|"distinct"=>None,
         "map" if primitive.is_some()=>None,
-        // Reference map's result needs its existing solved callback domain;
-        // never infer a primitive stream from an unboxed physical item.
+        "map" => {
+            if !crate::call_plan::native_reference_stream_operation_backend(name,&crate::call_plan::native_reference_stream_argument_types(name,args,env.type_env()),facts){return None;}
+            let input=crate::shape_projection::native_collection_stored_child_shape(&parent,0,facts,ctx.representations?)?;
+            let child=single_input_callback_produced_shape(&args[0],&input,env,ctx)?;
+            // A reference Stream remains a reference stream even when a
+            // producer scalarizes the actual callback's logical boxed value.
+            return Some(native_cursor_shape_with_element(owner,child));
+        },
         _=>return None,
     };
     if let Some(owner)=result{
@@ -2049,6 +2087,53 @@ pub(crate) fn native_owned_stream_stage_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprS
     Some(parent)
 }
 
+/// The selected mapper's produced carrier, independent of a terminal's
+/// destination. No destination array or expected result invents this shape.
+pub(crate) fn single_input_callback_produced_shape(
+    callback:&Expr,input:&RustSlotShape,env:&ShapeEnv,ctx:ExprShapeContext<'_>,
+)->Option<RustSlotShape>{
+    use crate::java_ir::LambdaBody;
+    let facts=ctx.facts?;
+    let mut output=match callback {
+        Expr::Lambda{params,body} if params.len()==1=>{
+            let mut locals=env.clone();
+            locals.insert_local_shape(params[0].name.clone(),input.clone());
+            if params[0].source_name!=params[0].name {
+                locals.insert_local_shape(params[0].source_name.clone(),input.clone());
+            }
+            match body {
+                LambdaBody::Expr(value)=>infer_expr_shape_with_context(value,&locals,ctx),
+                LambdaBody::Block(body)=>{
+                    let [Stmt::Return(Some(value))]=body.statements.as_slice() else{return None;};
+                    infer_expr_shape_with_context(value,&locals,ctx)
+                }
+            }
+        },
+        Expr::MethodReference{target,method,receiver}=>{
+            if method=="new" {
+                let constructor=ctx.source_symbols?.constructor_reference_with_input_types(
+                    target,&[input.nominal_java_type().clone()],ctx.current_type.unwrap_or_default(),env.type_env(),facts)?;
+                value_shape_or_conservative(ctx,constructor.constructed_type)
+            }else if let Some(call)=ctx.source_symbols.and_then(|symbols|
+                crate::resolve::resolve_source_method_reference_with_receiver(target,receiver.as_deref(),method,
+                    &[input.nominal_java_type().clone()],ctx.current_type.unwrap_or_default(),symbols,env.type_env(),facts)) {
+                ctx.signatures.and_then(|signatures|resolved_call_return_shape_by_java_key(
+                    &call,method,1,signatures,ctx.representations,ctx.facts))
+                    .unwrap_or_else(||value_shape_or_conservative(ctx,call.return_type.clone()))
+            }else{
+                crate::method_reference_shape::infer_single_input_method_reference_output_shape_with_context(
+                    target,method,input,env.type_env(),facts)?
+            }
+        },
+        Expr::Cast{expr,..}=>return single_input_callback_produced_shape(expr,input,env,ctx),
+        _=>return None,
+    };
+    if matches!(crate::types::without_nullable(&output.java_ty),JavaType::Unknown(_)|JavaType::Void){return None;}
+    output.ownership=OwnershipShape::Owned;
+    output.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    Some(output)
+}
+
 fn infer_expr_shape_with_context_and_external_index(
     expr: &Expr,
     env: &ShapeEnv,
@@ -2056,6 +2141,7 @@ fn infer_expr_shape_with_context_and_external_index(
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
     if let Some(shape)=native_array_stream_factory_shape(expr,env,ctx)
+        .or_else(||native_reference_stream_of_shape(expr,env,ctx))
         .or_else(||native_owned_stream_stage_shape(expr,env,ctx)) {return shape;}
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr
         && matches!(name.as_str(), "get" | "getAsInt" | "getAsLong" | "getAsDouble") && args.is_empty()

@@ -172,6 +172,40 @@ where T: Clone + 'static, B: JavaArrayReadInput<T> + 'static {
     )
 }
 
+/// The operation view already owns its Java header-copy codec. Fetch each
+/// reference at traversal time; an erased Box payload needs no Clone bound.
+pub fn java_owned_traversal_from_reference_array<V: JavaReferenceArrayAccess>(
+    values: V,
+) -> JavaLocalStreamTraversal<Option<Box<dyn std::any::Any>>> {
+    let length = values.length();
+    let position = std::rc::Rc::new(std::cell::Cell::new(0_i32));
+    let size_position = position.clone();
+    let advance_position = position.clone();
+    let advance_values = values.clone();
+    JavaLocalStreamTraversal::from_operations(
+        0x4450,
+        move || Ok(Some(i64::from(length - size_position.get()))),
+        move |sink| {
+            let index = advance_position.get();
+            if index == length {
+                return Ok(false);
+            }
+            advance_position.set(index + 1);
+            let value = advance_values.get_result(index)?;
+            sink.accept_result(value)?;
+            Ok(true)
+        },
+        move |sink| {
+            let start = position.replace(length);
+            for index in start..length {
+                let value = values.get_result(index)?;
+                sink.accept_result(value)?;
+            }
+            Ok(())
+        },
+    )
+}
+
 // Cache complete wrappers, not identity-only relabels. A retained callback
 // keeps its original downstream and per-wrapper delivery state. The small
 // guard covers only native allocation/header copies, never Java callbacks.

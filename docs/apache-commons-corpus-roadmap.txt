@@ -1,3 +1,48 @@
+2026-11-15 CURRENT CORPUS CHECKPOINT — GENERIC/ARRAY/CLI/CARRIER BATCH VERIFIED; ALL EIGHT INCOMPLETE.
+
+This checkpoint promotes exactly 50 source/test paths (21 changed/29 added)
+over 340c5b6, with no deletions/dependency/runtime-asset changes. A552 PLAN and
+PROMOTION-RECEIPT bind exact hashes. Scratch, pins and generated bodies are not
+committed. HANDOVER records full producer hashes and bounded behavior/limits.
+The A554 original-scope/local-ID kernel remains a separate unpromoted candidate.
+
+Selected generic/capture result and array-factory receipts preserve caller,
+producer and callback carrier/alias/error contracts. Completed optional/header
+recovery and nullable loans preserve original ownership and exception completion.
+Native String array aliases, Iterator schemas and selected List remove overloads
+are retained.
+Real CLI facade ingestion supplies exact logical descriptors to native widening;
+SOURCE/user authority and ambiguous physical recipes still veto unsupported joins.
+
+Actual frozen A537 source 3314 / OPT1 eb6ca43b +pairedrlib1a2480df passes focused
+35BIN/189library/2runtime; actual A539 692 =691 PASS+one named historicignore.
+A549 freshly passes all 61 runtime cases / 26 hosts / 113 commands with full guards,
+cleanup/reaping and 226 successful response acknowledgments. Pilot gives no credit.
+A541 fresh seven Numbers gates pass 5199 rows plus full Fraction 17 translation:
+Gamma 361,Combinatorics 1837,Field 121,Core 2,Fraction 1560,BigFraction 1318.
+POSTSEAL SHA2a78704ad4335458a34ce89a5a46d797a40c4b3b90fded8fedaeb0fb142e3473.
+No source/policy/oracle/tolerance/authority weakening; Field alone retains its
+existing child-only TYPE overlay. This is maintained preservation, not all eight.
+
+Current CLI A545 on eb6ca43b remains full 26 gen0/Rust 73/invalid 3/noop 3, not
+accepted. CSV A535 gen2/Rust 15 is an older-producer failure without Rust 32parity.
+Codec A519 full 80+128 gen 10 / Rust 354 is also historical. Other RNG/Lang/Text/IO
+counts retain their original producer labels until freshly measured.
+
+Separate A554 source35d6/3316 passes fresh 346LIB+ 35 BIN+ 2 RT and builds actual
+OPT1 aee54431/paired rlib 58fe89b4. A556 all 4 unchanged Context variants pass
+strict Java and emission with exact matching source formals. Full Rust/Codec/API
+acceptance is unproved. Next diagnostic scopes on that producer are RNG full 9
+(A557) and Codec full 80/resources128 (NEW post-promotion metadata successor to
+A558; its fixed old Main census cannot survive this commit). Preserve all gates.
+
+Keep exact CLI26/RNG9/Gamma47+client48/Combi57+client58/Codec80+128 resources/
+Lang249 ISO-8859-1/Text353 ISO-8859-1 with actual Lang 3.14/IO253 UTF8 scope.
+All eight goal remains active/incomplete. Statistics/Jahmm remain paused. Architectural
+whole-path audits and actual fresh measurements govern the next fix batches.
+
+PREVIOUS CHECKPOINTS — historical evidence and continuing constraints follow.
+
 2026-11-15 CURRENT CORPUS CHECKPOINT — VERIFIED CALLBACK/CLASS-VIEW BATCH; ALL8 INCOMPLETE.
 
 This commit promotes exactly66 A475 code/test paths over Main3cc5acc, plus the existing marker-test constructor ABI update, with no

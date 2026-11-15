@@ -360,6 +360,19 @@ pub enum RustExprShape {
     /// A completed Java value whose operand effects have already been lowered.
     /// It is not a Rust Result, even if evaluating its operands can throw.
     PlainValue,
+    /// Original operand whose callable error context has already been chosen.
+    /// Null-conversion rewriting may complete typed pending adapter checks,
+    /// but must not enter producer calls or their deferred callbacks. This is
+    /// not a Result discharge or PlainValue admission; uncaught recovery may
+    /// still rewrite caller-owned Try nodes, never deferred Closure bodies.
+    CompletedConversionOperand,
+    /// Exact optional-unwrapping operation created by a value-conversion recipe.
+    /// It may still need the caller's Java NPE policy after another conversion.
+    ConversionNullCheck,
+    /// Adapter code created by the conversion engine after its original input
+    /// was enclosed in CompletedConversionOperand. Unlike PlainValue, this
+    /// records ownership of the adapter shell, not its Rust value ABI.
+    ConversionValueShell,
     /// A slot conversion completed without producing a more specific view.
     ///
     /// This carries the resulting `RustSlotShape` so a later (for example,
@@ -409,6 +422,7 @@ impl RustExpr {
                 ..
             } => true,
             Self::Grouped(expr)
+            | Self::WithRuntime { expr, .. }
             | Self::Cast { expr, .. }
             | Self::Unary { expr, .. }
             | Self::PostfixComment { expr, .. }
@@ -539,10 +553,10 @@ impl RustExpr {
                 // around its payload. Keep that independent producer witness
                 // inside the new family; the new `actual` still owns the slot.
                 previous @ RustExpr::Shaped { shape: previous_shape, .. }
-                    if matches!(previous_shape,
-                        RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)
-                        && !matches!(shape,
-                            RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered) => previous,
+                    if (matches!(previous_shape, RustExprShape::CompletedConversionOperand | RustExprShape::ConversionValueShell | RustExprShape::ConversionNullCheck)
+                        && shape != previous_shape)
+                        || (matches!(previous_shape, RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)
+                            && !matches!(shape, RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered)) => previous,
                 RustExpr::Shaped { expr, .. } => *expr,
                 other => other,
             }),
@@ -552,6 +566,7 @@ impl RustExpr {
     /// The slot shape the last adapter produced, if it recorded one.
     pub fn recorded_slot_shape(&self) -> Option<&crate::slot_shape::RustSlotShape> {
         match self {
+            RustExpr::Shaped { shape: RustExprShape::CompletedConversionOperand, expr, .. } => expr.recorded_slot_shape(),
             RustExpr::Shaped { actual, .. } => actual.as_deref(),
             RustExpr::WithRuntime { expr, .. } => expr.recorded_slot_shape(),
             _ => None,
@@ -565,6 +580,7 @@ impl RustExpr {
     /// back rather than as a negative answer.
     pub fn recorded_shape(&self) -> Option<RustExprShape> {
         match self {
+            RustExpr::Shaped { shape: RustExprShape::CompletedConversionOperand, expr, .. } => expr.recorded_shape(),
             RustExpr::Shaped { shape, .. } => Some(*shape),
             RustExpr::WithRuntime { expr, .. } => expr.recorded_shape(),
             _ => None,

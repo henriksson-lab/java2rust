@@ -1721,6 +1721,22 @@ fn enrich_external_pack_facade_abi(
             &effect.method_name,
             effect.arg_count,
         );
+        // Mapping rows currently identify owner/name/arity, not the Java
+        // declaration descriptor. Distinct recipes at the selected provider
+        // level cannot certify a typed overload even if legacy lookup picks
+        // one. Retain the legacy arity ABI but grant no new widening proof.
+        let descriptor_is_unique = mapping.is_none_or(|selected| {
+            facts
+                .external_crate_api_mapping_facts
+                .iter()
+                .filter(|candidate| {
+                    candidate.receiver_type == selected.receiver_type
+                        && candidate.method_name == selected.method_name
+                        && candidate.arg_count == selected.arg_count
+                        && candidate.provenance == selected.provenance
+                })
+                .all(|candidate| candidate.rust_name == selected.rust_name)
+        });
         let rust_name = mapping
             .map(|mapping| mapping.rust_name.clone())
             .unwrap_or_else(|| {
@@ -1768,6 +1784,7 @@ fn enrich_external_pack_facade_abi(
             &abi,
             &owner,
             &rust_name,
+            descriptor_is_unique,
         );
         append_facade_method_abi_facts(facts, &effect, &abi);
         append_facade_argument_abi_facts(
@@ -1912,22 +1929,34 @@ fn append_facade_structured_method_abi_fact(
     abi: &FacadeFnAbi,
     owner: &str,
     rust_name: &str,
+    descriptor_is_unique: bool,
 ) {
     let Some(receiver_type) = effect.receiver_type.as_deref() else {
         return;
     };
     let arg_count = effect.arg_count.unwrap_or(abi.params.len());
-    if facts
-        .facade_abi_for_external_method(receiver_type, &effect.method_name, arg_count)
-        .is_some()
-    {
+    if arg_count != abi.params.len() {
         return;
     }
-    let key = new_java2rust::facts::CallableKey::method(
+    // Preserve the Java declaration descriptor supplied by this SAME effect.
+    // The observed Rust parameter spelling describes the physical carrier,
+    // not the Java overload's logical parameter type.
+    let params = match &effect.parameter_patterns {
+        Some(params) if params.len() == arg_count => {
+            if descriptor_is_unique {
+                params.clone()
+            } else {
+                vec![new_java2rust::facts::TypePattern::Any; arg_count]
+            }
+        }
+        Some(_) => return, // malformed declaration is not arity-only evidence
+        None => vec![new_java2rust::facts::TypePattern::Any; arg_count],
+    };
+    let key = new_java2rust::facts::CallableKey::method_with_params(
         receiver_type.to_string(),
         effect.method_name.clone(),
         new_java2rust::facts::Staticness::Unknown,
-        arg_count,
+        params,
     );
 
     let Some(return_type) = abi.return_type.as_deref() else {
@@ -1937,23 +1966,37 @@ fn append_facade_structured_method_abi_fact(
     let borrow_source = return_slot
         .contains_shared_borrow()
         .then_some(new_java2rust::facts::BorrowSource::Receiver);
-    facts
-        .facade_abi_facts
-        .push(new_java2rust::facts::FacadeAbiFact {
-            key,
-            rust_path: format!("{crate_name}::{owner}::{rust_name}"),
-            receiver: facade_receiver_abi(abi.receiver),
-            args: abi
-                .params
-                .iter()
-                .map(|param| new_java2rust::facts::facade_slot_for_rust_type(param))
-                .collect(),
-            return_slot,
-            result: facade_result_abi(return_type),
-            borrow_source,
-            borrowed_return_recovery: None,
-            provenance: new_java2rust::facts::FactProvenance::ExternalLibraryPack,
-        });
+    let candidate = new_java2rust::facts::FacadeAbiFact {
+        key,
+        rust_path: format!("{crate_name}::{owner}::{rust_name}"),
+        receiver: facade_receiver_abi(abi.receiver),
+        args: abi
+            .params
+            .iter()
+            .map(|param| new_java2rust::facts::facade_slot_for_rust_type(param))
+            .collect(),
+        return_slot,
+        result: facade_result_abi(return_type),
+        borrow_source,
+        borrowed_return_recovery: None,
+        provenance: new_java2rust::facts::FactProvenance::ExternalLibraryPack,
+    };
+    // Deduplicate this exact declaration and recipe, never all overloads with
+    // the same arity. Preserve explicit higher-authority declarations. Keep
+    // conflicting pack recipes observable so the selected logical/physical
+    // join refuses them instead of silently adopting the first observation.
+    if facts.facade_abi_facts.iter().any(|existing| {
+        existing.key == candidate.key
+            && (existing == &candidate
+                || matches!(
+                    existing.provenance,
+                    new_java2rust::facts::FactProvenance::UserOverride
+                        | new_java2rust::facts::FactProvenance::ParsedSource
+                ))
+    }) {
+        return;
+    }
+    facts.facade_abi_facts.push(candidate);
 }
 
 fn facade_receiver_abi(receiver: FacadeFnReceiver) -> new_java2rust::facts::ReceiverAbi {
@@ -3881,3 +3924,7 @@ mod per_source_cli_input_contracts {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "cli_typed_facade_ingestion_tests.rs"]
+mod cli_typed_facade_ingestion_contracts;

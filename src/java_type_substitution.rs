@@ -730,6 +730,17 @@ fn stmt(statement: &mut Stmt, substitutions: &Substitutions, values: &crate::typ
 }
 
 fn invocation(receipt:&mut SelectedInvocation, substitutions:&Substitutions, values:&crate::types::TypeEnv){
+    let filtered: Substitutions = substitutions.iter().filter(|(name,_)| !receipt.capture.as_ref().is_some_and(|capture| capture.rows.iter().any(|row| row.id==**name))).map(|(n,t)|(n.clone(),t.clone())).collect();
+    let substitutions = &filtered;
+    if let Some(capture) = &mut receipt.capture {
+        for row in &mut capture.rows {
+            ty(&mut row.original,substitutions); ty(&mut row.upper,substitutions);
+            if let Some(lower) = &mut row.lower { ty(lower,substitutions); }
+        }
+        for actual in &mut capture.semantic_actuals { ty(actual,substitutions); }
+        for (_,value) in &mut capture.semantic_substitutions { ty(value,substitutions); }
+    }
+
     // The declaration/binder identities remain the original frame; only the
     // controlled owner/runtime view is substituted alongside legacy fields.
     for (_,value) in receipt.owner_substitutions.iter_mut().chain(&mut receipt.substitutions).chain(&mut receipt.caller_type_param_bounds){ty(value,substitutions);}
@@ -918,6 +929,15 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &crate::types::
         } => {
             if let Some(receiver) = receiver {
                 expr(receiver, substitutions, values);
+            }
+            // An array constructor-reference target is unambiguously TYPE
+            // syntax. Carry the same scoped binder substitution as ArrayCreation;
+            // a same-spelled source class must not capture an alpha-renamed T.
+            if method == "new" && target.trim_end().ends_with("[]") {
+                let mut array = crate::parser::parse_hierarchy_type(target);
+                ty(&mut array, substitutions);
+                *target = java_type_text(&array);
+                return;
             }
             let original_named=substitutions.keys().any(|key|key.starts_with(ORIGINAL_NAMED_TYPE));
             let value_prefix=original_named&&target.split_once('.').is_some_and(|(head,_)|values.method_reference_value_binding(head,true).is_some());

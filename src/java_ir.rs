@@ -414,10 +414,79 @@ pub struct InvocationDeclaration {
     pub type_param_bounds: Vec<Option<JavaType>>,
 }
 
+/// Invocation-local logical capture, retained independently of the restored ABI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvocationCaptureRow {
+    pub id: String,
+    pub actual_index: usize,
+    pub type_argument_index: usize,
+    pub original: JavaType,
+    pub upper: JavaType,
+    pub lower: Option<JavaType>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvocationCaptureEvidence {
+    pub rows: Vec<InvocationCaptureRow>,
+    pub semantic_actuals: Vec<JavaType>,
+    pub semantic_substitutions: Vec<(String, JavaType)>,
+}
+
+impl InvocationCaptureEvidence {
+    pub(crate) fn restore(&self, ty: &JavaType) -> JavaType {
+        match ty {
+            JavaType::Named { name, args } if args.is_empty() => self.rows.iter().find(|row| row.id == *name)
+                .map_or_else(|| ty.clone(), |row| row.original.clone()),
+            JavaType::Named { name, args } => JavaType::Named { name: name.clone(), args: args.iter().map(|a| self.restore(a)).collect() },
+            JavaType::Array(t) => JavaType::Array(Box::new(self.restore(t))),
+            JavaType::Nullable(t) => JavaType::Nullable(Box::new(self.restore(t))),
+            JavaType::Wildcard(Some(WildcardBound::Extends(t))) => JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(self.restore(t))))),
+            JavaType::Wildcard(Some(WildcardBound::Super(t))) => JavaType::Wildcard(Some(WildcardBound::Super(Box::new(self.restore(t))))),
+            JavaType::Intersection(ts) => JavaType::Intersection(ts.iter().map(|t| self.restore(t)).collect()),
+            _ => ty.clone(),
+        }
+    }
+
+    pub(crate) fn matches_public(&self, receipt: &SelectedInvocation) -> bool {
+        if self.rows.is_empty() || self.semantic_actuals.len() != receipt.argument_coercions.len() { return false; }
+        let mut ids = std::collections::HashSet::new();
+        let mut coordinates = std::collections::HashSet::new();
+        for row in &self.rows {
+            if !ids.insert(&row.id) || !coordinates.insert((row.actual_index, row.type_argument_index))
+                || receipt.declaration.type_params.contains(&row.id) || receipt.declaration.owner_type_params.contains(&row.id)
+                || !matches!(row.original, JavaType::Wildcard(_)) { return false; }
+            let expected_lower = match &row.original {
+                JavaType::Wildcard(Some(WildcardBound::Super(bound))) => Some(bound.as_ref()),
+                _ => None,
+            };
+            if row.lower.as_ref() != expected_lower { return false; }
+            let Some(JavaType::Named { args, .. }) = self.semantic_actuals.get(row.actual_index) else { return false; };
+            if args.get(row.type_argument_index) != Some(&JavaType::Named { name: row.id.clone(), args: vec![] }) { return false; }
+            let Some((_, bound)) = receipt.caller_type_param_bounds.iter().find(|(n,_)| n == &row.id) else { return false; };
+            if *bound != self.restore(&row.upper) { return false; }
+        }
+        let mut expected_semantic = receipt.argument_coercions.iter().map(|e| e.actual.clone()).collect::<Vec<_>>();
+        let wildcard_coordinates = receipt.argument_coercions.iter().enumerate().flat_map(|(actual, e)| {
+            let args = match &e.actual { JavaType::Named { args, .. } => args.as_slice(), _ => &[] };
+            args.iter().enumerate().filter_map(move |(arg, ty)| matches!(ty, JavaType::Wildcard(_)).then_some((actual, arg)))
+        }).collect::<std::collections::HashSet<_>>();
+        if wildcard_coordinates != coordinates { return false; }
+        for row in &self.rows {
+            let JavaType::Named { args, .. } = &mut expected_semantic[row.actual_index] else { return false; };
+            if args.get(row.type_argument_index) != Some(&row.original) { return false; }
+            args[row.type_argument_index] = JavaType::Named { name: row.id.clone(), args: vec![] };
+        }
+        if expected_semantic != self.semantic_actuals { return false; }
+        self.semantic_actuals.iter().zip(&receipt.argument_coercions).all(|(semantic, public)| self.restore(semantic) == public.actual)
+            && self.semantic_substitutions.iter().map(|(n,t)| (n.clone(),self.restore(t))).collect::<Vec<_>>() == receipt.substitutions
+    }
+}
+
 /// Resolution proof for a source callable. Native/synthetic calls carry None.
 /// Declaration formals remain separate from invocation inference and ABI slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedInvocation {
+    pub capture: Option<InvocationCaptureEvidence>,
     pub validation_error: Option<String>,
     pub pending_poly_arguments: Vec<usize>,
     pub caller_type_param_bounds: Vec<(String, JavaType)>,
@@ -438,6 +507,7 @@ pub struct SelectedInvocation {
 
 impl SelectedInvocation {
     pub fn structurally_valid(&self) -> bool {
+        if self.capture.as_ref().is_some_and(|capture| !capture.matches_public(self)) { return false; }
         if self.validation_error.is_some() || !self.pending_poly_arguments.is_empty()
             || self.argument_targets.len()!=self.argument_coercions.len() { return false; }
         if !self.argument_coercions.iter().enumerate().all(|(i,e)|e.arg_index==i && e.target==self.argument_targets[i]) {return false;}

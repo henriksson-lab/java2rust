@@ -213,8 +213,70 @@ fn caller_reference_binder_target(target:&JavaType,scope:&TypeEnv,symbols:&Progr
     symbols.source_type_kind(owner).is_some() || native_object_target(owner,symbols,facts)
 }
 
+// This is a logical reference proof for a real scoped capture, not a spelling
+// heuristic or permission to emit a native body. Reuse selected backend models.
+fn capture_reference_upper(ty: &JavaType, scope: &TypeEnv, symbols: &ProgramSymbols, facts: &FactSet, visiting: &mut HashSet<String>) -> bool {
+    match ty {
+        JavaType::Nullable(inner) => capture_reference_upper(inner,scope,symbols,facts,visiting),
+        JavaType::String => crate::native_jdk_string::owner(ty,&crate::effective_facts::EffectiveFacts::new(facts)).is_some(),
+        JavaType::Array(inner) => match inner.as_ref() {
+            JavaType::Primitive(_) => true,
+            _ => capture_reference_upper(inner,scope,symbols,facts,visiting),
+        },
+        JavaType::Named { name, .. } => {
+            if scope.is_type_parameter_name(name) {
+                if !visiting.insert(name.clone()) { return false; }
+                let proved=scope.type_param_bound(name).is_some_and(|bound| capture_reference_upper(bound,scope,symbols,facts,visiting));
+                visiting.remove(name); return proved;
+            }
+            symbols.source_type_kind(name).is_some()
+                || (allows_native_owner(name,symbols,facts)
+                    && (crate::effective_facts::EffectiveFacts::new(facts).native_shared_reference_carrier(ty)
+                        || crate::native_jdk_string::owner(ty,&crate::effective_facts::EffectiveFacts::new(facts)).is_some()))
+        }
+        _ => false,
+    }
+}
+
+fn capture_argument_conversion(actual: &JavaType, target: &JavaType, scope: &TypeEnv, symbols: &ProgramSymbols, facts: &FactSet) -> Result<Option<(OverloadArgumentConversion,u32)>,String> {
+    let JavaType::Named { name, args }=target else { return Ok(None); };
+    if !args.is_empty() || !scope.is_inference_capture(name) || symbols.source_type_kind(name).is_some() { return Ok(None); }
+    if matches!(actual,JavaType::Unknown(kind) if kind=="null") {
+        return Ok(scope.type_param_bound(name).is_some_and(|upper| capture_reference_upper(upper,scope,symbols,facts,&mut HashSet::new()))
+            .then_some((OverloadArgumentConversion::NullToReference,30)));
+    }
+    // Java nullability metadata does not unbox or dereference an owning header.
+    let mut actual=actual;
+    while let JavaType::Nullable(inner)=actual {
+        if matches!(inner.as_ref(),JavaType::Primitive(_)|JavaType::Void|JavaType::Unknown(_)) { return Ok(None); }
+        actual=inner;
+    }
+    if actual==target { return Ok(Some((OverloadArgumentConversion::ReferenceWidening,10))); }
+    let mut destination=target;
+    let mut visited=HashSet::new();
+    while let JavaType::Named { name, args }=destination {
+        if !args.is_empty() || !scope.is_inference_capture(name) { break; }
+        if !visited.insert(name.clone()) { return Err("recursive invocation capture lower bound".into()); }
+        let Some(lower)=scope.inference_capture_lower_bound(name) else { return Ok(None); };
+        if actual==lower { return Ok(Some((OverloadArgumentConversion::ReferenceWidening,10))); }
+        destination=lower;
+    }
+    let converted=argument_conversion(actual,destination,scope,symbols,facts)?;
+    Ok(match converted {
+        Some((OverloadArgumentConversion::Exact|OverloadArgumentConversion::ReferenceWidening,score)) => Some((OverloadArgumentConversion::ReferenceWidening,score.max(10))),
+        Some((OverloadArgumentConversion::Boxing|OverloadArgumentConversion::BoxingWidening,score)) => Some((OverloadArgumentConversion::BoxingWidening,score)),
+        // Unknown/generic guesses and unboxing never prove a capture write.
+        _ => None,
+    })
+}
+
 fn argument_conversion(actual:&JavaType,target:&JavaType,scope:&TypeEnv,symbols:&ProgramSymbols,facts:&FactSet)->Result<Option<(OverloadArgumentConversion,u32)>,String>{
     if actual==target{return Ok(Some((OverloadArgumentConversion::Exact,0)))}
+    let mut reference_target=target;
+    while let JavaType::Nullable(inner)=reference_target { reference_target=inner; }
+    if matches!(reference_target,JavaType::Named{name,args} if args.is_empty() && scope.is_inference_capture(name)) {
+        return capture_argument_conversion(actual,reference_target,scope,symbols,facts);
+    }
     if matches!(actual,JavaType::Unknown(kind)if kind=="null")
         && caller_reference_binder_target(target,scope,symbols,facts)
     {
@@ -223,10 +285,17 @@ fn argument_conversion(actual:&JavaType,target:&JavaType,scope:&TypeEnv,symbols:
         // replacing it by its upper bound or reopening generic inference.
         return Ok(Some((OverloadArgumentConversion::NullToReference,30)));
     }
-    if let (JavaType::Unknown(kind),JavaType::Named{..})=(actual,target) {
-        if kind=="lambda"||kind=="method_reference" {
-            return Ok(sam(target,symbols,facts).map(|_|(if kind=="lambda"{OverloadArgumentConversion::LambdaToFunctionalInterface}else{OverloadArgumentConversion::MethodReferenceToFunctionalInterface},20)));
+    if let JavaType::Unknown(kind)=actual && (kind=="lambda"||kind=="method_reference") {
+        if sam(target,symbols,facts).is_some() {
+            return Ok(Some((if kind=="lambda" {OverloadArgumentConversion::LambdaToFunctionalInterface}
+                else {OverloadArgumentConversion::MethodReferenceToFunctionalInterface},20)));
         }
+        if constructor_owner_inference::definitely_nonfunctional(target,symbols)
+            || (!matches!(target,JavaType::Named{name,..}if symbols.source_type_kind(name).is_some())
+                && crate::native_jdk_string::owner(target,&crate::effective_facts::EffectiveFacts::new(facts)).is_some()) {
+            return Ok(None);
+        }
+        return Err("unproven functional target for poly argument".into());
     }
     if let JavaType::Named{name,args}=target && let Some(projected)=reference_projection(actual,name,symbols,facts)? {
         return Ok(projection_arguments_fit(&projected,args,symbols,facts).then_some((OverloadArgumentConversion::ReferenceWidening,10)));
@@ -247,9 +316,44 @@ fn argument_conversion(actual:&JavaType,target:&JavaType,scope:&TypeEnv,symbols:
 #[path="resolve_null_caller_tests.rs"]
 mod null_caller_contracts;
 
+#[derive(Clone, Copy)]
+struct MethodInference<'a> {
+    result: &'a JavaType,
+    expected: Option<&'a JavaType>,
+    expressions: Option<(&'a [Expr], &'a str)>,
+    final_inference: bool,
+}
+
+// One authority for both early proper-slot refutations and completed evidence.
+// Early callers may use a proved mismatch, but never turn an unproved result
+// into applicability or discard that uncertain declaration.
+fn invocation_argument_conversion(index: usize, actual: &JavaType, target: &JavaType, scope: &TypeEnv, symbols: &ProgramSymbols, facts: &FactSet, phase: InvocationPhase) -> Result<Option<OverloadArgumentConversion>, String> {
+    if !scoped_argument_compatible(actual,target,scope,symbols,facts)? { return Ok(None); }
+    let Some((conversion,_))=argument_conversion(actual,target,scope,symbols,facts)? else { return Ok(None); };
+    if matches!(conversion,OverloadArgumentConversion::UnknownFallback|OverloadArgumentConversion::GenericInference) {
+        return Err(format!("unproven invocation applicability at argument {index}: {conversion:?}"));
+    }
+    if phase==InvocationPhase::StrictFixed && matches!(conversion,OverloadArgumentConversion::Boxing|OverloadArgumentConversion::Unboxing|OverloadArgumentConversion::BoxingWidening) { return Ok(None); }
+    if matches!(conversion,OverloadArgumentConversion::Unboxing) && scope_upper(actual,scope,0)?!=*actual {
+        return Err("unproven caller-bound unboxing storage projection".into());
+    }
+    Ok(Some(conversion))
+}
+
+fn contains_unproved_argument_type(ty: &JavaType) -> bool {
+    match ty {
+        JavaType::Unknown(_) => true,
+        JavaType::Named { args, .. } | JavaType::Intersection(args) => args.iter().any(contains_unproved_argument_type),
+        JavaType::Array(inner) | JavaType::Nullable(inner)
+            | JavaType::Wildcard(Some(WildcardBound::Extends(inner) | WildcardBound::Super(inner))) => contains_unproved_argument_type(inner),
+        _ => false,
+    }
+}
+
 fn evaluate(
     decl:&InvocationDeclaration, owner:&HashMap<String,JavaType>, explicit:&HashMap<String,JavaType>,
     actual:&[JavaType], scope:&TypeEnv, symbols:&ProgramSymbols, facts:&FactSet, phase:InvocationPhase,
+    method:Option<MethodInference<'_>>,
 ) -> Result<Option<SelectedInvocation>,String> {
     let Some(mut params)=aligned(&decl.declared_params,actual.len(),phase) else {return Ok(None)};
     let declared_aligned=params.clone();
@@ -259,6 +363,19 @@ fn evaluate(
         let replacement=if let Some(value)=explicit.get(name){value.clone()}else{
             let alpha=format!("__invocation#binder#{i}");variables.insert(alpha.clone());JavaType::Named{name:alpha,args:vec![]}
         };fresh.insert(name.clone(),replacement);
+    }
+    for (index,(param,arg)) in params.iter().zip(actual).enumerate() {
+        // Method variables without argument/explicit witnesses remain symbolic.
+        // In particular, no Object default or expected return filters rivals.
+        let target=substitute_method_type_variables(&substitute_method_type_variables(&param.ty,owner),&fresh);
+        if variables.iter().any(|name|contains_type_parameter(&target,name))
+            || contains_unproved_argument_type(&target)
+            || (contains_unproved_argument_type(arg) && !matches!(arg,JavaType::Unknown(kind) if kind=="null")) { continue; }
+        if matches!(invocation_argument_conversion(index,arg,&target,scope,symbols,facts,phase),Ok(None)) {
+            return Ok(None);
+        }
+        // An error remains uncertainty. The final pass still proves every
+        // argument; another proper slot can independently refute this rival.
     }
     let mut constraints=HashMap::<String,Bounds>::new();let mut poly_binders=HashSet::new();
     for (param,arg) in params.iter_mut().zip(actual) {
@@ -278,11 +395,50 @@ fn evaluate(
             Proof::Yes=>{},Proof::No=>return Ok(None),Proof::Unproven(reason)=>return Err(format!("unproven invocation inference: {reason}")),
         }
     }
+    if let Some(context)=method {
+        if let Some((expressions,current))=context.expressions {
+            for (expr,param) in expressions.iter().zip(&params) {
+                if !matches!(expr,Expr::Lambda{..}|Expr::MethodReference{..}) {continue;}
+                let target=substitute_method_type_variables(&param.ty,&fresh);
+                if constructor_owner_inference::definitely_nonfunctional(&target,symbols) {return Ok(None);}
+                if sam(&target,symbols,facts).is_none() {continue;}
+                if let Some((result,values))=constructor_owner_inference::poly_results(
+                    expr,&target,current,symbols,facts,scope,&variables,&mut constraints,&HashMap::new())? {
+                    // A fixed/void SAM result contributes no method-variable
+                    // inference equation. Full lambda compatibility (including
+                    // discarded statement-expression values) is finish_poly's job.
+                    if !variables.iter().any(|v|contains_type_parameter(&result,v)){continue;}
+                    for value in values {
+                        if matches!(&value,JavaType::Unknown(kind)if kind=="null") {continue;}
+                        if matches!(value,JavaType::Unknown(_)) || variables.iter().any(|v|contains_type_parameter(&value,v)) {continue;}
+                        let value=boxed(&value,symbols,facts).ok_or("unproven SAM result boxing")?;
+                        match constrain(&value,&result,&variables,&mut constraints,&HashMap::new(),symbols,facts,false) {
+                            Proof::Yes=>{},Proof::No=>return Ok(None),Proof::Unproven(reason)=>return Err(reason),
+                        }
+                    }
+                }
+            }
+        }
+        // Invocation target inference runs after declaration selection. A
+        // nongeneric return is never used to remove an overload competitor.
+        if context.final_inference && let Some(expected)=context.expected {
+            let result=substitute_method_type_variables(
+                &substitute_method_type_variables(context.result,owner),&fresh);
+            if variables.iter().any(|v|contains_type_parameter(&result,v)) {
+                let rigid=scope.type_parameter_names().into_iter().map(|name|{
+                    let bound=scope.type_param_bound(&name).cloned().unwrap_or(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});(name,bound)
+                }).collect();
+                match constrain_method_result(&result,expected,&variables,&mut constraints,&rigid,symbols,facts) {
+                    Proof::Yes=>{},Proof::No=>return Ok(None),Proof::Unproven(reason)=>return Err(reason),
+                }
+            }
+        }
+    }
     for name in &decl.type_params {
         if explicit.contains_key(name){continue}
         let JavaType::Named{name:alpha,..}=&fresh[name]else{unreachable!()};
         let constraint=constraints.get(alpha);
-        if constraint.is_none()&&poly_binders.contains(name){return Err("unproven invocation inference from poly expression result".into())}
+        if constraint.is_none()&&poly_binders.contains(name)&&!method.is_some_and(|m|m.final_inference){return Err("unproven invocation inference from poly expression result".into())}
         let bound=substitute_method_type_variables(&bound_for(name,decl),&substitutions);
         let candidate=if let Some(equal)=constraint.and_then(|c|c.equalities.first()){equal.clone()}
         else if let Some(lowers)=constraint.map(|c|&c.lowers).filter(|l|!l.is_empty()){
@@ -294,17 +450,62 @@ fn evaluate(
                     _=>return Err("unproven invocation inference: least upper bound required".into()),
                 }
             }chosen
-        }else{bound.clone()};
+        }else{
+            let rigid=scope.type_parameter_names().into_iter().map(|name|{
+                let bound=scope.type_param_bound(&name).cloned().unwrap_or(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});(name,bound)
+            }).collect();
+            let dependent=decl.type_params.iter().any(|name|contains_type_parameter(&bound,name));
+            // An F-bound is checked after substitution, never compared as if
+            // Comparable<T> with unsolved T were an independent proper upper.
+            let mut chosen=if dependent {
+                if let Some(upper)=constraint.and_then(|c|c.uppers.first()){upper.clone()}
+                else if let Some(target)=constraint.and_then(|c|c.primitive_results.first()){
+                    boxed(target,symbols,facts).ok_or("unproven primitive result boxing")?
+                }else{return Err("unproven dependent invocation result bound".into())}
+            }else{bound.clone()};
+            if let Some(constraint)=constraint {
+                for upper in &constraint.uppers {
+                    match (subtype(&chosen,upper,&rigid,symbols,facts,0),subtype(upper,&chosen,&rigid,symbols,facts,0)) {
+                        (Proof::Yes,_)=>{},(_,Proof::Yes)=>chosen=upper.clone(),
+                        _=>return Err("unproven invocation result intersection required".into()),
+                    }
+                }
+                for target in &constraint.primitive_results {
+                    if proved_result_assignment(&chosen,target,scope,symbols,facts)?{continue;}
+                    let candidate=boxed(target,symbols,facts).ok_or("unproven primitive result boxing")?;
+                    if dependent || matches!(subtype(&candidate,&chosen,&rigid,symbols,facts,0),Proof::Yes){chosen=candidate;}
+                    else{return Err("unproven primitive result and declaration bound intersection".into())}
+                }
+            }
+            chosen
+        };
         if let Some(constraint)=constraint{
             for lower in &constraint.lowers{
                 if argument_conversion(lower,&candidate,scope,symbols,facts)?.is_none(){return Ok(None)}
             }
             if constraint.equalities.iter().any(|t|!invariant_equal(t,&candidate,symbols,facts)){return Ok(None)}
+            for upper in &constraint.uppers {
+                if !scoped_argument_compatible(&candidate,upper,scope,symbols,facts)?
+                    || !proved_result_assignment(&candidate,upper,scope,symbols,facts)?{return Ok(None)}
+            }
+            for target in &constraint.primitive_results {
+                if !proved_result_assignment(&candidate,target,scope,symbols,facts)?{return Ok(None)}
+            }
         }
         if decl.type_params.iter().any(|n|contains_type_parameter(&candidate,n)){
             // A caller variable with the same spelling is retained only when
             // its scope declaration independently proves that identity.
-            if !matches!(&candidate,JavaType::Named{name,args}if args.is_empty()&&scope.is_type_parameter_name(name)){
+            fn proved_caller_references(ty:&JavaType,names:&[String],scope:&TypeEnv,symbols:&ProgramSymbols)->bool {
+                match ty {
+                    JavaType::Named{name,args} => (!names.contains(name)||scope.is_type_parameter_name(name)||symbols.source_type_kind(name).is_some())
+                        && args.iter().all(|t|proved_caller_references(t,names,scope,symbols)),
+                    JavaType::Array(inner)|JavaType::Nullable(inner)=>proved_caller_references(inner,names,scope,symbols),
+                    JavaType::Wildcard(Some(WildcardBound::Extends(inner)|WildcardBound::Super(inner)))=>proved_caller_references(inner,names,scope,symbols),
+                    JavaType::Intersection(types)=>types.iter().all(|t|proved_caller_references(t,names,scope,symbols)),
+                    _=>true,
+                }
+            }
+            if !proved_caller_references(&candidate,&decl.type_params,scope,symbols){
                 return Err("unproven dependent invocation binder".into());
             }
         }
@@ -321,18 +522,8 @@ fn evaluate(
     let targets=aligned(&instantiated_params,actual.len(),phase).expect("already checked invocation layout");
     let mut evidence=Vec::new();let mut pending_poly_arguments=Vec::new();
     for (index,(arg,param)) in actual.iter().zip(&targets).enumerate() {
-        if !scoped_argument_compatible(arg,&param.ty,scope,symbols,facts)? {return Ok(None)}
-        let Some((conversion,_))=argument_conversion(arg,&param.ty,scope,symbols,facts)? else {return Ok(None)};
-        if matches!(conversion,OverloadArgumentConversion::UnknownFallback|OverloadArgumentConversion::GenericInference
-            ) {
-            return Err(format!("unproven invocation applicability at argument {index}: {conversion:?}"));
-        }
+        let Some(conversion)=invocation_argument_conversion(index,arg,&param.ty,scope,symbols,facts,phase)? else {return Ok(None)};
         if matches!(conversion,OverloadArgumentConversion::LambdaToFunctionalInterface|OverloadArgumentConversion::MethodReferenceToFunctionalInterface) {pending_poly_arguments.push(index);}
-        if phase==InvocationPhase::StrictFixed && matches!(conversion,OverloadArgumentConversion::Boxing
-            |OverloadArgumentConversion::Unboxing|OverloadArgumentConversion::BoxingWidening) {return Ok(None)}
-        if matches!(conversion,OverloadArgumentConversion::Unboxing)&&scope_upper(arg,scope,0)?!=*arg {
-            return Err("unproven caller-bound unboxing storage projection".into());
-        }
         evidence.push(JavaCoercionEvidence{arg_index:index,actual:arg.clone(),target:param.ty.clone(),kind:java_coercion_kind_from_overload_conversion(conversion)});
     }
     let layout=if phase==InvocationPhase::VariableArity {
@@ -345,7 +536,7 @@ fn evaluate(
     let mut substitution_rows=substitutions.into_iter().collect::<Vec<_>>();substitution_rows.sort_by(|a,b|a.0.cmp(&b.0));
     let all_binders=decl.owner_type_params.iter().chain(&decl.type_params).collect::<Vec<_>>();
     let generic_argument_indices=declared_aligned.iter().enumerate().filter_map(|(i,p)|all_binders.iter().any(|b|contains_type_parameter(&p.ty,b)).then_some(i)).collect();
-    Ok(Some(SelectedInvocation{validation_error:None,pending_poly_arguments,
+    Ok(Some(SelectedInvocation{capture:None,validation_error:None,pending_poly_arguments,
         caller_type_param_bounds:scope.type_parameter_names().into_iter().map(|n|{let b=scope.type_param_bound(&n).cloned().unwrap_or(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});(n,b)}).collect(),phase,layout,declaration:decl.clone(),owner_substitutions,substitutions:substitution_rows,inference_witnesses,
         instantiated_params,argument_targets:targets.into_iter().map(|p|p.ty).collect(),argument_coercions:evidence,generic_argument_indices}))
 }
@@ -457,7 +648,124 @@ fn invariant_equal(a:&JavaType,b:&JavaType,symbols:&ProgramSymbols,facts:&FactSe
 // Directional specificity: FIRST binders are rigid; only SECOND's fresh
 // reference variables may be solved. Invocation inference is not reused.
 #[derive(Default)]
-struct Bounds { equalities: Vec<JavaType>, lowers: Vec<JavaType> }
+struct Bounds { equalities: Vec<JavaType>, lowers: Vec<JavaType>, uppers: Vec<JavaType>, primitive_results: Vec<JavaType> }
+
+fn proved_result_assignment(actual:&JavaType,target:&JavaType,scope:&TypeEnv,symbols:&ProgramSymbols,facts:&FactSet)->Result<bool,String>{
+    Ok(match argument_conversion(actual,target,scope,symbols,facts)? {
+        Some((OverloadArgumentConversion::UnknownFallback|OverloadArgumentConversion::GenericInference
+            |OverloadArgumentConversion::LambdaToFunctionalInterface|OverloadArgumentConversion::MethodReferenceToFunctionalInterface,_))=>false,
+        Some(_)=>true,None=>false,
+    })
+}
+
+// Result assignment/containment is separate from overload specificity. A
+// wildcard target admits a range, not equality between an existential and T.
+fn result_reference_assignment(actual: &JavaType, target: &JavaType, scope: &TypeEnv, symbols: &ProgramSymbols, facts: &FactSet) -> Result<bool,String> {
+    if invariant_equal(actual,target,symbols,facts) { return Ok(true); }
+    if let JavaType::Nullable(inner) = actual { return result_reference_assignment(inner,target,scope,symbols,facts); }
+    if let JavaType::Nullable(inner) = target { return result_reference_assignment(actual,inner,scope,symbols,facts); }
+    if let JavaType::Named { name, args } = actual && args.is_empty() && scope.is_inference_capture(name) {
+        let upper = scope.type_param_bound(name).ok_or("missing result capture upper bound")?;
+        if upper == actual { return Err("recursive result capture upper bound".into()); }
+        return result_reference_assignment(upper,target,scope,symbols,facts);
+    }
+    if let JavaType::Named { name, args } = target && args.is_empty() && scope.is_inference_capture(name) { return Ok(false); }
+    if let JavaType::Named { name, args } = target && !args.is_empty() {
+        let projected = if let JavaType::Named { name: owner, args: values } = actual
+            && same_resolved_nominal_owner(owner,name,symbols) { Some(values.clone()) }
+            else { reference_projection(actual,name,symbols,facts)? .or_else(|| symbols.source_supertype_args(actual,name)) };
+        let Some(projected) = projected else { return Ok(false); };
+        if projected.len()!=args.len() { return Ok(false); }
+        for (value,wanted) in projected.iter().zip(args) {
+            let proved = match wanted {
+                JavaType::Wildcard(None) => !matches!(value, JavaType::Primitive(_)|JavaType::Void|JavaType::Unknown(_)),
+                JavaType::Wildcard(Some(WildcardBound::Extends(upper))) => {
+                    let actual_upper = match value {
+                        JavaType::Wildcard(Some(WildcardBound::Extends(bound))) => bound.as_ref(),
+                        JavaType::Wildcard(_) => return Ok(false),
+                        other => other,
+                    };
+                    result_reference_assignment(actual_upper,upper,scope,symbols,facts)?
+                }
+                JavaType::Wildcard(Some(WildcardBound::Super(lower))) => {
+                    let actual_lower = match value {
+                        JavaType::Named{name,args} if args.is_empty() && scope.is_inference_capture(name) => scope.inference_capture_lower_bound(name),
+                        JavaType::Wildcard(Some(WildcardBound::Super(bound))) => Some(bound.as_ref()),
+                        JavaType::Wildcard(_) => None,
+                        other => Some(other),
+                    };
+                    actual_lower.is_some_and(|bound| result_reference_assignment(lower,bound,scope,symbols,facts).unwrap_or(false))
+                }
+                other => invariant_equal(value,other,symbols,facts),
+            };
+            if !proved { return Ok(false); }
+        }
+        return Ok(true);
+    }
+    if let (JavaType::Array(a),JavaType::Array(b)) = (actual,target) {
+        return Ok(array_component_conversion_allowed(a,b) && result_reference_assignment(a,b,scope,symbols,facts)?);
+    }
+    proved_result_assignment(actual,target,scope,symbols,facts)
+}
+
+fn constrain_result_argument(result: &JavaType, expected: &JavaType, variables: &HashSet<String>, solution: &mut HashMap<String,Bounds>, rigid: &HashMap<String,JavaType>, symbols: &ProgramSymbols, facts: &FactSet) -> Proof {
+    match expected {
+        JavaType::Wildcard(None) => Proof::Yes,
+        JavaType::Wildcard(Some(WildcardBound::Extends(upper))) => match result {
+            JavaType::Wildcard(Some(WildcardBound::Extends(bound))) => constrain_method_result(bound,upper,variables,solution,rigid,symbols,facts),
+            JavaType::Wildcard(_) => Proof::Unproven("unproven result wildcard upper containment".into()),
+            _ => constrain_method_result(result,upper,variables,solution,rigid,symbols,facts),
+        },
+        JavaType::Wildcard(Some(WildcardBound::Super(lower))) => match result {
+            JavaType::Wildcard(Some(WildcardBound::Super(bound))) => constrain(lower,bound,variables,solution,rigid,symbols,facts,false),
+            JavaType::Wildcard(_) => Proof::No,
+            _ => constrain(lower,result,variables,solution,rigid,symbols,facts,false),
+        },
+        _ => constrain(expected,result,variables,solution,rigid,symbols,facts,true),
+    }
+}
+
+/// Selected method result assignment contributes upper bounds. This is never
+/// used to decide overload applicability/specificity. Generic owner arguments
+/// remain invariant; only the outer reference/array relation is covariant.
+fn constrain_method_result(result:&JavaType,expected:&JavaType,variables:&HashSet<String>,solution:&mut HashMap<String,Bounds>,rigid:&HashMap<String,JavaType>,symbols:&ProgramSymbols,facts:&FactSet)->Proof {
+    if let JavaType::Nullable(inner)=result {return constrain_method_result(inner,expected,variables,solution,rigid,symbols,facts)}
+    if let JavaType::Nullable(inner)=expected {return constrain_method_result(result,inner,variables,solution,rigid,symbols,facts)}
+    if let JavaType::Named{name,args}=result && args.is_empty() && variables.contains(name) {
+        if matches!(expected,JavaType::Primitive(_)) {
+            // Integer can satisfy a double assignment by unboxing+widening;
+            // this is not the reference-subtype constraint T <: Double.
+            solution.entry(name.clone()).or_default().primitive_results.push(expected.clone());return Proof::Yes;
+        }
+        let upper=expected.clone();
+        if matches!(upper,JavaType::Unknown(_)|JavaType::Void|JavaType::Wildcard(_)|JavaType::Intersection(_)) {
+            return Proof::Unproven("unproven invocation result upper constraint".into());
+        }
+        solution.entry(name.clone()).or_default().uppers.push(upper);return Proof::Yes;
+    }
+    if let (JavaType::Array(component),JavaType::Array(target))=(result,expected) {
+        if !array_component_conversion_allowed(component,target){return Proof::No}
+        return constrain_method_result(component,target,variables,solution,rigid,symbols,facts);
+    }
+    if let JavaType::Named{name:target,args}=expected && !args.is_empty() {
+        let projected=match result {
+            JavaType::Named{name:actual,..}if same_resolved_nominal_owner(actual,target,symbols)=>Some(result.clone()),
+            _=>match reference_projection(result,target,symbols,facts) {
+                Ok(projected)=>projected.or_else(||symbols.source_supertype_args(result,target)).map(|args|JavaType::Named{name:target.clone(),args}),
+                Err(reason)=>return Proof::Unproven(reason),
+            },
+        };
+        if let Some(JavaType::Named { args: projected, .. })=projected {
+            if projected.len()!=args.len() { return Proof::No; }
+            for (result, expected) in projected.iter().zip(args) {
+                match constrain_result_argument(result,expected,variables,solution,rigid,symbols,facts) { Proof::Yes=>{}, proof=>return proof }
+            }
+            return Proof::Yes;
+        }
+    }
+    // Concrete/no-equation results are checked by the final assignment gate.
+    Proof::Yes
+}
 fn constrain(a:&JavaType,b:&JavaType,variables:&HashSet<String>,solution:&mut HashMap<String,Bounds>,rigid:&HashMap<String,JavaType>,symbols:&ProgramSymbols,facts:&FactSet,equality:bool)->Proof {
     if a==b{return Proof::Yes}
     if matches!(a,JavaType::Wildcard(_)|JavaType::Intersection(_))||matches!(b,JavaType::Wildcard(_)|JavaType::Intersection(_)){return Proof::Unproven("wildcard/intersection specificity constraint".into())}
@@ -494,7 +802,18 @@ fn constrain(a:&JavaType,b:&JavaType,variables:&HashSet<String>,solution:&mut Ha
     subtype(a,b,rigid,symbols,facts,0)
 }
 
+#[derive(Clone, Copy)]
+struct SpecificityView<'a> {
+    declaration:&'a InvocationDeclaration,
+    owner_substitutions:&'a [(String,JavaType)],
+    caller_type_param_bounds:&'a [(String,JavaType)],
+    phase:InvocationPhase,
+}
 fn specificity(a:&SelectedInvocation,b:&SelectedInvocation,count:usize,symbols:&ProgramSymbols,facts:&FactSet)->Proof {
+    specificity_views(SpecificityView{declaration:&a.declaration,owner_substitutions:&a.owner_substitutions,caller_type_param_bounds:&a.caller_type_param_bounds,phase:a.phase},
+        SpecificityView{declaration:&b.declaration,owner_substitutions:&b.owner_substitutions,caller_type_param_bounds:&b.caller_type_param_bounds,phase:b.phase},count,symbols,facts)
+}
+fn specificity_views(a:SpecificityView<'_>,b:SpecificityView<'_>,count:usize,symbols:&ProgramSymbols,facts:&FactSet)->Proof {
     let mut rigid=a.caller_type_param_bounds.iter().cloned().collect::<HashMap<_,_>>();
     let mut first:HashMap<String,JavaType>=a.owner_substitutions.iter().cloned().collect();
     let mut second:HashMap<String,JavaType>=b.owner_substitutions.iter().cloned().collect();
@@ -525,7 +844,14 @@ fn specificity(a:&SelectedInvocation,b:&SelectedInvocation,count:usize,symbols:&
                 for lower in &lowers[1..] {
                     match (subtype(lower,&chosen,&rigid,symbols,facts,0),subtype(&chosen,lower,&rigid,symbols,facts,0)) {
                         (Proof::Yes,_)=>{},(_,Proof::Yes)=>chosen=lower.clone(),
-                        _=>return Proof::Unproven("specificity needs a least upper bound".into()),
+                        _=>{
+                            // Specificity asks whether the SECOND declaration
+                            // has a satisfying substitution, not for the LUB
+                            // used to type an actual invocation. Its proper,
+                            // independent declared upper bound is a witness;
+                            // every lower/equality is still proved below.
+                            chosen=bound.clone();break;
+                        },
                     }
                 }
                 chosen
@@ -587,25 +913,99 @@ fn candidate_failure_context(
 }
 
 pub(super) fn methods<'a>(candidates:&[&'a MethodSymbol],actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet,receiver:Option<&JavaType>,scope:&TypeEnv,explicit:&[JavaType],expressions:Option<(&[Expr],&str)>)->Result<Option<(&'a MethodSymbol,SelectedInvocation)>,String>{
-    choose(candidates,actual,symbols,facts,|m,phase|{
-        let declaration=InvocationDeclaration{rust_name:m.rust_name.clone(),declaring_type:m.declaring_type.clone(),java_name:m.java_name.clone(),declared_params:m.params.clone(),owner_type_params:m.owner_type_params.clone(),owner_type_param_bounds:m.owner_type_param_bounds.clone(),type_params:m.method_type_params.clone(),type_param_bounds:m.method_type_param_bounds.clone()};
-        let owner=receiver_type_substitutions(m,receiver,symbols);
-        let explicit=m.method_type_params.iter().cloned().zip(explicit.iter().cloned()).collect();
-        let mut evaluated=evaluate(&declaration,&owner,&explicit,actual,scope,symbols,facts,phase).map_err(|message| candidate_failure_context(message, &declaration, phase, &owner, &explicit))?;
-        if let (Some(receipt),Some((args,current)))=(&mut evaluated,expressions) {
-            if let Err(reason)=finish_poly(receipt,args,current,symbols,scope,facts){
-                if reason.starts_with("refuted "){return Ok(None)}return Err(candidate_failure_context(reason, &declaration, phase, &owner, &explicit));
+    methods_with_target(candidates,actual,symbols,facts,receiver,scope,explicit,expressions,None)
+}
+
+// Potential applicability is private declaration-level evidence, never a
+// completed invocation receipt. Unknown competitors remain in specificity.
+pub(super) fn methods_with_target<'a>(candidates:&[&'a MethodSymbol],actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet,receiver:Option<&JavaType>,scope:&TypeEnv,explicit_types:&[JavaType],expressions:Option<(&[Expr],&str)>,expected:Option<&JavaType>)->Result<Option<(&'a MethodSymbol,SelectedInvocation)>,String>{
+    // `var`/unresolved slots are not a Java assignment target and add no
+    // invocation-type constraint. The resolved call still needs its own proof.
+    let expected=expected.filter(|target|!matches!(target,JavaType::Unknown(_)));
+    struct Candidate<'a> {
+        method:&'a MethodSymbol,
+        declaration:InvocationDeclaration,
+        owner:HashMap<String,JavaType>,
+        explicit:HashMap<String,JavaType>,
+        owner_rows:Vec<(String,JavaType)>,
+        uncertainty:Option<String>,
+    }
+    let caller=scope.type_parameter_names().into_iter().map(|name|{
+        let bound=scope.type_param_bound(&name).cloned().unwrap_or(JavaType::Named{name:"java.lang.Object".into(),args:vec![]});(name,bound)
+    }).collect::<Vec<_>>();
+    for phase in [InvocationPhase::StrictFixed,InvocationPhase::LooseFixed,InvocationPhase::VariableArity] {
+        let mut potential=Vec::new();
+        for m in candidates {
+            let declaration=InvocationDeclaration{rust_name:m.rust_name.clone(),declaring_type:m.declaring_type.clone(),java_name:m.java_name.clone(),declared_params:m.params.clone(),owner_type_params:m.owner_type_params.clone(),owner_type_param_bounds:m.owner_type_param_bounds.clone(),type_params:m.method_type_params.clone(),type_param_bounds:m.method_type_param_bounds.clone()};
+            let owner=receiver_type_substitutions(m,receiver,symbols);
+            let explicit=m.method_type_params.iter().cloned().zip(explicit_types.iter().cloned()).collect();
+            let frame=MethodInference{result:&m.return_type,expected:None,expressions,final_inference:false};
+            let evaluated=evaluate(&declaration,&owner,&explicit,actual,scope,symbols,facts,phase,Some(frame));
+            let uncertainty=match evaluated {
+                Ok(None)=>continue,
+                Ok(Some(mut receipt))=>{
+                    if let Some((args,current))=expressions {
+                        match finish_poly(&mut receipt,args,current,symbols,scope,facts){
+                            Ok(())=>None,Err(reason)if reason.starts_with("refuted ")=>continue,Err(reason)=>Some(reason),
+                        }
+                    }else{None}
+                }
+                Err(reason)if reason.starts_with("refuted ")=>continue,
+                Err(reason)=>Some(reason),
+            };
+            let mut owner_rows=owner.iter().map(|(n,t)|(n.clone(),t.clone())).collect::<Vec<_>>();owner_rows.sort_by(|a,b|a.0.cmp(&b.0));
+            potential.push(Candidate{method:m,declaration,owner,explicit,owner_rows,uncertainty});
+        }
+        if potential.is_empty(){continue;}
+        fn view<'c>(c:&'c Candidate<'_>,caller:&'c [(String,JavaType)],phase:InvocationPhase)->SpecificityView<'c> {
+            SpecificityView{declaration:&c.declaration,owner_substitutions:&c.owner_rows,caller_type_param_bounds:caller,phase}
+        }
+        let selected=if potential.len()==1{0}else{
+            let mut winners=Vec::new();
+            for (i,a)in potential.iter().enumerate(){
+                if potential.iter().enumerate().all(|(j,b)|i==j||matches!(
+                    (specificity_views(view(a,&caller,phase),view(b,&caller,phase),actual.len(),symbols,facts),specificity_views(view(b,&caller,phase),view(a,&caller,phase),actual.len(),symbols,facts)),
+                    (Proof::Yes,Proof::No))) {winners.push(i);}
+            }
+            if winners.len()!=1 {
+                if let Some(reason)=potential.iter().find_map(|c|c.uncertainty.as_ref()) {return Err(format!("unproven invocation competitors: {reason}"));}
+                return Err(format!("ambiguous invocation in {phase:?} for {actual:?}"));
+            }
+            winners[0]
+        };
+        let selected=&potential[selected];
+        // The selected declaration is fixed before its target type participates
+        // in inference. A contextual failure NEVER retries another overload.
+        let frame=MethodInference{result:&selected.method.return_type,expected,expressions,final_inference:true};
+        let mut receipt=evaluate(&selected.declaration,&selected.owner,&selected.explicit,actual,scope,symbols,facts,phase,Some(frame))
+            .map_err(|reason|candidate_failure_context(reason,&selected.declaration,phase,&selected.owner,&selected.explicit))?
+            .ok_or_else(||candidate_failure_context("selected invocation is incompatible after target inference".into(),&selected.declaration,phase,&selected.owner,&selected.explicit))?;
+        if let Some((args,current))=expressions {finish_poly(&mut receipt,args,current,symbols,scope,facts)
+            .map_err(|reason|candidate_failure_context(reason,&selected.declaration,phase,&selected.owner,&selected.explicit))?;}
+        if let Some(expected)=expected {
+            let substitutions=receipt.substitutions.iter().cloned().collect();
+            let result=substitute_method_type_variables(&selected.method.return_type,&substitutions);
+            if !scoped_argument_compatible(&result,expected,scope,symbols,facts)? {
+                return Err("selected invocation return is incompatible with destination".into());
+            }
+            match argument_conversion(&result,expected,scope,symbols,facts)? {
+                Some((OverloadArgumentConversion::UnknownFallback|OverloadArgumentConversion::GenericInference
+                    |OverloadArgumentConversion::LambdaToFunctionalInterface|OverloadArgumentConversion::MethodReferenceToFunctionalInterface,_))
+                    =>return Err("unproven selected invocation return conversion".into()),
+                None=>return Err("selected invocation return is incompatible with destination".into()),
+                Some(_)=>{},
             }
         }
-        Ok(evaluated)
-    })
+        return Ok(Some((selected.method,receipt)));
+    }
+    Ok(None)
 }
 pub(super) fn constructors<'a>(candidates:&[&'a ConstructorSymbol],actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet,constructed:Option<&JavaType>,scope:&TypeEnv)->Result<Option<(&'a ConstructorSymbol,SelectedInvocation)>,String>{
     choose(candidates,actual,symbols,facts,|c,phase|{
         let owner_params=symbols.type_params_for(&c.declaring_type).unwrap_or(&[]);
         let declaration=InvocationDeclaration{rust_name:c.rust_name.clone(),declaring_type:c.declaring_type.clone(),java_name:"<init>".into(),declared_params:c.params.clone(),owner_type_params:owner_params.to_vec(),owner_type_param_bounds:symbols.type_param_bounds_for(&c.declaring_type).unwrap_or(&[]).to_vec(),type_params:c.type_params.clone(),type_param_bounds:c.type_param_bounds.clone()};
         let owner=if let Some(JavaType::Named{args,..})=constructed{owner_type_argument_substitutions(owner_params,&c.type_params,args,symbols.type_param_bounds_for(&c.declaring_type).unwrap_or(&[]))}else{HashMap::new()};
-        evaluate(&declaration,&owner,&HashMap::new(),actual,scope,symbols,facts,phase).map_err(|message| candidate_failure_context(message, &declaration, phase, &owner, &HashMap::new()))
+        evaluate(&declaration,&owner,&HashMap::new(),actual,scope,symbols,facts,phase,None).map_err(|message| candidate_failure_context(message, &declaration, phase, &owner, &HashMap::new()))
     })
 }
 
@@ -614,7 +1014,7 @@ pub(super) fn report(params:&[Param],param_types:&[JavaType],actual:&[JavaType],
     let declaration=InvocationDeclaration{rust_name:String::new(),declaring_type:String::new(),java_name:String::new(),declared_params:params,
         owner_type_params:vec![],owner_type_param_bounds:vec![],type_params:vec![],type_param_bounds:vec![]};
     for phase in [InvocationPhase::StrictFixed,InvocationPhase::LooseFixed,InvocationPhase::VariableArity]{
-        match evaluate(&declaration,&HashMap::new(),&HashMap::new(),actual,&TypeEnv::new(),symbols,facts,phase){
+        match evaluate(&declaration,&HashMap::new(),&HashMap::new(),actual,&TypeEnv::new(),symbols,facts,phase,None){
             Ok(Some(selected))=>{
                 if !selected.pending_poly_arguments.is_empty(){return OverloadApplicabilityReport{phase:None,mode:None,score:None,arguments:vec![],rejections:vec![OverloadRejectionReason::UnprovenInvocation{message:"poly expression body is unavailable to type-only report".into()}]}}
                 let mut arguments=Vec::new();
@@ -813,6 +1213,7 @@ fn validate_poly(expr:&Expr,target:&JavaType,current:&str,symbols:&ProgramSymbol
         Expr::MethodReference{target:owner,method,receiver}=>{
             if method == "new" {
                 if receiver.is_some() { return Err("unproven constructor-reference expression receiver".into()); }
+                if array_constructor_reference_selection(owner,target,&inputs,current,symbols,env,facts)?.is_some() { return Ok(()); }
                 return source_constructor_reference_selection(owner,target,&inputs,current,symbols,env,facts)?
                     .map(|_|()).ok_or_else(||"unproven non-source constructor reference".into());
             }
@@ -849,7 +1250,7 @@ pub(super) fn refresh_constructor(old:&SelectedInvocation,constructed:&JavaType,
     }else{return Err("constructor target is no longer nominal".into())};
     let formal_owner=owner.iter().filter(|(name,_)|!old.declaration.type_params.contains(name)).map(|(name,ty)|(name.clone(),ty.clone())).collect();
     let explicit=old.substitutions.iter().filter(|(n,_)|old.declaration.type_params.contains(n)).cloned().collect();
-    let Some(mut updated)=evaluate(&old.declaration,&formal_owner,&explicit,actual,&scope,symbols,facts,old.phase)? else{return Err("selected constructor no longer applicable in its certified phase".into())};
+    let Some(mut updated)=evaluate(&old.declaration,&formal_owner,&explicit,actual,&scope,symbols,facts,old.phase,None)? else{return Err("selected constructor no longer applicable in its certified phase".into())};
     updated.owner_substitutions=owner.into_iter().collect();
     updated.owner_substitutions.sort_by(|a,b|a.0.cmp(&b.0));
     updated.inference_witnesses.extend(old.inference_witnesses.iter().filter(|name|name.starts_with("constructor-owner:")).cloned());
@@ -860,15 +1261,58 @@ pub(super) fn refresh_constructor(old:&SelectedInvocation,constructed:&JavaType,
     Ok(updated)
 }
 
+pub(super) fn refresh_call_result_target(old:&SelectedInvocation,result:&JavaType,expected:&JavaType,explicit_types:&[JavaType],expressions:(&[Expr],&str),scope:&TypeEnv,symbols:&ProgramSymbols,facts:&FactSet)->Result<SelectedInvocation,String>{
+    if !old.structurally_valid(){return Err("stale selected invocation before result targeting".into())}
+    // structurally_valid proves the coercion rows are ordered by actual index;
+    // zero rows are valid for a zero-tail expanded invocation.
+    if !old.argument_coercions.iter().enumerate().all(|(i,e)|e.arg_index==i){return Err("unordered selected invocation arguments".into())}
+    let owner=old.owner_substitutions.iter().cloned().collect();
+    let captures = inference_capture::CapturedArguments::replay(old,scope,symbols)?;
+    let scope = captures.as_ref().map_or(scope, |capture| &capture.scope);
+    let mut explicit: HashMap<_,_> = old.declaration.type_params.iter().cloned().zip(explicit_types.iter().cloned()).collect();
+    if let Some(evidence) = &old.capture {
+        for (name,ty) in &evidence.semantic_substitutions {
+            if old.inference_witnesses.contains(name) && old.declaration.type_params.contains(name) {
+                if explicit.get(name).is_some_and(|written| written!=ty) { return Err("changed explicit invocation capture witness".into()); }
+                explicit.insert(name.clone(),ty.clone());
+            }
+        }
+    }
+    let actual = captures.as_ref().map_or_else(|| old.argument_coercions.iter().map(|e|e.actual.clone()).collect::<Vec<_>>(), |capture| capture.types.clone());
+    let frame=MethodInference{result,expected:Some(expected),expressions:Some(expressions),final_inference:true};
+    let Some(mut updated)=evaluate(&old.declaration,&owner,&explicit,&actual,scope,symbols,facts,old.phase,Some(frame))?else{return Err("selected invocation no longer meets result target".into())};
+    if std::mem::discriminant(&updated.layout)!=std::mem::discriminant(&old.layout){return Err("result target changed selected invocation layout".into())}
+    finish_poly(&mut updated,expressions.0,expressions.1,symbols,scope,facts)?;
+    let substitutions=updated.substitutions.iter().cloned().collect();
+    let produced=substitute_method_type_variables(result,&substitutions);
+    let assignment = if captures.is_some() {
+        result_reference_assignment(&produced,expected,scope,symbols,facts)?
+    } else {
+        scoped_argument_compatible(&produced,expected,scope,symbols,facts)? && proved_result_assignment(&produced,expected,scope,symbols,facts)?
+    };
+    if !assignment { return Err("selected invocation result is incompatible with destination".into()); }
+    if let Some(captures) = captures { captures.restore_receipt(&mut updated); }
+    Ok(updated)
+}
+
 pub(super) fn refresh_call(old:&SelectedInvocation,extra:&HashMap<String,JavaType>,symbols:&ProgramSymbols,facts:&FactSet)->Result<SelectedInvocation,String>{
     if let Some(e)=&old.validation_error{return Err(e.clone())}
-    let mut scope=TypeEnv::new();for(n,b)in &old.caller_type_param_bounds{scope.insert_type_param_bound(n.clone(),b.clone());}
-    let owner=old.owner_substitutions.iter().cloned().collect();
-    let mut explicit=old.substitutions.iter().filter(|(n,_)|old.declaration.type_params.contains(n)).cloned().collect::<HashMap<_,_>>();
-    explicit.extend(extra.iter().filter(|(n,_)|old.declaration.type_params.contains(n)).map(|(n,t)|(n.clone(),t.clone())));
-    let actual=old.argument_coercions.iter().map(|e|e.actual.clone()).collect::<Vec<_>>();
-    let Some(mut new)=evaluate(&old.declaration,&owner,&explicit,&actual,&scope,symbols,facts,old.phase)?else{return Err("context no longer validates selected invocation".into())};
+    let mut scope=TypeEnv::new();for(n,b)in &old.caller_type_param_bounds{
+        if !old.capture.as_ref().is_some_and(|capture| capture.rows.iter().any(|row| row.id==*n)) { scope.insert_type_param_bound(n.clone(),b.clone()); }
+    }
+    let captures=inference_capture::CapturedArguments::replay(old,&scope,symbols)?;
+    let scope=captures.as_ref().map_or(&scope,|capture|&capture.scope);
+    let semantic=old.capture.as_ref().map_or(&old.substitutions,|capture|&capture.semantic_substitutions);
+    let owner=old.owner_substitutions.iter().map(|(name,ty)| (name.clone(),semantic.iter().find(|(n,_)|n==name).map_or(ty.clone(),|(_,t)|t.clone()))).collect();
+    let mut explicit=semantic.iter().filter(|(n,_)|old.declaration.type_params.contains(n)).cloned().collect::<HashMap<_,_>>();
+    for (name,ty) in extra.iter().filter(|(n,_)|old.declaration.type_params.contains(n)) {
+        let value=if old.substitutions.iter().any(|(n,t)|n==name&&t==ty) { semantic.iter().find(|(n,_)|n==name).map_or(ty.clone(),|(_,t)|t.clone()) } else { ty.clone() };
+        explicit.insert(name.clone(),value);
+    }
+    let actual=captures.as_ref().map_or_else(||old.argument_coercions.iter().map(|e|e.actual.clone()).collect::<Vec<_>>(),|capture|capture.types.clone());
+    let Some(mut new)=evaluate(&old.declaration,&owner,&explicit,&actual,scope,symbols,facts,old.phase,None)?else{return Err("context no longer validates selected invocation".into())};
     if std::mem::discriminant(&old.layout)!=std::mem::discriminant(&new.layout){return Err("context changed selected invocation layout".into())}
+    if let Some(captures)=captures { captures.restore_receipt(&mut new); }
     if old.pending_poly_arguments.is_empty() && old.argument_targets==new.argument_targets{new.pending_poly_arguments.clear();}
     Ok(new)
 }
@@ -991,8 +1435,16 @@ mod tests {
     #[test]
     fn invocation_unsupported_inference_does_not_drop_a_competitor(){
         let result=resolve("class Probe {static <T> int f(T a,T b){return 1;} static int f(Object a,String b){return 2;} static int make(Integer a,String b){return f(a,b);}}");
-        assert!(result.diagnostics.has_errors(),"unsupported LUB must not disappear behind a cheaper contender");
-        assert!(calls(&result.program,"f").is_empty());
+        assert!(!result.diagnostics.has_errors(),"declaration-dominated generic competitor needs no invocation LUB: {:?}",result.diagnostics);
+        let selected=calls(&result.program,"f");let [call]=selected.as_slice()else{panic!("one selected overload")};
+        assert!(call.invocation_is_consistent());let receipt=call.invocation.as_ref().unwrap();
+        assert!(receipt.declaration.type_params.is_empty()&&receipt.substitutions.is_empty());
+        assert_eq!(receipt.declaration.declared_params.len(),2);
+        assert!(matches!(&receipt.declaration.declared_params[0].ty,JavaType::Named{name,args}if name.ends_with("Object")&&args.is_empty()));
+        assert!(crate::native_jdk_string::owner(&receipt.declaration.declared_params[1].ty,&crate::effective_facts::EffectiveFacts::new(&crate::stdlib::rust_stdlib_signature_facts())).is_some());
+        let result=resolve("class Probe {static <T> int g(T a,T b){return 1;} static int make(Integer a,String b){return g(a,b);}}");
+        assert!(result.diagnostics.has_errors(),"actual unsupported LUB must not use a specificity-only bound witness");
+        assert!(calls(&result.program,"g").is_empty());
         let result=resolve("class Probe {static int f(int[] xs){return 1;} static int f(long[] xs){return 2;} static int make(){return f(null);}}");
         assert!(result.diagnostics.has_errors(),"primitive array elements cannot widen during specificity");assert!(calls(&result.program,"f").is_empty());
     }
@@ -1180,7 +1632,10 @@ mod source_constructor_reference_contracts;
 
 #[path = "resolve_constructor_reference.rs"]
 mod constructor_reference;
-pub(crate) use constructor_reference::SourceConstructorReferenceSelection;
+pub(crate) use constructor_reference::{SourceConstructorReferenceSelection, ArrayConstructorReferenceSelection};
+pub(super) fn array_constructor_reference_selection(target:&str,functional:&JavaType,inputs:&[JavaType],current:&str,symbols:&ProgramSymbols,env:&TypeEnv,facts:&FactSet)->Result<Option<ArrayConstructorReferenceSelection>,String>{
+    constructor_reference::select_array(target,functional,inputs,current,symbols,env,facts)
+}
 pub(super) fn source_constructor_reference_selection(
     target:&str, functional:&JavaType, inputs:&[JavaType], current:&str,
     symbols:&ProgramSymbols, env:&TypeEnv, facts:&FactSet,
@@ -1194,3 +1649,142 @@ pub(super) use constructor_owner_inference::constructors_with_diamond;
 
 #[path="resolve_lambda_source_throws.rs"]
 mod lambda_source_throws;
+
+#[cfg(test)]
+#[path="resolve_array_constructor_reference_tests.rs"]
+mod array_constructor_reference_contracts;
+
+#[cfg(test)]
+mod capture_argument_conversion_contracts {
+    use super::*;
+    fn named(name: &str) -> JavaType { JavaType::Named { name:name.into(), args:vec![] } }
+    fn symbols() -> ProgramSymbols { ProgramSymbols::default() }
+    fn scope(upper: JavaType, lower: Option<JavaType>) -> TypeEnv {
+        let mut env=TypeEnv::new();env.insert_inference_capture("CAP".to_string(),upper,lower);env
+    }
+    #[test]
+    fn capture_null_accepts_selected_number_and_string_reference_uppers() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let symbols=symbols();
+        for upper in [named("java.lang.Number"),JavaType::String,JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int)))] {
+            let env=scope(upper,None);
+            assert!(matches!(argument_conversion(&JavaType::Unknown("null".into()),&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::NullToReference,_))));
+        }
+        let mut facts=facts;
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact { type_name:"java.lang.Number".into(),rust_type_name:"ForeignNumber".into(),reference_identity_method:None,provenance:crate::facts::FactProvenance::UserOverride });
+        assert!(argument_conversion(&JavaType::Unknown("null".into()),&named("CAP"),&scope(named("java.lang.Number"),None),&symbols,&facts).unwrap().is_none());
+    }
+    #[test]
+    fn capture_lower_uses_reference_proof_and_preserves_boxing_phase_kind() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let symbols=symbols();let env=scope(named("java.lang.Object"),Some(named("java.lang.Integer")));
+        assert!(matches!(argument_conversion(&named("java.lang.Integer"),&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::ReferenceWidening,_))));
+        assert!(matches!(argument_conversion(&JavaType::Primitive(PrimitiveType::Int),&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::BoxingWidening,_))));
+        assert!(argument_conversion(&named("java.lang.Number"),&named("CAP"),&env,&symbols,&facts).unwrap().is_none());
+        let nullable=JavaType::Nullable(Box::new(named("java.lang.Integer")));
+        assert!(matches!(argument_conversion(&nullable,&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::ReferenceWidening,_))));
+    }
+    #[test]
+    fn capture_upper_does_not_grant_writes_or_equate_distinct_captures() {
+        let facts=crate::stdlib::rust_stdlib_signature_facts();let symbols=symbols();let mut env=scope(named("java.lang.Object"),None);
+        env.insert_inference_capture("OTHER".into(),named("java.lang.Object"),None);
+        assert!(argument_conversion(&JavaType::String,&named("CAP"),&env,&symbols,&facts).unwrap().is_none());
+        assert!(argument_conversion(&named("OTHER"),&named("CAP"),&env,&symbols,&facts).unwrap().is_none());
+        assert!(matches!(argument_conversion(&named("CAP"),&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::Exact,_))));
+        assert!(matches!(argument_conversion(&JavaType::Nullable(Box::new(named("CAP"))),&named("CAP"),&env,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::ReferenceWidening,_))));
+        let mut ordinary=TypeEnv::new();ordinary.insert_type_param_bound("CAP".to_string(),named("java.lang.Object"));
+        assert!(!matches!(argument_conversion(&JavaType::String,&named("CAP"),&ordinary,&symbols,&facts).unwrap(),Some((OverloadArgumentConversion::ReferenceWidening,_))));
+    }
+}
+
+#[cfg(test)]
+mod proper_argument_refutation_contracts {
+    use super::*;
+    fn prepared(source: &str) -> ResolvedProgram {
+        let mut parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let census=crate::original_string_type_binding::bind_raw_units_with_receipt(&mut[(&mut parsed.program,source)]).unwrap();
+        crate::prepare_program_after_parse(&mut parsed.program,source);
+        crate::qualify_duplicate_program_type_names(&mut[&mut parsed.program]);
+        let binders=crate::scoped_type_parameters::BinderCatalog::collect(&mut parsed.program);binders.normalize(&mut parsed.program);
+        normalize_native_optional_units(&mut[&mut parsed.program]);
+        let owned=census.seal_prepared(&parsed.program,&[&parsed.program],crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+        let symbols=source_symbols_from_prepared_original_types(&parsed.program,owned).unwrap();
+        resolve_prepared_program_with_source_symbols_and_facts(&parsed.program,parsed.diagnostics,&symbols,&crate::stdlib::rust_stdlib_signature_facts())
+    }
+    fn selected(result: &ResolvedProgram) -> Vec<ResolvedCall> {
+        let mut calls=vec![];
+        crate::semantic_analysis::walk_program_exprs(&result.program,&mut |expr| {
+            if let Expr::Call{name,resolved:Some(call),..}=expr && name=="choose" { calls.push(call.clone()); }
+        });calls
+    }
+    fn wrong_owner_source(reverse: bool) -> String {
+        let mut declarations=vec![
+            "static<T>T choose(Option o,java.util.function.Supplier<T>s){return s.get();}",
+            "static<T>T choose(Option o,T v){return v;}",
+            "static<T>T choose(Group g,java.util.function.Supplier<T>s){return s.get();}",
+            "static<T>T choose(Group g,T v){return v;}",
+        ];
+        if reverse {declarations.reverse();}
+        format!("class P{{static class Option{{}}static class Group{{}}{} static<T>T absent(Option o){{return choose(o,()->null);}}static<T>T supplied(Option o,T v){{return choose(o,()->v);}}}}",declarations.join(""))
+    }
+    fn assert_supplier_calls(source: &str) {
+        let result=prepared(source);assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+        let calls=selected(&result);assert_eq!(calls.len(),2);
+        for call in calls {
+            assert!(call.invocation_is_consistent(),"{call:?}");
+            let receipt=call.invocation.as_ref().unwrap();assert_eq!(receipt.phase,InvocationPhase::StrictFixed);
+            assert!(receipt.pending_poly_arguments.is_empty());
+            assert!(matches!(&receipt.declaration.declared_params[1].ty,JavaType::Named{name,..}if name.ends_with("Supplier")),"{receipt:?}");
+            assert!(matches!(&receipt.declaration.declared_params[0].ty,JavaType::Named{name,..}if name.ends_with("Option")),"wrong owner competitor survived: {receipt:?}");
+        }
+    }
+    #[test]
+    fn proper_argument_refutes_wrong_owner_before_null_and_default_lambda_uncertainty() {
+        assert_supplier_calls(&wrong_owner_source(false));
+    }
+    #[test]
+    fn proper_argument_refutation_is_independent_of_overload_declaration_order() {
+        assert_supplier_calls(&wrong_owner_source(true));
+    }
+    #[test]
+    fn proper_argument_matching_owner_only_control_keeps_supplier_selection() {
+        let source=wrong_owner_source(false)
+            .replace("static<T>T choose(Group g,java.util.function.Supplier<T>s){return s.get();}","")
+            .replace("static<T>T choose(Group g,T v){return v;}","");
+        assert_supplier_calls(&source);
+    }
+    fn declaration(first: JavaType) -> InvocationDeclaration {
+        InvocationDeclaration { rust_name:"choose".into(),declaring_type:"P".into(),java_name:"choose".into(),
+            declared_params:vec![Param{name:"first".into(),source_name:"first".into(),ty:first,is_varargs:false,binding:None},Param{name:"poly".into(),source_name:"poly".into(),ty:JavaType::Named{name:"T".into(),args:vec![]},is_varargs:false,binding:None}],
+            owner_type_params:vec![],owner_type_param_bounds:vec![],type_params:vec!["T".into()],type_param_bounds:vec![None] }
+    }
+    #[test]
+    fn proper_first_argument_boxing_refutes_only_strict_phase() {
+        let symbols=source_symbols_from_program(&Program::default());let facts=crate::stdlib::rust_stdlib_signature_facts();let scope=TypeEnv::new();
+        let decl=declaration(JavaType::Named{name:"java.lang.Integer".into(),args:vec![]});
+        let actual=[JavaType::Primitive(PrimitiveType::Int),JavaType::Unknown("lambda".into())];
+        let result=JavaType::Named{name:"T".into(),args:vec![]};
+        let frame=Some(MethodInference{result:&result,expected:None,expressions:None,final_inference:false});
+        assert!(matches!(evaluate(&decl,&HashMap::new(),&HashMap::new(),&actual,&scope,&symbols.symbols,&facts,InvocationPhase::StrictFixed,frame),Ok(None)));
+        assert!(evaluate(&decl,&HashMap::new(),&HashMap::new(),&actual,&scope,&symbols.symbols,&facts,InvocationPhase::LooseFixed,frame).is_err(),"loose boxing must retain unresolved poly rival rather than refute it");
+    }
+    #[test]
+    fn unknown_proper_argument_cannot_refute_an_unproved_poly_competitor() {
+        let symbols=source_symbols_from_program(&Program::default());let facts=crate::stdlib::rust_stdlib_signature_facts();let scope=TypeEnv::new();
+        let result=JavaType::Named{name:"T".into(),args:vec![]};
+        for (target,first) in [
+            (JavaType::String,JavaType::Unknown("unresolved_actual".into())),
+            (JavaType::String,JavaType::Named{name:"Box".into(),args:vec![JavaType::Unknown("nested_actual".into())]}),
+            (JavaType::Unknown("unresolved_formal".into()),JavaType::String),
+        ] {
+            let decl=declaration(target);let actual=[first,JavaType::Unknown("lambda".into())];
+            let evaluated=evaluate(&decl,&HashMap::new(),&HashMap::new(),&actual,&scope,&symbols.symbols,&facts,InvocationPhase::StrictFixed,Some(MethodInference{result:&result,expected:None,expressions:None,final_inference:false}));
+            assert!(evaluated.is_err(),"unknown proper type cannot manufacture a refutation: {evaluated:?}");
+        }
+    }
+    #[test]
+    fn proper_argument_filter_does_not_use_return_target_to_choose_unrelated_sams() {
+        let source="class P{interface Left{String get();}interface Right{Integer get();}static String choose(Left f){return null;}static Integer choose(Right f){return null;}static String run(){return choose(()->null);}}";
+        let result=prepared(source);assert!(result.diagnostics.has_errors(),"expected return must not select between unrelated SAMs");
+        assert!(selected(&result).is_empty());
+    }
+}

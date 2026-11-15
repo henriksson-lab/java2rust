@@ -17,6 +17,15 @@ pub(crate) fn visit_retained_stream_sources(
         return;
     };
     crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
+        if crate::call_plan::native_reference_stream_array_generator(node,env.type_env(),facts)
+            && let Expr::Call{receiver:Some(source),args,..}=node
+        {
+            visit(source,crate::expr_shape::infer_expr_shape_with_context(source,env,ctx),true);
+            let callback=crate::expr_shape::infer_expr_shape_with_context(&args[0],env,ctx);
+            if callback.optional_element_type().is_some() || matches!(&args[0],Expr::Literal(crate::java_ir::Literal::Null)){
+                visit(&args[0],callback,false);
+            }
+        }
         if let Some(plan) =
             crate::stream::build_stream_plan_with_shape_context(node, env, ctx, facts)
         {
@@ -184,6 +193,14 @@ pub(crate) fn infer_stream_source_element_shape_with_context(
     facts: &FactSet,
 ) -> Option<RustSlotShape> {
     let source_shape = crate::expr_shape::infer_expr_shape_with_context(source, env, ctx);
+    // A retained Stream is a cursor, not a collection allocation. Its actual
+    // stored child is already solved, including map-produced header domains.
+    if let JavaType::Named{name,..}=crate::types::without_nullable(&source_shape.java_ty)
+        && crate::stdlib::canonical_external_receiver_type_key(name)=="Stream"
+        && !crate::call_plan::java_type_owner_is_parsed_source(name,env.type_env(),facts)
+        && let Some(representations)=ctx.representations()
+        && let Some(element)=crate::shape_projection::native_collection_stored_child_shape(&source_shape,0,facts,representations)
+    {return Some(element);}
     if let Some(element) = crate::shape_projection::retained_iteration_element_shape(
         &source_shape,
         facts,

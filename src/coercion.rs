@@ -1141,7 +1141,66 @@ fn completes_scalar_boxed_interface_target(plan: &ShapeCoercionPlan) -> bool {
     }
 }
 
+// Install the operand boundary once, before creating any conversion checks.
+// Recursive conversion steps must not fence a newly introduced nullable check.
+fn conversion_needs_operand_boundary(plan: &ShapeCoercionPlan) -> bool {
+    if plan.numeric_reference().is_some() { return true; }
+    match plan.optional() {
+        OptionalShapeCoercionPolicy::Unwrap { .. } => true,
+        OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+        | OptionalShapeCoercionPolicy::MapElement { element_plan, .. } => conversion_needs_operand_boundary(element_plan),
+        _ => false,
+    }
+}
+
+fn completed_conversion_operand(expr: RustExpr) -> RustExpr {
+    // Fence the complete original operation, not the internals of an encoded
+    // checked-adapter recovery. Metadata queries remain transparent to it.
+    match expr {
+        value @ RustExpr::Shaped { shape: RustExprShape::CompletedConversionOperand, .. } => value,
+        value => RustExpr::Shaped { shape: RustExprShape::CompletedConversionOperand, actual: None, expr: Box::new(value) },
+    }
+}
+
+fn plain_value_preserving_inner_tags(value: RustExpr, actual: Option<RustSlotShape>) -> RustExpr {
+    RustExpr::Shaped { shape: RustExprShape::PlainValue, actual: actual.map(Box::new), expr: Box::new(value) }
+}
+
+fn conversion_plain_value(value: RustExpr, actual: Option<RustSlotShape>) -> RustExpr {
+    // Minted only for adapter code created after its producer input was fenced.
+    // An ordinary PlainValue does not prove ownership of its calls/callbacks.
+    let shell = RustExpr::Shaped { shape: RustExprShape::ConversionValueShell, actual: None, expr: Box::new(value) };
+    plain_value_preserving_inner_tags(shell, actual)
+}
+
 pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> RustExpr {
+    if expr.recorded_slot_shape().is_some_and(|produced| {
+        slot_shapes_match_ignoring_identity(produced, plan.target())
+            || (expr.recorded_shape() == Some(RustExprShape::OptionalProjected)
+                && plan
+                    .target()
+                    .optional_element_type()
+                    .is_some_and(|element_ty| {
+                        let target_element = crate::conversion_plan::optional_element_slot_shape(
+                            plan.target(),
+                            element_ty,
+                        );
+                        slot_shapes_match_ignoring_identity(produced, &target_element)
+                    }))
+    }) {
+        return expr;
+    }
+    if !conversion_needs_operand_boundary(plan) { return apply_shape_coercion_plan_steps(expr, plan); }
+    conversion_plain_value(apply_shape_coercion_plan_steps(completed_conversion_operand(expr), plan), Some(plan.target().clone()))
+}
+
+fn apply_one_conversion_step(expr: RustExpr, coercion: &Coercion) -> RustExpr {
+    if matches!(coercion, Coercion::UnwrapOption) {
+        option_unwrap_conversion_value(expr)
+    } else { apply_one(expr, coercion) }
+}
+
+fn apply_shape_coercion_plan_steps(expr: RustExpr, plan: &ShapeCoercionPlan) -> RustExpr {
     if expr.recorded_slot_shape().is_some_and(|produced| {
         slot_shapes_match_ignoring_identity(produced, plan.target())
             || (expr.recorded_shape() == Some(RustExprShape::OptionalProjected)
@@ -1173,11 +1232,11 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                 (function_call_projection(RustExpr::raw_leaf(format!("{carrier}::from")), vec![value]), followup)
             }
         };
-        // The producer is completed before this value conversion. Preserve
-        // that boundary across boxing/unboxing so call-effect handling cannot
-        // append another propagation operator to a header or primitive.
-        return RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(plan.target().clone()),
-            apply_shape_coercion_plan(value, followup));
+        // This new conversion produces a value, not another Result. The
+        // original operand fence remains inside, while newly introduced
+        // conversion checks remain visible to the caller's null policy.
+        return RustExpr::shaped_as(RustExprShape::PlainValue, Some(plan.target().clone()),
+            apply_shape_coercion_plan_steps(value, followup));
     }
     if let Some(diagnostic) = plan.native_allocation().unsupported_diagnostic() {
         return crate::unsupported::compile_error_expr(diagnostic.message());
@@ -1185,7 +1244,7 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
     if expr.recorded_shape() == Some(RustExprShape::OptionalConstructed)
         && matches!(plan.dispatch(), DispatchCoercionPolicy::EraseObject)
     {
-        return record_view_coercion_target_shape(apply_one(expr, &Coercion::EraseObject), plan);
+        return record_view_coercion_target_shape(apply_one_conversion_step(expr, &Coercion::EraseObject), plan);
     }
     if let (Some(actual_element), Some(target_element)) = (
         plan.actual().optional_element_type(),
@@ -1217,16 +1276,16 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
     }
     match plan.optional() {
         OptionalShapeCoercionPolicy::Wrap { element_plan, .. } => {
-            let expr = apply_shape_coercion_plan(expr, element_plan);
+            let expr = apply_shape_coercion_plan_steps(expr, element_plan);
             let expr = optional_erased_object_array_clone_projection(expr, element_plan.target());
-            return record_completed_owned_interface_option(apply_one(expr,&Coercion::WrapOption),plan);
+            return record_completed_owned_interface_option(apply_one_conversion_step(expr,&Coercion::WrapOption),plan);
         }
         OptionalShapeCoercionPolicy::Unwrap { element_plan, .. } => {
-            let expr = apply_one(
+            let expr = apply_one_conversion_step(
                 expr,
                 &optional_unwrap_coercion_for_element_plan(element_plan),
             );
-            return apply_shape_coercion_plan(expr, &optional_unwrap_followup_plan(element_plan));
+            return apply_shape_coercion_plan_steps(expr, &optional_unwrap_followup_plan(element_plan));
         }
         OptionalShapeCoercionPolicy::MapElement {
             element_plan,
@@ -1243,7 +1302,7 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                     optional_map_projection_expr(
                         expr,
                         OptionalMapReceiverProjection::AsRef,
-                        apply_shape_coercion_plan(value, element_plan),
+                        apply_shape_coercion_plan_steps(value, element_plan),
                     ),
                     element_plan.target(),
                 ),plan);
@@ -1303,7 +1362,7 @@ pub fn apply_shape_coercion_plan(expr: RustExpr, plan: &ShapeCoercionPlan) -> Ru
                 );
             }
             let mapped_value =
-                apply_shape_coercion_plan(RustExpr::Var("value".to_string()), element_plan);
+                apply_shape_coercion_plan_steps(RustExpr::Var("value".to_string()), element_plan);
             if element_plan.dispatch().recovers_owned_dyn_trait() {
                 // Native collection reads expose a borrowed optional storage
                 // slot (`&Option<Box<dyn Trait>>`). Mapping that reference
@@ -2577,6 +2636,7 @@ pub(crate) fn propagate_result_projection(expr: RustExpr) -> RustExpr {
 /// try operator from punctuation inside a string literal. Producers that apply
 /// result propagation must record `ResultPropagated`.
 pub(crate) fn expr_is_result_propagated(expr: &RustExpr) -> bool {
+    if expr.is_plain_value() { return false; }
     if expr.recorded_shape() == Some(RustExprShape::ResultPropagated) {
         return true;
     }
@@ -11861,10 +11921,22 @@ fn unwrap_result_or_panic_uncaught_java_exception_inner(expr: RustExpr) -> RustE
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
 
-    if expr.is_plain_value() {
-        return expr;
-    }
+    let plain_value = expr.is_plain_value();
     let panic_recovery = ".unwrap_or_else(|ex| panic!(\"uncaught Java exception: {:?}\", ex))";
+    if plain_value {
+        // Discharge caller-owned operand tries without recovering a scalar root.
+        // The structural walker keeps Closure bodies in their own error context.
+        let actual = expr.recorded_slot_shape().cloned();
+        let mut value = expr;
+        let mut changed = false;
+        while let Some(recovered) = recover_nested_result_try_operator(value.clone(), panic_recovery) {
+            value = recovered;
+            changed = true;
+        }
+        // Preserve the input's ABI, but never mint conversion provenance for
+        // an arbitrary PlainValue passed to this general recovery API.
+        return if changed { plain_value_preserving_inner_tags(value, actual) } else { value };
+    }
     if let Some(expr) = recover_nested_result_try_operator(expr.clone(), panic_recovery) {
         return expr;
     }
@@ -11973,6 +12045,11 @@ fn recover_nested_result_try_operator(expr: RustExpr, recovery: &str) -> Option<
     match expr {
         // Rewriting the inside cannot preserve what the tag asserted, so the
         // rewritten expression comes back untagged rather than mislabelled.
+        RustExpr::Shaped { shape, actual, expr }
+            if matches!(shape, RustExprShape::CompletedConversionOperand | RustExprShape::ConversionValueShell) =>
+            recover_nested_result_try_operator(*expr, recovery).map(|expr| RustExpr::Shaped {
+                shape, actual, expr: Box::new(expr),
+            }),
         RustExpr::Shaped { expr, .. } => recover_nested_result_try_operator(*expr, recovery),
         RustExpr::WithRuntime { expr, needs } => recover_nested_result_try_operator(*expr, recovery).map(|expr| needs.preserve(expr)), 
         RustExpr::Raw(raw) => {
@@ -13496,6 +13573,7 @@ pub(crate) fn rust_expr_has_clone_recovery(expr: &RustExpr) -> bool {
 
 fn clone_recovery_projection(expr: RustExpr) -> Option<RustExpr> {
     if expr.recorded_shape() == Some(RustExprShape::OwnedRecovery)
+        || conversion_shell_records_owned_recovery(&expr)
         || rust_expr_has_clone_recovery_projection(&expr)
         || rust_expr_constructs_owned_erased_object(&expr)
     {
@@ -13507,6 +13585,20 @@ fn clone_recovery_projection(expr: RustExpr) -> Option<RustExpr> {
         }
     }
     None
+}
+
+// Only compiler-owned adapter shells transport this result fact. Do not
+// inspect original Call arguments, closure bodies or a fenced producer for
+// recovery belonging to some other expression.
+fn conversion_shell_records_owned_recovery(expr: &RustExpr) -> bool {
+    match expr {
+        RustExpr::Shaped { shape: RustExprShape::ConversionValueShell, expr, .. } =>
+            expr.recorded_shape() == Some(RustExprShape::OwnedRecovery),
+        RustExpr::Shaped { shape: RustExprShape::CompletedConversionOperand, .. } => false,
+        RustExpr::Shaped { expr, .. } | RustExpr::WithRuntime { expr, .. } =>
+            conversion_shell_records_owned_recovery(expr),
+        _ => false,
+    }
 }
 
 /// Whether this expression creates a fresh erased-object owner rather than
@@ -17916,14 +18008,18 @@ fn apply_one_inner(expr: RustExpr, coercion: &Coercion) -> RustExpr {
 }
 
 fn option_unwrap_projection_for_coercion(expr: RustExpr) -> RustExpr {
+    option_unwrap_conversion_value(completed_conversion_operand(expr))
+}
+
+fn option_unwrap_conversion_value(expr: RustExpr) -> RustExpr {
     let propagated = expr_is_result_propagated(&expr);
     // Mapping an optional payload through an owned element conversion creates
     // a fresh owned value.  Keep that fact when the optional carrier is then
     // unwrapped.  Otherwise the liveness pass sees only `.expect(...)` and
     // may add a second Rust `Clone`; that is both unnecessary and invalid for
     // object-safe carriers such as `Box<dyn Any>`.
-    let unwrap_recovers_owned_payload = expr.recorded_shape()
-        == Some(RustExprShape::OptionalProjected)
+    let unwrap_recovers_owned_payload = matches!(expr.recorded_shape(),
+        Some(RustExprShape::OptionalProjected | RustExprShape::OwnedRecovery))
         && expr.recorded_slot_shape().is_some_and(|element| {
             matches!(
                 element.ownership,
@@ -17931,8 +18027,14 @@ fn option_unwrap_projection_for_coercion(expr: RustExpr) -> RustExpr {
             )
         });
     let unwrapped = method_expect_projection(expr, "Java null receiver");
+    let unwrapped = if matches!(&unwrapped, RustExpr::MethodCall { method, .. } if method == "expect") {
+        RustExpr::Shaped { shape: RustExprShape::ConversionNullCheck, actual: None, expr: Box::new(unwrapped) }
+    } else { unwrapped };
     if propagated {
-        RustExpr::shaped(RustExprShape::ResultPropagated, unwrapped)
+        let unwrapped = if unwrap_recovers_owned_payload {
+            RustExpr::shaped(RustExprShape::OwnedRecovery, unwrapped)
+        } else { unwrapped };
+        conversion_plain_value(unwrapped, None)
     } else if unwrap_recovers_owned_payload {
         RustExpr::shaped(RustExprShape::OwnedRecovery, unwrapped)
     } else {
@@ -20985,7 +21087,7 @@ mod tests {
         );
         assert_eq!(
             unwrapped.recorded_shape(),
-            Some(RustExprShape::ResultPropagated)
+            Some(RustExprShape::PlainValue)
         );
         assert_eq!(
             emit::emit_expr(&propagate_result_projection(unwrapped)),
@@ -32646,5 +32748,123 @@ mod completed_scalar_interface_carrier_contracts {
             ViewCoercionPolicy::NoViewChange, OptionalShapeCoercionPolicy::NoChange,
             OwnershipCoercionPolicy::BorrowOwnedValue, None, &FactSet::default());
         assert!(!completes_scalar_boxed_interface_target(&ownership_followup));
+    }
+}
+
+#[cfg(test)]
+mod conversion_completion_contracts {
+    use super::*;
+    fn producer() -> RustExpr {
+        propagate_result_projection(function_call_projection(RustExpr::path(["producer"]), vec![]))
+    }
+    #[test]
+    fn optional_conversion_value_does_not_propagate_a_second_result() {
+        let value = option_unwrap_projection_for_coercion(producer());
+        assert!(value.is_plain_value());
+        assert!(!expr_is_result_propagated(&value));
+        assert_eq!(crate::emit::emit_expr(&propagate_result_projection(value.clone())), crate::emit::emit_expr(&value));
+        assert_eq!(crate::emit::emit_expr(&value).matches("producer()").count(), 1);
+    }
+    #[test]
+    fn scalar_panic_recovery_recovers_operand_once_without_unwrapping_scalar() {
+        let actual = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long));
+        let scalar = conversion_plain_value(RustExpr::Cast {
+            expr: Box::new(option_unwrap_projection_for_coercion(producer())), ty: "i64".into(),
+        }, Some(actual.clone()));
+        let recovered = unwrap_result_or_panic_uncaught_java_exception(scalar);
+        let rendered = crate::emit::emit_expr(&recovered);
+        assert!(!recovered.has_unbound_try(), "{rendered}");
+        assert_eq!(rendered.matches("unwrap_or_else").count(), 1, "{rendered}");
+        assert!(rendered.contains(".expect(\"Java null receiver\") as i64"), "{rendered}");
+        assert_eq!(recovered.recorded_slot_shape(), Some(&actual));
+        assert_eq!(crate::emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(recovered)), rendered);
+    }
+    #[test]
+    fn conversion_boundary_does_not_discharge_a_new_outer_call() {
+        let converted = conversion_plain_value(completed_conversion_operand(RustExpr::Var("value".into())), None);
+        let fresh = function_call_projection(RustExpr::path(["fresh"]), vec![converted]);
+        assert!(!expr_is_result_propagated(&fresh));
+        assert!(crate::emit::emit_expr(&propagate_result_projection(fresh)).ends_with('?'));
+    }
+    #[test]
+    fn recovery_respects_deferred_closure_tries_inside_operand() {
+        let callback = RustExpr::Closure { is_move: false, params: vec![], return_type: None,
+            body: RustClosureBody::Expr(Box::new(RustExpr::Try(Box::new(RustExpr::Var("deferred".into()))))) };
+        let value = conversion_plain_value(completed_conversion_operand(function_call_projection(
+            RustExpr::path(["pure_producer"]), vec![callback])), None);
+        let before = crate::emit::emit_expr(&value);
+        assert_eq!(crate::emit::emit_expr(&unwrap_result_or_panic_uncaught_java_exception(value)), before);
+    }
+}
+
+#[cfg(test)]
+mod runtime_wrapped_conversion_contracts {
+    use super::*;
+    #[test]
+    fn runtime_support_does_not_restore_result_around_converted_scalar() {
+        let actual = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Long));
+        let scalar = conversion_plain_value(RustExpr::Literal("7_i64".into()), Some(actual.clone()));
+        let wrapped = crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::NativeTextFacades).preserve(scalar);
+        assert!(wrapped.is_plain_value());
+        assert!(!expr_is_result_propagated(&wrapped));
+        let before = crate::emit::emit_expr(&wrapped);
+        assert_eq!(crate::emit::emit_expr(&propagate_result_projection(wrapped.clone())), before);
+        let recovered = unwrap_result_or_panic_uncaught_java_exception(wrapped);
+        assert_eq!(crate::emit::emit_expr(&recovered), before);
+        assert_eq!(recovered.recorded_slot_shape(), Some(&actual));
+    }
+}
+
+#[cfg(test)]
+mod ordinary_plain_value_recovery_contracts {
+    use super::*;
+    #[test]
+    fn general_recovery_does_not_mint_conversion_shell_origin() {
+        let original = RustExpr::shaped(RustExprShape::PlainValue,
+            function_call_projection(RustExpr::path(["ordinary_producer"]), vec![]));
+        let recovered = unwrap_result_or_panic_uncaught_java_exception(original.clone());
+        assert_eq!(recovered, original);
+    }
+}
+
+#[cfg(test)]
+mod owned_optional_conversion_contracts {
+    use super::*;
+
+    fn owned_optional() -> RustSlotShape {
+        let mut value = RustSlotShape::for_storage(crate::types::optional_java_type(JavaType::String));
+        value.ownership = OwnershipShape::Owned;
+        value
+    }
+    #[test]
+    fn copied_optional_payload_stays_owned_after_public_unwrap() {
+        let actual = owned_optional();
+        let mut target = actual.clone(); target.java_ty = JavaType::String;
+        let copied = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(actual.clone()), RustExpr::Var("copied_header".into()));
+        let plan = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, &target, &FactSet::default());
+        let converted = apply_shape_coercion_plan(copied, &plan);
+        assert_eq!(converted.recorded_slot_shape(), Some(&target));
+        assert!(converted.is_plain_value());
+        assert!(rust_expr_has_clone_recovery(&converted));
+        let rendered = emit::emit_expr(&converted);
+        assert_eq!(rendered.matches("copied_header").count(), 1, "{rendered}");
+        assert_eq!(rendered.matches(".expect(").count(), 1, "{rendered}");
+    }
+    #[test]
+    fn borrowed_optional_payload_does_not_gain_owned_recovery() {
+        let mut actual = owned_optional(); actual.ownership = OwnershipShape::SharedBorrow;
+        let borrowed = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(actual), RustExpr::Var("borrowed_header".into()));
+        let unwrapped = option_unwrap_projection_for_coercion(borrowed);
+        assert_ne!(unwrapped.recorded_shape(), Some(RustExprShape::OwnedRecovery));
+        assert!(!conversion_shell_records_owned_recovery(&unwrapped));
+    }
+    #[test]
+    fn original_producer_callback_cannot_supply_the_result_recovery_fact() {
+        let callback = RustExpr::Closure { is_move: false, params: vec![], return_type: None,
+            body: RustClosureBody::Expr(Box::new(RustExpr::shaped(RustExprShape::OwnedRecovery, RustExpr::Var("callback_header".into())))) };
+        let original = RustExpr::shaped(RustExprShape::PlainValue,
+            function_call_projection(RustExpr::path(["original_producer"]), vec![callback]));
+        assert!(!rust_expr_has_clone_recovery(&original));
+        assert!(!conversion_shell_records_owned_recovery(&completed_conversion_operand(original)));
     }
 }

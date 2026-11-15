@@ -343,6 +343,41 @@ impl<'a> ExternalFactLookupIndex<'a> {
         .or_else(|| self.find_external_api_effect_for_call(None, method_name, arg_types, None))
     }
 
+    /// Join a logical effect to the already selected native Rust descriptor.
+    /// Ordinary fact matching stays exact. Only a real strict primitive Java
+    /// invocation adaptation can expose its declared result to resolver clients.
+    pub(crate) fn external_api_effect_for_selected_primitive_invocation(
+        &self, receiver: &str, method: &str, actual: &[JavaType],
+    ) -> Option<&'a ExternalApiEffectFact> {
+        if let Some(exact) = self.external_api_effect_for_call(Some(receiver), method, actual) {
+            return Some(exact); // An explicitly unknown override is terminal too.
+        }
+        if actual.is_empty() || !actual.iter().all(|ty| matches!(ty,JavaType::Primitive(_))) { return None; }
+        let abi = self.facts.facade_abi_for_external_call(receiver, method, actual.len(), actual)?;
+        let declared = abi.key.params().iter().map(|pattern| match pattern {
+            TypePattern::Exact(key) => match crate::parser::parse_hierarchy_type(key.as_str()) {
+                ty @ JavaType::Primitive(_) => Some(ty), _ => None,
+            },
+            _ => None,
+        }).collect::<Option<Vec<_>>>()?;
+        if declared.len()!=actual.len() || declared==actual { return None; }
+        if !actual.iter().zip(&declared).all(|(a,b)| match (a,b) {
+            (JavaType::Primitive(a),JavaType::Primitive(b)) => a==b || crate::types::primitive_widens_to(*a,*b),
+            _ => false,
+        }) { return None; }
+        // Do not make an arbitrary provider choice when equally named models
+        // disagree on the actual recipe. The physical selector is unchanged.
+        if self.facts.facade_abi_facts.iter().any(|other|
+            other.key==abi.key && other.provenance==abi.provenance && other!=abi) { return None; }
+        let effect = self.external_api_effect_for_call(Some(abi.key.owner_type()), method, &declared)?;
+        if effect.receiver_type.as_deref()!=Some(abi.key.owner_type())
+            || !external_method_name_matches(&effect.method_name,abi.key.member_name())
+            || effect.provenance!=abi.provenance
+            || effect.parameter_patterns.as_deref()!=Some(abi.key.params())
+            || !self.facts.model_fact_applies_to_owner(receiver,effect.provenance) { return None; }
+        Some(effect)
+    }
+
     pub fn external_field_for(
         &self,
         type_name: &str,
@@ -6339,5 +6374,64 @@ mod constructor_backend_result_contracts {
         assert!(facts.external_constructor_rust_result_for("java.io.BufferedWriter",2).is_none());
         facts.external_constructor_rust_result_facts.push(ExternalConstructorRustResultFact{type_name:"java.io.BufferedWriter".into(),arg_count:2,returns_result:true,provenance:FactProvenance::UserOverride});
         assert!(facts.external_constructor_rust_result_for("java.io.BufferedWriter",2).unwrap().returns_result);
+    }
+}
+
+#[cfg(test)]
+mod selected_primitive_schema_contracts {
+    use super::*;
+    use crate::java_ir::PrimitiveType;
+    fn model(formals:&[&str])->FactSet {
+        let mut facts=FactSet::default();
+        for formal in formals {
+            let patterns=vec![TypePattern::exact(*formal)];
+            facts.facade_abi_facts.push(FacadeAbiFact {
+                key:CallableKey::method_with_params("NativeFactory","make",Staticness::Static,patterns.clone()),
+                rust_path:format!("NativeFactory::make_{formal}"),receiver:ReceiverAbi::AssociatedFunction,
+                args:vec![FacadeSlot::Owned],return_slot:FacadeSlot::Owned,result:ResultAbi::Plain,
+                borrow_source:None,borrowed_return_recovery:None,provenance:FactProvenance::BuiltinExternalModel,
+            });
+            facts.external_api_effect_facts.push(ExternalApiEffectFact {
+                receiver_type:Some("NativeFactory".into()),method_name:"make".into(),arg_count:Some(1),parameter_patterns:Some(patterns),
+                role:ExternalApiRole::Getter,receiver_mutability:ReceiverMutabilityFact::ReadOnly,
+                return_type:Some(JavaType::Named{name:format!("Result_{formal}"),args:vec![]}),return_nullability:NullabilityState::DefinitelyNonNull,
+                thrown:vec![],provenance:FactProvenance::BuiltinExternalModel,
+            });
+        }
+        facts
+    }
+    #[test]
+    fn selected_primitive_schema_uses_the_same_runtime_descriptor_and_specificity() {
+        let facts=model(&["double","long","int"]);let index=ExternalFactLookupIndex::new(&facts);
+        for primitive in [PrimitiveType::Byte,PrimitiveType::Char,PrimitiveType::Short,PrimitiveType::Int] {
+            let args=[JavaType::Primitive(primitive)];
+            let abi=facts.facade_abi_for_external_call("NativeFactory","make",1,&args).unwrap();
+            let effect=index.external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&args).unwrap();
+            assert_eq!(abi.key.params(),effect.parameter_patterns.as_ref().unwrap());
+            assert_eq!(effect.return_type,Some(JavaType::Named{name:"Result_int".into(),args:vec![]}));
+        }
+        let args=[JavaType::Primitive(PrimitiveType::Long)];
+        assert_eq!(index.external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&args).unwrap().return_type,Some(JavaType::Named{name:"Result_long".into(),args:vec![]}));
+        assert!(index.external_api_effect_for_call(Some("NativeFactory"),"make",&[JavaType::Primitive(PrimitiveType::Byte)]).is_none(),"ordinary exact fact matching must remain exact");
+    }
+    #[test]
+    fn selected_primitive_schema_rejects_narrowing_boolean_reference_and_unknown() {
+        let facts=model(&["short"]);let index=ExternalFactLookupIndex::new(&facts);
+        for arg in [JavaType::Primitive(PrimitiveType::Int),JavaType::Primitive(PrimitiveType::Boolean),JavaType::Primitive(PrimitiveType::Double),JavaType::String,JavaType::Unknown("call".into())] {
+            assert!(index.external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&[arg]).is_none());
+        }
+    }
+    #[test]
+    fn selected_primitive_schema_refuses_conflicting_provider_recipes_and_descriptors() {
+        let mut facts=model(&["long"]);let mut conflict=facts.facade_abi_facts[0].clone();conflict.rust_path="OtherProvider::make".into();facts.facade_abi_facts.push(conflict);
+        assert!(ExternalFactLookupIndex::new(&facts).external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&[JavaType::Primitive(PrimitiveType::Int)]).is_none());
+        facts.facade_abi_facts.pop();facts.external_api_effect_facts[0].provenance=FactProvenance::UserOverride;
+        assert!(ExternalFactLookupIndex::new(&facts).external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&[JavaType::Primitive(PrimitiveType::Int)]).is_none(),"logical and physical selected providers must agree");
+    }
+    #[test]
+    fn selected_primitive_schema_keeps_exact_unknown_override_terminal() {
+        let mut facts=model(&["long"]);let mut selected=facts.external_api_effect_facts[0].clone();selected.provenance=FactProvenance::UserOverride;selected.parameter_patterns=Some(vec![TypePattern::exact("int")]);selected.return_type=None;facts.external_api_effect_facts.push(selected);
+        let found=ExternalFactLookupIndex::new(&facts).external_api_effect_for_selected_primitive_invocation("NativeFactory","make",&[JavaType::Primitive(PrimitiveType::Int)]).unwrap();
+        assert_eq!(found.provenance,FactProvenance::UserOverride);assert!(found.return_type.is_none());
     }
 }

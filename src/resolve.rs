@@ -528,6 +528,13 @@ impl SourceSymbols {
             current_type, &self.symbols, env, facts)
     }
 
+    pub(crate) fn array_constructor_reference_for_functional_target(
+        &self, target:&str, functional:&JavaType, inputs:&[JavaType], current:&str,
+        env:&TypeEnv, facts:&FactSet,
+    )->Result<Option<invocation::ArrayConstructorReferenceSelection>,String>{
+        invocation::array_constructor_reference_selection(target,functional,inputs,current,&self.symbols,env,facts)
+    }
+
     /// The source SAM's declaration identity and specialized Java signature.
     /// Semantic consumers must not replace a co-translated interface with a
     /// similarly named native functional facade.
@@ -6934,7 +6941,7 @@ fn resolve_expr_calls_with_target(
                 } else {
                     methods.to_vec()
                 };
-                match resolve_same_class_call_with_type_args_and_exprs(
+                match resolve_same_class_call_with_type_args_and_exprs_and_target(
                     name,
                     &arg_types,
                     &unqualified_methods,
@@ -6944,6 +6951,7 @@ fn resolve_expr_calls_with_target(
                     env,
                     type_args,
                     Some((args.as_slice(), current_type)),
+                    expected_type,
                 ) {
                     Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
@@ -6999,7 +7007,7 @@ fn resolve_expr_calls_with_target(
                     .into_iter()
                     .filter(|method| method.is_static)
                     .collect::<Vec<_>>();
-                match resolve_same_class_call_with_type_args_and_exprs(
+                match resolve_same_class_call_with_type_args_and_exprs_and_target(
                     name,
                     &arg_types,
                     &receiver_methods,
@@ -7009,6 +7017,7 @@ fn resolve_expr_calls_with_target(
                     env,
                     type_args,
                     Some((args.as_slice(), current_type)),
+                    expected_type,
                 ) {
                     Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
@@ -7061,7 +7070,7 @@ fn resolve_expr_calls_with_target(
                 })
             {
                 let receiver_methods = symbols.methods_for_hierarchy(&receiver_ty);
-                match resolve_same_class_call_with_type_args_and_exprs(
+                match resolve_same_class_call_with_type_args_and_exprs_and_target(
                     name,
                     &arg_types,
                     &receiver_methods,
@@ -7071,6 +7080,7 @@ fn resolve_expr_calls_with_target(
                     env,
                     type_args,
                     Some((args.as_slice(), current_type)),
+                    expected_type,
                 ) {
                     Ok(Some(mut selection)) => {
                         resolve_target_typed_lambda_args(
@@ -7656,6 +7666,7 @@ fn resolve_lambda_with_single_param_type(
 fn target_uninferred_source_method_call(
     expr: &mut Expr,
     expected: &JavaType,
+    current_type: &str,
     symbols: &ProgramSymbols,
     env: &TypeEnv,
     external_facts: &FactSet,
@@ -7682,66 +7693,15 @@ fn target_uninferred_source_method_call(
     if method.method_type_params.is_empty() || call.arg_coercions.len() != args.len() {
         return;
     }
-    let actuals = (0..args.len())
-        .map(|index| {
-            call.arg_coercions
-                .iter()
-                .find(|argument| argument.arg_index == index)
-                .map(|argument| argument.actual.clone())
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some(actuals) = actuals else {
-        return;
-    };
-    let mut substitutions = if let Some(receipt)=&call.invocation {
-        receipt.substitutions.iter().filter(|(name,_)|receipt.inference_witnesses.contains(name)||receipt.declaration.owner_type_params.contains(name)).cloned().collect()
-    }else{method_type_substitutions(method, &actuals, symbols, env)};
-    substitutions.extend(
-        method
-            .method_type_params
-            .iter()
-            .cloned()
-            .zip(call.type_args.iter().cloned()),
-    );
-    let mut contextual = HashMap::new();
-    collect_type_substitutions(
-        &method.return_type,
-        expected,
-        &mut contextual,
-        Some(symbols),
-        Some(&method.method_type_params),
-    );
-    let mut added = false;
-    for (name, ty) in contextual {
-        if !substitutions.contains_key(&name) {
-            substitutions.insert(name, ty);
-            added = true;
-        }
-    }
-    if !added
-        || !method_arguments_satisfy_contract(
-            method,
-            &actuals,
-            &substitutions,
-            env,
-            symbols,
-            external_facts,
-        )
-    {
-        return;
-    }
-    call.return_type = substitute_method_type_variables(&method.return_type, &substitutions);
-    for target in &mut call.arg_target_types {
-        *target = substitute_method_type_variables(target, &substitutions);
-    }
-    for argument in &mut call.arg_coercions {
-        argument.target = substitute_method_type_variables(&argument.target, &substitutions);
-    }
-    if let Some(old)=call.invocation.as_deref() {
-        match invocation::refresh_call(old,&substitutions,symbols,external_facts) {
-            Ok(updated)=>{call.arg_target_types=updated.instantiated_params.iter().map(|p|p.ty.clone()).collect();call.arg_coercions=updated.argument_coercions.clone();call.invocation=Some(Box::new(updated));}
-            Err(message)=>{if let Some(r)=&mut call.invocation{r.validation_error=Some(message);}}
-        }
+    let Some(old)=call.invocation.as_deref()else{return;};
+    let updated=invocation::refresh_call_result_target(old,&method.return_type,expected,&call.type_args,(args,current_type),env,symbols,external_facts);
+    match updated {
+        Ok(updated)=>{
+            call.return_type=inference_capture::public_result_type(&updated,&method.return_type);
+            call.arg_target_types=updated.instantiated_params.iter().map(|p|p.ty.clone()).collect();
+            call.arg_coercions=updated.argument_coercions.clone();call.invocation=Some(Box::new(updated));
+        },
+        Err(message)=>{if let Some(receipt)=&mut call.invocation{receipt.validation_error=Some(message);}},
     }
 }
 
@@ -7767,7 +7727,7 @@ fn resolve_lambda_with_expected_type(
             methods, env, diagnostics, facts, external_facts, enclosing_member);
         return;
     }
-    target_uninferred_source_method_call(expr, expected_ty, symbols, env, external_facts);
+    target_uninferred_source_method_call(expr, expected_ty, current_type, symbols, env, external_facts);
     if let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved } = expr
         && let Some(call) = native_optional_empty_call(
             receiver, name, args, type_args, Some(expected_ty), current_type, symbols, env,
@@ -7889,9 +7849,11 @@ fn resolve_lambda_with_expected_type(
                 facts,
                 external_facts,
                 enclosing_member,
-                Some(&expected_return),
+                (expected_return!=JavaType::Void).then_some(&expected_return),
             );
-            apply_target_type_to_constructor_expr(expr, &expected_return, symbols, external_facts);
+            if expected_return!=JavaType::Void {
+                apply_target_type_to_constructor_expr(expr, &expected_return, symbols, external_facts);
+            }
             // An expression-bodied callback may itself return a lambda. It
             // needs the returned interface's contract, not the outer inputs.
             resolve_lambda_with_expected_type(
@@ -8475,6 +8437,7 @@ fn infer_resolver_expr_type_with_facts(
                 name,
                 &arg_types,
                 external_facts,
+                symbols,
             ) {
                 return java_ty;
             }
@@ -10243,21 +10206,87 @@ fn known_external_or_pack_field_type_for_receiver(
     crate::stdlib::known_external_field_type_for_receiver(receiver_ty, member)
 }
 
+// Canonical Java descriptor keys for existing builtin generic schema families.
+// This only joins backend-veto lookups; it never supplies TYPE/member authority.
+fn native_generic_schema_owner(owner:&str)->String {
+    let canonical=match owner {
+        "Iterator"|"JavaIterator"=>"java.util.Iterator",
+        "ListIterator"|"JavaListIterator"=>"java.util.ListIterator",
+        "Enumeration"=>"java.util.Enumeration",
+        "Iterable"=>"java.lang.Iterable",
+        "ThreadLocal"=>"java.lang.ThreadLocal",
+        "Runnable"=>"java.lang.Runnable",
+        "Comparator"=>"java.util.Comparator",
+        "Callable"=>"java.util.concurrent.Callable",
+        "Stream"=>"java.util.stream.Stream",
+        "IntStream"=>"java.util.stream.IntStream",
+        "LongStream"=>"java.util.stream.LongStream",
+        "DoubleStream"=>"java.util.stream.DoubleStream",
+        "Collection"|"List"|"Set"|"SortedSet"|"NavigableSet"|"ArrayList"|"LinkedList"
+        |"HashSet"|"LinkedHashSet"|"TreeSet"|"Queue"|"Deque"|"ArrayDeque"|"PriorityQueue"
+        |"Vector"|"Stack"|"Map"|"SortedMap"|"NavigableMap"|"HashMap"|"LinkedHashMap"|"TreeMap"=>return format!("java.util.{owner}"),
+        _ if !owner.contains('.')&&crate::stdlib::functional_interface_shape(owner).is_some()=>return format!("java.util.function.{owner}"),
+        _=>owner,
+    };
+    canonical.to_string()
+}
+
 fn external_fact_method_return_type_for_call(
     receiver_type: Option<&JavaType>,
     name: &str,
     arg_types: &[JavaType],
     external_facts: &ResolverExternalFacts<'_>,
+    symbols: &ProgramSymbols,
 ) -> Option<JavaType> {
-    let receiver_name = receiver_type.and_then(crate::stdlib::external_named_receiver_owner_key);
-    external_facts
-        .lookup
-        .external_api_effect_for_receiver_with_arity(
-            receiver_name.as_deref(),
-            name,
-            Some(arg_types.len()),
-        )
-        .and_then(|effect| effect.return_type.clone())
+    let receiver = receiver_type.map(|ty|crate::types::nullable_element_type(ty).unwrap_or_else(||ty.clone()));
+    // Logical language String has the canonical Java owner too; this NAME
+    // normalization is not a physical/header permission.
+    let receiver_name = receiver.as_ref().and_then(|ty| match ty {
+        JavaType::String=>Some("java.lang.String".to_string()),
+        _=>crate::stdlib::external_named_receiver_owner_key(ty),
+    });
+    let effect = external_facts.lookup.external_api_effect_for_call(
+        receiver_name.as_deref(),name,arg_types,
+    ).or_else(|| {
+        let owner=receiver_name.as_deref()?;
+        if symbols.source_type_kind(owner).is_some() { return None; }
+        external_facts.lookup.external_api_effect_for_selected_primitive_invocation(owner,name,arg_types)
+    }).filter(|effect| receiver_name.as_deref().is_none_or(|owner|
+        external_facts.facts.model_fact_applies_to_owner(owner,effect.provenance)));
+    let pending=||JavaType::Unknown(format!("selected external schema: {name}"));
+    // Selection is terminal, including an explicitly unknown return. Returning
+    // None here would let the following unguarded legacy fallback undo it.
+    if let Some(effect)=effect.filter(|effect|effect.provenance!=FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(effect.provenance)>=crate::effective_facts::fact_precedence_key(FactProvenance::BuiltinExternalModel)) {
+        return Some(effect.return_type.clone().unwrap_or_else(pending));
+    }
+    if let Some(receiver)=receiver.as_ref() {
+        let effective=crate::effective_facts::EffectiveFacts::new(external_facts.facts);
+        let source_owner=matches!(receiver,JavaType::Named{name,..}if symbols.source_type_kind(name).is_some());
+        let string_identity=matches!(receiver,JavaType::String)
+            || matches!(receiver,JavaType::Named{name,args}if name=="java.lang.String"&&args.is_empty());
+        let string_schema=string_identity.then(||crate::stdlib::java_string_runtime_method_return_type(name,arg_types.len())).flatten();
+        let generic_schema=crate::stdlib::known_generic_external_method_return_type_for_call(receiver,name,arg_types);
+        let written_owner=if string_identity {Some("java.lang.String")}else{match receiver{JavaType::Named{name,..}=>Some(name.as_str()),_=>None}};
+        let canonical=written_owner.map(native_generic_schema_owner);
+        let owner=canonical.as_deref();
+        let replacement=written_owner.into_iter().chain(owner).any(|owner|crate::native_jdk_string::replacement_backend_selected(owner,&effective));
+        if (source_owner||replacement||owner.is_some_and(|owner|!effective.allows_platform_hierarchy_fallback(owner)))
+            && (string_schema.is_some()||generic_schema.is_some()) {
+            return Some(pending());
+        }
+        if !source_owner && crate::native_jdk_string::owner(receiver,&effective).is_some()
+            && let Some(result)=string_schema {
+            return Some(result);
+        }
+        if !source_owner && !replacement
+            && owner.is_some_and(|owner|effective.allows_platform_hierarchy_fallback(owner))
+            && effect.is_some_and(|effect|crate::effective_facts::fact_precedence_key(effect.provenance)<=crate::effective_facts::fact_precedence_key(FactProvenance::BuiltinExternalModel)&&effect.receiver_type.is_some())
+            && let Some(result)=generic_schema {
+            return Some(result);
+        }
+    }
+    effect.and_then(|effect|effect.return_type.clone())
 }
 
 fn is_collection_like_type_name(name: &str) -> bool {
@@ -10321,6 +10350,21 @@ fn resolve_same_class_call_with_type_args_and_exprs(
     explicit_type_args: &[JavaType],
     expressions: Option<(&[Expr], &str)>,
 ) -> Result<Option<MethodResolution>, String> {
+    resolve_same_class_call_with_type_args_and_exprs_and_target(name,arg_types,methods,symbols,external_facts,receiver_actual_ty,scope,explicit_type_args,expressions,None)
+}
+
+fn resolve_same_class_call_with_type_args_and_exprs_and_target(
+    name: &str,
+    arg_types: &[JavaType],
+    methods: &[MethodSymbol],
+    symbols: &ProgramSymbols,
+    external_facts: &FactSet,
+    receiver_actual_ty: Option<&JavaType>,
+    scope: &TypeEnv,
+    explicit_type_args: &[JavaType],
+    expressions: Option<(&[Expr], &str)>,
+    expected: Option<&JavaType>,
+) -> Result<Option<MethodResolution>, String> {
     let candidates = methods
         .iter()
         .filter(|method| {
@@ -10357,8 +10401,8 @@ fn resolve_same_class_call_with_type_args_and_exprs(
         (captures.types.as_slice(), &captures.scope)
     });
 
-    let Some((selected, invocation_receipt)) = invocation::methods(
-        &candidates, arg_types, symbols, external_facts, receiver_actual_ty, scope, explicit_type_args, expressions,
+    let Some((selected, invocation_receipt)) = invocation::methods_with_target(
+        &candidates, arg_types, symbols, external_facts, receiver_actual_ty, scope, explicit_type_args, expressions, expected,
     )? else { return Err(format!("no overload of {name} matches argument types {source_arg_types:?}")); };
     let substitutions = invocation_receipt.substitutions.iter().cloned().collect::<HashMap<_,_>>();
     let substituted_params = invocation::actual_params(&invocation_receipt);
@@ -10397,15 +10441,7 @@ fn resolve_same_class_call_with_type_args_and_exprs(
         for param in &mut resolution.params {
             param.ty = captures.restore(&param.ty);
         }
-        if let Some(receipt)=&mut resolution.call.invocation {
-            for (_,ty) in receipt.substitutions.iter_mut().chain(&mut receipt.owner_substitutions).chain(&mut receipt.caller_type_param_bounds){*ty=captures.restore(ty);}
-            for param in &mut receipt.instantiated_params {param.ty=captures.restore(&param.ty);}
-            for ty in &mut receipt.argument_targets {*ty=captures.restore(ty);}
-            for e in &mut receipt.argument_coercions {e.actual=captures.restore(&e.actual);e.target=captures.restore(&e.target);}
-            if let crate::java_ir::InvocationLayout::ExpandedVarargs{component_type,erased_component_type,..}=&mut receipt.layout {
-                *component_type=captures.restore(component_type);*erased_component_type=captures.restore(erased_component_type);
-            }
-        }
+        if let Some(receipt) = &mut resolution.call.invocation { captures.restore_receipt(receipt); }
     }
     Ok(Some(resolution))
 }
@@ -18027,3 +18063,11 @@ mod constructor_expression_context_tests;
 #[cfg(test)]
 #[path = "resolve_lambda_exception_contract_tests.rs"]
 mod lambda_exception_contract_tests;
+
+#[cfg(test)]
+#[path = "resolve_cli_generation_contract_tests.rs"]
+mod cli_generation_contracts;
+
+#[cfg(test)]
+#[path="resolve_native_schema_widening_tests.rs"]
+mod native_schema_widening_contracts;

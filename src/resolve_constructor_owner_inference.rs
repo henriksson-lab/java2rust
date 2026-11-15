@@ -205,7 +205,7 @@ fn lambda_results(
 // Only proved non-functional kinds are refutations. An unknown nominal,
 // binder or unsupported interface descriptor remains Unproven; it cannot be
 // discarded merely because this implementation cannot yet obtain its SAM.
-fn definitely_nonfunctional(ty: &JavaType, symbols: &ProgramSymbols) -> bool {
+pub(super) fn definitely_nonfunctional(ty: &JavaType, symbols: &ProgramSymbols) -> bool {
     match ty {
         JavaType::Primitive(_) | JavaType::Void | JavaType::Array(_) | JavaType::String => true,
         JavaType::Named { name, .. } => matches!(
@@ -216,7 +216,7 @@ fn definitely_nonfunctional(ty: &JavaType, symbols: &ProgramSymbols) -> bool {
     }
 }
 
-fn poly_results(
+pub(super) fn poly_results(
     expr: &Expr,
     target: &JavaType,
     current: &str,
@@ -617,6 +617,7 @@ fn candidate(
         symbols,
         facts,
         phase,
+        None,
     )?
     else {
         return Ok(None);

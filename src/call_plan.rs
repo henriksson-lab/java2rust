@@ -605,6 +605,36 @@ pub(crate) fn optional_borrowed_receiver_slot_plan(
     )
 }
 
+/// Java List.remove overload selection depends on the logical invocation
+/// argument, independently of storage, boxing adapters and result use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeListRemoveArgument { Index, Object, Unproven }
+impl NativeListRemoveArgument {
+    pub(crate) fn for_receiver_and_java_type(receiver: &JavaType, argument: &JavaType) -> Self {
+        match crate::stdlib::native_collection_remove_has_indexed_overload(receiver) {
+            Some(true) => Self::for_java_type(argument),
+            Some(false) => match Self::for_java_type(argument) {
+                Self::Index | Self::Object => Self::Object,
+                Self::Unproven => Self::Unproven,
+            },
+            None => Self::Unproven,
+        }
+    }
+    pub(crate) fn for_java_type(ty: &JavaType) -> Self {
+        match ty {
+            JavaType::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char | PrimitiveType::Int) => Self::Index,
+            JavaType::Primitive(PrimitiveType::Long | PrimitiveType::Float | PrimitiveType::Double | PrimitiveType::Boolean)
+                | JavaType::Named { .. } | JavaType::String | JavaType::Array(_) => Self::Object,
+            JavaType::Unknown(kind) if kind == "null" => Self::Object,
+            JavaType::Nullable(inner) if !matches!(inner.as_ref(), JavaType::Primitive(_))
+                && Self::for_java_type(inner) == Self::Object => Self::Object,
+            JavaType::Intersection(parts) if !parts.is_empty() && parts.iter().all(|part|
+                !matches!(part, JavaType::Primitive(_) | JavaType::Unknown(_)) && Self::for_java_type(part) == Self::Object) => Self::Object,
+            _ => Self::Unproven,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeCollectionMethod {
     Len,
@@ -2706,6 +2736,40 @@ impl NewConstructionKind {
 pub(crate) fn new_expression_is_plain(expr:&Expr)->bool{matches!(NewConstructionKind::for_expression(expr),NewConstructionKind::Plain)}
 pub(crate) fn new_expression_has_source_constructor_proof(expr:&Expr)->bool{matches!(NewConstructionKind::for_expression(expr),NewConstructionKind::Plain|NewConstructionKind::Lifted{..})}
 
+/// Birth permission for the existing, body-free native Object allocation.
+/// This proves the producer, never an arbitrary value whose Java type is Object.
+pub(crate) fn native_plain_object_birth(
+    expr:&Expr, types:&TypeEnv, facts:&FactSet, representations:&RepresentationPlan,
+)->bool {
+    let Expr::New{ty,args,resolved,body:None,qualifier:None,..}=expr else{return false;};
+    if !args.is_empty() || !new_expression_is_plain(expr) {return false;}
+    let owner=resolved.as_ref().map(|r|&r.constructed_type).unwrap_or(ty);
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.native_erased_object_carrier(owner)
+        || !effective.native_shared_reference_carrier(owner)
+        || java_type_name(owner).is_some_and(|name|types.type_parameter_names().iter().any(|bound|bound==name)) {
+        return false;
+    }
+    let authoritative=|provenance|provenance!=FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(provenance)>=crate::effective_facts::fact_precedence_key(FactProvenance::BuiltinExternalModel);
+    for name in ["Object","java.lang.Object"] {
+        if java_type_owner_is_parsed_source(name,types,facts)
+            || effective.external_rust_crate_mapping_pack_for_type(name).is_some()
+            || effective.external_crate_rust_type_name_for(name).is_some()
+            || facts.external_crate_type_mapping_for(name).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_constructor_for(name,&[]).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_constructor_rust_result_for(name,0).is_some_and(|row|authoritative(row.provenance))
+            || facts.facade_abi_for_call(&crate::facts::CallableKey::constructor(name,vec![]),&[]).is_some_and(|row|authoritative(row.provenance))
+            || facts.facade_abi_for_external_call(name,"new",0,&[]).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_rust_result_for_receiver(Some(name),"new",Some(0)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_rust_return_type_for_receiver(Some(name),"new",Some(0)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_crate_api_mapping_for_receiver(name,"new",Some(0)).is_some_and(|row|authoritative(row.provenance)) {return false;}
+    }
+    let target=plan_new_target_for_args_with_facts(ty,resolved.as_ref(),representations,facts,args,types);
+    target.rust_name()=="new" && target.external_crate().is_none()
+        && effective.native_erased_object_carrier(&target.owner_shape().java_ty)
+}
+
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewTargetPlan {
@@ -3966,6 +4030,98 @@ fn native_utility_static_owner(
         && !java_type_owner_is_parsed_source(owner,types,facts)
         && !resolved_static_owner_shadows_native_owner(resolved,owner,native_owner,types,facts)
         && (types.scoped_type_prefix_bindings().is_some() || !static_type_alias_shadows_native_owner(&written_owner,native_owner,types))).then_some(())
+}
+
+/// Default reference-stream runtime authority, shared by shape, retained
+/// result storage and the generator terminal. Explicit provider contracts do
+/// not acquire the built-in implementation merely from a Java owner spelling.
+pub(crate) fn native_reference_stream_default_backend(facts:&FactSet)->bool {
+    let effective=EffectiveFacts::new(facts);
+    ["Stream","java.util.stream.Stream"].into_iter().all(|owner|
+        effective.allows_platform_hierarchy_fallback(owner)
+        && effective.external_rust_crate_mapping_pack_for_type(owner).is_none()
+        && effective.external_crate_rust_type_name_for(owner).is_none()
+        && facts.external_crate_type_mapping_for(owner).is_none_or(|row|
+            row.provenance==crate::facts::FactProvenance::BuiltinExternalModel))
+        && !facts.hierarchy_overrides.iter().any(|row|
+            row.provenance!=crate::facts::FactProvenance::BuiltinExternalModel
+            && native_static_owner_matches(&row.type_name,"Stream"))
+}
+
+/// A method-level provider is independent of the class-wide crate/header.
+/// Poly arguments use the standard operation's actual contextual SAM; other
+/// arguments retain their current type. Only the selected typed winner vetoes
+/// the built-in recipe, with the shared fact precedence respected.
+pub(crate) fn native_reference_stream_argument_types(method:&str,args:&[Expr],types:&TypeEnv)->Vec<JavaType>{
+    args.iter().map(|arg|{
+        // These are the real standard operation's contextual SAM descriptors,
+        // used only for typed provider selection. Component/header admission
+        // remains the separate array/callback proof and physical slot plan.
+        if matches!(arg,Expr::Lambda{..}|Expr::MethodReference{..}|Expr::Literal(crate::java_ir::Literal::Null)){
+            let formal=match method{"toArray"|"to_array"=>Some("java.util.function.IntFunction"),
+                "map"=>Some("java.util.function.Function"),"filter"=>Some("java.util.function.Predicate"),_=>None};
+            if let Some(name)=formal{return JavaType::Named{name:name.into(),args:vec![]};}
+        }
+        crate::types::infer_expr_type(arg,types)
+    }).collect()
+}
+
+pub(crate) fn native_reference_stream_operation_backend(method:&str,arg_types:&[JavaType],facts:&FactSet)->bool {
+    if !native_reference_stream_default_backend(facts){return false;}
+    let authority=|provenance|provenance!=crate::facts::FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(provenance)>=crate::effective_facts::fact_precedence_key(crate::facts::FactProvenance::BuiltinExternalModel);
+    let arity=arg_types.len();
+    for name in if method=="to_array"{vec![method,"toArray"]}else if method=="toArray"{vec![method,"to_array"]}else{vec![method]} {
+        let owner="java.util.stream.Stream";
+        // Query the same typed winner as ordinary call planning, rather than
+        // letting an unrelated overload or weak inferred summary veto a call.
+        // Only build a typed effect index if an authoritative candidate exists;
+        // ordinary inferred summaries must not trigger whole-model replanning.
+        let effect_candidate=facts.external_api_effect_facts.iter().any(|row|
+            authority(row.provenance)&&row.method_name==name&&row.arg_count.is_none_or(|n|n==arity)
+            && row.receiver_type.as_deref().is_none_or(|candidate|native_static_owner_matches(candidate,"Stream")));
+        if facts.facade_abi_for_external_call(owner,name,arity,arg_types).is_some_and(|row|authority(row.provenance))
+            || facts.external_rust_result_for_receiver(Some(owner),name,Some(arity)).is_some_and(|row|authority(row.provenance))
+            || facts.external_rust_return_type_for_receiver(Some(owner),name,Some(arity)).is_some_and(|row|authority(row.provenance))
+            || facts.external_crate_api_mapping_for_receiver(owner,name,Some(arity)).is_some_and(|row|authority(row.provenance))
+            || (effect_candidate&&facts.external_api_effect_for_call(Some(owner),name,arg_types).is_some_and(|row|authority(row.provenance))) {return false;}
+    }
+    true
+}
+
+/// A native Stream expression retains its own Java operation identity even
+/// when context-free generic result inference cannot recover its element.
+/// This classifies the operation only; callers still solve actual item slots.
+pub(crate) fn native_reference_stream_expression(expr:&Expr,types:&TypeEnv,facts:&FactSet)->bool {
+    if !native_reference_stream_default_backend(facts){return false;}
+    // A selected of/map/filter provider is checked before a compatibility
+    // return type can make its result look like the built-in carrier.
+    if let Expr::Call{name,args,..}=expr
+        && matches!(name.as_str(),"of"|"map"|"filter")
+        && !native_reference_stream_operation_backend(name,&native_reference_stream_argument_types(name,args,types),facts){return false;}
+    let ty=crate::types::infer_expr_type(expr,types);
+    if matches!(crate::types::without_nullable(&ty),JavaType::Named{name,..}
+        if native_static_owner_matches(name,"Stream")&&!java_type_owner_is_parsed_source(name,types,facts)) {return true;}
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return false;};
+    if resolved.as_ref().is_some_and(|call|java_type_owner_is_parsed_source(&call.declaring_type,types,facts)){return false;}
+    if name=="of" && !args.is_empty(){
+        return native_reference_stream_operation_backend(name,&native_reference_stream_argument_types(name,args,types),facts)
+            && native_utility_static_owner(Some(receiver),resolved.as_ref(),types,facts,"Stream").is_some();
+    }
+    matches!(name.as_str(),"map"|"filter")&&args.len()==1
+        && native_reference_stream_operation_backend(name,&native_reference_stream_argument_types(name,args,types),facts)
+        && resolved.as_ref().is_none_or(|call|call.kind==CallKind::Instance&&native_static_owner_matches(&call.declaring_type,"Stream"))
+        && native_reference_stream_expression(receiver,types,facts)
+}
+
+pub(crate) fn native_reference_stream_array_generator(expr:&Expr,types:&TypeEnv,facts:&FactSet)->bool {
+    let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return false;};
+    if !matches!(name.as_str(),"toArray"|"to_array")||args.len()!=1
+        || !native_reference_stream_expression(receiver,types,facts){return false;}
+    if resolved.as_ref().is_some_and(|call|call.kind!=CallKind::Instance
+        || !native_static_owner_matches(&call.declaring_type,"Stream")
+        || java_type_owner_is_parsed_source(&call.declaring_type,types,facts)){return false;}
+    native_reference_stream_operation_backend(name,&native_reference_stream_argument_types(name,args,types),facts)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5751,7 +5907,8 @@ pub(crate) fn plan_native_collection_receiver_call_for_type<'a>(
         (crate::stdlib::JavaCollectionKind::List, "subList" | "sub_list") => {
             NativeCollectionMethod::ListSubList
         }
-        (crate::stdlib::JavaCollectionKind::List, "indexOf" | "index_of") => {
+        (crate::stdlib::JavaCollectionKind::List, "indexOf" | "index_of")
+            if crate::stdlib::native_collection_remove_has_indexed_overload(&receiver_ty) == Some(true) => {
             NativeCollectionMethod::ListIndexOf
         }
         (crate::stdlib::JavaCollectionKind::List, "set") => NativeCollectionMethod::ListSet,
@@ -5821,16 +5978,11 @@ pub(crate) fn plan_native_collection_receiver_call_for_type<'a>(
         {
             NativeCollectionMethod::QueueLastRemove
         }
-        (crate::stdlib::JavaCollectionKind::List, "remove")
-            if list_remove_argument_is_index(args, types) =>
-        {
-            NativeCollectionMethod::ListRemoveIndex
-        }
-        (crate::stdlib::JavaCollectionKind::List, "remove")
-            if list_remove_argument_is_object(args, types) =>
-        {
-            NativeCollectionMethod::ListRemoveObject
-        }
+        (crate::stdlib::JavaCollectionKind::List, "remove") => match list_remove_argument(&receiver_ty, args, types) {
+            NativeListRemoveArgument::Index => NativeCollectionMethod::ListRemoveIndex,
+            NativeListRemoveArgument::Object => NativeCollectionMethod::ListRemoveObject,
+            NativeListRemoveArgument::Unproven => return None,
+        },
         (crate::stdlib::JavaCollectionKind::List, "contains") => NativeCollectionMethod::Contains,
         (kind, name)
             if (kind == crate::stdlib::JavaCollectionKind::List || kind.is_set_like())
@@ -5898,31 +6050,67 @@ pub(crate) fn plan_native_collection_receiver_call_for_type<'a>(
     })
 }
 
-fn list_remove_argument_is_object(args: Option<&[Expr]>, types: &TypeEnv) -> bool {
-    let Some([arg]) = args else {
-        return false;
-    };
-    !list_remove_argument_type_is_index(&infer_expr_type(arg, types))
+fn list_remove_argument(receiver: &JavaType, args: Option<&[Expr]>, types: &TypeEnv) -> NativeListRemoveArgument {
+    match args {
+        Some([arg]) => NativeListRemoveArgument::for_receiver_and_java_type(receiver, &infer_expr_type(arg, types)),
+        _ => NativeListRemoveArgument::Unproven,
+    }
 }
 
-fn list_remove_argument_is_index(args: Option<&[Expr]>, types: &TypeEnv) -> bool {
-    let Some([arg]) = args else {
-        return false;
-    };
-    list_remove_argument_type_is_index(&infer_expr_type(arg, types))
-}
-
-fn list_remove_argument_type_is_index(ty: &JavaType) -> bool {
-    matches!(
-        ty,
-        JavaType::Primitive(
-            PrimitiveType::Byte
-                | PrimitiveType::Short
-                | PrimitiveType::Char
-                | PrimitiveType::Int
-                | PrimitiveType::Long
-        )
-    )
+#[cfg(test)]
+mod list_remove_selection_contracts {
+    use super::*;
+    use crate::java_ir::{CallKind, Literal, ResolvedCall};
+    fn named(name: &str) -> JavaType { JavaType::Named { name: name.into(), args: vec![] } }
+    #[test]
+    fn logical_remove_selection_distinguishes_integral_indices_from_boxed_object_queries() {
+        for primitive in [PrimitiveType::Byte, PrimitiveType::Short, PrimitiveType::Char, PrimitiveType::Int] {
+            assert_eq!(NativeListRemoveArgument::for_java_type(&JavaType::Primitive(primitive)), NativeListRemoveArgument::Index);
+        }
+        for primitive in [PrimitiveType::Long, PrimitiveType::Float, PrimitiveType::Double, PrimitiveType::Boolean] {
+            assert_eq!(NativeListRemoveArgument::for_java_type(&JavaType::Primitive(primitive)), NativeListRemoveArgument::Object);
+        }
+        for reference in [named("java.lang.Integer"), named("T"), JavaType::String, JavaType::Unknown("null".into()), JavaType::Array(Box::new(named("Item")))] {
+            assert_eq!(NativeListRemoveArgument::for_java_type(&reference), NativeListRemoveArgument::Object);
+        }
+        for unproved in [JavaType::Unknown("unresolved".into()), JavaType::Unknown("lambda".into()), JavaType::Void, JavaType::Wildcard(None), JavaType::Nullable(Box::new(JavaType::Primitive(PrimitiveType::Int)))] {
+            assert_eq!(NativeListRemoveArgument::for_java_type(&unproved), NativeListRemoveArgument::Unproven);
+        }
+    }
+    #[test]
+    fn nested_index_of_and_resolved_argument_returns_drive_the_same_remove_product() {
+        let list = JavaType::Named { name: "java.util.List".into(), args: vec![named("Item")] };
+        let receiver = Expr::Var("values".into());
+        let mut env = TypeEnv::new(); env.insert_local("values", list.clone());
+        let index = Expr::Call { receiver: Some(Box::new(receiver.clone())), name: "indexOf".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Null)], resolved: None };
+        assert_eq!(infer_expr_type(&index, &env), JavaType::Primitive(PrimitiveType::Int));
+        let arguments = [index];
+        assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env), Some(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::ListRemoveIndex, .. })));
+        let boxed = Expr::Call { receiver: None, name: "identity".into(), type_args: vec![], args: vec![Expr::Literal(Literal::Int(1))], resolved: Some(ResolvedCall { invocation: None, declaring_type: "P".into(), rust_name: "identity".into(), kind: CallKind::Static, type_args: vec![], return_type: named("java.lang.Integer"), arg_target_types: vec![], arg_coercions: vec![] }) };
+        let arguments = [boxed];
+        assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env), Some(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::ListRemoveObject, .. })));
+        let arguments = [Expr::Var("unknown".into())];
+        assert!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&list,&env).is_none());
+    }
+    #[test]
+    fn removal_uses_the_static_java_api_instead_of_the_shared_list_storage_kind() {
+        let receiver = Expr::Var("values".into()); let env = TypeEnv::new();
+        let arguments = [Expr::Literal(Literal::Int(0))];
+        for owner in ["Collection", "Queue", "Deque", "ArrayDeque", "PriorityQueue", "java.util.concurrent.ArrayBlockingQueue"] {
+            let ty = JavaType::Named { name: owner.into(), args: vec![named("java.lang.Integer")] };
+            assert_eq!(NativeListRemoveArgument::for_receiver_and_java_type(&ty,&JavaType::Primitive(PrimitiveType::Int)),NativeListRemoveArgument::Object,"{owner}");
+            assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&ty,&env),Some(CallTargetPlan::NativeCollectionMethod{method:NativeCollectionMethod::ListRemoveObject,..})),"{owner}");
+            assert!(plan_native_collection_receiver_call_for_type(&receiver,"indexOf",Some(&arguments),&ty,&env).is_none(),"{owner}");
+        }
+        for owner in ["List", "java.util.ArrayList", "LinkedList"] {
+            let ty = JavaType::Named { name: owner.into(), args: vec![named("java.lang.Integer")] };
+            assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&arguments),&ty,&env),Some(CallTargetPlan::NativeCollectionMethod{method:NativeCollectionMethod::ListRemoveIndex,..})),"{owner}");
+        }
+        let queue = JavaType::Named { name:"java.util.Queue".into(), args:vec![named("java.lang.Integer")] };
+        let empty = [];
+        assert!(matches!(plan_native_collection_receiver_call_for_type(&receiver,"remove",Some(&empty),&queue,&env),Some(CallTargetPlan::NativeCollectionMethod{method:NativeCollectionMethod::QueueRemove,..})));
+        assert_eq!(NativeListRemoveArgument::for_receiver_and_java_type(&named("q.List"),&JavaType::Primitive(PrimitiveType::Int)),NativeListRemoveArgument::Unproven);
+    }
 }
 
 fn plan_native_print_stream_format_call<'a>(
@@ -11394,7 +11582,7 @@ mod tests {
     fn facade_null_argument_uses_the_declared_reference_carrier() {
         let facts = crate::stdlib::rust_stdlib_signature_facts();
         let types = TypeEnv::new();
-        let args = vec![Expr::Literal(Literal::Null)];
+        let args = vec![Expr::Literal(crate::java_ir::Literal::Null)];
         let plan = facade_abi_argument_plan_for_rust_path(
             "DoubleConsumer::and_then_result",
             1,

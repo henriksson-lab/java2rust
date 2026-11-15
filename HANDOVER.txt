@@ -1,3 +1,97 @@
+2026-11-15 CURRENT CONTINUATION — GENERIC/ARRAY/CLI/CARRIER BATCH VERIFIED; ALL EIGHT ACTIVE.
+
+This checkpoint promotes exactly 50 source/test paths over Main 340c5b6:
+21 changed and 29 added, no deletions or dependency/runtime-asset changes.
+.tmp/a552-a537-promotion-planning/PLAN.json records the exact before/after
+hashes; PROMOTION-RECEIPT.json records the copy. Candidate snapshot docs were
+not copied. Scratch outputs, pinned corpora and generated bodies stay outside
+commits. The separate A554 original-scope/local-ID kernel is NOT promoted.
+
+The batch preserves generic/capture result receipts through actual argument
+adaptation, primitive unbox/widen and return-carrier selection. Array-constructor
+callbacks retain selected component, storage and result contracts across direct,
+cast and Stream factories, including generator laziness and array-store/null
+behavior. Native String array aliases and Iterator schemas retain selected backend
+contracts. List remove follows the selected Java overload rather than argument
+syntax.
+
+Completed owned optional/header recovery remains owned through conversion
+shells; new null checks retain their own catchable exception boundary. Nullable
+identity loans keep the actual optional carrier instead of borrowing an already
+unwrapped payload. Producer invocation count, aliases, receiver nulls and source
+exception completion are covered by original Java/Rust header contracts.
+
+Native facade widening now uses actual declared logical descriptors from real
+CLI load_external_inputs. The earlier unit-only proof had injected typed facts
+which real ingestion discarded. Actual ingestion preserves exact declaration,
+provider and physical recipe identity; authoritative SOURCE/user overrides and
+conflicting/same-arity-different-Rust-name recipes still veto unsupported joins.
+This does not implement a general overloaded facade mapping redesign, erased
+array codecs, arbitrary wildcard views or worker-domain upgrades.
+
+Frozen verified source: .tmp/a537-typed-facade-ingestion/source,3314 files.
+Manifest SHA d9e4056582d6f01d690363a5bfe28c482765896b3b5a6bb5cc85f1d372b8dd69.
+Actual OPT1/debug0 CLI: normal-r1/new-java2rust under that directory's parent,
+ SHA eb6ca43b3648f2419dd6d0157d273bfa06ceea55ddb2f8a00e0910afab1a0432.
+Actual paired normal-r1/libnew_java2rust.rlib:
+ SHA 1a2480df2a9662bcc8862331ff1597c46c1f1843e5f55f6a0372c89505ec8a21.
+Use authenticated roles, never an ambient target/debug executable.
+
+Actual A537 focused evidence: all 35 CLI tests (5 new / 30 prior),18 novel and 189
+selected library tests, and both real header runtime contracts PASS. A538
+replays the exact Int/Long native widening sources through the optimized CLI:
+both strict originals and real emission pass; no synthetic typed ABI injection.
+A539 exact 692 library union =691 PASS plus the sole historical pinned-RNG ignore.
+A549 freshly executes all 61 runtime cases on 26 fresh hosts: 113 commands pass,
+all guards/cleanup/reaping and 226 response acknowledgments agree. Its actual
+full RESULT SHA72ce796e142204c217d6f795c454b159cca3c5e525b5cd55ede61b2f1efa8ad0.
+The two-case pilot is separate and provides no full-runtime credit. Full run
+2166.087s versus historical sequential 3774.968s; no universal speedup claim.
+
+A541 fresh all-seven Numbers preservation PASSES on that exact OPT1 pair:
+Gamma 361 +Combinatorics 1837 +Field 121 +Core 2 +Fraction 1560 +BigFraction 1318
+= 5199 matching observation rows, plus full 17-source Fraction translation.
+All full-scope zero-error/inclusion/census, source/Main-script/pin/JDK/role guards
+and reaping pass. Only Field uses its existing child-only original TYPE policy.
+POSTSEAL: .tmp/a541-a537-numbers-preservation/runner/POSTSEAL.json
+ SHA2a78704ad4335458a34ce89a5a46d797a40c4b3b90fded8fedaeb0fb142e3473.
+Aggregate SHA920a49b68934bdb78aac643b1a6316379f04d2cf017c3864192b3b5b083c2d03.
+These are current maintained preservation gates, not arbitrary-API/all eight acceptance.
+
+Current frozen-producer CLI baseline A545 still fails: full 26 generation 0,
+Rust 73, invalid 3, noop 3; strict original 24 twice passes. Old-producer CSV A535
+has generation 2/Rust 15 and no Rust 32 parity; its header regression is repaired,
+but allocation/erased-query/printer/Files gaps remain. Old A512 Codec A519
+full 80+128 resources has 10 generation failures / 354 Rust errors. Do not relabel
+those historical measurements as results of the unpromoted A554 producer.
+
+Separate A554 candidate .tmp/a554-method-reference-refusal-contracts/source has
+3316 files, manifest35d6af192db4278e7fc7cbccd847e45892e681e0e0344d932c04da687d4699d8.
+It adds independent parsed local declaration identity, exact inherited/captured
+binder scope and original-census rename replay. Actual fresh 346 library + 35 CLI
++ 2 header runtime tests PASS; actual OPT1 CLI aee54431/paired rlib 58fe89b4 built.
+A556 replays all four byte-identical A520 Context variants: strict originals and
+optimized emission pass with matching Base_Context formals. This proves the
+measured declaration-identity repair, not Rust/full Codec or API acceptance.
+A554 still needs its own justified broad/runtime/Numbers preservation before
+promotion. A551's controller typo and obsolete-reason test failures remain
+preserved; A554 changes those two tests without loosening TYPE/VALUE refusal.
+
+Next: bind/run A557 full 9 RNG diagnostic on actual A554 after this Main commit;
+its Main census is dynamic. A558 full 80/128 Codec draft holds an old fixed Main
+census and MUST get a newly reviewed post-promotion metadata successor before
+prepare. Keep its source, pin, resource, encoding and permission gates unchanged.
+Do not try stale A558 prepare: it can leave a partial non-overwritable artifact.
+Current execution pointers and draft status are in .tmp/CONTINUE-NOW.json.
+
+Retain full CLI26/RNG9/Gamma47/Combi57/Codec80+128/Lang249/Text353/IO253 scopes,
+POM/import/resource closure, untouched pinned bytes and encodings. Lang/Text use
+ISO-8859-1; Text includes its actual Lang 3.14 dependency, not 3.17 substitution.
+All eight remains active/incomplete; Statistics/Jahmm remain paused. Keep parallel
+semantic reviews, coherent batches and cheap regressions before heavy cycles.
+
+PREVIOUS CHECKPOINTS — historical evidence and continuing constraints follow.
+
 2026-11-15 CURRENT CONTINUATION — CALLBACK/CLASS-VIEW/CHARACTER BATCH VERIFIED; ALL8 ACTIVE.
 
 This commit promotes the verified A475 batch over Main3cc5acc: 66 code/test
