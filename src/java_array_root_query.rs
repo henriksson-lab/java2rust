@@ -31,9 +31,9 @@ impl<T> JavaArrayRootQuery for std::sync::Mutex<Vec<T>> {
 /// Sized operation adapter retains the original typed array root. The callback
 /// reads only its length; no element conversion or retained payload loan exists.
 pub struct JavaArrayRootQueryFn<F>(F);
-impl<F:Fn()->i32> JavaArrayRootQuery for JavaArrayRootQueryFn<F>{
+impl<F:std::ops::Fn()->i32> JavaArrayRootQuery for JavaArrayRootQueryFn<F>{
     fn java_array_root_length(&self)->i32{(self.0)()}
 }
-pub fn java_array_root_query<'a,F:Fn()->i32+'a>(operation:F)->Box<dyn JavaArrayRootQuery+'a>{
+pub fn java_array_root_query<'a,F:std::ops::Fn()->i32+'a>(operation:F)->Box<dyn JavaArrayRootQuery+'a>{
     Box::new(JavaArrayRootQueryFn(operation))
 }

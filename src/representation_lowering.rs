@@ -1,3 +1,7 @@
+#[path = "representation_phantom_interface_views.rs"]
+mod phantom_interface_views;
+pub(crate) use phantom_interface_views::{PhantomInterfaceViewPlan, phantom_interface_view_plan, phantom_interface_view_is_emittable};
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -6989,16 +6993,10 @@ pub(crate) fn source_interface_trait_item_with_surface(
     )
     .map(|item| format!("\n\n{item}"))
     .unwrap_or_default();
-    let generic_retarget = generic_interface_retarget_adapter_item(
-        ty,
-        program,
-        signatures,
-        facts,
-        exceptions,
-        representations,
-    )
-    .map(|item| format!("\n\n{item}"))
-    .unwrap_or_default();
+    let generic_retarget = [
+        generic_interface_retarget_adapter_item(ty, program, signatures, facts, exceptions, representations),
+        phantom_interface_views::phantom_interface_view_adapter_item(ty, program, signatures, facts, exceptions, representations),
+    ].into_iter().flatten().map(|item| format!("\n\n{item}")).collect::<String>();
     let producer_erasure = producer_erasure_adapter_item(
         ty, program, signatures, facts, exceptions, representations,
     )
@@ -8134,7 +8132,7 @@ pub(crate) fn zero_arg_closure_trait_impl(
     let return_ty = emit_type(&return_ty);
     let mutable =
         signatures.required_method_signature(ty, method).receiver() == ReceiverPlan::Mutable;
-    let closure_trait = if mutable { "FnMut" } else { "Fn" };
+    let closure_trait = if mutable { "std::ops::FnMut" } else { "std::ops::Fn" };
     let receiver = if mutable { "&mut self" } else { "&self" };
     let fn_bound = format!("{closure_trait}() -> {return_ty}");
     let method_return = format!(" -> {return_ty}");

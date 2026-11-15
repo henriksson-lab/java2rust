@@ -518,6 +518,16 @@ impl SourceSymbols {
             .flatten()
     }
 
+    /// Java-only constructor-reference proof. Allocation and callback ABI are
+    /// still selected by the ordinary typed New consumer.
+    pub(crate) fn constructor_reference_for_functional_target(
+        &self, target: &str, functional: &JavaType, inputs: &[JavaType],
+        current_type: &str, env: &TypeEnv, facts: &FactSet,
+    ) -> Result<Option<invocation::SourceConstructorReferenceSelection>, String> {
+        invocation::source_constructor_reference_selection(target, functional, inputs,
+            current_type, &self.symbols, env, facts)
+    }
+
     /// The source SAM's declaration identity and specialized Java signature.
     /// Semantic consumers must not replace a co-translated interface with a
     /// similarly named native functional facade.
@@ -3038,7 +3048,7 @@ fn resolve_type_calls(
                         &ty.type_params,
                         &ty.type_param_bounds,
                     );
-                    resolve_expr_calls(
+                    resolve_expr_calls_with_target(
                         initializer,
                         &ty.name,
                         symbols,
@@ -3048,6 +3058,7 @@ fn resolve_type_calls(
                         facts,
                         external_facts,
                         Some(&field.name),
+                        Some(&field.ty),
                     );
                     apply_target_type_to_constructor_expr(
                         initializer,
@@ -3293,6 +3304,7 @@ struct MethodSymbol {
     params: Vec<Param>,
     return_type: JavaType,
     is_static: bool,
+    declared_throws: Vec<JavaType>,
 }
 
 #[derive(Debug, Clone)]
@@ -3301,8 +3313,11 @@ struct MethodResolution {
     params: Vec<Param>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ConstructorSymbol {
+    declared_throws: Vec<JavaType>,
+    modifiers: Vec<Modifier>,
+    implicit_default: bool,
     type_param_bounds: Vec<Option<JavaType>>,
     declaring_type: String,
     outer_type: Option<String>,
@@ -3340,6 +3355,7 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
                     .unwrap_or_else(|| crate::parser::to_snake_case(&method.name)),
                 params: method.params.clone(),
                 return_type: method.return_type.clone(),
+                declared_throws: method.throws.clone(),
                 is_static: method.modifiers.contains(&Modifier::Static),
             }),
             _ => None,
@@ -3369,6 +3385,7 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
                 name: ty.name.clone(),
                 args: vec![],
             },
+            declared_throws: vec![],
             is_static: true,
         });
         // These final inherited Enum methods have no source MethodDecl, but
@@ -3426,11 +3443,22 @@ fn collect_method_symbols(ty: &TypeDecl) -> Vec<MethodSymbol> {
                 rust_name: crate::parser::to_snake_case(java_name),
                 params,
                 return_type,
+                declared_throws: vec![],
                 is_static: false,
             });
         }
     }
     methods
+}
+
+fn source_constructor_owner_modifiers(ty:&TypeDecl,outer:Option<&TypeDecl>)->Vec<Modifier> {
+    let mut modifiers=ty.modifiers.clone();
+    if outer.is_some_and(|owner|matches!(owner.kind,TypeKind::Interface)) {
+        for modifier in [Modifier::Public,Modifier::Static] {if !modifiers.contains(&modifier){modifiers.push(modifier);}}
+    } else if outer.is_some() && matches!(ty.kind,TypeKind::Record|TypeKind::Enum) && !modifiers.contains(&Modifier::Static) {
+        modifiers.push(Modifier::Static);
+    }
+    modifiers
 }
 
 fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<ConstructorSymbol> {
@@ -3439,6 +3467,9 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .iter()
         .filter_map(|member| match member {
             Member::Constructor(ctor) => Some(ConstructorSymbol {
+                declared_throws: ctor.throws.clone(),
+                modifiers: ctor.modifiers.clone(),
+                implicit_default: false,
                 type_param_bounds: ctor.type_param_bounds.clone(),
                 declaring_type: ty.name.clone(),
                 outer_type: outer.map(|outer| outer.name.clone()),
@@ -3451,6 +3482,9 @@ fn collect_constructor_symbols(ty: &TypeDecl, outer: Option<&TypeDecl>) -> Vec<C
         .collect::<Vec<_>>();
     if constructors.is_empty() && matches!(ty.kind, TypeKind::Class | TypeKind::Record) {
         constructors.push(ConstructorSymbol {
+            declared_throws: vec![],
+            modifiers: source_constructor_owner_modifiers(ty,outer),
+            implicit_default: true,
             type_param_bounds: Vec::new(),
             declaring_type: ty.name.clone(),
             outer_type: outer.map(|outer| outer.name.clone()),
@@ -3673,6 +3707,7 @@ struct ProgramSymbols {
     top_level_by_package: HashMap<(String, String), Option<String>>,
     inherited_member_type_aliases: HashMap<String, String>,
     kind_by_type: HashMap<String, TypeKind>,
+    declaration_modifiers_by_type: HashMap<String, Vec<Modifier>>,
     type_params_by_type: HashMap<String, Vec<String>>,
     type_param_bounds_by_type: HashMap<String, Vec<Option<JavaType>>>,
     functional_interfaces: HashSet<String>,
@@ -3826,6 +3861,7 @@ impl ProgramSymbols {
             .or_default()
             .extend(collect_field_symbols(ty, outer));
         self.kind_by_type.insert(ty.name.clone(), ty.kind);
+        self.declaration_modifiers_by_type.insert(ty.name.clone(), source_constructor_owner_modifiers(ty,outer));
         self.type_params_by_type
             .insert(ty.name.clone(), ty.type_params.clone());
         self.type_param_bounds_by_type
@@ -5111,6 +5147,7 @@ fn substitute_method_symbol(
             })
             .collect(),
         return_type: substitute_method_type_variables(&method.return_type, &substitutions),
+        declared_throws: method.declared_throws.iter().map(|ty| substitute_method_type_variables(ty, &substitutions)).collect(),
         is_static: method.is_static,
     }
 }
@@ -5412,7 +5449,7 @@ fn resolve_stmt_calls(
             ty,
             ..
         } => {
-            resolve_expr_calls(
+            resolve_expr_calls_with_target(
                 expr,
                 current_type,
                 symbols,
@@ -5422,6 +5459,7 @@ fn resolve_stmt_calls(
                 facts,
                 external_facts,
                 enclosing_member,
+                Some(ty),
             );
             apply_target_type_to_constructor_expr(expr, ty, symbols, external_facts);
             resolve_lambda_with_expected_type(
@@ -5450,7 +5488,14 @@ fn resolve_stmt_calls(
                 external_facts,
                 enclosing_member,
             );
-            resolve_expr_calls(
+            let target_type = infer_resolver_expr_type_with_facts(
+                target,
+                current_type,
+                symbols,
+                env,
+                external_facts,
+            );
+            resolve_expr_calls_with_target(
                 value,
                 current_type,
                 symbols,
@@ -5460,13 +5505,7 @@ fn resolve_stmt_calls(
                 facts,
                 external_facts,
                 enclosing_member,
-            );
-            let target_type = infer_resolver_expr_type_with_facts(
-                target,
-                current_type,
-                symbols,
-                env,
-                external_facts,
+                Some(&target_type),
             );
             apply_target_type_to_constructor_expr(value, &target_type, symbols, external_facts);
             resolve_lambda_with_expected_type(
@@ -5494,7 +5533,7 @@ fn resolve_stmt_calls(
             enclosing_member,
         ),
         Stmt::Return(Some(expr)) => {
-            resolve_expr_calls(
+            resolve_expr_calls_with_target(
                 expr,
                 current_type,
                 symbols,
@@ -5504,6 +5543,7 @@ fn resolve_stmt_calls(
                 facts,
                 external_facts,
                 enclosing_member,
+                expected_return_type,
             );
             if let Some(target) = expected_return_type {
                 resolve_lambda_with_expected_type(
@@ -6114,11 +6154,19 @@ fn contextual_constructed_type(
         symbols,
         Some(type_params),
     );
-    let arguments = arg_types
+    let mut arguments = arg_types
         .and_then(|types| {
             constructor_argument_type_substitutions(constructor, types, symbols, external_facts)
         })
         .unwrap_or_default();
+    if let Some(receipt) = constructor.invocation.as_deref()
+        && receipt.validation_error.is_none()
+    {
+        // These bindings came from the same selected declaration's candidate
+        // equations, including callback results which have no standalone type.
+        // A contextual wildcard leaves that internal witness intact.
+        arguments.extend(receipt.owner_substitutions.iter().cloned());
+    }
     let bounds = symbols
         .type_param_bounds_for(&constructor.declaring_type)
         .unwrap_or(&[]);
@@ -6521,6 +6569,23 @@ fn resolve_expr_calls(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
+    resolve_expr_calls_with_target(expr, current_type, symbols, methods, env,
+        diagnostics, facts, external_facts, enclosing_member, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_expr_calls_with_target(
+    expr: &mut Expr,
+    current_type: &str,
+    symbols: &ProgramSymbols,
+    methods: &[MethodSymbol],
+    env: &TypeEnv,
+    diagnostics: &mut DiagnosticBag,
+    facts: &mut FactSet,
+    external_facts: &ResolverExternalFacts<'_>,
+    enclosing_member: Option<&str>,
+    expected_type: Option<&JavaType>,
+) {
     let initializer_expr_site=crate::original_java_authority::ResolverInitializerExpressionSite::of(expr);
 
     // Java inherited members precede static imports. Bind the declaration
@@ -6636,17 +6701,17 @@ fn resolve_expr_calls(
                 scoped_env = env.scoped_for_condition(left, *op == crate::java_ir::BinaryOp::And);
                 &mut scoped_env
             } else { env };
-            resolve_expr_calls(
-                right,
-                current_type,
-                symbols,
-                methods,
-                right_env,
-                diagnostics,
-                facts,
-                external_facts,
-                enclosing_member,
+            let assignment_target = matches!(op, crate::java_ir::BinaryOp::Assign)
+                .then(|| infer_resolver_expr_type_with_facts(left, current_type, symbols, env, external_facts));
+            resolve_expr_calls_with_target(
+                right, current_type, symbols, methods, right_env, diagnostics,
+                facts, external_facts, enclosing_member, assignment_target.as_ref(),
             );
+            if let Some(target) = &assignment_target {
+                apply_target_type_to_constructor_expr(right, target, symbols, external_facts);
+                resolve_lambda_with_expected_type(right, target, current_type, symbols,
+                    methods, right_env, diagnostics, facts, external_facts, enclosing_member);
+            }
         }
         Expr::Unary { expr, .. } => resolve_expr_calls(
             expr,
@@ -6677,7 +6742,7 @@ fn resolve_expr_calls(
             );
             let mut then_env = env.scoped_for_condition(condition, true);
             let mut else_env = env.scoped_for_condition(condition, false);
-            resolve_expr_calls(
+            resolve_expr_calls_with_target(
                 then_expr,
                 current_type,
                 symbols,
@@ -6687,8 +6752,9 @@ fn resolve_expr_calls(
                 facts,
                 external_facts,
                 enclosing_member,
+                expected_type,
             );
-            resolve_expr_calls(
+            resolve_expr_calls_with_target(
                 else_expr,
                 current_type,
                 symbols,
@@ -6698,7 +6764,22 @@ fn resolve_expr_calls(
                 facts,
                 external_facts,
                 enclosing_member,
+                expected_type,
             );
+        }
+        Expr::Switch { selector, cases } => {
+            resolve_expr_calls(selector, current_type, symbols, methods, env,
+                diagnostics, facts, external_facts, enclosing_member);
+            for case in cases {
+                for label in &mut case.labels {
+                    if let SwitchLabel::Expr(value) = label {
+                        resolve_expr_calls(value, current_type, symbols, methods, env,
+                            diagnostics, facts, external_facts, enclosing_member);
+                    }
+                }
+                resolve_expr_calls_with_target(&mut case.value, current_type, symbols,
+                    methods, env, diagnostics, facts, external_facts, enclosing_member, expected_type);
+            }
         }
         Expr::Call {
             receiver,
@@ -7142,7 +7223,15 @@ fn resolve_expr_calls(
                     })
                     .collect::<Vec<_>>();
                 let constructor_candidates = symbols.constructors_for_new_in_body(name, current_type,env);
-                let selection = if body.is_some() {
+                let owner_diamond = *infer_type_arguments
+                    && symbols.type_params_for(name).is_some_and(|params| !params.is_empty())
+                    && !matches!(symbols.source_type_kind(name), Some(TypeKind::Interface));
+                let selection = if owner_diamond {
+                    resolve_diamond_class_constructor(
+                        &arg_types, args, expected_type, current_type,
+                        &constructor_candidates, symbols, external_facts, env,
+                    )
+                } else if body.is_some() {
                     resolve_anonymous_class_constructor(
                         name,
                         &arg_types,
@@ -7164,25 +7253,27 @@ fn resolve_expr_calls(
                 };
                 match selection {
                     Ok(Some(mut constructor)) => {
-                        constructor.constructed_type = if *infer_type_arguments {
-                            diamond_constructed_type_from_arguments(
-                                &constructor,
-                                &arg_types,
-                                symbols,
-                                external_facts,
-                            )
-                        } else {
-                            None
+                        if !owner_diamond {
+                            constructor.constructed_type = if *infer_type_arguments {
+                                diamond_constructed_type_from_arguments(
+                                    &constructor,
+                                    &arg_types,
+                                    symbols,
+                                    external_facts,
+                                )
+                            } else {
+                                None
+                            }
+                            .unwrap_or_else(|| {
+                                inferred_constructed_type(
+                                    ty,
+                                    None,
+                                    &constructor.declaring_type,
+                                    symbols,
+                                    external_facts,
+                                )
+                            });
                         }
-                        .unwrap_or_else(|| {
-                            inferred_constructed_type(
-                                ty,
-                                None,
-                                &constructor.declaring_type,
-                                symbols,
-                                external_facts,
-                            )
-                        });
                         refresh_constructor_derived_fields(
                             &mut constructor,
                             Some(&arg_types),
@@ -7264,7 +7355,7 @@ fn resolve_expr_calls(
                         }
                         Member::Field(field) => {
                             if let Some(initializer) = &mut field.initializer {
-                                resolve_expr_calls(
+                                resolve_expr_calls_with_target(
                                     initializer,
                                     current_type,
                                     symbols,
@@ -7274,6 +7365,7 @@ fn resolve_expr_calls(
                                     facts,
                                     external_facts,
                                     Some(&field.name),
+                                    Some(&field.ty),
                                 );
                                 resolve_lambda_with_expected_type(
                                     initializer,
@@ -7787,7 +7879,7 @@ fn resolve_lambda_with_expected_type(
 
     match body {
         LambdaBody::Expr(expr) => {
-            resolve_expr_calls(
+            resolve_expr_calls_with_target(
                 expr,
                 current_type,
                 symbols,
@@ -7797,6 +7889,7 @@ fn resolve_lambda_with_expected_type(
                 facts,
                 external_facts,
                 enclosing_member,
+                Some(&expected_return),
             );
             apply_target_type_to_constructor_expr(expr, &expected_return, symbols, external_facts);
             // An expression-bodied callback may itself return a lambda. It
@@ -9918,6 +10011,7 @@ pub(crate) fn select_scoped_instance_method<'a>(
             rust_name: format!("__java_scoped_candidate_{index}"),
             params: method.params.clone(),
             return_type: method.return_type.clone(),
+            declared_throws: method.throws.clone(),
             is_static: method.modifiers.contains(&Modifier::Static),
         })
         .collect::<Vec<_>>();
@@ -10877,6 +10971,40 @@ pub(crate) fn substitute_method_type_variables(
         })),
         other => other.clone(),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_diamond_class_constructor(
+    arg_types: &[JavaType],
+    args: &[Expr],
+    expected: Option<&JavaType>,
+    current_type: &str,
+    constructors: &[ConstructorSymbol],
+    symbols: &ProgramSymbols,
+    external_facts: &FactSet,
+    scope: &TypeEnv,
+) -> Result<Option<ResolvedConstructor>, String> {
+    let mut seen = HashSet::new();
+    let candidates = constructors.iter()
+        .filter(|ctor| params_accept_arg_count(&ctor.params, arg_types.len()))
+        .filter(|ctor| seen.insert(constructor_signature_key(ctor)))
+        .collect::<Vec<_>>();
+    if candidates.is_empty() { return Ok(None); }
+    let Some((selected, receipt)) = invocation::constructors_with_diamond(
+        &candidates, arg_types, args, expected, current_type, symbols, external_facts, scope,
+    )? else { return Err(format!("no diamond constructor matches argument types {arg_types:?}")); };
+    let owners = receipt.owner_substitutions.iter().cloned().collect::<HashMap<_, _>>();
+    let type_args = symbols.type_params_for(&selected.declaring_type).unwrap_or(&[])
+        .iter().map(|name| owners.get(name).cloned())
+        .collect::<Option<Vec<_>>>().ok_or("incomplete diamond constructor owner solution")?;
+    Ok(Some(ResolvedConstructor {
+        declaring_type: selected.declaring_type.clone(),
+        rust_name: selected.rust_name.clone(),
+        constructed_type: JavaType::Named { name: selected.declaring_type.clone(), args: type_args },
+        params: receipt.instantiated_params.clone(),
+        arg_coercions: receipt.argument_coercions.clone(),
+        invocation: Some(Box::new(receipt)),
+    }))
 }
 
 fn resolve_same_class_constructor(
@@ -17887,3 +18015,15 @@ mod initializer_prefix_publication_contracts {
         assert!(env.scoped_type_prefix_bindings().is_none(),"legacy missing-role path retains its existing field-only environment");
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_constructor_owner_context_tests.rs"]
+mod constructor_owner_context_contracts;
+
+#[cfg(test)]
+#[path = "resolve_constructor_expression_context_tests.rs"]
+mod constructor_expression_context_tests;
+
+#[cfg(test)]
+#[path = "resolve_lambda_exception_contract_tests.rs"]
+mod lambda_exception_contract_tests;

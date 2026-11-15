@@ -8097,7 +8097,7 @@ class SortUse {
         .unwrap();
         assert_eq!(
             crate::emit::emit_type(&rendered),
-            "impl FnMut(std::rc::Rc<std::cell::RefCell<Vec<i32>>>)"
+            "impl std::ops::FnMut(std::rc::Rc<std::cell::RefCell<Vec<i32>>>)"
         );
     }
 
@@ -8112,7 +8112,7 @@ class SortUse {
             functional_callback_param_type(&callback, &facts, Some(&representations)).unwrap();
         assert_eq!(
             crate::emit::emit_type(&rendered),
-            "impl FnMut(Box<dyn Port<String>>) -> JavaBoxedInteger"
+            "impl std::ops::FnMut(Box<dyn Port<String>>) -> JavaBoxedInteger"
         );
     }
 
@@ -8202,7 +8202,7 @@ class QueueUse {
                 .find(|param| param.name.contains("comparator"))
                 .map(|param| &param.ty),
             Some(&RustType::Raw(
-                "impl FnMut(JavaBoxedInteger, JavaBoxedInteger) -> i32 + 'static".to_string()
+                "impl std::ops::FnMut(JavaBoxedInteger, JavaBoxedInteger) -> i32 + 'static".to_string()
             ))
         );
     }

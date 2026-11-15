@@ -3693,7 +3693,8 @@ fn lower_type(
             .abstract_owner_uses_runtime_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
-    let mut protocol_callables = (crate::java_number_plan::source_type_extends_native_number(ty, ctx.support_local_type_program, ctx.facts)
+    let mut protocol_callables = (ctx.representations.source_class_view_layout(&JavaType::Named{name:ty.name.clone(),args:ty.type_params.iter().map(|_|JavaType::Wildcard(None)).collect()}).is_some()
+        || crate::java_number_plan::source_type_extends_native_number(ty, ctx.support_local_type_program, ctx.facts)
         || ctx.signatures.native_contract_inventory()
         .source_spliterator_plans.iter().any(|plan| plan.owner == ty.name)
         || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
@@ -3845,6 +3846,12 @@ fn lower_type(
         file.items
             .extend(source_hierarchy_dispatch_items_for_type(ty, ctx));
         return;
+    }
+    if let Some(inventory)=protocol_callables.as_ref(){
+        if let Err(reason)=source_class_views::append(ty,ctx,inventory,file){
+            diagnostics.error("unsupported_source_class_view_operation",reason.clone());
+            file.items.push(RustItem::Raw(compile_error_item_text(&reason)));
+        }
     }
     if let Some(inventory) = protocol_callables.as_ref() {
         let _number_access = source_number_access::append(ty, ctx, inventory, file, runtime_fragments);
@@ -18910,7 +18917,19 @@ fn rust_type_is_callback_param(ty: &RustType) -> bool {
     matches!(
         ty,
         RustType::ImplFnTrait { .. } | RustType::DynFnTrait { .. } | RustType::FnPointer { .. }
-    ) || matches!(ty, RustType::Raw(raw) if raw.starts_with("impl Fn") || raw.starts_with("dyn Fn"))
+    ) || matches!(ty, RustType::Raw(raw) if raw_builtin_callable_bound(raw))
+}
+
+fn raw_builtin_callable_bound(raw: &str) -> bool {
+    let raw = raw.trim();
+    let Some(bound) = raw.strip_prefix("impl ").or_else(|| raw.strip_prefix("dyn ")) else { return false; };
+    let bound = bound.trim_start();
+    ["", "std::ops::", "::std::ops::", "core::ops::", "::core::ops::"].iter().any(|prefix| {
+        let Some(name) = bound.strip_prefix(prefix) else { return false; };
+        ["Fn", "FnMut", "FnOnce"].iter().any(|family| {
+            name.strip_prefix(family).is_some_and(|rest| rest.trim_start().starts_with('('))
+        })
+    })
 }
 
 fn live_native_map_param_rust_type(
@@ -29848,7 +29867,8 @@ fn representation_aware_return_shape_for_body_lowering(
             &represented_java_ty,
             ctx.representations,
         );
-    let source_planned_carrier = matches!(
+    let source_planned_carrier = ctx.representations.source_class_view_layout(&represented_java_ty).is_some_and(|layout|
+        ctx.representations.current_parsed_source_owner_with_facts(&layout.owner,ctx.facts).is_some()) || matches!(
         ctx.representations.representation_for(&represented_java_ty),
         crate::representation::ObjectRepresentation::DynTrait { .. }
             | crate::representation::ObjectRepresentation::ClosedEnum { .. }
@@ -39137,6 +39157,8 @@ fn lower_expr_with_refinements_impl(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some(value)=source_class_views::dependent_access(expr,env,ctx){return value;}
+    if let Some(value)=source_class_views::lower_call(expr,env,ctx,refinements){return value;}
     if selected_source_field_missing_slot(expr,env,ctx){
         return crate::unsupported::compile_error_expr("selected SOURCE static field is missing its exact solved storage slot");
     }
@@ -41025,20 +41047,9 @@ fn lower_call_expr_variant_with_refinements(
             // owns fallibility.  A compatibility source summary can contain a
             // same-named infallible stub; treating that as `Some(false)` would
             // suppress the `?` required by the emitted facade method.
-            let target_source_result_abi =
-                if matches!(target, CallTargetPlan::ExternalFacadeReceiver { .. }) {
-                    None
-                } else {
-                    source_call_target_result_abi(
-                        &target,
-                        receiver.as_deref(),
-                        resolved.as_ref(),
-                        args.len(),
-                        env,
-                        None,
-                        ctx,
-                    )
-                };
+            let target_source_result_abi = source_call_target_result_abi(
+                &target,receiver.as_deref(),resolved.as_ref(),args.len(),env,None,ctx,
+            );
             let call_needs_result_propagation = target_source_result_abi
                 .unwrap_or_else(|| slot_expr_needs_result_propagation(expr, env, ctx));
             if let Some(value) = lower_staged_nullable_instance_call(
@@ -47893,7 +47904,7 @@ fn array_assignment_storage_slot(array: &Expr, env: &ShapeEnv, ctx: LowerCtx) ->
         return None;
     };
     let child =
-        crate::shape_projection::indexed_assignment_shape_with_facts(&array_shape, ctx.facts)?;
+        crate::shape_projection::indexed_assignment_shape_with_representations(&array_shape, ctx.facts,ctx.representations)?;
     Some(Slot::Assignment(child))
 }
 
@@ -66251,15 +66262,17 @@ fn lower_functional_callback_with_contract_impl(
                 }
             })
             .collect::<Vec<_>>();
+        let written_target = target;
         let contextual_owner = method_reference_context_owner_target(target, env, ctx);
         let target = contextual_owner.as_deref().unwrap_or(target);
-        let resolved = ctx.source_symbols.constructor_reference_with_input_types(
-            target,
-            &nominal_inputs,
-            ctx.current_type.unwrap_or_default(),
-            env.type_env(),
-            ctx.facts,
-        );
+        let resolved = match ctx.source_symbols.constructor_reference_for_functional_target(
+            written_target, &callback_shape.java_ty, &nominal_inputs,
+            ctx.current_type.unwrap_or_default(), env.type_env(), ctx.facts,
+        ) {
+            Ok(Some(selection)) => Some(selection.into_constructor()),
+            Ok(None) => None,
+            Err(reason) => return RustExpr::MacroCall { macro_name: "compile_error".into(), args: vec![RustExpr::Literal(format!("{:?}", format!("source constructor-reference selection failed: {reason}")))] },
+        };
         let constructor = Expr::New { origin: Default::default(),
             ty: resolved
                 .as_ref()
@@ -77312,10 +77325,7 @@ fn adapt_external_facade_receiver_slot(
 ) -> Option<RustExpr> {
     let CallTargetPlan::ExternalFacadeReceiver {
         receiver_abi,
-        rust_path,
-        receiver_type,
-        method_name,
-        arg_count,
+        result_abi,
         ..
     } = target
     else {
@@ -77325,25 +77335,19 @@ fn adapt_external_facade_receiver_slot(
     let receiver_slot_ty = actual_shape
         .optional_element_type()
         .unwrap_or_else(|| actual_shape.java_ty.clone());
+    let slot=facade_receiver_slot_plan(*receiver_abi,receiver_slot_ty.clone(),ctx.facts).into_slot()?;
     if actual_shape.optional_element_type().is_some()
-        && external_facade_target_returns_result(
-            receiver_type,
-            method_name,
-            rust_path,
-            *arg_count,
-            ctx,
-        )
+        && external_facade_target_returns_result(*result_abi)
         && context_allows_fallible_receiver_projection(ctx)
     {
-        let mutable = matches!(receiver_abi, crate::facts::ReceiverAbi::MutBorrowedSelf);
-        return Some(parenthesize_borrowed_method_receiver(
-            adapt_fallible_optional_instance_receiver_with_slot_plan(
-                receiver, lowered, env, ctx, mutable,
-            ),
-        ));
+        let projected=if matches!(receiver_abi,crate::facts::ReceiverAbi::OwnedSelf|crate::facts::ReceiverAbi::FreeFunction){
+            lower_fallible_owned_facade_receiver(lowered,&actual_shape,receiver_slot_ty,&slot,ctx)
+        }else{
+            let mutable=matches!(receiver_abi,crate::facts::ReceiverAbi::MutBorrowedSelf);
+            adapt_fallible_optional_instance_receiver_with_slot_plan(receiver,lowered,env,ctx,mutable)
+        };
+        return Some(parenthesize_borrowed_method_receiver(projected));
     }
-    let slot_plan = facade_receiver_slot_plan(*receiver_abi, receiver_slot_ty, ctx.facts);
-    let slot = slot_plan.into_slot()?;
     let lowered =
         crate::coercion::LoweredExpr::new(lowered, LoweredType::Slot(Box::new(actual_shape)));
     let plan = plan_lowered_slot_conversion(lowered.actual(), slot, ctx.facts);
@@ -77353,6 +77357,33 @@ fn adapt_external_facade_receiver_slot(
     Some(parenthesize_borrowed_method_receiver(
         apply_lowered_slot_expr_conversion(lowered, &plan),
     ))
+}
+
+// A null check proves presence, not the selected receiver's ownership ABI.
+// First borrow the existing physical carrier, then recover only that SAME
+// carrier through the normal Copy/Clone proof. Never clone a payload into a
+// fresh Rc/Arc, or upgrade a local header's domain.
+fn lower_fallible_owned_facade_receiver(
+    lowered:RustExpr,actual:&RustSlotShape,java:JavaType,slot:&Slot,ctx:LowerCtx,
+)->RustExpr{
+    let physical=rust_type_for_slot_with_facts_and_representations(actual,ctx.facts,ctx.representations);
+    let RustType::Option(inner)=physical else{return crate::unsupported::compile_error_expr("nullable facade receiver is missing its physical Option carrier");};
+    let (projection,ownership,carrier)=match inner.as_ref(){
+        RustType::Ref{mutable,inner,..}=>(OptionalReceiverProjection::Borrowed,if *mutable{OwnershipShape::MutableBorrow}else{OwnershipShape::SharedBorrow},inner.as_ref().clone()),
+        carrier=>(OptionalReceiverProjection::Shared,OwnershipShape::SharedBorrow,carrier.clone()),
+    };
+    let mut produced=actual.clone();produced.java_ty=java;produced.ownership=ownership;
+    produced.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    let projected_type=rust_type_for_slot_with_facts_and_representations(&produced,ctx.facts,ctx.representations);
+    let target_type=slot_target_shape(slot).map(|target|rust_type_for_slot_with_facts_and_representations(target,ctx.facts,ctx.representations));
+    if !matches!(&projected_type,RustType::Ref{inner,..}if inner.as_ref()==&carrier)
+        || target_type.as_ref()!=Some(&carrier){
+        return crate::unsupported::compile_error_expr("owned facade receiver requires recovery of the exact existing physical carrier");
+    }
+    let checked=apply_source_null_diagnostic(apply_fallible_optional_receiver_slot_projection(lowered,projection,Some(&produced),None),ctx);
+    let lowered=crate::coercion::LoweredExpr::new(checked,LoweredType::Slot(Box::new(produced)));
+    let plan=plan_lowered_slot_conversion(lowered.actual(),slot.clone(),ctx.facts);
+    apply_lowered_slot_expr_conversion(lowered,&plan)
 }
 
 fn receiver_call_returns_option_wrapped_facade_value(
@@ -77370,6 +77401,17 @@ fn receiver_call_returns_option_wrapped_facade_value(
     else {
         return false;
     };
+    if let CallExprPlan::Target(CallTargetPlan::ExternalFacadeReceiver{result_abi,rust_path,..})=
+        plan_call_expr_with_lower_context(producing_receiver.as_deref(),name,args,resolved.as_ref(),ctx,env){
+        if matches!(result_abi,crate::facts::ResultAbi::OptionWrapped){return true;}
+        // Optional return SLOT and result wrapper are distinct. Recover the
+        // former only with the same argument-aware recipe and selected path;
+        // an unrelated arity fallback cannot replace the chosen ResultAbi.
+        return producing_receiver.as_deref().and_then(|receiver|
+            crate::call_plan::facade_abi_for_receiver_call(receiver,name,args,ctx.facts,ctx.external_index,env.type_env()))
+            .is_some_and(|abi|abi.rust_path==rust_path&&abi.result==result_abi
+                && matches!(abi.return_slot,crate::facts::FacadeSlot::Optional(_)));
+    }
     let owner = resolved
         .as_ref()
         .map(|resolved| resolved.declaring_type.clone())
@@ -77401,31 +77443,11 @@ fn current_method_exception_plan(ctx: LowerCtx) -> Option<MethodExceptionPlan> {
     Some(ctx.exceptions.method_plan(ty, method))
 }
 
-fn external_facade_target_returns_result(
-    receiver_type: &str,
-    method_name: &str,
-    rust_path: &str,
-    arg_count: usize,
-    ctx: LowerCtx,
-) -> bool {
-    if let Some(abi) =
-        ctx.facts
-            .facade_abi_for_external_method(receiver_type, method_name, arg_count)
-        && abi.rust_path == rust_path
-    {
-        return matches!(abi.result, crate::facts::ResultAbi::ResultWrapped);
-    }
-    let rust_method = rust_path.rsplit("::").next().unwrap_or(rust_path);
-    [method_name, rust_method].into_iter().any(|method| {
-        ctx.callable_analysis
-            .external_method_returns_result(Some(receiver_type), method, arg_count)
-            || crate::call_plan::external_call_returns_rust_result_for_receiver(
-                ctx.facts,
-                receiver_type,
-                method,
-                arg_count,
-            )
-    })
+// The selected typed/arity facade recipe owns its physical Rust completion.
+// Re-querying by erased owner/name/arity can select another overload or lose a
+// typed key. Java declared throws remain a separate invocation contract.
+fn external_facade_target_returns_result(result_abi: crate::facts::ResultAbi) -> bool {
+    matches!(result_abi,crate::facts::ResultAbi::ResultWrapped)
 }
 
 fn adapt_call_target_receiver_with_signature(
@@ -81691,7 +81713,7 @@ fn system_identity_operand_has_canonical_header(shape:&RustSlotShape,ctx:LowerCt
             }
         }
     }
-    if owning_reference_array_identity_header(shape,ctx) || native_string_identity_header(shape,ctx) || reference_identity_enum_carrier(shape,ctx){return true;}
+    if source_class_views::identity_capability(shape,ctx) || owning_reference_array_identity_header(shape,ctx) || native_string_identity_header(shape,ctx) || reference_identity_enum_carrier(shape,ctx){return true;}
     let physical=rust_type_for_slot_with_facts_and_representations(shape,ctx.facts,ctx.representations);
     let physical=match &physical {RustType::Option(inner)=>inner.as_ref(),other=>other};
     rust_type_is_top_level_shared_handle(physical) || matches!(physical,RustType::Ref{inner,..}if rust_type_is_top_level_shared_handle(inner))
@@ -81761,7 +81783,8 @@ fn lower_generic_reference_identity(
             })
     };
     let identity_carrier = |shape: &RustSlotShape| {
-        if owning_reference_array_identity_header(shape, ctx)
+        if source_class_views::identity_capability(shape,ctx)
+            || owning_reference_array_identity_header(shape, ctx)
             || enum_carrier(shape)
             || native_string_identity_header(shape,ctx)
             || crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -81808,7 +81831,7 @@ fn lower_generic_reference_identity(
         && identity_carrier(left_shape)
         && identity_carrier(right_shape);
     let source_interface = [left_shape, right_shape].iter().any(|shape| {
-        matches!(
+        source_class_views::identity_capability(shape,ctx) || matches!(
             shape.dispatch,
             DispatchShape::DynTrait { .. }
                 | DispatchShape::BoxedDynTrait { .. }
@@ -89909,7 +89932,7 @@ fn lower_functional_anonymous_interface_expr(
     let (fn_type, method_return, method_body) =
         if matches!(trait_method.return_type, JavaType::Void) {
             (
-                format!("dyn Fn({})", param_types.join(", ")),
+                format!("dyn std::ops::Fn({})", param_types.join(", ")),
                 String::new(),
                 format!("(self.__call)({})", method_args.join(", ")),
             )
@@ -89919,7 +89942,7 @@ fn lower_functional_anonymous_interface_expr(
                 ctx.facts,
             ));
             (
-                format!("dyn Fn({}) -> {return_ty}", param_types.join(", ")),
+                format!("dyn std::ops::Fn({}) -> {return_ty}", param_types.join(", ")),
                 format!(" -> {return_ty}"),
                 format!("(self.__call)({})", method_args.join(", ")),
             )
@@ -91456,7 +91479,12 @@ fn lower_generic_carrier_borrow(
     let simple_local = matches!(expr, Expr::Var(name) if env.local_type(name).is_some() && !name_is_field_like(name, env));
     let shared_pointer = matches!(canonical.as_ref(), RustType::Generic { base, .. }
         if matches!(base.rsplit("::").next(), Some("Rc" | "Arc")));
-    if !simple_local && shared_pointer {
+    let completed_source_view=source_class_views::identity_capability(&actual,ctx);
+    if !simple_local && (shared_pointer || completed_source_view) {
+        // An indexed operation view is &Option<View>, even though its logical
+        // loan is Option<&View>. Snapshot the proved owning carrier before
+        // lending it: as_deref on &Option<View> would require View: Deref and
+        // could peel an actual pointer carrier's original header.
         // A field/call may acquire an owner's RefCell/Mutex guard. Copy the
         // Java reference inside a separate statement so that guard is gone
         // before invoking the generic callee (which may reenter the owner).
@@ -92449,6 +92477,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some(value)=source_class_views::refuse_slot(expr,env,&slot,ctx){return value;}
     // Assignment materialization owns its produced RESULT schema. Consume
     // the pair before a logical RHS/loan guess can adapt an actual storage
     // Option as if it were the returned required Java reference.
@@ -93689,6 +93718,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some(expr) = lower_anonymous_class_new_for_boxed_dyn_slot(expr, &slot, env, ctx) {
         return expr;
     }
+    if let Some(value)=source_class_views::fresh_new(expr,env,&slot,ctx,refinements){return value;}
     if let Some(expr) =
         lower_source_implementor_new_for_boxed_dyn_slot(expr, env, &slot, ctx, refinements)
     {
@@ -94390,8 +94420,13 @@ fn lower_expr_for_slot_with_refinements_impl(
                 apply_result_propagation_policy_from_ctx(lowered, expr, env, ctx)
             })
         };
+        let primitive_payload=matches!(external_expr.actual().java_ty(),Some(JavaType::Primitive(_)))
+            && slot_target_shape(&slot).is_some_and(|shape|matches!(shape.java_ty,JavaType::Primitive(_)));
+        let completion=if primitive_payload&&crate::coercion::expr_is_result_propagated(external_expr.expr()){Some(RustExprShape::ResultPropagated)}
+            else if primitive_payload&&crate::coercion::rust_expr_is_result_panic_recovered(external_expr.expr()){Some(RustExprShape::ResultPanicRecovered)}else{None};
         let plan = plan_lowered_slot_conversion(external_expr.actual(), slot, ctx.facts);
         let lowered = apply_lowered_slot_expr_conversion(external_expr, &plan);
+        let lowered=if let Some(completion)=completion{RustExpr::shaped(completion,lowered)}else{lowered};
         return if is_read_object_call {
             rewrite_deserialization_downcast_message(lowered)
         } else {
@@ -94731,6 +94766,19 @@ fn lower_expr_for_slot_with_refinements_impl(
         // a stale erased argument loses that inference and manufactures an
         // impossible enum-to-itself conversion.
         return make_java_null_expect_catchable_in_propagating_ctx(lowered_expr, ctx);
+    }
+    if actual.ownership == OwnershipShape::Owned
+        && actual.optional_element_type().is_none()
+        && let Some(target) = slot_target_shape(&slot)
+    {
+        let needs_copy = source_argument_needs_clone_before_subtype_conversion(expr, &lowered_expr, env, ctx);
+        if !needs_copy || shape_has_unconditional_reference_clone(&actual, ctx) {
+            let value = if needs_copy { apply_clone_projection(lowered_expr.clone()) } else { lowered_expr.clone() };
+            if let Some(view)=source_class_views::lower_conversion(&value,&actual,target,ctx,env){return view;}
+            if let Some(view) = phantom_interface_views::lower(&value, &actual.java_ty, target, ctx) {
+                return view;
+            }
+        }
     }
     if let Some(target) = slot_target_shape(&slot)
         && shape_coercion_uses_boxed_interface_upcast(
@@ -96495,6 +96543,10 @@ fn lower_source_implementor_new_for_boxed_dyn_slot(
             RustExpr::shaped_as(RustExprShape::SlotAdapted,Some(target.clone()),value)
         } else { value }
     };
+    let actual_java = resolved.as_ref().map(|c| &c.constructed_type).unwrap_or(ty);
+    if let Some(adapted) = phantom_interface_views::lower(&constructed, actual_java, &target_shape, ctx) {
+        return Some(complete(adapted));
+    }
     if let Some(adapted) = lower_source_implementor_to_erased_generic_interface_adapter(
         &constructed,
         actual_name,
@@ -97289,6 +97341,10 @@ fn lower_source_subtype_to_supertype_slot(
     if actual.optional_element_type().is_some() {
         return None;
     }
+    if let Some(view)=source_class_views::lower_conversion(lowered_expr,actual,target,ctx,env){return Some(view);}
+    if let Some(view) = phantom_interface_views::lower(lowered_expr, &actual.java_ty, target, ctx) {
+        return Some(view);
+    }
     if matches!(
         crate::conversion_plan::dispatch_coercion_policy_with_facts(actual, target, ctx.facts),
         crate::conversion_plan::DispatchCoercionPolicy::UpcastBoxedDynTrait { .. }
@@ -98074,7 +98130,7 @@ fn lower_covariant_zero_arg_functional_source_adapter(
     let adapter_name = anonymous_functional_adapter_type_name(trait_path, "covariant_producer");
     let adapter_item = anonymous_zero_arg_adapter_item_source(
         &adapter_name,
-        &format!("dyn Fn() -> {product_rust_ty}"),
+        &format!("dyn std::ops::Fn() -> {product_rust_ty}"),
         trait_path,
         &rust_method_name,
         "",
@@ -100481,7 +100537,7 @@ fn source_functional_callback_adapter(
 
     let item = functional_adapter_item_source(
         &adapter,
-        &format!("dyn Fn({}) -> {result_type}{bounds}", types.join(", ")),
+        &format!("dyn std::ops::Fn({}) -> {result_type}{bounds}", types.join(", ")),
         trait_name,
         method.rust_name.as_deref().unwrap_or(&method.name),
         &if parameters.is_empty() {
@@ -109336,6 +109392,12 @@ fn shared_self_field_read_name_with_ctx<'a>(
 }
 
 fn slot_expr_needs_result_propagation(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    if let Expr::Call{receiver,name,args,resolved,..}=expr
+        && let CallExprPlan::Target(CallTargetPlan::ExternalFacadeReceiver{result_abi,..})=
+            plan_call_expr_with_lower_context(receiver.as_deref(),name,args,resolved.as_ref(),ctx,env) {
+        return external_facade_target_returns_result(result_abi);
+    }
+
     if native_string_comparison_plan(expr, env, ctx).is_some() { return true; }
     if native_text_index_plan(expr, env, ctx).is_some() { return true; }
     if crate::java_append_plan::builder_sequence_range_type(expr, env.type_env(), ctx.facts).is_some() { return true; }
@@ -109621,31 +109683,6 @@ fn slot_expr_needs_result_propagation(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx
             Some(args.len()),
         )
         .is_some_and(|effect| !effect.thrown.is_empty());
-    }
-    if let CallExprPlan::Target(CallTargetPlan::ExternalFacadeReceiver {
-        receiver_type,
-        method_name,
-        rust_path,
-        arg_count,
-        ..
-    }) = plan_call_expr_with_lower_context(
-        receiver.as_deref(),
-        name,
-        args,
-        resolved.as_ref(),
-        ctx,
-        env,
-    ) {
-        // The selected facade is the emitted Rust ABI.  A missing receiver
-        // shape must not fall through to an unrelated same-named external or
-        // source method (for example Future.get versus AtomicBoolean.get).
-        return external_facade_target_returns_result(
-            &receiver_type,
-            &method_name,
-            &rust_path,
-            arg_count,
-            ctx,
-        );
     }
     if let CallExprPlan::Target(target) = plan_call_expr_with_lower_context(
         receiver.as_deref(),
@@ -110276,7 +110313,7 @@ fn source_call_target_returns_result(
         })
 }
 
-/// Return the exact emitted Result ABI when a call target names a declared
+/// Return the exact selected physical Result ABI for a facade or declared
 /// source method. Unlike the syntax-based fallback, this follows the selected
 /// overload's Rust identity and can therefore prove both fallibility and
 /// infallibility.
@@ -110289,6 +110326,9 @@ fn source_call_target_result_abi(
     lowered_receiver: Option<&RustExpr>,
     ctx: LowerCtx,
 ) -> Option<bool> {
+    if let CallTargetPlan::ExternalFacadeReceiver{result_abi,..}=target{
+        return Some(external_facade_target_returns_result(*result_abi));
+    }
     let rust_name = match target {
         // A source receiver's Java `toString()` is represented with the
         // native display target so call emission can share formatting logic.
@@ -115534,6 +115574,7 @@ fn receiver_type_name_from_shape(
     let shape_ctx = ctx.expr_shape_context();
     let receiver_shape = infer_expr_shape_with_context(expr, env, shape_ctx);
     match &receiver_shape.dispatch {
+        DispatchShape::SourceClassView { owner, .. } => return Some(SourceContextOwnerKey::new(owner)),
         DispatchShape::DynTrait { trait_name }
         | DispatchShape::BoxedDynTrait { trait_name }
         | DispatchShape::ReferenceDynTrait { trait_name, .. } => {
@@ -125367,14 +125408,27 @@ fn lower_external_call_expr_for_slot(
             });
         return Some(crate::coercion::LoweredExpr::new(lowered_expr, actual));
     }
-    let mut actual = external_call_lowered_type_with_lower_context(
+    let plan = plan_call_expr_with_lower_context(
+        receiver.as_deref(),name,args,resolved.as_ref(),ctx,env,
+    );
+    let selected_facade_actual=if let CallExprPlan::Target(target)=&plan{
+        match selected_facade_primitive_success_lowered_type(target,args,resolved.as_ref(),env,ctx) {
+            Ok(actual)=>actual,
+            Err(reason)=>return Some(crate::coercion::LoweredExpr::new(
+                crate::unsupported::compile_error_expr(reason),
+                LoweredType::from_java(JavaType::Unknown("conflicting selected facade scalar recipe".into())),
+            )),
+        }
+    }else{None};
+    let selected_primitive_success=selected_facade_actual.is_some();
+    let mut actual = selected_facade_actual.or_else(||external_call_lowered_type_with_lower_context(
         receiver.as_deref(),
         name,
         args.len(),
         ctx,
         env,
         ctx.current_type,
-    )
+    ))
     .or_else(|| {
         external_call_lowered_type_from_static_owner_plan_with_external_index(
             receiver.as_deref(),
@@ -125398,7 +125452,7 @@ fn lower_external_call_expr_for_slot(
         actual = selected;
     }
     let inferred_actual = infer_expr_shape_with_context(expr, env, ctx.expr_shape_context());
-    if inferred_actual.view != ViewShape::Native
+    if !selected_primitive_success && inferred_actual.view != ViewShape::Native
         && matches!(actual, LoweredType::Slot(_))
         && !slot_targets_erased_object(slot)
         && !lowered_type_is_optional_when_inferred_is_concrete(&actual, &inferred_actual)
@@ -125407,13 +125461,13 @@ fn lower_external_call_expr_for_slot(
     {
         actual = LoweredType::Slot(Box::new(inferred_actual.clone()));
     }
-    if (matches!(actual, LoweredType::Slot(_)) || call_has_emitted_source_owner(expr, env, ctx))
+    if !selected_primitive_success && (matches!(actual, LoweredType::Slot(_)) || call_has_emitted_source_owner(expr, env, ctx))
         && let Some(source_actual) = source_method_return_shape_for_call(expr, env, ctx)
     {
         actual = LoweredType::Slot(Box::new(source_actual));
     }
     actual = optional_borrow_slot_lowered_type(actual);
-    if receiver.is_some()
+    if !selected_primitive_success && receiver.is_some()
         && args.is_empty()
         && crate::java_naming::java_getter_method_name(name)
         && !slot_targets_erased_object(slot)
@@ -125423,14 +125477,6 @@ fn lower_external_call_expr_for_slot(
     {
         actual = LoweredType::Slot(Box::new(target.clone()));
     }
-    let plan = plan_call_expr_with_lower_context(
-        receiver.as_deref(),
-        name,
-        args,
-        resolved.as_ref(),
-        ctx,
-        env,
-    );
     let context_fallback_signature =
         source_context_static_method_fallback_signature(receiver.as_deref(), name, args, env, ctx)
             .or_else(|| {
@@ -125850,8 +125896,7 @@ fn lower_external_call_expr_for_slot(
         actual = external_call_actual_for_matching_generic_slot(actual, slot);
         return Some(crate::coercion::LoweredExpr::new(lowered_expr, actual));
     }
-    let staged_source_abi = if matches!(target, CallTargetPlan::ExternalFacadeReceiver { .. }) { None }
-        else { source_call_target_result_abi(&target, receiver.as_deref(), resolved.as_ref(), args.len(), env, None, ctx) };
+    let staged_source_abi=source_call_target_result_abi(&target,receiver.as_deref(),resolved.as_ref(),args.len(),env,None,ctx);
     let staged_fallible = staged_source_abi.unwrap_or_else(||
         external_call_returns_rust_result_with_lower_context(receiver.as_deref(), name, args.len(), ctx, env, ctx.current_type)
             || slot_expr_needs_result_propagation(expr, env, ctx));
@@ -125932,19 +125977,9 @@ fn lower_external_call_expr_for_slot(
         env,
         ctx,
     );
-    let exact_source_abi = if matches!(target, CallTargetPlan::ExternalFacadeReceiver { .. }) {
-        None
-    } else {
-        source_call_target_result_abi(
-            &target,
-            receiver.as_deref(),
-            resolved.as_ref(),
-            args.len(),
-            env,
-            lowered_receiver.as_ref(),
-            ctx,
-        )
-    };
+    let exact_source_abi=source_call_target_result_abi(
+        &target,receiver.as_deref(),resolved.as_ref(),args.len(),env,lowered_receiver.as_ref(),ctx,
+    );
     let needs_result = exact_source_abi.unwrap_or_else(|| {
         external_call_returns_rust_result_with_lower_context(
             receiver.as_deref(),
@@ -126754,6 +126789,46 @@ fn lowered_type_has_concrete_java_type_when_inferred_is_unknown(
         return false;
     };
     !matches!(actual_ty, JavaType::Unknown(_)) && matches!(inferred.java_ty, JavaType::Unknown(_))
+}
+
+fn selected_facade_primitive_success_lowered_type(
+    target:&CallTargetPlan<'_>,args:&[Expr],resolved:Option<&ResolvedCall>,env:&ShapeEnv,ctx:LowerCtx,
+)->Result<Option<LoweredType>, &'static str>{
+    let CallTargetPlan::ExternalFacadeReceiver{receiver_type,method_name,rust_path,result_abi,arg_count,..}=target else{return Ok(None);};
+    let argument_types=args.iter().map(|arg|crate::types::infer_expr_type(arg,env.type_env())).collect::<Vec<_>>();
+    let Some(abi)=ctx.facts.facade_abi_for_external_call(receiver_type,method_name,*arg_count,&argument_types) else{return Ok(None);};
+    if abi.rust_path!=*rust_path||abi.result!=*result_abi{return Ok(None);}
+    // A primitive native Java declaration cannot change under generic
+    // substitution. This is its language-level success type, independent of
+    // both the provider's Result wrapper and the Java destination slot.
+    // An owned SOURCE lookalike never acquires this native descriptor.
+    let native_primitive=ctx.representations.current_parsed_source_owner(receiver_type).is_none()
+        .then(||crate::stdlib::known_external_method_return_type(Some(receiver_type),method_name,*arg_count))
+        .flatten().filter(|java|matches!(java,JavaType::Primitive(_)));
+    let Some(java)=native_primitive.or_else(||resolved.map(|call|call.return_type.clone()).filter(|java|!matches!(java,JavaType::Unknown(_)))) else{return Ok(None);};
+    // Reference results still need their existing retained/allocation and
+    // generic products. This join only replaces an imprecise scalar fallback.
+    if !matches!(java,JavaType::Primitive(_)){return Ok(None);}
+    // The Java success type does not identify the provider's physical scalar.
+    // In particular a replacement can return u16 for Java char. Keep the
+    // existing specific/global override precedence, without borrowing the
+    // previous native/pack backend's representation for a new user provider.
+    let scalar=ctx.facts.external_rust_return_type_for_receiver(
+        Some(receiver_type),method_name,Some(*arg_count),
+    ).filter(|fact|fact.provenance==crate::facts::FactProvenance::UserOverride
+        || (fact.provenance==crate::facts::FactProvenance::ExternalLibraryPack
+            && abi.provenance==crate::facts::FactProvenance::ExternalLibraryPack));
+    if let Some(scalar)=scalar {
+        if abi.return_slot!=crate::facts::FacadeSlot::Owned
+            || scalar.return_slot!=abi.return_slot
+            || scalar.borrowed_return_recovery.is_some()
+            || !matches!(abi.result,crate::facts::ResultAbi::Plain|crate::facts::ResultAbi::ResultWrapped)
+        {
+            return Err("selected facade primitive scalar conflicts with its physical return slot or wrapper");
+        }
+        return Ok(Some(LoweredType::rust_scalar_return(java,scalar.rust_type_name.clone())));
+    }
+    Ok(crate::call_plan::lowered_type_for_facade_abi(abi,&java))
 }
 
 fn external_call_actual_for_matching_generic_slot(actual: LoweredType, slot: &Slot) -> LoweredType {
@@ -130531,6 +130606,46 @@ fn rewrite_do_while_continue_expr(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn phantom_interface_view_joins_fact_header_before_constructor_projection() {
+        let ctx=current_source_reference_copy_contracts::planned(r#"
+            class Host { Frame<Object,?,String> sink; Frame<Object,Integer,String> wrong; Cell<String> run(){Cell<String> x=new Cell<String>();Cell<String> y=x;y.touch();return x;} }
+            interface Frame<T,A,R>{R read();}
+            class Cell<A> implements Frame<Object,A,String>{int value;void touch(){value++;}public String read(){return "ok";}}
+        "#);
+        let mut facts=ctx.facts.clone();
+        facts.storage_strategies.insert("Cell".into(),crate::storage_strategy::TypeStorageFacts::default()
+            .with_locally_aliased(true).with_mutated(true));
+        let mut reps=ctx.representations.clone();
+        reps.insert_test_storage_facts("Cell",crate::storage_strategy::TypeStorageFacts::default());
+        let ctx=LowerCtx{facts:&facts,representations:&reps,..ctx};
+        let actual=&ctx.current_method_decl.unwrap().return_type;
+        let owner=&ctx.program.types[0];
+        let target_java=owner.members.iter().find_map(|m|match m{Member::Field(f)if f.name=="sink"=>Some(f.ty.clone()),_=>None}).unwrap();
+        let target=crate::shape_projection::storage_shape_for_java_type(&reps,target_java);
+        let expression=function_call_projection(RustExpr::path(["Cell","new"]),Vec::new());
+        let value=phantom_interface_views::lower(&expression,actual,&target,ctx).expect("actual phantom view with joined local header");
+        let rendered=emit::emit_expr(&value);
+        assert_eq!(rendered.matches("Cell::new()").count(),1,"{rendered}");
+        assert!(rendered.contains("std::rc::Rc::new(std::cell::RefCell::new("),"{rendered}");
+        assert!(rendered.contains("__JavaPhantomViewFrame"),"{rendered}");
+        assert_eq!(value.recorded_slot_shape(), Some(&target));
+        for completion in [RustExprShape::ResultPropagated, RustExprShape::ResultPanicRecovered] {
+            let completed = RustExpr::shaped(completion, expression.clone());
+            let view = phantom_interface_views::lower(&completed, actual, &target, ctx)
+                .expect("selected completion survives whole-header adaptation");
+            assert_eq!(view.recorded_slot_shape(), Some(&target));
+            match completion {
+                RustExprShape::ResultPropagated => assert!(crate::coercion::expr_is_result_propagated(&view)),
+                RustExprShape::ResultPanicRecovered => assert!(crate::coercion::rust_expr_is_result_panic_recovered(&view)),
+                _ => unreachable!(),
+            }
+        }
+        let wrong_java=owner.members.iter().find_map(|m|match m{Member::Field(f)if f.name=="wrong"=>Some(f.ty.clone()),_=>None}).unwrap();
+        let wrong=crate::shape_projection::storage_shape_for_java_type(&reps,wrong_java);
+        assert!(phantom_interface_views::lower(&expression,actual,&wrong,ctx).is_none(),"unused physical axis is not invariant Java permission");
+    }
 
     mod system_reference_identity_contracts {
         use super::*;
@@ -154280,3 +154395,21 @@ mod initializer_native_string_erasure_contracts {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "lower_callable_name_tests.rs"]
+mod callable_name_contracts;
+
+#[path="lower_phantom_interface_views.rs"]
+mod phantom_interface_views;
+
+#[path="lower_source_class_views.rs"]
+mod source_class_views;
+
+#[cfg(test)]
+#[path="lower_source_class_view_tests.rs"]
+mod source_class_view_contracts;
+
+#[cfg(test)]
+#[path="lower_selected_facade_result_tests.rs"]
+mod selected_facade_result_contracts;

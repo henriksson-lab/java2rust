@@ -3,7 +3,7 @@
 impl JavaErasedIterator {
     pub fn from_typed<T: 'static, E>(cursor: JavaIterator<T>, encode: E) -> Self
     where
-        E: Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
+        E: std::ops::Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
     {
         let has_cursor = cursor.clone();
         let next_cursor = cursor.clone();

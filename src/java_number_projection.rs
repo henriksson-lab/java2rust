@@ -34,7 +34,7 @@ pub enum JavaLocalNumberProjection<N> {
     },
     Factory {
         proof: &'static str,
-        factory: std::rc::Rc<dyn Fn() -> JavaNumberProjection<N>>,
+        factory: std::rc::Rc<dyn std::ops::Fn() -> JavaNumberProjection<N>>,
     },
     Synchronized(JavaSyncNumberProjection<N>),
 }
@@ -46,7 +46,7 @@ pub enum JavaSyncNumberProjection<N> {
     Factory {
         proof: &'static str,
         factory: std::sync::Arc<
-            dyn Fn() -> JavaNumberProjection<N> + ::std::marker::Send + ::std::marker::Sync,
+            dyn std::ops::Fn() -> JavaNumberProjection<N> + ::std::marker::Send + ::std::marker::Sync,
         >,
     },
 }
@@ -86,7 +86,7 @@ impl<N> Default for JavaSyncNumberProjection<N> {
     }
 }
 impl<N> JavaLocalNumberProjection<N> {
-    pub fn from_factory<F: Fn() -> JavaNumberProjection<N> + 'static>(
+    pub fn from_factory<F: std::ops::Fn() -> JavaNumberProjection<N> + 'static>(
         proof: &'static str,
         factory: F,
     ) -> Self {
@@ -130,7 +130,7 @@ impl<N> JavaLocalNumberProjection<N> {
 impl<N> JavaSyncNumberProjection<N> {
     pub fn from_factory<F>(proof: &'static str, factory: F) -> Self
     where
-        F: Fn() -> JavaNumberProjection<N> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> JavaNumberProjection<N> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self::Factory {
             proof,
@@ -198,7 +198,7 @@ impl JavaSyncSourceInterfaceProjections {
         facet: JavaSyncNumberProjection<N>,
     ) -> Self {
         let factory: std::sync::Arc<
-            dyn Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync,
+            dyn std::ops::Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync,
         > = std::sync::Arc::new(move || {
             Box::new(JavaLocalNumberProjection::Synchronized(facet.clone()))
         });
@@ -225,7 +225,7 @@ impl JavaSourceInterfaceProjections {
             }
             None => facet,
         };
-        let factory: std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>> =
+        let factory: std::rc::Rc<dyn std::ops::Fn() -> Box<dyn std::any::Any>> =
             std::rc::Rc::new(move || Box::new(facet.clone()));
         std::rc::Rc::make_mut(&mut self.local).insert(
             std::any::TypeId::of::<JavaLocalNumberProjection<N>>(),
@@ -257,7 +257,7 @@ pub enum JavaNumberHeaderDomain {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JavaNumberDescriptorConflict;
-type JavaNumberErasedProjector = dyn Fn(&dyn std::any::Any) -> JavaNumberProjection<Box<dyn std::any::Any>>
+type JavaNumberErasedProjector = dyn std::ops::Fn(&dyn std::any::Any) -> JavaNumberProjection<Box<dyn std::any::Any>>
     + ::std::marker::Send
     + ::std::marker::Sync;
 #[derive(Clone)]

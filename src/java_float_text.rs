@@ -3,7 +3,7 @@
 // the original units remain authoritative for Java's observable error text.
 fn java_float_text_parse<T>(
     value: impl JavaTextView,
-    parse: impl FnOnce(&str) -> Result<T, String>,
+    parse: impl std::ops::FnOnce(&str) -> Result<T, String>,
 ) -> Result<T, JavaException> {
     let raw = value.java_text_view();
     let (begin, end) = raw.java_trim_range();

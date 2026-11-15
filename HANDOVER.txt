@@ -1,3 +1,71 @@
+2026-11-15 CURRENT CONTINUATION — CALLBACK/CLASS-VIEW/CHARACTER BATCH VERIFIED; ALL8 ACTIVE.
+
+This commit promotes the verified A475 batch over Main3cc5acc: 66 code/test
+paths plus the existing marker-test constructor ABI update, no deletions. The exact allowlist and source/destination hashes are in
+.tmp/a483-a475-promotion-review/PROMOTION-WHITELIST.json. Main documents are
+updated separately; no scratch evidence, pinned checkout or generated body is
+committed. Existing initializer/constructor/owned TYPE/Reader/Writer contracts
+remain in place. Keep older useful constraints below as historical context.
+
+The batch preserves source constructor-reference laziness and checked source
+throws, contextual constructor owner inference and rigid caller binders. Rust
+Fn/FnMut/FnOnce references are qualified so real Java interfaces with those names
+keep their own namespace. Bounded phantom-interface and source-class wildcard
+operation views forward independent operations through the ORIGINAL owning
+header; declared fields stay in the typed class. Identity, aliases, nulls,
+mutations, local typed-array elements and compiler support-name hygiene are
+covered. No payload copy, fabricated Clone bound, unsafe cast or domain upgrade
+stands in for the original header.
+
+Native Character calls retain logical Java char and actual selected physical
+receiver/result/scalar ABI, including explicit providers, null checks and Java
+char-to-int widening after Result completion. SOURCE Character members keep
+source dispatch. These are bounded contracts, not general wildcard erasure or
+arbitrary backend permission. Dependent external wildcard operations/capture,
+unsupported inherited/generic view families and Object/Object[] codecs without
+an original-header witness still decline. A472 array-factory/Stream generator
+work and A481 CLI generation/schema repairs are SEPARATE and are not promoted.
+
+Actual source: .tmp/a475-class-character-integration/source, 3285-file manifest
+normal-r1/SOURCE-MANIFEST.json SHA40b734935d39f95a845914f2c7c239ab2c8b23d60bb353927b23034512c858f7.
+Actual OPT1 CLI normal-r1/new-java2rust:
+ SHAe03b51f383092b0800676ed43529d31cf3ed5d935867060d84f97c05f9803c53.
+Paired actual normal-r1/libnew_java2rust.rlib:
+ SHA37b02a74431186a7314283827f4b0f9b8ce598ce047d42c8144a3dde3b3f9176.
+Use these Cargo-identified roles, never an ambient target/debug executable.
+
+A476 genuinely executed the exact556 selected library cases:555PASS plus the
+sole existing historical ignore. A479 explicitly adopts that SAME-source
+physical host/raw Cargo/verdict/target proof without claiming a library rerun,
+and freshly executes ALL49 mandatory runtime cases PASS. Source/role/control
+bookends match and children are reaped. A476's first runtime attempt failed
+host dependency resolution because its controller overwrote normal_target with
+a catalogue name:20host failures/0cases, preserved as controller failure.
+It is NOT translator failure or runtime acceptance. A479 fixes the metadata,
+checks actual normal paths and retains the actual execution/adoption chain.
+Combined receipt .tmp/a479-combined-runtime-controller-repair/PRESERVATION-RESULT.json
+ SHAc53400630e7faaf4c4b45cee6a4f4c4676949bdc2a53529435d871bc5ee67c6f.
+
+Fresh A478 all-seven Numbers preservation PASSES on that same OPT1 pair:
+Gamma361 +Combinatorics1837 +Field121 +Core2 +Fraction1560 +BigFraction1318
+=5199 Java/Rust observation rows under unchanged acceptance policies, plus full17-source Fraction translation.
+All steps/censuses/zero-error scopes and source/Main-script/pin/JDK/role guards
+pass; children are reaped. POSTSEAL.json under
+.tmp/a478-current-numbers-preservation-planning/runner/:
+ SHA828632b0cf5da4ac46313daff466c52e49c087e2a0ef182f16a49575011e3dab.
+This is fresh current preservation, not historical R7 output or all8 acceptance.
+
+The fresh e03b full26 CLI baseline A477 remains MEASURED FAILURE: five translation
+failures/94 Rust errors, final guards true. A480 records whole-path diagnostics;
+A481 is a separate unpromoted repair candidate. Do not erase that failure or
+claim it closed by 556 selected tests, 49 runtimes or Numbers parity. Other
+corpus epochs and original-only oracles remain producer/scope-specific evidence.
+Keep exact CLI26/RNG9/Gamma47/Combi57/Codec80+128resources/Lang249/Text353/IO253
+scopes, POM/import/resource closure, encodings and strict authority boundaries.
+All8 remains active/incomplete. Statistics/Jahmm remain paused. No new goal or acceptance waiver is introduced.
+
+PREVIOUS CHECKPOINTS — historical evidence and continuing constraints follow.
+
 2026-11-14 CURRENT CONTINUATION — INITIALIZER/CONSTRUCTOR BATCH VERIFIED; ALL8 ACTIVE.
 
 This commit promotes the verified88-path coherent A393+A407+A413/A417 batch,

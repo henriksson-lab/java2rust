@@ -78,7 +78,7 @@ where
     fn intern_with(
         value: &P,
         pool: &std::sync::Mutex<std::collections::HashMap<P::Owned, std::sync::Arc<P>>>,
-        allocate: impl FnOnce() -> std::sync::Arc<P>,
+        allocate: impl std::ops::FnOnce() -> std::sync::Arc<P>,
     ) -> Self {
         let mut table = pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(existing) = table.get(value) {

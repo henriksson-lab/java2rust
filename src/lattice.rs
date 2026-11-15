@@ -64,6 +64,7 @@ pub(crate) fn view_lattice_rank(requirement: &ViewShape) -> u8 {
 
 pub(crate) fn dispatch_shape_lattice_rank(requirement: &DispatchShape) -> u8 {
     match requirement {
+        DispatchShape::SourceClassView { .. } => 60,
         DispatchShape::Concrete => 50,
         DispatchShape::ErasedObject => 40,
         DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. } => 30,

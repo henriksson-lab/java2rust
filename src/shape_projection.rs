@@ -72,12 +72,15 @@ pub(crate) fn apply_source_interface_reference_dispatch(
     let java_ty = shape
         .optional_element_type()
         .unwrap_or_else(|| shape.java_ty.clone());
-    if let DispatchShape::ReferenceDynTrait { trait_name, sync } =
-        representations.dispatch_for(&java_ty)
-    {
-        shape.dispatch = DispatchShape::ReferenceDynTrait { trait_name, sync };
-        shape.view = ViewShape::DynTraitView;
-        shape.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    match representations.dispatch_for(&java_ty) {
+        dispatch @ (DispatchShape::ReferenceDynTrait { .. } | DispatchShape::SourceClassView { .. }) => {
+            shape.dispatch=dispatch;
+            shape.view=ViewShape::DynTraitView;
+            // The child is an owning operation carrier. A read may loan that
+            // carrier, never the payload of its retained original header.
+            shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+        },
+        _=>{},
     }
 }
 
@@ -1075,7 +1078,7 @@ fn reproject_resolved_return_shape(
         && projected.dispatch != specialized_shape.dispatch
         && matches!(
             projected.dispatch,
-            DispatchShape::ClosedEnum { .. } | DispatchShape::BoxedDynTrait { .. }
+            DispatchShape::SourceClassView { .. } | DispatchShape::ClosedEnum { .. } | DispatchShape::BoxedDynTrait { .. }
         )
     {
         // The emitted source-method ABI is representation-aware even when
@@ -1678,6 +1681,10 @@ pub fn apply_required_dispatch(shape: &mut RustSlotShape, dispatch: DispatchShap
 }
 
 fn apply_dispatch_projection(shape: &mut RustSlotShape, dispatch: DispatchShape) {
+    // An existential view is a use-site slot, not a property of every
+    // concrete instantiation of this class propagated by flow constraints.
+    if matches!(dispatch,DispatchShape::SourceClassView{..})
+        && crate::source_class_views::unbounded_owner(&shape.java_ty).is_none(){return;}
     let policy = dispatch_projection_policy(dispatch);
     shape.dispatch = policy.dispatch().clone();
     if let Some(ownership) = policy.ownership() {
@@ -1695,7 +1702,7 @@ pub(crate) fn dispatch_projection_policy(dispatch: DispatchShape) -> DispatchPro
             Some(OwnershipShape::SharedBorrow),
             Some(ViewShape::DynTraitView),
         ),
-        DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. } => {
+        DispatchShape::SourceClassView { .. } | DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. } => {
             DispatchProjectionPolicy::new(
                 dispatch,
                 Some(OwnershipShape::Owned),
@@ -1973,6 +1980,14 @@ pub fn indexed_assignment_shape_with_facts(
 ) -> Option<RustSlotShape> {
     let effective_facts = EffectiveFacts::new(facts);
     indexed_assignment_shape_with_effective_facts(array_shape, &effective_facts)
+}
+
+pub(crate) fn indexed_assignment_shape_with_representations(
+    array:&RustSlotShape,facts:&FactSet,representations:&RepresentationPlan,
+)->Option<RustSlotShape>{
+    let mut child=indexed_assignment_shape_with_facts(array,facts)?;
+    apply_source_interface_reference_dispatch(&mut child,representations);
+    Some(child)
 }
 
 pub fn indexed_assignment_shape_with_effective_facts(

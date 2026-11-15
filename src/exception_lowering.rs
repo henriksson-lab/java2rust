@@ -291,7 +291,7 @@ impl std::fmt::Display for InputStream {
 // these bounds), rather than injecting temporary names into their bodies.
 pub fn java_stream_try_filter<I, F, E>(items: I, mut predicate: F)
     -> impl Iterator<Item = Result<I::Item, E>>
-where I: Iterator, F: FnMut(&I::Item) -> Result<bool, E> {
+where I: Iterator, F: std::ops::FnMut(&I::Item) -> Result<bool, E> {
     items.filter_map(move |item| match predicate(&item) {
         Ok(true) => Some(Ok(item)),
         Ok(false) => None,
@@ -301,7 +301,7 @@ where I: Iterator, F: FnMut(&I::Item) -> Result<bool, E> {
 
 pub fn java_stream_try_filter_result<I, T, F, E>(items: I, mut predicate: F)
     -> impl Iterator<Item = Result<T, E>>
-where I: Iterator<Item = Result<T, E>>, F: FnMut(&T) -> Result<bool, E> {
+where I: Iterator<Item = Result<T, E>>, F: std::ops::FnMut(&T) -> Result<bool, E> {
     items.filter_map(move |item| match item {
         Err(error) => Some(Err(error)),
         Ok(item) => match predicate(&item) {
@@ -314,7 +314,7 @@ where I: Iterator<Item = Result<T, E>>, F: FnMut(&T) -> Result<bool, E> {
 
 pub fn java_stream_try_map_result<I, T, U, F, E>(items: I, mut mapper: F)
     -> impl Iterator<Item = Result<U, E>>
-where I: Iterator<Item = Result<T, E>>, F: FnMut(T) -> Result<U, E> {
+where I: Iterator<Item = Result<T, E>>, F: std::ops::FnMut(T) -> Result<U, E> {
     items.map(move |item| item.and_then(&mut mapper))
 }
 

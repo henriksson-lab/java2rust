@@ -1,3 +1,49 @@
+2026-11-15 CURRENT CORPUS CHECKPOINT — VERIFIED CALLBACK/CLASS-VIEW BATCH; ALL8 INCOMPLETE.
+
+This commit promotes exactly66 A475 code/test paths over Main3cc5acc, plus the existing marker-test constructor ABI update, with no
+deletions. A483 records the full allowlist and source/destination hashes. No
+pinned sources, generated output, private build artifacts or scratch evidence
+are committed. Existing initializer/TYPE/construction/Reader/Writer work stays.
+
+Source constructor callbacks remain lazy and retain checked source exception
+contracts. Contextual constructor owner inference preserves rigid caller
+binders. Rust callable traits are namespace-qualified without renaming Java
+Fn/FnMut/FnOnce. Bounded phantom-interface and wildcard class operation views
+retain the original typed owning header, identity/null/mutation and local
+array-element behavior; unsupported dependent operations and erased-array
+codecs still decline rather than fabricate a view/type token. Native Character
+uses the actual selected receiver/result/scalar provider ABI and preserves Java
+coercion after completion, while SOURCE members keep their own dispatch.
+A472 array factories and A481 CLI schema/overload fixes are NOT part of this batch.
+
+Actual A475 OPT1 CLI e03b51f383092b0800676ed43529d31cf3ed5d935867060d84f97c05f9803c53
+and paired rlib37b02a74431186a7314283827f4b0f9b8ce598ce047d42c8144a3dde3b3f9176
+are pinned by normal-r1/RESULT.json and the exact3285-file source manifest.
+A476 actual556 selected library cases=555PASS+one historical ignore; A479
+explicitly authenticates/adopts that unchanged execution and freshly runs all49
+runtime cases PASS. Original raw Cargo/host/source and new runtime guards agree;
+all children are reaped. The earlier A476 runtime dependency-path controller
+failure (20hostfails/0cases) stays preserved, never relabelled a pass.
+A479 combined receipt SHAc53400630e7faaf4c4b45cee6a4f4c4676949bdc2a53529435d871bc5ee67c6f.
+
+A478 fresh seven-gate Numbers preservation PASSES: Gamma361, Combinatorics1837,
+Field121, Core2, Fraction1560, BigFraction1318 =5199 Java/Rust observation rows under unchanged acceptance policies plus
+full17-source Fraction translation. All scope/zero-error/census/source/script/
+pin/JDK/role checks and child reaping pass. POSTSEAL SHA
+828632b0cf5da4ac46313daff466c52e49c087e2a0ef182f16a49575011e3dab.
+This is current producer-specific preservation, not full-suite/arbitrary-API or
+all-eight acceptance. Older R7/A417 oracles and measurements stay historical.
+
+Current full26 CLI A477 still fails (five translation failures/94 Rust errors) with
+valid final guards. A480 whole-path audits guide separate A481 repairs. Do not
+count selected contracts or Numbers parity as closing this measured boundary.
+Retain all full scopes and metadata/import/POM/resource gates: CLI26, RNG full9,
+Gamma47, Combi57, Codec80+128resources, Lang249 ISO8859-1, Text353 ISO8859-1 with
+actual Lang3.14.0 dependency, IO253 UTF8; other scopes UTF8. Changed producer or
+context needs fresh measurements. Statistics/Jahmm paused; all8 goal active.
+
+PREVIOUS CHECKPOINTS — historical evidence and continuing constraints follow.
+
 2026-11-14 CURRENT CORPUS CHECKPOINT — VERIFIED PROMOTION; ALL EIGHT INCOMPLETE.
 
 This commit promotes the verified88-path A393+A407+A413/A417 batch, with NO

@@ -1763,7 +1763,7 @@ mod tests {
                 params: vec![],
                 return_type: None,
             }),
-            "impl FnMut()"
+            "impl std::ops::FnMut()"
         );
         assert_eq!(
             emit_type(&RustType::ImplFnTrait {
@@ -1771,7 +1771,7 @@ mod tests {
                 params: vec![RustType::String, RustType::I32],
                 return_type: None,
             }),
-            "impl FnMut(String, i32)"
+            "impl std::ops::FnMut(String, i32)"
         );
         assert_eq!(
             emit_type(&RustType::ImplFnTrait {
@@ -1779,7 +1779,7 @@ mod tests {
                 params: vec![],
                 return_type: Some(Box::new(RustType::String)),
             }),
-            "impl FnMut() -> String"
+            "impl std::ops::FnMut() -> String"
         );
         assert_eq!(
             emit_type(&RustType::Ref {
@@ -1791,8 +1791,27 @@ mod tests {
                     return_type: Some(Box::new(RustType::Bool)),
                 }),
             }),
-            "&mut dyn FnMut(i32) -> bool"
+            "&mut dyn std::ops::FnMut(i32) -> bool"
         );
+    }
+
+    #[test]
+    fn builtin_callable_traits_are_qualified_without_renaming_source_fn_types() {
+        for name in ["Fn", "FnMut", "FnOnce"] {
+            assert_eq!(emit_type(&RustType::ImplFnTrait {
+                trait_name: name.into(), params: vec![RustType::I32],
+                return_type: Some(Box::new(RustType::Bool)),
+            }), format!("impl std::ops::{name}(i32) -> bool"));
+            assert_eq!(emit_type(&RustType::DynFnTrait {
+                trait_name: name.into(), params: vec![], return_type: None,
+            }), format!("dyn std::ops::{name}()"));
+            assert_eq!(emit_type(&RustType::Generic {
+                base: name.into(), args: vec![RustType::I32, RustType::String],
+            }), format!("{name}<i32, String>"), "a source interface is not a built-in callable");
+        }
+        assert_eq!(emit_type(&RustType::DynFnTrait {
+            trait_name: "std::ops::Fn".into(), params: vec![], return_type: None,
+        }), "dyn std::ops::Fn()");
     }
 
     #[test]
@@ -1964,6 +1983,14 @@ pub fn emit_type(ty: &RustType) -> String {
             params,
             return_type,
         } => {
+            // This IR variant is a built-in Rust callable, independent of
+            // any source Java interface with the same emitted name.
+            let trait_name = match trait_name.as_str() {
+                "Fn" => "std::ops::Fn",
+                "FnMut" => "std::ops::FnMut",
+                "FnOnce" => "std::ops::FnOnce",
+                other => other,
+            };
             let kind = if matches!(ty, RustType::DynFnTrait { .. }) {
                 "dyn"
             } else {

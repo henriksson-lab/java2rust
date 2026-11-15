@@ -70,6 +70,8 @@ pub enum ViewShape {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DispatchShape {
+    /// One owning existential SOURCE class header; never Class<Object>.
+    SourceClassView { owner: String, view_name: String },
     Concrete,
     DynTrait {
         trait_name: String,

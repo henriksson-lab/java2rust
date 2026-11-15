@@ -800,6 +800,7 @@ fn validate_poly(expr:&Expr,target:&JavaType,current:&str,symbols:&ProgramSymbol
                 if p.ty.as_ref().is_some_and(|written|!invariant_equal(written,&t,symbols,facts)){return Err("refuted lambda parameter type differs from selected SAM".into())}
                 local.insert_local(p.name.clone(),t);
             }
+            lambda_source_throws::validate(body,target,current,symbols,&local,facts)?;
             match body {
                 LambdaBody::Expr(expr)=>poly_result(expr,&result,current,symbols,&local,facts),
                 LambdaBody::Block(block)=>{
@@ -810,6 +811,11 @@ fn validate_poly(expr:&Expr,target:&JavaType,current:&str,symbols:&ProgramSymbol
             }
         }
         Expr::MethodReference{target:owner,method,receiver}=>{
+            if method == "new" {
+                if receiver.is_some() { return Err("unproven constructor-reference expression receiver".into()); }
+                return source_constructor_reference_selection(owner,target,&inputs,current,symbols,env,facts)?
+                    .map(|_|()).ok_or_else(||"unproven non-source constructor reference".into());
+            }
             let Some(selected)=resolve_source_method_reference_with_symbols(owner,method,&inputs,current,symbols,env,facts) else {
                 return native_static_poly_proof(owner,method,receiver.as_deref(),&inputs,&result,current,symbols,env,facts)?
                     .map(|_| ()).ok_or_else(|| "unproven method-reference applicability".into());
@@ -835,9 +841,18 @@ pub(super) fn finish_poly(receipt:&mut SelectedInvocation,args:&[Expr],current:&
 pub(super) fn refresh_constructor(old:&SelectedInvocation,constructed:&JavaType,actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet)->Result<SelectedInvocation,String>{
     if let Some(e)=&old.validation_error{return Err(e.clone())}
     let mut scope=TypeEnv::new();for (n,b) in &old.caller_type_param_bounds{scope.insert_type_param_bound(n.clone(),b.clone());}
-    let owner=if let JavaType::Named{args,..}=constructed{owner_type_argument_substitutions(&old.declaration.owner_type_params,&old.declaration.type_params,args,&old.declaration.owner_type_param_bounds)}else{return Err("constructor target is no longer nominal".into())};
+    let owner=if let JavaType::Named{args,..}=constructed{
+        if args.len()!=old.declaration.owner_type_params.len() {
+            // Preserve the existing raw compatibility route; it is not diamond inference.
+            owner_type_argument_substitutions(&old.declaration.owner_type_params,&old.declaration.type_params,args,&old.declaration.owner_type_param_bounds)
+        } else { old.declaration.owner_type_params.iter().cloned().zip(args.iter().cloned()).collect() }
+    }else{return Err("constructor target is no longer nominal".into())};
+    let formal_owner=owner.iter().filter(|(name,_)|!old.declaration.type_params.contains(name)).map(|(name,ty)|(name.clone(),ty.clone())).collect();
     let explicit=old.substitutions.iter().filter(|(n,_)|old.declaration.type_params.contains(n)).cloned().collect();
-    let Some(mut updated)=evaluate(&old.declaration,&owner,&explicit,actual,&scope,symbols,facts,old.phase)? else{return Err("selected constructor no longer applicable in its certified phase".into())};
+    let Some(mut updated)=evaluate(&old.declaration,&formal_owner,&explicit,actual,&scope,symbols,facts,old.phase)? else{return Err("selected constructor no longer applicable in its certified phase".into())};
+    updated.owner_substitutions=owner.into_iter().collect();
+    updated.owner_substitutions.sort_by(|a,b|a.0.cmp(&b.0));
+    updated.inference_witnesses.extend(old.inference_witnesses.iter().filter(|name|name.starts_with("constructor-owner:")).cloned());
     if std::mem::discriminant(&updated.layout)!=std::mem::discriminant(&old.layout){return Err("selected constructor invocation layout changed".into())}
     // Already-targeted poly arguments keep the same Java adaptation proof if
     // their selected actual target is unchanged. Changed targets need replay.
@@ -1158,3 +1173,24 @@ mod native_math_poly_contracts {
         assert!(native_static_poly_proof("java.lang.Math", "floor", Some(&effectful), &[double()], &double(), "Host", &incompatible, &env, &facts).unwrap().is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_source_constructor_reference_tests.rs"]
+mod source_constructor_reference_contracts;
+
+#[path = "resolve_constructor_reference.rs"]
+mod constructor_reference;
+pub(crate) use constructor_reference::SourceConstructorReferenceSelection;
+pub(super) fn source_constructor_reference_selection(
+    target:&str, functional:&JavaType, inputs:&[JavaType], current:&str,
+    symbols:&ProgramSymbols, env:&TypeEnv, facts:&FactSet,
+)->Result<Option<SourceConstructorReferenceSelection>,String>{
+    constructor_reference::select(target,functional,inputs,current,symbols,env,facts)
+}
+
+#[path = "resolve_constructor_owner_inference.rs"]
+mod constructor_owner_inference;
+pub(super) use constructor_owner_inference::constructors_with_diamond;
+
+#[path="resolve_lambda_source_throws.rs"]
+mod lambda_source_throws;

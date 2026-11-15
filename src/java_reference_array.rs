@@ -139,11 +139,11 @@ pub fn java_reference_array_sync_view_result(view: &JavaReferenceArrayView) -> R
 struct JavaReferenceArrayOperations {
     identity: usize,
     class: &'static str,
-    length: Box<dyn Fn() -> usize>,
-    get: Box<dyn Fn(i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException>>,
-    set: Box<dyn Fn(i32, Option<Box<dyn std::any::Any>>) -> Result<(), JavaException>>,
-    shallow_clone: Box<dyn Fn() -> JavaReferenceArrayView>,
-    original: Box<dyn Fn() -> JavaErasedValue>,
+    length: Box<dyn std::ops::Fn() -> usize>,
+    get: Box<dyn std::ops::Fn(i32) -> Result<Option<Box<dyn std::any::Any>>, JavaException>>,
+    set: Box<dyn std::ops::Fn(i32, Option<Box<dyn std::any::Any>>) -> Result<(), JavaException>>,
+    shallow_clone: Box<dyn std::ops::Fn() -> JavaReferenceArrayView>,
+    original: Box<dyn std::ops::Fn() -> JavaErasedValue>,
 }
 
 /// Immutable compiler-owned reference-copy codec. The copy operation is pure
@@ -151,8 +151,8 @@ struct JavaReferenceArrayOperations {
 /// Codecs can be shared across fresh owners without retaining an old view.
 struct JavaReferenceArrayCodec<T> {
     copy: fn(&T) -> T,
-    encode: Box<dyn Fn(T) -> Option<Box<dyn std::any::Any>>>,
-    decode: Box<dyn Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException>>,
+    encode: Box<dyn std::ops::Fn(T) -> Option<Box<dyn std::any::Any>>>,
+    decode: Box<dyn std::ops::Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException>>,
 }
 
 impl std::fmt::Debug for JavaReferenceArrayView {
@@ -278,8 +278,8 @@ impl JavaReferenceArrayView {
         decode: D,
     ) -> Result<Option<Self>, JavaException>
     where
-        E: Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
-        D: Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
+        E: std::ops::Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
+        D: std::ops::Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
     {
         let identity = std::rc::Rc::as_ptr(&owner) as usize;
         let Some(class) = java_reference_array_class(identity)? else {
@@ -349,8 +349,8 @@ impl JavaReferenceArrayView {
         decode: D,
     ) -> Result<Option<Self>, JavaException>
     where
-        E: Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
-        D: Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
+        E: std::ops::Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
+        D: std::ops::Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
     {
         let identity = std::sync::Arc::as_ptr(&owner) as usize;
         let Some(class) = java_reference_array_class(identity)? else { return Ok(None); };
@@ -370,8 +370,8 @@ impl JavaReferenceArrayView {
         original: fn(std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> JavaSyncErasedReference,
     ) -> Result<Option<Self>, JavaException>
     where
-        E: Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
-        D: Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
+        E: std::ops::Fn(T) -> Option<Box<dyn std::any::Any>> + 'static,
+        D: std::ops::Fn(Option<Box<dyn std::any::Any>>) -> Result<T, JavaException> + 'static,
     {
         let identity = std::sync::Arc::as_ptr(&owner) as usize;
         let Some(class) = java_reference_array_class(identity)? else { return Ok(None); };

@@ -32,31 +32,31 @@ impl JavaObjectEqualsQuery {
 /// header. Constructing a factory must copy headers only, never run Java code.
 pub struct JavaCanonicalObjectEqualsOperation<F>(F);
 impl<F> JavaCanonicalObjectEqualsOperation<F>
-where F: Fn(Option<&JavaErasedValue>) -> Result<bool, JavaException>,
+where F: std::ops::Fn(Option<&JavaErasedValue>) -> Result<bool, JavaException>,
 {
     pub fn from_fn(operation: F) -> Self { Self(operation) }
 }
 impl<F> JavaCanonicalObjectEquals for JavaCanonicalObjectEqualsOperation<F>
-where F: Fn(Option<&JavaErasedValue>) -> Result<bool, JavaException>,
+where F: std::ops::Fn(Option<&JavaErasedValue>) -> Result<bool, JavaException>,
 {
     fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool, JavaException> { (self.0)(other) }
 }
 
 impl JavaErasedValue {
     pub fn with_java_canonical_object_equals_projection<F>(self, factory: F) -> Self
-    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + 'static,
+    where F: std::ops::Fn() -> Box<dyn JavaCanonicalObjectEquals> + 'static,
     {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }
     pub fn with_synchronized_java_canonical_object_equals_projection<F>(self, factory: F) -> Self
-    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
+    where F: std::ops::Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.with_synchronized_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }
 }
 impl JavaSyncErasedReference {
     pub fn with_java_canonical_object_equals_projection<F>(self, factory: F) -> Self
-    where F: Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
+    where F: std::ops::Fn() -> Box<dyn JavaCanonicalObjectEquals> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.with_source_interface_projection::<Box<dyn JavaCanonicalObjectEquals>, _>(factory)
     }

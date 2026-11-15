@@ -168,6 +168,8 @@ pub enum CallTargetPlan<'a> {
         receiver: &'a Expr,
         rust_path: String,
         receiver_abi: ReceiverAbi,
+        /// Physical result transport from the same selected provider ABI.
+        result_abi: crate::facts::ResultAbi,
         mutates_receiver: bool,
         noop_facade_method_call: bool,
         receiver_type: String,
@@ -3281,7 +3283,7 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     if !matches!(
         target,
         CallTargetPlan::FallbackReceiver { .. } | CallTargetPlan::ExternalFacadeReceiver { .. }
-            | CallTargetPlan::StaticOwner { .. }
+            | CallTargetPlan::StaticOwner { .. } | CallTargetPlan::NativeJavaInstance { .. }
     ) {
         return target;
     }
@@ -3293,6 +3295,14 @@ fn retarget_call_target_with_facade_abi_args<'a>(
     else {
         return target;
     };
+    // Arity-only lookup cannot identify a typed instance ABI. Once arguments
+    // have selected an explicit provider, preserve that provider even when a
+    // native scalar recipe was the provisional target.
+    if matches!(target, CallTargetPlan::NativeJavaInstance { .. })
+        && !matches!(abi.provenance, FactProvenance::UserOverride | FactProvenance::ExternalLibraryPack)
+    {
+        return target;
+    }
     if matches!(target, CallTargetPlan::StaticOwner { .. })
         && (abi.receiver != ReceiverAbi::AssociatedFunction
             || (abi.provenance == FactProvenance::BuiltinExternalModel
@@ -3304,6 +3314,7 @@ fn retarget_call_target_with_facade_abi_args<'a>(
         receiver,
         rust_path: abi.rust_path.clone(),
         receiver_abi: abi.receiver,
+        result_abi: abi.result,
         mutates_receiver: matches!(abi.receiver, ReceiverAbi::MutBorrowedSelf),
         noop_facade_method_call: crate::stdlib::external_facade_receiver_call_is_noop_method(
             facts,
@@ -4919,7 +4930,15 @@ fn plan_external_facade_receiver_call<'a>(
     {
         return None;
     }
-    if plan_native_java_receiver_call(receiver, name, arg_count, resolved, types, facts).is_some() {
+    // An explicitly selected provider owns its receiver and Result ABI.
+    // Built-in or inferred facade metadata still yields to the native recipe.
+    let explicit_provider = owner
+        .and_then(|owner| facts.facade_abi_for_external_method(owner, name, arg_count))
+        .is_some_and(|abi| matches!(abi.provenance,
+            FactProvenance::UserOverride | FactProvenance::ExternalLibraryPack));
+    if !explicit_provider
+        && plan_native_java_receiver_call(receiver, name, arg_count, resolved, types, facts).is_some()
+    {
         return None;
     }
     if let Expr::Var(receiver_name) = receiver
@@ -4947,7 +4966,8 @@ fn plan_external_facade_receiver_call<'a>(
         types,
         None,
     )?;
-    if matches!(name, "toString" | "to_string")
+    if !explicit_provider
+        && matches!(name, "toString" | "to_string")
         && arg_count == 0
         && platform_type_has_direct_object_to_string(&receiver_name)
     {
@@ -4961,6 +4981,7 @@ fn plan_external_facade_receiver_call<'a>(
         receiver,
         rust_path: abi.rust_path.clone(),
         receiver_abi: abi.receiver,
+        result_abi: abi.result,
         mutates_receiver: matches!(abi.receiver, ReceiverAbi::MutBorrowedSelf),
         noop_facade_method_call: crate::stdlib::external_facade_receiver_call_is_noop_method(
             facts,
@@ -13331,3 +13352,7 @@ mod construction_native_physical_abi_contracts {
         assert_eq!(construction_native_operation_result_abi(&insert,actual,&custom,&representations),None);
     }
 }
+
+#[cfg(test)]
+#[path = "call_plan_boxed_character_backend_tests.rs"]
+mod boxed_character_backend_override_contracts;

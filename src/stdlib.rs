@@ -1198,6 +1198,15 @@ pub fn boxed_primitive_type(name: &str) -> Option<PrimitiveType> {
     }
 }
 
+/// Logical contract for the existing native Character unboxing recipe.
+/// Source ownership and backend overrides are still checked by call selection.
+/// A same-leaf foreign owner is not a java.lang.Character descriptor.
+fn native_character_value_result(receiver: Option<&str>, name: &str, arity: usize) -> Option<JavaType> {
+    (arity == 0 && matches!(name, "charValue" | "char_value")
+        && matches!(receiver, Some("Character" | "java.lang.Character")))
+        .then_some(JavaType::Primitive(PrimitiveType::Char))
+}
+
 fn number_value_method_return_type(name: &str, arg_count: usize) -> Option<PrimitiveType> {
     if arg_count != 0 {
         return None;
@@ -5670,6 +5679,9 @@ pub fn known_external_method_return_type(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    if let Some(result) = native_character_value_result(receiver_type, name, arg_count) {
+        return Some(result);
+    }
     if arg_count == 0
         && let Some(primitive) =
             receiver_type.and_then(|owner| primitive_optional_get_payload(owner, name))
@@ -9270,7 +9282,7 @@ pub(crate) fn java_floating_point_display_support_item() -> crate::rust_ir::Rust
     format!("{mantissa}E{exponent}")
 }
 
-fn java_floating_scientific_string(shortest: String, two_digits: impl FnOnce() -> String) -> String {
+fn java_floating_scientific_string(shortest: String, two_digits: impl std::ops::FnOnce() -> String) -> String {
     // Java's scientific form selects at least two significant digits, not
     // merely a shortest single digit with a decorative trailing zero. The
     // distinction matters for rounded subnormal values in both IEEE widths.
@@ -9461,8 +9473,8 @@ pub trait JavaReferenceIdentity {
 /// entire dispatch closure mutably. Keep Rust FnMut convenience constructors
 /// available separately, without imposing their exclusive borrow on Java code.
 pub enum JavaLocalCallback<A, R> {
-    Shared(std::rc::Rc<dyn Fn(A) -> R>),
-    Mutable(std::rc::Rc<std::cell::RefCell<dyn FnMut(A) -> R>>),
+    Shared(std::rc::Rc<dyn std::ops::Fn(A) -> R>),
+    Mutable(std::rc::Rc<std::cell::RefCell<dyn std::ops::FnMut(A) -> R>>),
 }
 
 impl<A, R> std::clone::Clone for JavaLocalCallback<A, R> {
@@ -9484,10 +9496,10 @@ impl<A, R> JavaReferenceIdentity for JavaLocalCallback<A, R> {
 }
 
 impl<A, R> JavaLocalCallback<A, R> {
-    pub fn from_shared<F: Fn(A) -> R + 'static>(callback: F) -> Self {
+    pub fn from_shared<F: std::ops::Fn(A) -> R + 'static>(callback: F) -> Self {
         Self::Shared(std::rc::Rc::new(callback))
     }
-    pub fn from_mut<F: FnMut(A) -> R + 'static>(callback: F) -> Self {
+    pub fn from_mut<F: std::ops::FnMut(A) -> R + 'static>(callback: F) -> Self {
         Self::Mutable(std::rc::Rc::new(std::cell::RefCell::new(callback)))
     }
     pub fn invoke(&self, arguments: A) -> R {
@@ -9707,31 +9719,31 @@ impl<T: JavaTreeKey> JavaTreeKey for Option<T> {
 /// Normalize borrowed query views without changing the stored key carrier.
 /// In particular Option<&K> is not &Option<K>, and str is not String.
 pub trait JavaMapKeyQuery<K> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&K>) -> R) -> R;
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&K>) -> R) -> R;
 }
 impl<K> JavaMapKeyQuery<K> for K {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&K>) -> R) -> R { query(Some(self)) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&K>) -> R) -> R { query(Some(self)) }
 }
 impl<K> JavaMapKeyQuery<K> for &K {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&K>) -> R) -> R { query(Some(*self)) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&K>) -> R) -> R { query(Some(*self)) }
 }
 impl JavaMapKeyQuery<String> for &str {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&String>) -> R) -> R { query(Some(&self.to_string())) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&String>) -> R) -> R { query(Some(&self.to_string())) }
 }
 impl<T> JavaMapKeyQuery<T> for Option<&T> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&T>) -> R) -> R { query(*self) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&T>) -> R) -> R { query(*self) }
 }
 impl<T> JavaMapKeyQuery<T> for Option<T> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&T>) -> R) -> R { query(self.as_ref()) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&T>) -> R) -> R { query(self.as_ref()) }
 }
 impl JavaMapKeyQuery<String> for Option<&str> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&String>) -> R) -> R { query(self.map(str::to_string).as_ref()) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&String>) -> R) -> R { query(self.map(str::to_string).as_ref()) }
 }
 impl<T: Clone> JavaMapKeyQuery<Option<T>> for Option<&T> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&Option<T>>) -> R) -> R { query(Some(&self.cloned())) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&Option<T>>) -> R) -> R { query(Some(&self.cloned())) }
 }
 impl JavaMapKeyQuery<Option<String>> for Option<&str> {
-    fn with_java_map_key<R>(&self, query: impl FnOnce(Option<&Option<String>>) -> R) -> R { query(Some(&self.map(str::to_string))) }
+    fn with_java_map_key<R>(&self, query: impl std::ops::FnOnce(Option<&Option<String>>) -> R) -> R { query(Some(&self.map(str::to_string))) }
 }
 
 pub struct JavaSemanticHashMap<K, V> {
@@ -9835,7 +9847,7 @@ impl<K: JavaMapKey, V> JavaSemanticHashMap<K, V> {
     pub fn contains_value(&self, value: &V) -> bool where V: PartialEq {
         self.entries.iter().any(|(_, stored)| stored == value)
     }
-    fn entries_equal_by<F: FnMut(&V, &V) -> bool>(&self, other: &Self, mut equal: F) -> bool {
+    fn entries_equal_by<F: std::ops::FnMut(&V, &V) -> bool>(&self, other: &Self, mut equal: F) -> bool {
         self.len() == other.len()
             && self.entries.iter().all(|(key, value)| {
                 other.get(key).is_some_and(|other_value| equal(value, other_value))
@@ -9867,7 +9879,7 @@ impl<K, V> JavaSemanticHashMap<K, V> {
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(key, value)| (key, value))
     }
-    pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
+    pub fn retain<F: std::ops::FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
         let changes = &mut self.changes;
         self.entries.retain_mut(|(key, value)| {
             let keep = predicate(key, value);
@@ -9993,7 +10005,7 @@ impl<T> JavaSemanticHashSet<T> {
     pub fn is_empty(&self) -> bool { self.entries.is_empty() }
     pub fn clear(&mut self) { self.entries.clear(); }
     pub fn iter(&self) -> std::slice::Iter<'_, T> { self.entries.iter() }
-    pub fn retain<F: FnMut(&T) -> bool>(&mut self, predicate: F) {
+    pub fn retain<F: std::ops::FnMut(&T) -> bool>(&mut self, predicate: F) {
         self.entries.retain(predicate);
     }
 }
@@ -10090,7 +10102,7 @@ impl<T> JavaSemanticTreeSet<T> {
     pub fn is_empty(&self) -> bool { self.entries.is_empty() }
     pub fn clear(&mut self) { self.entries.clear(); }
     pub fn iter(&self) -> std::slice::Iter<'_, T> { self.entries.iter() }
-    pub fn retain<F: FnMut(&T) -> bool>(&mut self, predicate: F) {
+    pub fn retain<F: std::ops::FnMut(&T) -> bool>(&mut self, predicate: F) {
         self.entries.retain(predicate);
     }
 }
@@ -10345,10 +10357,10 @@ struct JavaIteratorState<T> {
     removed_count: usize,
     can_remove: bool,
     pending_remove: Option<usize>,
-    remove_callback: Option<std::rc::Rc<dyn Fn(usize) -> Result<JavaIteratorRemoveStatus, JavaException>>>,
-    live_has_next: Option<std::rc::Rc<dyn Fn() -> Result<bool, JavaException>>>,
-    live_next: Option<std::rc::Rc<dyn Fn() -> Result<T, JavaException>>>,
-    live_remove: Option<std::rc::Rc<dyn Fn() -> Result<(), JavaException>>>,
+    remove_callback: Option<std::rc::Rc<dyn std::ops::Fn(usize) -> Result<JavaIteratorRemoveStatus, JavaException>>>,
+    live_has_next: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<bool, JavaException>>>,
+    live_next: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<T, JavaException>>>,
+    live_remove: Option<std::rc::Rc<dyn std::ops::Fn() -> Result<(), JavaException>>>,
 }
 
 impl<T: std::fmt::Debug> std::fmt::Debug for JavaIterator<T> {
@@ -10422,15 +10434,15 @@ fn java_iterator_methods_runtime_support() -> &'static str {
     }
     pub fn new_with_remove<I, F>(items: I, remove_callback: F) -> JavaIterator<T>
     where I: IntoIterator<Item = T>,
-          F: Fn(usize) -> Result<JavaIteratorRemoveStatus, JavaException> + 'static {
+          F: std::ops::Fn(usize) -> Result<JavaIteratorRemoveStatus, JavaException> + 'static {
         let iterator = Self::new(items);
         iterator.state.borrow_mut().remove_callback = Some(std::rc::Rc::new(remove_callback));
         iterator
     }
     pub fn new_live<H, N, R>(has_next: H, next: N, remove: R) -> JavaIterator<T>
-    where H: Fn() -> Result<bool, JavaException> + 'static,
-          N: Fn() -> Result<T, JavaException> + 'static,
-          R: Fn() -> Result<(), JavaException> + 'static {
+    where H: std::ops::Fn() -> Result<bool, JavaException> + 'static,
+          N: std::ops::Fn() -> Result<T, JavaException> + 'static,
+          R: std::ops::Fn() -> Result<(), JavaException> + 'static {
         let iterator = Self::new(Vec::new());
         {
             let mut state = iterator.state.borrow_mut();
@@ -10510,7 +10522,7 @@ fn java_iterator_methods_runtime_support() -> &'static str {
         state.can_remove = true;
         Ok(value)
     }
-    pub fn for_each_remaining<F>(&mut self, mut f: F) where F: FnMut(T) {
+    pub fn for_each_remaining<F>(&mut self, mut f: F) where F: std::ops::FnMut(T) {
         while self.has_next() { f(self.next()); }
     }
 }"#
@@ -10548,7 +10560,7 @@ pub(crate) fn java_native_collection_display_adapter_support() -> &'static str {
         include_str!("java_map_runtime.rs"),
         r#"fn java_cursor_to_string_result<T: 'static>(
     mut cursor: JavaIterator<T>,
-    mut display: impl FnMut(T) -> Result<JavaLogicalString, JavaException>,
+    mut display: impl std::ops::FnMut(T) -> Result<JavaLogicalString, JavaException>,
     open: &str,
     close: &str,
 ) -> Result<JavaLogicalString, JavaException> {
@@ -10568,7 +10580,7 @@ pub(crate) fn java_native_collection_display_adapter_support() -> &'static str {
 /// while invoking Java equality, which can reenter the source collection.
 pub fn java_native_collection_to_string_result<T, B, H>(
     source: &H,
-    display: impl FnMut(T) -> Result<JavaLogicalString, JavaException>,
+    display: impl std::ops::FnMut(T) -> Result<JavaLogicalString, JavaException>,
 ) -> Result<JavaLogicalString, JavaException>
 where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
       H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>> + 'static,
@@ -10578,8 +10590,8 @@ where T: Clone + 'static, B: JavaNativeCollectionBacking<T> + 'static,
 
 pub fn java_native_map_to_string_result<K, V, H>(
     source: &H,
-    mut key_display: impl FnMut(K) -> Result<JavaLogicalString, JavaException>,
-    mut value_display: impl FnMut(V) -> Result<JavaLogicalString, JavaException>,
+    mut key_display: impl std::ops::FnMut(K) -> Result<JavaLogicalString, JavaException>,
+    mut value_display: impl std::ops::FnMut(V) -> Result<JavaLogicalString, JavaException>,
 ) -> Result<JavaLogicalString, JavaException>
 where K: Clone + 'static, V: Clone + 'static,
       H: JavaSharedAllocationAccess<Value = JavaSemanticHashMap<K, V>> + 'static,
@@ -10641,35 +10653,35 @@ pub(crate) fn java_native_collection_iterator_runtime_support() -> &'static str 
 /// return a guard or loan that can survive across a translated Java callback.
 pub trait JavaSharedAllocationAccess: Clone {
     type Value;
-    fn java_read<R>(&self, read: impl FnOnce(&Self::Value) -> R) -> R;
-    fn java_write<R>(&self, write: impl FnOnce(&mut Self::Value) -> R) -> R;
+    fn java_read<R>(&self, read: impl std::ops::FnOnce(&Self::Value) -> R) -> R;
+    fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut Self::Value) -> R) -> R;
 }
 impl<T> JavaSharedAllocationAccess for std::rc::Rc<std::cell::RefCell<T>> {
     type Value = T;
-    fn java_read<R>(&self, read: impl FnOnce(&T) -> R) -> R { read(&self.borrow()) }
-    fn java_write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R { write(&mut self.borrow_mut()) }
+    fn java_read<R>(&self, read: impl std::ops::FnOnce(&T) -> R) -> R { read(&self.borrow()) }
+    fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut T) -> R) -> R { write(&mut self.borrow_mut()) }
 }
 impl<T> JavaSharedAllocationAccess for std::sync::Arc<std::sync::Mutex<T>> {
     type Value = T;
-    fn java_read<R>(&self, read: impl FnOnce(&T) -> R) -> R { read(&self.lock().expect("Java shared object mutex poisoned")) }
-    fn java_write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R { write(&mut self.lock().expect("Java shared object mutex poisoned")) }
+    fn java_read<R>(&self, read: impl std::ops::FnOnce(&T) -> R) -> R { read(&self.lock().expect("Java shared object mutex poisoned")) }
+    fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut T) -> R) -> R { write(&mut self.lock().expect("Java shared object mutex poisoned")) }
 }
 
 impl<T> JavaSharedAllocationAccess for JavaLocalNativeRef<std::cell::RefCell<T>> {
     type Value = T;
-    fn java_read<R>(&self, read: impl FnOnce(&T) -> R) -> R { read(&self.borrow()) }
-    fn java_write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R { write(&mut self.borrow_mut()) }
+    fn java_read<R>(&self, read: impl std::ops::FnOnce(&T) -> R) -> R { read(&self.borrow()) }
+    fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut T) -> R) -> R { write(&mut self.borrow_mut()) }
 }
 impl<T> JavaSharedAllocationAccess for JavaSyncNativeRef<std::sync::Mutex<T>> {
     type Value = T;
-    fn java_read<R>(&self, read: impl FnOnce(&T) -> R) -> R { read(&self.lock().expect("Java shared object mutex poisoned")) }
-    fn java_write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R { write(&mut self.lock().expect("Java shared object mutex poisoned")) }
+    fn java_read<R>(&self, read: impl std::ops::FnOnce(&T) -> R) -> R { read(&self.lock().expect("Java shared object mutex poisoned")) }
+    fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut T) -> R) -> R { write(&mut self.lock().expect("Java shared object mutex poisoned")) }
 }
 
 pub fn java_native_collection_contains_projected_result<T: Clone + 'static, Q>(
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     query: &Q,
-    mut equal: impl FnMut(&Q, &T) -> bool,
+    mut equal: impl std::ops::FnMut(&Q, &T) -> bool,
 ) -> Result<bool, JavaException> {
     java_native_collection_contains_projected_checked_result(source, query,
         |query, stored| Ok(equal(query, stored)))
@@ -10678,7 +10690,7 @@ pub fn java_native_collection_contains_projected_result<T: Clone + 'static, Q>(
 pub fn java_native_collection_contains_projected_checked_result<T: Clone + 'static, Q>(
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     query: &Q,
-    mut equal: impl FnMut(&Q, &T) -> Result<bool, JavaException>,
+    mut equal: impl std::ops::FnMut(&Q, &T) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     let mut cursor = java_native_collection_iterator_result(source)?;
     while cursor.has_next_result()? {
@@ -10691,7 +10703,7 @@ pub fn java_native_collection_contains_projected_checked_result<T: Clone + 'stat
 pub fn java_native_collection_remove_all_projected_result<T: Clone + 'static, U: Clone + 'static>(
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
-    mut equal: impl FnMut(&T, &U) -> bool,
+    mut equal: impl std::ops::FnMut(&T, &U) -> bool,
 ) -> Result<bool, JavaException> {
     java_native_collection_remove_all_projected_checked_result(receiver, source,
         |query, stored| Ok(equal(query, stored)))
@@ -10700,7 +10712,7 @@ pub fn java_native_collection_remove_all_projected_result<T: Clone + 'static, U:
 pub fn java_native_collection_retain_all_projected_result<T: Clone + 'static, U: Clone + 'static>(
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
-    mut equal: impl FnMut(&T, &U) -> bool,
+    mut equal: impl std::ops::FnMut(&T, &U) -> bool,
 ) -> Result<bool, JavaException> {
     java_native_collection_retain_all_projected_checked_result(receiver, source,
         |query, stored| Ok(equal(query, stored)))
@@ -10709,7 +10721,7 @@ pub fn java_native_collection_retain_all_projected_result<T: Clone + 'static, U:
 pub fn java_native_collection_remove_all_projected_checked_result<T: Clone + 'static, U: Clone + 'static>(
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
-    equal: impl FnMut(&T, &U) -> Result<bool, JavaException>,
+    equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     java_native_collection_filter_all_projected_checked_result(receiver, source, false, equal)
 }
@@ -10717,7 +10729,7 @@ pub fn java_native_collection_remove_all_projected_checked_result<T: Clone + 'st
 pub fn java_native_collection_retain_all_projected_checked_result<T: Clone + 'static, U: Clone + 'static>(
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
-    equal: impl FnMut(&T, &U) -> Result<bool, JavaException>,
+    equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     java_native_collection_filter_all_projected_checked_result(receiver, source, true, equal)
 }
@@ -10726,7 +10738,7 @@ fn java_native_collection_filter_all_projected_checked_result<T: Clone + 'static
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<U>>>,
     keep_matches: bool,
-    mut equal: impl FnMut(&T, &U) -> Result<bool, JavaException>,
+    mut equal: impl std::ops::FnMut(&T, &U) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     java_native_collection_filter_membership_result(receiver, keep_matches,
         |query| java_native_collection_contains_projected_checked_result(source, query, &mut equal))
@@ -10735,7 +10747,7 @@ fn java_native_collection_filter_all_projected_checked_result<T: Clone + 'static
 pub fn java_native_collection_filter_membership_result<T: Clone + 'static>(
     receiver: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
     keep_matches: bool,
-    mut contains: impl FnMut(&T) -> Result<bool, JavaException>,
+    mut contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     let mut cursor = java_native_collection_iterator_result(receiver)?;
     let mut changed = false;
@@ -10753,7 +10765,7 @@ pub fn java_native_collection_filter_membership_result<T: Clone + 'static>(
 /// membership invokes Java equality. Short circuit just as Collection does.
 pub fn java_native_collection_all_result<T: Clone + 'static>(
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>,
-    mut contains: impl FnMut(&T) -> Result<bool, JavaException>,
+    mut contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     let mut cursor = java_native_collection_iterator_result(source)?;
     while cursor.has_next_result()? {
@@ -10765,7 +10777,7 @@ pub fn java_native_collection_all_result<T: Clone + 'static>(
 
 pub fn java_collection_all_result<I: IntoIterator>(
     items: I,
-    mut contains: impl FnMut(I::Item) -> Result<bool, JavaException>,
+    mut contains: impl std::ops::FnMut(I::Item) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     for query in items {
         if !contains(query)? { return Ok(false); }
@@ -10775,7 +10787,7 @@ pub fn java_collection_all_result<I: IntoIterator>(
 
 pub fn java_collection_any_result<I: IntoIterator>(
     items: I,
-    mut matches: impl FnMut(I::Item) -> Result<bool, JavaException>,
+    mut matches: impl std::ops::FnMut(I::Item) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     for item in items {
         if matches(item)? { return Ok(true); }
@@ -10786,22 +10798,22 @@ pub fn java_collection_any_result<I: IntoIterator>(
 /// Retain in the receiver's own representation, preserving processed removals
 /// and the unprocessed suffix if a checked membership operation fails.
 pub fn java_collection_remove_all_result<T>(
-    retain: impl FnOnce(&mut dyn FnMut(&T) -> bool),
-    contains: impl FnMut(&T) -> Result<bool, JavaException>,
+    retain: impl std::ops::FnOnce(&mut dyn std::ops::FnMut(&T) -> bool),
+    contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     java_collection_filter_all_result(retain, contains, false)
 }
 
 pub fn java_collection_retain_all_result<T>(
-    retain: impl FnOnce(&mut dyn FnMut(&T) -> bool),
-    contains: impl FnMut(&T) -> Result<bool, JavaException>,
+    retain: impl std::ops::FnOnce(&mut dyn std::ops::FnMut(&T) -> bool),
+    contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
 ) -> Result<bool, JavaException> {
     java_collection_filter_all_result(retain, contains, true)
 }
 
 fn java_collection_filter_all_result<T>(
-    retain: impl FnOnce(&mut dyn FnMut(&T) -> bool),
-    mut contains: impl FnMut(&T) -> Result<bool, JavaException>,
+    retain: impl std::ops::FnOnce(&mut dyn std::ops::FnMut(&T) -> bool),
+    mut contains: impl std::ops::FnMut(&T) -> Result<bool, JavaException>,
     keep_matches: bool,
 ) -> Result<bool, JavaException> {
     let mut changed = false;
@@ -10883,11 +10895,11 @@ impl<T: Clone + 'static> JavaNativeListCursor<T> {
 /// Iterable-only modules must not depend on an unused ListIterator facade.
 pub fn java_native_collection_list_iterator_result<T: Clone + 'static, C>(
     source: &std::rc::Rc<std::cell::RefCell<JavaNativeCollection<T>>>, index: i32,
-    build: impl FnOnce(
-        Box<dyn Fn() -> bool>, Box<dyn Fn() -> bool>,
-        Box<dyn Fn() -> Result<T, JavaException>>, Box<dyn Fn() -> Result<T, JavaException>>,
-        Box<dyn Fn() -> i32>, Box<dyn Fn() -> Result<(), JavaException>>,
-        Box<dyn Fn(T) -> Result<(), JavaException>>, Box<dyn Fn(T) -> Result<(), JavaException>>,
+    build: impl std::ops::FnOnce(
+        Box<dyn std::ops::Fn() -> bool>, Box<dyn std::ops::Fn() -> bool>,
+        Box<dyn std::ops::Fn() -> Result<T, JavaException>>, Box<dyn std::ops::Fn() -> Result<T, JavaException>>,
+        Box<dyn std::ops::Fn() -> i32>, Box<dyn std::ops::Fn() -> Result<(), JavaException>>,
+        Box<dyn std::ops::Fn(T) -> Result<(), JavaException>>, Box<dyn std::ops::Fn(T) -> Result<(), JavaException>>,
     ) -> C,
 ) -> Result<C, JavaException> {
     let expected = {
@@ -12790,14 +12802,14 @@ pub struct JavaListIterator<T> {
 }
 
 pub struct JavaListIteratorOperations<T> {
-    has_next: Box<dyn Fn() -> bool>,
-    has_previous: Box<dyn Fn() -> bool>,
-    next: Box<dyn Fn() -> Result<T, JavaException>>,
-    previous: Box<dyn Fn() -> Result<T, JavaException>>,
-    next_index: Box<dyn Fn() -> i32>,
-    remove: Box<dyn Fn() -> Result<(), JavaException>>,
-    set: Box<dyn Fn(T) -> Result<(), JavaException>>,
-    add: Box<dyn Fn(T) -> Result<(), JavaException>>,
+    has_next: Box<dyn std::ops::Fn() -> bool>,
+    has_previous: Box<dyn std::ops::Fn() -> bool>,
+    next: Box<dyn std::ops::Fn() -> Result<T, JavaException>>,
+    previous: Box<dyn std::ops::Fn() -> Result<T, JavaException>>,
+    next_index: Box<dyn std::ops::Fn() -> i32>,
+    remove: Box<dyn std::ops::Fn() -> Result<(), JavaException>>,
+    set: Box<dyn std::ops::Fn(T) -> Result<(), JavaException>>,
+    add: Box<dyn std::ops::Fn(T) -> Result<(), JavaException>>,
 }
 
 impl<T> Clone for JavaListIterator<T> {
@@ -13057,7 +13069,7 @@ impl<T: PartialEq> JavaEntrySlot<T> for Option<T> {
 pub struct JavaLinkedHashMap<K, V> {
     entries: Vec<(K, V)>,
     entry_ids: Vec<u64>,
-    entry_observers: Vec<Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>>,
+    entry_observers: Vec<Vec<std::sync::Weak<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>>,
     next_entry_id: u64,
 }
 
@@ -13138,7 +13150,7 @@ impl<K, V> JavaLinkedHashMap<K, V> {
         });
     }
 
-    pub fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some(index) = self.entry_ids.iter().position(|id| *id == entry_id) else {
             return false;
         };
@@ -13277,7 +13289,7 @@ impl<K, V> JavaLinkedHashMap<K, V> {
 
     pub fn retain<F>(&mut self, mut f: F)
     where
-        F: FnMut(&K, &V) -> bool,
+        F: std::ops::FnMut(&K, &V) -> bool,
     {
         let mut index = 0;
         let mut retained_ids = Vec::with_capacity(self.entry_ids.len());
@@ -13303,7 +13315,7 @@ pub trait JavaLiveEntryMap<K, V> {
     fn first_entry_id(&self) -> Option<u64>;
     fn len(&self) -> usize;
     fn entry_by_id(&self, entry_id: u64) -> Option<(&K, &V)>;
-    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool;
+    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool;
     fn replace_entry_value_by_id(&mut self, entry_id: u64, value: V) -> Option<V>;
 }
 
@@ -13338,7 +13350,7 @@ impl<K, V> JavaLiveEntryMap<K, V> for JavaLinkedHashMap<K, V> {
     fn entry_by_id(&self, entry_id: u64) -> Option<(&K, &V)> {
         JavaLinkedHashMap::entry_by_id(self, entry_id)
     }
-    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
+    fn observe_entry_by_id(&mut self, entry_id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         JavaLinkedHashMap::observe_entry_by_id(self, entry_id, observer)
     }
     fn replace_entry_value_by_id(&mut self, entry_id: u64, value: V) -> Option<V> {
@@ -13351,7 +13363,7 @@ pub struct JavaLinkedHashMapLiveEntry<K, V, M = JavaLinkedHashMap<K, V>> {
     entry_id: u64,
     key: K,
     detached_value: std::sync::Arc<std::sync::Mutex<V>>,
-    _observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>,
+    _observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>,
 }
 
 pub type JavaHashMapLiveEntry<K, V> = JavaLinkedHashMapLiveEntry<K, V, JavaTrackedHashMap<K, V>>;
@@ -13369,7 +13381,7 @@ impl<K: Clone, V: Clone + ::std::marker::Send + 'static, M: JavaLiveEntryMap<K, 
         };
         let detached_value = std::sync::Arc::new(std::sync::Mutex::new(value));
         let observed_value = detached_value.clone();
-        let observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync> = std::sync::Arc::new(move |value: &V| {
+        let observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync> = std::sync::Arc::new(move |value: &V| {
             *observed_value.lock().unwrap() = value.clone();
         });
         if !map.write().unwrap().observe_entry_by_id(entry_id, observer.clone()) {
@@ -13579,7 +13591,7 @@ impl<K: PartialEq, V> JavaMapInsert<K, V> for JavaLinkedHashMap<K, V> {
 /// itself intact preserves its iteration order when an entry escapes.
 pub struct JavaTrackedHashMap<K, V> {
     entries: std::collections::HashMap<K, V>,
-    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
+    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
     next_entry_id: u64,
 }
 
@@ -13664,7 +13676,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> JavaTrackedHashMap<K, V> {
     pub fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, values: I) {
         for (key, value) in values { self.insert(key, value); }
     }
-    pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
+    pub fn retain<F: std::ops::FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
         self.entries.retain(|key, value| predicate(key, value));
         self.entry_ids.retain(|(key, _, _)| self.entries.contains_key(key));
         for (key, _, observers) in &mut self.entry_ids {
@@ -13698,7 +13710,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> JavaTrackedHashMap<K, V> {
         let key = &self.entry_ids.iter().find(|(_, stored_id, _)| *stored_id == id)?.0;
         self.entries.get_key_value(key)
     }
-    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some((_, _, observers)) = self.entry_ids.iter_mut().find(|(_, stored_id, _)| *stored_id == id) else { return false; };
         observers.push(std::sync::Arc::downgrade(&observer));
         true
@@ -13718,7 +13730,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> JavaLiveEntryMap<K, V> for JavaTrackedH
     fn first_entry_id(&self) -> Option<u64> { JavaTrackedHashMap::first_entry_id(self) }
     fn len(&self) -> usize { JavaTrackedHashMap::len(self) }
     fn entry_by_id(&self, id: u64) -> Option<(&K, &V)> { JavaTrackedHashMap::entry_by_id(self, id) }
-    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedHashMap::observe_entry_by_id(self, id, observer) }
+    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedHashMap::observe_entry_by_id(self, id, observer) }
     fn replace_entry_value_by_id(&mut self, id: u64, value: V) -> Option<V> { JavaTrackedHashMap::replace_entry_value_by_id(self, id, value) }
 }
 
@@ -13755,7 +13767,7 @@ impl<K: Eq + std::hash::Hash + Clone + JavaArraysDeepToStringElement, V: JavaArr
 /// removed and reinserted under the same key receives a different ID.
 pub struct JavaTrackedTreeMap<K, V> {
     entries: std::collections::BTreeMap<K, V>,
-    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
+    entry_ids: Vec<(K, u64, Vec<std::sync::Weak<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>>)>,
     next_entry_id: u64,
 }
 
@@ -13832,7 +13844,7 @@ impl<K: Ord + Clone, V> JavaTrackedTreeMap<K, V> {
     pub fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, values: I) {
         for (key, value) in values { self.insert(key, value); }
     }
-    pub fn retain<F: FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
+    pub fn retain<F: std::ops::FnMut(&K, &mut V) -> bool>(&mut self, mut predicate: F) {
         self.entries.retain(|key, value| predicate(key, value));
         self.entry_ids.retain(|(key, _, _)| self.entries.contains_key(key));
         for (key, _, observers) in &mut self.entry_ids {
@@ -13872,7 +13884,7 @@ impl<K: Ord + Clone, V> JavaTrackedTreeMap<K, V> {
         let key = &self.entry_ids.iter().find(|(_, stored_id, _)| *stored_id == id)?.0;
         self.entries.get_key_value(key)
     }
-    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
+    pub fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool {
         let Some((_, _, observers)) = self.entry_ids.iter_mut().find(|(_, stored_id, _)| *stored_id == id) else { return false; };
         observers.push(std::sync::Arc::downgrade(&observer));
         true
@@ -13892,7 +13904,7 @@ impl<K: Ord + Clone, V> JavaLiveEntryMap<K, V> for JavaTrackedTreeMap<K, V> {
     fn first_entry_id(&self) -> Option<u64> { JavaTrackedTreeMap::first_entry_id(self) }
     fn len(&self) -> usize { JavaTrackedTreeMap::len(self) }
     fn entry_by_id(&self, id: u64) -> Option<(&K, &V)> { JavaTrackedTreeMap::entry_by_id(self, id) }
-    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedTreeMap::observe_entry_by_id(self, id, observer) }
+    fn observe_entry_by_id(&mut self, id: u64, observer: std::sync::Arc<dyn std::ops::Fn(&V) + ::std::marker::Send + ::std::marker::Sync>) -> bool { JavaTrackedTreeMap::observe_entry_by_id(self, id, observer) }
     fn replace_entry_value_by_id(&mut self, id: u64, value: V) -> Option<V> { JavaTrackedTreeMap::replace_entry_value_by_id(self, id, value) }
 }
 
@@ -13994,13 +14006,13 @@ impl<T> JavaListIterator<T> {
         remove: R, set: S, add: A,
     ) -> Self
     where
-        HN: Fn() -> bool + 'static, HP: Fn() -> bool + 'static,
-        N: Fn() -> Result<T, JavaException> + 'static,
-        P: Fn() -> Result<T, JavaException> + 'static,
-        NI: Fn() -> i32 + 'static,
-        R: Fn() -> Result<(), JavaException> + 'static,
-        S: Fn(T) -> Result<(), JavaException> + 'static,
-        A: Fn(T) -> Result<(), JavaException> + 'static,
+        HN: std::ops::Fn() -> bool + 'static, HP: std::ops::Fn() -> bool + 'static,
+        N: std::ops::Fn() -> Result<T, JavaException> + 'static,
+        P: std::ops::Fn() -> Result<T, JavaException> + 'static,
+        NI: std::ops::Fn() -> i32 + 'static,
+        R: std::ops::Fn() -> Result<(), JavaException> + 'static,
+        S: std::ops::Fn(T) -> Result<(), JavaException> + 'static,
+        A: std::ops::Fn(T) -> Result<(), JavaException> + 'static,
     {
         Self { operations: std::rc::Rc::new(JavaListIteratorOperations {
             has_next: Box::new(has_next), has_previous: Box::new(has_previous),
@@ -14043,7 +14055,7 @@ impl<T> JavaListIterator<T> {
 
     pub fn for_each_remaining<F>(&self, mut f: F)
     where
-        F: FnMut(T),
+        F: std::ops::FnMut(T),
     {
         while self.has_next() {
             f(self.next());
@@ -16780,14 +16792,14 @@ impl<T> JavaArrayWriteInput<T> for &std::sync::Arc<std::sync::Mutex<Vec<T>>> {
     fn java_array_write(&mut self, index: usize, value: T) { self.lock().expect("Java array mutex poisoned")[index] = value; }
 }
 
-pub fn java_arrays_set_all<T, B: JavaArrayWriteInput<T>, F: FnMut(i32) -> T>(mut values: B, mut generator: F) {
+pub fn java_arrays_set_all<T, B: JavaArrayWriteInput<T>, F: std::ops::FnMut(i32) -> T>(mut values: B, mut generator: F) {
     for index in 0..values.java_array_write_length() {
         let value = generator(index as i32);
         values.java_array_write(index, value);
     }
 }
 
-pub fn java_arrays_set_all_result<T, E, B: JavaArrayWriteInput<T>, F: FnMut(i32) -> Result<T, E>>(
+pub fn java_arrays_set_all_result<T, E, B: JavaArrayWriteInput<T>, F: std::ops::FnMut(i32) -> Result<T, E>>(
     mut values: B,
     mut generator: F,
 ) -> Result<(), E> {
@@ -16826,13 +16838,13 @@ pub struct JavaStream<T> {
 }
 struct JavaStreamRoot {
     source_closed: std::cell::Cell<bool>,
-    close_handlers: std::cell::RefCell<Vec<Box<dyn Fn() -> Result<(),JavaException>>>>,
+    close_handlers: std::cell::RefCell<Vec<Box<dyn std::ops::Fn() -> Result<(),JavaException>>>>,
 }
 
 enum JavaStreamSource<T> {
     Items(Vec<T>),
     Traversal(JavaOwnedStreamIterator<T>),
-    Factory(Box<dyn FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>),
+    Factory(Box<dyn std::ops::FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>),
 }
 
 pub struct JavaStreamIterator<T> {
@@ -16843,7 +16855,7 @@ pub struct JavaStreamIterator<T> {
 enum JavaStreamIteration<T> {
     Items(std::vec::IntoIter<T>),
     Traversal(JavaOwnedStreamIterator<T>),
-    Pending(Option<Box<dyn FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>>),
+    Pending(Option<Box<dyn std::ops::FnOnce() -> Result<Box<dyn Iterator<Item = Result<T, JavaException>>>, JavaException>>>),
     Fallible(Box<dyn Iterator<Item = Result<T, JavaException>>>),
 }
 
@@ -16952,7 +16964,7 @@ impl<T> JavaStream<T> {
 
     pub fn from_factory_result<F, I>(factory: F) -> Self
     where
-        F: FnOnce() -> Result<I, JavaException> + 'static,
+        F: std::ops::FnOnce() -> Result<I, JavaException> + 'static,
         I: Iterator<Item = Result<T, JavaException>> + 'static,
     {
         Self::from_source(JavaStreamSource::Factory(Box::new(move || {
@@ -16981,7 +16993,7 @@ impl<T> JavaStream<T> {
     /// Registration is local-stage checked before null validation. Close
     /// callbacks are owned globally, and no state-cell loan spans invocation.
     pub fn on_close_result<F>(&self,handler:Option<F>)->Result<Self,JavaException>
-    where F:Fn()->Result<(),JavaException>+'static {
+    where F:std::ops::Fn()->Result<(),JavaException>+'static {
         if self.closed.get()||self.source.borrow().is_none(){return Err(JavaException::new("IllegalStateException","stream has already been operated upon or closed".to_string()));}
         let handler=handler.ok_or_else(||JavaException::new("NullPointerException","null close handler".to_string()))?;
         self.root.close_handlers.borrow_mut().push(Box::new(handler));Ok(self.clone())
@@ -17016,19 +17028,19 @@ impl<T> JavaStream<T> {
     }
 
     pub fn any_match_result<F>(&self, mut predicate: F) -> Result<bool, JavaException>
-    where F: FnMut(T) -> Result<bool, JavaException> {
+    where F: std::ops::FnMut(T) -> Result<bool, JavaException> {
         for item in self.into_iter_once_result()? { if predicate(item?)? { return Ok(true); } }
         Ok(false)
     }
 
     pub fn all_match_result<F>(&self, mut predicate: F) -> Result<bool, JavaException>
-    where F: FnMut(T) -> Result<bool, JavaException> {
+    where F: std::ops::FnMut(T) -> Result<bool, JavaException> {
         for item in self.into_iter_once_result()? { if !predicate(item?)? { return Ok(false); } }
         Ok(true)
     }
 
     pub fn for_each_ordered_result<F>(&self, mut action: F) -> Result<(), JavaException>
-    where F: FnMut(T) -> Result<(), JavaException> {
+    where F: std::ops::FnMut(T) -> Result<(), JavaException> {
         for item in self.into_iter_once_result()? { action(item?)?; }
         Ok(())
     }
@@ -17045,7 +17057,7 @@ impl<T> JavaStream<T> {
 
     pub fn for_each_ordered<F>(&self, mut action: F)
     where
-        F: FnMut(T),
+        F: std::ops::FnMut(T),
     {
         for item in self.into_iter_once() {
             action(item);
@@ -17079,12 +17091,12 @@ impl<T: 'static> JavaStream<T> {
         Self::from_source(JavaStreamSource::Traversal(JavaOwnedStreamIterator::new(source)))
     }
     pub fn map_owned_result<U:'static,F>(&self,mapper:F)->Result<JavaStream<U>,JavaException>
-    where F:Fn(T)->Result<U,JavaException>+'static{
+    where F:std::ops::Fn(T)->Result<U,JavaException>+'static{
         let source=self.take_source()?.into_owned_traversal();
         let mut result=JavaStream::from_owned_traversal(source.map_owned(mapper));result.linked_to(self);Ok(result)
     }
     pub fn filter_owned_result<F>(&self,predicate:F)->Result<Self,JavaException>
-    where F:Fn(&T)->Result<bool,JavaException>+'static {
+    where F:std::ops::Fn(&T)->Result<bool,JavaException>+'static {
         let source=self.take_source()?.into_owned_traversal();
         let mut result=Self::from_owned_traversal(source.filter_owned(predicate));
         result.linked_to(self);Ok(result)
@@ -17107,7 +17119,7 @@ impl<T: 'static> JavaStream<T> {
         self.take_source()?.into_owned_traversal().count_owned_result()
     }
     pub fn collect_owned_result<A,M>(&self,accumulator:A,make_sink:M)->Result<A,JavaException>
-    where M:FnOnce(&A)->JavaLocalStreamSink<T>{
+    where M:std::ops::FnOnce(&A)->JavaLocalStreamSink<T>{
         self.take_source()?.into_owned_traversal().collect_owned_result(accumulator,make_sink)
     }
 
@@ -17152,7 +17164,7 @@ impl<T: 'static> JavaStream<T> {
     /// Validate the supplier now, but invoke it only while traversing. The
     /// checked cursor stops after an exception without drawing another item.
     pub fn generate_result<F>(generator: Option<F>) -> Result<Self, JavaException>
-    where F: FnMut() -> Result<T, JavaException> + 'static {
+    where F: std::ops::FnMut() -> Result<T, JavaException> + 'static {
         let mut generator = generator.ok_or_else(|| {
             JavaException::from_constructor("NullPointerException", None, None)
         })?;
@@ -17182,7 +17194,7 @@ impl<T: 'static> JavaStream<T> {
     }
 
     pub fn map_result<U, F>(&self, mut mapper: F) -> Result<JavaStream<U>, JavaException>
-    where F: FnMut(T) -> Result<U, JavaException> + 'static {
+    where F: std::ops::FnMut(T) -> Result<U, JavaException> + 'static {
         let source = self.take_source()?;
         let mut result = JavaStream::from_factory_result(move || {
             Ok(source.start()?.map(move |item| item.and_then(&mut mapper)))
@@ -17192,7 +17204,7 @@ impl<T: 'static> JavaStream<T> {
     }
 
     pub fn filter_result<F>(&self, mut predicate: F) -> Result<JavaStream<T>, JavaException>
-    where F: FnMut(&T) -> Result<bool, JavaException> + 'static {
+    where F: std::ops::FnMut(&T) -> Result<bool, JavaException> + 'static {
         let source = self.take_source()?;
         let mut result = JavaStream::from_factory_result(move || {
             Ok(source.start()?.filter_map(move |item| match item {
@@ -18682,7 +18694,7 @@ pub(crate) fn java_erased_hash_runtime_support_item(
             source_object_protocol_storage_rust_type(java_ty, facts, Some(representations));
         arms.insert(format!("    if let Some(value) = value.downcast_ref::<{rust_type}>() {{ return JavaHashCode::java_hash_code_result(value); }}"));
     };
-    fn visit(ty: &TypeDecl, register: &mut impl FnMut(&JavaType, &TypeDecl)) {
+    fn visit(ty: &TypeDecl, register: &mut impl std::ops::FnMut(&JavaType, &TypeDecl)) {
         if ty.type_params.is_empty() {
             register(
                 &JavaType::Named {
@@ -19005,7 +19017,7 @@ fn source_erased_object_equals_downcasts(
         let rust_type = source_object_protocol_storage_rust_type(java_ty, facts, plan);
         arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEquals::java_object_equals_dispatch(value, right); }}"));
     };
-    fn visit(ty: &TypeDecl, register: &mut impl FnMut(&JavaType, &TypeDecl)) {
+    fn visit(ty: &TypeDecl, register: &mut impl std::ops::FnMut(&JavaType, &TypeDecl)) {
         if ty.type_params.is_empty() {
             register(
                 &JavaType::Named {
@@ -20669,7 +20681,7 @@ fn source_erased_object_to_string_downcasts_with_result(
 /// containing an unbound source type parameter or a wildcard.
 fn visit_source_concrete_generic_instances(
     programs: &[&Program],
-    visit: &mut impl FnMut(&JavaType, &TypeDecl, &Program),
+    visit: &mut impl std::ops::FnMut(&JavaType, &TypeDecl, &Program),
 ) {
     let type_param_names = programs
         .iter()
@@ -20691,7 +20703,7 @@ fn visit_source_concrete_generic_type(
     ty: &JavaType,
     programs: &[&Program],
     type_param_names: &BTreeSet<String>,
-    visit: &mut impl FnMut(&JavaType, &TypeDecl, &Program),
+    visit: &mut impl std::ops::FnMut(&JavaType, &TypeDecl, &Program),
 ) {
     match ty {
         JavaType::Intersection(bounds) => {
@@ -20746,13 +20758,13 @@ fn visit_source_concrete_generic_type(
     }
 }
 
-fn walk_program_declared_types(program: &Program, visit: &mut impl FnMut(&JavaType)) {
+fn walk_program_declared_types(program: &Program, visit: &mut impl std::ops::FnMut(&JavaType)) {
     for ty in &program.types {
         walk_type_declared_types(ty, visit);
     }
 }
 
-fn walk_type_declared_types(ty: &TypeDecl, visit: &mut impl FnMut(&JavaType)) {
+fn walk_type_declared_types(ty: &TypeDecl, visit: &mut impl std::ops::FnMut(&JavaType)) {
     for bound in ty.type_param_bounds.iter().flatten() {
         visit(bound);
     }
@@ -20793,13 +20805,13 @@ fn walk_type_declared_types(ty: &TypeDecl, visit: &mut impl FnMut(&JavaType)) {
     }
 }
 
-fn walk_block_declared_types(block: &Block, visit: &mut impl FnMut(&JavaType)) {
+fn walk_block_declared_types(block: &Block, visit: &mut impl std::ops::FnMut(&JavaType)) {
     for stmt in &block.statements {
         walk_stmt_declared_types(stmt, visit);
     }
 }
 
-fn walk_stmt_declared_types(stmt: &Stmt, visit: &mut impl FnMut(&JavaType)) {
+fn walk_stmt_declared_types(stmt: &Stmt, visit: &mut impl std::ops::FnMut(&JavaType)) {
     match stmt {
         Stmt::VarDecl { ty, .. } => visit(ty),
         Stmt::EnhancedFor { var_type, body, .. } => {
@@ -21413,7 +21425,7 @@ pub fn java_collection_to_string<T: JavaArraysDeepToStringElement, V: AsRef<[T]>
 
 pub fn java_collection_iter_display_result<T>(
     values: impl IntoIterator<Item = T>,
-    mut display: impl FnMut(T) -> Result<JavaLogicalString, JavaException>,
+    mut display: impl std::ops::FnMut(T) -> Result<JavaLogicalString, JavaException>,
 ) -> Result<JavaLogicalString, JavaException> {
     let mut parts = vec!["[".to_string().into()];
     let mut first = true;
@@ -21428,8 +21440,8 @@ pub fn java_collection_iter_display_result<T>(
 
 pub fn java_map_iter_display_result<K, V>(
     values: impl IntoIterator<Item = (K, V)>,
-    mut key_display: impl FnMut(K) -> Result<JavaLogicalString, JavaException>,
-    mut value_display: impl FnMut(V) -> Result<JavaLogicalString, JavaException>,
+    mut key_display: impl std::ops::FnMut(K) -> Result<JavaLogicalString, JavaException>,
+    mut value_display: impl std::ops::FnMut(V) -> Result<JavaLogicalString, JavaException>,
 ) -> Result<JavaLogicalString, JavaException> {
     let mut parts = vec!["{".to_string().into()];
     let mut first = true;
@@ -21446,7 +21458,7 @@ pub fn java_map_iter_display_result<K, V>(
 
 pub struct JavaPriorityQueue<T> {
     entries: Vec<T>,
-    comparator: Option<Box<dyn FnMut(&T, &T) -> i32>>,
+    comparator: Option<Box<dyn std::ops::FnMut(&T, &T) -> i32>>,
 }
 
 pub trait JavaPriorityQueueNaturalOrder {
@@ -21546,7 +21558,7 @@ impl<T: JavaPriorityQueueNaturalOrder + 'static> JavaPriorityQueue<T> {
 impl<T> JavaPriorityQueue<T> {
     pub fn with_comparator<F>(comparator: F) -> JavaPriorityQueue<T>
     where
-        F: FnMut(&T, &T) -> i32 + 'static,
+        F: std::ops::FnMut(&T, &T) -> i32 + 'static,
     {
         JavaPriorityQueue {
             entries: Vec::new(),
@@ -21628,7 +21640,7 @@ pub fn java_collection_sort_by_result<T, F>(
     mut compare: F,
 ) -> Result<(), JavaException>
 where
-    F: FnMut(&T, &T) -> Result<i32, JavaException>,
+    F: std::ops::FnMut(&T, &T) -> Result<i32, JavaException>,
 {
     for sorted_until in 1..values.len() {
         let mut index = sorted_until;
@@ -21645,7 +21657,7 @@ pub fn java_collection_extremum_by_result<'a, T: Clone + 'a, I, F>(
 ) -> Result<T, JavaException>
 where
     I: IntoIterator<Item = &'a T>,
-    F: FnMut(T, T) -> Result<i32, JavaException>,
+    F: std::ops::FnMut(T, T) -> Result<i32, JavaException>,
 {
     let mut iter = values.into_iter();
     let mut best = iter.next().ok_or_else(|| JavaException::new(
@@ -24902,7 +24914,7 @@ fn unique_source_type_decl_match<'a>(matches: Vec<&'a TypeDecl>) -> Option<&'a T
 
 impl<'a> ExternalApiFacadeSupport<'a> {
     fn with_native_definition_scope<R>(
-        &mut self, parameters: &[String], render: impl FnOnce(&mut Self) -> R,
+        &mut self, parameters: &[String], render: impl std::ops::FnOnce(&mut Self) -> R,
     ) -> R {
         let before = self.native_definition_scope.clone();
         let rust_before = self.native_definition_rust_scope.clone();
@@ -24919,7 +24931,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
     /// definition request through a source-summary compatibility projection.
     fn with_native_source_method_scope(
         &mut self, program: &Program, owner: &TypeDecl, method: &MethodDecl,
-        projection: NativeSourceMethodProjection, visit: impl FnOnce(&mut Self),
+        projection: NativeSourceMethodProjection, visit: impl std::ops::FnOnce(&mut Self),
     ) {
         if self.native_definition_universe.is_none() { visit(self); return; }
         fn owner_scope(ty: &TypeDecl, owner: &TypeDecl, inherited: &[String]) -> Option<Vec<String>> {
@@ -36139,6 +36151,7 @@ fn representation_dispatch_return_type(
     representations: &RepresentationPlan,
 ) -> Option<String> {
     match representations.dispatch_for(java_type) {
+        DispatchShape::SourceClassView { view_name, .. } => Some(view_name),
         DispatchShape::ClosedEnum { enum_name } => Some(enum_name),
         DispatchShape::ErasedObject => Some("Box<dyn std::any::Any>".to_string()),
         DispatchShape::ReferenceDynTrait { trait_name, sync } => Some(format!(
@@ -36911,7 +36924,7 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
         .map(external_facade_functional_type_source_rust_type)
         .unwrap_or_else(|| "()".to_string());
     let result_type = format!("std::result::Result<{return_type}, JavaException>");
-    let callback_trait = if synchronized { "Fn" } else { "FnMut" };
+    let callback_trait = if synchronized { "std::ops::Fn" } else { "std::ops::FnMut" };
     let callback_bounds = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
     let callback_signature = format!(
         "dyn {callback_trait}({}) -> {result_type}{callback_bounds}",
@@ -37016,10 +37029,10 @@ fn external_facade_functional_closure_carrier_struct_for_domain(
     let (original_reference_field, original_reference_clone, original_reference_default, original_reference_methods) = if native_consumer {
         let pointer = if synchronized { "std::sync::Arc" } else { "std::rc::Rc" };
         let send = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
-        let field = format!("original_reference: Option<{pointer}<dyn Fn() -> Box<dyn std::any::Any>{send}>>,");
+        let field = format!("original_reference: Option<{pointer}<dyn std::ops::Fn() -> Box<dyn std::any::Any>{send}>>,");
         let methods = r#"
     pub fn with_java_original_reference<F>(mut self, factory:F)->Self
-    where F:Fn()->Box<dyn std::any::Any>__CAP_SEND__+'static {
+    where F:std::ops::Fn()->Box<dyn std::any::Any>__CAP_SEND__+'static {
         if self.original_reference.is_none(){self.original_reference=Some(__CAP_PTR__::new(factory));}
         self
     }
@@ -37071,13 +37084,13 @@ impl{impl_generics} {ty_with_impl_generics} {{
     }}
 
     pub fn from_shared_fn<F>(callback: F) -> Self
-    where F: Fn({input_types}) -> {return_type}{callback_bounds} + 'static,
+    where F: std::ops::Fn({input_types}) -> {return_type}{callback_bounds} + 'static,
     {{
         Self::from_shared_fallible_fn(move |{method_args}| Ok(callback({method_args})))
     }}
 
     pub fn from_shared_fallible_fn<F>(callback: F) -> Self
-    where F: Fn({input_types}) -> {result_type}{callback_bounds} + 'static,
+    where F: std::ops::Fn({input_types}) -> {result_type}{callback_bounds} + 'static,
     {{
         Self {{ callback: {shared_callback_construction}, reference_identity: None{original_reference_default}{collection_default}{composition_default} }}
     }}
@@ -37115,7 +37128,7 @@ fn native_fixed_composition_runtime_methods(
         let method = operation.rust_name();
         let field = format!("__{method}_override");
         let builder = format!("with_{method}_override");
-        let callback = if synchronized { "Fn" } else { "FnMut" };
+        let callback = if synchronized { "std::ops::Fn" } else { "std::ops::FnMut" };
         let bounds = if synchronized { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
         let signature = "(Option<Self>) -> std::result::Result<Option<Self>, JavaException>";
         let (storage, construction, shared_construction, dispatch) = if synchronized {
@@ -37157,7 +37170,7 @@ fn native_fixed_composition_runtime_methods(
     {{ self.{field} = Some({construction}); self }}
 
     pub fn with_{method}_shared_override<F>(mut self, callback: F) -> Self
-    where F: Fn{signature}{bounds} + 'static,
+    where F: std::ops::Fn{signature}{bounds} + 'static,
     {{ self.{field} = Some({shared_construction}); self }}
 
     pub fn {method}(&self, other: Option<Self>) -> std::result::Result<Option<Self>, JavaException> {{
@@ -37249,8 +37262,8 @@ impl<K, V: Clone> JavaNativeCollectionProjection<V> for JavaSyncMapValues<K, V> 
 /// The backing tier follows the same local/synchronized choice as the Java
 /// allocation. A synchronized collection must never acquire an Rc field.
 pub trait JavaNativeCollectionBacking<T>: Default {{
-    fn read<R>(&self, owned: &[T], read: impl FnOnce(&[T]) -> R) -> R;
-    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl FnOnce(&mut Vec<T>) -> R) -> R;
+    fn read<R>(&self, owned: &[T], read: impl std::ops::FnOnce(&[T]) -> R) -> R;
+    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl std::ops::FnOnce(&mut Vec<T>) -> R) -> R;
     fn modification_count(&self) -> Option<usize> {{ None }}
     fn projection(&self) -> Option<&dyn JavaNativeCollectionProjection<T>> {{ None }}
     fn len(&self) -> Option<usize> {{ self.projection().map(|view| view.len()) }}
@@ -37266,7 +37279,7 @@ pub enum JavaLocalArrayBacking<T> {{
 }}
 impl<T> Default for JavaLocalArrayBacking<T> {{ fn default() -> Self {{ Self::None }} }}
 impl<T> JavaNativeCollectionBacking<T> for JavaLocalArrayBacking<T> {{
-    fn read<R>(&self, owned: &[T], read: impl FnOnce(&[T]) -> R) -> R {{
+    fn read<R>(&self, owned: &[T], read: impl std::ops::FnOnce(&[T]) -> R) -> R {{
         match self {{
             Self::None => read(owned),
             Self::Local(source) => read(&source.borrow()),
@@ -37276,7 +37289,7 @@ impl<T> JavaNativeCollectionBacking<T> for JavaLocalArrayBacking<T> {{
             Self::Projection(view) => read(&view.snapshot()),
         }}
     }}
-    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl FnOnce(&mut Vec<T>) -> R) -> R {{
+    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl std::ops::FnOnce(&mut Vec<T>) -> R) -> R {{
         match self {{
             Self::None => write(owned),
             Self::Local(source) => write(&mut source.borrow_mut()),
@@ -37314,7 +37327,7 @@ pub enum JavaSyncArrayBacking<T> {{
 }}
 impl<T> Default for JavaSyncArrayBacking<T> {{ fn default() -> Self {{ Self::None }} }}
 impl<T> JavaNativeCollectionBacking<T> for JavaSyncArrayBacking<T> {{
-    fn read<R>(&self, owned: &[T], read: impl FnOnce(&[T]) -> R) -> R {{
+    fn read<R>(&self, owned: &[T], read: impl std::ops::FnOnce(&[T]) -> R) -> R {{
         match self {{
             Self::None => read(owned),
             Self::Array(source) => read(&source.lock().expect("Java shared object mutex poisoned")),
@@ -37322,7 +37335,7 @@ impl<T> JavaNativeCollectionBacking<T> for JavaSyncArrayBacking<T> {{
             Self::Projection(view) => read(&view.snapshot()),
         }}
     }}
-    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl FnOnce(&mut Vec<T>) -> R) -> R {{
+    fn write<R>(&mut self, owned: &mut Vec<T>, write: impl std::ops::FnOnce(&mut Vec<T>) -> R) -> R {{
         match self {{
             Self::None => write(owned),
             Self::Array(source) => write(&mut source.lock().expect("Java shared object mutex poisoned")),
@@ -37542,7 +37555,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
 
     pub fn is_list(&self) -> bool {{ self.list }}
     pub fn is_identity_sequence(&self) -> bool {{ self.deque_null.is_some() }}
-    fn with_items<R>(&self, read: impl FnOnce(&[T]) -> R) -> R {{ self.backing.read(&self.items, read) }}
+    fn with_items<R>(&self, read: impl std::ops::FnOnce(&[T]) -> R) -> R {{ self.backing.read(&self.items, read) }}
     pub fn len(&self) -> usize {{ self.backing.len().unwrap_or_else(|| self.with_items(|items| items.len())) }}
     pub fn is_empty(&self) -> bool {{ self.len() == 0 }}
     pub fn modification_count(&self) -> usize {{ self.backing.modification_count().unwrap_or(self.changes) }}
@@ -37794,12 +37807,12 @@ fn native_iterable_runtime_support(ty: &str) -> String {
     let sync_ty = synchronized_functional_carrier_name(ty);
     let erased_cursor = include_str!("java_erased_iterable_iterator.rs");
     let erased_reference = r#"pub fn erased_reference<E>(&self, encode: E) -> Box<dyn std::any::Any>
-    where T0: 'static, E: Fn(T0) -> Option<Box<dyn std::any::Any>> + 'static {
+    where T0: 'static, E: std::ops::Fn(T0) -> Option<Box<dyn std::any::Any>> + 'static {
         self.erased_reference_with_source(self.clone(), encode)
     }
     pub fn erased_reference_with_source<S, E>(&self, original: S, encode: E) -> Box<dyn std::any::Any>
     where T0: 'static, S: JavaReferenceIdentity + std::any::Any,
-        E: Fn(T0) -> Option<Box<dyn std::any::Any>> + 'static {
+        E: std::ops::Fn(T0) -> Option<Box<dyn std::any::Any>> + 'static {
         let source = self.clone();
         let encode = std::rc::Rc::new(encode);
         let view = JavaErasedIterableView::from_factory(self.java_reference_identity(), move || {
@@ -38042,11 +38055,11 @@ impl<V: Clone> JavaInterfaceProjection<V> {
 }
 
 struct JavaListOperations<T> {
-    get: Box<dyn Fn(i32) -> Result<T, JavaException>>,
-    set: Box<dyn Fn(i32, T) -> Result<T, JavaException>>,
-    size: Box<dyn Fn() -> Result<i32, JavaException>>,
-    iterator: Box<dyn Fn() -> Result<JavaIterator<T>, JavaException>>,
-    add: Option<Box<dyn Fn(T) -> Result<bool, JavaException>>>,
+    get: Box<dyn std::ops::Fn(i32) -> Result<T, JavaException>>,
+    set: Box<dyn std::ops::Fn(i32, T) -> Result<T, JavaException>>,
+    size: Box<dyn std::ops::Fn() -> Result<i32, JavaException>>,
+    iterator: Box<dyn std::ops::Fn() -> Result<JavaIterator<T>, JavaException>>,
+    add: Option<Box<dyn std::ops::Fn(T) -> Result<bool, JavaException>>>,
 }
 
 /// An operation view, not a replacement Java allocation. In particular two
@@ -38076,10 +38089,10 @@ impl<T> JavaListView<T> {
         source: std::rc::Rc<S>, get: G, set: U, size: N, iterator: I,
     ) -> Self
     where
-        G: Fn(i32) -> Result<T, JavaException> + 'static,
-        U: Fn(i32, T) -> Result<T, JavaException> + 'static,
-        N: Fn() -> Result<i32, JavaException> + 'static,
-        I: Fn() -> Result<JavaIterator<T>, JavaException> + 'static,
+        G: std::ops::Fn(i32) -> Result<T, JavaException> + 'static,
+        U: std::ops::Fn(i32, T) -> Result<T, JavaException> + 'static,
+        N: std::ops::Fn() -> Result<i32, JavaException> + 'static,
+        I: std::ops::Fn() -> Result<JavaIterator<T>, JavaException> + 'static,
     {
         Self {
             operations: JavaLocalNativeRef::projected_from_rc(&source, JavaListOperations {
@@ -38094,10 +38107,10 @@ impl<T> JavaListView<T> {
         source: std::rc::Rc<S>, get: G, set: U, size: N, iterator: I,
     ) -> Self
     where
-        G: Fn(i32) -> Result<T, JavaException> + 'static,
-        U: Fn(i32, T) -> Result<T, JavaException> + 'static,
-        N: Fn() -> Result<i32, JavaException> + 'static,
-        I: Fn() -> Result<JavaIterator<T>, JavaException> + 'static,
+        G: std::ops::Fn(i32) -> Result<T, JavaException> + 'static,
+        U: std::ops::Fn(i32, T) -> Result<T, JavaException> + 'static,
+        N: std::ops::Fn() -> Result<i32, JavaException> + 'static,
+        I: std::ops::Fn() -> Result<JavaIterator<T>, JavaException> + 'static,
     {
         Self { operations: JavaLocalNativeRef::projected_from_rc(&source, JavaListOperations {
             get: Box::new(get), set: Box::new(set), size: Box::new(size), iterator: Box::new(iterator),
@@ -38180,14 +38193,14 @@ fn native_comparator_runtime_support(ty: &str) -> String {
         Self::natural_order().reversed()
     }}
 
-    pub fn callback_or_natural(comparator: Option<Self>) -> impl FnMut(T0, T0) -> Result<i32, JavaException>
+    pub fn callback_or_natural(comparator: Option<Self>) -> impl std::ops::FnMut(T0, T0) -> Result<i32, JavaException>
     where T0: JavaTreeKey + 'static {{
         let comparator = comparator.unwrap_or_else(Self::natural_order);
         move |left, right| comparator.compare_result(left, right)
     }}
 
     pub fn comparing_int<F>(mut key_extractor: F) -> Self
-    where F: FnMut(T0) -> std::result::Result<i32, JavaException> + 'static,
+    where F: std::ops::FnMut(T0) -> std::result::Result<i32, JavaException> + 'static,
     {{
         Self::from_fallible_fn(move |left, right| {{
             let left = key_extractor(left)?;
@@ -38209,7 +38222,7 @@ fn native_comparator_runtime_support(ty: &str) -> String {
 
     pub fn then_comparing_int<F>(&self, key_extractor: F) -> Self
     where T0: Clone + 'static,
-          F: FnMut(T0) -> std::result::Result<i32, JavaException> + 'static,
+          F: std::ops::FnMut(T0) -> std::result::Result<i32, JavaException> + 'static,
     {{
         let primary = self.clone();
         let secondary = Self::comparing_int(key_extractor);
@@ -38412,7 +38425,7 @@ fn external_facade_generic_carrier_struct(
     let marker_tuple = carrier.marker_tuple;
     if ty.ends_with("Future") {
         return format!(
-            "pub struct {ty}<{decl_params}> {{\n    getter: std::rc::Rc<dyn Fn() -> Result<T, JavaException>>,\n}}\n\nimpl<T> {ty}<T> {{\n    pub fn from_fn<F>(getter: F) -> Self\n    where\n        F: Fn() -> Result<T, JavaException> + 'static,\n    {{\n        Self {{ getter: std::rc::Rc::new(getter) }}\n    }}\n}}\n\nimpl<T> Clone for {ty}<T> {{\n    fn clone(&self) -> Self {{ Self {{ getter: self.getter.clone() }} }}\n}}\n\nimpl<T> std::fmt::Debug for {ty}<T> {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{ f.debug_struct(\"{ty}\").finish() }}\n}}\n\nimpl<T> Default for {ty}<T> {{\n    fn default() -> Self {{ Self::from_fn(|| Err(JavaException::new(\"ExecutionException\", \"{ty}.get is not modelled\".to_string()))) }}\n}}"
+            "pub struct {ty}<{decl_params}> {{\n    getter: std::rc::Rc<dyn std::ops::Fn() -> Result<T, JavaException>>,\n}}\n\nimpl<T> {ty}<T> {{\n    pub fn from_fn<F>(getter: F) -> Self\n    where\n        F: std::ops::Fn() -> Result<T, JavaException> + 'static,\n    {{\n        Self {{ getter: std::rc::Rc::new(getter) }}\n    }}\n}}\n\nimpl<T> Clone for {ty}<T> {{\n    fn clone(&self) -> Self {{ Self {{ getter: self.getter.clone() }} }}\n}}\n\nimpl<T> std::fmt::Debug for {ty}<T> {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{ f.debug_struct(\"{ty}\").finish() }}\n}}\n\nimpl<T> Default for {ty}<T> {{\n    fn default() -> Self {{ Self::from_fn(|| Err(JavaException::new(\"ExecutionException\", \"{ty}.get is not modelled\".to_string()))) }}\n}}"
         );
     }
     format!(
@@ -38526,7 +38539,7 @@ fn external_facade_imported_static_method_with_facts(
     if imported_static_method_is_mockito_do_answer(owner_key, name, arg_count) {
         let rust_name = rust_raw_ident_if_needed(name);
         return format!(
-            "    pub fn {rust_name}<F>(_arg0: F) -> OrgMockitoStubbingStubber where F: FnOnce(OrgMockitoInvocationInvocationOnMock) -> Option<JavaPlainObject> {{ unimplemented!(\"org.mockito.Mockito.doAnswer is not modelled\") }}"
+            "    pub fn {rust_name}<F>(_arg0: F) -> OrgMockitoStubbingStubber where F: std::ops::FnOnce(OrgMockitoInvocationInvocationOnMock) -> Option<JavaPlainObject> {{ unimplemented!(\"org.mockito.Mockito.doAnswer is not modelled\") }}"
         );
     }
     if imported_static_method_returns_first_arg(owner_key, name, arg_count) {
@@ -45871,6 +45884,9 @@ pub(crate) fn external_api_method_role(
     name: &str,
     arg_count: usize,
 ) -> ExternalApiRole {
+    if native_character_value_result(receiver_type, name, arg_count).is_some() {
+        return ExternalApiRole::Getter;
+    }
     if receiver_type.is_some_and(is_known_throwable_carrier_type)
         && matches!(name, "addSuppressed" | "add_suppressed")
         && arg_count == 1
@@ -46143,6 +46159,14 @@ pub(crate) fn external_api_return_nullability(
     arg_count: usize,
     role: ExternalApiRole,
 ) -> NullabilityState {
+    // Join the exact native descriptor before legacy leaf normalization.
+    if native_character_value_result(receiver_type, name, arg_count).is_some() {
+        return NullabilityState::DefinitelyNonNull;
+    }
+    // The legacy table uses short receiver keys, but deriving a new logical
+    // primitive result must retain the selected canonical owner. Otherwise a
+    // foreign example.Character can inherit java.lang.Character's contract.
+    let result_receiver = receiver_type.map(canonical_external_receiver_type_key);
     let canonical_receiver = canonical_nullability_receiver(receiver_type);
     let receiver_type = canonical_receiver.as_deref();
     if matches!(role, ExternalApiRole::BooleanGetter) {
@@ -46438,7 +46462,7 @@ pub(crate) fn external_api_return_nullability(
         // tables do not agree on how to spell one: this arm would otherwise
         // answer for `Integer` and not for `java.lang.Integer`, which is the
         // drift it exists to close.
-        _ => match known_external_method_return_type(receiver_type, name, arg_count) {
+        _ => match known_external_method_return_type(result_receiver.as_deref(), name, arg_count) {
             Some(JavaType::Primitive(_)) | Some(JavaType::Void) => {
                 NullabilityState::DefinitelyNonNull
             }
@@ -48979,6 +49003,49 @@ pub fn exercise() {
     }
 
     #[test]
+    fn generated_callback_runtime_coexists_with_source_fn_family_names() {
+        let runtime = crate::translate_source(
+            "class CallbackNamespaceRuntime { static void fail() { throw new IllegalArgumentException(); } }",
+        );
+        assert!(!runtime.diagnostics.has_errors(), "{:?}", runtime.diagnostics);
+        let support = ["Supplier", "Consumer", "Function"]
+            .map(external_facade_functional_closure_carrier_struct).join("\n");
+        let source = format!(
+            "{}\n{}\nmod callback_scope {{ use super::{{JavaException, JavaLocalCallback, JavaReferenceIdentity, Fn, FnMut, FnOnce}};\n{support}\n{}\n}}\nfn main() {{ callback_scope::exercise(); }}",
+            runtime.rust,
+            r#"
+trait Fn<A,R> { fn source_apply(&self, value:A)->R; }
+struct FnMut;
+struct FnOnce;
+struct SourceFunction;
+impl Fn<i32,i32> for SourceFunction {
+    fn source_apply(&self, value:i32)->i32 { value+10 }
+}
+"#,
+            r#"
+pub fn exercise() {
+    assert_eq!(Fn::source_apply(&super::SourceFunction, 4), 14);
+    let _source_names = (FnMut, FnOnce);
+    let mut next = 0;
+    let supplier = Supplier::from_fn(move || { next += 1; next });
+    let alias = supplier.clone();
+    assert_eq!(supplier.get(),1);
+    assert_eq!(alias.get(),2);
+    let state = std::rc::Rc::new(std::cell::Cell::new(0));
+    let captured = state.clone();
+    let consumer = Consumer::from_fn(move |value:i32| captured.set(captured.get()+value));
+    consumer.accept(3);
+    consumer.clone().accept(4);
+    assert_eq!(state.get(),7);
+    let function = Function::from_fn(|value:i32|value+1);
+    assert_eq!(function.apply(8),9);
+}
+"#,
+        );
+        run_generated_functional_support("source_fn_namespace", source);
+    }
+
+    #[test]
     fn functional_carrier_clones_share_state_without_payload_clone_bounds() {
         // Obtain the complete exception/class runtime dependency closure from
         // production lowering instead of hand-maintaining a partial prelude.
@@ -51071,3 +51138,56 @@ mod java_number_projection_tests;
 #[cfg(test)]
 #[path = "stdlib_inherited_source_inventory_tests.rs"]
 mod inherited_source_inventory_contracts;
+
+#[cfg(test)]
+mod boxed_character_call_contracts {
+    use super::*;
+
+    #[test]
+    fn boxed_character_call_has_one_logical_value_contract() {
+        for owner in ["Character", "java.lang.Character"] {
+            for method in ["charValue", "char_value"] {
+                let result = Some(JavaType::Primitive(PrimitiveType::Char));
+                assert_eq!(known_external_method_return_type(Some(owner), method, 0), result);
+                assert_eq!(known_external_method_return_type_for_call(
+                    Some(&JavaType::Named{name:owner.into(),args:vec![]}), method, &[]), result);
+                assert_eq!(external_api_method_role(Some(owner), method, 0), ExternalApiRole::Getter);
+                assert_eq!(external_api_return_nullability(Some(owner), method, 0, ExternalApiRole::Getter),
+                    NullabilityState::DefinitelyNonNull);
+            }
+        }
+        for owner in [None, Some("Number"), Some("Integer"), Some("example.Character")] {
+            assert_eq!(known_external_method_return_type(owner, "charValue", 0), None, "{owner:?}");
+        }
+        assert_eq!(known_external_method_return_type(Some("Character"), "charValue", 1), None);
+        for (owner, method, arity) in [("java.lang.Integer", "intValue", 0), ("java.lang.System", "identityHashCode", 1)] {
+            assert_eq!(external_api_return_nullability(Some(owner), method, arity, ExternalApiRole::Getter),
+                NullabilityState::DefinitelyNonNull, "canonical admitted primitive result stays non-null");
+        }
+        assert_ne!(external_api_return_nullability(Some("example.Character"), "charValue", 0, ExternalApiRole::Getter),
+            NullabilityState::DefinitelyNonNull, "foreign leaf cannot acquire primitive non-null metadata");
+    }
+
+    #[test]
+    fn boxed_character_call_resolves_the_primitive_source_overload() {
+        let source = r#"class NativeCharProbe {
+            static int choose(char value){return value;}
+            static int choose(Character value){return -1;}
+            static int read(Character value){return choose(value.charValue());}
+        }"#;
+        let translated=crate::translate_source(source);
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        assert!(!translated.rust.contains("char_value()"), "existing native unboxing recipe must be selected");
+    }
+
+    #[test]
+    fn boxed_character_call_keeps_source_character_member_selection() {
+        let source = r#"class Character { String charValue(){return "source";} }
+            class ShadowCharProbe { String read(Character value){return value.charValue();} }"#;
+        let translated=crate::translate_source(source);
+        assert!(!translated.diagnostics.has_errors(), "{:?}", translated.diagnostics);
+        let owner=translated.rust.find("impl ShadowCharProbe").expect("source owner implementation");
+        let body=&translated.rust[owner..];
+        assert!(body.contains("JavaString"), "SOURCE charValue result must retain String ABI: {body}");
+    }
+}

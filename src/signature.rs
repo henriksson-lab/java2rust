@@ -19397,7 +19397,7 @@ pub fn signature_constraint_provenance(
             SignatureConstraintProvenance::DynTraitRequirement
         }
         SignatureConstraint::RequiredDispatch(
-            DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. },
+            DispatchShape::SourceClassView { .. } | DispatchShape::BoxedDynTrait { .. } | DispatchShape::ReferenceDynTrait { .. },
         ) => SignatureConstraintProvenance::BoxedDynTraitRequirement,
         SignatureConstraint::RequiredDispatch(DispatchShape::ClosedEnum { .. }) => {
             SignatureConstraintProvenance::ClosedEnumRequirement

@@ -38,6 +38,7 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepresentationPlan {
+    source_class_views: BTreeMap<String, crate::source_class_views::ClassViewLayout>,
     /// Exact canonical/binary source aliases name the emitted declaration.
     /// Ambiguous aliases never justify a representation or storage choice.
     source_type_aliases: HashMap<String, Option<String>>,
@@ -374,6 +375,7 @@ pub(crate) fn plan_representations_with_prepared_source_aliases(
                 .and_modify(|old| *old = None).or_insert(identity);
         }
     }
+    plan.source_class_views = crate::source_class_views::seed(program, facts, &plan);
     plan
 }
 
@@ -3110,7 +3112,24 @@ impl RepresentationPlan {
             })
     }
 
+    pub(crate) fn source_class_view_layout(&self, java_ty: &JavaType) -> Option<&crate::source_class_views::ClassViewLayout> {
+        let (name,args)=crate::source_class_views::unbounded_owner(java_ty)?;
+        let owner=self.current_parsed_source_owner(name)?;
+        let layout=self.source_class_views.get(owner)?;
+        (args.len()==layout.type_params.len()).then_some(layout)
+    }
+    pub(crate) fn unsupported_source_class_existential(&self,java:&JavaType,facts:&FactSet)->bool {
+        let java=match java{JavaType::Nullable(t)=>t.as_ref(),other=>other};
+        let JavaType::Named{name,args}=java else{return false};
+        if !args.iter().any(|a|matches!(a,JavaType::Wildcard(_))){return false;}
+        let Some(owner)=self.current_parsed_source_owner_with_facts(name,facts)else{return false;};
+        let Some(Some(decl))=self.prepared_source_decl_census.get(owner)else{return false;};
+        decl.kind==TypeKind::Class && !decl.type_params.is_empty() && self.source_class_view_layout(java).is_none()
+    }
+    pub(crate) fn source_class_view_layouts(&self)->impl Iterator<Item=&crate::source_class_views::ClassViewLayout>{self.source_class_views.values()}
     pub fn dispatch_for(&self, java_ty: &JavaType) -> DispatchShape {
+        if let Some(layout)=self.source_class_view_layout(java_ty){return DispatchShape::SourceClassView{owner:layout.owner.clone(),view_name:layout.view_name.clone()};}
+
         let dispatch =
             representation_dispatch_policy(self.representation_for(java_ty)).into_dispatch();
         if let DispatchShape::DynTrait { trait_name } = &dispatch

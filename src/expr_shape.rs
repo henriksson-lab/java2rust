@@ -4365,6 +4365,9 @@ fn infer_indexed_assignment_target_shape(
             &infer_expr_shape_with_context(original, env, ctx),
             ctx.facts.unwrap_or(&FactSet::default()));
     }
+    if let Some(representations)=ctx.representations{
+        crate::shape_projection::apply_source_interface_reference_dispatch(&mut shape,representations);
+    }
     Some(shape)
 }
 

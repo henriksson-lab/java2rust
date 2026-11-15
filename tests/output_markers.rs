@@ -795,6 +795,7 @@ fn noop_facade_method_call_sites_are_marked_at_lowering_time() {
             receiver: &receiver,
             rust_path: "put".to_string(),
             receiver_abi: ReceiverAbi::BorrowedSelf,
+            result_abi: new_java2rust::facts::ResultAbi::Plain,
             mutates_receiver: false,
             noop_facade_method_call: true,
             receiver_type: "org.json.JSONObject".to_string(),

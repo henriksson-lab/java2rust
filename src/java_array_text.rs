@@ -45,29 +45,29 @@ impl<T: JavaArraysToStringElement> JavaArraysToStringElement for Option<T> {
 }
 
 pub trait JavaArraysToStringInput<T> {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R;
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R;
 }
 
 impl<T> JavaArraysToStringInput<T> for [T] {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         visit(Some(self))
     }
 }
 
 impl<T> JavaArraysToStringInput<T> for Vec<T> {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         visit(Some(self.as_slice()))
     }
 }
 
 impl<T, U: JavaArraysToStringInput<T> + ?Sized> JavaArraysToStringInput<T> for &U {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         (*self).with_java_arrays_to_string_slice(visit)
     }
 }
 
 impl<T, U: JavaArraysToStringInput<T>> JavaArraysToStringInput<T> for Option<U> {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         match self.as_ref() {
             Some(value) => value.with_java_arrays_to_string_slice(visit),
             None => visit(None),
@@ -76,14 +76,14 @@ impl<T, U: JavaArraysToStringInput<T>> JavaArraysToStringInput<T> for Option<U> 
 }
 
 impl<T> JavaArraysToStringInput<T> for std::rc::Rc<std::cell::RefCell<Vec<T>>> {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         let values = self.borrow();
         visit(Some(values.as_slice()))
     }
 }
 
 impl<T> JavaArraysToStringInput<T> for std::sync::Arc<std::sync::Mutex<Vec<T>>> {
-    fn with_java_arrays_to_string_slice<R>(&self, visit: impl FnOnce(Option<&[T]>) -> R) -> R {
+    fn with_java_arrays_to_string_slice<R>(&self, visit: impl std::ops::FnOnce(Option<&[T]>) -> R) -> R {
         let values = self.lock().expect("Java shared array mutex poisoned");
         visit(Some(values.as_slice()))
     }
@@ -106,8 +106,8 @@ pub fn java_arrays_to_text_with_factories<
     R,
 >(
     values: V,
-    literal: impl FnOnce(&'static str) -> R,
-    fresh: impl FnOnce(JavaUtf16) -> R,
+    literal: impl std::ops::FnOnce(&'static str) -> R,
+    fresh: impl std::ops::FnOnce(JavaUtf16) -> R,
 ) -> R {
     let Some(length) = values.java_arrays_length() else {
         return literal("null");

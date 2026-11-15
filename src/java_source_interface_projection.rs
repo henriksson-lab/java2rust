@@ -4,7 +4,7 @@
 #[derive(Clone, Default)]
 pub struct JavaSyncSourceInterfaceProjections {
     factories:
-        std::sync::Arc<std::collections::HashMap<std::any::TypeId, std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync>>>,
+        std::sync::Arc<std::collections::HashMap<std::any::TypeId, std::sync::Arc<dyn std::ops::Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync>>>,
 }
 impl std::fmt::Debug for JavaSyncSourceInterfaceProjections {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -20,13 +20,13 @@ impl JavaSyncSourceInterfaceProjections {
     pub fn with_factory<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let key = std::any::TypeId::of::<T>();
         if !self.factories.contains_key(&key) {
             // Only the captured factory is transferable. Its ephemeral output
             // may be a local Box<dyn Trait>/Rc view created on the querying thread.
-            let erased: std::sync::Arc<dyn Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync> =
+            let erased: std::sync::Arc<dyn std::ops::Fn() -> Box<dyn std::any::Any> + ::std::marker::Send + ::std::marker::Sync> =
                 std::sync::Arc::new(move || Box::new(factory()));
             std::sync::Arc::make_mut(&mut self.factories).insert(key, erased);
         }
@@ -45,7 +45,7 @@ impl JavaSyncSourceInterfaceProjections {
 #[derive(Clone, Default)]
 pub struct JavaSourceInterfaceProjections {
     local:
-        std::rc::Rc<std::collections::HashMap<std::any::TypeId, std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>>>>,
+        std::rc::Rc<std::collections::HashMap<std::any::TypeId, std::rc::Rc<dyn std::ops::Fn() -> Box<dyn std::any::Any>>>>,
     synchronized: JavaSyncSourceInterfaceProjections,
 }
 impl std::fmt::Debug for JavaSourceInterfaceProjections {
@@ -74,11 +74,11 @@ impl JavaSourceInterfaceProjections {
     pub fn with_factory<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + 'static,
+        F: std::ops::Fn() -> T + 'static,
     {
         let key = std::any::TypeId::of::<T>();
         if !self.contains::<T>() {
-            let erased: std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>> =
+            let erased: std::rc::Rc<dyn std::ops::Fn() -> Box<dyn std::any::Any>> =
                 std::rc::Rc::new(move || Box::new(factory()));
             std::rc::Rc::make_mut(&mut self.local).insert(key, erased);
         }
@@ -87,7 +87,7 @@ impl JavaSourceInterfaceProjections {
     pub fn with_synchronized_factory<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if !self.contains::<T>() {
             self.synchronized = self.synchronized.with_factory(factory);
@@ -203,7 +203,7 @@ impl JavaErasedValue {
     pub fn with_source_interface_projection<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + 'static,
+        F: std::ops::Fn() -> T + 'static,
     {
         if java_source_interface_projection_type_test::<T, Self>(&self).is_none() {
             self.source_interfaces = self.source_interfaces.with_factory(factory);
@@ -213,7 +213,7 @@ impl JavaErasedValue {
     pub fn with_synchronized_source_interface_projection<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if java_source_interface_projection_type_test::<T, Self>(&self).is_none() {
             self.source_interfaces = self.source_interfaces.with_synchronized_factory(factory);
@@ -231,7 +231,7 @@ impl JavaSyncErasedReference {
     pub fn with_source_interface_projection<T, F>(mut self, factory: F) -> Self
     where
         T: std::any::Any,
-        F: Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> T + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         if java_source_interface_projection_type_test::<T, Self>(&self).is_none() {
             self.source_interfaces = self.source_interfaces.with_factory(factory);

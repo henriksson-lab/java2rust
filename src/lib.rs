@@ -1,3 +1,4 @@
+mod source_class_views;
 mod runtime_support;
 mod source_array_query;
 mod abstract_declaration;

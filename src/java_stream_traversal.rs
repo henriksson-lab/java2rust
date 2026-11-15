@@ -5,7 +5,7 @@
 #[derive(Clone)]
 pub struct JavaLocalStreamHeadAction {
     identity: usize,
-    reference: std::rc::Rc<dyn Fn() -> Box<dyn std::any::Any>>,
+    reference: std::rc::Rc<dyn std::ops::Fn() -> Box<dyn std::any::Any>>,
 }
 impl JavaLocalStreamHeadAction {
     pub fn java_reference_identity(&self) -> *const () { self.identity as *const () }
@@ -14,7 +14,7 @@ impl JavaLocalStreamHeadAction {
 }
 
 pub struct JavaLocalStreamSink<T> {
-    callback: std::rc::Rc<dyn Fn(T) -> Result<(), JavaException> + 'static>,
+    callback: std::rc::Rc<dyn std::ops::Fn(T) -> Result<(), JavaException> + 'static>,
     identity: std::rc::Rc<()>,
     head: Option<JavaLocalStreamHeadAction>,
 }
@@ -30,7 +30,7 @@ impl<T> Clone for JavaLocalStreamSink<T> {
 impl<T> JavaLocalStreamSink<T> {
     pub fn new<F>(callback: F) -> Self
     where
-        F: Fn(T) -> Result<(), JavaException> + 'static,
+        F: std::ops::Fn(T) -> Result<(), JavaException> + 'static,
     {
         Self {
             callback: <std::rc::Rc<_>>::new(callback),
@@ -41,7 +41,7 @@ impl<T> JavaLocalStreamSink<T> {
     /// Only a direct Java head terminal installs the original Action. This
     /// never relabels the sink's internal identity or makes an erased callback.
     pub fn with_java_head_action<F>(mut self, identity: *const (), reference: F) -> Self
-    where F: Fn() -> Box<dyn std::any::Any> + 'static {
+    where F: std::ops::Fn() -> Box<dyn std::any::Any> + 'static {
         if self.head.is_none() { self.head=Some(JavaLocalStreamHeadAction{identity:identity as usize,reference:std::rc::Rc::new(reference)}); }
         self
     }
@@ -55,7 +55,7 @@ impl<T> JavaLocalStreamSink<T> {
 }
 
 pub struct JavaSyncStreamSink<T> {
-    callback: std::sync::Arc<dyn Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    callback: std::sync::Arc<dyn std::ops::Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
     identity: std::sync::Arc<()>,
 }
 impl<T> Clone for JavaSyncStreamSink<T> {
@@ -69,7 +69,7 @@ impl<T> Clone for JavaSyncStreamSink<T> {
 impl<T: 'static> JavaSyncStreamSink<T> {
     pub fn new<F>(callback: F) -> Self
     where
-        F: Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn(T) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self {
             callback: <std::sync::Arc<_>>::new(callback),
@@ -201,7 +201,7 @@ impl<I: 'static, O: 'static> JavaLocalStreamSinkCache<I, O> {
         make: F,
     ) -> (JavaLocalStreamSink<I>, JavaLocalStreamCounter)
     where
-        F: FnOnce(JavaLocalStreamCounter, JavaLocalStreamSink<O>) -> JavaLocalStreamSink<I>,
+        F: std::ops::FnOnce(JavaLocalStreamCounter, JavaLocalStreamSink<O>) -> JavaLocalStreamSink<I>,
     {
         let mut entries = self.entries.borrow_mut();
         let entry = entries
@@ -250,7 +250,7 @@ impl<I: 'static, O: 'static> JavaSyncStreamSinkCache<I, O> {
         make: F,
     ) -> (JavaSyncStreamSink<I>, JavaSyncStreamCounter)
     where
-        F: FnOnce(JavaSyncStreamCounter, JavaSyncStreamSink<O>) -> JavaSyncStreamSink<I>,
+        F: std::ops::FnOnce(JavaSyncStreamCounter, JavaSyncStreamSink<O>) -> JavaSyncStreamSink<I>,
     {
         let mut entries = self
             .entries
@@ -278,10 +278,10 @@ impl<I, O> Clone for JavaSyncStreamSinkCache<I, O> {
 }
 
 struct JavaLocalStreamOperations<T> {
-    exact_size: Box<dyn Fn() -> Result<Option<i64>, JavaException> + 'static>,
-    prepare: Box<dyn Fn() -> Result<(), JavaException> + 'static>,
-    advance: Box<dyn Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static>,
-    bulk: Box<dyn Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static>,
+    exact_size: Box<dyn std::ops::Fn() -> Result<Option<i64>, JavaException> + 'static>,
+    prepare: Box<dyn std::ops::Fn() -> Result<(), JavaException> + 'static>,
+    advance: Box<dyn std::ops::Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static>,
+    bulk: Box<dyn std::ops::Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static>,
 }
 /// A traversal capability, not the Java Stream consumption/link cell.
 /// All callbacks are owned; operations retain no runtime state guard
@@ -310,9 +310,9 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + 'static,
-        A: Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static,
-        B: Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static,
+        E: std::ops::Fn() -> Result<Option<i64>, JavaException> + 'static,
+        A: std::ops::Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static,
+        B: std::ops::Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static,
     {
         let exact_size = <std::rc::Rc<_>>::new(exact_size);
         let query = exact_size.clone();
@@ -334,10 +334,10 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + 'static,
-        P: Fn() -> Result<(), JavaException> + 'static,
-        A: Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static,
-        B: Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static,
+        E: std::ops::Fn() -> Result<Option<i64>, JavaException> + 'static,
+        P: std::ops::Fn() -> Result<(), JavaException> + 'static,
+        A: std::ops::Fn(JavaLocalStreamSink<T>) -> Result<bool, JavaException> + 'static,
+        B: std::ops::Fn(JavaLocalStreamSink<T>) -> Result<(), JavaException> + 'static,
     {
         Self {
             operations: <std::rc::Rc<_>>::new(JavaLocalStreamOperations {
@@ -365,7 +365,7 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
         make_sink: M,
     ) -> Result<A, JavaException>
     where
-        M: FnOnce(&A) -> JavaLocalStreamSink<T>,
+        M: std::ops::FnOnce(&A) -> JavaLocalStreamSink<T>,
     {
         let sink = make_sink(&accumulator);
         self.prepare_terminal()?;
@@ -374,7 +374,7 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
     }
     pub fn map_owned<U: 'static, F>(&self, mapper: F) -> JavaLocalStreamTraversal<U>
     where
-        F: Fn(T) -> Result<U, JavaException> + 'static,
+        F: std::ops::Fn(T) -> Result<U, JavaException> + 'static,
     {
         let mapper = <std::rc::Rc<_>>::new(mapper);
         let cache = JavaLocalStreamSinkCache::<T, U>::new();
@@ -406,7 +406,7 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
     }
     pub fn filter_owned<F>(&self, predicate: F) -> Self
     where
-        F: Fn(&T) -> Result<bool, JavaException> + 'static,
+        F: std::ops::Fn(&T) -> Result<bool, JavaException> + 'static,
     {
         let predicate = <std::rc::Rc<_>>::new(predicate);
         let cache = JavaLocalStreamSinkCache::<T, T>::new();
@@ -525,7 +525,7 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
     }
     pub fn any_match_owned_result<F>(&self, predicate: F) -> Result<bool, JavaException>
     where
-        F: Fn(T) -> Result<bool, JavaException> + 'static,
+        F: std::ops::Fn(T) -> Result<bool, JavaException> + 'static,
     {
         self.prepare_terminal()?;
         let found = JavaLocalStreamCounter::new(0);
@@ -546,11 +546,11 @@ impl<T: 'static> JavaLocalStreamTraversal<T> {
 }
 
 struct JavaSyncStreamOperations<T> {
-    exact_size: Box<dyn Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
-    prepare: Box<dyn Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    exact_size: Box<dyn std::ops::Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    prepare: Box<dyn std::ops::Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
     advance:
-        Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
-    bulk: Box<dyn Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+        Box<dyn std::ops::Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
+    bulk: Box<dyn std::ops::Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static>,
 }
 /// A traversal capability, not the Java Stream consumption/link cell.
 /// All callbacks are owned; operations retain no runtime state guard
@@ -579,9 +579,9 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
-        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
-        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        E: std::ops::Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        A: std::ops::Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        B: std::ops::Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let exact_size = <std::sync::Arc<_>>::new(exact_size);
         let query = exact_size.clone();
@@ -603,10 +603,10 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         bulk: B,
     ) -> Self
     where
-        E: Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
-        P: Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
-        A: Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
-        B: Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        E: std::ops::Fn() -> Result<Option<i64>, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        P: std::ops::Fn() -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        A: std::ops::Fn(JavaSyncStreamSink<T>) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        B: std::ops::Fn(JavaSyncStreamSink<T>) -> Result<(), JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self {
             operations: <std::sync::Arc<_>>::new(JavaSyncStreamOperations {
@@ -655,7 +655,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
         make_sink: M,
     ) -> Result<A, JavaException>
     where
-        M: FnOnce(&A) -> JavaSyncStreamSink<T>,
+        M: std::ops::FnOnce(&A) -> JavaSyncStreamSink<T>,
     {
         let sink = make_sink(&accumulator);
         self.prepare_terminal()?;
@@ -677,7 +677,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn map_owned<U: 'static, F>(&self, mapper: F) -> JavaSyncStreamTraversal<U>
     where
-        F: Fn(T) -> Result<U, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn(T) -> Result<U, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let mapper = <std::sync::Arc<_>>::new(mapper);
         let cache = JavaSyncStreamSinkCache::<T, U>::new();
@@ -709,7 +709,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn filter_owned<F>(&self, predicate: F) -> Self
     where
-        F: Fn(&T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn(&T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         let predicate = <std::sync::Arc<_>>::new(predicate);
         let cache = JavaSyncStreamSinkCache::<T, T>::new();
@@ -817,7 +817,7 @@ impl<T: 'static> JavaSyncStreamTraversal<T> {
     }
     pub fn any_match_owned_result<F>(&self, predicate: F) -> Result<bool, JavaException>
     where
-        F: Fn(T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn(T) -> Result<bool, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         self.prepare_terminal()?;
         let found = JavaSyncStreamCounter::new(0);
@@ -934,7 +934,7 @@ enum JavaOwnedLegacyIteratorState<T> {
     Pending(
         Option<
             Box<
-                dyn FnOnce() -> Result<
+                dyn std::ops::FnOnce() -> Result<
                     Box<dyn Iterator<Item = Result<T, JavaException>>>,
                     JavaException,
                 >,
@@ -986,7 +986,7 @@ pub fn java_owned_traversal_from_legacy_factory<T: 'static, F, I>(
     factory: F,
 ) -> JavaLocalStreamTraversal<T>
 where
-    F: FnOnce() -> Result<I, JavaException> + 'static,
+    F: std::ops::FnOnce() -> Result<I, JavaException> + 'static,
     I: Iterator<Item = Result<T, JavaException>> + 'static,
 {
     let state = std::rc::Rc::new(std::cell::RefCell::new(

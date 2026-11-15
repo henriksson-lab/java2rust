@@ -178,6 +178,7 @@ pub enum SlotRustTypePolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotValueRustTypePolicy {
+    SourceClassView { view_name: String },
     ClosedEnum {
         enum_name: String,
     },
@@ -358,6 +359,13 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     effective_facts: EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if crate::source_class_views::array_contains_view(&shape.java_ty,representations)
+        && (shape.native_allocation.sync()||shape.nested_native_allocations.iter().any(|(_,placement)|placement.sync())) {
+        return RustType::Raw("compile_error!(\"synchronized array of local SOURCE class views requires an element transport proof\")".into());
+    }
+    if representations.unsupported_source_class_existential(&shape.java_ty,facts){
+        return RustType::Raw("compile_error!(\"bounded or partial SOURCE class existential view is unsupported\")".into());
+    }
     let source_view = representations.current_source_slot_view(shape, facts);
     let shape = source_view.as_ref().unwrap_or(shape);
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, &effective_facts) {
@@ -679,6 +687,12 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
                     representations,
                 )
             }
+        }
+        (_, DispatchShape::SourceClassView { owner, view_name }) => {
+            let valid=representations.source_class_view_layout(&shape.java_ty)
+                .is_some_and(|layout|layout.owner==*owner&&layout.view_name==*view_name)
+                && representations.current_parsed_source_owner_with_facts(owner,facts).is_some();
+            if valid { RustType::Named(view_name.clone()) } else { RustType::Raw("compile_error!(\"stale or unproved SOURCE class view layout\")".into()) }
         }
         (_, DispatchShape::ReferenceDynTrait { trait_name, sync }) => {
             rust_reference_dyn_trait_type(
@@ -1461,7 +1475,7 @@ fn shared_handle_slot_rust_type(
     ) || shape.optional_element_type().is_some()
         || matches!(
             shape.dispatch,
-            DispatchShape::ErasedObject | DispatchShape::ClosedEnum { .. }
+            DispatchShape::SourceClassView { .. } | DispatchShape::ErasedObject | DispatchShape::ClosedEnum { .. }
         )
     {
         // An optional slot is wrapped at its element by the recursion above;
@@ -1493,7 +1507,7 @@ fn shared_handle_slot_rust_type_with_representations(
     ) || shape.optional_element_type().is_some()
         || matches!(
             shape.dispatch,
-            DispatchShape::ErasedObject | DispatchShape::ClosedEnum { .. }
+            DispatchShape::SourceClassView { .. } | DispatchShape::ErasedObject | DispatchShape::ClosedEnum { .. }
         )
         || slot_uses_value_carrier_representation(shape, representations)
     {
@@ -1662,6 +1676,7 @@ pub(crate) fn render_slot_rust_type_policy(policy: &SlotRustTypePolicy) -> RustT
 
 fn slot_dispatch_rust_type_policy(shape: &RustSlotShape) -> SlotValueRustTypePolicy {
     match &shape.dispatch {
+        DispatchShape::SourceClassView { view_name, .. } => SlotValueRustTypePolicy::SourceClassView { view_name:view_name.clone() },
         DispatchShape::ClosedEnum { enum_name } => SlotValueRustTypePolicy::ClosedEnum {
             enum_name: parameterized_closed_enum_type_name(enum_name, &shape.java_ty),
         },
@@ -1694,6 +1709,7 @@ pub(crate) fn render_slot_value_rust_type_policy_with_effective_facts(
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
     match policy {
+        SlotValueRustTypePolicy::SourceClassView { view_name } => RustType::Named(view_name.clone()),
         SlotValueRustTypePolicy::ClosedEnum { enum_name } => RustType::Named(enum_name.clone()),
         SlotValueRustTypePolicy::BoxedDynTrait {
             trait_name,
@@ -2120,6 +2136,7 @@ pub fn slot_default_policy_with_effective_facts(
         };
     }
     match &shape.dispatch {
+        DispatchShape::SourceClassView { view_name, .. } => return SlotDefaultPolicy::NoDefaultForBoxedDynTrait { trait_name:view_name.clone() },
         DispatchShape::ClosedEnum { enum_name } => {
             return SlotDefaultPolicy::NoDefaultForClosedEnum {
                 enum_name: enum_name.clone(),
@@ -4046,6 +4063,7 @@ fn rust_type_for_representation_storage_placement(
     // A native scalar has no source-class payload placement. In particular,
     // a lexical source class Shadow.Boolean must not lend its header to JDK Boolean.
     if facts.native_boxed_boolean(ty) { return None; }
+    if representations.source_class_view_layout(ty).is_some(){return None;}
     let JavaType::Named { name, .. } = ty else {
         return None;
     };
@@ -4072,6 +4090,7 @@ fn rust_type_for_representation_dispatch(
     representations: &RepresentationPlan,
 ) -> Option<RustType> {
     match representations.dispatch_for(ty) {
+        DispatchShape::SourceClassView { view_name, .. } => Some(RustType::Named(view_name)),
         DispatchShape::ClosedEnum { enum_name } => Some(RustType::Named(
             parameterized_closed_enum_type_name_with_effective_representations(
                 &enum_name,

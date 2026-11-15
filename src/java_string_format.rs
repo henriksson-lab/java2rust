@@ -112,7 +112,7 @@ pub fn java_string_format<S: JavaTextView, A: JavaTextView>(
 // Request an argument only at its directive; no array read loan crosses display.
 pub fn java_string_format_with_arguments<S: JavaTextView, A: JavaTextView, E>(
     template: S,
-    mut argument: impl FnMut(i32) -> Result<A, E>,
+    mut argument: impl std::ops::FnMut(i32) -> Result<A, E>,
 ) -> Result<JavaFormatString, E>
 where
     E: From<JavaException>,
@@ -123,7 +123,7 @@ where
 pub fn java_string_format_with_counted_arguments<S: JavaTextView, A: JavaTextView>(
     template: S,
     count: Option<usize>,
-    mut argument: impl FnMut(i32) -> Result<A, JavaException>,
+    mut argument: impl std::ops::FnMut(i32) -> Result<A, JavaException>,
 ) -> Result<JavaFormatString, JavaException> {
     java_string_format_kernel(template, |index, directive| {
         if count.is_some_and(|count| index as usize >= count) {
@@ -245,7 +245,7 @@ fn java_format_select_argument(
 
 fn java_string_format_kernel<S: JavaTextView, A: JavaTextView, E>(
     template: S,
-    mut argument: impl FnMut(i32, &[u16]) -> Result<A, E>,
+    mut argument: impl std::ops::FnMut(i32, &[u16]) -> Result<A, E>,
 ) -> Result<JavaFormatString, E>
 where
     E: From<JavaException>,

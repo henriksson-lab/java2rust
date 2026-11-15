@@ -4,7 +4,7 @@
 pub enum JavaSyncErasedProjection<T> {
     Unknown,
     Absent,
-    Present(std::sync::Arc<dyn Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync>),
+    Present(std::sync::Arc<dyn std::ops::Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync>),
 }
 impl<T> Clone for JavaSyncErasedProjection<T> {
     fn clone(&self) -> Self {
@@ -27,7 +27,7 @@ impl<T> std::fmt::Debug for JavaSyncErasedProjection<T> {
 impl<T> JavaSyncErasedProjection<T> {
     pub fn from_factory<F>(factory: F) -> Self
     where
-        F: Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
+        F: std::ops::Fn() -> Result<T, JavaException> + ::std::marker::Send + ::std::marker::Sync + 'static,
     {
         Self::Present(std::sync::Arc::new(factory))
     }

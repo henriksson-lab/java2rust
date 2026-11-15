@@ -4,7 +4,7 @@
 pub enum JavaErasedSequenceProjection {
     Unknown,
     Absent,
-    Local(std::rc::Rc<dyn Fn() -> Result<Box<dyn std::any::Any>, JavaException>>),
+    Local(std::rc::Rc<dyn std::ops::Fn() -> Result<Box<dyn std::any::Any>, JavaException>>),
     Synchronized(JavaSyncErasedProjection<Box<dyn std::any::Any>>),
 }
 impl Clone for JavaErasedSequenceProjection {
@@ -27,7 +27,7 @@ impl std::fmt::Debug for JavaErasedSequenceProjection {
 }
 impl JavaErasedSequenceProjection {
     pub fn from_local_factory<F>(factory: F) -> Self
-    where F: Fn() -> Result<Box<dyn std::any::Any>, JavaException> + 'static {
+    where F: std::ops::Fn() -> Result<Box<dyn std::any::Any>, JavaException> + 'static {
         Self::Local(std::rc::Rc::new(factory))
     }
     pub fn type_test(&self) -> Option<bool> {

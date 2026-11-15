@@ -4821,6 +4821,7 @@ pub fn instanceof_target_policy(target: &RustSlotShape, facts: &FactSet) -> Inst
         };
     }
     match &target.dispatch {
+        DispatchShape::SourceClassView { .. } => InstanceOfTargetPolicy::MissingRuntimeTarget { java_ty:target.java_ty.clone() },
         DispatchShape::Concrete => match runtime_type_target_policy(&target.java_ty) {
             RuntimeTypeTargetPolicy::Nominal { target_type } => {
                 InstanceOfTargetPolicy::ConcreteRuntimeTarget { target_type }

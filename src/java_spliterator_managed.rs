@@ -68,29 +68,29 @@ impl<I: 'static, A: 'static, C: 'static> JavaLocalManagedSpliterator<I, A, C> {
     /// The factory is a total, pure owning-header adapter Sink<I> -> A, never
     /// an erased-input callback stub. Its body must actually deliver every I.
     pub fn from_write_source<F>(source: JavaLocalSpliterator<I, A, C>, factory: F) -> Self
-    where F: Fn(JavaLocalStreamSink<I>) -> A + 'static {
+    where F: std::ops::Fn(JavaLocalStreamSink<I>) -> A + 'static {
         Self::from_birth(source, std::rc::Rc::new(factory))
     }
-    fn from_birth(source: JavaLocalSpliterator<I, A, C>, factory: std::rc::Rc<dyn Fn(JavaLocalStreamSink<I>) -> A>) -> Self {
+    fn from_birth(source: JavaLocalSpliterator<I, A, C>, factory: std::rc::Rc<dyn std::ops::Fn(JavaLocalStreamSink<I>) -> A>) -> Self {
         Self { source: std::rc::Rc::new(JavaLocalManagedSpliteratorBirth { source, factory }) }
     }
     /// Change only the public Action view through a total owning conversion.
     /// The independently owned typed producer channel is retained unchanged.
     /// No cache retains user actions or creates a view -> callback -> view cycle.
     pub fn project_action<B: 'static, F>(&self, project: F) -> JavaLocalManagedSpliterator<I, B, C>
-    where F: Fn(B) -> A + 'static {
+    where F: std::ops::Fn(B) -> A + 'static {
         self.project_action_shared(std::rc::Rc::new(project))
     }
-    fn project_action_shared<B: 'static>(&self, project: std::rc::Rc<dyn Fn(B) -> A>) -> JavaLocalManagedSpliterator<I, B, C> {
+    fn project_action_shared<B: 'static>(&self, project: std::rc::Rc<dyn std::ops::Fn(B) -> A>) -> JavaLocalManagedSpliterator<I, B, C> {
         JavaLocalManagedSpliterator { source: std::rc::Rc::new(JavaLocalManagedSpliteratorProjection { source: self.clone(), project }) }
     }
     /// A typed public Action can use the guaranteed owning producer channel;
     /// this never manufactures an Any-accepting facade for a typed-only sink.
     pub fn project_write_action<B: 'static, F>(&self, sink: F) -> JavaLocalManagedSpliterator<I, B, C>
-    where F: Fn(B) -> JavaLocalStreamSink<I> + 'static {
+    where F: std::ops::Fn(B) -> JavaLocalStreamSink<I> + 'static {
         self.project_write_shared(std::rc::Rc::new(sink))
     }
-    fn project_write_shared<B: 'static>(&self, sink: std::rc::Rc<dyn Fn(B) -> JavaLocalStreamSink<I>>) -> JavaLocalManagedSpliterator<I, B, C> {
+    fn project_write_shared<B: 'static>(&self, sink: std::rc::Rc<dyn std::ops::Fn(B) -> JavaLocalStreamSink<I>>) -> JavaLocalManagedSpliterator<I, B, C> {
         JavaLocalManagedSpliterator { source: std::rc::Rc::new(JavaLocalManagedSpliteratorWriteProjection { source: self.clone(), sink }) }
     }
     pub fn try_advance_result(&self, action: Option<A>) -> Result<bool, JavaException> { self.source.try_advance_result(action) }
@@ -145,7 +145,7 @@ impl<I: 'static, A: 'static, C: 'static> JavaSpliteratorAccess<I, JavaLocalSplit
 
 struct JavaLocalManagedSpliteratorBirth<I: 'static, A: 'static, C: 'static> {
     source: JavaLocalSpliterator<I, A, C>,
-    factory: std::rc::Rc<dyn Fn(JavaLocalStreamSink<I>) -> A>,
+    factory: std::rc::Rc<dyn std::ops::Fn(JavaLocalStreamSink<I>) -> A>,
 }
 impl<I: 'static, A: 'static, C: 'static> JavaReferenceIdentity for JavaLocalManagedSpliteratorBirth<I, A, C> {
     fn java_reference_identity(&self) -> *const () { self.source.java_reference_identity() }
@@ -176,7 +176,7 @@ impl<I: 'static, A: 'static, C: 'static> JavaLocalManagedSpliteratorAccess<I, A,
 
 struct JavaLocalManagedSpliteratorProjection<I: 'static, A: 'static, B: 'static, C: 'static> {
     source: JavaLocalManagedSpliterator<I, A, C>,
-    project: std::rc::Rc<dyn Fn(B) -> A>,
+    project: std::rc::Rc<dyn std::ops::Fn(B) -> A>,
 }
 impl<I: 'static, A: 'static, B: 'static, C: 'static> JavaReferenceIdentity for JavaLocalManagedSpliteratorProjection<I, A, B, C> {
     fn java_reference_identity(&self) -> *const () { self.source.java_reference_identity() }
@@ -203,7 +203,7 @@ impl<I: 'static, A: 'static, B: 'static, C: 'static> JavaLocalManagedSpliterator
 
 struct JavaLocalManagedSpliteratorWriteProjection<I: 'static, A: 'static, B: 'static, C: 'static> {
     source: JavaLocalManagedSpliterator<I, A, C>,
-    sink: std::rc::Rc<dyn Fn(B) -> JavaLocalStreamSink<I>>,
+    sink: std::rc::Rc<dyn std::ops::Fn(B) -> JavaLocalStreamSink<I>>,
 }
 impl<I: 'static, A: 'static, B: 'static, C: 'static> JavaReferenceIdentity for JavaLocalManagedSpliteratorWriteProjection<I, A, B, C> {
     fn java_reference_identity(&self) -> *const () { self.source.java_reference_identity() }

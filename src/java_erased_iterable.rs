@@ -3,7 +3,7 @@
 #[derive(Clone)]
 pub struct JavaErasedIterableView {
     identity: usize,
-    factory: std::rc::Rc<dyn Fn() -> Result<JavaErasedIterator, JavaException>>,
+    factory: std::rc::Rc<dyn std::ops::Fn() -> Result<JavaErasedIterator, JavaException>>,
 }
 impl std::fmt::Debug for JavaErasedIterableView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -20,7 +20,7 @@ impl JavaReferenceIdentity for JavaErasedIterableView {
 impl JavaErasedIterableView {
     pub fn from_factory<F>(identity: *const (), factory: F) -> Self
     where
-        F: Fn() -> Result<JavaErasedIterator, JavaException> + 'static,
+        F: std::ops::Fn() -> Result<JavaErasedIterator, JavaException> + 'static,
     {
         Self {
             identity: identity as usize,
@@ -36,16 +36,16 @@ impl JavaErasedIterableView {
 /// No RefCell or lock guard is introduced around a Java operation invocation.
 #[derive(Clone)]
 pub struct JavaErasedIterator {
-    has_next: std::rc::Rc<dyn Fn() -> Result<bool, JavaException>>,
-    next: std::rc::Rc<dyn Fn() -> Result<Option<Box<dyn std::any::Any>>, JavaException>>,
-    remove: std::rc::Rc<dyn Fn() -> Result<(), JavaException>>,
+    has_next: std::rc::Rc<dyn std::ops::Fn() -> Result<bool, JavaException>>,
+    next: std::rc::Rc<dyn std::ops::Fn() -> Result<Option<Box<dyn std::any::Any>>, JavaException>>,
+    remove: std::rc::Rc<dyn std::ops::Fn() -> Result<(), JavaException>>,
 }
 impl JavaErasedIterator {
     pub fn from_operations<H, N, R>(has_next: H, next: N, remove: R) -> Self
     where
-        H: Fn() -> Result<bool, JavaException> + 'static,
-        N: Fn() -> Result<Option<Box<dyn std::any::Any>>, JavaException> + 'static,
-        R: Fn() -> Result<(), JavaException> + 'static,
+        H: std::ops::Fn() -> Result<bool, JavaException> + 'static,
+        N: std::ops::Fn() -> Result<Option<Box<dyn std::any::Any>>, JavaException> + 'static,
+        R: std::ops::Fn() -> Result<(), JavaException> + 'static,
     {
         Self {
             has_next: std::rc::Rc::new(has_next),

@@ -73,7 +73,7 @@ impl<T> JavaIteratorSpliterator<T> {
 
     pub fn try_advance_result<F>(&self, mut action: F) -> Result<bool, JavaException>
     where
-        F: FnMut(T) -> Result<(), JavaException>,
+        F: std::ops::FnMut(T) -> Result<(), JavaException>,
     {
         let Some(value) = self.next_result()? else {
             return Ok(false);
@@ -84,7 +84,7 @@ impl<T> JavaIteratorSpliterator<T> {
 
     pub fn for_each_remaining_result<F>(&self, mut action: F) -> Result<(), JavaException>
     where
-        F: FnMut(T) -> Result<(), JavaException>,
+        F: std::ops::FnMut(T) -> Result<(), JavaException>,
     {
         while self.try_advance_result(&mut action)? {}
         Ok(())
