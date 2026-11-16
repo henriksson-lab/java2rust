@@ -1,0 +1,28 @@
+Immediate delivery goal: Apache Commons CLI 1.9.0
+
+User selected CLI as the next delivery goal on 2026-11-16.
+Exact untouched pin: 698b238276c0e22e97e4aec703a0b00201d29666.
+Scope: all 26 production Java files, all declarations/private helpers/nested
+classes, and actual dependency/resource closure. No production exclusions.
+
+Start with one fresh baseline from a frozen translator producer. Audit actual
+failing generated code and group errors by shared semantic root cause before
+fixes. Prioritize CLI over other Commons development. Timebox repair campaigns;
+reassess substantial framework redesigns before expanding the campaign. Use
+parallel read-only semantic reviews and centrally coordinated implementation.
+
+Acceptance: independent original javac; exact source/dependency census;
+zero translation/parse/unsupported/stub/invalid/no-op failures; full generated
+Rust compilation; meaningful independent Java/Rust parity for parsing,
+options/groups/builders, converters, help formatting, nulls and errors.
+Do not edit pinned inputs/generated bodies or weaken checks to obtain passes.
+
+Verify affected previously accepted behavior. Stage and commit coherent
+compiling verified translator/runtime fixes, excluding scratch, generated
+outputs and pinned inputs. Deliver a repeatable acceptance runner and concise
+evidence and limitations. Historical CLI error counts are not current results.
+
+Preserve the unfinished all-eight Commons objective and A663 mutable unverified
+candidate as backlog. CLI delivery does not establish all-eight completion.
+The user cleared the previous all-eight goal. This CLI delivery goal is now
+active in the persistent goal service. Other corpora remain longer-term backlog.

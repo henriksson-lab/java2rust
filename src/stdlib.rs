@@ -6479,6 +6479,12 @@ pub fn known_external_method_return_type_for_receiver(
             let primitive = crate::call_plan::PrimitiveStreamKind::for_owner(owner);
             if canonical_external_receiver_type_key(owner) == "Stream" || primitive.is_some() {
                 match (name, arg_count) {
+                    ("min" | "max", 1) if primitive.is_none() => {
+                        let JavaType::Named { args, .. } = &receiver else { unreachable!() };
+                        if let [element] = args.as_slice() {
+                            return Some(JavaType::Named { name: "java.util.Optional".into(), args: vec![crate::types::without_nullable(element).clone()] });
+                        }
+                    },
                     ("limit", 1) | ("sequential", 0) => return Some(receiver),
                     ("distinct", 0) if matches!(primitive.map(|p| p.primitive()), Some(PrimitiveType::Int | PrimitiveType::Long)) => return Some(receiver),
                     ("map" | "filter", 1) if primitive.is_some() => return Some(receiver),
@@ -6567,6 +6573,17 @@ pub fn known_external_method_return_type_for_call(
     name: &str,
     arg_types: &[JavaType],
 ) -> Option<JavaType> {
+    // A typed Function gives map's Java result argument. A lambda's body
+    // needs the lexical environment and is handled by types::infer_expr_type.
+    if name == "map" && arg_types.len() == 1
+        && let Some(JavaType::Named { name: owner, args: source_args }) = receiver_type.map(crate::types::without_nullable)
+        && canonical_external_receiver_type_key(owner) == "Stream" && source_args.len() == 1
+        && let JavaType::Named { name: mapper_owner, args } = crate::types::without_nullable(&arg_types[0])
+        && matches!(mapper_owner.as_str(), "Function" | "java.util.function.Function")
+        && let [_, result] = args.as_slice()
+    {
+        return Some(JavaType::Named { name: "java.util.stream.Stream".into(), args: vec![crate::types::generic_read_type(result)] });
+    }
     if let Some(contract) = receiver_type.and_then(|receiver| {
         NativeGenericCompositionContract::for_call(receiver, name, arg_types.len())
     }) && let Some(result) = contract.result_type_for_argument(&arg_types[0])
@@ -7540,11 +7557,33 @@ pub(crate) fn known_generic_external_method_return_type_for_call(
     known_generic_external_method_return_type(receiver_type,name,arg_types.len())
 }
 
+/// Exact JDK aliases for return-type metadata only. This does not publish an
+/// operation/backend alias or permit a foreign same-leaf SOURCE declaration.
+pub(crate) fn native_collection_metadata_owner(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "java.util.Collection" => "Collection", "java.util.AbstractCollection" => "AbstractCollection",
+        "java.util.List" => "List", "java.util.AbstractList" => "AbstractList",
+        "java.util.AbstractSequentialList" => "AbstractSequentialList", "java.util.ArrayList" => "ArrayList",
+        "java.util.LinkedList" => "LinkedList", "java.util.Vector" => "Vector", "java.util.Stack" => "Stack",
+        "java.util.Set" => "Set", "java.util.AbstractSet" => "AbstractSet", "java.util.HashSet" => "HashSet",
+        "java.util.LinkedHashSet" => "LinkedHashSet", "java.util.SortedSet" => "SortedSet",
+        "java.util.NavigableSet" => "NavigableSet", "java.util.TreeSet" => "TreeSet", "java.util.EnumSet" => "EnumSet",
+        _ => return None,
+    })
+}
+
 pub(crate) fn known_generic_external_method_return_type(
     receiver_type: &JavaType,
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    let metadata_receiver;
+    let receiver_type = if let JavaType::Named { name, args } = receiver_type
+        && let Some(owner) = native_collection_metadata_owner(name)
+    {
+        metadata_receiver = JavaType::Named { name: owner.into(), args: args.clone() };
+        &metadata_receiver
+    } else { receiver_type };
     if name == "clone" && arg_count == 0 && matches!(receiver_type, JavaType::Array(_)) {
         return Some(receiver_type.clone());
     }
@@ -7777,24 +7816,41 @@ fn is_integral_like_type(java_ty: &JavaType) -> bool {
 }
 
 pub(crate) fn arrays_as_list_element_type(args: &[JavaType]) -> JavaType {
-    if let [JavaType::Array(inner)] = args {
-        if matches!(inner.as_ref(), JavaType::Primitive(_)) {
-            return args[0].clone();
-        }
+    if let [array] = args
+        && let JavaType::Array(inner) = crate::types::without_nullable(array)
+    {
+        // T[] reference varargs borrow the actual array; a primitive array
+        // instead is one reference-valued T, including its nullable shell.
+        if matches!(inner.as_ref(), JavaType::Primitive(_)) { return array.clone(); }
         return inner.as_ref().clone();
     }
-    let Some(first) = args.first() else {
-        return JavaType::Unknown("asList".to_string());
-    };
-    if args.iter().all(|arg| arg == first) {
-        return if let JavaType::Primitive(primitive) = first {
-            crate::java_number_plan::numeric_wrapper_java_type(*primitive).unwrap_or_else(|| first.clone())
-        } else { first.clone() };
+    if args.is_empty() { return JavaType::Unknown("asList".to_string()); }
+    let mut nullable = false;
+    let mut element: Option<JavaType> = None;
+    for arg in args {
+        nullable |= crate::types::nullable_element_type(arg).is_some() || crate::resolve::is_null_type(arg);
+        let arg = crate::types::without_nullable(arg);
+        if crate::resolve::is_null_type(arg) { continue; }
+        let value = match arg {
+            JavaType::Primitive(primitive) => crate::java_number_plan::numeric_wrapper_java_type(*primitive)
+                .unwrap_or_else(|| match primitive {
+                    PrimitiveType::Boolean => JavaType::Named { name: "java.lang.Boolean".into(), args: vec![] },
+                    PrimitiveType::Char => JavaType::Named { name: "java.lang.Character".into(), args: vec![] },
+                    _ => arg.clone(),
+                }),
+            _ => arg.clone(),
+        };
+        element = Some(match element {
+            None => value,
+            Some(current) if current == value => current,
+            Some(current) if matches!((&current, &value), (JavaType::Named { name: a, args: aa }, JavaType::Named { name: b, args: ba })
+                if aa.is_empty() && ba.is_empty() && canonical_external_receiver_type_key(a) == canonical_external_receiver_type_key(b)
+                    && boxed_primitive_type(&canonical_external_receiver_type_key(a)).is_some()) => current,
+            _ => JavaType::Named { name: "Object".into(), args: vec![] },
+        });
     }
-    JavaType::Named {
-        name: "Object".to_string(),
-        args: Vec::new(),
-    }
+    let element = element.unwrap_or_else(|| JavaType::Named { name: "Object".into(), args: vec![] });
+    if nullable { crate::types::optional_java_type(element) } else { element }
 }
 
 fn common_stream_of_element_type(args: &[JavaType]) -> JavaType {
@@ -17177,7 +17233,35 @@ impl<T: 'static> JavaStreamSource<T> {
         Self::Factory(factory)=>java_owned_traversal_from_legacy_factory(factory),
     }}
 }
+/// Shared terminal for retained streams and compiler-fused iterators. The
+/// comparator is already non-null when this operation begins. Values move
+/// through the reduction: copying an object payload is never required.
+pub fn java_stream_extremum_by_result<I,T,F>(
+    items:I, maximum:bool, mut compare:F, is_null:fn(&T)->bool,
+)->Result<Option<T>,JavaException>
+where I:IntoIterator<Item=Result<T,JavaException>>,
+      F:std::ops::FnMut(&T,&T)->Result<i32,JavaException> {
+    let mut items=items.into_iter();
+    let Some(first)=items.next() else{return Ok(None);};
+    let mut best=first?;
+    for candidate in items {
+        let candidate=candidate?;
+        // Java BinaryOperator minBy/maxBy compares accumulator first. Keep
+        // that order observable to effectful/asymmetric comparators.
+        let order=compare(&best,&candidate)?;
+        if (maximum&&order<0)||(!maximum&&order>0){best=candidate;}
+    }
+    // Null candidates are legal comparator operands; Optional.of rejects
+    // only the actual reduction result, after successful traversal.
+    if is_null(&best){return Err(JavaException::from_constructor("NullPointerException",None,None));}
+    Ok(Some(best))
+}
+
 impl<T: 'static> JavaStream<T> {
+    pub fn extremum_by_result<F>(&self,maximum:bool,compare:F,is_null:fn(&T)->bool)->Result<Option<T>,JavaException>
+    where F:std::ops::FnMut(&T,&T)->Result<i32,JavaException>{
+        java_stream_extremum_by_result(self.take_source()?.start()?,maximum,compare,is_null)
+    }
     /// Native owned source entrypoint; no compiler factory is admitted by this API.
     pub fn from_owned_traversal(source:JavaLocalStreamTraversal<T>)->Self{
         Self::from_source(JavaStreamSource::Traversal(JavaOwnedStreamIterator::new(source)))
@@ -51362,3 +51446,7 @@ mod native_collection_static_remove_contracts {
         assert_eq!(calls[0].arg_coercions[0].actual,JavaType::Primitive(PrimitiveType::Long),"a selected explicit provider is not replaced by builtin boolean");
     }
 }
+
+#[cfg(test)]
+#[path = "java_stream_extrema_tests.rs"]
+mod stream_extrema_runtime_contracts;

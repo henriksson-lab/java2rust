@@ -3753,8 +3753,11 @@ fn collect_call_graph_edges_from_expr(
             if let Some(call) = resolved {
                 collect_source_callback_arguments(call, args, graph, context, facts);
             }
-            if let Some((_, _, comparator)) =
-                crate::call_plan::native_ordering_consumer(expr, facts, &context.type_env)
+            let stream_plan = crate::stream::build_stream_plan(expr, &context.type_env, facts);
+            if let Some(comparator) = crate::call_plan::native_ordering_consumer(expr, facts, &context.type_env)
+                .map(|(_, _, comparator)| comparator)
+                .or_else(|| stream_plan.as_ref().and_then(|plan|
+                    plan.comparator_extremum_callback().map(|(callback, _)| callback)))
             {
                 if let Expr::Var(callback) = comparator
                     && let Some((key, _)) = context.callback_parameters.get(callback)
@@ -3790,7 +3793,47 @@ fn collect_call_graph_edges_from_expr(
                     }
                 }
             }
-            if let Some(stream) = crate::stream::build_stream_plan(expr, &context.type_env, facts) {
+            if let Some(stream) = stream_plan {
+                // A comparator terminal invokes both parameters with the same
+                // post-map element contract. Register this original body as
+                // consumed so ordinary argument traversal cannot duplicate it
+                // or misattribute its effects to callback creation.
+                if let Some((comparator, input)) = stream.comparator_extremum_callback() {
+                    if let Expr::Lambda { params, body } = comparator
+                        && params.len() == 2
+                    {
+                        let key = SourceLambdaBodyKey::for_lambda(body);
+                        if context.consumed_callback_bodies.insert(key) {
+                            let callback = context.next_lambda();
+                            graph.record_source_lambda_site(key, &context.current_callable, &callback);
+                            add_call_graph_edge(graph, context, callback.clone(), CallGraphEdgeKind::LambdaBody, facts);
+                            graph.eager_source_callback_bodies.insert(callback.clone());
+                            let mut child = context.child_for(callback);
+                            for parameter in params {
+                                child.type_env.insert_local(parameter.name.clone(), input.java_ty.clone());
+                            }
+                            match body {
+                                LambdaBody::Expr(value) => collect_call_graph_edges_from_expr(value, graph, &mut child, facts),
+                                LambdaBody::Block(block) => collect_call_graph_edges_from_block(block, graph, &mut child, facts),
+                            }
+                        }
+                    } else if let Expr::MethodReference { target, method, receiver } = comparator {
+                        if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
+                            target, receiver.as_deref(), method, &[input.java_ty.clone(), input.java_ty.clone()],
+                            &context.current_type, context.source_symbols, &context.type_env, facts,
+                        ) {
+                            let key = SourceLambdaBodyKey::Expr(comparator);
+                            if context.consumed_callback_bodies.insert(key) {
+                                let callback = context.next_lambda();
+                                graph.record_source_lambda_site(key, &context.current_callable, &callback);
+                                add_call_graph_edge(graph, context, callback.clone(), CallGraphEdgeKind::LambdaBody, facts);
+                                graph.eager_source_callback_bodies.insert(callback.clone());
+                                let child = context.child_for(callback);
+                                add_call_graph_edge(graph, &child, resolved_method_call_graph_key(&call, context), CallGraphEdgeKind::DirectMethodCall, facts);
+                            }
+                        }
+                    }
+                }
                 stream.visit_consumed_callbacks(&mut |lambda, input| {
                     let body_key = match lambda.body() {
                         crate::stream::StreamLambdaBody::Expr(expr) => {
@@ -10095,6 +10138,13 @@ fn record_native_value_domain_storage(
             if let Some(source) = destination.child(&[index])
                 && let Some(target) = parameter.child(path)
             {
+                if native_lambda_parameter_observes_null(param, body)
+                    && !matches!(target.ty, JavaType::Primitive(_) | JavaType::Void)
+                {
+                    let mut nullable = target.clone();
+                    nullable.ty = crate::types::nullable_java_type(nullable.ty);
+                    facts.nullable_collection_storage_flows.push((nullable.clone(), nullable));
+                }
                 // The formal and its mutable local binding share one emitted
                 // callback ABI, unlike a source call's independent argument slot.
                 facts
@@ -10218,6 +10268,35 @@ fn record_native_value_domain_storage(
             })
         }
     }
+}
+
+/// Null observations qualify the selected native SAM input, not its nominal
+/// Java descriptor. Nested lambdas and anonymous/local classes own other scopes.
+fn native_lambda_parameter_observes_null(param: &crate::java_ir::LambdaParam, body: &LambdaBody) -> bool {
+    let Some(binding) = &param.binding else { return false; };
+    if binding.name() != param.source_name { return false; }
+    let mut found = false;
+    let mut inspect = |expr: &Expr| crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |expr| {
+        if let Expr::Binary { op: BinaryOp::Eq | BinaryOp::Ne, left, right } = expr {
+            found |= (matches!(left.as_ref(), Expr::Var(name) if name == &param.source_name) && expr_is_null_literal(right))
+                || (matches!(right.as_ref(), Expr::Var(name) if name == &param.source_name) && expr_is_null_literal(left));
+        }
+    });
+    match body {
+        LambdaBody::Expr(expr) => inspect(expr),
+        LambdaBody::Block(block) => crate::semantic_analysis::walk_block_stmts(block, &mut |stmt| match stmt {
+            Stmt::VarDecl { initializer: Some(expr), .. } | Stmt::Expr(expr)
+                | Stmt::Return(Some(expr)) | Stmt::Throw(expr) => inspect(expr),
+            Stmt::Assign { target, value } => { inspect(target); inspect(value); }
+            Stmt::If { condition, .. } | Stmt::While { condition, .. } | Stmt::DoWhile { condition, .. } => inspect(condition),
+            Stmt::For { condition, update, .. } => { if let Some(condition)=condition {inspect(condition);} for expr in update {inspect(expr);} }
+            Stmt::EnhancedFor { iterable, .. } => inspect(iterable),
+            Stmt::Switch { selector, .. } => inspect(selector),
+            Stmt::ConstructorInvocation { args, .. } => {for expr in args {inspect(expr);}}
+            _ => {}
+        }),
+    }
+    found
 }
 
 fn record_native_factory_storage(
@@ -10503,6 +10582,9 @@ fn record_native_factory_storage(
         return;
     }
     let array_varargs = method == crate::call_plan::NativeCollectionStaticMethod::ArraysAsList;
+    if array_varargs && matches!(args.as_slice(), [Expr::Literal(Literal::Null)]) {
+        return; // Java selects the null varargs array; there is no produced element.
+    }
     if array_varargs && crate::stdlib::java_collection_kind_for_type(&destination.ty).is_some()
         || matches!(
             method,
@@ -10534,13 +10616,18 @@ fn record_native_factory_storage(
         else {
             continue;
         };
-        if !native_storage_value_type(&ty, types, context) {
-            continue;
-        }
+        let native_value = native_storage_value_type(&ty, types, context);
         let mut stored = destination.clone();
         stored.path.push(child);
         stored.ty = ty;
-        record_native_factory_storage(arg, stored.clone(), facts, owner, types, context);
+        if array_varargs {
+            // Java reference presence is independent from native allocation.
+            // Cast/literal null is a value producer, not another factory call.
+            record_native_value_domain_storage(arg, stored.clone(), facts, owner, types, context);
+        } else if native_value {
+            record_native_factory_storage(arg, stored.clone(), facts, owner, types, context);
+        }
+        if !native_value { continue; }
         if array_varargs {
             facts
                 .native_collection_retention_requirements
@@ -11162,8 +11249,120 @@ fn source_return_nullability_by_call_name(
 /// propagation. Nullable callback inputs are not literal null arguments and
 /// do not execute at reference creation, but the eventual callee must accept
 /// the complete input domain.
+#[cfg(test)]
+#[path = "usage_comparator_domains_tests.rs"]
+mod comparator_input_domain_contracts;
+
+/// Feed an actual sequence producer into an existing callback input slot.
+/// Native inline calls have no SOURCE method-return node in the solver.
+fn record_comparator_source_values(
+    expr: &Expr, destination: NativeCollectionStorageSlot, usage: &mut MethodUsageFacts,
+    owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let real_root = matches!(expr, Expr::Var(_) | Expr::FieldAccess(_, _) | Expr::ArrayAccess(_, _))
+        || matches!(expr, Expr::Call { resolved: Some(call), .. } if context.source_symbols.as_ref()
+            .is_some_and(|symbols| symbols.has_source_type(&call.declaring_type)));
+    if real_root && let Some(source) = native_collection_storage_slot(expr, usage, owner, types, context)
+        .and_then(|slot| slot.child(&[0])) {
+        record_functional_value_domain_transfer(source, destination, usage, types, context);
+        return;
+    }
+    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return; };
+    if !matches!(crate::call_plan::plan_native_collection_static_call(
+        receiver.as_deref(), name, resolved.as_ref(), types, context.facts,
+    ), Some(crate::call_plan::CallTargetPlan::NativeCollectionStatic {
+        method: crate::call_plan::NativeCollectionStaticMethod::ArraysAsList,
+    })) { return; }
+    if let [arg] = args.as_slice() {
+        let ty = native_storage_expr_type(arg, usage, owner, types, context);
+        if let JavaType::Array(child) = crate::types::without_nullable(&ty)
+            && !matches!(child.as_ref(), JavaType::Primitive(_)) {
+            if let Some(source) = native_collection_storage_slot(arg, usage, owner, types, context)
+                .and_then(|slot| slot.child(&[0])) {
+                record_functional_value_domain_transfer(source, destination, usage, types, context);
+            } else if let Expr::ArrayCreation { initializer: Some(values), .. } | Expr::ArrayInitializer(values) = arg {
+                for value in values { record_native_value_domain_storage(value, destination.clone(), usage, owner, types, context); }
+            }
+            return;
+        }
+        if matches!(arg, Expr::Literal(Literal::Null)) { return; } // null varargs array never yields a value
+    }
+    for value in args { record_native_value_domain_storage(value, destination.clone(), usage, owner, types, context); }
+}
+
+fn record_comparator_input_producer(
+    stream: &crate::stream::StreamPlan<'_>, terminal_receiver: Option<&Expr>,
+    destination: NativeCollectionStorageSlot, usage: &mut MethodUsageFacts,
+    owner: &str, types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    if stream.forwards_source_reference_domain() {
+        record_comparator_source_values(stream.source().expr(), destination, usage, owner, types, context);
+        return;
+    }
+    let Some(crate::stream::StreamOp::Map { lambda, .. }) = stream.ops().last() else { return; };
+    // Only an actual selected map expression authorizes inspecting its callback.
+    let Some(Expr::Call { name, args, .. }) = terminal_receiver else { return; };
+    if name != "map" || args.len() != 1 { return; }
+    let mut mapper_bindings = HashSet::from([lambda.param_name().to_owned()]);
+    if let crate::stream::StreamLambdaBody::Block(block) = lambda.body() {
+        crate::semantic_analysis::walk_block_stmts(block, &mut |stmt| match stmt {
+            Stmt::VarDecl { source_name, .. } => { mapper_bindings.insert(source_name.clone()); }
+            Stmt::EnhancedFor { source_var_name, .. } => { mapper_bindings.insert(source_var_name.clone()); }
+            Stmt::Try { catches, .. } => { for catch in catches { mapper_bindings.insert(catch.source_name.clone()); } }
+            _ => {}
+        });
+    }
+    let mut record = |value: &Expr| {
+        if matches!(value, Expr::Var(name) if name == lambda.param_name()) {
+            if stream.ops()[..stream.ops().len()-1].iter().all(|op| matches!(op,
+                crate::stream::StreamOp::Filter(crate::stream::FilterPlan::Predicate(_)))) {
+                record_comparator_source_values(stream.source().expr(), destination.clone(), usage, owner, types, context);
+            }
+            return;
+        }
+        let mut parameter_use = false;
+        crate::semantic_analysis::walk_expr_outside_lambdas(value, &mut |expr| {
+            parameter_use |= matches!(expr, Expr::Var(name) if mapper_bindings.contains(name));
+        });
+        let source_result = matches!(value, Expr::Call { resolved: Some(call), .. } if context.source_symbols.as_ref()
+            .is_some_and(|symbols| symbols.has_source_type(&call.declaring_type)));
+        if !parameter_use || source_result {
+            record_native_value_domain_storage(value, destination.clone(), usage, owner, types, context);
+        }
+    };
+    // Recurse value alternatives, not the condition. Local mapper parameters
+    // must never be resolved as equally named captures in the outer frame.
+    fn alternatives(value: &Expr, record: &mut impl FnMut(&Expr)) {
+        match value {
+            Expr::Ternary { then_expr, else_expr, .. } => { alternatives(then_expr, record); alternatives(else_expr, record); }
+            _ => record(value),
+        }
+    }
+    match lambda.body() {
+        crate::stream::StreamLambdaBody::Expr(value) => alternatives(value, &mut record),
+        crate::stream::StreamLambdaBody::Block(block) => crate::semantic_analysis::walk_block_stmts(block, &mut |stmt| {
+            if let Stmt::Return(Some(value)) = stmt { alternatives(value, &mut record); }
+        }),
+        crate::stream::StreamLambdaBody::MethodReference { target, method, receiver } => {
+            if let Some(symbols) = context.source_symbols.as_ref() {
+                let input = crate::types::without_nullable(stream.source_element().shape().nominal_java_type()).clone();
+                if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
+                    target, receiver, method, &[input], owner, symbols, types, context.facts,
+                ).filter(|call| symbols.has_source_type(&call.declaring_type)) {
+                    let ty = call.return_type.clone();
+                    record_functional_value_domain_transfer(NativeCollectionStorageSlot {
+                        root: NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call)),
+                        path: vec![], ty: ty.clone(), root_ty: ty,
+                    }, destination, usage, types, context);
+                }
+            }
+        }
+    }
+}
+
 fn record_stream_collection_element_transfers(
     stream: &crate::stream::StreamPlan<'_>,
+    terminal_receiver: Option<&Expr>,
     usage: &mut MethodUsageFacts,
     owner: &str,
     context: &UsageAnalysisContext<'_>,
@@ -11181,6 +11380,60 @@ fn record_stream_collection_element_transfers(
     // Only identity-preserving pipelines retain the source element domain.
     // Non-null filters discharge this root-nullability obligation. Arbitrary
     // maps and flat maps instead have their own result domains.
+    if let Some((callback, element)) = stream.comparator_extremum_callback() {
+        let mut destinations = Vec::new();
+        if let Expr::Lambda { params, body } = callback {
+            if params.len() != 2 { return; }
+            for param in params {
+                if let Some(binding) = &param.binding {
+                    destinations.push(NativeCollectionStorageSlot {
+                        root: NativeCollectionStorageRoot::Binding(binding.clone()),
+                        path: vec![], ty: element.java_ty.clone(), root_ty: element.java_ty.clone(),
+                    });
+                }
+            }
+            usage.callback_value_domains.insert(
+                SourceLambdaBodyKey::for_lambda(body).domain_key(),
+                NativeCallbackValueDomains { result: None, inputs: vec![element.java_ty.clone(); 2] },
+            );
+        } else if let Expr::MethodReference { target, method, receiver } = callback {
+            if let Some(symbols) = context.source_symbols.as_ref() {
+                let inputs = vec![crate::types::without_nullable(element.nominal_java_type()).clone(); 2];
+                if let Some(call) = crate::resolve::resolve_source_method_reference_with_receiver(
+                    target, receiver.as_deref(), method, &inputs, owner,
+                    symbols, types, context.facts,
+                ).filter(|call| symbols.has_source_type(&call.declaring_type)) {
+                    for (index, ty) in call.arg_target_types.iter().enumerate() {
+                        destinations.push(NativeCollectionStorageSlot {
+                            root: NativeCollectionStorageRoot::MethodArgument { call: call.clone(), index },
+                            path: vec![], ty: ty.clone(), root_ty: ty.clone(),
+                        });
+                    }
+                }
+            }
+        } else if let Some(callback) = native_collection_storage_slot(callback, usage, owner, types, context) {
+            if let Some(call) = source_functional_call(&callback.ty, context) {
+                // SOURCE SAM callables own root presence in their real formal
+                // slots; do not duplicate it inside a generic instantiation.
+                for (index, ty) in call.arg_target_types.iter().enumerate().take(2) {
+                    destinations.push(NativeCollectionStorageSlot {
+                        root: NativeCollectionStorageRoot::MethodArgument { call: call.clone(), index },
+                        path: vec![], ty: ty.clone(), root_ty: ty.clone(),
+                    });
+                }
+            } else {
+                for index in 0..2 {
+                    for (input, path) in functional_value_domain_slots(&callback, Some(index), context) {
+                        if let Some(target) = input.child(&path) { destinations.push(target); }
+                    }
+                }
+            }
+        }
+        for destination in destinations {
+            record_comparator_input_producer(stream, terminal_receiver, destination, usage, owner, types, context);
+        }
+        return;
+    }
     if !stream.forwards_source_reference_domain() {
         return;
     }
@@ -11292,7 +11545,11 @@ fn record_nullable_source_callback_calls(
     let Some(stream) = crate::stream::build_stream_plan(expr, types, context.facts) else {
         return;
     };
-    record_stream_collection_element_transfers(&stream, usage, current_type, context, types);
+    let terminal_receiver = match expr {
+        Expr::Call { receiver: Some(receiver), .. } => Some(receiver.as_ref()),
+        _ => None,
+    };
+    record_stream_collection_element_transfers(&stream, terminal_receiver, usage, current_type, context, types);
     let Some(symbols) = context.source_symbols.as_ref() else {
         return;
     };
@@ -19255,5 +19512,37 @@ mod constructor_effect_closure_contracts {
     #[test]
     fn written_this_delegation_effect_reaches_factory_method() {
         check("class Parent { Parent(){throw new IllegalStateException();} } class Child extends Parent { Child(){this(1);} Child(int n){} } class Probe { static Child make(){return new Child();} }", &["Parent", "Child"]);
+    }
+}
+
+#[cfg(test)]
+mod comparator_stream_effect_contracts {
+    use super::*;
+    #[test]
+    fn comparator_body_is_invoked_by_terminal_and_keeps_original_site() {
+        let parsed = crate::parser::parse_java_source(r#"
+            import java.util.stream.Stream;
+            class ExtremaEffects {
+                static int compare(Integer a, Integer b) { return a.compareTo(b); }
+                static java.util.Optional<Integer> run(Stream<Integer> values) {
+                    return values.max((a,b) -> compare(a,b));
+                }
+            }
+        "#);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let graph = build_call_graph_with_facts(&resolved.program, &resolved.facts);
+        let owner = &resolved.program.types[0];
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "run" => Some(method), _ => None,
+        }).unwrap();
+        let Expr::Call { args, .. } = method.body.as_ref().unwrap().statements.iter().find_map(|stmt| match stmt {
+            Stmt::Return(Some(expr)) => Some(expr), _ => None,
+        }).unwrap() else { panic!("original terminal call"); };
+        let Expr::Lambda { body, .. } = &args[0] else { panic!("original binary lambda"); };
+        let sites = graph.validate_source_lambda_sites(&resolved.program).unwrap();
+        let creator = CallableKey::source_method_for_type(owner, method);
+        let callback = sites.source_lambda_callable(body, &creator).expect("actual original comparator body");
+        assert!(graph.is_eager_source_callback_body(callback), "max consumes the comparator; creation alone does not");
     }
 }

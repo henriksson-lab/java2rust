@@ -1292,7 +1292,14 @@ fn apply_shape_coercion_plan_steps(expr: RustExpr, plan: &ShapeCoercionPlan) -> 
             borrow_receiver,
             ..
         } => {
-            if *borrow_receiver {
+            let borrowed_optional_carrier = plan.actual().borrow_target == crate::slot_shape::BorrowTarget::Carrier
+                && matches!(plan.actual().ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+                && plan.target().ownership == OwnershipShape::Owned;
+            if *borrow_receiver || borrowed_optional_carrier {
+                // &Option<T> lends its contained T through as_ref(). Mapping
+                // the existing element conversion preserves None and its
+                // actual header-copy proof. Option<&T> is the distinct payload
+                // loan handled by the cloned fast path below.
                 let value = RustExpr::shaped_as(
                     RustExprShape::Borrowed,
                     Some(element_plan.actual().clone()),
@@ -32866,5 +32873,59 @@ mod owned_optional_conversion_contracts {
             function_call_projection(RustExpr::path(["original_producer"]), vec![callback]));
         assert!(!rust_expr_has_clone_recovery(&original));
         assert!(!conversion_shell_records_owned_recovery(&completed_conversion_operand(original)));
+    }
+}
+
+#[cfg(test)]
+mod nullable_carrier_header_copy_contracts {
+    use super::*;
+    fn shapes(borrow_target: crate::slot_shape::BorrowTarget) -> (RustSlotShape,RustSlotShape) {
+        let target=RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Named {name:"java.lang.Integer".into(),args:vec![]}));
+        let mut actual=target.clone();actual.ownership=OwnershipShape::SharedBorrow;actual.borrow_target=borrow_target;
+        (actual,target)
+    }
+    #[test]
+    fn borrowed_nullable_carrier_projects_before_copying_owning_numeric_header() {
+        let (actual,target)=shapes(crate::slot_shape::BorrowTarget::Carrier);
+        let plan=crate::conversion_plan::shape_coercion_plan_with_facts(&actual,&target,&FactSet::default());
+        let output=apply_shape_coercion_plan(RustExpr::Var("header".into()),&plan);
+        let rendered=crate::emit::emit_expr(&output);
+        assert!(rendered.contains("header.as_ref().map"),"&Option<T> must project the container: {rendered}");
+        assert!(!rendered.contains("header.cloned()"),"{rendered}");
+        assert!(!rendered.contains("expect("),"None must remain None: {rendered}");
+        assert_eq!(rendered.matches("header").count(),1,"{rendered}");
+        assert!(rendered.contains("clone"),"same numeric header copy, not numeric payload: {rendered}");
+        // OptionalProjected deliberately records the payload slot; the marker
+        // makes that completed projection distinct from a bare payload value.
+        assert_eq!(output.recorded_shape(), Some(RustExprShape::OptionalProjected));
+        let element = crate::conversion_plan::optional_element_slot_shape(
+            &target, target.optional_element_type().expect("nullable target"));
+        assert_eq!(output.recorded_slot_shape(), Some(&element));
+        let repeated = apply_shape_coercion_plan(output.clone(), &plan);
+        assert_eq!(crate::emit::emit_expr(&repeated), rendered,
+            "an already completed optional projection must not copy or map twice");
+    }
+    #[test]
+    fn nullable_payload_loan_keeps_option_of_references_recovery() {
+        let (actual,target)=shapes(crate::slot_shape::BorrowTarget::Payload);
+        let plan=crate::conversion_plan::shape_coercion_plan_with_facts(&actual,&target,&FactSet::default());
+        let rendered=crate::emit::emit_expr(&apply_shape_coercion_plan(RustExpr::Var("loan".into()),&plan));
+        assert!(rendered.contains("loan.cloned()"),"Option<&T> has the distinct complete header clone recipe: {rendered}");
+        assert!(!rendered.contains("loan.as_ref()"),"{rendered}");
+        assert!(!rendered.contains("expect("),"{rendered}");
+    }
+    #[test]
+    fn borrowed_carrier_cannot_invent_a_forbidden_element_copy() {
+        let (mut actual,mut target)=shapes(crate::slot_shape::BorrowTarget::Carrier);
+        let ty=JavaType::Named {name:"SourcePayload".into(),args:vec![]};
+        actual.java_ty=crate::types::nullable_java_type(ty.clone());target.java_ty=actual.java_ty.clone();
+        let mut facts=FactSet::default();facts.owned_recovery_capability_facts.push(crate::facts::OwnedRecoveryCapabilityFact {
+            type_name:"SourcePayload".into(),capability:crate::facts::OwnedRecoveryCapability::NonCloneable,
+            provenance:crate::facts::FactProvenance::UserOverride,
+        });
+        let plan=crate::conversion_plan::shape_coercion_plan_with_facts(&actual,&target,&facts);
+        let rendered=crate::emit::emit_expr(&apply_shape_coercion_plan(RustExpr::Var("source".into()),&plan));
+        assert!(rendered.contains("compile_error!"),"missing owning copy remains an explicit refusal: {rendered}");
+        assert!(!rendered.contains("Clone::clone"),"{rendered}");
     }
 }

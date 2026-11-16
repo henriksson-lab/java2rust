@@ -506,6 +506,15 @@ fn apply_native_java_instance_method(
         NativeJavaInstanceMethod::PrimitiveCompareTo { source } => {
             apply_primitive_compare_to(receiver, args, source)
         }
+        NativeJavaInstanceMethod::BoxedPrimitiveCompareTo { source } => {
+            // Selection proved the actual numeric wrapper operation. Argument
+            // lowering already consumes its primitive formal; demand only the
+            // receiver's scalar value here, never compare/copy wrapper payloads.
+            apply_primitive_compare_to(
+                receiver_method_call_projection_exact(receiver, "primitive_value", vec![]),
+                args, source,
+            )
+        }
         NativeJavaInstanceMethod::DecimalFormatFormat => {
             let Some(value) = args.into_iter().next() else {
                 return compile_error_call("Java DecimalFormat.format requires one argument");
@@ -5388,5 +5397,21 @@ mod certified_identity_set_operation_contracts {
             !no_context.rust.contains("__java_identity_set_hash_witness"),
             "legacy JVM-free call cannot mint owned equals authority"
         );
+    }
+}
+
+#[cfg(test)]
+mod selected_boxed_compare_operand_contracts {
+    use super::*;
+    #[test]
+    fn direct_boxed_comparison_demands_receiver_and_argument_primitive_values() {
+        let translated=crate::translate_source("class BoxedCompareOperands { static int compare(Integer left,Integer right){return left.compareTo(right);} }");
+        assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+        let owner=translated.rust.split("impl BoxedCompareOperands {").nth(1).expect("actual SOURCE probe owner");
+        let method=owner.split("pub fn compare(").nth(1).expect("actual compare method");
+        let method=&method[..method.find("\n    }").expect("method end")];
+        assert!(method.contains("java_primitive_compare_to"),"{method}");
+        assert_eq!(method.matches("primitive_value()").count(),2,"both actual boxed operands unbox once: {method}");
+        assert!(!method.contains("wrapping_sub"),"comparison cannot overflow: {method}");
     }
 }

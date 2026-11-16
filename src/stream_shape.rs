@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "stream_mapper_primitive_shape_tests.rs"]
+mod mapper_primitive_result_contracts;
+
 use crate::effective_facts::EffectiveFacts;
 use crate::facts::FactSet;
 use crate::java_ir::{Expr, JavaType, PrimitiveType};
@@ -144,6 +148,14 @@ pub fn infer_stream_lambda_body_shape_with_facts(
     {
         return shape;
     }
+    // A mapper's primitive result is a produced value, not an identity
+    // projection of the input reference. In particular the HelpFormatter
+    // ternary (minimum : String.length()) yields i32 even for SOURCE items.
+    // Keep reference/header results on the selected shared-call/default path;
+    // nominal reference typing alone cannot mint an owning header recipe.
+    if let JavaType::Primitive(primitive) = infer_expr_type(expr, env) {
+        return RustSlotShape::for_storage(JavaType::Primitive(primitive));
+    }
     default.clone()
 }
 
@@ -201,6 +213,14 @@ pub(crate) fn infer_stream_source_element_shape_with_context(
         && let Some(representations)=ctx.representations()
         && let Some(element)=crate::shape_projection::native_collection_stored_child_shape(&source_shape,0,facts,representations)
     {return Some(element);}
+    // Plain/fresh collections have the same stored generic child as their
+    // retained counterparts. Enhanced-for's later unboxing is not the item
+    // ABI of reference Stream<T>; use the actual storage projection here too.
+    if EffectiveFacts::new(facts).retained_native_collection_kind(&source_shape.java_ty).is_some()
+        && let Some(representations) = ctx.representations()
+        && let Some(element) = crate::shape_projection::native_collection_stored_child_shape(
+            &source_shape, 0, facts, representations)
+    { return Some(element); }
     if let Some(element) = crate::shape_projection::retained_iteration_element_shape(
         &source_shape,
         facts,
@@ -393,6 +413,42 @@ mod owned_primitive_stage_effect_contracts {
             visit_retained_stream_sources(&expression, &env, ctx, |_, _, consumed| visits.push(consumed));
             assert_eq!(visits.contains(&true), linked, "{text}");
             assert_eq!(visits.contains(&false), null_callback, "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod actual_stored_reference_stream_item_contracts {
+    use super::*;
+    #[test]
+    fn parsed_source_integer_item_does_not_acquire_native_unboxing() {
+        let parsed=crate::parser::parse_java_source("class Integer { int state; }");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        let facts=&resolved.facts;let reps=crate::representation::plan_representations(&resolved.program,facts);
+        let item=JavaType::Named {name:"Integer".into(),args:vec![]};
+        assert!(EffectiveFacts::new(facts).native_boxed_number_primitive(&item).is_none());
+        let parent=RustSlotShape::for_storage(JavaType::Named {name:"List".into(),args:vec![item.clone()]});
+        let mut env=crate::expr_shape::ShapeEnv::default();env.insert_local_shape("values",parent);
+        let ctx=crate::expr_shape::ExprShapeContext::new(None,Some(&reps),Some(facts));
+        let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into()),&env,ctx,facts).expect("actual SOURCE item slot");
+        assert_eq!(crate::types::without_nullable(&element.java_ty),&item);
+        assert!(EffectiveFacts::new(facts).native_boxed_number_primitive(&element.java_ty).is_none());
+    }
+
+    #[test]
+    fn plain_collection_stream_reuses_boxed_stored_child_and_current_header_domain() {
+        let facts=FactSet::default(); let reps=crate::representation::RepresentationPlan::default();
+        for name in ["Integer","java.lang.Integer"] {
+            let item=JavaType::Named {name:name.into(),args:vec![]};
+            for item in [item.clone(),crate::types::nullable_java_type(item)] {
+                let parent=RustSlotShape::for_storage(JavaType::Named {name:"List".into(),args:vec![item]});
+                let mut env=crate::expr_shape::ShapeEnv::default();env.insert_local_shape("values",parent.clone());
+                let ctx=crate::expr_shape::ExprShapeContext::new(None,Some(&reps),Some(&facts));
+                let element=infer_stream_source_element_shape_with_context(&Expr::Var("values".into()),&env,ctx,&facts).expect("actual generic stored child");
+                let expected=crate::shape_projection::native_collection_stored_child_shape(&parent,0,&facts,&reps).unwrap();
+                assert_eq!(element,expected,"{name}");
+                assert!(!matches!(crate::types::without_nullable(&element.java_ty),JavaType::Primitive(_)),"a reference stream must not silently unbox: {element:?}");
+            }
         }
     }
 }

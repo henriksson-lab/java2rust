@@ -2163,6 +2163,9 @@ fn infer_expr_shape_with_context_and_external_index(
         })
         && let Some(shape) = native_optional_or_else_value_shape(receiver, &args[0], env, ctx)
     { return shape; }
+    if let Some(shape) = native_reference_stream_extremum_result_shape(expr, env, ctx) {
+        return shape;
+    }
     if let Some(shape) = native_stored_call_result_shape(expr, env, ctx) {
         return shape;
     }
@@ -2650,6 +2653,19 @@ fn specialize_selected_call_return_shape(
 
 pub(crate) fn native_cursor_shape_with_element(owner:&str, child:RustSlotShape)->RustSlotShape {
     crate::shape_projection::native_cursor_shape_with_element(owner,child)
+}
+
+/// Reuse the selected stream producer's physical Optional payload. Nominal
+/// Stream<Integer> metadata alone cannot recover a scalarized map's i32 slot.
+/// The stream planner owns namespace/backend admission and exact stage types.
+fn native_reference_stream_extremum_result_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { name, args, .. } = expr else { return None; };
+    if !matches!(name.as_str(), "min" | "max") || args.len() != 1 { return None; }
+    let plan = crate::stream::build_stream_plan_with_shape_context(expr, env, ctx, ctx.facts?)?;
+    if !matches!(plan.terminal(), crate::stream::StreamTerminal::ComparatorExtremum { .. }) { return None; }
+    Some(plan.actual().clone().into_slot_shape())
 }
 
 /// Optional.get clones the contained canonical Java reference. It returns an
@@ -5817,3 +5833,40 @@ mod field_binding_publication_contracts {
 #[cfg(test)]
 #[path = "expr_shape_source_result_tests.rs"]
 mod source_result_header_contracts;
+
+#[cfg(test)]
+mod comparator_optional_producer_contracts {
+    use super::*;
+    #[test]
+    fn mapped_reference_extremum_consumer_keeps_physical_scalar_payload() {
+        let facts = FactSet::default();
+        let mut env = ShapeEnv::new();
+        env.insert_local("values", JavaType::Named { name: "java.util.List".into(), args: vec![JavaType::String] });
+        let expression = crate::parser::parse_expr("values.stream().map(text -> text.length()).max(Integer::compareTo)");
+        let context = ExprShapeContext::new(None, None, Some(&facts));
+        let producer = native_reference_stream_extremum_result_shape(&expression, &env, context)
+            .expect("selected native mapped reference-stream producer");
+        assert!(matches!(&producer.java_ty, JavaType::Named { name, args }
+            if name == "java.util.Optional" && args == &[JavaType::Primitive(crate::java_ir::PrimitiveType::Int)]), "{producer:?}");
+        assert_eq!(producer.nominal_java_type(), &JavaType::Named {
+            name: "java.util.Optional".into(), args: vec![JavaType::Named {
+                name: "java.lang.Integer".into(), args: vec![],
+            }],
+        }, "reference-stream result keeps its Java boxed descriptor separately from the physical scalar");
+        let value = native_optional_get_value_shape(&expression, &env, context).unwrap();
+        assert_eq!(value.java_ty, JavaType::Primitive(crate::java_ir::PrimitiveType::Int),
+            "the actual mapper yields a scalar; nominal Integer metadata cannot replace it with a boxed payload");
+        assert_eq!(value.ownership, OwnershipShape::Owned);
+    }
+    #[test]
+    fn source_or_primitive_extremum_cannot_publish_reference_optional_payload() {
+        let facts = FactSet::default();
+        for owner in ["example.Stream", "java.util.stream.IntStream"] {
+            let mut env = ShapeEnv::new();
+            env.insert_local("values", JavaType::Named { name: owner.into(), args: vec![] });
+            let expression = crate::parser::parse_expr("values.max(Integer::compareTo)");
+            assert!(native_reference_stream_extremum_result_shape(&expression, &env,
+                ExprShapeContext::new(None, None, Some(&facts))).is_none(), "{owner}");
+        }
+    }
+}

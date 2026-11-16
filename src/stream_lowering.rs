@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "stream_comparator_extremum_tests.rs"]
+mod comparator_extremum_contracts;
+
 use crate::call_plan::{
     native_java_instance_receiver_type_hint, plan_native_java_static_owner_call_with_facts as plan_native_java_static_owner_call,
     resolved_call_arg_target_type,
@@ -106,6 +110,7 @@ pub struct StreamRenderContext<'a> {
     propagate_java_exceptions: bool,
     single_use_owned_input: bool,
     representations: Option<&'a crate::representation::RepresentationPlan>,
+    comparator_lowering: Option<crate::lower::StreamComparatorLoweringContext<'a>>,
 }
 
 impl<'a> StreamRenderContext<'a> {
@@ -122,6 +127,7 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions: false,
             single_use_owned_input: false,
             representations: None,
+            comparator_lowering: None,
         }
     }
 
@@ -138,6 +144,7 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions: false,
             single_use_owned_input: false,
             representations: None,
+            comparator_lowering: None,
         }
     }
 
@@ -162,6 +169,7 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions,
             single_use_owned_input: false,
             representations: None,
+            comparator_lowering: None,
         }
     }
 
@@ -187,6 +195,7 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions,
             single_use_owned_input: false,
             representations: None,
+            comparator_lowering: None,
         }
     }
 
@@ -203,6 +212,7 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions: false,
             single_use_owned_input: false,
             representations: None,
+            comparator_lowering: None,
         }
     }
 
@@ -222,7 +232,13 @@ impl<'a> StreamRenderContext<'a> {
             propagate_java_exceptions: self.propagate_java_exceptions,
             single_use_owned_input: self.single_use_owned_input,
             representations: self.representations,
+            comparator_lowering: self.comparator_lowering,
         }
+    }
+
+    pub(crate) fn with_comparator_lowering(mut self, context: crate::lower::StreamComparatorLoweringContext<'a>) -> Self {
+        self.comparator_lowering = Some(context);
+        self
     }
 
     pub(crate) fn with_local_shapes(mut self, locals: &'a [LocalPlan]) -> Self {
@@ -1695,6 +1711,121 @@ pub(crate) fn render_stream_plan_with_optional_sequence_context(
     None
 }
 
+// Extrema callbacks are evaluated before the traversal is taken. The callback
+// lends exact element slots; any Java by-value callback input uses the ordinary
+// slot conversion (a header copy, never a detached payload snapshot).
+fn comparator_owned_input(value: RustExpr, element: &RustSlotShape, facts: &FactSet) -> RustExpr {
+    let mut borrowed = element.clone();
+    borrowed.ownership = OwnershipShape::SharedBorrow;
+    borrowed.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let mut owned = element.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let plan = plan_lowered_slot_conversion(&LoweredType::Slot(Box::new(borrowed)), Slot::Argument(owned), facts);
+    apply_lowered_slot_conversion_to_expr(value, &plan)
+}
+
+#[cfg(test)]
+#[path = "stream_null_comparator_tests.rs"]
+mod null_comparator_contracts;
+
+fn selected_null_stream_comparator(expr:&Expr,env:&ShapeEnv,facts:&FactSet)->bool{
+    match expr {
+        Expr::Literal(Literal::Null)=>true,
+        Expr::Cast{ty,expr}=>{
+            let JavaType::Named{name,args}=crate::types::without_nullable(ty)else{return false;};
+            if args.len()!=1 || env.type_env().is_type_parameter_name(name)
+                || crate::call_plan::java_type_owner_is_parsed_source(name,env.type_env(),facts)
+                || crate::stdlib::native_functional_owner(name)!="Comparator"
+                || crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(ty).is_none(){return false;}
+            selected_null_stream_comparator(expr,env,facts)
+        },_=>false,
+    }
+}
+
+fn stream_extremum_comparator(comparator: &Expr, element: &RustSlotShape, ctx: StreamRenderContext<'_>) -> Option<RustExpr> {
+    let env = ctx.env?;
+    let facts = ctx.facts?;
+    let left = RustExpr::Var("__java_compare_left".into());
+    let right = RustExpr::Var("__java_compare_right".into());
+    // This callback is bound before the reduction call. Its dereferences and
+    // method calls therefore need the actual runtime item type immediately;
+    // Rust cannot defer method resolution until a later generic invocation.
+    let mut runtime_item = element.clone();
+    runtime_item.ownership = OwnershipShape::Owned;
+    runtime_item.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let item_type = if let Some(representations) = ctx.representations {
+        crate::slot_render::rust_type_for_slot_with_facts_and_representations(&runtime_item, facts, representations)
+    } else { rust_type_for_slot_with_facts(&runtime_item, facts) };
+    let borrowed_item = crate::rust_ir::RustType::Ref {
+        mutable: false, lifetime: None, inner: Box::new(item_type),
+    };
+    let params = ["__java_compare_left", "__java_compare_right"].into_iter()
+        .map(|name| RustClosureParam { pattern: name.into(), ty: Some(crate::emit::emit_type(&borrowed_item)) })
+        .collect::<Vec<_>>();
+    if let Some(body) = crate::lower::lower_native_boxed_compare_method_reference(comparator, element, left.clone(), right.clone(), env, facts) {
+        return Some(RustExpr::Closure { is_move: false, params, return_type: None, body: RustClosureBody::Expr(Box::new(body)) });
+    }
+    if let Some(context) = ctx.comparator_lowering
+        && let Some(callback) = context.lower_callback(comparator, element, env)
+    {
+        let invocation = function_call_projection(RustExpr::Var("__java_owned_comparator".into()), vec![comparator_owned_input(left, element, facts), comparator_owned_input(right, element, facts)]);
+        return Some(RustExpr::Block { stmts: vec![RustStmt::Let { mutable: true, name: "__java_owned_comparator".into(), ty: None, value: Some(callback) }], tail: Some(Box::new(RustExpr::Closure { is_move: true, params, return_type: None, body: RustClosureBody::Expr(Box::new(invocation)) })) });
+    }
+    // Compatibility render-only callers have no real enclosing LowerCtx;
+    // retain their existing expression-lambda subset without inventing one.
+    if let Some(lambda) = crate::stream::reduce_lambda_plan(comparator) {
+        let left_name = lambda.left_param_name(); let right_name = lambda.right_param_name();
+        let left_access = lambda.left_rust_param_name(); let right_access = lambda.right_rust_param_name();
+        let mut callback_env = env.clone();
+        let mut owned = element.clone(); owned.ownership = OwnershipShape::Owned;
+        callback_env.insert_param_shape_with_access_name_and_java_type(left_name, left_access, owned.clone(), owned.java_ty.clone());
+        callback_env.insert_param_shape_with_access_name_and_java_type(right_name, right_access, owned.clone(), owned.java_ty.clone());
+        let callback_ctx = StreamRenderContext { env: Some(&callback_env), propagate_java_exceptions: true, ..ctx };
+        let (prefix, mut locals, scoped_env) = emit_stream_lambda_prefix_stmts_and_locals(lambda.body(), left_name, left_access, callback_ctx, StreamLambdaValue::OwnedItem, Some(&owned))?;
+        locals.push(right_name);
+        let body_ctx = scoped_env.as_ref().map(|env| callback_ctx.with_env(env)).unwrap_or(callback_ctx);
+        let body = emit_stream_lambda_body_with_locals_prec(lambda.body().return_expr()?, left_name, left_access, StreamLambdaValue::OwnedItem, &locals, body_ctx, Some(&owned), 0, false)?.expr;
+        let mut stmts = vec![RustStmt::Let { mutable: false, name: left_access.into(), ty: None, value: Some(comparator_owned_input(left, element, facts)) }, RustStmt::Let { mutable: false, name: right_access.into(), ty: None, value: Some(comparator_owned_input(right, element, facts)) }];
+        stmts.extend(prefix);
+        return Some(RustExpr::Closure { is_move: false, params, return_type: None, body: RustClosureBody::Expr(Box::new(RustExpr::Block { stmts, tail: Some(Box::new(stream_callback_result_expr(body))) })) });
+    }
+    // A literal null is applicable to the selected Comparator descriptor. It
+    // throws now, even for an empty stream; the typed closure is unreachable.
+    if selected_null_stream_comparator(comparator,env,facts) {
+        let error = crate::exception_lowering::new_exception_expr("NullPointerException", rust_string_literal_projection("null stream comparator"));
+        let err = function_call_projection(RustExpr::generic_path(["Err"], vec![crate::rust_ir::RustType::Unit, crate::rust_ir::RustType::Named("JavaException".into())], None::<String>), vec![error]);
+        return Some(RustExpr::Block { stmts: vec![RustStmt::Expr(stream_result_boundary(err, ctx))], tail: Some(Box::new(RustExpr::Closure { is_move: false, params, return_type: None, body: RustClosureBody::Expr(Box::new(stream_callback_result_expr(RustExpr::Literal("0_i32".into())))) })) });
+    }
+    let ty = crate::types::infer_expr_type(comparator, env.type_env());
+    let required = crate::types::nullable_element_type(&ty).unwrap_or_else(|| ty.clone());
+    if !matches!(&required, JavaType::Named { name, .. } if crate::stdlib::native_functional_owner(name) == "Comparator")
+        || crate::effective_facts::EffectiveFacts::new(facts).native_functional_carrier(&required).is_none() { return None; }
+    let mut value = if let Some(context) = ctx.comparator_lowering {
+        context.lower_stored_value(comparator, env)?
+    } else {
+        emit_stream_lambda_body_with_locals_prec(comparator, "__java_unused_comparator", "__java_unused_comparator", StreamLambdaValue::OwnedItem, &[], ctx, None, 0, false)?.expr
+    };
+    if crate::types::nullable_element_type(&ty).is_some() {
+        value = stream_result_boundary(receiver_method_call_projection_exact(value, "ok_or_else", vec![RustExpr::Closure { is_move: false, params: vec![], return_type: None, body: RustClosureBody::Expr(Box::new(crate::exception_lowering::new_exception_expr("NullPointerException", rust_string_literal_projection("null stream comparator")))) }]), ctx);
+    }
+    let call = receiver_method_call_projection_exact(RustExpr::Var("__java_selected_comparator".into()), "compare_result", vec![comparator_owned_input(left, element, facts), comparator_owned_input(right, element, facts)]);
+    Some(RustExpr::Block { stmts: vec![RustStmt::Let { mutable: false, name: "__java_selected_comparator".into(), ty: None, value: Some(value) }], tail: Some(Box::new(RustExpr::Closure { is_move: true, params, return_type: None, body: RustClosureBody::Expr(Box::new(call)) })) })
+}
+
+fn render_comparator_extremum(receiver: RustExpr, maximum: bool, item: &RustSlotShape, borrowed: bool, fallible: bool, ctx: StreamRenderContext<'_>) -> Option<RustExpr> {
+    let facts = ctx.facts?;
+    let input = RustExpr::Var("__java_extremum_item".into());
+    let input = if fallible { propagate_result_projection(input) } else { input };
+    let input = if borrowed { comparator_owned_input(input, item, facts) } else { input };
+    let receiver = receiver_method_call_projection_exact(receiver, "map", vec![RustExpr::Closure { is_move: false, params: vec![RustClosureParam { pattern: "__java_extremum_item".into(), ty: None }], return_type: None, body: RustClosureBody::Expr(Box::new(stream_callback_result_expr(input))) }]);
+    let nullable = crate::types::nullable_element_type(&item.java_ty).is_some();
+    let null_test = RustExpr::Closure { is_move: false, params: vec![RustClosureParam { pattern: "__java_extremum_winner".into(), ty: None }], return_type: None, body: RustClosureBody::Expr(Box::new(if nullable { receiver_method_call_projection_exact(RustExpr::Var("__java_extremum_winner".into()), "is_none", vec![]) } else { RustExpr::Literal("false".into()) })) };
+    let result = function_call_projection(RustExpr::path(["java_stream_extremum_by_result"]), vec![receiver, RustExpr::Literal(maximum.to_string()), RustExpr::Var("__java_stream_compare".into()), null_test]);
+    let result = stream_result_boundary(result, ctx);
+    Some(if nullable { receiver_method_call_projection_exact(result, "flatten", vec![]) } else { result })
+}
+
 fn render_stream_plan_structured(
     plan: &StreamPlan<'_>,
     lowered_source: RustExpr,
@@ -1702,7 +1833,20 @@ fn render_stream_plan_structured(
     source_optional_sequence: bool,
     materialization_target: Option<&RustSlotShape>,
 ) -> Option<LoweredExpr> {
+    let produced_native_stream = lowered_source.recorded_slot_shape().is_some_and(|shape| {
+        let Some(facts) = ctx.facts else { return false; };
+        let JavaType::Named { name, .. } = crate::types::without_nullable(&shape.java_ty) else { return false; };
+        crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+            && crate::call_plan::native_reference_stream_default_backend(facts)
+            && !ctx.env.is_some_and(|env| crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), facts))
+    });
     let source = stream_source_range_projection(lowered_source, plan.source().range(), ctx);
+    let extremum_prefix = if let Some((comparator, element)) = plan.comparator_extremum_callback() {
+        let callback = stream_extremum_comparator(comparator, element, ctx)?;
+        Some(vec![RustStmt::Let { mutable: false, name: "__java_stream_source_before_comparator".into(), ty: None, value: Some(source.clone()) }, RustStmt::Let { mutable: true, name: "__java_stream_compare".into(), ty: None, value: Some(callback) }])
+    } else { None };
+    let source = if extremum_prefix.is_some() { RustExpr::Var("__java_stream_source_before_comparator".into()) } else { source };
+
     let retained_parent = ctx.env.zip(ctx.facts).and_then(|(env, facts)| {
         let parent = infer_expr_shape_with_context(
             plan.source().expr(),
@@ -1711,7 +1855,7 @@ fn render_stream_plan_structured(
         );
         crate::call_plan::retained_native_iteration_element_type(&parent, facts).map(|_| parent)
     });
-    let stored_stream = ctx.env.zip(ctx.facts).is_some_and(|(env, facts)| {
+    let stored_stream = produced_native_stream || ctx.env.zip(ctx.facts).is_some_and(|(env, facts)| {
         crate::stream::native_stored_stream_source(plan.source().expr(), env.type_env(), facts)
     });
     let checked_source = retained_parent.is_some() || stored_stream;
@@ -1847,6 +1991,7 @@ fn render_stream_plan_structured(
         &item_shape,
         materialization_target,
     );
+    let expr = if let Some(stmts) = extremum_prefix { RustExpr::Block { stmts, tail: Some(Box::new(expr)) } } else { expr };
     Some(LoweredExpr::new(expr, actual))
 }
 
@@ -2419,6 +2564,7 @@ fn render_stream_terminal_expr(
                 receiver, primitive,
             ))
         }
+        StreamTerminal::ComparatorExtremum { maximum, .. } => render_comparator_extremum(receiver, *maximum, item_shape, item_is_borrowed, item_is_result, ctx),
         StreamTerminal::PrimitiveExtremum { maximum } => {
             let JavaType::Primitive(primitive) = item_shape.java_ty else {
                 return None;
@@ -3009,6 +3155,9 @@ fn stream_terminal_actual_after_rendered_ops(
 ) -> LoweredType {
     if let Some(shape) = plan.fresh_primitive_array_result() {
         return LoweredType::Slot(Box::new(shape.clone()));
+    }
+    if matches!(plan.terminal(), StreamTerminal::ComparatorExtremum { .. }) {
+        return LoweredType::Slot(Box::new(crate::stream::stream_reference_extremum_result_shape(item_shape.clone())));
     }
     if matches!(plan.terminal(), StreamTerminal::FindFirst) {
         return LoweredType::Slot(Box::new(crate::stream::stream_find_first_result_shape(item_shape.clone())));

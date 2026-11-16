@@ -47067,6 +47067,7 @@ fn lower_binary_expr(
     let left_ty = numeric_operand_java_type(left, env, ctx);
     let right_ty = numeric_operand_java_type(right, env, ctx);
     let numeric_promotion = plan_numeric_binary_promotion(op, &left_ty, &right_ty);
+
     if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
         let shape_ctx = ctx.expr_shape_context();
         let left_shape = equality_operand_shape(left, env, ctx, shape_ctx);
@@ -53403,6 +53404,7 @@ fn lower_numeric_binary_operand(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     let numeric_ty = numeric_operand_java_type(expr, env, ctx);
+
     if let JavaType::Primitive(primitive) = &numeric_ty
         && let Some(value) = lower_sequence_get_call_expr_for_slot(
             expr,
@@ -61768,7 +61770,22 @@ fn lower_args_for_call_target_impl(
             .collect(),
         CallTargetPlan::NativeCollectionStatic {
             method: crate::call_plan::NativeCollectionStaticMethod::ArraysAsList,
-        } if arrays_as_list_args_contain_null_literal(args) => {
+        } if matches!(args,[Expr::Literal(Literal::Null)]) => {
+            // Untyped lone null selects Java's null Object[] varargs array,
+            // unlike (Integer)null, which is one nullable element.
+            // The factory must fail before creating any element storage. A
+            // typed absent element supplies only the unreachable Rust result
+            // type; the required-value boundary throws the Java array NPE.
+            let absent = value_shape(crate::types::nullable_java_type(JavaType::Named {
+                name: "java.lang.Object".into(), args: vec![],
+            }));
+            vec![typed_none_for_slot(&Slot::Argument(absent), ctx)
+                .map(|null| unwrap_required_java_value(null, ctx))
+                .unwrap_or_else(|| crate::unsupported::compile_error_expr("null varargs array has no selected null carrier"))]
+        }
+        CallTargetPlan::NativeCollectionStatic {
+            method: crate::call_plan::NativeCollectionStaticMethod::ArraysAsList,
+        } if arrays_as_list_args_contain_null_literal(args,env,ctx) => {
             lower_arrays_as_list_nullable_args(args, env, ctx)
         }
         CallTargetPlan::NativeCollectionStatic {
@@ -62120,38 +62137,38 @@ fn storage_wrapper_call_inner(expr: RustExpr, wrapper: &str) -> Option<RustExpr>
     args.pop()
 }
 
+#[cfg(test)]
+#[path = "lower_nullable_list_ingress_tests.rs"]
+mod nullable_list_ingress_contracts;
+
+fn arrays_as_list_selected_nullable_child(args:&[Expr],env:&ShapeEnv,ctx:LowerCtx)->JavaType{
+    let types=args.iter().map(|arg|{
+        let actual=infer_expr_shape_with_context(arg,env,ctx.expr_shape_context());
+        let mut ty=actual.java_ty;
+        if crate::types::is_null_reference_expression(arg)&&crate::types::nullable_element_type(&ty).is_none(){
+            ty=crate::types::nullable_java_type(ty);
+        }
+        ty
+    }).collect::<Vec<_>>();
+    crate::stdlib::arrays_as_list_element_type(&types)
+}
 fn lower_arrays_as_list_nullable_args(
-    args: &[Expr],
-    env: &ShapeEnv,
-    ctx: LowerCtx,
-) -> Vec<RustExpr> {
-    let element_ty = arrays_as_list_nullable_element_type(args, env)
-        .unwrap_or_else(|| JavaType::Unknown("Object".to_string()));
-    let element_ty = if let JavaType::Primitive(primitive) = element_ty {
-        crate::java_number_plan::numeric_wrapper_java_type(primitive).unwrap_or(JavaType::Primitive(primitive))
-    } else { element_ty };
-    let element_slot = argument_slot(value_shape(crate::types::optional_java_type(element_ty)));
-    args.iter()
-        .map(|arg| lower_expr_for_slot(arg, env, element_slot.clone(), ctx))
-        .collect()
+    args: &[Expr],env:&ShapeEnv,ctx:LowerCtx,
+)->Vec<RustExpr>{
+    let child=arrays_as_list_selected_nullable_child(args,env,ctx);
+    let mut shape=crate::shape_projection::storage_shape_for_java_type(ctx.representations,child);
+    crate::shape_projection::apply_owned_collection_value_projection(&mut shape);
+    args.iter().map(|arg|lower_argument_for_explicit_slot(arg,env,Slot::Argument(shape.clone()),ctx)).collect()
 }
-
-fn arrays_as_list_args_contain_null_literal(args: &[Expr]) -> bool {
-    args.iter()
-        .any(|arg| matches!(arg, Expr::Literal(Literal::Null)))
-}
-
-fn arrays_as_list_nullable_element_type(args: &[Expr], env: &ShapeEnv) -> Option<JavaType> {
-    args.iter()
-        .filter(|arg| !matches!(arg, Expr::Literal(Literal::Null)))
-        .map(|arg| crate::types::infer_expr_type(arg, env.type_env()))
-        .find_map(|ty| {
-            if matches!(ty, JavaType::Unknown(_)) {
-                None
-            } else {
-                Some(crate::types::optional_element_type(&ty).unwrap_or(ty))
-            }
-        })
+fn arrays_as_list_args_contain_null_literal(args:&[Expr],env:&ShapeEnv,ctx:LowerCtx)->bool{
+    // A single reference-array argument is the actual varargs array. Its
+    // nullable container check and backing identity belong to the array path.
+    if let [arg]=args {
+        let ty=crate::types::infer_expr_type(arg,env.type_env());
+        if matches!(crate::types::without_nullable(&ty),JavaType::Array(child)if !matches!(child.as_ref(),JavaType::Primitive(_))){return false;}
+    }
+    args.iter().any(|arg|crate::types::is_null_reference_expression(arg)
+        ||crate::types::nullable_element_type(&infer_expr_shape_with_context(arg,env,ctx.expr_shape_context()).java_ty).is_some())
 }
 
 fn lower_anonymous_argument_for_resolved_source_slot(
@@ -67044,6 +67061,61 @@ fn functional_interface_input_shapes_for_slot(
     crate::shape_projection::inline_native_functional_input_shapes(
         parent, ctx.facts, ctx.representations,
     )
+}
+
+/// Invoke a positively selected unbound boxed Integer comparator. Inputs
+/// are callback loans to the actual element carrier; no receiver is evaluated
+/// when the method reference is created. Null checks belong to invocation.
+pub(crate) fn lower_native_boxed_compare_method_reference(
+    comparator: &Expr, element: &RustSlotShape, left: RustExpr, right: RustExpr,
+    env: &ShapeEnv, facts: &FactSet,
+) -> Option<RustExpr> {
+    let Expr::MethodReference { target, method, receiver } = comparator else { return None; };
+    if crate::method_reference_plan::bound_method_reference_source(target, receiver.as_deref(), env).is_some() { return None; }
+    let crate::call_plan::NativeJavaInstanceMethod::PrimitiveCompareTo { source } =
+        crate::call_plan::native_boxed_compare_method_reference(target, method, env.type_env(), facts)?
+        else { return None; };
+    let logical = crate::types::without_nullable(&element.java_ty);
+    if !matches!(logical, JavaType::Primitive(PrimitiveType::Int))
+        && !matches!(logical, JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "Integer" | "java.lang.Integer")
+            && crate::effective_facts::EffectiveFacts::new(facts).native_boxed_number_primitive(logical) == Some(PrimitiveType::Int))
+    { return None; }
+    if element.native_allocation.shared() { return None; }
+    let mut actual = element.optional_element_type().map(|child|
+        crate::conversion_plan::optional_element_slot_shape(element, child)).unwrap_or_else(|| element.clone());
+    // Traversal materializes the canonical owning item before lending its
+    // callback reference. A source-read loan is not another payload layer in
+    // that callback ABI. Normalize the slot, never a rendered type spelling.
+    actual.ownership = OwnershipShape::Owned;
+    actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let physical = crate::slot_render::rust_type_for_slot_with_facts(&actual, facts);
+    let physical = crate::emit::emit_type(&physical);
+    let boxed = match physical.as_str() {
+        "JavaBoxedInteger" => true,
+        "i32" => false,
+        _ => return None,
+    };
+    let read = |name: &str| {
+        let reference = if element.optional_element_type().is_some() {
+            RustExpr::Raw(format!("{name}.as_ref().ok_or_else(|| JavaException::new(\"NullPointerException\", \"null Integer comparator operand\".to_string()))?"))
+        } else { RustExpr::Var(name.into()) };
+        if boxed {
+            // Reuse the same checked selected numeric-reference conversion
+            // as direct native unboxing; the wrapper's reference identity is
+            // unchanged outside this primitive-value demand.
+            let mut borrowed = actual.clone(); borrowed.ownership = OwnershipShape::SharedBorrow;
+            let target = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
+            let plan = crate::conversion_plan::shape_coercion_plan_with_facts(&borrowed, &target, facts);
+            crate::coercion::apply_shape_coercion_plan(reference, &plan)
+        } else { RustExpr::Unary { op: "*".into(), expr: Box::new(reference) } }
+    };
+    let comparison = crate::coercion::typed_primitive_compare_projection(
+        RustExpr::Var("__java_compare_left_value".into()), RustExpr::Var("__java_compare_right_value".into()), source);
+    let text = format!("(|| -> Result<i32, JavaException> {{ let __java_compare_left = {}; let __java_compare_right = {}; let __java_compare_left_value = {}; let __java_compare_right_value = {}; Ok({}) }})()",
+        crate::emit::emit_expr(&left), crate::emit::emit_expr(&right), crate::emit::emit_expr(&read("__java_compare_left")),
+        crate::emit::emit_expr(&read("__java_compare_right")), crate::emit::emit_expr(&comparison));
+    Some(RustExpr::Raw(text))
 }
 
 fn lower_typed_single_input_method_reference(
@@ -83651,6 +83723,129 @@ fn lower_retained_array_stream(
     ))
 }
 
+/// The stream renderer may lower a binary callback only with the actual
+/// enclosing lowering frame. This is not a reconstructed compatibility frame.
+#[cfg(test)]
+#[path = "lower_stream_reference_staging_tests.rs"]
+mod stream_reference_staging_contracts;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StreamComparatorLoweringContext<'a>(LowerCtx<'a>);
+
+impl StreamComparatorLoweringContext<'_> {
+    /// A selected native functional value owns a shared callback header.
+    /// Copy that actual header, never reconstruct its generic input schema.
+    pub(crate) fn lower_stored_value(self, comparator: &Expr, env: &ShapeEnv) -> Option<RustExpr> {
+        let ctx = self.0;
+        let actual = physical_call_value_shape(comparator, env, ctx);
+        let required = actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone());
+        let JavaType::Named { name, .. } = &required else { return None; };
+        let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+        let sam = effective.native_functional_carrier(&required)?;
+        if sam.method() != "compare" || sam.inputs().len() != 2
+            || crate::stdlib::native_functional_owner(name) != "Comparator"
+            || !effective.allows_platform_hierarchy_fallback(name)
+            || effective.external_rust_crate_mapping_pack_for_type(name).is_some()
+            || effective.external_crate_rust_type_name_for(name).is_some()
+        { return None; }
+        selected_stream_header_snapshot(comparator, &actual, "Comparator", env, ctx)
+    }
+
+    pub(crate) fn lower_callback(self, comparator: &Expr, element: &RustSlotShape, env: &ShapeEnv) -> Option<RustExpr> {
+        let ctx = self.0;
+        let mut element = element.clone();
+        element.ownership = OwnershipShape::Owned;
+        element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        let shape = crate::shape_projection::native_cursor_shape_with_element("java.util.Comparator", element);
+        let sam = crate::effective_facts::EffectiveFacts::new(ctx.facts).native_functional_carrier(&shape.java_ty)?;
+        if sam.method() != "compare" || functional_interface_input_shapes_for_slot(&shape, ctx)?.len() != 2 { return None; }
+        match comparator {
+            Expr::Lambda { params, .. } if params.len() == 2 => {},
+            Expr::MethodReference { target, method, receiver } => {
+                let nominal = callback_nominal_input_types(&shape, ctx)?;
+                // Reuse selected SOURCE invocation identity. Native Integer
+                // references have their separate typed admission path.
+                let selected = if let Some(source) = crate::method_reference_plan::bound_method_reference_source(target, receiver.as_deref(), env) {
+                    crate::resolve::resolve_source_call_with_types(Some(&source), method, &nominal,
+                        ctx.current_type.unwrap_or_default(), ctx.source_symbols, env.type_env(), ctx.facts)
+                } else {
+                    let mut inputs = nominal;
+                    if let Some(first) = inputs.first_mut() {
+                        if let Some(required) = crate::types::nullable_element_type(first) { *first = required; }
+                    }
+                    crate::resolve::resolve_source_method_reference_with_input_types(target, method, &inputs,
+                        ctx.current_type.unwrap_or_default(), ctx.source_symbols, env.type_env(), ctx.facts)
+                }?;
+                ctx.representations.current_source_owner_in_program(&selected.declaring_type, ctx.facts, ctx.support_local_type_program)?;
+            },
+            _ => return None,
+        }
+        // Both expression and full block lambdas use the ordinary callback
+        // liveness, capture/header and checked completion machinery. A block
+        // ending in throw naturally emits Err, with no invented success value.
+        Some(lower_functional_callback_with_contract(comparator, &shape, true, env, ctx))
+    }
+}
+
+/// Only the selected native runtime endpoint can certify this copy. Both
+/// JavaStream and Comparator Clone copy shared control state without T:Clone.
+fn selected_stream_header_snapshot(
+    expr: &Expr, actual: &RustSlotShape, runtime: &str, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let rust = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let endpoint = match &rust { RustType::Option(child) => child.as_ref(), _ => &rust };
+    if !matches!(endpoint, RustType::Generic { base, .. } if base == runtime) { return None; }
+    // Clone the complete selected header, including its outer Java-null
+    // carrier. A SharedBorrow argument slot can instead project Option<&T>.
+    let value = lower_argument_for_explicit_slot(
+        expr, env, Slot::BorrowedCarrier(actual.java_ty.clone()), ctx,
+    );
+    Some(RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(owned), function_call_projection(
+        RustExpr::raw_leaf(format!("<{} as std::clone::Clone>::clone", emit::emit_type(&rust))), vec![value],
+    )))
+}
+
+fn lower_extremum_source_snapshot(
+    plan: &StreamPlan<'_>, env: &ShapeEnv, ctx: LowerCtx, optional: bool,
+) -> (RustExpr, bool) {
+    let source = plan.source().expr();
+    let actual = physical_call_value_shape(source, env, ctx);
+    let stored = crate::stream::native_stored_stream_source(source, env.type_env(), ctx.facts);
+    let mut owned = actual.clone(); owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let rust = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let base = match &rust { RustType::Option(child) => child.as_ref(), _ => &rust };
+    let value = if stored && crate::call_plan::native_reference_stream_default_backend(ctx.facts) {
+        selected_stream_header_snapshot(source, &actual, "JavaStream", env, ctx)
+            .unwrap_or_else(|| crate::unsupported::compile_error_expr("selected native stream lacks its actual shared runtime header"))
+    } else if matches!(source, Expr::Var(_)) && !actual.native_allocation.shared()
+        && matches!(base, RustType::Vec(_) | RustType::Slice(_))
+    {
+        let value = lower_stream_source_expr(source, env, ctx);
+        if optional { receiver_method_call_projection_exact(value, "as_ref", vec![]) }
+        else { force_shared_borrow_projection(value) }
+    } else {
+        lower_argument_for_explicit_slot(source, env, Slot::Argument(owned), ctx)
+    };
+    if optional && !stored {
+        // Collection.stream (and array factory creation) dereferences its
+        // source before max's comparator is evaluated. Keep the carrier for
+        // the existing traversal path; only this pure presence check is early.
+        let name = "__java_stream_creation_source";
+        let check = unwrap_required_java_value(receiver_method_call_projection_exact(
+            RustExpr::Var(name.into()), "as_ref", vec![],
+        ), ctx);
+        return (RustExpr::Block { stmts: vec![
+            RustStmt::Let { mutable: false, name: name.into(), ty: None, value: Some(value) },
+            RustStmt::Expr(check),
+        ], tail: Some(Box::new(RustExpr::Var(name.into()))) }, optional);
+    }
+    (value, optional)
+}
+
 fn lower_stream_plan(
     plan: &StreamPlan<'_>,
     env: &ShapeEnv,
@@ -83659,10 +83854,10 @@ fn lower_stream_plan(
 ) -> Option<crate::coercion::LoweredExpr> {
     let source_optional_sequence = plan.source().optional_sequence()
         || lowered_stream_source_is_optional_sequence(plan.source().expr(), env, ctx);
-    render_stream_plan_with_optional_sequence_context(
-        plan,
-        lower_stream_source_expr(plan.source().expr(), env, ctx),
-        StreamRenderContext::new_with_facts_analysis_and_self_receiver(
+    let (source, source_optional_sequence) = if plan.comparator_extremum_callback().is_some() {
+        lower_extremum_source_snapshot(plan, env, ctx, source_optional_sequence)
+    } else { (lower_stream_source_expr(plan.source().expr(), env, ctx), source_optional_sequence) };
+    let render_context = StreamRenderContext::new_with_facts_analysis_and_self_receiver(
             env,
             ctx.facts,
             ctx.signatures,
@@ -83676,10 +83871,25 @@ fn lower_stream_plan(
             ctx.result_propagation_mode == ResultPropagationMode::Propagate,
         )
         .with_representations(ctx.representations)
-        .with_local_shapes(ctx.current_local_shapes),
-        source_optional_sequence,
-        materialization_target,
-    )
+        .with_comparator_lowering(StreamComparatorLoweringContext(ctx))
+        .with_local_shapes(ctx.current_local_shapes);
+    if let Some(rendered) = render_stream_plan_with_optional_sequence_context(
+        plan, source, render_context, source_optional_sequence, materialization_target,
+    ) { return Some(rendered); }
+    // A full ordinary pipeline can lower callbacks outside the restricted
+    // fused renderer. Its published physical Stream child, not its nominal
+    // generic return, owns the terminal's new input/result slots.
+    let receiver = plan.comparator_extremum_receiver()?;
+    if plan.ops().is_empty() || !crate::call_plan::native_reference_stream_default_backend(ctx.facts) { return None; }
+    let produced = lower_stream_expr(receiver, env, ctx)?;
+    let actual = produced.expr().recorded_slot_shape().cloned().or_else(|| match produced.actual() {
+        crate::conversion_plan::LoweredType::Slot(actual) => Some(actual.as_ref().clone()),
+        _ => None,
+    })?;
+    let opaque = plan.with_produced_comparator_source(&actual, ctx.facts, ctx.representations)?;
+    let source = RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(actual), produced.into_expr());
+    let optional = opaque.source().optional_sequence();
+    render_stream_plan_with_optional_sequence_context(&opaque, source, render_context, optional, materialization_target)
 }
 
 fn lowered_stream_source_is_optional_sequence(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
@@ -92644,6 +92854,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+
     if let Some(value)=source_class_views::refuse_slot(expr,env,&slot,ctx){return value;}
     // Assignment materialization owns its produced RESULT schema. Consume
     // the pair before a logical RHS/loan guess can adapt an actual storage
@@ -92677,6 +92888,17 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = lower_native_optional_factory(
         expr, slot_target_shape(&slot), env, ctx, refinements,
     ) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some(value) = lower_native_optional_or_else_expr(expr, env, ctx, refinements) {
+        // This selected operation already publishes its physical V result.
+        // Consume that pair before a generic external summary of Optional<T>
+        // can describe the same value as a scalar and skip real unboxing.
+        // The producer stages receiver/fallback once and owns Java null and
+        // checked effects; the ordinary slot plan owns the final conversion.
+        let Some(actual) = value.recorded_slot_shape().cloned() else {
+            return crate::unsupported::compile_error_expr("selected native Optional.orElse did not publish its produced value slot");
+        };
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Expr::New { ty, args, body: None, qualifier: None, .. } = expr
@@ -94925,6 +95147,7 @@ fn lower_expr_for_slot_with_refinements_impl(
             ty: "Box<dyn std::any::Any>".to_string(),
         };
     }
+
     if slot_conversion_is_representation_identity(&actual, &slot, ctx) {
         return make_java_null_expect_catchable_in_propagating_ctx(lowered_expr, ctx);
     }
@@ -95006,6 +95229,7 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return projected;
     }
+
     if slot_conversion_is_representation_identity(&actual, &slot, ctx) {
         return make_java_null_expect_catchable_in_propagating_ctx(lowered_expr, ctx);
     }
@@ -154763,3 +154987,93 @@ mod owned_optional_recovery_contracts;
 #[cfg(test)]
 #[path = "lower_nullable_carrier_borrow_tests.rs"]
 mod nullable_carrier_borrow_contracts;
+
+#[cfg(test)]
+mod native_integer_compare_reference_contracts {
+    use super::*;
+    #[test]
+    fn scalarized_integer_reference_callback_keeps_primitive_operand_contract() {
+        let env=ShapeEnv::default(); let facts=FactSet::default();
+        let reference=crate::parser::parse_expr("java.lang.Integer::compareTo");
+        for nullable in [false,true] {
+            let ty=JavaType::Primitive(PrimitiveType::Int);
+            let element=RustSlotShape::for_storage(if nullable {crate::types::nullable_java_type(ty)} else {ty});
+            let body=lower_native_boxed_compare_method_reference(&reference,&element,
+                RustExpr::Var("left".into()),RustExpr::Var("right".into()),&env,&facts).expect("selected scalarized boxed-Integer operation");
+            let rendered=crate::emit::emit_expr(&body);
+            assert!(!rendered.contains("primitive_value"),"scalar input is never a fake wrapper: {rendered}");
+            assert!(rendered.contains("java_primitive_compare_to"),"same overflow-free comparison kernel: {rendered}");
+            assert_eq!(rendered.matches("ok_or_else").count(),if nullable{2}else{0},"{rendered}");
+        }
+    }
+    #[test]
+    fn borrowed_source_item_uses_the_same_owned_runtime_integer_callback_contract() {
+        let env=ShapeEnv::default(); let facts=FactSet::default();
+        let reference=crate::parser::parse_expr("java.lang.Integer::compareTo");
+        for nullable in [false,true] {
+            let logical=JavaType::Named {name:"java.lang.Integer".into(),args:vec![]};
+            let owned=RustSlotShape::for_storage(if nullable {crate::types::nullable_java_type(logical)} else {logical});
+            let mut borrowed=owned.clone(); borrowed.ownership=OwnershipShape::SharedBorrow;
+            borrowed.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+            let invoke=|slot: &RustSlotShape| lower_native_boxed_compare_method_reference(&reference,slot,
+                RustExpr::Var("__java_compare_left".into()),RustExpr::Var("__java_compare_right".into()),&env,&facts)
+                .expect("selected owning terminal item remains valid for a borrowed SOURCE element slot");
+            let actual=crate::emit::emit_expr(&invoke(&borrowed));
+            assert_eq!(actual,crate::emit::emit_expr(&invoke(&owned)),"the runtime lends the same item header: {actual}");
+            assert_eq!(actual.matches("primitive_value()").count(),2,"{actual}");
+            assert_eq!(actual.matches("ok_or_else").count(),if nullable {2}else{0},"{actual}");
+            assert!(!actual.contains(".clone()"),"comparison borrows, it does not copy payloads: {actual}");
+        }
+    }
+    #[test]
+    fn unbound_integer_compare_invocation_checks_both_nullable_inputs_in_order() {
+        let env=ShapeEnv::default(); let facts=FactSet::default();
+        let reference=crate::parser::parse_expr("Integer::compareTo");
+        let element=RustSlotShape::for_storage(crate::types::nullable_java_type(JavaType::Named {name:"java.lang.Integer".into(),args:vec![]}));
+        let body=lower_native_boxed_compare_method_reference(&reference,&element,
+            RustExpr::Var("left".into()),RustExpr::Var("right".into()),&env,&facts).expect("selected native unbound comparator");
+        let rendered=crate::emit::emit_expr(&body);
+        assert!(rendered.contains("Result<i32, JavaException>"),"{rendered}");
+        assert!(rendered.find("left_value = ").unwrap()
+            < rendered.find("right_value = ").unwrap(),"{rendered}");
+        assert_eq!(rendered.matches("primitive_value()").count(),2,"actual retained boxes unbox only at comparison: {rendered}");
+        assert_eq!(rendered.matches("ok_or_else").count(),2,"each nullable operand demands its own invocation check: {rendered}");
+        assert_eq!(rendered.matches("let __java_compare_left = left;").count(),1);
+        assert_eq!(rendered.matches("let __java_compare_right = right;").count(),1);
+        assert!(!rendered.contains("Integer::compare"),"{rendered}");
+        assert!(!rendered.contains("left_value -"),"comparison must not overflow: {rendered}");
+        assert!(lower_native_boxed_compare_method_reference(&crate::parser::parse_expr("foreign.Integer::compareTo"),
+            &element,RustExpr::Var("left".into()),RustExpr::Var("right".into()),&env,&facts).is_none());
+    }
+}
+
+#[cfg(test)]
+mod optional_numeric_producer_consumer_contracts {
+    #[test]
+    fn selected_optional_numeric_call_stages_source_fallback_once_and_preserves_source_shadow() {
+        let translated=crate::translate_source("class OptionalNumericFallbackProbe { static int calls; static int fallback(){calls++;return 7;} static int read(java.util.Optional<Integer> value){return value.orElse(fallback());} }");
+        assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+        let owner=translated.rust.split("impl OptionalNumericFallbackProbe {").nth(1).expect("actual SOURCE owner");
+        let method=owner.split("pub fn read(").nth(1).expect("actual native Optional consumer");
+        let method=&method[..method.find("\n    }").unwrap()];
+        assert_eq!(method.matches("::fallback(").count(),1,"eager source fallback evaluates once: {method}");
+        assert!(method.contains("value_of("),"fallback crosses actual boxed payload ABI: {method}");
+        assert!(method.rsplit("unwrap_or").next().unwrap().contains("primitive_value()"),"primitive return consumes actual selected header: {method}");
+        let source=crate::translate_source("class Optional { int calls; int orElse(int fallback){calls++;return fallback;} } class SourceOptionalNumericProbe { static int read(Optional value){return value.orElse(7);} }");
+        assert!(!source.diagnostics.has_errors(),"{:?}",source.diagnostics);
+        let owner=source.rust.split("impl SourceOptionalNumericProbe {").nth(1).expect("actual SOURCE shadow consumer");
+        let method=owner.split("pub fn read(").nth(1).unwrap();let method=&method[..method.find("\n    }").unwrap()];
+        assert!(!method.contains("unwrap_or"),"SOURCE orElse remains the selected SOURCE method: {method}");
+        assert!(!method.contains("__java_optional_value"),"{method}");
+        assert!(method.contains("or_else"),"SOURCE body is still invoked: {method}");
+    }
+    #[test]
+    fn actual_boxed_optional_numeric_consumer_uses_published_producer_slot() {
+        let translated=crate::translate_source("import java.util.Arrays; class OptionalNumericGateProbe { static boolean run() { return Arrays.asList(Integer.MIN_VALUE,0,Integer.MAX_VALUE).stream().max(Integer::compareTo).orElse(7) != Integer.MAX_VALUE; } }");
+        assert!(!translated.diagnostics.has_errors(),"{:?}",translated.diagnostics);
+        let owner=translated.rust.split("impl OptionalNumericGateProbe {").nth(1).expect("actual SOURCE owner");
+        let method=owner.split("pub fn run(").nth(1).expect("actual SOURCE method");
+        let method=&method[..method.find("\n    }").unwrap()];
+        assert!(method.rsplit("unwrap_or").next().unwrap().contains("primitive_value()"),"actual boxed Optional numeric demand must unbox after selected fallback completion: {method}");
+    }
+}

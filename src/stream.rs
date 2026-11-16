@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "stream_source_factory_tests.rs"]
+mod source_factory_boundary_contracts;
+
 use crate::conversion_plan::LoweredType;
 use crate::conversion_plan::effective_stream_item_shape;
 use crate::expr_shape::{ExprShapeContext, ShapeEnv, infer_expr_shape_with_context};
@@ -16,8 +20,10 @@ pub struct StreamPlan<'a> {
     source: StreamSource<'a>,
     ops: Vec<StreamOp<'a>>,
     terminal: StreamTerminal<'a>,
+    comparator_receiver: Option<&'a Expr>,
     collection_empty_add_changes: bool,
     source_element: StreamElement,
+    terminal_element: StreamElement,
     actual: LoweredType,
     selected_element_may_be_null: bool,
     fresh_primitive_array: Option<RustSlotShape>,
@@ -70,7 +76,46 @@ impl<'a> StreamPlan<'a> {
     }
 
     pub(crate) fn find_first_may_throw_null_element(&self) -> bool {
-        matches!(self.terminal, StreamTerminal::FindFirst) && self.selected_element_may_be_null
+        matches!(self.terminal, StreamTerminal::FindFirst | StreamTerminal::ComparatorExtremum { .. }) && self.selected_element_may_be_null
+    }
+
+    pub(crate) fn comparator_extremum_callback(&self) -> Option<(&Expr, &RustSlotShape)> {
+        match self.terminal { StreamTerminal::ComparatorExtremum { comparator, .. } => Some((comparator, self.terminal_element.shape())), _ => None }
+    }
+
+    pub(crate) fn comparator_extremum_receiver(&self) -> Option<&'a Expr> {
+        self.comparator_receiver
+    }
+
+    /// Controlled publication after ordinary lowering produced the complete
+    /// native receiver. Its physical stored child, not Java's boxed nominal T,
+    /// owns the new terminal slot. This is an unfused fallback, not authority
+    /// to rewrite a SOURCE factory or invent a native backend.
+    pub(crate) fn with_produced_comparator_source(
+        &self, produced: &RustSlotShape, facts: &FactSet,
+        representations: &crate::representation::RepresentationPlan,
+    ) -> Option<StreamPlan<'a>> {
+        let receiver = self.comparator_receiver?;
+        let StreamTerminal::ComparatorExtremum { maximum, comparator } = self.terminal else { return None; };
+        if !crate::call_plan::native_reference_stream_default_backend(facts) { return None; }
+        let required = crate::types::without_nullable(&produced.java_ty);
+        if !matches!(required, JavaType::Named { name, args }
+            if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream" && args.len() == 1)
+            || crate::effective_facts::EffectiveFacts::new(facts).parsed_source_controls_native_carrier(required)
+        { return None; }
+        let mut stored = produced.clone(); stored.java_ty = required.clone();
+        let child = crate::shape_projection::native_collection_stored_child_shape(&stored, 0, facts, representations)?;
+        if matches!(crate::types::without_nullable(&child.java_ty), JavaType::Unknown(_) | JavaType::Void) { return None; }
+        let actual = LoweredType::Slot(Box::new(stream_reference_extremum_result_shape(child.clone())));
+        Some(StreamPlan {
+            source: StreamSource { expr: receiver, optional_sequence: crate::types::nullable_element_type(&produced.java_ty).is_some(),
+                iteration: StreamSourceIteration::OwnedValue, range: None },
+            ops: vec![], terminal: StreamTerminal::ComparatorExtremum { maximum, comparator },
+            comparator_receiver: Some(receiver), collection_empty_add_changes: true,
+            source_element: StreamElement::new(child.clone()), terminal_element: StreamElement::new(child.clone()),
+            actual, selected_element_may_be_null: crate::types::nullable_element_type(&child.java_ty).is_some(),
+            fresh_primitive_array: None, reference_array_unsupported: false,
+        })
     }
 
     pub fn actual(&self) -> &LoweredType {
@@ -208,6 +253,10 @@ pub enum StreamTerminal<'a> {
     Sum,
     PrimitiveExtremum {
         maximum: bool,
+    },
+    ComparatorExtremum {
+        maximum: bool,
+        comparator: &'a Expr,
     },
     Count,
     ForEach(LambdaPlan<'a>),
@@ -463,6 +512,9 @@ fn build_stream_plan_core<'a>(
         "min" | "max" if args.is_empty() => StreamTerminal::PrimitiveExtremum {
             maximum: name == "max",
         },
+        "min" | "max" if args.len() == 1 => StreamTerminal::ComparatorExtremum {
+            maximum: name == "max", comparator: &args[0],
+        },
         "count" if args.is_empty() => StreamTerminal::Count,
         "forEach" | "for_each" | "forEachOrdered" | "for_each_ordered" if args.len() == 1 => {
             StreamTerminal::ForEach(unary_lambda_plan(&args[0], true)?)
@@ -483,9 +535,34 @@ fn build_stream_plan_core<'a>(
         }
         _ => return None,
     };
+    // Comparator extrema belong to reference Stream, even when map scalarizes
+    // its boxed element. A primitive stream or a SOURCE lookalike has no grant.
+    if matches!(terminal, StreamTerminal::ComparatorExtremum { .. }) {
+        let selected_reference = match expr {
+            Expr::Call { resolved: Some(call), .. } => call.kind == crate::java_ir::CallKind::Instance
+                && crate::stdlib::canonical_external_receiver_type_key(&call.declaring_type) == "Stream"
+                && !crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts),
+            _ => false,
+        };
+        let receiver_ty = crate::types::infer_expr_type(receiver, env);
+        let receiver_ty = crate::types::optional_element_type(&receiver_ty).unwrap_or(receiver_ty);
+        let typed_reference = matches!(&receiver_ty, JavaType::Named { name, .. }
+            if crate::stdlib::canonical_external_receiver_type_key(name) == "Stream"
+                && !crate::call_plan::java_type_owner_is_parsed_source(name, env, facts));
+        if !(selected_reference || typed_reference)
+            || stream_call_is_source_implementation(expr, env, facts)
+            || !crate::call_plan::native_reference_stream_operation_backend(
+                name,
+                &crate::call_plan::native_reference_stream_argument_types(name, args, env),
+                facts,
+            )
+        {
+            return None;
+        }
+    }
     let chain_root = receiver;
     let source_spec = receiver_source_spec(chain_root)
-        .filter(|_| !stream_chain_has_source_call(chain_root, env, facts));
+        .filter(|spec| !stream_chain_has_source_operation(chain_root, spec.expr, env, facts));
     let stored_stream =
         source_spec.is_none() && native_stored_stream_source(chain_root, env, facts);
     let source_spec = source_spec.or_else(|| {
@@ -561,31 +638,50 @@ fn build_stream_plan_core<'a>(
             range: source_spec.range,
         },
         ops,
+        comparator_receiver: matches!(terminal, StreamTerminal::ComparatorExtremum { .. }).then_some(receiver.as_ref()),
         terminal,
         collection_empty_add_changes,
         selected_element_may_be_null: crate::types::nullable_element_type(&current_shape.java_ty).is_some(),
         source_element: StreamElement::new(source_shape),
+        terminal_element: StreamElement::new(current_shape),
         actual,
         fresh_primitive_array,
         reference_array_unsupported,
     })
 }
 
-// A source factory may return a genuine native stream. That makes its RESULT
-// a native stream, never its source-controlled body a spelling-based array
-// factory. Keep the complete call as a stored root so normal lowering runs it.
-fn stream_chain_has_source_call(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
+// The selected SOURCE declaration owns its body. Its result may still be
+// the ordinary receiver/source of a later native stream operation.
+fn stream_call_is_source_implementation(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
     let Expr::Call { receiver, name, resolved, .. } = expr else { return false; };
-    if resolved.as_ref().is_some_and(|call|
-        crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts)) {
-        return true;
+    resolved.as_ref().is_some_and(|call|
+        crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, env, facts))
+        || (matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "range" | "range_closed")
+            && matches!(receiver.as_deref(), Some(Expr::Var(owner))
+                if crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts)))
+}
+
+// Inspect only operations which the candidate plan would peel. The exact
+// source expression is lowered normally and must not lose a SOURCE getter's
+// call, effects, null checks or returned header. A SOURCE-controlled peeled
+// operation instead falls back to the complete native-stream result root.
+fn stream_chain_has_source_operation(expr: &Expr, source: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
+    if std::ptr::eq(expr, source) {
+        // Range factories are themselves synthesized by the stream plan,
+        // rather than lowered as an ordinary collection source expression.
+        return matches!(expr, Expr::Call { name, .. } if matches!(name.as_str(), "range" | "range_closed"))
+            && stream_call_is_source_implementation(expr, env, facts);
     }
-    if matches!(name.as_str(), "stream" | "parallelStream" | "parallel_stream" | "range" | "range_closed")
-        && receiver.as_deref().is_some_and(|owner| match owner {
-            Expr::Var(owner) => crate::call_plan::java_type_owner_is_parsed_source(owner, env, facts),
-            _ => false,
-        }) { return true; }
-    receiver.as_deref().is_some_and(|receiver| stream_chain_has_source_call(receiver, env, facts))
+    if stream_call_is_source_implementation(expr, env, facts) { return true; }
+    // Arrays.stream's selected source is an argument, not its static owner
+    // receiver. Its exact factory admission is shared with call planning.
+    if crate::call_plan::native_arrays_stream_factory_source(expr, env, facts)
+        .is_some_and(|argument| std::ptr::eq(argument, source))
+    { return false; }
+    match expr {
+        Expr::Call { receiver: Some(receiver), .. } => stream_chain_has_source_operation(receiver, source, env, facts),
+        _ => true, // a mismatching source cut grants no peeling authority
+    }
 }
 
 pub(crate) fn native_stored_stream_source(expr: &Expr, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -1038,7 +1134,7 @@ fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPla
     }
 }
 
-fn reduce_lambda_plan(lambda: &Expr) -> Option<ReduceLambdaPlan<'_>> {
+pub(crate) fn reduce_lambda_plan(lambda: &Expr) -> Option<ReduceLambdaPlan<'_>> {
     match lambda {
         Expr::Lambda { params, body } if params.len() == 2 => {
             let body = match body {
@@ -1426,10 +1522,32 @@ pub fn stream_terminal_actual(
         StreamTerminal::Join { .. } => LoweredType::from_java(JavaType::String),
         StreamTerminal::ToArray => stream_collect_actual(element_shape),
         StreamTerminal::FindFirst => LoweredType::Slot(Box::new(stream_find_first_result_shape(element_shape))),
+        StreamTerminal::ComparatorExtremum { .. } => LoweredType::Slot(Box::new(stream_reference_extremum_result_shape(element_shape))),
         StreamTerminal::AnyMatch(_) | StreamTerminal::AllMatch(_) => {
             LoweredType::from_java(JavaType::Primitive(PrimitiveType::Boolean))
         }
     }
+}
+
+/// Reference extrema retain the exact selected element carrier, never OptionalInt.
+pub(crate) fn stream_reference_extremum_result_shape(mut element: RustSlotShape) -> RustSlotShape {
+    // Reference Stream's generic result boxes a primitive mapper result in the
+    // Java descriptor even when its selected physical slot stays scalar.
+    if let JavaType::Primitive(primitive) = crate::types::without_nullable(element.nominal_java_type()) {
+        let nominal = crate::java_number_plan::numeric_wrapper_java_type(*primitive)
+            .or_else(|| match primitive {
+                PrimitiveType::Boolean => Some(JavaType::Named { name: "java.lang.Boolean".into(), args: vec![] }),
+                PrimitiveType::Char => Some(JavaType::Named { name: "java.lang.Character".into(), args: vec![] }),
+                _ => None,
+            });
+        if let Some(nominal) = nominal { element.retain_nominal_java_type(&nominal); }
+    }
+    if let Some(required) = crate::types::nullable_element_type(&element.java_ty) {
+        element.java_ty = required;
+    }
+    element.ownership = crate::slot_shape::OwnershipShape::Owned;
+    element.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    crate::expr_shape::native_cursor_shape_with_element("java.util.Optional", element)
 }
 
 /// A terminal returns a required genuine Optional object, including for an
@@ -1839,8 +1957,9 @@ mod owned_primitive_stream_plan_contracts {
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics.clone());
         let env = TypeEnv::new();
         let expression = crate::parser::parse_expr("Arrays.stream(values).distinct()");
-        assert!(stream_chain_has_source_call(&expression, &env, &resolved.facts));
-        assert!(!stream_chain_has_source_call(&expression, &env, &FactSet::default()));
+        let source = receiver_source_spec(&expression).expect("candidate native-shaped factory cut");
+        assert!(stream_chain_has_source_operation(&expression, source.expr, &env, &resolved.facts));
+        assert!(!stream_chain_has_source_operation(&expression, source.expr, &env, &FactSet::default()));
         let caller = resolved.program.types.iter().find(|owner| owner.name == "Caller").unwrap();
         let method = caller.members.iter().find_map(|member| match member { crate::java_ir::Member::Method(method) => Some(method), _ => None }).unwrap();
         let Stmt::Return(Some(terminal)) = &method.body.as_ref().unwrap().statements[0] else { panic!("actual source terminal"); };

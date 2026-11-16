@@ -2562,7 +2562,8 @@ fn block_has_unhandled_retained_stream(
             let mut found = thrown == "NullPointerException"
                 && ctx.facts().is_some_and(|facts| {
                     crate::stream::build_stream_plan_with_shape_context(expr, env, ctx, facts)
-                        .is_some_and(|plan| plan.find_first_may_throw_null_element())
+                        .is_some_and(|plan| plan.find_first_may_throw_null_element()
+                            || plan.comparator_extremum_callback().is_some())
                 });
             crate::stream_shape::visit_retained_stream_sources(
                 expr,
@@ -4403,6 +4404,42 @@ fn block_has_unhandled_nullable_callback_receiver(
             else {
                 return;
             };
+            if let Some((comparator, input)) = stream.comparator_extremum_callback()
+                && input.optional_element_type().is_some()
+            {
+                found |= match comparator {
+                    Expr::Lambda { params, body } => {
+                        let names = params.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
+                        match body {
+                            crate::java_ir::LambdaBody::Expr(value) => expr_has_nullable_receiver_deref(value, &names),
+                            crate::java_ir::LambdaBody::Block(block) => block_has_unhandled_nullable_receiver_deref(block, &names),
+                        }
+                    }
+                    Expr::MethodReference { target, method, receiver } => {
+                        // Binary references use one receiver plus one argument,
+                        // or two static arguments. The unary callback selector
+                        // probes different arities and cannot prove this cut.
+                        if crate::method_reference_plan::bound_method_reference_source(
+                            target, receiver.as_deref(), env,
+                        ).is_some() { false } else {
+                            let owner = env.type_env().static_type_alias(target).unwrap_or(target);
+                            let right = [input.java_ty.clone()];
+                            let both = [input.java_ty.clone(), input.java_ty.clone()];
+                            let unbound = signatures.method_signature_by_base_name_and_arg_types_with_facts(
+                                owner, method, &right, facts,
+                            ).is_some_and(|(_, plan)| plan.receiver() != crate::signature::ReceiverPlan::None);
+                            let static_call = signatures.method_signature_by_base_name_and_arg_types_with_facts(
+                                owner, method, &both, facts,
+                            ).is_some_and(|(_, plan)| plan.receiver() == crate::signature::ReceiverPlan::None);
+                            (unbound && !static_call)
+                                || crate::call_plan::native_boxed_compare_method_reference(
+                                    target, method, env.type_env(), facts,
+                                ).is_some()
+                        }
+                    }
+                    _ => false,
+                };
+            }
             stream.visit_consumed_callbacks(&mut |lambda, input| {
                 if input.optional_element_type().is_none() {
                     return;

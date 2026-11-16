@@ -1,3 +1,23 @@
+Current delivery checkpoint, 2026-11-17
+
+Active goal: complete Apache Commons CLI 1.9.0, all 26 production files. See
+docs/apache-commons-cli-delivery-goal.txt. Other Commons work remains backlog.
+The current stream/comparator/Optional batch compiles and passes 75 related
+contracts, 16 priority checks and five production regression hosts. Fresh full
+CLI still has 71 Rust errors, three invalid files and three reachable no-op
+calls; acceptance is incomplete. Bounded preservation passes 23/24 cases; one
+unsupported generic interface program also fails on the preceding Main and
+emits the same incompatible adapter. No runtime baseline pass is claimed.
+See docs/commons-cli-stream-checkpoint.txt for evidence and reproduction.
+Detailed current continuation state: .tmp/GOAL-CONTINUE-LATEST.txt and
+.tmp/CURRENT-CLI-DELIVERY.json. Preserve frozen A679 and its actual producer
+hashes; Main target/debug is not the recorded producer. The next planned CLI
+family is heterogeneous Object collection queries; Properties and reflection
+remain separate gaps. Keep all scratch, pinned inputs and generated bodies
+out of commits. The goal is active and incomplete.
+
+Earlier checkpoint history follows.
+
 2026-11-15 CURRENT CHECKPOINT — ORIGINAL SCOPES AND PARENT NAME AUTHORITY VERIFIED; ALL EIGHT ACTIVE.
 
 This batch promotes exactly 30 source paths over Main80a2d894: 28 updates and two additions, no deletions or dependency/runtime-asset changes. The source-only whitelist and before/after receipt are in .tmp/a573-a568-promotion-review. Candidate snapshot documents were excluded; these current notes preserve the historical record below. Scratch, generated bodies and pinned corpora are not commit inputs.

@@ -1,0 +1,61 @@
+Commons CLI stream checkpoint, 2026-11-17
+
+The active delivery goal is complete Apache Commons CLI 1.9.0, all 26 untouched
+production files at 698b238276c0e22e97e4aec703a0b00201d29666. Other Commons
+libraries remain backlog. Full acceptance has not been achieved.
+
+This batch adds native reference-stream comparator min/max with constant-space
+checked traversal, first-winner identity, null-comparator/selected-null rules,
+and preserved stream consumption. It reuses ordinary callback lowering when
+fusion cannot express SOURCE mapper calls. Actual produced slots govern
+Optional consumers and numeric unboxing. Source/comparator staging borrows
+plain collections and copies canonical shared headers; collection creation and
+stored-stream receiver null checks keep their distinct Java evaluation order.
+Nullable collection metadata retains actual nullable carriers and exact native
+import identity, with SOURCE, binder, ambiguity and provider vetoes.
+
+Verified frozen source A679:
+* Translator normal OPT1 build and focused libtest build pass.
+* 16 priority and 75 related contract tests pass, no ignored cases.
+* Five production hosts / six named cases pass, with independent original Java
+  checks where provided and complete generated guest compilation. These cover
+  SOURCE getter counts, null ordering, comparator lifecycle/errors/identity,
+  primitive extrema and existing callback capture boundaries.
+* Bounded preservation: 23 of 24 cases pass across 12 maintained targets.
+  imported_source_interface_stream_keeps_generic_elements_over_external_metadata
+  remains FAIL. The unchanged program also fails compilation with the original
+  Main producer (two T:Clone errors); both generated versions contain the exact
+  same incompatible Words.values interface adapter. Main runtime never ran,
+  so runtime equivalence is not claimed and the test is not waived or changed.
+* All standalone libtest hosts use RUST_MIN_STACK=8388608. Source and actual
+  CLI/regular-rlib hashes are guarded around generation; all children are reaped.
+
+Fresh full CLI measurement: original javac and all 26 generated modules succeed;
+zero generation/parse/unsupported/stubbed-constant failures. Rust errors fall
+from 73 to 71. Three invalid-pattern files and three reachable no-op calls remain.
+The actual HelpFormatter.determine_max_since_length body now invokes the native
+extremum kernel, retains one getOptions and both original getSince occurrences,
+and uses ordinary mapper lowering. This is partial progress, not CLI acceptance.
+
+Reproduce focused production checks with the repository's maintained harnesses:
+  RUST_MIN_STACK=8388608 cargo test --locked \
+    --test cli_comparator_extrema_contracts \
+    --test cli_source_produced_stream_contracts \
+    --test cli_stream_source_staging_contracts \
+    --test stream_primitive_extrema --test comparator_capture_boundaries
+
+The full corpus runner remains scripts/run-apache-commons-corpus.py; the existing
+boundary oracle is original-Java-only until a full generated CLI crate can run.
+Do not count historical measurements or the scratch Since oracle as Rust parity.
+
+Detailed local evidence is retained in .tmp/a679-cli-native-collection-alias-identity/
+(RESULT receipts under priority-r1, contracts-r1, production-r1, preservation-r1,
+normal-r1; BASELINE-RESULT.json; HELPFORMATTER-AFTER-BATCH-READ-ONLY.json;
+INTERFACE-BASELINE-ADAPTER-COMPARISON.json). A681/A682 preserve the independent
+Main comparison. These scratch trees and pinned inputs are excluded from commits.
+
+Next coherent family: Options.requiredOpts heterogeneous Object queries and
+raw/wildcard collection slots. Reuse canonical erased headers and existing
+JavaObjectEqualsQuery instead of blanket JavaMapKey or payload Clone. Properties
+and reflection are separate known gaps. Preserve the full CLI scope and prove
+all remaining gates before completing the goal.

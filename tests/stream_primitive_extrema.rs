@@ -73,19 +73,19 @@ class Use {
             tests: r#"
 #[test]
 fn extrema_and_empty_results() {
-    assert_eq!(Use::maximum(), 4);
-    assert_eq!(Use::minimum(), 1);
-    assert_eq!(Use::large(), 7000000000);
-    assert_eq!(Use::mapped_long(), 1);
-    assert_eq!(Use::fractional(), -0.75);
-    assert_eq!(Use::empty_default(), 7);
-    assert!(!Use::empty_present());
-    assert_eq!(Use::empty_throws(), 11);
-    assert_eq!(Use::empty_identity(), 7);
-    assert_eq!(Use::negative_zero().to_bits(), 1u64 << 63);
-    assert_eq!(Use::positive_zero().to_bits(), 0);
-    assert!(Use::nan_minimum().is_nan());
-    assert!(Use::nan_maximum().is_nan());
+    assert_eq!(Use::maximum().unwrap(), 4);
+    assert_eq!(Use::minimum().unwrap(), 1);
+    assert_eq!(Use::large().unwrap(), 7000000000);
+    assert_eq!(Use::mapped_long().unwrap(), 1);
+    assert_eq!(Use::fractional().unwrap(), -0.75);
+    assert_eq!(Use::empty_default().unwrap(), 7);
+    assert!(!Use::empty_present().unwrap());
+    assert_eq!(Use::empty_throws().unwrap(), 11);
+    assert_eq!(Use::empty_identity().unwrap(), 7);
+    assert_eq!(Use::negative_zero().unwrap().to_bits(), 1u64 << 63);
+    assert_eq!(Use::positive_zero().unwrap().to_bits(), 0);
+    assert!(Use::nan_minimum().unwrap().is_nan());
+    assert!(Use::nan_maximum().unwrap().is_nan());
 }
 "#,
         }],

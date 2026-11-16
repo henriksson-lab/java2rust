@@ -985,6 +985,10 @@ impl NativeCollectionStaticMethod {
             Self::EnumSetOf => index < args.len(),
             Self::EnumSetAllOf => index == 0,
             Self::ArraysAsList if index == 0 && args.len() == 1 => {
+                // A single untyped null selects the varargs reference-array
+                // formal, not one nullable Integer/Object element. Cast null
+                // elements retain their own descriptor and are handled below.
+                if matches!(&args[0], Expr::Literal(crate::java_ir::Literal::Null)) { return true; }
                 let ty = infer_expr_type(&args[0], types);
                 matches!(crate::types::optional_element_type(&ty).unwrap_or(ty),
                     JavaType::Array(element) if !matches!(element.as_ref(), JavaType::Primitive(_)))
@@ -1064,6 +1068,9 @@ pub enum NativeJavaInstanceMethod {
         source: PrimitiveType,
     },
     PrimitiveCompareTo {
+        source: PrimitiveType,
+    },
+    BoxedPrimitiveCompareTo {
         source: PrimitiveType,
     },
     DecimalFormatFormat,
@@ -1772,7 +1779,7 @@ pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<Lowe
             PrimitiveType::Int,
         ))),
         CallTargetPlan::NativeJavaInstance {
-            method: NativeJavaInstanceMethod::PrimitiveCompareTo { .. },
+            method: NativeJavaInstanceMethod::PrimitiveCompareTo { .. } | NativeJavaInstanceMethod::BoxedPrimitiveCompareTo { .. },
             ..
         } => Some(LoweredType::from_java(JavaType::Primitive(
             PrimitiveType::Int,
@@ -4032,6 +4039,20 @@ fn native_utility_static_owner(
         && (types.scoped_type_prefix_bindings().is_some() || !static_type_alias_shadows_native_owner(&written_owner,native_owner,types))).then_some(())
 }
 
+/// The selected array argument is the source cut of an Arrays.stream factory.
+/// Keep namespace and SOURCE ownership selection shared with other utilities;
+/// this witness alone does not choose an element representation or backend.
+pub(crate) fn native_arrays_stream_factory_source<'a>(
+    expr: &'a Expr,
+    types: &TypeEnv,
+    facts: &FactSet,
+) -> Option<&'a Expr> {
+    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
+    if name != "stream" || !matches!(args.len(), 1 | 3) { return None; }
+    native_utility_static_owner(receiver.as_deref(), resolved.as_ref(), types, facts, "Arrays")?;
+    args.first()
+}
+
 /// Default reference-stream runtime authority, shared by shape, retained
 /// result storage and the generator terminal. Explicit provider contracts do
 /// not acquire the built-in implementation merely from a Java owner spelling.
@@ -4059,7 +4080,8 @@ pub(crate) fn native_reference_stream_argument_types(method:&str,args:&[Expr],ty
         // remains the separate array/callback proof and physical slot plan.
         if matches!(arg,Expr::Lambda{..}|Expr::MethodReference{..}|Expr::Literal(crate::java_ir::Literal::Null)){
             let formal=match method{"toArray"|"to_array"=>Some("java.util.function.IntFunction"),
-                "map"=>Some("java.util.function.Function"),"filter"=>Some("java.util.function.Predicate"),_=>None};
+                "map"=>Some("java.util.function.Function"),"filter"=>Some("java.util.function.Predicate"),
+                "max"|"min"=>Some("java.util.Comparator"),_=>None};
             if let Some(name)=formal{return JavaType::Named{name:name.into(),args:vec![]};}
         }
         crate::types::infer_expr_type(arg,types)
@@ -6336,15 +6358,16 @@ fn plan_native_java_receiver_call<'a>(
         }
         (JavaType::Named { name, .. } | JavaType::Unknown(name), "compareTo" | "compare_to")
             if arg_count == 1
-                && crate::stdlib::boxed_primitive_type(name.rsplit('.').next().unwrap_or(name))
-                    .is_some() =>
+                && !name.contains('$')
+                && (crate::stdlib::boxed_primitive_type(name).is_some()
+                    || name.strip_prefix("java.lang.").and_then(crate::stdlib::boxed_primitive_type).is_some())
+                && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name) =>
         {
-            NativeJavaInstanceMethod::PrimitiveCompareTo {
-                source: crate::stdlib::boxed_primitive_type(
-                    name.rsplit('.').next().unwrap_or(name),
-                )
-                .expect("checked boxed primitive compareTo owner"),
-            }
+            let source = crate::stdlib::boxed_primitive_type(name.strip_prefix("java.lang.").unwrap_or(name))
+                .expect("selected native boxed primitive compareTo owner");
+            if crate::java_number_plan::numeric_wrapper_rust_name(source).is_some() {
+                NativeJavaInstanceMethod::BoxedPrimitiveCompareTo { source }
+            } else { NativeJavaInstanceMethod::PrimitiveCompareTo { source } }
         }
         (JavaType::Named { name, .. }, "format")
             if arg_count == 1 && is_message_format_receiver(name) =>
@@ -6466,6 +6489,20 @@ pub(crate) fn native_java_instance_receiver_type_hint(
     arg_count: usize,
 ) -> Option<JavaType> {
     native_java_string_instance_method(name, arg_count).map(|_| JavaType::String)
+}
+
+/// Select the real JDK Integer instance operation for an unbound reference.
+/// Namespace selection and backend policy remain separate from Rust spelling.
+pub(crate) fn native_boxed_compare_method_reference(
+    target: &str, method: &str, types: &TypeEnv, facts: &FactSet,
+) -> Option<NativeJavaInstanceMethod> {
+    if !matches!(method, "compareTo" | "compare_to") { return None; }
+    let owner = native_static_namespace_owner(target, types, "Integer")?;
+    if !matches!(owner, "Integer" | "java.lang.Integer")
+        || java_type_owner_is_parsed_source(owner, types, facts)
+        || !initializer_native_static_default_backend(owner, "Integer", method, 1, facts)
+    { return None; }
+    Some(NativeJavaInstanceMethod::PrimitiveCompareTo { source: PrimitiveType::Int })
 }
 
 pub(crate) fn native_java_unbound_method_reference_receiver_type(target: &str) -> Option<JavaType> {
@@ -13544,3 +13581,73 @@ mod construction_native_physical_abi_contracts {
 #[cfg(test)]
 #[path = "call_plan_boxed_character_backend_tests.rs"]
 mod boxed_character_backend_override_contracts;
+
+#[cfg(test)]
+mod native_integer_compare_reference_contracts {
+    use super::*;
+    #[test]
+    fn selected_integer_unbound_compare_uses_native_instance_operation() {
+        let facts = FactSet::default(); let env = TypeEnv::default();
+        for owner in ["Integer", "java.lang.Integer"] {
+            for method in ["compareTo", "compare_to"] {
+                assert!(matches!(native_boxed_compare_method_reference(owner,method,&env,&facts),
+                    Some(NativeJavaInstanceMethod::PrimitiveCompareTo { source: PrimitiveType::Int })));
+            }
+        }
+        for owner in ["foreign.Integer", "Outer$Integer", "Long"] {
+            assert!(native_boxed_compare_method_reference(owner,"compareTo",&env,&facts).is_none());
+        }
+        let mut mapped = FactSet::default();
+        mapped.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.lang.Integer".into(), rust_type_name: "CustomInteger".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        assert!(native_boxed_compare_method_reference("java.lang.Integer","compareTo",&env,&mapped).is_none());
+        let mut direct = TypeEnv::default();
+        direct.insert_local("left", JavaType::Named { name:"java.lang.Integer".into(), args:vec![] });
+        assert!(matches!(plan_native_java_receiver_call(&Expr::Var("left".into()), "compareTo",1,None,&direct,&facts),
+            Some(CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::BoxedPrimitiveCompareTo { source: PrimitiveType::Int }, .. })));
+        direct.insert_local("foreign", JavaType::Named { name:"foreign.Integer".into(), args:vec![] });
+        assert!(plan_native_java_receiver_call(&Expr::Var("foreign".into()),"compareTo",1,None,&direct,&facts).is_none());
+        let mut env = env; env.insert_local("Integer", JavaType::Primitive(PrimitiveType::Int));
+        assert!(native_boxed_compare_method_reference("Integer","compareTo",&env,&facts).is_none());
+        let mut env = TypeEnv::default(); env.insert_type_param_declaration("Integer", None);
+        assert!(native_boxed_compare_method_reference("Integer","compareTo",&env,&facts).is_none());
+    }
+    #[test]
+    fn selected_integer_compare_preserves_parsed_source_owner() {
+        let parsed=crate::parser::parse_java_source("class Integer { int compareTo(Integer x) { return 7; } }");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(native_boxed_compare_method_reference("Integer","compareTo",&TypeEnv::default(),&resolved.facts).is_none());
+    }
+}
+
+#[cfg(test)]
+mod selected_arrays_as_list_null_contracts {
+    use super::*;
+    #[test]
+    fn selected_arrays_as_list_distinguishes_null_array_and_nullable_elements() {
+        let mut env=TypeEnv::default(); let facts=FactSet::default();
+        env.insert_local("references", JavaType::Array(Box::new(JavaType::Named { name:"java.lang.Integer".into(),args:vec![] })));
+        env.insert_local("primitives", JavaType::Array(Box::new(JavaType::Primitive(PrimitiveType::Int))));
+        let owner=crate::parser::parse_expr("java.util.Arrays");
+        let target=plan_native_collection_static_call(Some(&owner),"asList",None,&env,&facts).expect("actual selected native Arrays factory");
+        let CallTargetPlan::NativeCollectionStatic { method:NativeCollectionStaticMethod::ArraysAsList }=target else { panic!("Arrays.asList factory"); };
+        let method=NativeCollectionStaticMethod::ArraysAsList;
+        for (arguments, expected) in [
+            (vec![crate::parser::parse_expr("null")],true),
+            (vec![crate::parser::parse_expr("(Integer)null")],false),
+            (vec![crate::parser::parse_expr("null"),crate::parser::parse_expr("1")],false),
+            (vec![crate::parser::parse_expr("primitives")],false),
+            (vec![crate::parser::parse_expr("references")],true),
+        ] { assert_eq!(method.requires_nonnull_argument(0,&arguments,&env),expected,"{arguments:?}"); }
+        assert!(!method.requires_nonnull_argument(1,&[crate::parser::parse_expr("null")],&env));
+        let parsed=crate::parser::parse_java_source("class Arrays {static Object asList(Object value){return value;}}");
+        let resolved=crate::resolve::resolve_program(&parsed.program,parsed.diagnostics);
+        assert!(plan_native_collection_static_call(Some(&Expr::Var("Arrays".into())),"asList",None,&env,&resolved.facts).is_none(),"SOURCE namesake does not acquire native operand-null contract");
+    }
+}
+
+#[cfg(test)]
+#[path = "call_plan_arrays_stream_source_tests.rs"]
+mod selected_arrays_stream_source_contracts;

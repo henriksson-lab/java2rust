@@ -1,3 +1,7 @@
+#[cfg(test)]
+#[path = "nominal_reference_stream_tests.rs"]
+mod nominal_reference_stream_contracts;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::java_ir::{BinaryOp, Expr, JavaType, Literal, PrimitiveType, Stmt, WildcardBound};
@@ -594,6 +598,155 @@ pub(crate) fn unknown_unary_operand(operand: JavaType) -> JavaType {
     }
 }
 
+/// A null value through reference casts remains null. This syntax property
+/// grants neither TYPE binding nor native invocation authority.
+pub(crate) fn is_null_reference_expression(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(Literal::Null) => true,
+        Expr::Cast { ty, expr } if !matches!(ty, JavaType::Primitive(_) | JavaType::Void) => is_null_reference_expression(expr),
+        _ => false,
+    }
+}
+
+fn nominal_arrays_as_list_result(receiver: Option<&Expr>, args: &[Expr], env: &TypeEnv) -> Option<JavaType> {
+    let Expr::Var(owner) = receiver? else { return None; };
+    let selected = env.static_type_alias(owner).unwrap_or(owner);
+    let head = owner.split('.').next().unwrap_or(owner);
+    if !matches!(selected, "Arrays" | "java.util.Arrays") || env.is_type_parameter_name(head)
+        || env.local_type_prefix_blocks(head) || env.is_emitted_source_owner(selected)
+        || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(selected)
+            || matches!(scope.get(head), Some(None))
+            || scope.get(head).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+    { return None; }
+    let arguments = args.iter().map(|arg| {
+        let ty = infer_expr_type(arg, env);
+        if is_null_reference_expression(arg) { optional_java_type(ty) } else { ty }
+    }).collect::<Vec<_>>();
+    Some(JavaType::Named { name: "List".into(), args: vec![crate::stdlib::arrays_as_list_element_type(&arguments)] })
+}
+
+/// Nominal reference-stream results feed selected calls such as Optional.get.
+/// This grants no runtime/backend operation: those consumers still perform
+/// their native policy checks with the actual facts and selected namespace.
+fn nominal_reference_stream_receiver(receiver: &JavaType, env: &TypeEnv) -> Option<JavaType> {
+    let receiver = nullable_element_type(receiver).unwrap_or_else(|| receiver.clone());
+    let JavaType::Named { name, args } = &receiver else { return None; };
+    let selected = env.static_type_alias(name).unwrap_or(name);
+    if crate::stdlib::canonical_external_receiver_type_key(selected) != "Stream" || args.len() != 1 { return None; }
+    let head = name.split('.').next().unwrap_or(name);
+    if env.is_type_parameter_name(name) || env.is_type_parameter_name(head)
+        || env.local_type_prefix_blocks(head) || env.is_emitted_source_owner(selected)
+        || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(selected)
+            || matches!(scope.get(head), Some(None))
+            || scope.get(head).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+    { return None; }
+    Some(JavaType::Named { name: "java.util.stream.Stream".into(), args: args.clone() })
+}
+
+fn boxed_stream_mapper_result(result: JavaType) -> Option<JavaType> {
+    let owner = match result {
+        JavaType::Primitive(PrimitiveType::Boolean) => Some("Boolean"),
+        JavaType::Primitive(PrimitiveType::Byte) => Some("Byte"),
+        JavaType::Primitive(PrimitiveType::Short) => Some("Short"),
+        JavaType::Primitive(PrimitiveType::Char) => Some("Character"),
+        JavaType::Primitive(PrimitiveType::Int) => Some("Integer"),
+        JavaType::Primitive(PrimitiveType::Long) => Some("Long"),
+        JavaType::Primitive(PrimitiveType::Float) => Some("Float"),
+        JavaType::Primitive(PrimitiveType::Double) => Some("Double"),
+        JavaType::Void | JavaType::Unknown(_) => return None,
+        _ => None,
+    };
+    Some(match owner { Some(owner) => JavaType::Named { name: format!("java.lang.{owner}"), args: vec![] }, None => result })
+}
+
+/// Nominal-only endpoint identity for an already selected native reference
+/// stream mapper. This does not grant a boxing/runtime operation. In particular
+/// a SOURCE/binder/foreign Integer is not java.lang.Integer by its leaf name.
+fn nominal_stream_boxed_endpoint(ty: JavaType, env: &TypeEnv) -> JavaType {
+    if let JavaType::Nullable(inner) = ty {
+        return nullable_java_type(nominal_stream_boxed_endpoint(*inner, env));
+    }
+    let JavaType::Named { name, args } = &ty else { return ty; };
+    if !args.is_empty() { return ty; }
+    let selected = env.static_type_alias(name).unwrap_or(name);
+    let head = name.split('.').next().unwrap_or(name);
+    if env.is_type_parameter_name(name) || env.is_type_parameter_name(head)
+        || env.local_type_prefix_blocks(head) || env.is_emitted_source_owner(name)
+        || env.is_emitted_source_owner(selected)
+        || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(name)
+            || scope.is_source_owner(selected) || matches!(scope.get(head), Some(None))
+            || scope.get(head).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+    { return ty; }
+    let canonical = match selected {
+        "Boolean" | "java.lang.Boolean" => "java.lang.Boolean",
+        "Byte" | "java.lang.Byte" => "java.lang.Byte",
+        "Short" | "java.lang.Short" => "java.lang.Short",
+        "Character" | "java.lang.Character" => "java.lang.Character",
+        "Integer" | "java.lang.Integer" => "java.lang.Integer",
+        "Long" | "java.lang.Long" => "java.lang.Long",
+        "Float" | "java.lang.Float" => "java.lang.Float",
+        "Double" | "java.lang.Double" => "java.lang.Double",
+        _ => return ty,
+    };
+    if env.scoped_type_prefix_bindings().is_some_and(|scope|
+        scope.get(head).flatten().is_some_and(|owner| name.contains('.') || owner != canonical))
+    { return ty; }
+    JavaType::Named { name: canonical.into(), args: vec![] }
+}
+
+fn nominal_stream_mapper_value_type(expr: &Expr, env: &TypeEnv) -> JavaType {
+    match expr {
+        Expr::Ternary { then_expr, else_expr, .. } => common_type(
+            &nominal_stream_mapper_value_type(then_expr, env),
+            &nominal_stream_mapper_value_type(else_expr, env),
+        ),
+        Expr::Switch { cases, .. } => cases.iter()
+            .map(|case| nominal_stream_mapper_value_type(&case.value, env))
+            .reduce(|left, right| common_type(&left, &right))
+            .unwrap_or_else(|| JavaType::Unknown("stream mapper switch".into())),
+        _ => {
+            let ty = nominal_stream_boxed_endpoint(infer_expr_type(expr, env), env);
+            if is_null_reference_expression(expr) { nullable_java_type(ty) } else { ty }
+        }
+    }
+}
+
+fn nominal_reference_stream_map_result(receiver: &JavaType, mapper: &Expr, env: &TypeEnv) -> Option<JavaType> {
+    let JavaType::Named { args, .. } = nominal_reference_stream_receiver(receiver, env)? else { return None; };
+    let result = match mapper {
+        Expr::Lambda { params, body } if params.len() == 1 => {
+            // Java forbids redeclaring an enclosing local as a lambda
+            // parameter. A normalized parser name colliding with an existing
+            // local is therefore not proof of a distinct source binding.
+            if env.local_type(&params[0].source_name).is_some() { return None; }
+            let mut scoped = env.clone();
+            let input = generic_read_type(&args[0]);
+            scoped.insert_param(params[0].source_name.clone(), input.clone());
+            match body {
+                crate::java_ir::LambdaBody::Expr(body) => nominal_stream_mapper_value_type(body, &scoped),
+                crate::java_ir::LambdaBody::Block(body) => match body.statements.last()? {
+                    Stmt::Return(Some(value)) => nominal_stream_mapper_value_type(value, &scoped),
+                    _ => return None,
+                },
+            }
+        },
+        _ => {
+            let mapper = infer_expr_type(mapper, env);
+            let JavaType::Named { name, args } = without_nullable(&mapper) else { return None; };
+            let selected = env.static_type_alias(name).unwrap_or(name);
+            if !matches!(selected, "Function" | "java.util.function.Function") || args.len() != 2
+                || env.is_type_parameter_name(name) || env.local_type_prefix_blocks(name.split('.').next().unwrap_or(name))
+                || env.is_emitted_source_owner(selected)
+                || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(selected)
+                    || matches!(scope.get(name.split('.').next().unwrap_or(name)), Some(None))
+                    || scope.get(name.split('.').next().unwrap_or(name)).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+            { return None; }
+            generic_read_type(&args[1])
+        },
+    };
+    Some(JavaType::Named { name: "java.util.stream.Stream".into(), args: vec![boxed_stream_mapper_result(result)?] })
+}
+
 pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
     match expr {
         Expr::Literal(lit) => literal_type(lit),
@@ -660,6 +813,14 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
             resolved,
             ..
         } => {
+            if name == "asList" && !args.is_empty()
+                && resolved.as_ref().is_none_or(|call| matches!(call.declaring_type.as_str(), "Arrays" | "java.util.Arrays"))
+                && let Some(result) = nominal_arrays_as_list_result(receiver.as_deref(), args, env)
+            { return result; }
+            if name == "asList" && resolved.is_none()
+                && matches!(receiver.as_deref(), Some(Expr::Var(owner)) if matches!(owner.as_str(), "Arrays" | "java.util.Arrays"))
+                && nominal_arrays_as_list_result(receiver.as_deref(), args, env).is_none()
+            { return JavaType::Unknown("unproved Arrays.asList".into()); }
             if let Some(call) = resolved {
                 call.return_type.clone()
             } else if name == "nonNull" && !args.is_empty() {
@@ -668,6 +829,63 @@ pub fn infer_expr_type(expr: &Expr, env: &TypeEnv) -> JavaType {
                 let receiver_type = receiver
                     .as_deref()
                     .map(|receiver| infer_expr_type(receiver, env));
+                // Nullability describes the receiver value, not a different
+                // Java collection class. Consult the required descriptor only
+                // for this metadata lookup; lowering retains the nullable
+                // carrier and performs its original stream-creation null check.
+                if name == "stream" && args.is_empty()
+                    && let Some(JavaType::Nullable(inner)) = receiver_type.as_ref()
+                    && let required @ JavaType::Named { name: owner, .. } = without_nullable(inner)
+                    && let Some(result) = crate::stdlib::known_external_method_return_type_for_call(
+                        Some(required), name, &[],
+                    )
+                    && matches!(&result, JavaType::Named { name, .. }
+                        if matches!(name.as_str(), "Stream" | "java.util.stream.Stream"))
+                {
+                    let selected = env.static_type_alias(owner).unwrap_or(owner);
+                    // Only the exact short/FQN pairs in the native metadata
+                    // registry share identity here; foreign aliases do not.
+                    let owner_model = crate::stdlib::native_collection_metadata_owner(owner).unwrap_or(owner);
+                    let selected_model = crate::stdlib::native_collection_metadata_owner(selected).unwrap_or(selected);
+                    let head = owner.split('.').next().unwrap_or(owner);
+                    if selected_model != owner_model || env.is_type_parameter_name(owner)
+                        || env.is_type_parameter_name(head) || env.local_type_prefix_blocks(head)
+                        || env.is_emitted_source_owner(owner) || env.is_emitted_source_owner(selected)
+                        || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(owner)
+                            || scope.is_source_owner(selected)
+                            || matches!(scope.get(head), Some(None))
+                            || scope.get(head).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+                    { return JavaType::Unknown(format!("unproved native collection {owner}.{name}")); }
+                    return result;
+                }
+                if let Some(JavaType::Named { name: owner, .. }) = receiver_type.as_ref().map(without_nullable)
+                    && crate::stdlib::native_collection_metadata_owner(owner).is_some()
+                {
+                    let selected = env.static_type_alias(owner).unwrap_or(owner);
+                    let head = owner.split('.').next().unwrap_or(owner);
+                    if selected != owner || env.is_type_parameter_name(head) || env.local_type_prefix_blocks(head)
+                        || env.is_emitted_source_owner(owner)
+                        || env.scoped_type_prefix_bindings().is_some_and(|scope| scope.is_source_owner(owner)
+                            || matches!(scope.get(head), Some(None))
+                            || scope.get(head).flatten().is_some_and(|owner| scope.is_source_owner(owner)))
+                    { return JavaType::Unknown(format!("unproved native collection {owner}.{name}")); }
+                }
+
+                if let Some(receiver_ty) = receiver_type.as_ref()
+                    && let JavaType::Named { name: owner, .. } = without_nullable(receiver_ty)
+                    && crate::stdlib::canonical_external_receiver_type_key(owner) == "Stream"
+                    && matches!((name.as_str(), args.len()), ("map", 1) | ("max" | "min", 1))
+                {
+                    let Some(native_receiver) = nominal_reference_stream_receiver(receiver_ty, env) else {
+                        return JavaType::Unknown(format!("unproved reference Stream.{name}"));
+                    };
+                    if name == "map" {
+                        return nominal_reference_stream_map_result(&native_receiver, &args[0], env)
+                            .unwrap_or_else(|| JavaType::Unknown("unproved Stream.map result".into()));
+                    }
+                    return crate::stdlib::known_external_method_return_type_for_receiver(Some(&native_receiver), name, args.len())
+                        .unwrap_or_else(|| JavaType::Unknown(format!("unproved Stream.{name} result")));
+                }
                 let arg_types = args
                     .iter()
                     .map(|arg| infer_expr_type(arg, env))
@@ -1343,7 +1561,7 @@ mod nullable_stage0_tests {
 }
 
 pub fn stream_element_type(source_ty: &JavaType) -> Option<JavaType> {
-    let element = match source_ty {
+    match source_ty {
         JavaType::Nullable(inner) => return stream_element_type(inner),
         JavaType::Named { name, .. }
             if crate::call_plan::PrimitiveStreamKind::for_owner(name).is_some() =>
@@ -1359,16 +1577,27 @@ pub fn stream_element_type(source_ty: &JavaType) -> Option<JavaType> {
             args.first().cloned()
         }
         _ => sequence_element_type(source_ty),
-    };
-    element.map(normalize_stream_element_type)
+    }
+    // Reference Stream<T> and collection fallback retain T's actual Java
+    // reference descriptor. Unboxing belongs to a selected primitive demand,
+    // not extraction of a generic cursor item.
 }
 
-fn normalize_stream_element_type(ty: JavaType) -> JavaType {
-    match ty {
-        JavaType::Named { name, args } if name == "Integer" && args.is_empty() => {
-            JavaType::Primitive(PrimitiveType::Int)
+#[cfg(test)]
+mod reference_stream_nominal_item_contracts {
+    use super::*;
+    #[test]
+    fn reference_items_preserve_short_canonical_source_and_nullable_descriptors() {
+        for name in ["Integer","java.lang.Integer","sample.Integer"] {
+            let item=JavaType::Named {name:name.into(),args:vec![]};
+            for item in [item.clone(),nullable_java_type(item)] {
+                let stream=JavaType::Named {name:"java.util.stream.Stream".into(),args:vec![item.clone()]};
+                assert_eq!(stream_element_type(&stream),Some(item));
+            }
         }
-        other => other,
+        for (owner, primitive) in [("java.util.stream.IntStream",PrimitiveType::Int),("LongStream",PrimitiveType::Long),("DoubleStream",PrimitiveType::Double)] {
+            assert_eq!(stream_element_type(&JavaType::Named {name:owner.into(),args:vec![]}),Some(JavaType::Primitive(primitive)));
+        }
     }
 }
 
