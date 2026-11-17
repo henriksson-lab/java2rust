@@ -1,0 +1,42 @@
+Logical lambda result-consumption checkpoint (2026-11-17)
+
+Main carries only three resolver files from verified A731; no unpromoted generic
+ABI, signature, emitter, runtime or generated-body changes are included.
+
+Fixed/void SAM results do not constrain unresolved method/constructor result
+variables. Explicit lambda-parameter invariant equations still run before this
+skip; finish_poly still enforces statement/value compatibility and checked throws.
+A discarded generic SOURCE call receives no fictitious Void assignment constraint.
+Immediate unbounded formal wildcard containment is limited to argument applicability;
+nested/invariant/bounded uncertainty and overload specificity remain protected.
+
+All48 focused tests PASS:14 invocation,10 constructor-owner,3 expression-context,
+8 checked-throws,8 new result-consumption and5 existing TYPE integration tests.
+Actual host/source/JDK/tool guards and reaping pass; RUST_MIN_STACK=8388608.
+Frozen3402 source manifest a9cb70a88c9505a53ed418de071caf1be0b527f424df93cae667788a5dd9e5d1.
+OPT1/debug0 actual CLI0f3a429143a4800a34930aaa2e32c11f49c3e9b2516b2e2f3aaf42538ba402b7;
+regularrlib6f8a18f21e3f4c47d6fec4a35088e7c02a016e7dec827c9ada6ef51d83e0b787.
+Main cargo check --offline --locked --lib --tests PASS69s; three codefiles byte-equal
+verified frozen A731. Scratch, pins and generated outputs excluded from commit.
+
+The unchanged public boundary original24cases pass twice. All27 sources now emit
+real nonempty Rust; earlier TYPE and four resolver entry gates are gone. Whole27
+crate checking still fails with95 Rusterrors,2invalidfiles/6reachable noops. No Rust
+adapter/guest/ABI guess or parity credit. Evidence A731/boundary-exercise-r1.
+
+A735 fresh production-only control emits all26 untouched pinned CLI1.9.0 files,
+zero generation/parse/scanner-unsupported/stub failures. Rust26/invalid2/noop3 remain,
+unchanged diagnostic counts from A726. All26 raw emitted Rust units, error tables
+and invalid-pattern tables also match A726 byte-for-byte. Full scope/source/pin/JDK/actualrole/tool/cache
+and Main guards matched; all children reaped. Evidence
+.tmp/a735-cli-logical-lambda-full26-baseline/RESULT.json and READY.json.
+Full CLI delivery remains unfulfilled; no acceptance gate has been weakened.
+
+Separate generic ABI work remains frozen/unpromoted. A727 passed65of66 focused and
+35 preservation tests; a canonical result forwarding case still fails. Metadata
+priority fixes alone in A729/A732 did not repair it. A734 actual diagnostics prove
+consistent selected call, current emitted/source owner, live binder receipts and
+canonical final slots; remaining query/backend predicates and raw call result are
+being traced in A736. Preserve these artifacts and identify the exact producer or
+consumer loss before more patches. Never relax canonical-header/provider checks
+or turn Concrete-to-Object into a blanket conversion.

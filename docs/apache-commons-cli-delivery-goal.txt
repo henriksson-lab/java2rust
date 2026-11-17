@@ -38,3 +38,9 @@ errors/2 invalid files/3 reachable noops. The broader boundary caller clears
 TYPE entry but remains resolver-blocked; it has no Rust parity pass. Separate
 A722 generic ABI scratch candidate regresses full27 errors44-to87 and is not
 promoted. These measurements do not relax the full delivery acceptance gates.
+
+Latest logical resolver checkpoint: docs/commons-cli-logical-lambda-checkpoint.txt.
+The unchanged public boundary caller now emits all27 real units after four
+resolver fixes; whole27 still95Rusterrors and no Rustparity. Fresh A735
+production26 remains26Rusterrors/2invalid/3reachable noops. GenericABI work remains
+unpromoted pending a focused forwarding failure. Full delivery criteria unchanged.

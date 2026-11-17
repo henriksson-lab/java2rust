@@ -1,3 +1,30 @@
+CURRENT CHECKPOINT: logical lambda result consumption (2026-11-17)
+
+Only3 resolverfiles from A731 promoted; all48 focused tests/OPT1/MaincheckPASS.
+See docs/commons-cli-logical-lambda-checkpoint.txt. Unchanged public boundary
+original24x2PASS andall27realRustemissions: previousTYPE+4resolvergatesgone.
+Whole27 still95Rusterrors/invalid2/noops6; NO Rustparity/acceptance.
+A735 freshproduction26 allgenerate, Rust26/invalid2/noop3 unchanged; finalallguards
+andchildreapingtrue. CLI1.9.0 exactpinunchanged; full delivery goalACTIVE/UNFULFILLED.
+
+GenericABI batchremainsPRIVATE/UNPROMOTED. A72765/66+35testsPASS; onegeneric
+Supplier forwardingcall stillgeneratesunsupportedConcrete→Concrete despitecorrect
+JEVsignature. Callerpriority patches A729/A732 alone didnotfixit. A734 unconditional
+trace showscallconsistent/currentSource+emission+namespace/allmethodBinderproofs
+andcanonicalfinalSlotspass. Do notloosensnapshot/namespace/nativeObject/provider
+vetoes. Exactremainingprovider/nativeObject/finalquery+RAWcall resultdiagnostic
+A736 .tmp/a736-cli-canonical-result-boundary-diagnostic; inspectactualterminalresult
+andtrace, notspeculative causes. OldA722/A724 whole27 regression87vs44 remains
+historicalnotfreshcredit. Plans/receipts underA724 peer-audit andheader audits.
+
+Native NUMBER existingidentityheader ingress andFILE missingbirthidentityheader are
+separate measurednativebackend tiers; seeA724/NATIVE-RESULT-INGRESS-REPRESENTATIVES.txt.
+Class lookup/public constructors, Option.clone, Throwable/cause, ParseException and
+nullable CommandLine.res stillunfinished. Keep full acceptance and actualJava/Rust
+parity scope; staged/committed compiling checkpoints do not complete thegoal.
+
+Previous TYPE checkpoint and history follows:
+
 CURRENT CHECKPOINT: original callable body TYPE authority (2026-11-17)
 
 Main now includes the verified A723 TYPE-only slice,11 source files. See

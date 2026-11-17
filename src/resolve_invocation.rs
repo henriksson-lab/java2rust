@@ -391,7 +391,7 @@ fn evaluate(
             for name in &decl.type_params {if contains_type_parameter(&param.ty,name){poly_binders.insert(name.clone());}}continue;
         }
         if matches!(infer_arg,JavaType::Unknown(ref name)if name=="null"){continue}
-        match constrain(&infer_arg,&target,&variables,&mut constraints,&HashMap::new(),symbols,facts,false){
+        match constrain_invocation_argument(&infer_arg,&target,&variables,&mut constraints,symbols,facts){
             Proof::Yes=>{},Proof::No=>return Ok(None),Proof::Unproven(reason)=>return Err(format!("unproven invocation inference: {reason}")),
         }
     }
@@ -766,6 +766,40 @@ fn constrain_method_result(result:&JavaType,expected:&JavaType,variables:&HashSe
     // Concrete/no-equation results are checked by the final assignment gate.
     Proof::Yes
 }
+// Applicability containment is distinct from directional overload specificity.
+// Capture conversion changes an actual C<T, ?> into C<T, CAP>; the formal
+// unbounded wildcard contains CAP without constraining the method binder T.
+// Only immediate formal arguments participate: nested invariant C<List<?>>
+// does not acquire covariance with C<List<String>> here.
+fn constrain_invocation_argument(actual:&JavaType,target:&JavaType,variables:&HashSet<String>,solution:&mut HashMap<String,Bounds>,symbols:&ProgramSymbols,facts:&FactSet)->Proof {
+    if let JavaType::Named{name,args}=target
+        && args.iter().any(|arg| matches!(arg,JavaType::Wildcard(None))) {
+        let projected=match actual {
+            JavaType::Named{name:owner,args} if same_resolved_nominal_owner(owner,name,symbols)=>Some(args.clone()),
+            _=>match reference_projection(actual,name,symbols,facts){
+                Ok(value)=>value.or_else(||symbols.source_supertype_args(actual,name)),
+                Err(reason)=>return Proof::Unproven(reason),
+            },
+        };
+        if let Some(projected)=projected {
+            if projected.len()!=args.len(){return Proof::Unproven("raw generic argument containment".into())}
+            for (actual,target) in projected.iter().zip(args) {
+                if matches!(target,JavaType::Wildcard(None)) {
+                    if matches!(actual,JavaType::Primitive(_)|JavaType::Void|JavaType::Unknown(_)) {
+                        return Proof::Unproven("unproved reference wildcard argument".into());
+                    }
+                    continue;
+                }
+                match constrain(actual,target,variables,solution,&HashMap::new(),symbols,facts,true){
+                    Proof::Yes=>{},proof=>return proof,
+                }
+            }
+            return Proof::Yes;
+        }
+    }
+    constrain(actual,target,variables,solution,&HashMap::new(),symbols,facts,false)
+}
+
 fn constrain(a:&JavaType,b:&JavaType,variables:&HashSet<String>,solution:&mut HashMap<String,Bounds>,rigid:&HashMap<String,JavaType>,symbols:&ProgramSymbols,facts:&FactSet,equality:bool)->Proof {
     if a==b{return Proof::Yes}
     if matches!(a,JavaType::Wildcard(_)|JavaType::Intersection(_))||matches!(b,JavaType::Wildcard(_)|JavaType::Intersection(_)){return Proof::Unproven("wildcard/intersection specificity constraint".into())}
@@ -1353,6 +1387,23 @@ mod tests {
         });out
     }
     #[test]
+    fn invocation_unbounded_formal_contains_captured_argument_without_erasing_invariants(){
+        let result=resolve("interface P<T,E extends Throwable>{T apply();} class Probe{static <T>T read(P<T,?> p,java.util.function.Supplier<T> fallback){return p.apply();} static <T>T forward(P<T,?> p,java.util.function.Supplier<T> fallback){return read(p,fallback);} static Object concrete(P<String,?> p,java.util.function.Supplier<String> fallback){return read(p,fallback);}}");
+        assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+        let selected=calls(&result.program,"read");assert_eq!(selected.len(),2);
+        assert!(selected.iter().all(ResolvedCall::invocation_is_consistent));
+        assert!(selected.iter().all(|call|call.invocation.as_ref().unwrap().capture.is_some()));
+        for source in [
+            "interface P<T,E>{} class Probe{static <T>T read(P<T,?> p,java.util.function.Supplier<T> fallback){return null;}static Object bad(P<String,?> p,java.util.function.Supplier<Integer> fallback){return read(p,fallback);}}",
+            "interface P<T,E>{} class Probe{static <T>T read(P<java.util.List<?>,T> p){return null;}static Object bad(P<java.util.List<String>,String> p){return read(p);}}",
+            "interface P<T,E>{} class Probe{static <T>T read(P<T,? extends RuntimeException> p){return null;}static Object bad(P<String,?> p){return read(p);}}",
+            "interface P<T,E>{} class Probe{static <T>T read(P<T,?> p,java.util.function.Supplier<T> fallback){return null;} static <T>T read(P<T,?> p,java.util.concurrent.Callable<T> fallback){return null;}static Object bad(P<String,?> p){return read(p,null);}}",
+        ] {
+            let result=resolve(source);assert!(result.diagnostics.has_errors(),"invariant mismatch must remain rejected: {source}");
+            assert!(calls(&result.program,"read").is_empty());
+        }
+    }
+    #[test]
     fn invocation_poly_compatibility_matches_original_java_cases(){
         let cases=[
             ("throw_only_supplier",include_str!("../tests/fixtures/invocation_phases/functional/throw_only_supplier/Probe.java"),true),
@@ -1786,5 +1837,84 @@ mod proper_argument_refutation_contracts {
         let source="class P{interface Left{String get();}interface Right{Integer get();}static String choose(Left f){return null;}static Integer choose(Right f){return null;}static String run(){return choose(()->null);}}";
         let result=prepared(source);assert!(result.diagnostics.has_errors(),"expected return must not select between unrelated SAMs");
         assert!(selected(&result).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod fixed_sam_result_consumption_contracts {
+    use super::*;
+    fn prepared(source: &str) -> ResolvedProgram {
+        let mut parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let census=crate::original_string_type_binding::bind_raw_units_with_receipt(&mut[(&mut parsed.program,source)]).unwrap();
+        crate::prepare_program_after_parse(&mut parsed.program,source);
+        crate::qualify_duplicate_program_type_names(&mut[&mut parsed.program]);
+        let binders=crate::scoped_type_parameters::BinderCatalog::collect(&mut parsed.program);binders.normalize(&mut parsed.program);
+        normalize_native_optional_units(&mut[&mut parsed.program]);
+        let owned=census.seal_prepared(&parsed.program,&[&parsed.program],crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
+        let symbols=source_symbols_from_prepared_original_types(&parsed.program,owned).unwrap();
+        resolve_prepared_program_with_source_symbols_and_facts(&parsed.program,parsed.diagnostics,&symbols,&crate::stdlib::rust_stdlib_signature_facts())
+    }
+    fn calls(result: &ResolvedProgram,name: &str) -> Vec<ResolvedCall> {
+        let mut out=vec![];
+        crate::semantic_analysis::walk_program_exprs(&result.program,&mut|expr|if let Expr::Call{resolved:Some(call),..}=expr {
+            if call.invocation.as_ref().is_some_and(|receipt|receipt.declaration.java_name==name){out.push(call.clone());}
+        });out
+    }
+    fn certified(result: &ResolvedProgram,name: &str,count:usize)->Vec<ResolvedCall> {
+        assert!(!result.diagnostics.has_errors(),"{:?}",result.diagnostics);
+        let out=calls(result,name);assert_eq!(out.len(),count);
+        for call in &out {
+            assert!(call.invocation_is_consistent(),"{call:?}");
+            let receipt=call.invocation.as_ref().unwrap();
+            assert!(receipt.structurally_valid()&&receipt.validation_error.is_none()&&receipt.pending_poly_arguments.is_empty(),"{receipt:?}");
+        }out
+    }
+    #[test]
+    fn fixed_consumer_block_keeps_side_effects_without_result_inference() {
+        let result=prepared("class Opt{} class P{void take(java.util.function.Consumer<Opt> c){}void run(){int[]calls={0};Opt[]seen={null};take(o->{calls[0]++;seen[0]=o;});}}");
+        certified(&result,"take",1);
+        let mut assignment=false;
+        crate::semantic_analysis::walk_program_exprs(&result.program,&mut|expr|if let Expr::Lambda{body:LambdaBody::Block(block),..}=expr {
+            crate::semantic_analysis::walk_block_stmts(block,&mut|stmt|if matches!(stmt,Stmt::Assign{..}){assignment=true;});
+        });
+        assert!(assignment,"the actual side-effecting body is retained, not replaced by a result-only lambda");
+    }
+    #[test]
+    fn explicit_consumer_parameter_still_infers_its_input_binder() {
+        let result=prepared("class Opt{} class P{<T>void take(java.util.function.Consumer<T> c){}void run(){Opt[]seen={null};take((Opt o)->{seen[0]=o;});}}");
+        let selected=certified(&result,"take",1);let receipt=selected[0].invocation.as_ref().unwrap();
+        assert!(receipt.substitutions.iter().any(|(_,ty)|matches!(ty,JavaType::Named{name,args}if name.ends_with("Opt")&&args.is_empty())),"explicit input equation cannot be lost with the fixed result: {receipt:?}");
+    }
+    #[test]
+    fn fixed_consumer_wrong_value_return_is_still_refused() {
+        let result=prepared("class Opt{} class P{void take(java.util.function.Consumer<Opt> c){}void run(){Opt[]seen={null};take(o->{seen[0]=o;return 1;});}}");
+        assert!(result.diagnostics.has_errors(),"finish_poly must reject a value return from a void block");
+    }
+    #[test]
+    fn fixed_consumer_checked_throw_is_not_borrowed_from_caller() {
+        let result=prepared("class Problem extends Exception{}class Opt{}class P{void take(java.util.function.Consumer<Opt> c){}void run()throws Problem{Opt[]seen={null};take(o->{seen[0]=o;throw new Problem();});}}");
+        assert!(result.diagnostics.has_errors(),"caller throws does not grant Consumer.accept a checked throws clause");
+    }
+    #[test]
+    fn supplier_result_variable_keeps_genuine_body_inference() {
+        let result=prepared("class Opt{}class P{<T>T choose(java.util.function.Supplier<T>s){return s.get();}Opt run(){return choose(()->{Opt value=new Opt();return value;});}}");
+        let selected=certified(&result,"choose",1);
+        assert!(matches!(&selected[0].return_type,JavaType::Named{name,args}if name.ends_with("Opt")&&args.is_empty()),"the variable result is still inferred from the real block return");
+    }
+    #[test]
+    fn discarded_generic_source_results_keep_valid_nominal_receipts() {
+        let result=prepared("interface Action{void run()throws Throwable;}class Opt{}class Group{}class Token{}class P{void accept(Action a){}<T>T get(Opt o){return null;}<T>T get(Group g,java.util.function.Supplier<T>s){return s.get();}<T>T get(String text,Class<T>kind){return null;}void run(Opt o,Group g,java.util.function.Supplier<Token>s){accept(()->get(o));accept(()->get(g,s));accept(()->get(\"text\",Token.class));}}");
+        certified(&result,"accept",3);certified(&result,"get",3);
+    }
+    #[test]
+    fn discarded_generic_result_still_checks_actual_sam_throws() {
+        let result=prepared("interface Action{void run();}class Problem extends Exception{}class P{void accept(Action a){}<T>T effect()throws Problem{throw new Problem();}void run()throws Problem{accept(()->effect());}}");
+        assert!(result.diagnostics.has_errors(),"discarding the value cannot discard the checked invocation exception");
+    }
+    #[test]
+    fn void_expression_lambda_requires_a_java_statement_expression() {
+        let result=prepared("interface Action{void run();}class P{void accept(Action a){}void run(){accept(()->7);}}");
+        assert!(result.diagnostics.has_errors(),"a scalar expression is not a void-compatible statement expression");
     }
 }

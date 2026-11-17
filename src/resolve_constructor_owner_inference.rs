@@ -247,6 +247,14 @@ pub(super) fn poly_results(
                     }
                 }
             }
+            // Explicit parameter equations above remain inference inputs even
+            // for Consumer<T>. A fixed/void result contributes no equation,
+            // so do not traverse its body with the result-inference walker.
+            // The selected invocation still completes ordinary lambda body,
+            // return/completion and checked-throws validation in finish_poly.
+            if !variable_in(&result, variables) {
+                return Ok(Some((result, Vec::new())));
+            }
             // Unresolved input variables remain symbolic. Only independent
             // results can contribute; Unknown bodies do not become evidence.
             let mut local = scope.clone();

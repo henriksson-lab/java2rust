@@ -7803,6 +7803,11 @@ fn target_uninferred_source_method_call(
     env: &TypeEnv,
     external_facts: &FactSet,
 ) {
+    // A void-compatible statement expression discards the invocation result;
+    // it supplies no Java assignment constraint for the method's binders.
+    // Its arguments and the enclosing SAM compatibility/throws are resolved
+    // independently, including nested poly expressions.
+    if *expected == JavaType::Void { return; }
     let Expr::Call {
         resolved: Some(call),
         args,
