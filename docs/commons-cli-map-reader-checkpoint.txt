@@ -1,0 +1,74 @@
+Verified checkpoint: map defaults and checked StringReader ingress
+Date: 2026-11-17. Full CLI delivery remains incomplete.
+
+Apache Commons CLI 1.9.0 pin: 698b238276c0e22e97e4aec703a0b00201d29666.
+All 26 production Java files retained. Original Java and generated bodies untouched.
+
+General changes:
+- Map.getOrDefault snapshots the original receiver header, evaluates key and default
+  once in Java order, then checks the receiver and reads the map. Missing and
+  present-null differ; defaults may mutate/reassign the map or throw. Checked
+  receiver ownership outlives the short read guard. Stored values copy proven
+  owning headers, with no payload Clone bound or invented interface-copy proof.
+- Physical result publication reaches identity consumers, including SOURCE getters.
+  Class<T> token projection targets Class<?> storage before nullable MapInsert
+  argument wrapping. Exact native/backend/SOURCE/provider gates remain in force.
+- StringReader checks nullable text at construction, publishes unchecked NPE
+  effects, and delegates read/mark/reset to its existing shared UTF16 Reader state.
+  Builtin operation facades admit only the native short/FQN owner pair; foreign
+  package leaves cannot acquire those operations. Selected providers retain scope.
+- Genuine declared java.lang.String returns retain the native String ABI and their
+  original nominal descriptor, consistently with parameters and fields. Nullable,
+  SOURCE, binder and replacement-backend boundaries remain explicit.
+
+Verification on frozen A693 source (3354 files):
+- Focused test host build and normal OPT1/debug0 CLI/regular-rlib build PASS.
+- 30/30 new focused contracts PASS; exact verdict census and source/host guards.
+- Three independent original-Java/generated-Rust production fixtures PASS: the
+  17-branch map default probe, StringReader null/UTF16/alias/reset/close probe,
+  and existing mixed Object-query/state/error/argument-order probe.
+- 9/9 preservation checks across all five selected hosts PASS: boxed numeric
+  nominal behavior, owned primitive/RNG streams, CSV array streams, CSV iterator
+  streams, and array-backed collection boundaries.
+- Main cargo check PASS after exact source promotion.
+- Standalone hosts used RUST_MIN_STACK=8388608; child lifecycles reaped and source
+  plus actual producer hashes checked. Frozen sources and pinned corpus inputs
+  were not modified. Earlier generated-copy lifetime repair was diagnostic only;
+  acceptance fixtures used fresh actual translator output.
+
+Fresh complete CLI diagnostic:
+- 47 Rust errors (previous A688: 48), 3 invalid-pattern files, 3 reachable no-op calls.
+- Parse failures, unsupported-construct scanners and stubbed constants remain zero.
+  Scanner zeros do not establish API support: explicit unsupported Converter/map
+  header-copy operations still fail compilation.
+- Remaining families include Properties representation/defaults/Enumeration,
+  generic Converter/SAM output and reference headers, reflection/Class/Paths,
+  Object append, exception/value projection and comparator equality.
+- The whole generated CLI crate still fails. Full CLI API parity is unproved.
+
+Scope limits:
+- Arbitrary SOURCE map key callbacks and unproven value/interface copy operations
+  are explicitly unsupported; clone_box existence alone is not header-copy proof.
+- This checkpoint ran the five preservation hosts listed above. Historical broader
+  A688 failures remain recorded in docs/commons-cli-object-query-checkpoint.txt;
+  they have not been reclassified as current passes.
+- Other Commons libraries remain backlog. No full CLI acceptance claim.
+
+Reproducible local evidence:
+.tmp/a693-cli-map-owner-lifetime/SOURCE-MANIFEST.json
+.tmp/a693-cli-map-owner-lifetime/focused-r1/RESULT.json
+.tmp/a693-cli-map-owner-lifetime/normal-r1/RESULT.json
+.tmp/a693-cli-map-owner-lifetime/new-contracts-r1/RESULT.json
+.tmp/a693-cli-map-owner-lifetime/production-r1/RESULT.json
+.tmp/a693-cli-map-owner-lifetime/preservation-r1/RESULT.json
+.tmp/a693-cli-map-owner-lifetime/BASELINE-RESULT.json
+.tmp/a693-cli-map-owner-lifetime/main-check-r1/RESULT.json
+The maintained full-corpus runner is invoked by the authenticated baseline controller.
+Next architectural entry plans (read before implementation):
+.tmp/a693-cli-map-owner-lifetime/PROPERTIES-NEXT-BATCH-ENTRY-PLAN.txt
+.tmp/a693-converter-readonly-audit/PLAN.txt
+.tmp/a688-append-object-first-loss/NEXT-APPEND-GENERIC-READ-PLAN.txt
+
+Frozen source rows SHA256: f115f6b0997041acb68342438dd7c4c9743fb67bce597c00dca298c9812cea0f
+Actual OPT1 CLI SHA256: d88d8ac955f177d5d88ecb430fefcddaada3523bf0047da55e22e7163841de81
+Paired regular rlib SHA256: 8d0185fbdaf8ecb0ab8a5de62dc3e05795c4e099f20c9c35f83eaff2609ed38d

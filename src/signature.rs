@@ -41794,6 +41794,16 @@ fn constrained_return_shape(
     Some(shape)
 }
 
+/// Return ABI policy accepts only the existing selected default String owner
+/// and at most one physical nullable shell, never a leaf-name alias/provider.
+fn native_jdk_string_return_type(java_ty: &JavaType, facts: &FactSet) -> bool {
+    let required = match java_ty {
+        JavaType::Nullable(inner) => inner.as_ref(),
+        ty => ty,
+    };
+    EffectiveFacts::new(facts).native_jdk_string_owner(required).is_some()
+}
+
 fn constrained_return_shape_before_stored_view(
     ty: &TypeDecl,
     method: &MethodDecl,
@@ -41805,6 +41815,14 @@ fn constrained_return_shape_before_stored_view(
 ) -> Option<RustSlotShape> {
     let declared_return_type =
         method_return_type_for_signature(method).unwrap_or(&method.return_type);
+    // A declaration's original TYPE selection may preserve java.lang.String
+    // rather than the intrinsic spelling. Uses at an erased Object boundary
+    // adapt there; they cannot replace this declared native return ABI.
+    let mut native_string_constraints = constraints.to_vec();
+    if native_jdk_string_return_type(declared_return_type, facts) {
+        normalize_declared_string_param_constraints(&mut native_string_constraints);
+    }
+    let constraints = native_string_constraints.as_slice();
     // Nested carrier constraints are part of the ABI type, not attributes
     // that MergedSignatureConstraints can apply to an already-built outer
     // slot.  Materialize them before selecting the return shape, just as we
@@ -41940,7 +41958,7 @@ fn constrained_return_shape_before_stored_view(
     } else if source_method_return_should_borrow_object(ty, method, facts) {
         apply_required_ownership(&mut shape, OwnershipShape::SharedBorrow);
     }
-    if crate::types::without_nullable(&return_type) == &JavaType::String
+    if native_jdk_string_return_type(&return_type, facts)
         && !borrowed_string_return_requested
     {
         // Callee return constraints do not prove a lifetime for this caller's
@@ -45270,3 +45288,7 @@ mod anchored_local_canonical_header_contracts {
 #[cfg(test)]
 #[path = "signature_binding_slot_identity_contracts.rs"]
 mod binding_slot_identity_contracts;
+
+#[cfg(test)]
+#[path = "signature_native_string_return_tests.rs"]
+mod native_string_return_contracts;

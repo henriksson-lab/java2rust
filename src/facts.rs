@@ -3233,6 +3233,7 @@ impl FactSet {
             self.facade_abi_facts.iter().rev().filter(|fact| {
                 callable_key_header_directly_matches(&fact.key, key)
                     && self.model_fact_applies_to_owner(key.owner_type(), fact.provenance)
+                    && builtin_facade_operation_owner_is_eligible(fact, key.owner_type())
             }),
             arg_types,
             self,
@@ -3248,6 +3249,7 @@ impl FactSet {
                 self.facade_abi_facts.iter().rev().filter(|fact| {
                     callable_key_header_matches(&fact.key, key)
                         && self.model_fact_applies_to_owner(key.owner_type(), fact.provenance)
+                    && builtin_facade_operation_owner_is_eligible(fact, key.owner_type())
                 }),
                 arg_types,
                 self,
@@ -4317,6 +4319,20 @@ impl ExternalTypeNameSetIndex {
             .iter()
             .any(|alias| self.aliases.contains(alias))
     }
+}
+
+/// New runtime-owned StringReader operations have a closed Java owner pair.
+/// Legacy package-leaf facade aliases are not operation authority for another
+/// qualified StringReader. Provider rows keep their existing selection rules.
+fn builtin_facade_operation_owner_is_eligible(fact: &FacadeAbiFact, query_owner: &str) -> bool {
+    if fact.provenance == FactProvenance::BuiltinExternalModel
+        && fact.key.kind() == CallableKind::Method
+        && matches!(fact.key.owner_type(), "StringReader" | "java.io.StringReader")
+        && matches!(fact.key.member_name(), "read" | "read_0" | "mark" | "reset")
+    {
+        return matches!(query_owner, "StringReader" | "java.io.StringReader");
+    }
+    true
 }
 
 fn callable_key_header_matches(fact: &CallableKey, query: &CallableKey) -> bool {
@@ -6435,3 +6451,7 @@ mod selected_primitive_schema_contracts {
         assert_eq!(found.provenance,FactProvenance::UserOverride);assert!(found.return_type.is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "string_reader_facade_owner_tests.rs"]
+mod string_reader_facade_owner_contracts;

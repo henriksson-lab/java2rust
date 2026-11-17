@@ -3575,6 +3575,32 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             FacadeSlot::Owned,
         ));
     }
+    // StringReader owns the same Reader state; these selected ABIs call the
+    // real delegates rather than synthesizing an external facade method.
+    for owner in ["StringReader", "java.io.StringReader"] {
+        for (method, path, args) in [
+            ("read", "StringReader::read_0", vec![]),
+            ("read_0", "StringReader::read_0", vec![]),
+            ("mark", "StringReader::mark", vec![FacadeSlot::Owned]),
+            ("reset", "StringReader::reset", vec![]),
+        ] {
+            facts.facade_abi_facts.push(jdk_result_method_abi(
+                owner, method, args.len(), path, args, FacadeSlot::Owned,
+            ));
+        }
+        // The array overload uses the established Reader character-buffer ABI.
+        // Keep it typed: read(CharBuffer) is not an array slice operation.
+        for (method, path, params, args) in [
+            ("read", "StringReader::read", vec![TypePattern::exact("char[]")],
+                vec![FacadeSlot::Slice(Box::new(FacadeSlot::MutBorrowed))]),
+            ("read", "StringReader::read_3", vec![TypePattern::exact("char[]"), TypePattern::exact("int"), TypePattern::exact("int")],
+                vec![FacadeSlot::Slice(Box::new(FacadeSlot::MutBorrowed)), FacadeSlot::Owned, FacadeSlot::Owned]),
+        ] {
+            facts.facade_abi_facts.push(jdk_result_method_abi_with_params(
+                owner, method, path, params, args, FacadeSlot::Owned,
+            ));
+        }
+    }
     for owner in [
         "InputStream",
         "java.io.InputStream",
@@ -15642,6 +15668,16 @@ impl StringReader {
     }
 
     pub fn new_1<S: JavaTextView>(text: S) -> StringReader { Self::new(text) }
+
+    pub fn read_0(&self) -> Result<i32, JavaException> { self.reader.read_0() }
+    pub fn read<B: JavaReaderCharBuffer>(&self, buffer: B) -> Result<i32, JavaException> {
+        self.reader.read(buffer)
+    }
+    pub fn read_3<B: JavaReaderCharBuffer>(&self, buffer: B, offset: i32, length: i32) -> Result<i32, JavaException> {
+        self.reader.read_3(buffer, offset, length)
+    }
+    pub fn mark(&self, read_ahead_limit: i32) -> Result<(), JavaException> { self.reader.mark(read_ahead_limit) }
+    pub fn reset(&self) -> Result<(), JavaException> { self.reader.reset() }
 
     pub fn close(&self) -> Result<(), JavaException> { self.reader.close() }
 }
@@ -51532,3 +51568,7 @@ mod stream_extrema_runtime_contracts;
 #[cfg(test)]
 #[path = "java_list_object_query_tests.rs"]
 mod list_object_query_runtime_contracts;
+
+#[cfg(test)]
+#[path = "java_string_reader_operation_tests.rs"]
+mod string_reader_operation_contracts;

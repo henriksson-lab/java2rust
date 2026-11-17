@@ -1,3 +1,18 @@
+CURRENT VERIFIED CHECKPOINT: map defaults and checked Reader ingress (2026-11-17)
+Read docs/commons-cli-map-reader-checkpoint.txt first.
+Full CLI goal active and incomplete: fresh all26 diagnostic has 47 Rust errors,
+3 invalid-pattern files and 3 reachable no-op calls. Previous A688 had48 errors.
+30 new focused contracts, all3 actual Java/Rust production fixtures and
+9 preservation checks across Numbers/RNG/CSV/array hosts passed. Main cargo check passed.
+Evidence root: .tmp/a693-cli-map-owner-lifetime; immutable source rows
+f115f6b0997041acb68342438dd7c4c9743fb67bce597c00dca298c9812cea0f.
+Next: architectural plans for Properties and generic Converter output/header contracts,
+plus bounded Object-append read normalization plan. Keep original Java pins and generated
+bodies untouched; implement general producers/storage/signatures/consumers. Use proactive
+parallel semantic reviews with explicit file ownership and frozen producer provenance.
+Do not claim full CLI compilation/parity or historical broader preservation as current passes.
+The previous handover follows for retained context.
+
 Current Object-query checkpoint, 2026-11-17
 
 Immediate goal remains complete CLI 1.9.0 at untouched pin 698b2382, all 26 files.

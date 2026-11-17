@@ -3315,6 +3315,12 @@ fn block_has_unhandled_shaped_call_null_check(
                         found = true;
                         return;
                     }
+                    if let Some(source) = crate::lower::string_reader_constructor::selected_input(node, env.type_env(), facts)
+                        && (nullable(source, env) || matches!(source, Expr::Literal(crate::java_ir::Literal::Null)))
+                    {
+                        found = true;
+                        return;
+                    }
                     if let [source] = args.as_slice()
                         && (nullable(source, env)
                             || matches!(source, Expr::Literal(crate::java_ir::Literal::Null)))

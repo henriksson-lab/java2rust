@@ -7282,6 +7282,65 @@ fn record_native_comparison_retention(
     }
 }
 
+/// Map.getOrDefault evaluates its fallback eagerly. Snapshot the selected
+/// receiver's original header before that expression can replace its alias.
+/// Neither fallback nor lookup key is a write into the map's stored values.
+fn record_map_default_receiver_retention(
+    expr: &Expr, facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return; };
+    if args.len() != 2 || !matches!(name.as_str(), "getOrDefault" | "get_or_default") { return; }
+    let declared = match receiver.as_ref() {
+        Expr::Var(name) => facts.visible_binding_java_type_for_name(name).cloned()
+            .unwrap_or_else(|| crate::types::infer_expr_type(receiver, types)),
+        _ => crate::types::infer_expr_type(receiver, types),
+    };
+    if usage_java_type_name(crate::types::without_nullable(&declared)).is_some_and(|name|
+        types.is_type_parameter_name(name) || facts.type_params_in_scope.iter().any(|binder| binder == name)) { return; }
+    let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+    if crate::call_plan::facade_abi_for_receiver_call(receiver, name, args,
+        context.facts, &context.external_lookup, &storage_types).is_some_and(|abi|
+            matches!(abi.provenance, crate::facts::FactProvenance::UserOverride
+                | crate::facts::FactProvenance::ExternalLibraryPack)) { return; }
+    let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeCollectionMethod {
+        method: crate::call_plan::NativeCollectionMethod::MapGetOrDefault, receiver_ty, ..
+    }) = crate::call_plan::plan_call_expr_with_external_index(Some(receiver), name, args,
+        resolved.as_ref(), context.facts, &context.external_lookup, &storage_types)
+    else { return; };
+    let receiver_ty = receiver_ty.unwrap_or_else(|| native_storage_expr_type(receiver, facts, owner, &storage_types, context));
+    let effective = crate::effective_facts::EffectiveFacts::with_external_index(context.facts, &context.external_lookup);
+    if effective.retained_native_map_kind(&receiver_ty).is_none() { return; }
+    let JavaType::Named { name: actual_owner, .. } = crate::types::without_nullable(&receiver_ty) else { return; };
+    // Match the existing default Map ABI registry exactly. A foreign QName
+    // with the same leaf is not authority for this native storage contract.
+    let (short_owner, qualified_owner) = match actual_owner.as_str() {
+        "Map" | "java.util.Map" => ("Map", "java.util.Map"),
+        "HashMap" | "java.util.HashMap" => ("HashMap", "java.util.HashMap"),
+        "LinkedHashMap" | "java.util.LinkedHashMap" => ("LinkedHashMap", "java.util.LinkedHashMap"),
+        _ => return,
+    };
+    if crate::call_plan::java_type_owner_is_parsed_source(actual_owner, &storage_types, context.facts)
+        || [short_owner, qualified_owner].into_iter()
+            .any(|owner| !effective.allows_platform_hierarchy_fallback(owner)
+                || effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+                || effective.external_crate_rust_type_name_for(owner).is_some()
+                || effective.type_capability_overrides_for(&JavaType::Named { name: owner.into(), args: vec![] })
+                    .any(|capability| capability.provenance == crate::facts::FactProvenance::UserOverride)) { return; }
+    let Some(slot) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) else { return; };
+    if crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 1, &effective)
+        .is_some_and(|child| effective.native_erased_object_carrier(&child))
+        && let Some(child) = slot.child(&[1])
+        && !facts.native_erased_copy_requirements.contains(&child) {
+        // A demand only: exact original erased-position proof remains in the
+        // signature producer. Raw/unknown arguments cannot invent Object.
+        facts.native_erased_copy_requirements.push(child);
+    }
+    if !facts.native_collection_retention_requirements.contains(&slot) {
+        facts.native_collection_retention_requirements.push(slot);
+    }
+}
+
 /// Java Object equality may reenter this list through arbitrary SOURCE state.
 /// Publish the receiver header before allocation birth, without treating the
 /// query as a stored value or transferring its nullable/element domain.
@@ -12242,6 +12301,7 @@ fn analyze_expr_with_context(
                 }
             }
             record_list_object_query_receiver_retention(expr, facts, current_type, type_env, semantic_facts);
+            record_map_default_receiver_retention(expr, facts, current_type, type_env, semantic_facts);
             // Reject scalar/non-storage operations before enriching nested
             // expression types. This must not turn every call in a deep
             // expression into another full subtree traversal.
@@ -19656,3 +19716,7 @@ mod comparator_stream_effect_contracts {
 #[cfg(test)]
 #[path = "usage_query_receiver_retention_contracts.rs"]
 mod query_receiver_retention_contracts;
+
+#[cfg(test)]
+#[path = "usage_map_default_tests.rs"]
+mod map_default_receiver_contracts;

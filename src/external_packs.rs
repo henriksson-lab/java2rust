@@ -33039,6 +33039,9 @@ fn java_platform_io_api_effect(
     matches_arg_count: impl Fn(usize) -> bool,
 ) -> Option<ExternalApiEffectFact> {
     let simple_receiver = receiver_type.rsplit('.').next().unwrap_or(receiver_type);
+    if simple_receiver == "StringReader" && !matches!(receiver_type, "StringReader" | "java.io.StringReader") {
+        return None;
+    }
     let (expected_args, role, return_type) = match (simple_receiver, method_name) {
         ("FileInputStream" | "RandomAccessFile", "getChannel" | "get_channel")
             if matches!(receiver_type, "FileInputStream" | "java.io.FileInputStream" | "RandomAccessFile" | "java.io.RandomAccessFile")
@@ -33122,25 +33125,25 @@ fn java_platform_io_api_effect(
                 JavaType::Primitive(PrimitiveType::Int),
             )
         }
-        ("Reader" | "BufferedReader", "read" | "read_0") if matches_arg_count(0) => (
+        ("Reader" | "BufferedReader" | "StringReader", "read" | "read_0") if matches_arg_count(0) => (
             0,
             ExternalApiRole::Getter,
             JavaType::Primitive(PrimitiveType::Int),
         ),
-        ("Reader" | "BufferedReader", "read") if matches_arg_count(1) => (
+        ("Reader" | "BufferedReader" | "StringReader", "read") if matches_arg_count(1) => (
             1,
             ExternalApiRole::Getter,
             JavaType::Primitive(PrimitiveType::Int),
         ),
-        ("Reader" | "BufferedReader", "read" | "read_3") if matches_arg_count(3) => (
+        ("Reader" | "BufferedReader" | "StringReader", "read" | "read_3") if matches_arg_count(3) => (
             3,
             ExternalApiRole::Getter,
             JavaType::Primitive(PrimitiveType::Int),
         ),
-        ("Reader" | "BufferedReader", "mark") if matches_arg_count(1) => {
+        ("Reader" | "BufferedReader" | "StringReader", "mark") if matches_arg_count(1) => {
             (1, ExternalApiRole::SideEffect, JavaType::Void)
         }
-        ("Reader" | "BufferedReader", "reset") if matches_arg_count(0) => {
+        ("Reader" | "BufferedReader" | "StringReader", "reset") if matches_arg_count(0) => {
             (0, ExternalApiRole::SideEffect, JavaType::Void)
         }
         (receiver, "read")

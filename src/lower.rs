@@ -23205,6 +23205,7 @@ fn equality_operand_shape(
         // so equality must plan from the materialized carrier (T or
         // Option<T>) rather than re-infer a fresh Option<T> from the Java
         // generic signature.
+        .or_else(|| map_get_or_default_result_shape(expr, env, ctx))
         .or_else(|| crate::expr_shape::native_stored_call_result_shape(expr, env, shape_ctx))
         .or_else(|| native_collection_get_materialized_result_shape(expr, env, ctx))
         .or_else(|| native_cursor_materialized_result_shape(expr, env, ctx))
@@ -23390,9 +23391,9 @@ fn lower_class_token_for_slot(
     expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx<'_>, refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let target = slot_target_shape(slot)?;
-    let marker = native_class_token_marker_type(&target.java_ty, ctx)?;
+    let marker = map_default_class_marker(&target.java_ty, env, ctx)?;
     let source = equality_operand_shape_with_refinements(expr, env, ctx, ctx.expr_shape_context(), refinements);
-    let source_marker = native_class_token_marker_type(&source.java_ty, ctx)?;
+    let source_marker = map_default_class_marker(&source.java_ty, env, ctx)?;
     if source_marker == marker { return None; }
     let value = apply_result_propagation_policy_from_ctx(
         lower_expr_with_refinements(expr, env, ctx, refinements), expr, env, ctx,
@@ -39163,12 +39164,17 @@ fn lower_associated_facade_value_receiver_call(
 #[path = "lower_list_object_query.rs"]
 mod list_object_query;
 
+#[path = "lower_string_reader_constructor.rs"]
+pub(crate) mod string_reader_constructor;
+
 fn lower_expr_with_refinements_impl(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = string_reader_constructor::lower(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = list_object_query::lower(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_nullable_unmodifiable_factory(expr, env, ctx, refinements) { return value; }
     if let Some(value)=source_class_views::dependent_access(expr,env,ctx){return value;}
@@ -67710,6 +67716,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = map_get_or_default_result_shape(expr, env, ctx) { return actual; }
     let actual = unprojected_physical_call_value_shape(expr, env, ctx);
     let actual = ctx.representations.current_source_slot_view(&actual, ctx.facts).unwrap_or(actual);
     crate::native_jdk_string::projected_slot(&actual, &crate::effective_facts::EffectiveFacts::new(ctx.facts)).unwrap_or(actual)
@@ -72008,6 +72015,14 @@ fn lower_map_insert_args(
             .map(|(source, shape)| {
                 if let Some(value)=lower_canonical_owned_argument_boundary(source,&shape,env,ctx){return value;}
                 if let Some(value) = lower_native_sam_value_argument(source, env, &shape, ctx) {
+                    return value;
+                }
+                // Map insertion has its own argument path. Adapt the actual
+                // Class marker before optional ingress can compare only the
+                // erased Class owner and stamp an unconverted payload complete.
+                if let Some(value) = lower_class_token_for_slot(
+                    source, env, &argument_slot(shape.clone()), ctx, &ExprRefinements::default(),
+                ) {
                     return value;
                 }
                 // Java's unmodifiable collection factories are transparent
@@ -92948,6 +92963,12 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = string_reader_constructor::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = lower_map_get_or_default_with_actual(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = list_object_query::lower(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -107117,6 +107138,178 @@ fn borrow_existing_nullable_map_query_carrier(
         return None;
     }
     Some(force_shared_borrow_projection((**receiver).clone()))
+}
+
+fn map_default_receiver_is_default(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> bool {
+    let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return false; };
+    let short = match name.as_str() {
+        "Map" | "java.util.Map" => "Map",
+        "HashMap" | "java.util.HashMap" => "HashMap",
+        "LinkedHashMap" | "java.util.LinkedHashMap" => "LinkedHashMap",
+        _ => return false,
+    };
+    if env.type_env().is_type_parameter_name(name)
+        || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    { return false; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let qualified = format!("java.util.{short}");
+    [name.as_str(), short, qualified.as_str()].into_iter().all(|owner|
+        effective.allows_platform_hierarchy_fallback(owner)
+            && effective.external_rust_crate_mapping_pack_for_type(owner).is_none()
+            && effective.external_crate_rust_type_name_for(owner).is_none()
+            && !effective.type_capability_overrides_for(&JavaType::Named { name: owner.into(), args: vec![] })
+                .any(|capability| capability.provenance == crate::facts::FactProvenance::UserOverride))
+}
+
+/// Only default runtime key operations with no Java callback may execute
+/// under the short map read guard used by this reader.
+fn map_default_class_marker(ty: &JavaType, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustType> {
+    let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return None; };
+    if !matches!(name.as_str(), "Class" | "java.lang.Class")
+        || env.type_env().is_type_parameter_name(name)
+        || env.type_env().static_type_alias(name).is_some_and(|selected| !matches!(selected, "Class" | "java.lang.Class"))
+        || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if !crate::slot_render::native_class_token_backend_available(&effective)
+        || [name.as_str(), "Class", "java.lang.Class"].into_iter().any(|owner|
+            effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+                || effective.external_crate_rust_type_name_for(owner).is_some())
+    { return None; }
+    native_class_token_marker_type(ty, ctx)
+}
+
+fn map_default_copy_value(shape: &RustSlotShape, name: &str, env: &ShapeEnv, ctx: LowerCtx) -> Option<String> {
+    let mut owned = shape.clone(); owned.ownership = OwnershipShape::Owned;
+    let mut required = owned.clone();
+    if let Some(inner) = owned.optional_element_type() { required.java_ty = inner; }
+    if matches!(required.java_ty, JavaType::Primitive(_)) && owned.optional_element_type().is_none() {
+        return Some(format!("*{name}"));
+    }
+    if native_bulk_pure_header_copy(&required, env, ctx).is_some()
+        || captured_assignment_numeric_header(&required, ctx).is_some()
+        || map_default_class_marker(&required.java_ty, env, ctx).is_some()
+    {
+        let rust = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations));
+        return Some(format!("<{rust} as std::clone::Clone>::clone({name})"));
+    }
+    // A SOURCE interface's clone_box alone is not proof of reference-header
+    // copy: its implementation may clone payload or be deliberately unsupported.
+    // Admit it only once an original owning carrier protocol is available.
+
+    None
+}
+
+/// Pure publication for the selected reader's produced value. Keep this
+/// separate from emission: inference must not allocate Java temporaries or
+/// stage/evaluate any operand.
+fn map_get_or_default_result_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+    if args.len() != 2 || !matches!(name.as_str(), "getOrDefault" | "get_or_default") { return None; }
+    if crate::call_plan::facade_abi_for_receiver_call(receiver, name, args,
+        ctx.facts, ctx.external_index, env.type_env()).is_some_and(|abi|
+            matches!(abi.provenance, crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+    { return None; }
+    let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::MapGetOrDefault, .. }) =
+        plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
+    else { return None; };
+    let parent = physical_call_value_shape(receiver, env, ctx);
+    if !map_default_receiver_is_default(&parent.java_ty, env, ctx) { return None; }
+    crate::effective_facts::EffectiveFacts::new(ctx.facts).retained_native_map_kind(&parent.java_ty)?;
+    let mut result = native_collection_child_result_shape(&parent, 1, ctx)?;
+    result.ownership = OwnershipShape::Owned;
+    let fallback = physical_call_value_shape(&args[1], env, ctx);
+    if fallback.optional_element_type().is_some() || crate::types::is_null_reference_expression(&args[1]) {
+        result.java_ty = crate::types::nullable_java_type(result.java_ty);
+    }
+    Some(result)
+}
+
+fn lower_map_get_or_default_with_actual(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return None; };
+    if args.len() != 2 { return None; }
+    if crate::call_plan::facade_abi_for_receiver_call(receiver, name, args,
+        ctx.facts, ctx.external_index, env.type_env()).is_some_and(|abi|
+            matches!(abi.provenance, crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+    { return None; }
+    let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod { method: NativeCollectionMethod::MapGetOrDefault, .. }) =
+        plan_call_expr_with_lower_context(Some(receiver), name, args, resolved.as_ref(), ctx, env)
+    else { return None; };
+    let parent = physical_call_value_shape(receiver, env, ctx);
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    effective.retained_native_map_kind(&parent.java_ty)?;
+    if !map_default_receiver_is_default(&parent.java_ty, env, ctx) { return None; }
+    let mut stored = native_collection_child_result_shape(&parent, 1, ctx)?;
+    stored.ownership = OwnershipShape::Owned;
+    let refuse = |reason| Some((crate::unsupported::compile_error_expr(reason), stored.clone()));
+    if !parent.native_allocation.shared() { return refuse("Map.getOrDefault requires an original owning receiver header before argument evaluation"); }
+    let key = native_collection_child_result_shape(&parent, 0, ctx)?;
+    let key_actual = physical_call_value_shape(&args[0], env, ctx);
+    let key_marker = map_default_class_marker(&key.java_ty, env, ctx);
+    let class_query = key_marker.is_some() && (map_default_class_marker(&key_actual.java_ty, env, ctx).is_some()
+        || crate::types::is_null_reference_expression(&args[0]));
+    let string_query = native_string_materialization_has_header(&key, ctx)
+        && (native_string_materialization_has_header(&key_actual, ctx) || crate::types::is_null_reference_expression(&args[0]))
+        && native_bulk_string_header_scope_is_unambiguous(env, ctx);
+    let mut required_key = key.clone();
+    if let Some(inner) = required_key.optional_element_type() { required_key.java_ty = inner; }
+    required_key.ownership = OwnershipShape::Owned;
+    let mut query_owned = key_actual.clone(); query_owned.ownership = OwnershipShape::Owned;
+    let numeric_query = captured_assignment_numeric_header(&required_key, ctx).is_some()
+        && (captured_assignment_numeric_header(&required_key, ctx) == captured_assignment_numeric_header(&query_owned, ctx)
+            || crate::types::is_null_reference_expression(&args[0]));
+    if !class_query && !string_query && !numeric_query { return refuse("Map.getOrDefault key lacks a proven callback-free original native equality operation"); }
+    let Some(copy) = map_default_copy_value(&stored, "__java_map_stored", env, ctx) else {
+        return refuse("Map.getOrDefault stored value lacks an original owning header-copy operation");
+    };
+    // Admit the actual built-in semantic-map layout. A same-named external
+    // map or a native payload map cannot acquire this reader's ABI.
+    let mut owning_parent = parent.clone(); owning_parent.ownership = OwnershipShape::Owned;
+    if let Some(inner) = owning_parent.optional_element_type() { owning_parent.java_ty = inner; }
+    let key_rust = rust_type_for_slot_with_facts_and_representations(&key, ctx.facts, ctx.representations);
+    let value_rust = rust_type_for_slot_with_facts_and_representations(&stored, ctx.facts, ctx.representations);
+    let payload = crate::slot_render::rust_generic_type("JavaSemanticHashMap", vec![key_rust, value_rust]);
+    if native_bulk_header_type(parent.native_allocation, payload).as_ref() != Some(&rust_type_for_slot_with_facts_and_representations(&owning_parent, ctx.facts, ctx.representations)) {
+        return refuse("Map.getOrDefault requires the selected semantic-map runtime layout");
+    }
+    let handle_name = env.fresh_local_name("__java_map_default_receiver");
+    let key_name = env.fresh_local_name("__java_map_default_key");
+    let default_name = env.fresh_local_name("__java_map_default_value");
+    let handle = apply_result_propagation_policy_from_ctx(lower_expr_with_refinements(receiver, env, ctx, refinements), receiver, env, ctx);
+    let handle = clone_native_allocation_reference_for_evaluation(handle, &parent);
+    let null_query = crate::types::is_null_reference_expression(&args[0]);
+    let query_nullable = key.optional_element_type().is_some() || key_actual.optional_element_type().is_some() || null_query;
+    let mut query_slot = key.clone(); query_slot.ownership = OwnershipShape::Owned;
+    if query_nullable { query_slot.java_ty = crate::types::nullable_java_type(query_slot.java_ty); }
+    let lowered_key = if class_query && !null_query {
+        let value = apply_result_propagation_policy_from_ctx(lower_expr_with_refinements(&args[0], env, ctx, refinements), &args[0], env, ctx);
+        let nullable = key_actual.optional_element_type().is_some();
+        let value = retag_native_class_token(value, nullable, key_marker.unwrap());
+        if query_nullable && !nullable { option_some_projection(value) } else { value }
+    } else { lower_argument_for_explicit_slot(&args[0], env, Slot::Argument(query_slot), ctx) };
+    let result = map_get_or_default_result_shape(expr, env, ctx)?;
+    let lowered_default = lower_argument_for_explicit_slot(&args[1], env, Slot::Argument(result.clone()), ctx);
+    let lowered_default = apply_result_propagation_policy_from_ctx(lowered_default, &args[1], env, ctx);
+    let mut receiver_value = RustExpr::Var(handle_name.clone());
+    if parent.optional_element_type().is_some() { receiver_value = unwrap_required_java_value(receiver_value, ctx); }
+    // A mutex/refcell guard borrows its owning header. Keep the checked
+    // header in a local after all Java arguments, rather than borrowing the
+    // temporary produced by a nullable receiver's checked projection.
+    let checked_owner_name = env.fresh_local_name("__java_map_checked_owner");
+    let guard = shared_storage_receiver_projection(RustExpr::Var(checked_owner_name.clone()), parent.native_allocation, false);
+    let key_query = if key.optional_element_type().is_some() || !query_nullable {
+        format!("&{key_name}")
+    } else { format!("{key_name}.as_ref()") };
+    let selected_copy = if result.optional_element_type().is_some() && stored.optional_element_type().is_none() {
+        format!("Some({copy})")
+    } else { copy };
+    let lookup = RustExpr::Raw(format!("{{ let __java_map_guard = {}; __java_map_guard.get_query({key_query}).map(|__java_map_stored| {selected_copy}) }}.unwrap_or({default_name})", emit::emit_expr(&guard)));
+    Some((RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(result.clone()), RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(&handle_name, handle), ordered_assignment_let_stmt(&key_name, lowered_key), ordered_assignment_let_stmt(&default_name, lowered_default), ordered_assignment_let_stmt(&checked_owner_name, receiver_value)],
+        tail: Some(Box::new(lookup)),
+    }), result))
 }
 
 fn lower_retained_native_map_call(
@@ -155221,3 +155414,7 @@ mod object_query_erasure_contracts;
 #[cfg(test)]
 #[path = "lower_unmodifiable_factory_tests.rs"]
 mod unmodifiable_factory_contracts;
+
+#[cfg(test)]
+#[path = "lower_map_default_tests.rs"]
+mod map_default_contracts;

@@ -3242,21 +3242,10 @@ fn apply_map_contains_value(receiver: RustExpr, args: Vec<RustExpr>) -> RustExpr
     )
 }
 
-fn apply_map_get_or_default(receiver: RustExpr, mut args: Vec<RustExpr>) -> RustExpr {
-    if args.len() != 2 {
-        return compile_error_call("Java Map.getOrDefault requires two arguments");
-    }
-    let default_value = args.pop().expect("len checked");
-    let key = args.pop().expect("len checked");
-    receiver_method_call_projection_exact(
-        receiver_method_call_projection_exact(
-            receiver_method_call_projection_exact(receiver, "get", vec![key]),
-            "cloned",
-            Vec::new(),
-        ),
-        "unwrap_or",
-        vec![default_value],
-    )
+fn apply_map_get_or_default(_receiver: RustExpr, _args: Vec<RustExpr>) -> RustExpr {
+    // This low-level renderer has neither Java evaluation-order staging nor
+    // a selected value/header-copy receipt. Full-context lowering owns both.
+    compile_error_call("Map.getOrDefault requires its selected full-context receiver and value-copy contract")
 }
 
 fn apply_map_put_if_absent(receiver: RustExpr, mut args: Vec<RustExpr>) -> RustExpr {
