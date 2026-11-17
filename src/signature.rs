@@ -1881,6 +1881,9 @@ pub struct MethodConstraintSet {
     native_erased_facade_params: HashSet<usize>,
     public_api: bool,
     param_names: Vec<String>,
+    // Actual declaration IDs associate semantic usage with the registered
+    // signature slot; raw and Rust-projected names need not be equal.
+    param_bindings: Vec<Option<BindingId>>,
     param_index_by_name: HashMap<String, usize>,
     param_java_types: Vec<JavaType>,
     collection_carrier_consensus: HashMap<usize, CollectionCarrierConsensus>,
@@ -1897,6 +1900,9 @@ pub struct MethodConstraintSet {
 pub struct ConstructorConstraintSet {
     public_api: bool,
     param_names: Vec<String>,
+    // Actual declaration IDs associate semantic usage with the registered
+    // signature slot; raw and Rust-projected names need not be equal.
+    param_bindings: Vec<Option<BindingId>>,
     param_index_by_name: HashMap<String, usize>,
     param_java_types: Vec<JavaType>,
     collection_carrier_consensus: HashMap<usize, CollectionCarrierConsensus>,
@@ -1985,6 +1991,7 @@ impl PartialEq for MethodConstraintSet {
             && self.normal_return_proven_non_null == other.normal_return_proven_non_null
             && self.native_erased_facade_params == other.native_erased_facade_params
             && self.param_names == other.param_names
+            && self.param_bindings == other.param_bindings
             && self.param_java_types == other.param_java_types
             && self.collection_carrier_consensus == other.collection_carrier_consensus
             && self.param_is_varargs == other.param_is_varargs
@@ -2108,6 +2115,9 @@ fn local_index_for_binding_constraints(
     local_index_by_binding: &HashMap<BindingId, usize>,
     binding: &BindingId,
 ) -> Option<usize> {
+    // Frames finalize locals before publishing the duplicate-filtered index;
+    // production clearing removes locals and both indexes together. Keep that
+    // valid-cache fast path, and require uniqueness when recovering uncached.
     local_index_by_binding
         .get(binding)
         .copied()
@@ -2116,13 +2126,19 @@ fn local_index_for_binding_constraints(
                 .get(*index)
                 .is_some_and(|local| local.binding == *binding)
         })
-        .or_else(|| locals.iter().position(|local| local.binding == *binding))
+        .or_else(|| {
+            let mut matching = locals.iter().enumerate()
+                .filter_map(|(index, local)| (local.binding == *binding).then_some(index));
+            let index = matching.next()?;
+            matching.next().is_none().then_some(index)
+        })
 }
 
 impl PartialEq for ConstructorConstraintSet {
     fn eq(&self, other: &Self) -> bool {
         self.public_api == other.public_api
             && self.param_names == other.param_names
+            && self.param_bindings == other.param_bindings
             && self.param_java_types == other.param_java_types
             && self.collection_carrier_consensus == other.collection_carrier_consensus
             && self.params == other.params
@@ -2173,11 +2189,17 @@ fn index_local_constraints(locals: &[LocalConstraintSet]) -> HashMap<String, usi
 }
 
 fn index_local_constraints_by_binding(locals: &[LocalConstraintSet]) -> HashMap<BindingId, usize> {
-    locals
-        .iter()
-        .enumerate()
-        .map(|(index, local)| (local.binding.clone(), index))
-        .collect()
+    // Registered callable frames publish this index only after their local
+    // declaration census is complete. Ambiguous IDs have no cached authority.
+    let mut index = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    for (position, local) in locals.iter().enumerate() {
+        if index.insert(local.binding.clone(), position).is_some() {
+            ambiguous.insert(local.binding.clone());
+        }
+    }
+    for binding in ambiguous { index.remove(&binding); }
+    index
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2522,6 +2544,13 @@ fn solve_signatures_and_provider_storage_impl(
             let current=requirements.entry(provider.owner.clone()).or_default();
             let next=current.join(requested);
             grew|=next!=*current;*current=next;
+        }
+        for query in &inventory.source_object_query_headers {
+            let current = requirements.entry(query.type_name.clone()).or_default();
+            let requested = crate::storage_strategy::StoragePlacement::new(true, false, false);
+            let next = current.join(requested);
+            grew |= next != *current;
+            *current = next;
         }
         for provider in &inventory.source_protocol_providers {
             for requirement in inventory.requirements.iter().filter(|required| required.slot == provider.slot) {
@@ -3522,8 +3551,23 @@ fn seed_native_external_returns(
             })
             .unwrap_or_default()
     }
+    let source_identities = crate::resolve::source_type_identity_aliases(program);
     let mut pending = Vec::new();
     let mut append = |caller: SignatureCallableKey, body: &MethodUsageFacts| {
+        for (owner, _, source) in body.native_object_query_source_headers() {
+            let Some(source) = source else { continue; };
+            if !source.path.is_empty() { continue; }
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, "", owner) else { continue; };
+            if crate::resolve::resolve_qualified_source_alias(owner, &|key| source_identities.aliases.get(key).and_then(Option::as_deref)) != Some(decl.name.as_str())
+                || !decl.type_params.is_empty()
+                || !decl.original_declaration.as_ref().is_some_and(|original| original.matches_type_declaration(decl))
+            { continue; }
+            if let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, source) {
+                // The operation retains an owning original header temporarily;
+                // a payload loan cannot be upgraded by body lowering.
+                pending.push((node, SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)));
+            }
+        }
         for slot in body.native_erased_copy_requirements() {
             if let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, slot)
                 && constraints.verified_erased_positions.contains(&(node.clone(), slot.path.clone()))
@@ -5085,6 +5129,12 @@ fn method_binding_dependency_node(
     None
 }
 
+fn unique_bound_parameter_index(bindings: &[Option<BindingId>], binding: &BindingId) -> Option<usize> {
+    let mut matches = bindings.iter().enumerate().filter_map(|(index, candidate)| (candidate.as_ref() == Some(binding)).then_some(index));
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
 fn method_binding_fact_dependency_node(
     constraints: &SignatureConstraintState,
     method: &MethodKey,
@@ -5093,40 +5143,53 @@ fn method_binding_fact_dependency_node(
     // Lambda parameters are stored as scoped locals in the signature plan,
     // even when their BindingId kind is Param. Resolve that exact declaration
     // before consulting the enclosing method's parameter-name table.
-    if let Some(local) = binding.binding()
-        && constraints
-            .methods
-            .get(method)?
-            .local_by_binding(local)
-            .is_some()
+    // Fields have their own exact declaration-origin route. Their IDs can
+    // never identify a callable parameter/local with a coincident name.
+    if matches!(binding.binding().map(BindingId::kind), Some(BindingKind::Field | BindingKind::StaticField)) {
+        return None;
+    }
+    if let Some(id) = binding.binding()
+        && let Some(local) = constraints.methods.get(method)?.local_by_binding(id)
     {
         return Some(SignatureDependencyNode::MethodLocal {
             method: method.clone(),
-            name: binding.name().to_string(),
-            binding: Some(local.clone()),
+            name: local.name.clone(),
+            binding: Some(id.clone()),
         });
     }
     match binding.binding().map(|binding| binding.kind()) {
         Some(BindingKind::Param) => {
             let method_constraints = constraints.methods.get(method)?;
-            let index = method_constraints.param_index(binding.name())?;
+            let index = if method_constraints.param_bindings.iter().any(Option::is_some) {
+                unique_bound_parameter_index(&method_constraints.param_bindings, binding.binding()?)?
+            } else {
+                // Legacy ID-less signature fixtures retain exact-name lookup.
+                method_constraints.param_index(binding.name())?
+            };
             Some(SignatureDependencyNode::MethodParam {
                 method: method.clone(),
-                name: binding.name().to_string(),
+                name: method_constraints.param_names.get(index)?.clone(),
                 index,
             })
         }
         Some(BindingKind::Local | BindingKind::LoopVariable | BindingKind::CatchParam) => {
             let local_binding = binding.binding()?;
             let method_constraints = constraints.methods.get(method)?;
-            method_constraints.local_by_binding(local_binding)?;
+            let local = method_constraints.local_by_binding(local_binding)?;
             Some(SignatureDependencyNode::MethodLocal {
                 method: method.clone(),
-                name: binding.name().to_string(),
+                name: local.name.clone(),
                 binding: Some(local_binding.clone()),
             })
         }
-        Some(BindingKind::Field | BindingKind::StaticField) | None => {
+        Some(BindingKind::Field | BindingKind::StaticField) => None,
+        None => {
+            let frame = constraints.methods.get(method)?;
+            // Local constraint slots always have declaration IDs. An ID-less
+            // fact must not borrow any slot authority from a bound frame.
+            if frame.param_bindings.iter().any(Option::is_some) || !frame.locals.is_empty() {
+                return None;
+            }
             method_binding_dependency_node(constraints, method, binding.name())
         }
     }
@@ -5163,40 +5226,53 @@ fn constructor_binding_fact_dependency_node(
     constructor: &ConstructorKey,
     binding: &BindingUseFacts,
 ) -> Option<SignatureDependencyNode> {
-    if let Some(local) = binding.binding()
-        && constraints
-            .constructors
-            .get(constructor)?
-            .local_by_binding(local)
-            .is_some()
+    // Fields have their own exact declaration-origin route. Their IDs can
+    // never identify a callable parameter/local with a coincident name.
+    if matches!(binding.binding().map(BindingId::kind), Some(BindingKind::Field | BindingKind::StaticField)) {
+        return None;
+    }
+    if let Some(id) = binding.binding()
+        && let Some(local) = constraints.constructors.get(constructor)?.local_by_binding(id)
     {
         return Some(SignatureDependencyNode::ConstructorLocal {
             constructor: constructor.clone(),
-            name: binding.name().to_string(),
-            binding: Some(local.clone()),
+            name: local.name.clone(),
+            binding: Some(id.clone()),
         });
     }
     match binding.binding().map(|binding| binding.kind()) {
         Some(BindingKind::Param) => {
             let constructor_constraints = constraints.constructors.get(constructor)?;
-            let index = constructor_constraints.param_index(binding.name())?;
+            let index = if constructor_constraints.param_bindings.iter().any(Option::is_some) {
+                unique_bound_parameter_index(&constructor_constraints.param_bindings, binding.binding()?)?
+            } else {
+                // Legacy ID-less signature fixtures retain exact-name lookup.
+                constructor_constraints.param_index(binding.name())?
+            };
             Some(SignatureDependencyNode::ConstructorParam {
                 constructor: constructor.clone(),
-                name: binding.name().to_string(),
+                name: constructor_constraints.param_names.get(index)?.clone(),
                 index,
             })
         }
         Some(BindingKind::Local | BindingKind::LoopVariable | BindingKind::CatchParam) => {
             let local_binding = binding.binding()?;
             let constructor_constraints = constraints.constructors.get(constructor)?;
-            constructor_constraints.local_by_binding(local_binding)?;
+            let local = constructor_constraints.local_by_binding(local_binding)?;
             Some(SignatureDependencyNode::ConstructorLocal {
                 constructor: constructor.clone(),
-                name: binding.name().to_string(),
+                name: local.name.clone(),
                 binding: Some(local_binding.clone()),
             })
         }
-        Some(BindingKind::Field | BindingKind::StaticField) | None => {
+        Some(BindingKind::Field | BindingKind::StaticField) => None,
+        None => {
+            let frame = constraints.constructors.get(constructor)?;
+            // Local constraint slots always have declaration IDs. An ID-less
+            // fact must not borrow any slot authority from a bound frame.
+            if frame.param_bindings.iter().any(Option::is_some) || !frame.locals.is_empty() {
+                return None;
+            }
             constructor_binding_dependency_node(constraints, constructor, binding.name())
         }
     }
@@ -14263,6 +14339,52 @@ fn native_contract_inventory(
             erased_producer(body, SignatureCallableKey::Constructor(key));
         }
     }
+    // Querying with a SOURCE reference captures its original owning header in
+    // the selected equals operation. The endpoint belongs to the query itself:
+    // no receiver child, value/null transfer or fictional escaping store exists.
+    let mut query_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
+        for (source_owner, source_ty, source) in body.native_object_query_source_headers() {
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, "", source_owner) else { continue; };
+            if !exact_source(source_owner, decl)
+                || !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+                || !decl.type_params.is_empty()
+                || !decl.original_declaration.as_ref().is_some_and(|origin| origin.matches_type_declaration(decl))
+            { continue; }
+            let physical = crate::storage_strategy::effective_storage_placement(
+                facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name));
+            let header = crate::plan_contracts::SourceObjectQueryHeaderRequirement { slot: None, type_name: decl.name.clone(), physical };
+            if !inventory.source_object_query_headers.contains(&header) { inventory.source_object_query_headers.push(header); }
+            let instance = (source_owner.clone(), source_ty.clone());
+            if !inventory.source_storage_instances.contains(&instance) { inventory.source_storage_instances.push(instance); }
+            let Some(source) = source else { continue; };
+            let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, source) else { continue; };
+            let Some(slot) = slots.iter().find(|slot| slot.node == node) else { continue; };
+            if java_type_name_for_signature_dispatch(source_ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name)) { continue; }
+            let key = NativeSlotKey { node, path: source.path.clone() };
+            let header = crate::plan_contracts::SourceObjectQueryHeaderRequirement {
+                slot: Some(key.clone()), type_name: decl.name.clone(), physical,
+            };
+            if !inventory.source_object_query_headers.contains(&header) { inventory.source_object_query_headers.push(header); }
+            if !inventory.source_protocol_providers.iter().any(|provider| provider.slot == key && provider.type_name == decl.name) {
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                    slot: key.clone(), type_name: decl.name.clone(), physical,
+                });
+            }
+            inventory.requirements.push(NativeRequirement {
+                slot: key, placement: crate::storage_strategy::StoragePlacement::new(true, false, false),
+            });
+        }
+    };
+    for (key, body) in usage.method_entries() {
+        if let Some(key) = method_key_for_usage(constraints, key) { query_header_retention(body, SignatureCallableKey::Method(key)); }
+    }
+    for (key, body) in usage.constructor_entries() {
+        let key = ConstructorKey::from_usage_key(key);
+        if constraints.constructors.contains_key(&key) { query_header_retention(body, SignatureCallableKey::Constructor(key)); }
+    }
+    for (key, body) in usage.field_initializer_entries() {
+        if constraints.fields.contains_key(key) { query_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
+    }
     // This selected Map-store provenance is distinct from historical scalar
     // and array erasure routes. Source domain retention is necessary with
     // either erased payload ABI; only canonical-copy admission needs the
@@ -20945,6 +21067,7 @@ fn collect_type_signature_constraints(
                             .collect(),
                         public_api: source_method_api_boundary_policy(ty, method).public_api(),
                         param_index_by_name: index_names(&param_names),
+                        param_bindings: method.params.iter().map(|param| param.binding.clone()).collect(),
                         param_java_types: method
                             .params
                             .iter()
@@ -21062,6 +21185,7 @@ fn collect_type_signature_constraints(
                         public_api: signature_member_api_boundary_policy(&ctor.modifiers)
                             .public_api(),
                         param_index_by_name: index_names(&param_names),
+                        param_bindings: ctor.params.iter().map(|param| param.binding.clone()).collect(),
                         param_java_types: ctor
                             .params
                             .iter()
@@ -37425,6 +37549,12 @@ fn local_plan(
     {
         apply_required_storage_nullability(&mut shape, nullability);
     }
+    // Initializer anchoring selects the nominal payload, not a different
+    // erased-reference value ABI. These paths were admitted by the signature
+    // producer's original-declaration proof and must survive this shortcut.
+    for path in &merged.canonical_erased_paths {
+        shape.erased_reference_storage.require_canonical_at(path);
+    }
     shape.native_allocation = shape.native_allocation.join(merged.native_allocation);
     for (path, placement) in merged.nested_native_allocations {
         shape.require_native_allocation_at(&path, placement);
@@ -45078,3 +45208,65 @@ mod exact_source_field_slot_contracts {
 
 #[path="signature_array_factory_demands.rs"]
 mod array_factory_demands;
+
+#[cfg(test)]
+mod anchored_local_canonical_header_contracts {
+    use super::*;
+    pub(super) fn owned(source: &str) -> (Program, crate::semantic_analysis::SemanticFacts, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("java2rust-anchored-canonical-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("CliObjectQueryProbe.java"); std::fs::write(&file, source).unwrap();
+        let parsed = crate::parser::parse_java_source(source);
+        let original = Arc::new(crate::original_java_authority::VerifiedOriginalEnvironment::analyze(&crate::original_java_authority::OwnedOriginalAnalysisRequest {
+            jdk_home: "/usr/lib/jvm/java-19-openjdk-amd64".into(), source_files: vec![file.clone()],
+            encoding: crate::original_java_authority::OriginalEncoding::Utf8, workspace: root.join("owned"),
+        }).unwrap());
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts(); facts.java_string_identity_representation = true;
+        facts.original_object_equals_context = Some(original.object_equals_context(&[(file.clone(), &parsed)]).unwrap());
+        facts.original_raw_collection_context = Some(original.raw_collection_context(&[(file, &parsed)]).unwrap());
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        facts.extend_from(resolved.facts.clone());
+        let semantic = crate::semantic_analysis::analyze_program(&resolved.program, &facts, &FactSet::default());
+        (resolved.program, semantic, root)
+    }
+    #[test]
+    fn actual_query_fixture_unmodifiable_local_keeps_original_canonical_child_after_initializer_anchor() {
+        let (program, semantic, root) = owned(include_str!("../tests/fixtures/CliObjectQueryProbe.java"));
+        let owner = program.types.iter().find(|ty| ty.name == "CliObjectQueryProbe").unwrap();
+        let method = owner.members.iter().find_map(|member| match member { Member::Method(method) if method.name == "run" => Some(method), _ => None }).unwrap();
+        let key = MethodKey::source_method(owner, method);
+        let constraints = collect_signature_constraints(&program, &semantic.usage, &semantic.facts);
+        let frame = constraints.methods.get(&key).unwrap();
+        for name in ["required", "readonly", "self__"] {
+            let local = frame.locals.iter().find(|local| local.name == name).unwrap();
+            let node = SignatureDependencyNode::MethodLocal { method: key.clone(), name: local.name.clone(), binding: Some(local.binding.clone()) };
+            assert!(constraints.verified_erased_positions.contains(&(node, vec![0])), "actual original Object child authority for {name}");
+            assert!(local.constraints.contains(&SignatureConstraint::RequiredCanonicalErasedHeaderAt(vec![0])), "existing value graph must demand header before birth: {local:?}");
+        }
+        let reps = crate::representation::plan_representations(&program, &semantic.facts);
+        let solved = solve_signatures_with_facts(&program, &reps, &semantic.usage, &semantic.facts);
+        for name in ["required", "readonly", "self__"] {
+            let local = solved.method_local_shapes_or_empty(owner, method).iter().find(|local| local.name() == name).unwrap();
+            assert_eq!(local.shape().erased_reference_storage.at(&[0]), crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader, "{name}: {:?}", local.shape());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn field_and_local_view_preserve_verified_value_child() {
+        let (program, semantic, root) = owned("import java.util.*; class ViewSlots { List<Object> held; void run(List<Object> source) { source.contains(null); List<Object> readonly=Collections.unmodifiableList(source); held=readonly; } }");
+        let owner = program.types.iter().find(|ty| ty.name == "ViewSlots").unwrap();
+        let method = owner.members.iter().find_map(|member| match member { Member::Method(method) if method.name == "run" => Some(method), _ => None }).unwrap();
+        let reps = crate::representation::plan_representations(&program, &semantic.facts);
+        let solved = solve_signatures_with_facts(&program, &reps, &semantic.usage, &semantic.facts);
+        let local = solved.method_local_shapes_or_empty(owner, method).iter().find(|local| local.name() == "readonly").unwrap();
+        assert_eq!(local.shape().erased_reference_storage.at(&[0]), crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader, "{:?}", local.shape());
+        assert_eq!(solved.field_shape("ViewSlots", "held").unwrap().erased_reference_storage.at(&[0]), crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader);
+        assert!(matches!(local.shape().java_ty, JavaType::Named { .. }), "no generated SOURCE nominal replacement");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[path = "signature_binding_slot_identity_contracts.rs"]
+mod binding_slot_identity_contracts;

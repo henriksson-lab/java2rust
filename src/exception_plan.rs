@@ -1012,7 +1012,7 @@ pub(crate) fn plan_program_fallibility_with_cast_context(
                     if args.len() == 1 && crate::effective_facts::EffectiveFacts::new(facts)
                         .native_collection_requires_runtime_policy(ty))
                     || matches!(expr, Expr::Call { receiver: Some(_), name, .. }
-                    if matches!(name.as_str(), "get" | "getFirst" | "get_first" | "getLast" | "get_last" | "element" | "toArray" | "to_array" | "toString" | "to_string" | "valueOf" | "value_of" | "format" | "print" | "println")
+                    if matches!(name.as_str(), "get" | "getFirst" | "get_first" | "getLast" | "get_last" | "element" | "toArray" | "to_array" | "toString" | "to_string" | "valueOf" | "value_of" | "format" | "print" | "println" | "contains" | "indexOf" | "index_of")
                         || crate::stdlib::native_collection_method_name_mutates_receiver(name))
             },
             None,
@@ -2907,7 +2907,7 @@ fn block_has_unhandled_retained_native_effect(
                     return;
                 };
                 if thrown == "RuntimeException"
-                    && !matches!(name.as_str(), "toString" | "to_string")
+                    && !matches!(name.as_str(), "toString" | "to_string" | "contains" | "indexOf" | "index_of" | "remove")
                 {
                     return;
                 }
@@ -2934,6 +2934,8 @@ fn block_has_unhandled_retained_native_effect(
                     // Collection formatting invokes arbitrary element
                     // toString code and traverses a live fail-fast cursor.
                     method == NativeCollectionMethod::ToString
+                        || (matches!(method, NativeCollectionMethod::Contains | NativeCollectionMethod::ListIndexOf | NativeCollectionMethod::ListRemoveObject)
+                            && crate::effective_facts::EffectiveFacts::new(facts).retained_native_collection_kind(&shape.java_ty) == Some(crate::stdlib::JavaCollectionKind::List))
                 } else if thrown == "NoSuchElementException" {
                     method.is_queue_endpoint() && !method.queue_endpoint_can_be_empty()
                 } else if thrown == "NullPointerException" {
@@ -3242,7 +3244,7 @@ fn block_has_unhandled_shaped_call_null_check(
                     }
                     // No nullable value means no argument null check. Avoid
                     // constructing a complete argument plan for those calls.
-                    if !args.iter().any(|arg| nullable(arg, env)) {
+                    if !args.iter().any(|arg| nullable(arg, env) || matches!(arg, Expr::Literal(crate::java_ir::Literal::Null))) {
                         return;
                     }
                     let target = crate::call_plan::plan_call_target_with_external_index_and_arity(
@@ -3257,8 +3259,13 @@ fn block_has_unhandled_shaped_call_null_check(
                     if let crate::call_plan::CallTargetPlan::NativeCollectionStatic { method } =
                         target
                         && args.iter().enumerate().any(|(index, arg)| {
-                            method.requires_nonnull_argument(index, args, env.type_env())
-                                && nullable(arg, env)
+                            (method.requires_nonnull_argument(index, args, env.type_env())
+                                || (index == 0 && matches!(method,
+                                    crate::call_plan::NativeCollectionStaticMethod::CollectionsUnmodifiableList
+                                        | crate::call_plan::NativeCollectionStaticMethod::CollectionsUnmodifiableSet
+                                        | crate::call_plan::NativeCollectionStaticMethod::CollectionsUnmodifiableCollection
+                                        | crate::call_plan::NativeCollectionStaticMethod::CollectionsUnmodifiableMap)))
+                                && (nullable(arg, env) || matches!(arg, Expr::Literal(crate::java_ir::Literal::Null)))
                         })
                     {
                         found = true;

@@ -39160,12 +39160,17 @@ fn lower_associated_facade_value_receiver_call(
     ))
 }
 
+#[path = "lower_list_object_query.rs"]
+mod list_object_query;
+
 fn lower_expr_with_refinements_impl(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = list_object_query::lower(expr, env, ctx) { return value; }
+    if let Some((value, _)) = lower_nullable_unmodifiable_factory(expr, env, ctx, refinements) { return value; }
     if let Some(value)=source_class_views::dependent_access(expr,env,ctx){return value;}
     if let Some(value)=source_class_views::lower_call(expr,env,ctx,refinements){return value;}
     if selected_source_field_missing_slot(expr,env,ctx){
@@ -80305,6 +80310,66 @@ fn optional_of_argument_requires_null_check(arg: &Expr, env: &ShapeEnv, ctx: Low
         .is_some()
 }
 
+fn unmodifiable_factory_source_shape(source: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    // Raw/wild SOURCE descriptors do not describe their materialized child.
+    // Generic typed returns still need ordinary selected-call substitution.
+    let raw_source = matches!(source, Expr::Call { resolved: Some(call), .. }
+        if matches!(crate::types::without_nullable(&call.return_type), JavaType::Named { args, .. }
+            if args.is_empty() || args.iter().all(|arg| matches!(arg, JavaType::Wildcard(None)))));
+    if raw_source && call_has_emitted_source_owner(source, env, ctx)
+        && let Some(actual) = resolved_source_declared_method_return_shape_for_call(source, ctx)
+    { return actual; }
+    current_planned_local_shape_for_expr(source, env, ctx)
+        .or_else(|| source_method_param_shape(source, ctx))
+        .or_else(|| current_instance_field_shape_with_env(source, env, ctx))
+        .unwrap_or_else(|| physical_call_value_shape(source, env, ctx))
+}
+
+/// A Java unmodifiable factory checks its argument when the view is created,
+/// even when this backend can represent that view by an alias/IR marker.
+fn lower_nullable_unmodifiable_factory(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    use crate::call_plan::NativeCollectionStaticMethod as Factory;
+    let Expr::Call { receiver, name, args, resolved, .. } = expr else { return None; };
+    let [source] = args.as_slice() else { return None; };
+    if let Some(receiver) = receiver.as_deref()
+        && crate::call_plan::facade_abi_for_receiver_call(receiver, name, args,
+            ctx.facts, ctx.external_index, env.type_env()).is_some_and(|abi|
+                matches!(abi.provenance, crate::facts::FactProvenance::UserOverride
+                    | crate::facts::FactProvenance::ExternalLibraryPack))
+    { return None; }
+    let CallExprPlan::Target(CallTargetPlan::NativeCollectionStatic { method }) =
+        plan_call_expr_with_lower_context(receiver.as_deref(), name, args, resolved.as_ref(), ctx, env)
+    else { return None; };
+    if !matches!(method, Factory::CollectionsUnmodifiableList | Factory::CollectionsUnmodifiableSet
+        | Factory::CollectionsUnmodifiableCollection | Factory::CollectionsUnmodifiableMap)
+    { return None; }
+    // A selected SOURCE producer owns its actual emitted ABI, including a
+    // materialized raw child. Nominal re-specialization must not erase it.
+    let backing = unmodifiable_factory_source_shape(source, env, ctx);
+    let required_java = backing.optional_element_type()?;
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if effective.retained_native_collection_kind(&backing.java_ty).is_none()
+        && effective.retained_native_map_kind(&backing.java_ty).is_none()
+    { return None; }
+    let mut required = backing.clone();
+    required.java_ty = required_java;
+    if backing.native_allocation.shared() && backing.view != ViewShape::ListInterface {
+        let mut retained_required = required.clone();
+        retained_required.ownership = OwnershipShape::Owned;
+        // This producer already performs the source null check and constructs
+        // the real readonly backing policy; never replace it by a bare alias.
+        if let Some(value) = lower_retained_collection_factory(expr, env,
+            &Slot::Assignment(retained_required.clone()), ctx, refinements)
+        { return Some((value, retained_required)); }
+    }
+    let value = lower_argument_for_explicit_slot(source, env, Slot::Argument(backing), ctx);
+    let checked = unwrap_required_java_value(value, ctx);
+    Some((RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(required.clone()),
+        collections_unmodifiable_projection(checked)), required))
+}
+
 fn lower_unmodifiable_collection_call_for_optional_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -92507,6 +92572,28 @@ fn native_string_array_type_is_in_scope_parameter(ty: &JavaType, ctx: LowerCtx) 
     }
 }
 
+fn native_object_erasure_uses_default_backend(ty: &JavaType, ctx: LowerCtx) -> bool {
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let base = crate::types::without_nullable(ty);
+    let JavaType::Named { name, .. } = base else { return false; };
+    effective.native_erased_object_carrier(ty)
+        && [name.as_str(), "Object", "java.lang.Object"].into_iter().all(|owner|
+            effective.external_rust_crate_mapping_pack_for_type(owner).is_none()
+                && effective.external_crate_rust_type_name_for(owner).is_none())
+}
+
+fn native_platform_object_upcast_operand<'a>(mut expr: &'a Expr, env: &ShapeEnv, ctx: LowerCtx) -> &'a Expr {
+    while let Expr::Cast { ty: JavaType::Named { name, args }, expr: source } = expr {
+        if !args.is_empty()
+            || !native_object_erasure_uses_default_backend(&JavaType::Named { name: name.clone(), args: vec![] }, ctx)
+            || env.type_env().is_type_parameter_name(name)
+            || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+        { break; }
+        expr = source;
+    }
+    expr
+}
+
 fn native_string_array_element_erasure_for_shapes(
     expr: &Expr, actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
 ) -> Option<NativeStringArrayElementErasurePlan> {
@@ -92531,10 +92618,10 @@ fn native_string_array_element_erasure_for_shapes(
         })
         || target.ownership != OwnershipShape::Owned || target.dispatch != DispatchShape::ErasedObject
         || !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
-        || !effective.native_erased_object_carrier(&target.java_ty)
+        || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
         || native_string_array_type_is_in_scope_parameter(&target.java_ty, ctx)
         || target.nominal_java_ty.as_ref().is_some_and(|nominal|
-            !effective.native_erased_object_carrier(nominal)
+            !native_object_erasure_uses_default_backend(nominal, ctx)
                 || native_string_array_type_is_in_scope_parameter(nominal, ctx))
         || !target.nested_native_allocations.is_empty() || !target.nested_collection_views.is_empty()
         || target.erased_reference_storage.has_nested()
@@ -92566,6 +92653,13 @@ fn native_string_array_element_erasure_plan(
 fn lower_native_string_array_element_erasure(
     expr: &Expr, target: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    // A selected platform Object upcast preserves the original String header.
+    // Inspect the original operand before the cast hides its physical carrier;
+    // the ordinary erasure receipt below still checks the actual destination.
+    let original = native_platform_object_upcast_operand(expr, env, ctx);
+    if !std::ptr::eq(original, expr) && native_string_array_element_erasure_plan(original, target, env, ctx).is_some() {
+        return lower_native_string_array_element_erasure(original, target, env, ctx, refinements);
+    }
     let receipt = native_string_array_element_erasure_plan(expr, target, env, ctx)?;
     // Intrinsic literal lowering must not reinterpret its native class through
     // an unrelated source/binder named String in a requested assignment slot.
@@ -92854,6 +92948,12 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = list_object_query::lower(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = lower_nullable_unmodifiable_factory(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
 
     if let Some(value)=source_class_views::refuse_slot(expr,env,&slot,ctx){return value;}
     // Assignment materialization owns its produced RESULT schema. Consume
@@ -92875,6 +92975,11 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(value)=lower_plain_object_birth_for_slot(expr,env,&slot,ctx){return value;}
     if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
+    // Object upcasts and legacy ABIs preserve the original native String
+    // operation through the same checked owning-header erasure receipt.
+    if let Some(target) = slot_target_shape(&slot)
+        && let Some(value) = lower_native_string_array_element_erasure(expr, target, env, ctx, refinements)
+    { return value; }
     if let Some((value, actual)) = lower_native_string_regex(expr, env, ctx) {
         if matches!(actual.java_ty, JavaType::Array(_)) && slot_target_shape(&slot).is_some_and(|target| target.native_allocation.shared()) {
             let class=reifiable_runtime_type_descriptor(&actual.java_ty,ctx);
@@ -101293,12 +101398,7 @@ fn lower_retained_collection_factory(
         let [source] = args.as_slice() else {
             return None;
         };
-        let mut backing = current_planned_local_shape_for_expr(source, env, ctx)
-            .or_else(|| source_method_param_shape(source, ctx))
-            .or_else(|| current_instance_field_shape_with_env(source, env, ctx))
-            .unwrap_or_else(|| {
-                infer_expr_shape_with_context(source, env, ctx.expr_shape_context())
-            });
+        let mut backing = unmodifiable_factory_source_shape(source, env, ctx);
         if !backing.native_allocation.shared()
             || target.native_allocation.sync() && !backing.native_allocation.sync()
             || crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -123230,13 +123330,13 @@ fn lower_direct_unmodifiable_collection_mutation_call(
             env,
         );
         let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod {
-            receiver, method, ..
+            receiver: planned_receiver, method, ..
         }) = plan
         else {
             if unmodifiable_collection_clear_call(name, args) {
                 return Some(crate::coercion::LoweredExpr::new(
                     unsupported_collection_mutation_result_expr(
-                        &[wrapped_receiver],
+                        &[receiver],
                         args,
                         env,
                         ctx,
@@ -123250,10 +123350,10 @@ fn lower_direct_unmodifiable_collection_mutation_call(
         if !method.mutates_receiver() {
             return None;
         }
-        let actual = native_collection_lowered_type(receiver, method, env.type_env())?;
+        let actual = native_collection_lowered_type(planned_receiver, method, env.type_env())?;
         return Some(crate::coercion::LoweredExpr::new(
             unsupported_collection_mutation_result_expr(
-                &[wrapped_receiver],
+                &[receiver],
                 args,
                 env,
                 ctx,
@@ -123266,15 +123366,14 @@ fn lower_direct_unmodifiable_collection_mutation_call(
     if !infer_expr_shape_with_context(receiver, env, ctx.expr_shape_context())
         .native_allocation
         .shared()
-        && let Some((profile, view_args)) =
+        && let Some((profile, _view_args)) =
             direct_immutable_collection_view_args(receiver, env, ctx)
     {
         let actual = immutable_collection_structural_mutation_lowered_type(
             receiver, profile, name, args, env, ctx,
         )?;
-        let view_args = view_args.iter().collect::<Vec<_>>();
         return Some(crate::coercion::LoweredExpr::new(
-            unsupported_collection_mutation_result_expr(&view_args, args, env, ctx, refinements),
+            unsupported_collection_mutation_result_expr(&[receiver], args, env, ctx, refinements),
             actual,
         ));
     }
@@ -123293,7 +123392,7 @@ fn lower_direct_unmodifiable_collection_mutation_call(
             env,
         );
         let CallExprPlan::Target(CallTargetPlan::NativeCollectionMethod {
-            receiver, method, ..
+            receiver: planned_receiver, method, ..
         }) = plan
         else {
             if unmodifiable_collection_clear_call(name, args) {
@@ -123307,7 +123406,7 @@ fn lower_direct_unmodifiable_collection_mutation_call(
         if !method.mutates_receiver() {
             return None;
         }
-        let actual = native_collection_lowered_type(receiver, method, env.type_env())?;
+        let actual = native_collection_lowered_type(planned_receiver, method, env.type_env())?;
         return Some(crate::coercion::LoweredExpr::new(
             unsupported_collection_mutation_result_expr(&[], args, env, ctx, refinements),
             actual,
@@ -123346,9 +123445,8 @@ fn lower_direct_unmodifiable_collection_mutation_call(
     let arrays_as_list_args = direct_arrays_as_list_view_args(receiver, env, ctx)?;
     let actual =
         fixed_size_list_structural_mutation_lowered_type(arrays_as_list_args, name, args, env)?;
-    let view_args = arrays_as_list_args.iter().collect::<Vec<_>>();
     Some(crate::coercion::LoweredExpr::new(
-        unsupported_collection_mutation_result_expr(&view_args, args, env, ctx, refinements),
+        unsupported_collection_mutation_result_expr(&[receiver], args, env, ctx, refinements),
         actual,
     ))
 }
@@ -123428,6 +123526,28 @@ fn immutable_collection_structural_mutation_fallback_type(
     }
 }
 
+/// Evaluate a throwing operation's operand without consuming an existing
+/// Java reference. Only a current, physically complete header permits copying.
+fn lower_unsupported_collection_operand(
+    expr: &Expr, env: &ShapeEnv, ctx: LowerCtx, refinements: &ExprRefinements,
+) -> RustExpr {
+    let actual = physical_call_value_shape(expr, env, ctx);
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    let physical = rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations);
+    let header = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let mut required = owned.clone();
+    if let Some(inner) = owned.optional_element_type() { required.java_ty = inner; }
+    if (physical == header || matches!(&physical, RustType::Ref { inner, .. } if inner.as_ref() == &header))
+        && (native_bulk_pure_header_copy(&required, env, ctx).is_some()
+            || captured_assignment_numeric_header(&owned, ctx).is_some())
+    {
+        let borrowed = lower_argument_for_explicit_slot(expr, env, Slot::BorrowedCarrier(actual.java_ty), ctx);
+        return function_call_projection(RustExpr::Raw(format!("<{} as std::clone::Clone>::clone", emit::emit_type(&header))), vec![borrowed]);
+    }
+    lower_expr_with_refinements(expr, env, ctx, refinements)
+}
+
 fn unsupported_collection_mutation_result_expr(
     view_args: &[&Expr],
     mutation_args: &[Expr],
@@ -123441,7 +123561,7 @@ fn unsupported_collection_mutation_result_expr(
             mutable: false,
             name: format!("_java_unsupported_collection_view_arg{index}"),
             ty: None,
-            value: Some(lower_expr_with_refinements(arg, env, ctx, refinements)),
+            value: Some(lower_unsupported_collection_operand(arg, env, ctx, refinements)),
         });
     }
     for (index, arg) in mutation_args.iter().enumerate() {
@@ -123449,7 +123569,7 @@ fn unsupported_collection_mutation_result_expr(
             mutable: false,
             name: format!("_java_unsupported_collection_mutation_arg{index}"),
             ty: None,
-            value: Some(lower_expr_with_refinements(arg, env, ctx, refinements)),
+            value: Some(lower_unsupported_collection_operand(arg, env, ctx, refinements)),
         });
     }
     RustExpr::Block {
@@ -153969,11 +154089,13 @@ fn lower_canonical_erased_reference_for_slot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    let expr = native_platform_object_upcast_operand(expr, env, ctx);
     if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_has_source_constructor_proof(expr){return None;}
 
     let target = slot_target_shape(slot)?;
     if target.ownership != OwnershipShape::Owned
         || !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
+        || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
         || target.native_allocation.sync()
     {
         return None;
@@ -153993,10 +154115,22 @@ fn lower_canonical_erased_reference_for_slot(
     owned.view = ViewShape::Native;
     let native_string = ctx.facts.java_string_identity_representation
         && native_string_materialization_has_header(&actual,ctx);
-    let mut expected = None;
+    let integer_header = if actual.view == ViewShape::Native && actual.dispatch == DispatchShape::Concrete
+        && !actual.native_allocation.sync()
+        && captured_assignment_numeric_header(&owned, ctx) == Some(PrimitiveType::Int)
+    {
+        let rendered = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+        fn header_loan(actual: &RustType, owned: &RustType) -> bool {
+            actual == owned || matches!(actual, RustType::Ref { inner, .. } if inner.as_ref() == owned)
+                || matches!((actual, owned), (RustType::Option(a), RustType::Option(b)) if header_loan(a, b))
+        }
+        header_loan(&rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations), &rendered).then_some(rendered)
+    } else { None };
+    let native_integer = integer_header.is_some();
+    let mut expected = integer_header;
     let mut synchronized = false;
     let mut object_equals_owner = None;
-    if !native_string {
+    if !native_string && !native_integer {
         let JavaType::Named { name, args } = &base else {
             return None;
         };
@@ -154047,6 +154181,8 @@ fn lower_canonical_erased_reference_for_slot(
                 RustExpr::path(["JavaErasedValue", "from_java_string_with_object_equals"]),
                 vec![source],
             )
+        } else if native_integer {
+            function_call_projection(RustExpr::path(["JavaErasedValue", "from_java_boxed_integer_with_object_equals"]), vec![source])
         } else if let Some((owner,factory))=&object_equals_owner {
             function_call_projection(owner_associated_path_projection(owner,factory),vec![source])
         } else if synchronized {
@@ -155077,3 +155213,11 @@ mod optional_numeric_producer_consumer_contracts {
         assert!(method.rsplit("unwrap_or").next().unwrap().contains("primitive_value()"),"actual boxed Optional numeric demand must unbox after selected fallback completion: {method}");
     }
 }
+
+#[cfg(test)]
+#[path = "lower_object_query_erasure_tests.rs"]
+mod object_query_erasure_contracts;
+
+#[cfg(test)]
+#[path = "lower_unmodifiable_factory_tests.rs"]
+mod unmodifiable_factory_contracts;

@@ -1,0 +1,78 @@
+Apache Commons CLI Object-query checkpoint, 2026-11-17
+
+Goal: complete all 26 production files of CLI 1.9.0 at untouched pin
+698b238276c0e22e97e4aec703a0b00201d29666. This checkpoint is partial progress.
+
+The translator now searches/removes heterogeneous Object list entries through
+positively selected original Java equals operations. It preserves query-to-entry
+direction, null handling, identity, first matching removal, thrown exceptions,
+readonly/fixed-size policy timing and argument order. Each stored header is copied
+under a short storage borrow; user equality runs after that borrow ends.
+
+General supporting fixes preserve actual emitted raw/wildcard getter schemas,
+canonical erased headers through final local materialization, and original
+reference headers at Integer/String Object boundaries. Signature nodes use the
+registered slot selected by BindingId, including Rust-escaped Java names. Real
+parameter/field/local IDs cannot be replaced by name guesses. Audited JDK19
+ArrayList inherited member-TYPE absence is NAME-only metadata. Nullable native
+unmodifiable factories check their source before alias elision and publish a
+required successful result; nullable consumers add one outer Option. The test
+harness explicitly requests original-Java authority when needed.
+
+Frozen evidence: .tmp/a688-cli-binding-authority, source3343.
+Source rows SHA616c164ff74fad44bba3febb554427463c594f68e31611fd72f5a114295c8dba.
+Actual OPT1/debug0 CLI SHA
+ d5b3cac2351bbeb685296821e9da33e2a8650ab96b499ca4a9a46795ec8c63c6
+Actual paired regular rlib SHA
+ 7132724422ec77335de3108c91c4f66264b5b6d848a66c9b7e239172b1176879
+Both are under that evidence directory's normal-target/debug; ambient Main
+executables are not the recorded producers.
+
+Focused32/32 PASS. The complete two-source regression batch passes independent
+original Java, actual production translation/full generated Rust compilation,
+and the unchanged thin behavioral caller. Java fixtures cover mixed query
+identity/state/errors and throwing collection-policy evaluation/null timing.
+Standalone libtest environment: RUST_MIN_STACK=8388608.
+
+Broader related contracts: 615 PASS / 9 FAIL of624. All nine failures reproduce
+on the preceding committed-equivalent A679 frozen producer. These are retained
+pre-existing failures, not a broad green preservation claim. Targeted runtime
+preservation:32 PASS /7 FAIL of39 across11 hosts. All seven failures reproduce
+on the preceding A679 producer; diagnostic fingerprints match (ignoring warning
+counts). These are retained failures, not a complete green preservation claim.
+
+Fresh full26 measurement: zero generation/parse/unsupported-construct/stub
+scanner counters;
+48 Rust errors (previous71), three invalid files, three reachable no-op calls.
+Original javac/provenance census and final source/producer/pin/JDK guards pass.
+Explicit unsupported map/converter operations remain among the Rust errors.
+This is a diagnostic baseline, not CLI acceptance or full behavioral parity.
+
+Remaining families include real Properties storage/defaults/nullable getters,
+retained Map.getOrDefault, typed Converter recovery, reflection/Class/Paths,
+exception hierarchy adaptation, nullable reader construction and Object append.
+Properties and reflection require genuine backend contracts; replacing them with
+casts, defaults, guessed names or fabricated failures would not meet the goal.
+
+Runtime limitation: arbitrary structural list mutation from equals is not a
+claim of full JVM ArrayList backing-array/corruption emulation. Pure String and
+OptionGroup production queries and tested stateful/throwing/reentrant nonstructural
+callbacks are the supported evidence here. Diagnostic generated-copy experiments
+remain scratch and provide no acceptance credit.
+
+Reproduction evidence:
+- query-r1/RESULT.json:32 focused contracts; 8MiB libtest stack.
+- production-r1/RESULT.json:both Java fixtures, whole generated crate, thin caller.
+- related-contracts-r1/RESULT.json and related-baseline-r2/RESULT.json.
+- preservation-r1/RESULT.json and preservation-baseline-r1/RESULT.json.
+- normal-r1/RESULT.json and BASELINE-RESULT.json:authenticated OPT1 full26 run.
+- INDEPENDENT-FINAL-AUTHORITY-AND-FACTORY-REVIEW.json and
+  PROMOTION-INDEPENDENT-QUERY-SCOPE-REVIEW.json:bounded independent static reviews.
+- PROMOTION-RECEIPT.json and main-check-r1/RESULT.json:17 source/test paths,
+  exact frozen-source bytes and actual Main compilation check.
+
+The maintained full-corpus command is scripts/run-apache-commons-corpus.py
+commons-cli-1.9.0. Use an explicitly authenticated NEW_JAVA2RUST_BIN, original
+analysis/type-analysis JDK19, the established offline Cargo cache policy and
+RUST_MIN_STACK=8388608; run-baseline.py records the complete guarded recipe.
+Do not substitute historical binaries or acceptance results for a fresh run.

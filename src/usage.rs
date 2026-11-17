@@ -706,6 +706,9 @@ pub struct MethodUsageFacts {
     // A selected operation copies a stored erased value header. This is an ABI
     // demand, not a native allocation requirement or a source copy receipt.
     native_erased_copy_requirements: Vec<NativeCollectionStorageSlot>,
+    // A selected Object query invokes SOURCE identity without storing the
+    // query. Unary header demand; deliberately no destination/alias edge.
+    native_object_query_source_headers: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>)>,
     // Selected Map stores retain source headers independently of copy ABI.
     native_map_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
     // Declared Object[] elements retain the original source allocation even
@@ -1011,6 +1014,10 @@ impl MethodUsageFacts {
         &self,
     ) -> &[NativeCollectionStorageSlot] {
         &self.native_collection_retention_requirements
+    }
+
+    pub(crate) fn native_object_query_source_headers(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>)] {
+        &self.native_object_query_source_headers
     }
 
     pub(crate) fn native_value_allocation_requirements(&self) -> &[(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)] {
@@ -7275,6 +7282,104 @@ fn record_native_comparison_retention(
     }
 }
 
+/// Java Object equality may reenter this list through arbitrary SOURCE state.
+/// Publish the receiver header before allocation birth, without treating the
+/// query as a stored value or transferring its nullable/element domain.
+fn record_list_object_query_receiver_retention(
+    expr: &Expr, facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return; };
+    if args.len() != 1 || !matches!(name.as_str(), "contains" | "indexOf" | "index_of" | "remove") { return; }
+    let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+    // Native collection target selection predates typed facade retargeting.
+    // An exact selected external provider owns its operation and storage ABI.
+    if crate::call_plan::facade_abi_for_receiver_call(
+        receiver, name, args, context.facts, &context.external_lookup, &storage_types,
+    ).is_some_and(|abi| matches!(abi.provenance,
+        crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack)) { return; }
+    let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeCollectionMethod {
+        method, receiver_ty, ..
+    }) = crate::call_plan::plan_call_expr_with_external_index(
+        Some(receiver), name, args, resolved.as_ref(), context.facts,
+        &context.external_lookup, &storage_types,
+    ) else { return; };
+    if !matches!(method, crate::call_plan::NativeCollectionMethod::Contains
+        | crate::call_plan::NativeCollectionMethod::ListIndexOf
+        | crate::call_plan::NativeCollectionMethod::ListRemoveObject) { return; }
+    let receiver_ty = receiver_ty.unwrap_or_else(|| native_storage_expr_type(receiver, facts, owner, &storage_types, context));
+    if crate::effective_facts::EffectiveFacts::new(context.facts).retained_native_collection_kind(&receiver_ty)
+        != Some(crate::stdlib::JavaCollectionKind::List) { return; }
+    record_object_query_source_header(&args[0], facts, owner, &storage_types, context);
+    if let Some(slot) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) {
+        // Copying an erased stored reference needs its canonical header. This
+        // is only a demand: signature publication still requires the exact
+        // verified original declaration/child position. No raw-args fallback.
+        let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+        if crate::shape_projection::native_protocol_child_java_type(&receiver_ty, 0, &effective)
+            .is_some_and(|child| effective.native_erased_object_carrier(&child))
+            && let Some(child) = slot.child(&[0])
+            && !facts.native_erased_copy_requirements.contains(&child) {
+            facts.native_erased_copy_requirements.push(child);
+        }
+        if !facts.native_collection_retention_requirements.contains(&slot) {
+            // Keep the exact receiver endpoint (including a projected path).
+            // Its unary allocation demand is not a query-to-storage alias edge.
+            facts.native_collection_retention_requirements.push(slot);
+        }
+    }
+}
+
+/// Query-only SOURCE header capability. Unlike a retained Map/array input,
+/// this has no erased storage destination and does not mark a value escaping.
+fn record_object_query_source_header(
+    expr: &Expr, facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    match expr {
+        Expr::Ternary { then_expr, else_expr, .. } => {
+            record_object_query_source_header(then_expr, facts, owner, types, context);
+            record_object_query_source_header(else_expr, facts, owner, types, context);
+            return;
+        }
+        Expr::Binary { op: BinaryOp::Assign, right, .. } => {
+            record_object_query_source_header(right, facts, owner, types, context);
+            return;
+        }
+        Expr::Cast { ty, expr: value }
+            if crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(ty)
+                && !usage_java_type_name(ty).is_some_and(|name| types.is_type_parameter_name(name)
+                    || facts.type_params_in_scope.iter().any(|binder| binder == name)) => {
+            // A proven platform Object upcast preserves the original SOURCE
+            // value; it does not turn an arbitrary erased value into SOURCE.
+            record_object_query_source_header(value, facts, owner, types, context);
+            return;
+        }
+        _ => {}
+    }
+    let declared = match expr {
+        Expr::Var(name) => facts.visible_binding_java_type_for_name(name).cloned()
+            .unwrap_or_else(|| crate::types::infer_expr_type(expr, types)),
+        _ => crate::types::infer_expr_type(expr, types),
+    };
+    if usage_java_type_name(crate::types::without_nullable(&declared)).is_some_and(|name|
+        types.is_type_parameter_name(name) || facts.type_params_in_scope.iter().any(|binder| binder == name)) { return; }
+    let source_ty = native_storage_expr_type(expr, facts, owner, types, context);
+    if !crate::effective_facts::EffectiveFacts::new(context.facts)
+        .has_parsed_source_definition(crate::types::without_nullable(&source_ty)) { return; }
+    let Some(name) = usage_java_type_name(crate::types::without_nullable(&source_ty)) else { return; };
+    if types.is_type_parameter_name(name) || facts.type_params_in_scope.iter().any(|binder| binder == name) { return; }
+    let Some(symbols) = context.source_symbols.as_ref() else { return; };
+    let source_owner = symbols.source_type_name(name).to_string();
+    if !symbols.has_source_type(&source_owner) { return; }
+    let slot = native_collection_storage_slot(expr, facts, owner, types, context);
+    if slot.is_none() && !matches!(expr, Expr::New { body: None, .. } | Expr::This) { return; }
+    let requirement = (source_owner, source_ty, slot);
+    if !facts.native_object_query_source_headers.contains(&requirement) {
+        facts.native_object_query_source_headers.push(requirement);
+    }
+}
+
 fn native_storage_method(
     receiver: &Expr,
     name: &str,
@@ -12136,6 +12241,7 @@ fn analyze_expr_with_context(
                     facts.native_collection_retention_requirements.push(source);
                 }
             }
+            record_list_object_query_receiver_retention(expr, facts, current_type, type_env, semantic_facts);
             // Reject scalar/non-storage operations before enriching nested
             // expression types. This must not turn every call in a deep
             // expression into another full subtree traversal.
@@ -19546,3 +19652,7 @@ mod comparator_stream_effect_contracts {
         assert!(graph.is_eager_source_callback_body(callback), "max consumes the comparator; creation alone does not");
     }
 }
+
+#[cfg(test)]
+#[path = "usage_query_receiver_retention_contracts.rs"]
+mod query_receiver_retention_contracts;

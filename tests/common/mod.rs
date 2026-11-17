@@ -103,6 +103,16 @@ pub(crate) fn cargo_observe_translated_batch_sources_with_external_pack(
         .expect("batch probe output")
 }
 
+/// Observe production assembly with original-Java declaration and type authority.
+pub(crate) fn cargo_observe_translated_batch_sources_with_original_analysis(
+    name: &str,
+    sources: &[new_java2rust::BatchSource],
+    probe_main: &str,
+) -> (WatchedOutput, PathBuf) {
+    verify_translated_batch_sources_with_authority(name, sources, Some(probe_main), None, None, true, true)
+        .expect("batch probe output")
+}
+
 fn verify_translated_batch_sources(
     name: &str,
     sources: &[new_java2rust::BatchSource],
@@ -110,6 +120,18 @@ fn verify_translated_batch_sources(
     facts: Option<&str>,
     external_pack_manifest: Option<&Path>,
     capture_output: bool,
+) -> Option<(WatchedOutput, PathBuf)> {
+    verify_translated_batch_sources_with_authority(name, sources, probe_main, facts, external_pack_manifest, capture_output, false)
+}
+
+fn verify_translated_batch_sources_with_authority(
+    name: &str,
+    sources: &[new_java2rust::BatchSource],
+    probe_main: Option<&str>,
+    facts: Option<&str>,
+    external_pack_manifest: Option<&Path>,
+    capture_output: bool,
+    original_analysis: bool,
 ) -> Option<(WatchedOutput, PathBuf)> {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -155,6 +177,14 @@ fn verify_translated_batch_sources(
         .env("NEW_JAVA2RUST_BIN", env!("CARGO_BIN_EXE_new-java2rust"))
         .env_remove("CARGO_MAKEFLAGS")
         .env_remove("MAKEFLAGS");
+    if original_analysis {
+        let jdk = std::env::var_os("JAVA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/lib/jvm/java-19-openjdk-amd64"));
+        command.env("JAVA2RUST_ORIGINAL_ANALYSIS_JDK", &jdk)
+            .env("JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK", &jdk)
+            .env("JAVA2RUST_ORIGINAL_ANALYSIS_WORKSPACE", dir.join("owned-analysis"));
+    }
     let output = run_with_watchdog(&mut command, generated_crate_verify_timeout());
     assert!(
         output.status.is_some_and(|status| status.success()),

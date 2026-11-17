@@ -30,6 +30,16 @@ pub(crate) struct SourceProtocolProviderPlacement {
     pub physical: StoragePlacement,
 }
 
+/// A selected Object query temporarily owns the original SOURCE receiver
+/// header used by its equals operation. This is a unary SOURCE allocation
+/// obligation, not a native shell, stored value or escaping-call alias edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceObjectQueryHeaderRequirement {
+    pub slot: Option<NativeSlotKey>,
+    pub type_name: String,
+    pub physical: StoragePlacement,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NativeContractInventory {
     pub generic_edges: Arc<Vec<GenericAllocationEdge>>,
@@ -50,6 +60,7 @@ pub(crate) struct NativeContractInventory {
     pub map_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
     /// Declared Object[] births retain source headers in the actual child domain.
     pub array_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
+    pub source_object_query_headers: Vec<SourceObjectQueryHeaderRequirement>,
     pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,
 }
 
@@ -340,7 +351,14 @@ impl<'a> ResolvedNativeContracts<'a> {
                             _ => false,
                         })
                 );
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !array_header_evidence {
+                let query_header_evidence = required.slot.path.is_empty()
+                    && shape.ownership == crate::slot_shape::OwnershipShape::Owned
+                    && inventory.source_object_query_headers.iter().any(|query|
+                        query.slot.as_ref() == Some(&required.slot)
+                            && inventory.source_protocol_providers.iter().any(|provider|
+                                provider.slot == required.slot && provider.type_name == query.type_name)
+                            && satisfies(StoragePlacement::new(query.physical.shared(), false, query.physical.sync()), required_domain));
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !array_header_evidence && !query_header_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {

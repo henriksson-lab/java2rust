@@ -104,6 +104,7 @@ pub(super) fn inherited_types(
         "java.nio.file.NoSuchFileException" => "java.nio.file",
         "java.util.AbstractCollection" => "java.util",
         "java.util.AbstractList" => "java.util",
+        "java.util.ArrayList" => "java.util",
         "java.util.AbstractMap" => "java.util",
         "java.util.AbstractSequentialList" => "java.util",
         "java.util.AbstractSet" => "java.util",
@@ -300,6 +301,7 @@ pub(super) fn inherited_types(
         | "java.nio.file.NoSuchFileException"
         | "java.util.AbstractCollection"
         | "java.util.AbstractList"
+        | "java.util.ArrayList"
         | "java.util.AbstractSequentialList"
         | "java.util.AbstractSet"
         | "java.util.Collection"
@@ -676,5 +678,56 @@ mod audited_io_member_type_binding_contracts {
         let source = composed_source("String[] make(){return new String[] {};}").replace("implements SourceFilter, SourceVisitor", "implements SourceFilter, SourceVisitor, foreign.Unknown");
         let (_, pending) = bind(&source);
         assert!(!pending.is_empty(), "one known branch cannot erase unknown ancestors");
+    }
+}
+
+#[cfg(test)]
+mod audited_arraylist_member_type_contracts {
+    use super::*;
+    #[test]
+    fn arraylist_external_member_type_closure_is_empty_and_exact() {
+        // Guarded JDK19 reflection plus javap repeated byte-exactly:
+        // .tmp/a685-jdk-arraylist-member-types/RESULT.json.
+        assert_eq!(inherited_types("java.util.ArrayList", Some("client")), Some(&[][..]));
+        assert!(inherited_types("java.util.ArrayList", Some("java.util")).is_none(), "package-private names remain unproved");
+        assert!(inherited_types("ArrayList", Some("client")).is_none());
+        assert!(inherited_types("q.ArrayList", Some("client")).is_none());
+    }
+    #[test]
+    fn source_subclass_original_object_override_remains_selectable() {
+        let parsed = crate::parser::parse_java_source("import java.util.*; class OwnList extends ArrayList<Object> {public boolean contains(Object query){return false;}} class InheritedQuery {boolean run(OwnList values,Object query){return values.contains(query);}}");
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let owner = resolved.program.types.iter().find(|ty| ty.name == "InheritedQuery").unwrap();
+        let method = owner.members.iter().find_map(|member| match member { crate::java_ir::Member::Method(method) if method.name == "run" => Some(method), _ => None }).unwrap();
+        let crate::java_ir::Stmt::Return(Some(crate::java_ir::Expr::Call { resolved: Some(call), .. })) = &method.body.as_ref().unwrap().statements[0] else { panic!("actual selected SOURCE call"); };
+        assert_eq!(call.declaring_type, "OwnList");
+    }
+    #[test]
+    fn source_arraylist_member_object_is_not_replaced_by_platform_absence() {
+        let source = "class ArrayList<T> { static class Object {} } class Host extends ArrayList<String> { Object make(){return null;} }";
+        let parsed = crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let parent = parsed.program.types.iter().find(|ty| ty.name == "ArrayList").unwrap();
+        let original = parent.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Type(child) if child.name == "Object" => child.original_declaration.clone(),
+            _ => None,
+        }).expect("authentic original SOURCE nested Object declaration");
+        // The original String preparation cut does not qualify every Object
+        // use. Inspect the full resolver's declaration identity, rather than
+        // imposing a binary/canonical spelling on an earlier phase.
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let parent = resolved.program.types.iter().find(|ty| ty.name == "ArrayList").unwrap();
+        let selected = parent.members.iter().find_map(|member| match member {
+            crate::java_ir::Member::Type(child) if child.original_declaration.as_ref() == Some(&original) => Some(child),
+            _ => None,
+        }).expect("same original SOURCE declaration after qualification");
+        assert!(original.matches_type_declaration(selected));
+        let host = resolved.program.types.iter().find(|ty| ty.name == "Host").unwrap();
+        let method = host.members.iter().find_map(|member| match member { crate::java_ir::Member::Method(method) if method.name == "make" => Some(method), _ => None }).unwrap();
+        assert!(matches!(&method.return_type, crate::java_ir::JavaType::Named { name, args }
+            if name == &selected.name && args.is_empty()), "SOURCE selected owner {:?}, actual return {:?}", selected.name, method.return_type);
+        assert_ne!(selected.name, "java.lang.Object");
     }
 }

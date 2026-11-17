@@ -17688,6 +17688,24 @@ impl JavaErasedValue {
     }
 }
 "# } else { "" };
+    // This exact runtime endpoint owns a real immutable numeric header.
+    // Publication is typed, not an arbitrary Rust-value equals capability.
+    let object_integer_equals_factory = r#"
+impl JavaErasedValue {
+    pub fn from_java_boxed_integer_with_object_equals(original: JavaBoxedInteger) -> Self {
+        let operation_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+        Self::from_native_reference(original)
+            .with_synchronized_java_canonical_object_equals_projection(move || {
+                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&operation_original);
+                // Invoke the native wrapper operation, not the canonical
+                // header whose projection would recursively invoke itself.
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {
+                    java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any))
+                })) as Box<dyn JavaCanonicalObjectEquals>
+            })
+    }
+}
+"#;
     let reference_array_support = concat!(
         include_str!("java_erased_storage.rs"),
         "\n",
@@ -18245,6 +18263,7 @@ pub fn java_retarget_erased_generic_value<
 
 {object_string_result_protocol}
 {object_string_equals_factory}
+{object_integer_equals_factory}
 
 pub fn java_erased_object_to_string_result<T: std::any::Any>(value: &T) -> Result<{object_string_value_type}, JavaException> {{
     java_erased_any_to_string_result(value)
@@ -37953,6 +37972,65 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
     }}
 }}
 
+/// Object-query ABI is independent from the stored element descriptor. Copy
+/// only one selected reference header while reading storage; projection and
+/// Java equals run after every receiver/backing borrow has ended.
+/// The initial bound is stable, while later indexed reads see replacements.
+/// This is not an iterator/CME policy or an emulation of ArrayList's corrupted
+/// backing-array states after arbitrary structural mutation inside equals.
+pub fn java_native_list_index_of_object_query_result<T, B, H, P>(
+    source: &H, query: &JavaObjectEqualsQuery, copy: fn(&T) -> T, project: P,
+) -> Result<i32, JavaException>
+where
+    H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>>,
+    B: JavaNativeCollectionBacking<T>,
+    P: std::ops::Fn(T) -> Option<JavaErasedValue>,
+{{
+    let limit = source.java_read(|list| {{
+        list.require_list()?;
+        Ok::<usize, JavaException>(list.len())
+    }})?;
+    for index in 0..limit {{
+        let stored = source.java_read(|list| list.get_with_copy(index, copy));
+        // An already removed slot has no remaining reference. In particular
+        // no loan to an old Vec element crosses the Java callback boundary.
+        let stored = stored.and_then(&project);
+        if query.matches_result(stored.as_ref())? {{ return Ok(index as i32); }}
+    }}
+    Ok(-1)
+}}
+
+pub fn java_native_list_contains_object_query_result<T, B, H, P>(
+    source: &H, query: &JavaObjectEqualsQuery, copy: fn(&T) -> T, project: P,
+) -> Result<bool, JavaException>
+where
+    H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>>,
+    B: JavaNativeCollectionBacking<T>,
+    P: std::ops::Fn(T) -> Option<JavaErasedValue>,
+{{
+    java_native_list_index_of_object_query_result(source, query, copy, project)
+        .map(|index| index >= 0)
+}}
+
+pub fn java_native_list_remove_object_query_result<T, B, H, P>(
+    source: &H, query: &JavaObjectEqualsQuery, copy: fn(&T) -> T, project: P,
+) -> Result<bool, JavaException>
+where
+    H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>>,
+    B: JavaNativeCollectionBacking<T>,
+    P: std::ops::Fn(T) -> Option<JavaErasedValue>,
+{{
+    source.java_read(|list| {{
+        list.require_not_unmodifiable()?;
+        list.require_list()
+    }})?;
+    let index = java_native_list_index_of_object_query_result(source, query, copy, project)?;
+    if index < 0 {{ return Ok(false); }}
+    // Fixed-size collections reject only an actual matched removal. Keep
+    // mutation and bounds checks in the existing selected List operation.
+    source.java_write(|list| list.list_remove_result(index).map(|_| true))
+}}
+
 impl<T: JavaMapKey, B: JavaNativeCollectionBacking<T>> JavaMapKey for JavaNativeCollectionStorage<T, B> {{
     fn java_map_key_eq(&self, other: &Self) -> bool {{
         if self.is_identity_sequence() || other.is_identity_sequence() {{
@@ -51450,3 +51528,7 @@ mod native_collection_static_remove_contracts {
 #[cfg(test)]
 #[path = "java_stream_extrema_tests.rs"]
 mod stream_extrema_runtime_contracts;
+
+#[cfg(test)]
+#[path = "java_list_object_query_tests.rs"]
+mod list_object_query_runtime_contracts;

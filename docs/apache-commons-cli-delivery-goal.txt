@@ -26,3 +26,7 @@ Preserve the unfinished all-eight Commons objective and A663 mutable unverified
 candidate as backlog. CLI delivery does not establish all-eight completion.
 The user cleared the previous all-eight goal. This CLI delivery goal is now
 active in the persistent goal service. Other corpora remain longer-term backlog.
+
+Current verified progress and remaining gates are recorded in
+docs/commons-cli-object-query-checkpoint.txt. The latest full 26-file diagnostic
+has 48 Rust errors; it does not fulfill this delivery goal.

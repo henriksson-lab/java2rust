@@ -1,3 +1,25 @@
+Current Object-query checkpoint, 2026-11-17
+
+Immediate goal remains complete CLI 1.9.0 at untouched pin 698b2382, all 26 files.
+The new Object-query/header/nullable-view batch compiles in the frozen producer
+and passes 32 focused contracts plus the full two-source Java/Rust behavioral
+fixture. Fresh full26 Rust errors fall from 71 to 48; generation/parse/stub and unsupported-construct scanner counters
+remain 0 (backend gaps remain among Rust errors), invalid files 3 and reachable no-op calls 3. CLI acceptance is incomplete.
+Broader contracts 615/624 pass; all nine failures reproduce on preceding A679.
+Targeted preservation 32/39 pass; all seven failures reproduce with matching error
+fingerprints on A679. Do not call these broad green preservation results.
+See docs/commons-cli-object-query-checkpoint.txt and .tmp/a688-cli-binding-authority.
+The optimized frozen producer is normal-target/debug/new-java2rust SHA d5b3cac2…
+with paired rlib 71327244…; verify the full hashes in normal-r1/RESULT.json.
+Main source bytes were promoted exactly from this frozen source. The Main check
+and final commit receipt are recorded there; use git HEAD for current commit.
+Next audit: retained Map.getOrDefault (bounded); real Properties storage/getters
+and Converter output erasure/reflection remain separate architectural contracts.
+Scratch, generated experiments and pinned corpora are not commit inputs.
+Detailed continuation: .tmp/GOAL-CONTINUE-LATEST.txt. Goal stays active/incomplete.
+
+Earlier checkpoints follow.
+
 Current delivery checkpoint, 2026-11-17
 
 Active goal: complete Apache Commons CLI 1.9.0, all 26 production files. See
