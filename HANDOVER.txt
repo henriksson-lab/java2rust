@@ -1,3 +1,18 @@
+STRATEGY UPDATE (2026-11-17, user authorized): full CLI acceptance unchanged.
+Read docs/apache-commons-cli-delivery-goal.txt revised strategy and
+docs/commons-cli-architectural-blocker-plan.txt before another repair campaign.
+Whole-production Rust compilation is next milestone, not final acceptance.
+Consolidate architectural blockers and repair complete producer/storage/consumer
+contracts; two batches without a delivery-gate improvement trigger reassessment.
+A755 owning ingress candidate remains frozen/unpromoted: buildPASS, boundary
+23/24PASS1FAIL at8MiB, allguards/reapingPASS. Full ordinary/raw/nullable fixture
+fails pre-codegen allocation child[0] on nongeneric SOURCE concrete slots;
+planner5 and raw argument stagingPASS. Original Java fixturePASS; NO generated
+runtime parity or new full-CLI measurement. Do not edit frozen source or weaken
+fixture/path validation. Latest accepted code remains a3923b1; historical
+fullA753 has30Rusterrors=21production+9oracle, invalid3/noop3, not acceptance.
+Live evidence and parallel audits: .tmp/a755-cli-owning-source-producer-ingress.
+
 LATEST CHECKPOINT: SOURCE local headers, wildcard result reads and borrowed Number originals.
 See docs/commons-cli-local-header-checkpoint.txt. FrozenA753 core16paths plus
 caller-adapter recovery promoted. Main check PASS; result main-check-r1/RESULT.json

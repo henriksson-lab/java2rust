@@ -1,5 +1,40 @@
 Immediate delivery goal: Apache Commons CLI 1.9.0
 
+Execution strategy revised with user authorization, 2026-11-17
+
+Current consolidated evidence and next decision gate:
+docs/commons-cli-architectural-blocker-plan.txt.
+
+The full delivery scope and acceptance gates below remain the finish line.
+Local verified fixes are checkpoints, not delivery or evidence of a percentage
+complete. The next major milestone is whole-production Rust compilation;
+behavioral acceptance remains required after that milestone.
+
+Finish measuring the already-written A755 owning producer ingress batch. Then,
+before starting another repair campaign, consolidate actual remaining production
+and oracle failures into one maintained architectural blocker audit. Use the
+latest authenticated full run; label older evidence as historical. For each
+blocker record representative original Java and generated Rust, the smallest
+correct representation/rewrite, producer-to-storage-to-consumer changes, needed
+regressions, dependencies, uncertainty, and the full-CLI gate it prevents.
+Separate verified failures from hypotheses and additional failures exposed by
+earlier blockers. Do not equate compiler diagnostic counts with semantic scope.
+
+Prioritize coherent batches that remove a complete architectural blocker.
+Use parallel independent reviews for distinct contracts and centrally coordinate
+implementation. Run cheap contract tests before expensive builds, then exercise
+real original-Java/generated-Rust behavior. Reuse the maintained corpus and
+parity runners; add infrastructure only for a demonstrated missing capability.
+Preserve exact source/producer provenance without duplicating checkpoint
+machinery for every small edit.
+
+After each coherent batch, compare the current whole-CLI compilation and
+behavior gates with the previous authenticated run. If two consecutive batches
+do not improve a delivery gate, stop the incremental campaign, report why, and
+revise the representation/whole-path plan before further fixes. Surface any
+substantial redesign and its evidence before implementing it. Do not expand to
+other corpora or silently relax semantics to obtain a compiling subset.
+
 User selected CLI as the next delivery goal on 2026-11-16.
 Exact untouched pin: 698b238276c0e22e97e4aec703a0b00201d29666.
 Scope: all 26 production Java files, all declarations/private helpers/nested

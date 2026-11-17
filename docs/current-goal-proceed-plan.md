@@ -1,5 +1,13 @@
 # Current Goal Proceed Plan
 
+Current override (2026-11-17): the active delivery is the complete pinned Apache
+Commons CLI 1.9.0 corpus. Follow `docs/apache-commons-cli-delivery-goal.txt`,
+including its user-authorized architectural blocker audit and coherent-batch
+strategy. The older multi-corpus proceed plan below is historical backlog and
+does not authorize expanding the current campaign. After measuring A755, the
+next decision gate is one consolidated blocker audit and a whole-production
+Rust compilation plan; full behavioral acceptance remains required.
+
 Date: 2026-07-23
 
 This is the tracked proceed-from-here plan for the active goal: keep converting

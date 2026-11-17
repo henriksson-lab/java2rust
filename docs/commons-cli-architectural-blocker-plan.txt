@@ -1,0 +1,151 @@
+Apache Commons CLI delivery: architectural blocker plan (2026-11-17)
+
+Purpose and decision gate
+Follow docs/apache-commons-cli-delivery-goal.txt. Complete the whole untouched
+CLI corpus; do not substitute compiling helpers for full delivery. The next
+major milestone is whole-production Rust compilation, followed by independent
+behavioral parity and all scanner/reachability acceptance gates. This plan
+consolidates shared causes before another implementation campaign.
+
+Evidence boundary
+Last authenticated full result: frozen A753, all 26 production units plus the
+unchanged generic converter oracle. All27 generate; generation/parse/scanner
+unsupported/stub counters0; Rust30=production21+oracle9; invalid3/noop3.
+CLI SHA256 f933855013235482417d5efce9c7ed9d489de83749052ac94c11e8bb34b859c2.
+Regular rlib d6de571b8a5dca996494d705802c0b560ff0e07a3cf3d2fec7b783a1d0848222.
+Evidence: .tmp/a753-cli-wildcard-read-test-repair/work/corpus/translation,
+and docs/commons-cli-local-header-checkpoint.txt. These are historical relative
+to the new unpromoted A755 candidate; there is no new full-corpus count.
+
+A755 is frozen3428, manifest
+bb0bb29e874e4103807dce081c7dbbc0ee2568fb0d8154ed42a149ffa30a48b9.
+Focused build PASS; boundary23/24PASS, oneFAIL; source/host guards and child
+reaping PASS, RUST_MIN_STACK=8388608. All5 owning endpoint contracts and raw
+cast argument staging PASS. The fuller ordinary/raw/nullable fixture fails
+before code generation with native_contract_invalid_path child[0] on the
+nongeneric concrete class's locals and parameters. Original javac/runtime
+PASS0. No generated runtime parity, normal producer pair or full-corpus run
+was attempted after that failure. Candidate remains frozen/unpromoted; no
+passing acceptance claim or fixture weakening. Evidence under
+.tmp/a755-cli-owning-source-producer-ingress/{focused-r1,boundary-contracts-r1}.
+
+Verified blockers and required whole-path contracts
+
+1. Generic original SOURCE header publication and concrete-interface ingress.
+PatternOptionBuilder.unsupported<T>() returns a callback normally; only later
+apply throws. Its generated factory eagerly downcasts the callback payload to T,
+then the consumer refuses Object-to-Converter recovery. Need one authenticated
+original-reference product spanning field/lambda birth, owning producer vtable,
+final generic signature, selected-call result, storage and late consumer casts.
+Preserve actual runtime class, equals/hash overrides and original reference;
+interface spelling or Box<dyn Any> alone does not prove those capabilities.
+Discarded factory calls must not cast or invoke apply. Named mutable sources
+must retain their original owning header and positive interface projections.
+Lambda runtime Class requires actual site identity, not interface-class retagging.
+
+The separate raw Wrong conversion already has an emitted owning From bridge.
+A755 connects its consumer while checking exact Java assignment/raw-cast and
+current source/signature/emission authority. The failing fuller fixture exposes
+an additional allocation-constraint transfer defect: a generic interface child
+path is treated as a physical child path of the nongeneric implementing class.
+Before promotion, repair the producer/storage/caller mapping as a whole; do not
+skip invalid-path validation. Preserve Java nulls, aliasing and checked effects.
+The verified transfer seam is signature::propagate_method_return_binding_constraints:
+it copies generic interface return child[0] to the concrete returned binding.
+native_reference_allocation_transfer_allowed only checks missing nested paths
+for native_reference_slots, omitting concrete_source_reference_slots. Callee
+argument and alias propagation spread that invalid geometry. Model authenticated
+interface/result-position mapping separately from concrete root-header/domain
+transfer; retain result requirements at the real selected SAM return endpoint.
+The transfer trace is static code evidence plus measured endpoint diagnostics;
+the first solver placement seed/iteration and its Local/Sync bits are unmeasured.
+Keep genuinely generic SOURCE storage paths and explicit malformed-path failures
+covered when repairing this mapping.
+Tests: normal/discarded/throwing factory, delayed wrong-type cast, stored callback
+identity, overridden Object operations, mutable alias, optional conversion,
+ordered arguments, negative stale/provider/foreign declarations and domains.
+
+2. Identity consumers and fresh source-object clone births.
+The oracle compares canonical erased results to concrete owning headers; current
+emission selects Arc::ptr_eq from nominal types or dereferences JavaUtf16String.
+Use actual staged physical operands and Java reference identity, preserving
+left-to-right evaluation and nulls. Equality is not a Java checkcast or equals.
+Option.clone calls super.clone then replaces values with a copied list. Current
+emission clones a payload and attempts an invalid erased downcast. Java cloning
+must allocate a distinct same-runtime-class object with shallow field reference
+copies, then perform the explicit list copy. Header cloning is insufficient.
+Tests: equal-value distinct references, mixed canonical/source/native/null
+identity, reentrant field reads, distinct clone identity, shallow converter
+aliases, independent mutable values, subclass and CloneNotSupported behavior.
+
+3. Throwable identity and exception hierarchy conversions.
+The oracle throws a retained Sentinel and compares the wrapped cause to it.
+Current emission passes a borrowed Mutex to JavaException conversion and later
+compares value-state JavaException with an owning Sentinel header. Preserve the
+original throwable owner/runtime class through throw, catch, wrapping and cause;
+fixing Rust borrowing alone cannot establish Java identity. ParseException's
+hierarchy carrier also lacks a selected conversion currently requested by the
+production code. Coordinate hierarchy conversion with the original exception
+reference protocol. Tests: retained cause identity/mutation, distinct same-value
+exceptions, null cause, checked/unchecked timing, CLI parse error subclasses.
+
+4. Class tokens and reflective constructor factories.
+Converter.CLASS uses Class::forName and OBJECT calls getConstructor().newInstance().
+Current emission has missing Class names and get_constructor on Box<dyn Any>.
+This needs a single selected Class token/metadata ABI and authenticated native
+and SOURCE constructor inventory returning original owning canonical objects.
+Preserve token identity, public/access/abstract restrictions, constructor effects
+and ClassNotFound/NoSuchMethod/InvocationTarget exceptions and cause behavior.
+Existing JavaClass is a starting point, not a facade spelling fix. Determine
+required loading/constructor closure from original oracles before implementation;
+unknown classes must not fabricate payloads from names. Tests include real source
+constructors, private/missing/abstract/throwing constructors and TYPE shadows.
+
+5. Native constructor results, reference erasure and real numeric semantics.
+Concrete-to-erased refusals occur at File/URL constructors, FileInputStream,
+Character branches, BigInteger and BigDecimal; Paths is also unresolved and URL
+has a nullable-input conversion mismatch. These require genuine selected native
+birth/result products, owning headers and exact canonical erasure. The existing
+six boxed primitive-number recipes do not prove these types. Preserve UTF-16
+Character behavior, actual arbitrary precision and BigDecimal scale equality,
+path/URL syntax, IO/resource lifetime and Java argument/null/error ordering.
+Test actual TypeHandler registration and Converter consumption, not fabricated
+Rust erased values. Backend capability and required Local/Sync closure remain
+explicit design uncertainties, not permission to erase arbitrary Rust payloads.
+
+6. Date parsing and destination-preserving writer state.
+The pipeline reports3 reachable no-op constructor sites although the separate
+idiom-sweep no-op row says0: Converter SimpleDateFormat::new, and HelpFormatter's
+two PrintWriter::new sites (existing writer and System.out). Actual shared
+support date parse/println/flush are unimplemented. These are delivery blockers
+independent of Rust compilation. Implement the used date pattern with measured
+original locale/timezone/leniency/error behavior and a real Date result. Model
+Writer/PrintStream/PrintWriter destination aliasing, repeated text writes,
+newline, flush and error state; wrapping a writer cannot discard its destination.
+Tests require exact HelpFormatter output to supplied writer and stdout, plus
+accepted/rejected dates and original exception timing. Do not claim arbitrary
+date-pattern support or a complete IO implementation from a passing constructor.
+
+Accounting and audit provenance
+The seven invalid-pattern lines occupy Converter2, TypeHandler4 and
+PatternOptionBuilder1 across3 files; Character has two diagnostics on one line.
+Compiler errors, invalid lines and reachable no-op sites are separate gates.
+Parallel read-only artifacts under .tmp/a755-cli-owning-source-producer-ingress:
+AUDIT-PRODUCER-IDENTITY.txt, AUDIT-EXCEPTION-NATIVE.txt and
+AUDIT-INGRESS-ALLOCATION.txt. Their A753 measurements are historical, whereas
+A755's pre-codegen allocation failure is a current focused-test result.
+
+Batch selection and stop rule
+Consolidate the parallel audits, including the exact allocation-transfer trace,
+before choosing source changes. Prefer extending the existing canonical
+reference protocol rather than adding independent payload-recovery heuristics.
+Choose one complete contract spanning producers, storage, signatures and
+consumers, with focused negative cases and real Java/Rust execution. Give
+independent reviewers explicit contract ownership and actual producer hashes.
+Run whole26/whole27 checks at substantial boundaries, compare newly exposed
+failures as well as removed ones, and track real delivery gates. If two batches
+do not improve a delivery gate, reassess the representation before more fixes.
+
+No implementation beyond A755 is claimed by this plan. Full CLI compilation,
+full behavioral acceptance, repeatable delivery runner and affected-corpus
+preservation remain required. Other Commons libraries remain backlog.
