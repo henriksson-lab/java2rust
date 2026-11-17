@@ -10541,7 +10541,7 @@ fn resolve_same_class_call_with_type_args_and_exprs_and_target(
     let Some((selected, invocation_receipt)) = invocation::methods_with_target(
         &candidates, arg_types, symbols, external_facts, receiver_actual_ty, scope, explicit_type_args, expressions, expected,
     )? else { return Err(format!("no overload of {name} matches argument types {source_arg_types:?}")); };
-    let substitutions = invocation_receipt.substitutions.iter().cloned().collect::<HashMap<_,_>>();
+    let selected_return_type = invocation::selected_result_read_type(&invocation_receipt, &selected.return_type);
     let substituted_params = invocation::actual_params(&invocation_receipt);
     let param_types = invocation_receipt.instantiated_params.iter().map(|p|p.ty.clone()).collect::<Vec<_>>();
     let arg_coercions = invocation_receipt.argument_coercions.clone();
@@ -10560,7 +10560,7 @@ fn resolve_same_class_call_with_type_args_and_exprs_and_target(
             } else {
                 CallKind::Instance
             },
-            return_type: substitute_method_type_variables(&selected.return_type, &substitutions),
+            return_type: selected_return_type,
             arg_target_types: param_types,
             arg_coercions,
         },
@@ -10850,6 +10850,23 @@ pub(crate) fn resolved_method_type_substitutions(
     method: &MethodDecl,
     call: &ResolvedCall,
 ) -> HashMap<String, JavaType> {
+    // A published result is a readable upper view, not new input evidence.
+    // Reuse the certified selected bindings when this is the exact logical
+    // callable signature; inverse inference from its result could otherwise
+    // turn a receiver wildcard into permission to write Object/String.
+    if let Some(receipt) = call.invocation.as_deref().filter(|receipt|
+        call.invocation_is_consistent()
+            && receipt.declaration.java_name == method.name
+            && receipt.declaration.owner_type_params == owner_type_params
+            && receipt.declaration.type_params == method.type_params
+            && receipt.declaration.type_param_bounds == method.type_param_bounds
+            && receipt.declaration.declared_params.len() == method.params.len()
+            && receipt.declaration.declared_params.iter().zip(&method.params)
+                .all(|(selected, current)| selected.ty == current.ty && selected.is_varargs == current.is_varargs)
+            && invocation::selected_result_read_type(receipt, &method.return_type) == call.return_type)
+    {
+        return receipt.substitutions.iter().cloned().collect();
+    }
     let type_params = owner_type_params
         .iter()
         .filter(|name| !method.type_params.contains(name))

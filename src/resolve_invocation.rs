@@ -950,6 +950,35 @@ pub(super) fn methods<'a>(candidates:&[&'a MethodSymbol],actual:&[JavaType],symb
     methods_with_target(candidates,actual,symbols,facts,receiver,scope,explicit,expressions,None)
 }
 
+/// Publish one selected invocation's usable Java result value, without
+/// changing its receiver/input substitutions or manufacturing capture rows.
+/// Only a direct OWNER binder's existential value is projected; invariant
+/// generic/array children and independent method binders remain untouched.
+pub(super) fn selected_result_read_type(receipt: &SelectedInvocation, declared: &JavaType) -> JavaType {
+    let produced = inference_capture::captured_result_type(receipt, declared);
+    if !receipt.structurally_valid() { return produced; }
+    fn read(receipt: &SelectedInvocation, declared: &JavaType, produced: JavaType) -> JavaType {
+        if let JavaType::Nullable(inner) = produced {
+            let declared = match declared { JavaType::Nullable(inner) => inner.as_ref(), other => other };
+            return JavaType::Nullable(Box::new(read(receipt, declared, *inner)));
+        }
+        let JavaType::Named { name, args } = declared else { return produced; };
+        if !args.is_empty() || receipt.declaration.type_params.contains(name) { return produced; }
+        let Some(index) = receipt.declaration.owner_type_params.iter().position(|owner| owner == name) else { return produced; };
+        let JavaType::Wildcard(bound) = &produced else { return produced; };
+        // This exact substitution is the selected receiver's owner argument,
+        // not a caller/callee method-variable result inferred from a target.
+        if !receipt.owner_substitutions.iter().any(|(owner, actual)| owner == name && crate::types::without_nullable(actual) == &produced) { return produced; }
+        let substitutions = receipt.substitutions.iter().cloned().collect();
+        let upper = receipt.declaration.owner_type_param_bounds.get(index)
+            .and_then(Option::as_ref)
+            .map(|upper| substitute_method_type_variables(upper, &substitutions))
+            .unwrap_or(JavaType::Named { name: "java.lang.Object".into(), args: vec![] });
+        inference_capture::wildcard_value_bounds(bound, upper).0
+    }
+    read(receipt, declared, produced)
+}
+
 // Potential applicability is private declaration-level evidence, never a
 // completed invocation receipt. Unknown competitors remain in specificity.
 pub(super) fn methods_with_target<'a>(candidates:&[&'a MethodSymbol],actual:&[JavaType],symbols:&ProgramSymbols,facts:&FactSet,receiver:Option<&JavaType>,scope:&TypeEnv,explicit_types:&[JavaType],expressions:Option<(&[Expr],&str)>,expected:Option<&JavaType>)->Result<Option<(&'a MethodSymbol,SelectedInvocation)>,String>{
@@ -1017,8 +1046,7 @@ pub(super) fn methods_with_target<'a>(candidates:&[&'a MethodSymbol],actual:&[Ja
         if let Some((args,current))=expressions {finish_poly(&mut receipt,args,current,symbols,scope,facts)
             .map_err(|reason|candidate_failure_context(reason,&selected.declaration,phase,&selected.owner,&selected.explicit))?;}
         if let Some(expected)=expected {
-            let substitutions=receipt.substitutions.iter().cloned().collect();
-            let result=substitute_method_type_variables(&selected.method.return_type,&substitutions);
+            let result=selected_result_read_type(&receipt,&selected.method.return_type);
             if !scoped_argument_compatible(&result,expected,scope,symbols,facts)? {
                 return Err("selected invocation return is incompatible with destination".into());
             }
@@ -1317,8 +1345,7 @@ pub(super) fn refresh_call_result_target(old:&SelectedInvocation,result:&JavaTyp
     let Some(mut updated)=evaluate(&old.declaration,&owner,&explicit,&actual,scope,symbols,facts,old.phase,Some(frame))?else{return Err("selected invocation no longer meets result target".into())};
     if std::mem::discriminant(&updated.layout)!=std::mem::discriminant(&old.layout){return Err("result target changed selected invocation layout".into())}
     finish_poly(&mut updated,expressions.0,expressions.1,symbols,scope,facts)?;
-    let substitutions=updated.substitutions.iter().cloned().collect();
-    let produced=substitute_method_type_variables(result,&substitutions);
+    let produced=selected_result_read_type(&updated,result);
     let assignment = if captures.is_some() {
         result_reference_assignment(&produced,expected,scope,symbols,facts)?
     } else {
@@ -1970,3 +1997,7 @@ class Helper { static void touch() {} }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_selected_result_read_tests.rs"]
+mod selected_result_read_contracts;

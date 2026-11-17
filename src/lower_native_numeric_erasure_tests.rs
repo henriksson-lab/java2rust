@@ -80,3 +80,25 @@ fn qualified_number_cast_cannot_borrow_shadowed_type_parameter_prefix() {
     target.erased_reference_storage.require_canonical_at(&[]);
     assert!(lower_native_numeric_canonical_boundary(&expr,&env,&Slot::Return(target),ctx,&ExprRefinements::default()).is_none());
 }
+
+#[test]
+fn block_lambda_native_text_returns_complete_headers_before_external_shortcut() {
+    let output=crate::translate_source(r#"
+interface Producer<T,E extends Throwable>{T apply(java.lang.String text)throws E;}
+class P {
+ static Producer<Number,RuntimeException> number(){
+  return text -> {
+   if(text.indexOf('.')<0)return java.lang.Long.valueOf(text);
+   return java.lang.Double.valueOf(text);
+  };
+ }
+}
+"#);
+    assert!(!output.diagnostics.has_errors(),"{:?}",output.diagnostics);
+    let body=method(&output.rust,"number");
+    assert!(!body.contains("compile_error!") && !body.contains("try_downcast"),"{body}");
+    for wrapper in ["long","double"] {
+        assert_eq!(body.matches(&format!("from_java_boxed_{wrapper}_with_object_equals")).count(),1,"{body}");
+    }
+    assert!(!body.contains("JavaLocalNumber::from") && !body.contains("JavaSyncNumber::from"),"return boundary must keep the selected original wrapper: {body}");
+}

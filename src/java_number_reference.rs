@@ -178,6 +178,10 @@ pub trait JavaNumberAccess: JavaReferenceIdentity + 'static {
     }
     fn number_class(&self) -> JavaClass<()>;
     fn number_original_reference(&self) -> Box<dyn std::any::Any>;
+    /// Borrow the same terminal original header exposed by the owned
+    /// projection. This must never lend a temporary clone or a payload guard,
+    /// and copying a Number view must not invoke Java numeric conversions.
+    fn number_original_reference_borrow(&self) -> &dyn std::any::Any;
 }
 impl JavaNumberAccess for JavaBoxedNumber {
     fn int_value_result(&self) -> Result<i32, JavaException> {
@@ -198,6 +202,7 @@ impl JavaNumberAccess for JavaBoxedNumber {
     fn number_original_reference(&self) -> Box<dyn std::any::Any> {
         Box::new(self.clone())
     }
+    fn number_original_reference_borrow(&self) -> &dyn std::any::Any { self }
 }
 
 #[derive(Clone)]
@@ -246,6 +251,9 @@ macro_rules! java_number_view {
             }
             fn number_original_reference(&self) -> Box<dyn std::any::Any> {
                 self.0.number_original_reference()
+            }
+            fn number_original_reference_borrow(&self) -> &dyn std::any::Any {
+                self.0.number_original_reference_borrow()
             }
         }
         impl From<JavaBoxedNumber> for $view {
@@ -340,6 +348,7 @@ macro_rules! java_boxed_numeric_reference {
             fn double_value_result(&self) -> Result<f64, JavaException> { self.0.double_value_result() }
             fn number_class(&self) -> JavaClass<()> { self.0.number_class() }
             fn number_original_reference(&self) -> Box<dyn std::any::Any> { Box::new(self.clone()) }
+            fn number_original_reference_borrow(&self) -> &dyn std::any::Any { self }
         }
         impl PartialEq for $name {
             fn eq(&self, other: &Self) -> bool { self.0.java_equals(&other.0) }

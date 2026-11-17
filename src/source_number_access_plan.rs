@@ -291,7 +291,7 @@ impl SourceNumberAccessEmissionPlan {
             original, header: shared_storage_handle_rust_type(ty, ctx), operations: operations.clone(),
             impl_parameters: parameters, where_bounds: bounds.clone(), placement,
         });
-        let item = format!("{prefix} JavaNumberAccess for {target} where {} {{\n{}\nfn number_class(&self) -> JavaClass<()> {{ JavaClass::literal({:?}) }}\nfn number_original_reference(&self) -> Box<dyn std::any::Any> {{ Box::new(std::clone::Clone::clone(self)) }}\n}}\n{prefix} JavaNumberInstanceOf for {target} where {} {{fn java_is_number(&self) -> bool {{true}}}}",
+        let item = format!("{prefix} JavaNumberAccess for {target} where {} {{\n{}\nfn number_class(&self) -> JavaClass<()> {{ JavaClass::literal({:?}) }}\nfn number_original_reference(&self) -> Box<dyn std::any::Any> {{ Box::new(std::clone::Clone::clone(self)) }}\nfn number_original_reference_borrow(&self) -> &dyn std::any::Any {{ self }}\n}}\n{prefix} JavaNumberInstanceOf for {target} where {} {{fn java_is_number(&self) -> bool {{true}}}}",
             bounds.join(", "), methods.join("\n"), source_object_java_class_name(ty, ctx), bounds.join(", "));
         Some(Self { item, receipt, operations })
     }

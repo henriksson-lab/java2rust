@@ -17517,6 +17517,10 @@ fn learn_delegated_constructor_trailing_stmt_shapes(
         local_plan =
             refine_local_plan_from_initializer(local_plan, ty, initializer.as_ref(), env, ctx);
         local_plan = own_uninitialized_optional_borrowed_local(local_plan, initializer, ctx);
+        local_plan = canonicalize_emitted_nested_source_local_plan(local_plan, ctx);
+        if let Some(shape) = completed_current_source_producer_local_shape(local_plan.shape(), ty, ctx) {
+            local_plan.set_shape(shape);
+        }
         let env_binding = binding
             .clone()
             .or_else(|| Some(local_plan.binding().clone()));
@@ -21371,6 +21375,9 @@ fn lower_stmt(
             // interfaces, whereas the declaration boundary only controls the
             // rendered slot and its initializer coercion.
             local_plan = canonicalize_emitted_nested_source_local_plan(local_plan, ctx);
+            if let Some(shape) = completed_current_source_producer_local_shape(local_plan.shape(), ty, ctx) {
+                local_plan.set_shape(shape);
+            }
             // A local that is written later must be declared `mut`. Ask the
             // analysis about this statement's binding rather than a name set.
             // Union for the same reason as `binding_has_later_read`.
@@ -26084,6 +26091,39 @@ fn anchor_interface_local_to_declared_trait(
     local_plan
 }
 
+/// Complete a local's physical SOURCE producer storage before both its
+/// initializer and later reads consume it. This is a storage projection, not
+/// permission to recover a producer from an erased or borrowed value.
+fn completed_current_source_producer_local_shape(
+    shape: &RustSlotShape, declared: &JavaType, ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    if shape.ownership != OwnershipShape::Owned
+        || !matches!(shape.dispatch, DispatchShape::Concrete | DispatchShape::BoxedDynTrait { .. })
+        || !matches!(shape.view, ViewShape::Native | ViewShape::DynTraitView)
+        || java_type_is_in_scope_type_parameter(crate::types::without_nullable(declared), ctx)
+    { return None; }
+    let JavaType::Named { name, args } = crate::types::without_nullable(declared) else { return None; };
+    let owner = ctx.representations.current_source_owner_in_program(name, ctx.facts, ctx.support_local_type_program)?;
+    let projected = representation_aware_return_shape_for_body_lowering(shape, ctx);
+    let mut candidate = shape.clone();
+    // Ownership, logical descriptors, null shells and all storage domains
+    // remain the solver's decision. Only these two physical axes are missing.
+    candidate.dispatch = projected.dispatch;
+    candidate.view = projected.view;
+    let recipe = current_source_producer_header_recipe_for_slot(&candidate, ctx)?;
+    if recipe.declaration.declaration().name != owner
+        || (!args.is_empty() && args.len() != recipe.declaration.declaration().type_params.len())
+    { return None; }
+    Some(candidate)
+}
+
+fn current_source_producer_local_storage_is_settled(shape: &RustSlotShape, ctx: LowerCtx) -> bool {
+    shape.ownership == OwnershipShape::Owned
+        && matches!(shape.dispatch, DispatchShape::BoxedDynTrait { .. })
+        && shape.view == ViewShape::DynTraitView
+        && current_source_producer_header_recipe_for_slot(shape, ctx).is_some()
+}
+
 fn canonicalize_emitted_nested_source_local_plan(
     mut local_plan: LocalPlan,
     ctx: LowerCtx,
@@ -26906,6 +26946,10 @@ fn local_env_shape_from_initializer(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    // A settled producer local already carries its declared logical view and
+    // complete physical header. Initializer generic detail is not permission
+    // to replace its solved null/domain/storage schema.
+    if current_source_producer_local_storage_is_settled(local_shape, ctx) { return None; }
     let initializer = initializer?;
     let initializer_shape = planned_method_call_return_shape(initializer, env, ctx)?;
     (java_types_have_same_erased_identity(&local_shape.java_ty, &initializer_shape.java_ty)
@@ -27559,6 +27603,10 @@ fn refine_assigned_local_shape(target: &Expr, value: &Expr, env: &mut ShapeEnv, 
         refine_assigned_simple_map_entry_value(name, value, env);
         return;
     };
+    if current_source_producer_local_storage_is_settled(&current, ctx) {
+        refine_assigned_simple_map_entry_value(name, value, env);
+        return;
+    }
     let Some(value_shape) = planned_method_call_return_shape(value, env, ctx).or_else(|| {
         Some(infer_expr_shape_with_context(
             value,
@@ -27652,6 +27700,7 @@ fn refine_local_shapes_from_branch_assignments(
         let Some(current) = env.local_shape(&name).cloned() else {
             continue;
         };
+        if current_source_producer_local_storage_is_settled(&current, ctx) { continue; }
         if !java_types_have_same_erased_identity(&current.java_ty, &shape.java_ty)
             || !shape.has_more_generic_detail_than(&current)
         {
@@ -30080,6 +30129,12 @@ fn lower_external_call_return_for_erased_slot(
     // ordinary slot lowering, which consumes the authenticated result schema.
     if physical_source_erased_result_shape(call, ctx).is_some() {
         return None;
+    }
+    // A native boxed producer likewise owns its physical result. Complete
+    // its authenticated owning header before the nominal external shortcut
+    // can reinterpret a block-lambda return as an erased facade call.
+    if let Some(value) = lower_native_numeric_canonical_boundary(expr, env, slot, ctx, refinements) {
+        return Some(value);
     }
     if let Some(lowered) =
         lower_java_object_to_string_call_expr_for_slot(call, env, slot, ctx, refinements)
@@ -156447,3 +156502,7 @@ mod source_equals_receipt_contracts;
 #[cfg(test)]
 #[path = "lower_native_numeric_erasure_tests.rs"]
 mod native_numeric_erasure_contracts;
+
+#[cfg(test)]
+#[path = "lower_default_header_tests.rs"]
+mod default_producer_header_contracts;

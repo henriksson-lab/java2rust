@@ -53,15 +53,8 @@ impl CapturedArguments {
             let declared = symbols.type_param_bounds_for(owner).unwrap_or(&[]).get(row.type_argument_index).and_then(Option::as_ref)
                 .map(|bound| substitute_method_type_variables(bound, &substitutions))
                 .unwrap_or(JavaType::Named { name: "java.lang.Object".into(), args: vec![] });
-            let (upper, lower) = match &row.original {
-                JavaType::Wildcard(Some(WildcardBound::Extends(bound))) => {
-                    let object = matches!(&declared, JavaType::Named{name,args} if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object"));
-                    (if object || **bound == declared { *bound.clone() } else { JavaType::Intersection(vec![*bound.clone(), declared]) }, None)
-                }
-                JavaType::Wildcard(Some(WildcardBound::Super(bound))) => (declared, Some(*bound.clone())),
-                JavaType::Wildcard(None) => (declared, None),
-                _ => return Err("capture original is not wildcard".into()),
-            };
+            let JavaType::Wildcard(bound) = &row.original else { return Err("capture original is not wildcard".into()); };
+            let (upper, lower) = wildcard_value_bounds(bound, declared);
             if upper != row.upper || lower != row.lower { return Err("current capture bound recipe changed".into()); }
         }
         Ok(Some(captured))
@@ -79,6 +72,21 @@ impl CapturedArguments {
             return self.restore(upper);
         }
         self.restore(ty)
+    }
+}
+
+/// The existing JLS capture bound composition, shared by argument capture
+/// and a selected owner-variable result read. No invocation row is invented.
+pub(super) fn wildcard_value_bounds(bound: &Option<WildcardBound>, declared: JavaType) -> (JavaType, Option<JavaType>) {
+    match bound {
+        Some(WildcardBound::Extends(upper)) => {
+            let object = matches!(&declared, JavaType::Named { name, args }
+                if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object"));
+            (if object || upper.as_ref() == &declared { upper.as_ref().clone() }
+                else { JavaType::Intersection(vec![upper.as_ref().clone(), declared]) }, None)
+        }
+        Some(WildcardBound::Super(lower)) => (declared, Some(lower.as_ref().clone())),
+        None => (declared, None),
     }
 }
 
@@ -164,20 +172,7 @@ pub(super) fn capture_arguments(
                     name: "java.lang.Object".into(),
                     args: vec![],
                 });
-            let (upper, lower) = match bound {
-                Some(WildcardBound::Extends(upper)) => {
-                    let object_bound = matches!(&declared, JavaType::Named { name, args }
-                        if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object"));
-                    let upper = if object_bound || upper.as_ref() == &declared {
-                        upper.as_ref().clone()
-                    } else {
-                        JavaType::Intersection(vec![upper.as_ref().clone(), declared])
-                    };
-                    (upper, None)
-                }
-                Some(WildcardBound::Super(lower)) => (declared, Some(lower.as_ref().clone())),
-                None => (declared, None),
-            };
+            let (upper, lower) = wildcard_value_bounds(bound, declared);
             result.rows.push(crate::java_ir::InvocationCaptureRow {
                 id: name.clone(), actual_index, type_argument_index: index,
                 original: original.clone(), upper: upper.clone(), lower: lower.clone(),
@@ -188,7 +183,7 @@ pub(super) fn capture_arguments(
     Some(result)
 }
 
-pub(super) fn public_result_type(receipt: &crate::java_ir::SelectedInvocation, declared: &JavaType) -> JavaType {
+pub(super) fn captured_result_type(receipt: &crate::java_ir::SelectedInvocation, declared: &JavaType) -> JavaType {
     let substitutions = receipt.capture.as_ref().map_or(&receipt.substitutions, |capture| &capture.semantic_substitutions)
         .iter().cloned().collect();
     let result = substitute_method_type_variables(declared, &substitutions);
@@ -285,4 +280,9 @@ pub(super) fn collect_invariant_substitutions(
         }
         _ => {}
     }
+}
+
+/// Public value-result publication shares final selected compatibility policy.
+pub(super) fn public_result_type(receipt: &crate::java_ir::SelectedInvocation, declared: &JavaType) -> JavaType {
+    super::invocation::selected_result_read_type(receipt, declared)
 }

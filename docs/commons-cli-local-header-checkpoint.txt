@@ -1,0 +1,74 @@
+SOURCE local headers, wildcard reads and original Number casts (2026-11-17)
+
+Verified checkpoint; Commons CLI delivery remains incomplete.
+Exact untouched CLI 1.9.0 pin: 698b238276c0e22e97e4aec703a0b00201d29666.
+
+Changes
+- Complete only authenticated owned SOURCE producer locals' missing physical
+  dispatch/view before initializer conversion and environment publication.
+  Preserve declared nominal types, null shells, ownership and storage domains
+  through initializer detail, reassignment and branch joins. Strict declaration,
+  body/signature/provider/emitter header recipes remain unchanged.
+- Project selected OWNER-wildcard result reads through their upper bound across
+  destination checking, return publication and refresh. Keep nested invariance,
+  method-binder shadowing and all argument/substitution/capture evidence intact.
+  Prefer certified input bindings over inverse inference from a result upper view.
+- Complete selected native numeric block-return headers before the legacy
+  external-return shortcut can bypass their existing canonical boundary.
+- Add required object-safe JavaNumberAccess::number_original_reference_borrow.
+  Native wrappers, Local/Sync views and generated SOURCE providers expose the same
+  stable original owning header as their existing owned projection. Checked
+  Object casts preserve whole-carrier checks before following Number views.
+  No temporary Box borrow, payload clone, scalar reboxing or domain upgrade.
+  The sole maintained handwritten runtime provider implements the new method;
+  independent Rust providers must implement this additional runtime protocol.
+
+Evidence
+Frozen A753 source:3422 files, manifest
+25894e77ced25f44f8159fd2086f20b6726979e56099cda2ace82ec5cdb4f70c.
+All16 compiler/fixture changes match A753 exactly. One additional existing Rust
+caller adapter is recovered independently against the unchanged generated
+library; its corrected body matches caller-completion-recovery/caller.rs.
+
+Actual optimized CLI SHA256:
+f933855013235482417d5efce9c7ed9d489de83749052ac94c11e8bb34b859c2
+Actual paired regular rlib SHA256:
+d6de571b8a5dca996494d705802c0b560ff0e07a3cf3d2fec7b783a1d0848222
+
+115 focused/related tests and35 resolver preservation tests pass. All10 current
+behavior tests pass: original DEFAULT and numeric Java/Rust parity each run in
+standalone and production modes, plus six previous behavior contracts. The Java
+oracles retain identity, null, mutation, checked/wrong casts, delayed invocation,
+exception and evaluation-count assertions. All libtests use RUST_MIN_STACK8388608.
+
+Affected Number family: five targets pass directly. The SOURCE provider target
+initially fails because its Rust caller expects reenter() to return Result while
+it returns unit. The authenticated older A748 producer also emits plain unit.
+A thin ()/Result completion adapter recovered the SAME A753 generated library
+and matched all12 original Java outputs; Java classes ran twice, generated
+bodies remained unchanged, and every protected hash and child reaping passed.
+The original controller remains FAIL_PRESERVED; it is not relabeled as a pass.
+
+Fresh full27 (26 production plus unchanged generic principal): every unit emits
+nonempty Rust; generation/parse/scanner-unsupported/stub counters zero. Rust30
+errors =production21 +principal9, invalid3/reachable-noop3. Relative to A74831,
+only PatternOptionBuilder DEFAULT's invalid payload downcast error disappears;
+no added owner/code/message diagnostic family appears. Principal output is
+byte-identical and all9 principal failures remain. Final source/pin/JDK/tool/
+producer guards and child reaping pass. Whole Rust compilation and full CLI
+acceptance are unfulfilled.
+
+Main cargo check --offline --locked --lib --tests PASS in 68.09s, with3423
+Main input rows unchanged before/after. Result: main-check-r1/RESULT.json.
+All3 affected CSV header recovery/generic insertion checks PASS, source/producer
+guards and child reaping unchanged; result: csv-preservation-r1/RESULT.json.
+No full repository or full accepted-Common-library corpus sweep was claimed.
+
+Next
+PatternOptionBuilder.unsupported<T>() returns an existing callback; only later
+apply throws. Its remaining conversion needs original SOURCE-header provenance
+through generic return signatures and selected call results, with late wrong-T
+checks and no SAM invocation on copying. A no-normal-return rewrite is wrong.
+Object operation/Class support on erased SOURCE interface headers needs a whole
+transport design. Existing exception/clone/reflection/native-carrier blockers
+remain recorded; the full delivery specification is unchanged.

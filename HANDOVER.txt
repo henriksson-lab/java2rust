@@ -1,3 +1,16 @@
+LATEST CHECKPOINT: SOURCE local headers, wildcard result reads and borrowed Number originals.
+See docs/commons-cli-local-header-checkpoint.txt. FrozenA753 core16paths plus
+caller-adapter recovery promoted. Main check PASS; result main-check-r1/RESULT.json
+under .tmp/a753-cli-wildcard-read-test-repair.
+115 focused/related +35 resolver +10 Java/generated behavior tests PASS.
+Targeted CSV3 PASS; Main check PASS with all3423inputs guarded before/after.
+AffectedNumber5 direct PASS; sixth caller-only recovery matches original12lines,
+older producer proves its plain-unit reenter ABI predates this batch.
+Freshfull27 Rust30=21prod+9principal, invalid3/noop3; guards/reapingPASS.
+Full CLI delivery UNFULFILLED. Nextgenericheaderbridge: unsupported<T> returns
+callback normally; onlyapply throws, so no never-return shortcut.
+Livecontinuation .tmp/CURRENT-CLI-DELIVERY.json +.tmp/HANDOVER-CLI-DELIVERY.txt.
+
 LATEST CHECKPOINT (2026-11-17): SOURCE producer headers and native numeric ingress.
 See docs/commons-cli-producer-header-checkpoint.txt for exact scope and evidence.
 Frozen A748 general code promoted; Main compilation check PASS. Result lives in

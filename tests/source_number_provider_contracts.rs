@@ -44,7 +44,8 @@ fn source_number_views_dispatch_generated_overrides_defaults_and_reentrant_callb
     let expected = String::from_utf8(java.stdout).unwrap();
     assert_eq!(expected.lines().count(), 12);
     let source = include_str!("corpus/commons-sweep/SourceNumberProviderProbe.java");
-    let main = r#"use translated::*;
+    let main = r#"mod caller_completion { pub trait Complete { fn complete(self); } impl Complete for () { fn complete(self) {} } impl<E: std::fmt::Debug> Complete for Result<(), E> { fn complete(self) { self.unwrap(); } } }
+use translated::*;
 fn main() {
     let owner = SourceNumberProviderProbe::make(7);
     let view = JavaLocalNumber::from_source(owner.clone());
@@ -63,7 +64,7 @@ fn main() {
     SourceNumberProviderProbe::assign(owner.clone(), 13);
     println!("{}", later.java_reference_identity() == view.java_reference_identity()
         && later.long_value_result().unwrap() == 13);
-    SourceNumberProviderProbe::reenter(owner.clone()).unwrap();
+    caller_completion::Complete::complete(SourceNumberProviderProbe::reenter(owner.clone()));
     println!("{}", later.byte_value_result().unwrap());
     println!("{}", SourceNumberProviderProbe::reads(owner.clone()));
     SourceNumberProviderProbe::fail(owner.clone());

@@ -79,6 +79,9 @@ impl<O: NumericOwner> JavaNumberAccess for NumericProvider<O> {
     fn number_original_reference(&self) -> Box<dyn std::any::Any> {
         Box::new(self.0.clone())
     }
+    fn number_original_reference_borrow(&self) -> &dyn std::any::Any {
+        &self.0
+    }
 }
 
 fn observe_native(value: JavaNumericPayload) {
@@ -140,6 +143,11 @@ fn numeric_run<O: NumericOwner, V: JavaNumberAccess + Clone>(owner: O, view: V) 
     );
     owner.with_state(|state| state.value = 11);
     let recovered = view.number_original_reference().downcast::<O>().unwrap();
+    let reads_before_borrow = owner.with_state(|state| state.reads);
+    let borrowed = view.number_original_reference_borrow().downcast_ref::<O>().unwrap();
+    assert_eq!(borrowed.java_reference_identity(), owner.java_reference_identity());
+    assert_eq!(owner.with_state(|state| state.reads), reads_before_borrow,
+        "borrowing the original owner must invoke no numeric conversion");
     println!(
         "{}",
         view.number_class().get_name() == "NumberReferenceRuntimeOracle$Mutable"

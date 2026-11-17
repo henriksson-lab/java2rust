@@ -53,6 +53,10 @@ pub fn java_erased_object_downcast_ref<T: std::any::Any, B: JavaErasedObjectBorr
             value = header.as_any();
         } else if let Some(header) = value.downcast_ref::<JavaSyncErasedReference>() {
             value = header.as_any();
+        } else if let Some(number) = value.downcast_ref::<JavaLocalNumber>() {
+            value = number.number_original_reference_borrow();
+        } else if let Some(number) = value.downcast_ref::<JavaSyncNumber>() {
+            value = number.number_original_reference_borrow();
         } else {
             value = java_erased_reference_transport_inner(value)?;
         }

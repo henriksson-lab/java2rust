@@ -410,3 +410,102 @@ mod probe {
         );
     }
 }
+
+
+#[test]
+fn native_and_generated_source_number_views_borrow_original_headers_without_conversions() {
+    let body = r#"
+mod original_number_borrow_probe {
+use super::*;
+macro_rules! check_native {
+    ($ty:ty, $value:expr) => {{
+        let original=<$ty>::new($value);
+        let identity=original.java_reference_identity();
+        let view=JavaLocalNumber::from_source(original.clone());
+        let nested=JavaLocalNumber::from_source(view.clone());
+        let twice=JavaLocalNumber::from_source(nested);
+        let owned=twice.number_original_reference();
+        assert_eq!(owned.downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        assert_eq!(twice.number_original_reference_borrow().downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        let erased:Box<dyn std::any::Any>=Box::new(twice.clone());
+        assert_eq!(erased.java_erased_object_downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        let canonical=JavaErasedValue::from_native_reference(twice);
+        assert_eq!(canonical.java_erased_object_downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        assert!(std::ptr::eq(canonical.java_erased_object_downcast_ref::<JavaErasedValue>().unwrap(),&canonical),
+            "whole-carrier requests retain the original capability map before peeling Number");
+        if std::any::TypeId::of::<$ty>()==std::any::TypeId::of::<JavaBoxedLong>() {
+            assert!(erased.java_erased_object_downcast_ref::<JavaBoxedDouble>().is_none());
+        } else { assert!(erased.java_erased_object_downcast_ref::<JavaBoxedLong>().is_none()); }
+        let synchronized=JavaSyncNumber::from_source(original.clone());
+        let local=JavaLocalNumber::from_source(synchronized.clone());
+        assert_eq!(local.number_original_reference_borrow().downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        let header=JavaSyncErasedReference::from_native_reference(synchronized);
+        assert_eq!(header.java_erased_object_downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        assert_eq!(header.local_view().java_erased_object_downcast_ref::<$ty>().unwrap().java_reference_identity(),identity);
+        let absent:Option<Box<dyn std::any::Any>>=None;
+        let checked=absent.as_ref().map(|v|v.java_erased_object_downcast_ref::<$ty>());
+        assert!(checked.is_none(),"a null carrier never asks for an original header");
+    }};
+}
+pub fn run() {
+    check_native!(JavaBoxedByte,7);
+    check_native!(JavaBoxedShort,1000);
+    check_native!(JavaBoxedInteger,1000);
+    check_native!(JavaBoxedLong,1000);
+    check_native!(JavaBoxedFloat,2.5);
+    check_native!(JavaBoxedDouble,2.5);
+    let generic=JavaBoxedNumber::new(JavaNumericPayload::Long(1000));
+    let identity=generic.java_reference_identity();
+    let view=JavaLocalNumber::from_source(generic);
+    assert_eq!(view.number_original_reference_borrow().downcast_ref::<JavaBoxedNumber>().unwrap().java_reference_identity(),identity);
+    // The actual generated SOURCE provider owns mutable state and genuine
+    // conversion overrides. Header casts must not call any of those methods.
+    type SourceHeader=std::rc::Rc<std::cell::RefCell<SourceNumberProviderProbe_Mutable>>;
+    let owner=SourceNumberProviderProbe::make(7);
+    assert_eq!(SourceNumberProviderProbe::reads(owner.clone()),0);
+    let view=JavaLocalNumber::from_source(owner.clone());
+    let nested=JavaLocalNumber::from_source(view.clone());
+    let original=nested.number_original_reference_borrow().downcast_ref::<SourceHeader>().unwrap();
+    assert!(std::rc::Rc::ptr_eq(original,&owner));
+    let erased:Box<dyn std::any::Any>=Box::new(nested.clone());
+    let recovered=erased.java_erased_object_downcast_ref::<SourceHeader>().unwrap();
+    assert!(std::rc::Rc::ptr_eq(recovered,&owner));
+    assert!(erased.java_erased_object_downcast_ref::<JavaBoxedLong>().is_none());
+    let canonical=JavaErasedValue::from_native_reference(nested);
+    assert!(std::rc::Rc::ptr_eq(canonical.java_erased_object_downcast_ref::<SourceHeader>().unwrap(),&owner));
+    assert_eq!(SourceNumberProviderProbe::reads(owner.clone()),0,"casts must invoke no Java conversion");
+    SourceNumberProviderProbe::assign(recovered.clone(),19);
+    assert_eq!(view.int_value_result().unwrap(),19);
+    assert_eq!(SourceNumberProviderProbe::reads(owner.clone()),1,"only explicit intValue observes the mutation");
+}
+}
+fn main(){original_number_borrow_probe::run();}
+"#;
+    let java = concat!(include_str!("../tests/corpus/commons-sweep/SourceNumberProviderProbe.java"),
+        "\nclass NumberBorrowRuntimeAnchor { static Object keep(SourceNumberProviderProbe.Mutable original) { Number view=original; return view; } }\n");
+    let translation = crate::translate_source(java);
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    assert!(translation.rust.contains("fn number_original_reference_borrow(&self) -> &dyn std::any::Any"),
+        "actual SOURCE owning-header provider must publish the borrowed original: {}", translation.rust);
+    let source = format!("{}\n{body}", translation.rust);
+    let stem = format!("number_original_borrow_{}_{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let directory = std::env::temp_dir().join(stem);
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("probe.rs");let binary=directory.join("probe");std::fs::write(&path,source).unwrap();
+    let mut libraries=Vec::new();
+    for bundle in translation.runtime_bundles() {
+        let export=directory.join(format!("runtime-bundle-{}",bundle.name()));bundle.write_to(&export).unwrap();
+        let name=bundle.cargo_package_name().replace('-',"_");let library=directory.join(format!("lib{name}.rlib"));
+        let compiled=std::process::Command::new("rustc").args(["--edition=2024","--crate-type=rlib","--crate-name"]).arg(&name)
+            .args(["-C","debuginfo=0","-C","debug-assertions=on","-C","overflow-checks=on"])
+            .arg(bundle.cargo_path_at(&export).join("src/lib.rs")).arg("-o").arg(&library).output().unwrap();
+        assert!(compiled.status.success(),"{}; retained {}",String::from_utf8_lossy(&compiled.stderr),directory.display());libraries.push((name,library));
+    }
+    let mut command=std::process::Command::new("rustc");
+    command.args(["--edition=2024","--crate-name","number_original_borrow_probe"]).args(["-C","debuginfo=0","-C","debug-assertions=on","-C","overflow-checks=on"])
+        .arg(&path).arg("-o").arg(&binary);
+    for(name,library)in libraries{command.arg("--extern").arg(format!("{name}={}",library.display()));}
+    let compiled=command.output().unwrap();assert!(compiled.status.success(),"{}; retained {}",String::from_utf8_lossy(&compiled.stderr),directory.display());
+    let run=std::process::Command::new(&binary).output().unwrap();assert!(run.status.success(),"{}; retained {}",String::from_utf8_lossy(&run.stderr),directory.display());
+    std::fs::remove_dir_all(directory).unwrap();
+}
