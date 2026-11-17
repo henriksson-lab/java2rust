@@ -1,5 +1,7 @@
 //! Optional, owned original-Java analysis authority. Untrusted serialized
 //! observations cannot construct a verified environment.
+#[path = "original_java_authority/callable_types.rs"]
+mod callable_types;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -527,6 +529,9 @@ pub struct VerifiedOriginalEnvironment {
     initializer_scopes: Vec<initializer_types::OwnedInitializerScope>,
     initializer_types: Vec<initializer_types::OwnedInitializerType>,
     initializer_binders: Vec<initializer_types::OwnedInitializerBinder>,
+    callable_scopes: Vec<callable_types::OwnedCallableScope>,
+    callable_types: Vec<initializer_types::OwnedInitializerType>,
+    callable_binders: Vec<initializer_types::OwnedInitializerBinder>,
 }
 #[derive(Debug,Clone,PartialEq,Eq)]
 struct OwnedHierarchyOwnerBinding {
@@ -1102,10 +1107,14 @@ impl VerifiedOriginalEnvironment {
         let mut initializer_scopes = Vec::new();
         let mut initializer_types = Vec::new();
         let mut initializer_binders = Vec::new();
+        let mut callable_scopes = Vec::new();let mut callable_types = Vec::new();let mut callable_binders = Vec::new();
         for line in observations.lines() {
             let mut columns = line.split('\t');
             let kind = columns.next().unwrap_or("");
             let fields = columns.map(decode64).collect::<Result<Vec<_>, _>>()?;
+            if matches!(kind,"CALLABLE_SCOPE"|"CALLABLE_TYPE"|"CALLABLE_BINDER") {
+                callable_types::parse_observation(kind,&fields,&sources,&mut callable_scopes,&mut callable_types,&mut callable_binders)?;
+            }
             if kind == "INIT_SCOPE" || kind == "INIT_TYPE" || kind == "INIT_BINDER" {
                 initializer_types::parse_observation(kind, &fields, &sources, &mut initializer_scopes, &mut initializer_types, &mut initializer_binders)?;
             }
@@ -1236,7 +1245,7 @@ impl VerifiedOriginalEnvironment {
             anonymous_classes,
             initializer_scopes,
             initializer_types,
-            initializer_binders,
+            initializer_binders,callable_scopes,callable_types,callable_binders,
         })
     }
     pub fn validate_unchanged(&self) -> Result<(), String> {
@@ -2880,6 +2889,7 @@ struct OriginalTypeSelectionUnitSnapshot {
     hierarchy:Vec<OriginalHierarchyHeader>,
     hierarchy_anonymous:Vec<OriginalAnonymousClassId>,
     initializers:Vec<initializer_types::InitializerSelection>,
+    callables:Vec<callable_types::CallableBodySelection>,
 }
 /// Opaque owner selection from one written original class-header use.
 /// It conveys no generic argument, native backend, body or emission authority.
@@ -3043,6 +3053,18 @@ impl<'a> OriginalTypeSelectionCensus<'a> {
     }
 }
 impl<'a> OriginalTypeSelectionUnit<'a> {
+    /// Exact named executable body selection. No declaration slot can lend
+    /// permission to another expression or an unselected callable body.
+    pub(crate) fn bind_callable_body_types(
+        &self,current:&mut crate::java_ir::Member,original:&crate::java_ir::Member,
+        names:&std::collections::HashMap<String,Option<String>>,
+    )->Option<crate::java_ir::Member> {
+        self.environment?;
+        let mut found=self.snapshot.callables.iter().filter(|selection|selection.matches_original(original));
+        let selected=found.next()?;if found.next().is_some(){return None;}
+        selected.bind(current,names)
+    }
+
     /// A temporary demand-only view. It is never installed in a Program and
     /// carries no current/executable marker. Only a complete independently bound
     /// initializer can disappear from a legacy outer-scope TYPE demand probe.
@@ -3114,6 +3136,17 @@ impl<'a> OriginalTypeSelectionUnit<'a> {
     }
 }
 impl VerifiedOriginalTypeSelectionContext {
+    /// Test-only capability subtraction. Declaration, local, anonymous and
+    /// initializer receipts keep their exact original execution and census;
+    /// only the separately captured named-callable body selections disappear.
+    #[cfg(test)]
+    pub(crate) fn without_callable_body_type_selections(&self) -> Self {
+        let mut context = self.clone();
+        for unit in &mut context.units {
+            unit.callables.clear();
+        }
+        context
+    }
     pub fn validate_raw_units<'a>(&'a self, inputs: &[OriginalTypeSelectionInput<'_>]) -> Result<OriginalTypeSelectionCensus<'a>,String> {
         self.environment.validate_unchanged()?;
         if inputs.len()!=self.units.len(){return Err("original TYPE input census mismatch".into());}
@@ -3335,12 +3368,13 @@ impl VerifiedOriginalEnvironment {
             if !unit.original_syntax.valid_syntax||unit.diagnostics.has_errors()||reparsed.diagnostics.has_errors()||unit.program!=reparsed.program||unit.original_syntax!=reparsed.original_syntax{
                 return Err("original TYPE context requires exact raw parser products".into());
             }
-            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new()};
+            let mut snapshot=OriginalTypeSelectionUnitSnapshot{path:path.clone(),role:*role,source:source.clone(),program:unit.program.clone(),fields:Vec::new(),methods:Vec::new(),constructors:Vec::new(),anonymous:Vec::new(),hierarchy:Vec::new(),hierarchy_anonymous:unit.original_syntax.anonymous_classes.clone(),initializers:Vec::new(),callables:Vec::new()};
             for original in initializer_types::raw_initializer_values(&unit.program) {
                 if let Some(selection)=self.join_initializer(&path,&unit.original_syntax,&original) {
                     snapshot.initializers.push(selection);
                 }
             }
+            snapshot.callables=callable_types::collect(self,&path,&unit.original_syntax,&unit.program);
             let lookup = SourceTypeObservationIndex::new(&path, &unit.original_syntax,
                 type_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()),
                 formal_rows.get(path.as_path()).into_iter().flat_map(|rows| rows.iter().copied()));
@@ -3843,7 +3877,7 @@ mod source_type_observation_index_contracts {
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,
             bindings: vec![], type_bindings: types, formal_bindings: formals, hierarchy_bindings: vec![],
-            object_equals: vec![], object_hash: vec![], anonymous_classes: vec![], initializer_scopes: vec![], initializer_types: vec![], initializer_binders:vec![],
+            object_equals: vec![], object_hash: vec![], anonymous_classes: vec![], initializer_scopes: vec![], initializer_types: vec![], initializer_binders:vec![],callable_scopes:vec![],callable_types:vec![],callable_binders:vec![],
         }
     }
     fn utf16(offset: usize) -> usize { SOURCE[..offset].encode_utf16().count() }
@@ -3970,7 +4004,7 @@ mod named_method_receipt_contracts {
             methods: originals.into_iter().map(|original| OriginalMethodTypeSelections {
                 original, result: None, parameters: vec![], locals: BTreeMap::new(),
             }).collect(), constructors: vec![], anonymous: vec![], hierarchy: vec![], hierarchy_anonymous: vec![],
-            initializers: Vec::new(),
+            initializers: Vec::new(),callables:Vec::new(),
         };
         for query in &queries {
             assert_eq!(OriginalTypeSelectionUnit { snapshot: &snapshot,environment:None,all_units:&[] }.method(query).unwrap().original, *query);

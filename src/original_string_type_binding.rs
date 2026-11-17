@@ -367,7 +367,11 @@ fn bind_declaration(
             continue;
         }
         let member_pending = pending.len();
-        if member_has_pending_string_qualifier(original,declared,hierarchy,owner) {
+        // Only exact per-site owned body observations may cover these TYPE
+        // positions. Declaration/formal/local receipts are independent.
+        let callable_coverage = selected_unit.and_then(|unit|
+            unit.bind_callable_body_types(item, original, source_names));
+        if member_has_pending_string_qualifier(callable_coverage.as_ref().unwrap_or(original),declared,hierarchy,owner) {
             pending.push(format!("String TYPE qualifier has unresolved original scope in {owner}"));
         }
         // Declaration slots consume only their own complete original receipt.
@@ -395,7 +399,13 @@ fn bind_declaration(
         };
         bind_member_declaration_slots(item, original, selected_unit, bare.as_ref(), qualified.as_ref(), source_names, owner, pending);
         let mut candidate = item.clone();
-        let (coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::String);
+        let (mut coverage, locals, aligned) = prepare_named_local_types(&mut candidate, original, selected_unit, source_names, NamedLocalTypeFamily::String);
+        if let Some(probe) = callable_coverage {
+            coverage = probe;
+            if !mask_verified_named_locals(&mut coverage, &locals, true) {
+                pending.push(format!("owned callable TYPE coverage/local declaration join is unresolved in {owner}"));
+            }
+        }
         let coverage=selected_unit.map_or_else(||coverage.clone(),|unit|unit.initializer_type_coverage_probe(&coverage,&candidate));
         if !aligned { pending.push(format!("original String TYPE local declaration alignment is unresolved in {owner}")); }
         let anonymous = bind_anonymous_declaration_scopes(&mut candidate, selected_unit, source_names, pending);
@@ -2689,7 +2699,8 @@ class NamedLocalTypes {
             String lambda(String input){String local=input;Runnable value=()->{String nested=input;};return input;}
             String anonymous(String input){String local=input;Object value=new Object(){String text(){String nested=input;return new String(nested);}};return input;}
         }"#;
-        let fixture=Fixture::new(source);let context=fixture.context();let identities=[(Some(fixture.path.as_path()),OriginalTypeUnitRole::Primary)];
+        let fixture=Fixture::new(source);let full_context=fixture.context();
+        let context=full_context.without_callable_body_type_selections();let identities=[(Some(fixture.path.as_path()),OriginalTypeUnitRole::Primary)];
         let mut current=fixture.parsed.program.clone();
         assert!(bind_raw_units_with_receipt_and_original_type_context(&mut[(&mut current,source)],Some(OriginalTypeContextBinding{context:&context,units:&identities})).is_err());
         for member in members(&current){
@@ -2697,6 +2708,37 @@ class NamedLocalTypes {
                 assert!(matches!(local_types(member).first(),Some(JavaType::Unknown(name))if name=="__PendingOriginalStringType"),"unproved body cannot publish isolated local authority: {member:?}");no_masks(member);
             }
         }
+        // The same original analysis now has a distinct named-callable
+        // channel. Its exact expression sites may complete these bodies;
+        // declaration/local receipts alone above still cannot do so.
+        let mut full=fixture.parsed.program.clone();
+        let full_result=bind_raw_units_with_receipt_and_original_type_context(
+            &mut[(&mut full,source)],Some(OriginalTypeContextBinding{context:&full_context,units:&identities}));
+        assert!(full_result.is_err(),"unsupported nested scopes remain pending even with authentic named-callable sites");
+        for member in members(&full) {
+            let supported=match member {
+                Member::Constructor(_)=>true,
+                Member::Method(method)=>matches!(method.name.as_str(),"allocation"|"array"|"cast"|"qualifier"),
+                _=>false,
+            };
+            if supported {
+                assert_eq!(local_types(member).first(),Some(&nominal("java.lang.String".into())),
+                    "only independently proved named bodies complete their local scope: {member:?}");
+                let body=match member {Member::Method(method)=>method.body.as_ref(),Member::Constructor(ctor)=>ctor.body.as_ref(),_=>None}.unwrap();
+                let mut native_site=false;
+                crate::semantic_analysis::walk_block_exprs(body,&mut|expr|match expr {
+                    Expr::New{ty,..}|Expr::Cast{ty,..}=>native_site|=*ty==nominal("java.lang.String".into()),
+                    Expr::ArrayCreation{element_type,..}=>native_site|=*element_type==nominal("java.lang.String".into()),
+                    Expr::Call{receiver:Some(receiver),name,..}if name=="value_of"||name=="valueOf"=>native_site|=matches!(receiver.as_ref(),Expr::Var(name)if name=="String"),
+                    _=>{},
+                });
+                assert!(native_site,"new/array/cast/qualifier proof must preserve its actual expression site: {member:?}");
+            }
+            no_masks(member);
+        }
+        let anonymous=method(&full,"anonymous");
+        assert!(matches!(local_types(anonymous).first(),Some(JavaType::Unknown(name))if name=="__PendingOriginalStringType"),
+            "named-callable proof never authorizes the anonymous method body");
         // A uniform, proved lexical frame remains an independent route for
         // expression TYPE uses. The negative above needs the actually unknown
         // inherited namespace, not merely another pending member in the file.

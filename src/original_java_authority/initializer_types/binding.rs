@@ -90,7 +90,7 @@ impl<'a> OriginalInitializerTypeSelection<'a> {
         Ok(())
     }
 }
-pub(super) fn project(written:&JavaType,selected:&OriginalJavaTypeSelection,binders:&BTreeMap<String,String>,source_names:&BTreeMap<String,Option<String>>)->Option<JavaType>{
+pub(in crate::original_java_authority) fn project(written:&JavaType,selected:&OriginalJavaTypeSelection,binders:&BTreeMap<String,String>,source_names:&BTreeMap<String,Option<String>>)->Option<JavaType>{
     use OriginalJavaTypeSelection as Selected;
     if !selected_type_matches_declared_shape(written,selected){return None;}
     match (written,selected) {
@@ -150,7 +150,7 @@ fn implemented_platform_module_matches(graph:&OriginalJavaTypeSelection)->bool{
     let OriginalJavaTypeSelection::Declared{binary_name,module,origin:OriginalSelectedTypeOrigin::Class,..}=graph else{return true;};
     !matches!(binary_name.as_str(),"java.lang.String"|"java.util.HashSet"|"java.util.Optional"|"java.util.OptionalInt"|"java.util.OptionalLong"|"java.util.OptionalDouble")||module=="java.base"
 }
-pub(super) fn qualifier_owner(graph:&OriginalJavaTypeSelection,names:&BTreeMap<String,Option<String>>)->Option<String>{
+pub(in crate::original_java_authority) fn qualifier_owner(graph:&OriginalJavaTypeSelection,names:&BTreeMap<String,Option<String>>)->Option<String>{
     let OriginalJavaTypeSelection::Declared{binary_name,origin,arguments,enclosing,..}=graph else{return None;};
     if !arguments.is_empty()||!implemented_platform_module_matches(graph)
         ||enclosing.as_deref().is_some_and(|owner|matches!(owner,OriginalJavaTypeSelection::Declared{arguments,..}if !arguments.is_empty())){return None;}

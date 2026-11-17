@@ -34,8 +34,32 @@ pub(crate) struct InitializerSyntax {
 }
 
 pub(crate) fn original_initializer_syntax(
+    index:&crate::original_java_authority::OriginalSyntaxIndex, span:(usize,usize),
+)->Option<InitializerSyntax> { original_body_syntax(index, span, false) }
+
+/// Named callable body syntax is a separate exact owner/role census. No
+/// initializer identity or owned TYPE permission is manufactured here.
+pub(crate) fn original_callable_body_syntax(
+    index:&crate::original_java_authority::OriginalSyntaxIndex, span:(usize,usize), kind:&str,
+)->Option<((usize,usize),InitializerSyntax)> {
+    if !index.valid_original_syntax() || !matches!(kind,"method_declaration"|"constructor_declaration") {return None;}
+    let source=index.original_source_text();
+    let normalized=crate::java_literal::normalize_unicode_escape_spelling(source).ok()?;
+    let mut diagnostics=DiagnosticBag::new();let mut tree=parse_tree(normalized.source.as_ref(),&mut diagnostics)?;
+    normalized.restore_tree_ranges(&mut tree);
+    fn find<'a>(node:tree_sitter::Node<'a>,span:(usize,usize),kind:&str,out:&mut Vec<tree_sitter::Node<'a>>){
+        if node.kind()==kind && (node.start_byte(),node.end_byte())==span {out.push(node);}
+        let mut cursor=node.walk();for child in node.named_children(&mut cursor){find(child,span,kind,out);}
+    }
+    let mut found=Vec::new();find(tree.root_node(),span,kind,&mut found);
+    let [callable]=found.as_slice()else{return None;};
+    let body=callable.child_by_field_name("body")?;
+    let range=(body.start_byte(),body.end_byte());
+    Some((range,original_body_syntax(index,range,true)?))
+}
+fn original_body_syntax(
     index:&crate::original_java_authority::OriginalSyntaxIndex,
-    span:(usize,usize),
+    span:(usize,usize), allow_lambdas:bool,
 )->Option<InitializerSyntax> {
     let source=index.original_source_text();
     if !index.valid_original_syntax(){return None;}
@@ -44,7 +68,7 @@ pub(crate) fn original_initializer_syntax(
     let mut tree=parse_tree(normalized.source.as_ref(),&mut diagnostics)?;
     normalized.restore_tree_ranges(&mut tree);
     fn find<'a>(node:tree_sitter::Node<'a>,span:(usize,usize),found:&mut Vec<tree_sitter::Node<'a>>) {
-        if (node.start_byte(),node.end_byte())==span && node.kind()=="block" {found.push(node);}
+        if (node.start_byte(),node.end_byte())==span && matches!(node.kind(),"block"|"constructor_body") {found.push(node);}
         let mut cursor=node.walk();for child in node.named_children(&mut cursor){find(child,span,found);}
     }
     let mut found=Vec::new();find(tree.root_node(),span,&mut found);
@@ -67,8 +91,8 @@ pub(crate) fn original_initializer_syntax(
         }
         ancestor=owner.parent();
     }
-    fn walk(node:tree_sitter::Node<'_>,root:tree_sitter::Node<'_>,source:&str,index:&crate::original_java_authority::OriginalSyntaxIndex,out:&mut InitializerSyntax){
-        if node!=root && matches!(node.kind(),"lambda_expression"|"class_body"|"class_declaration"|"interface_declaration"|"record_declaration"|"enum_declaration") {
+    fn walk(node:tree_sitter::Node<'_>,root:tree_sitter::Node<'_>,source:&str,index:&crate::original_java_authority::OriginalSyntaxIndex,out:&mut InitializerSyntax,allow_lambdas:bool){
+        if node!=root && ((node.kind()=="lambda_expression"&&!allow_lambdas)||matches!(node.kind(),"class_body"|"class_declaration"|"interface_declaration"|"record_declaration"|"enum_declaration")) {
             out.child_scopes.push((node.start_byte(),node.end_byte()));return;
         }
         if node.kind()=="local_variable_declaration" {
@@ -113,7 +137,7 @@ pub(crate) fn original_initializer_syntax(
             let mut expression=parse_expr_node(node,source);index.attach_original_expression(&mut expression);
             out.expressions.push(InitializerSyntaxExpr{span:full,expression,roles});
         }
-        let mut cursor=node.walk();for child in node.named_children(&mut cursor){walk(child,root,source,index,out);}
+        let mut cursor=node.walk();for child in node.named_children(&mut cursor){walk(child,root,source,index,out,allow_lambdas);}
     }
-    walk(*block,*block,source,index,&mut result);Some(result)
+    walk(*block,*block,source,index,&mut result,allow_lambdas);Some(result)
 }

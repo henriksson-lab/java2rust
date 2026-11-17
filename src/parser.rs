@@ -1,5 +1,5 @@
 mod initializer_role_syntax;
-pub(crate) use initializer_role_syntax::{original_initializer_syntax, InitializerSyntax};
+pub(crate) use initializer_role_syntax::{original_initializer_syntax, original_callable_body_syntax, InitializerSyntax};
 use crate::diagnostics::{DiagnosticBag, Span};
 use crate::java_ir::*;
 

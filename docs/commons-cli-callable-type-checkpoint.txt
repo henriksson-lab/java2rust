@@ -1,0 +1,47 @@
+Callable body TYPE authority checkpoint
+
+Commons CLI1.9.0 remains the delivery target at untouched pin
+698b238276c0e22e97e4aec703a0b00201d29666. This checkpoint does not complete it.
+
+Actual owned Javac observations now carry distinct CALLABLE_SCOPE, CALLABLE_TYPE
+and CALLABLE_BINDER receipts for named method/constructor bodies. Exact original
+owner/declaration, body bytes, UTF16 intervals, paths and role bijections authorize
+individual TYPE positions. Declaration/local/initializer capabilities remain
+independent. Missing, duplicate, stale and foreign-module observations fail closed;
+child class bodies remain separate. SOURCE qualifiers lacking a durable independent
+lexical proof remain pending. No package absence table or blanket String rewrite.
+
+A723 frozen3401 source manifest73a8934bda471148407090123965ca13ef9f90606bb9d3606b81d3429949eb62.
+Actual OPT1/debug0 CLI1bb6916a94e4da9201eb84b6cc48b8c4ccaa51020704aa82885a2b7cac8c5af9;
+regularrlib767629dd3acf599a81b9686583ecb1a024246b835e2b48c7a397c1fbcaf2e023.
+Five new +16 affected preservation tests PASS with RUST_MIN_STACK8388608;
+source/JDK/actualhost/producer guards match and all children were reaped.
+The old declaration-only negative remains covered by subtracting only new callable
+capabilities; the unchanged fixture additionally proves the supported full-context
+sites while retaining unsupported anonymous-scope failure.
+Main cargo check --offline --locked --lib --tests PASS, 67s; code11files byte-equal
+verified A723 snapshot. Pinned inputs/generated outputs/scratch excluded fromcommit.
+
+Original boundary oracle24cases passed twice. TYPE-pending entry failure is closed,
+but the unchanged public boundary caller now stops at four resolver gates: complex
+block-lambda applicability and three selected invocation validations. All27 generated
+units in that exercise are empty; empty-crate cargo success receives no credit.
+No Rustguest/entryABI was guessed and no parity pass is claimed.
+
+A726 production-only full26 control: all26 sources emitted nonempty; zero generation,
+parse, scanner-unsupported and stub failures. Rust26, invalid2 and reachable noops3
+remain unchanged from A711. Final source/pipeline/pin/JDK/CLI/regular-rlib/raw-Cargo,
+tool/cache and Main content/status guards matched; all children were reaped.
+The345.37s command exited1 for real generated-Rust failures. No full CLI acceptance
+or Rust parity credit. Evidence .tmp/a726-cli-callable-type-full26-baseline/RESULT.json;
+actualA723 producer pair above, no Main assembler/old producer mixing.
+
+The separate A722 generic ABI candidate remains UNPROMOTED. Its47focused+14invocation
+tests pass, but fresh A724 full26+unchangedgenericprincipal yields87Rusterrors versus
+A71644, invalid5/noop3. General call metadata and ordinary same-header SAM argument
+consumers still disagree with final canonical signatures; local/native Supplier and
+declared-Object return publication need closure. Native concrete result endpoints
+remain distinct capabilities, not blanket Concrete-to-Object conversions.
+See A724/peer-audit/PLAN.txt and SOURCE-HEADER-EMISSION-AUDIT.txt before further work.
+Class lookup/public constructors, concrete Option.clone, Throwable/cause and
+ParseException carrier paths remain separate unfinished CLI requirements.

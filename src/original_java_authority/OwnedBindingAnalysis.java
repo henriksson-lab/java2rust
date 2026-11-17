@@ -115,6 +115,56 @@ public final class OwnedBindingAnalysis {
             }
             return null;
         }
+        // A real named executable body owns its own TYPE channel. Lambdas
+        // remain structurally anchored within that body; class boundaries stop
+        // lookup and never borrow an enclosing callable's receipt.
+        final class CallableScope {
+            final MethodTree method; final BlockTree block; final TypeElement owner;
+            final long start,end,methodStart,methodEnd; final String kind;
+            CallableScope(MethodTree method,TypeElement owner) {
+                this.method=method;this.block=method.getBody();this.owner=owner;
+                start=positions.getStartPosition(unit,block);end=positions.getEndPosition(unit,block);
+                methodStart=positions.getStartPosition(unit,method);methodEnd=positions.getEndPosition(unit,method);
+                kind=method.getReturnType()==null?"CONSTRUCTOR":"METHOD";
+            }
+            boolean original(){return methodStart>=0&&start>=methodStart&&end>start&&methodEnd>=end&&methodEnd<=source.length();}
+        }
+        CallableScope callableScope(TreePath path) {
+            for(TreePath cursor=path;cursor!=null;cursor=cursor.getParentPath()) {
+                Tree node=cursor.getLeaf();
+                if(node instanceof MethodTree) {
+                    MethodTree method=(MethodTree)node;if(method.getBody()==null)return null;
+                    Element element=trees.getElement(cursor);
+                    if(!(element instanceof ExecutableElement)||!(element.getEnclosingElement() instanceof TypeElement))return null;
+                    TypeElement owner=(TypeElement)element.getEnclosingElement();
+                    if(owner.getNestingKind()!=NestingKind.TOP_LEVEL&&owner.getNestingKind()!=NestingKind.MEMBER)return null;
+                    CallableScope scope=new CallableScope(method,owner);
+                    long at=positions.getStartPosition(unit,path.getLeaf()),to=positions.getEndPosition(unit,path.getLeaf());
+                    return scope.original()&&at>=scope.start&&to<=scope.end?scope:null;
+                }
+                if(node instanceof ClassTree)return null;
+            }
+            return null;
+        }
+        void emitCallableBinders(CallableScope scope,TreePath path) {
+            for(TreePath ancestor=path;ancestor!=null;ancestor=ancestor.getParentPath()) {
+                Tree declaration=ancestor.getLeaf();List<? extends TypeParameterTree> parameters;String kind;
+                if(declaration instanceof ClassTree){parameters=((ClassTree)declaration).getTypeParameters();kind="CLASS";}
+                else if(declaration instanceof MethodTree){parameters=((MethodTree)declaration).getTypeParameters();kind=((MethodTree)declaration).getReturnType()==null?"CONSTRUCTOR":"METHOD";}
+                else continue;
+                long a=positions.getStartPosition(unit,declaration),b=positions.getEndPosition(unit,declaration);
+                if(a<0||a>scope.start||b<scope.end)throw new IllegalStateException("callable binder lacks exact lexical owner");
+                for(TypeParameterTree parameter:parameters){
+                    TreePath selected=TreePath.getPath(unit,parameter);Element actual=selected==null?null:trees.getElement(selected);
+                    if(!(actual instanceof TypeParameterElement)||!((TypeParameterElement)actual).getGenericElement().equals(trees.getElement(ancestor)))throw new IllegalStateException("callable lexical binder mismatch");
+                    long c=positions.getStartPosition(unit,parameter),d=positions.getEndPosition(unit,parameter);
+                    if(c<a||d<=c||d>b)throw new IllegalStateException("callable binder lacks original span");
+                    TypeParameterElement binder=(TypeParameterElement)actual;
+                    record("CALLABLE_BINDER",unit.getSourceFile().toUri().toString(),Long.toString(scope.start),Long.toString(scope.end),Long.toString(c),Long.toString(d),Long.toString(a),Long.toString(b),kind,
+                        owner(binder.getGenericElement())+":"+binder.getSimpleName(),binder.getSimpleName().toString(),source.substring((int)c,(int)d));
+                }
+            }
+        }
         @Override public Void visitBlock(BlockTree node,Void value) {
             InitializerScope scope=initializerScope(getCurrentPath());
             if(scope!=null&&scope.block==node) {
@@ -148,17 +198,31 @@ public final class OwnedBindingAnalysis {
                     }
                 }
             }
+            CallableScope callable=scope==null?callableScope(getCurrentPath()):null;
+            if(callable!=null&&callable.block==node){
+                record("CALLABLE_SCOPE",unit.getSourceFile().toUri().toString(),Long.toString(callable.methodStart),Long.toString(callable.methodEnd),Long.toString(callable.start),Long.toString(callable.end),callable.kind,
+                    elements.getBinaryName(callable.owner).toString(),source.substring((int)callable.start,(int)callable.end));
+                emitCallableBinders(callable,getCurrentPath().getParentPath());
+            }
             return super.visitBlock(node,value);
         }
         void emitInitializerType(String role,Tree node) {
             if(node==null)return;
-            InitializerScope scope=initializerScope(getCurrentPath());if(scope==null)return;
+            InitializerScope scope=initializerScope(getCurrentPath());
+            CallableScope callable=scope==null?callableScope(getCurrentPath()):null;
+            if(scope==null&&callable==null)return;
+            long scopeStart=scope!=null?scope.start:callable.start,scopeEnd=scope!=null?scope.end:callable.end;
+            if(callable!=null&&role.equals("LOCAL")){
+                Element variable=trees.getElement(getCurrentPath());
+                if(!(variable instanceof VariableElement)||variable.getKind()!=ElementKind.LOCAL_VARIABLE)return;
+            }
             long a=positions.getStartPosition(unit,node),b=positions.getEndPosition(unit,node);
-            if(a<scope.start||b<=a||b>scope.end)
+            if(callable!=null&&(a<scopeStart||b<=a||b>scopeEnd))return;
+            if(a<scopeStart||b<=a||b>scopeEnd)
                 throw new IllegalStateException("initializer TYPE role is not original source");
             Tree anchor=getCurrentPath().getLeaf();
             long anchorStart=positions.getStartPosition(unit,anchor),anchorEnd=positions.getEndPosition(unit,anchor);
-            if(anchorStart<scope.start||anchorEnd<anchorStart||anchorEnd>scope.end)
+            if(anchorStart<scopeStart||anchorEnd<anchorStart||anchorEnd>scopeEnd)
                 throw new IllegalStateException("initializer TYPE role has no exact anchor");
             TreePath path=TreePath.getPath(unit,node);
             if(path==null)throw new IllegalStateException("initializer TYPE has no exact tree path");
@@ -168,7 +232,7 @@ public final class OwnedBindingAnalysis {
                 source.substring((int)a,(int)b).equals("var")?"INFERRED":"WRITTEN";
             if(role.equals("NEW_WRITTEN")&&node instanceof ParameterizedTypeTree
                     &&((ParameterizedTypeTree)node).getTypeArguments().isEmpty())provenance="WRITTEN_DIAMOND";
-            record("INIT_TYPE",unit.getSourceFile().toUri().toString(),Long.toString(scope.start),Long.toString(scope.end),
+            record(scope!=null?"INIT_TYPE":"CALLABLE_TYPE",unit.getSourceFile().toUri().toString(),Long.toString(scopeStart),Long.toString(scopeEnd),
                 role,Long.toString(a),Long.toString(b),Long.toString(anchorStart),Long.toString(anchorEnd),source.substring((int)a,(int)b),
                 describeTypeSelection(trees.getTypeMirror(path)),actual==null?"":owner(actual),
                 actual==null?"":actual.getKind().toString(),provenance);

@@ -1,3 +1,38 @@
+CURRENT CHECKPOINT: original callable body TYPE authority (2026-11-17)
+
+Main now includes the verified A723 TYPE-only slice,11 source files. See
+ docs/commons-cli-callable-type-checkpoint.txt for scope, evidence and limits.
+New5+affected16 testsPASS atRUST_MIN_STACK8388608; normalOPT1 producerPASS;
+Maincargo check --lib--testsPASS. A726 fresh full26 allgenerate, Rust26/invalid2/noop3
+unchanged, finalguards/reapingtrue. Full CLI delivery goal remains ACTIVE/UNFULFILLED.
+PinnedCLI1.9.0 commit698b238276c0e22e97e4aec703a0b00201d29666 untouched.
+
+The unchanged24-case original boundary oracle passes twice. TYPE entry is repaired;
+its extra caller now exposes4resolver gates and cannot emit real Rust. Empty crate
+compilation receives no credit. No guessed Rust adapter or parity claim.
+
+DO NOT promote separate A722 generic candidate: focused47+invocation14 pass, but
+A724 actualfull27 Rust87 versusA71644, invalid5/noop3. Source and producer evidence
+is preserved under .tmp/a722-cli-generic-producer-abi-r3 and .tmp/a724-cli-generic-principal-r3-baseline.
+Before repair read A724/peer-audit/PLAN.txt and SOURCE-HEADER-EMISSION-AUDIT.txt.
+Selected canonical call results are lost in lower.rs generic fallback; ordinary
+SOURCE SAM arguments lack proved same-header ingress; method-binder/Supplier local
+and declared-Object result publication remains incomplete. Native concrete factory
+endpoints are separate real gaps. Never broadly permit Concrete-to-ErasedObject.
+Stateful original Token bridge is corrected in scratch; Wrong legacy Object return,
+raw Builder Converter boxing and Supplier alias endpoint mismatch remain measured.
+
+Next: finish original caller applicability/selected-invocation boundary; repair
+coherent whole-path generic producer/storage/consumer schemas and verify actual
+corpus before promotion. Class lookup/public constructor backend, Option.clone,
+Throwable/cause and ParseException carrier work remains. Historical finite plans
+under .tmp/a719-cli-boundary-type-entry-audit. Other Commons libraries remain backlog.
+Proactive parallel reviews remain authorized by AGENTS.md. Preserve frozen producer
+paths+hashes, use8MiB libtest recipe, commit only coherent verified compiling batches.
+Scratch/pins/generated artifacts stay out of commits. Full acceptance gates unchanged.
+
+Historical earlier checkpoint follows:
+
 CURRENT VERIFIED CHECKPOINT: cursor schemas, retained sorting and actual source equality (2026-11-17)
 Read docs/commons-cli-cursor-sort-checkpoint.txt first. Full CLI goal active/incomplete.
 Fresh untouched all26 CLI: Rust errors31->26, invalid files2, reachable no-op calls3;

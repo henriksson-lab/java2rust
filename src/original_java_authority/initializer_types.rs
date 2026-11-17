@@ -6,6 +6,7 @@ mod join;
 mod tree;
 mod mut_paths;
 mod binding;
+pub(in crate::original_java_authority) use binding::{project as project_body_type,qualifier_owner as selected_qualifier_owner};
 mod transport;
 pub use transport::InitializerProgramContext;
 pub(crate) use transport::{summary as initializer_summary_declarations,optional as normalize_initializer_optional,context_names as assign_initializer_context_names,capture as capture_initializer_program,lift_anonymous as lift_initializer_anonymous,resolve as resolve_initializer_program,CurrentInitializerTypeScope,ResolverInitializerPermit,ResolverInitializerExpressionSite,ResolverInitializerOwner,ResolverInitializerScope,current_scope as current_initializer_scope,bind_raw_units as bind_original_raw_units, prepare as prepare_initializer_unit, prepare_with_scopes as prepare_initializer_unit_with_scopes, normalize_binders as normalize_initializer_binders, duplicate_names as normalize_initializer_duplicate_names, merge as merge_initializer_units};
@@ -97,25 +98,25 @@ pub(super) struct OwnedInitializerScope {
     slice: String,
 }
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct OwnedInitializerType {
-    source: PathBuf,
-    block_utf16: (usize, usize),
-    role: String,
-    range_utf16: (usize, usize),
-    anchor_utf16: (usize, usize),
-    slice: String,
-    selected: String,
-    declaration: String,
-    kind: String,
-    provenance: InitializerTypeProvenance,
+pub(in crate::original_java_authority) struct OwnedInitializerType {
+    pub(in crate::original_java_authority) source: PathBuf,
+    pub(in crate::original_java_authority) block_utf16: (usize, usize),
+    pub(in crate::original_java_authority) role: String,
+    pub(in crate::original_java_authority) range_utf16: (usize, usize),
+    pub(in crate::original_java_authority) anchor_utf16: (usize, usize),
+    pub(in crate::original_java_authority) slice: String,
+    pub(in crate::original_java_authority) selected: String,
+    pub(in crate::original_java_authority) declaration: String,
+    pub(in crate::original_java_authority) kind: String,
+    pub(in crate::original_java_authority) provenance: InitializerTypeProvenance,
 }
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct OwnedInitializerBinder {
-    source: PathBuf, block_utf16:(usize,usize), declaration_utf16:(usize,usize),
-    owner_utf16:(usize,usize), owner_kind:String, identity:String, name:String, slice:String,
+pub(in crate::original_java_authority) struct OwnedInitializerBinder {
+    pub(in crate::original_java_authority) source: PathBuf, pub(in crate::original_java_authority) block_utf16:(usize,usize), pub(in crate::original_java_authority) declaration_utf16:(usize,usize),
+    pub(in crate::original_java_authority) owner_utf16:(usize,usize), pub(in crate::original_java_authority) owner_kind:String, pub(in crate::original_java_authority) identity:String, pub(in crate::original_java_authority) name:String, pub(in crate::original_java_authority) slice:String,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum InitializerTypeProvenance { Written, WrittenDiamond, Inferred, TypeQualifier, ValueQualifier, PackageQualifier }
+pub(in crate::original_java_authority) enum InitializerTypeProvenance { Written, WrittenDiamond, Inferred, TypeQualifier, ValueQualifier, PackageQualifier }
 
 pub(super) fn parse_observation(
     kind: &str, fields: &[String], sources: &BTreeMap<PathBuf, String>,
