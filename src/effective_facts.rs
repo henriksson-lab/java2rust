@@ -771,6 +771,28 @@ impl<'a> EffectiveFacts<'a> {
     }
 
     /// Cursor element domains flow independently of the cursor's own handle.
+    /// Physical read element of the closed native Enumeration carrier. This
+    /// does not make Enumeration an Iterator or authorize Iterator operations.
+    pub(crate) fn native_enumeration_element_type(&self, java_ty: &JavaType) -> Option<JavaType> {
+        let ty = crate::types::optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
+        let JavaType::Named { name, args } = &ty else { return None; };
+        if !matches!(name.as_str(), "Enumeration" | "java.util.Enumeration") || args.len() != 1
+            || !self.allows_platform_hierarchy_fallback(name)
+            || !self.allows_platform_hierarchy_fallback("java.util.Enumeration")
+            || [name.as_str(), "java.util.Enumeration"].into_iter().any(|owner|
+                crate::native_jdk_string::replacement_backend_selected(owner, self)
+                || self.type_capability_overrides_for(&JavaType::Named { name: owner.into(), args: vec![] })
+                    .any(|fact| fact.provenance == FactProvenance::UserOverride))
+        { return None; }
+        let child = crate::types::generic_read_type_preserving_optional(&args[0]);
+        let nullable = crate::types::optional_element_type(&child);
+        let base = nullable.clone().unwrap_or(child);
+        let read = if matches!(base, JavaType::Wildcard(None) | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_)))) {
+            JavaType::Named { name: "java.lang.Object".into(), args: vec![] }
+        } else { base };
+        Some(if nullable.is_some() { crate::types::nullable_java_type(read) } else { read })
+    }
+
     pub(crate) fn native_cursor_element_type(&self, java_ty: &JavaType) -> Option<JavaType> {
         self.native_cursor_element_type_for_names(
             java_ty,

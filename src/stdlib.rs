@@ -5705,6 +5705,12 @@ pub fn known_external_method_return_type(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    // Logical schema only. TYPE/source/provider admission remains on the
+    // selected operation; physical Object/cursor storage is published there.
+    if let Some(result) = receiver_type.and_then(|owner|
+        crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)) {
+        return Some(result);
+    }
     if let Some(result) = native_character_value_result(receiver_type, name, arg_count) {
         return Some(result);
     }
@@ -6490,6 +6496,13 @@ pub fn known_external_method_return_type_for_receiver(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    if let Some(JavaType::Named { name: owner, args }) = receiver_type.map(crate::types::without_nullable)
+        && let Some(result) = crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)
+    {
+        // Properties is nongeneric. A malformed application cannot acquire a
+        // schema by falling back through an owner-only metadata query.
+        return args.is_empty().then_some(result);
+    }
     if let Some(receiver) = receiver_type {
         let reference = crate::types::nullable_element_type(receiver).unwrap_or_else(|| receiver.clone());
         if let Some(payload) = canonical_native_optional_payload_from_selected_owner(&reference) {
@@ -10661,6 +10674,12 @@ fn java_iterator_methods_runtime_support() -> &'static str {
 }"#
 }
 
+/// The owning native Properties kernel is a separate dependency item. The
+/// legacy HashMap alias/load shim below is not this carrier or a load promise.
+pub(crate) fn java_properties_runtime_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_properties.rs").to_string())
+}
+
 pub(crate) fn java_enumeration_runtime_support_item() -> crate::rust_ir::RustItem {
     crate::rust_ir::RustItem::Raw(include_str!("java_enumeration.rs").into())
 }
@@ -10673,6 +10692,16 @@ pub(crate) fn java_enumeration_collection_runtime_support_item() -> crate::rust_
 pub(crate) fn java_enumeration_core_is_present(items:&[crate::rust_ir::RustItem])->bool{
     items.iter().any(|item|matches!(item,crate::rust_ir::RustItem::Raw(raw)
         if raw.contains(include_str!("java_enumeration.rs").trim())))
+}
+
+/// Complete runtime-asset witnesses, independent of external facade inventory.
+/// A support group can already embed these items; adding a second group would
+/// duplicate the checked cursor and its spliterator adapter.
+pub(crate) fn java_iterator_core_is_present(items: &[crate::rust_ir::RustItem]) -> bool {
+    [java_iterator_storage_runtime_support(), java_iterator_methods_runtime_support(),
+        include_str!("java_iterator_spliterator.rs")].iter().all(|body|
+            items.iter().any(|item| matches!(item, crate::rust_ir::RustItem::Raw(raw)
+                if raw.contains(body.trim()))))
 }
 
 pub(crate) fn java_iterator_runtime_support_item() -> crate::rust_ir::RustItem {
@@ -14792,6 +14821,9 @@ impl std::fmt::Display for CountDownLatch {
     }
 }
 
+// Legacy compatibility shim ONLY. Selected native Properties operations use
+// JavaProperties/JavaSyncProperties. Its historical lossy load grammar must not
+// be inherited by the new owning carrier or claimed repaired by its inclusion.
 pub type Properties = std::collections::HashMap<String, String>;
 
 pub trait JavaPropertiesExt {
@@ -17716,13 +17748,34 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
 impl JavaErasedValue {
     pub fn from_java_string_with_object_equals(original: JavaString) -> Self {
         let operation_original = std::clone::Clone::clone(&original);
+        let hash_original = <JavaString as std::clone::Clone>::clone(&original);
         Self::from_native_reference(original)
             .with_synchronized_java_canonical_object_equals_projection(move || {
                 let original = std::clone::Clone::clone(&operation_original);
                 Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any)))) as Box<dyn JavaCanonicalObjectEquals>
             })
+            .with_synchronized_java_canonical_object_hash_projection(move || {
+                let original = <JavaString as std::clone::Clone>::clone(&hash_original);
+                Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
+            })
     }
 }
+impl JavaSyncErasedReference {
+    pub fn from_java_string_with_object_equals(original: JavaString) -> Self {
+        let operation_original = std::clone::Clone::clone(&original);
+        let hash_original = <JavaString as std::clone::Clone>::clone(&original);
+        Self::from_native_reference(original)
+            .with_java_canonical_object_equals_projection(move || {
+                let original = std::clone::Clone::clone(&operation_original);
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any)))) as Box<dyn JavaCanonicalObjectEquals>
+            })
+            .with_java_canonical_object_hash_projection(move || {
+                let original = <JavaString as std::clone::Clone>::clone(&hash_original);
+                Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
+            })
+    }
+}
+
 "# } else { "" };
     // This exact runtime endpoint owns a real immutable numeric header.
     // Publication is typed, not an arbitrary Rust-value equals capability.
@@ -17730,6 +17783,7 @@ impl JavaErasedValue {
 impl JavaErasedValue {
     pub fn from_java_boxed_integer_with_object_equals(original: JavaBoxedInteger) -> Self {
         let operation_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+        let hash_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
         Self::from_native_reference(original)
             .with_synchronized_java_canonical_object_equals_projection(move || {
                 let original = <JavaBoxedInteger as std::clone::Clone>::clone(&operation_original);
@@ -17739,8 +17793,32 @@ impl JavaErasedValue {
                     java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any))
                 })) as Box<dyn JavaCanonicalObjectEquals>
             })
+            .with_synchronized_java_canonical_object_hash_projection(move || {
+                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&hash_original);
+                Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
+            })
     }
 }
+impl JavaSyncErasedReference {
+    pub fn from_java_boxed_integer_with_object_equals(original: JavaBoxedInteger) -> Self {
+        let operation_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+        let hash_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+        Self::from_native_reference(original)
+            .with_java_canonical_object_equals_projection(move || {
+                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&operation_original);
+                // Invoke the native wrapper operation, not the canonical
+                // header whose projection would recursively invoke itself.
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {
+                    java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any))
+                })) as Box<dyn JavaCanonicalObjectEquals>
+            })
+            .with_java_canonical_object_hash_projection(move || {
+                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&hash_original);
+                Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
+            })
+    }
+}
+
 "#;
     let reference_array_support = concat!(
         include_str!("java_erased_storage.rs"),
@@ -17750,6 +17828,8 @@ impl JavaErasedValue {
         include_str!("java_number_projection.rs"),
         "\n",
         include_str!("java_object_equals_capability.rs"),
+        "\n",
+        include_str!("java_object_hash_capability.rs"),
         "\n",
         include_str!("java_sync_erased_reference.rs"),
         "\n",
@@ -35573,8 +35653,9 @@ fn external_facade_return_type_with_facts_and_external_index(
             crate::emit::emit_type(&rust_type_for_java_type_with_facts(java_type, facts))
         }
         JavaType::Named { name, .. } if name == "Object" => "Box<dyn std::any::Any>".to_string(),
-        JavaType::Named { name, .. } if name == "Properties" => {
-            "std::collections::HashMap<String, String>".to_string()
+        JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "Properties" | "java.util.Properties") => {
+            crate::emit::emit_type(&rust_type_for_java_type_with_facts(java_type, facts))
         }
         JavaType::Named { name, args } if matches!(name.as_str(), "List" | "Collection") => {
             let element = args
@@ -41709,6 +41790,10 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "ClassLoader"
             | "Runtime"
             | "Properties"
+            | "java.util.Properties"
+            | "JavaProperties"
+            | "JavaSyncProperties"
+            | "JavaPropertiesReadView"
             | "Charset"
             | "JavaNioCharsetCharset"
             | "StandardCharsets"
@@ -46040,7 +46125,10 @@ fn is_known_jdk_utility_constructor(type_name: &str, arg_types: &[JavaType]) -> 
         "ConsoleHandler" => arg_types.is_empty(),
         "ForkJoinPool" => arg_types.len() <= 1,
         "Manifest" => arg_types.len() == 1,
-        "Properties" => arg_types.is_empty(),
+        "Properties" | "java.util.Properties" => arg_types.is_empty()
+            || matches!(arg_types, [ty] if matches!(crate::types::without_nullable(ty),
+                JavaType::Named { name, args } if args.is_empty() && matches!(name.as_str(), "Properties" | "java.util.Properties"))
+                || matches!(ty, JavaType::Unknown(name) if name == "null")),
         "ProcessBuilder" => arg_types.len() == 1,
         "SimpleEntry" | "SimpleImmutableEntry" => arg_types.len() == 2,
         "StringJoiner" => matches!(arg_types.len(), 1 | 2 | 3),
@@ -46179,6 +46267,12 @@ pub(crate) fn external_api_method_role(
     name: &str,
     arg_count: usize,
 ) -> ExternalApiRole {
+    if receiver_type.and_then(|owner|
+        crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)).is_some() {
+        return if matches!(name, "put" | "setProperty" | "set_property" | "clear") {
+            ExternalApiRole::Mutator
+        } else if matches!(name,"containsKey"|"contains_key") {ExternalApiRole::BooleanGetter} else { ExternalApiRole::Getter };
+    }
     if native_character_value_result(receiver_type, name, arg_count).is_some() {
         return ExternalApiRole::Getter;
     }
@@ -46454,6 +46548,12 @@ pub(crate) fn external_api_return_nullability(
     arg_count: usize,
     role: ExternalApiRole,
 ) -> NullabilityState {
+    if let Some(result) = receiver_type.and_then(|owner|
+        crate::native_properties_plan::logical_method_return_type(owner, name, arg_count)) {
+        return if crate::types::optional_element_type(&result).is_some() {
+            NullabilityState::MaybeNull
+        } else { NullabilityState::DefinitelyNonNull };
+    }
     // Join the exact native descriptor before legacy leaf normalization.
     if native_character_value_result(receiver_type, name, arg_count).is_some() {
         return NullabilityState::DefinitelyNonNull;
@@ -51572,3 +51672,59 @@ mod list_object_query_runtime_contracts;
 #[cfg(test)]
 #[path = "java_string_reader_operation_tests.rs"]
 mod string_reader_operation_contracts;
+
+#[cfg(test)]
+#[path = "java_object_hash_tests.rs"]
+mod original_object_hash_runtime_contracts;
+
+#[cfg(test)]
+#[path = "java_properties_runtime_tests.rs"]
+mod properties_runtime_contracts;
+
+#[cfg(test)]
+mod properties_logical_metadata_contracts {
+    use super::*;
+    #[test]
+    fn exact_native_properties_schema_keeps_nullable_results_and_existential_enumeration() {
+        for owner in ["Properties", "java.util.Properties"] {
+            for (name, arity) in [("getProperty",1),("getProperty",2),("get",1),("containsKey",1),("put",2),("setProperty",2),("propertyNames",0),("size",0),("clear",0)] {
+                let expected=crate::native_properties_plan::logical_method_return_type(owner,name,arity).unwrap();
+                assert_eq!(known_external_method_return_type(Some(owner),name,arity),Some(expected.clone()));
+                let receiver=JavaType::Named{name:owner.into(),args:vec![]};
+                assert_eq!(known_external_method_return_type_for_receiver(Some(&JavaType::Nullable(Box::new(receiver))),name,arity),Some(expected.clone()));
+                let effect=crate::external_packs::java_platform_api_effect_for_receiver_with_arity(owner,name,Some(arity)).unwrap();
+                assert_eq!(effect.return_type.as_ref(),Some(crate::types::without_nullable(&expected)));
+                assert_eq!(effect.return_nullability,if crate::types::optional_element_type(&expected).is_some(){NullabilityState::MaybeNull}else{NullabilityState::DefinitelyNonNull});
+                assert!(!effect.thrown.iter().any(|ty|matches!(ty,JavaType::Named{name,..}if name=="Throwable")),"runtime completion is not a checked Java throws declaration");
+            }
+        }
+        let enumeration=known_external_method_return_type(Some("java.util.Properties"),"propertyNames",0).unwrap();
+        assert_eq!(enumeration,JavaType::Named{name:"java.util.Enumeration".into(),args:vec![JavaType::Wildcard(None)]});
+    }
+    #[test]
+    fn foreign_generic_and_provider_metadata_do_not_gain_default_properties_authority() {
+        assert!(known_external_method_return_type(Some("foreign.Properties"),"getProperty",1).is_none());
+        assert!(crate::external_packs::java_platform_api_effect_for_receiver_with_arity("foreign.Properties","getProperty",Some(1)).is_none());
+        let generic=JavaType::Named{name:"java.util.Properties".into(),args:vec![JavaType::String]};
+        assert!(known_external_method_return_type_for_receiver(Some(&generic),"getProperty",1).is_none());
+        for provenance in [FactProvenance::UserOverride,FactProvenance::ExternalLibraryPack] {
+            let mut facts=rust_stdlib_signature_facts();
+            facts.external_api_effect_facts.push(ExternalApiEffectFact{method_name:"getProperty".into(),receiver_type:Some("java.util.Properties".into()),arg_count:Some(1),parameter_patterns:None,role:ExternalApiRole::Getter,receiver_mutability:ReceiverMutabilityFact::ReadOnly,return_type:Some(JavaType::Primitive(PrimitiveType::Long)),return_nullability:NullabilityState::DefinitelyNonNull,thrown:vec![],provenance});
+            let selected=facts.external_api_effect_for_call(Some("java.util.Properties"),"getProperty",&[JavaType::String]).unwrap();
+            assert_eq!(selected.provenance,provenance);
+            assert_eq!(selected.return_type,Some(JavaType::Primitive(PrimitiveType::Long)));
+        }
+    }
+    #[test]
+    fn native_properties_constructors_and_support_item_remain_nongeneric() {
+        for owner in ["Properties","java.util.Properties"] {
+            assert!(is_known_jdk_utility_constructor(owner,&[]));
+            assert!(is_known_jdk_utility_constructor(owner,&[JavaType::Named{name:"java.util.Properties".into(),args:vec![]}]));
+            assert!(!is_known_jdk_utility_constructor(owner,&[JavaType::String]));
+        }
+        assert!(!is_known_jdk_utility_constructor("foreign.Properties",&[]));
+        let crate::rust_ir::RustItem::Raw(kernel)=java_properties_runtime_support_item()else{panic!("actual runtime kernel")};
+        assert!(kernel.contains("pub struct JavaProperties")&&kernel.contains("pub struct JavaSyncProperties"));
+        assert!(!kernel.contains("pub type Properties =")&&!kernel.contains("fn load("),"legacy load is not claimed by this new kernel");
+    }
+}

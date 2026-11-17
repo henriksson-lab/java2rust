@@ -1754,6 +1754,8 @@ pub struct SignatureConstraintState {
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    native_properties_slots: Arc<HashSet<SignatureDependencyNode>>,
+    native_properties_object_results: Arc<HashSet<SignatureDependencyNode>>,
     immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
     intrinsic_reference_storage_endpoints: Arc<HashSet<NativeCollectionStorageEndpoint>>,
     concrete_source_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
@@ -3312,6 +3314,14 @@ fn install_source_generic_allocation_edges_with_representations(
         !java_type_name(&slot.ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
             && EffectiveFacts::new(facts).has_parsed_source_definition(&slot.ty)
     }).map(|slot| slot.node.clone()).collect());
+    constraints.native_properties_slots = Arc::new(slots.iter().filter(|slot|
+        !java_type_name(&slot.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder==name||binder==name.split('.').next().unwrap_or(name)))
+            && crate::native_properties_storage::default_owner(&slot.ty,facts).is_some())
+        .map(|slot|slot.node.clone()).collect());
+    constraints.native_properties_object_results = Arc::new(slots.iter().filter(|slot|
+        !java_type_name(&slot.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder==name))
+            && EffectiveFacts::new(facts).native_erased_object_carrier(&slot.ty))
+        .map(|slot|slot.node.clone()).collect());
     constraints.native_reference_slots = Arc::new(
         slots
             .iter()
@@ -3319,7 +3329,8 @@ fn install_source_generic_allocation_edges_with_representations(
                 !java_type_name(&slot.ty)
                     .is_some_and(|name| slot.scope.iter().any(|binder| binder == name))
                     && !source_declared_type_name_shadows_external_receiver(&slot.ty, &declared)
-                    && EffectiveFacts::new(facts).native_shared_reference_carrier(&slot.ty)
+                    && (EffectiveFacts::new(facts).native_shared_reference_carrier(&slot.ty)
+                        || constraints.native_properties_slots.contains(&slot.node))
             })
             .map(|slot| slot.node.clone())
             .collect(),
@@ -3566,6 +3577,23 @@ fn seed_native_external_returns(
                 // The operation retains an owning original header temporarily;
                 // a payload loan cannot be upgraded by body lowering.
                 pending.push((node, SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)));
+            }
+        }
+        for(operation,_,target)in body.native_properties_results(){
+            if let Some(node)=collection_storage_slot_dependency_node(constraints,body,&caller,target){
+                pending.push((node.clone(),SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)));
+                if matches!(operation,crate::native_properties_plan::NativePropertiesOperation::GetProperty
+                    |crate::native_properties_plan::NativePropertiesOperation::Get
+                    |crate::native_properties_plan::NativePropertiesOperation::Put
+                    |crate::native_properties_plan::NativePropertiesOperation::SetProperty){
+                    pending.push((node,SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull)));
+                }
+            }
+        }
+        for retained in body.native_properties_source_retentions() {
+            let Some(source)=retained.source.as_ref()else{continue;};
+            if let Some(node)=collection_storage_slot_dependency_node(constraints,body,&caller,source){
+                pending.push((node,SignatureConstraint::RequiredOwnership(OwnershipShape::Owned)));
             }
         }
         for slot in body.native_erased_copy_requirements() {
@@ -9069,6 +9097,8 @@ enum CollectionStorageProjection {
     CallbackCapture,
     CallbackEnvironment,
     RetainedInput { input_native: bool, result_native: bool },
+    PropertiesDefaults,
+    PropertiesObjectResult,
 }
 
 type NativeCollectionStorageEndpoint = (SignatureDependencyNode, Vec<usize>, JavaType, JavaType);
@@ -9361,6 +9391,30 @@ fn collection_storage_edges(
                     retain,
                     projection,
                 ));
+            }
+        }
+        for(operation,parent,result)in facts.native_properties_results(){
+            if !matches!(kind,CollectionStorageEdgeKind::NativeAllocation)
+                ||!matches!(operation,crate::native_properties_plan::NativePropertiesOperation::Get
+                    |crate::native_properties_plan::NativePropertiesOperation::Put
+                    |crate::native_properties_plan::NativePropertiesOperation::SetProperty){continue;}
+            if let(Some(left),Some(right))=(collection_storage_slot_dependency_node(constraints,facts,&caller,parent),
+                collection_storage_slot_dependency_node(constraints,facts,&caller,result)){
+                if parent.path.is_empty()&&result.path.is_empty()&&constraints.native_properties_slots.contains(&left)
+                    &&constraints.native_properties_object_results.contains(&right){
+                    edges.push((method_generic_bounds::endpoint(constraints,left,parent),method_generic_bounds::endpoint(constraints,right,result),
+                        false,CollectionStorageProjection::PropertiesObjectResult));
+                }
+            }
+        }
+        for (defaults,result) in facts.native_properties_defaults(){
+            if !matches!(kind,CollectionStorageEdgeKind::NativeAllocation){continue;}
+            if let(Some(left),Some(right))=(collection_storage_slot_dependency_node(constraints,facts,&caller,defaults),
+                collection_storage_slot_dependency_node(constraints,facts,&caller,result)){
+                if constraints.native_properties_slots.contains(&left)&&constraints.native_properties_slots.contains(&right){
+                    edges.push((method_generic_bounds::endpoint(constraints,left,defaults),
+                        method_generic_bounds::endpoint(constraints,right,result),false,CollectionStorageProjection::PropertiesDefaults));
+                }
             }
         }
         for (left, right, input_native, result_native) in facts.native_retained_input_domains() {
@@ -9683,6 +9737,16 @@ fn propagate_native_collection_child_allocations(
                 }
             }
         }
+        if matches!(root_only,CollectionStorageProjection::PropertiesDefaults|CollectionStorageProjection::PropertiesObjectResult){
+            // Local defaults may read either domain. Only a Sync new owner
+            // requires a Sync retained original; nullability and identity do
+            // not flow through this constructor relationship.
+            let result_sync=collection_storage_node_constraints(constraints,&right.0).unwrap_or_default().iter().any(|requirement|
+                matches!(requirement,SignatureConstraint::RequiredNativeAllocation(placement) if right.1.is_empty()&&placement.sync())
+                    ||matches!(requirement,SignatureConstraint::RequiredNestedNativeAllocation{path,placement} if path==&right.1&&placement.sync()));
+            if result_sync { pending.push((left.0.clone(),native_allocation_requirement(left.1.clone(),crate::storage_strategy::StoragePlacement::new(true,false,true)))); }
+            continue;
+        }
         if let CollectionStorageProjection::RetainedInput { input_native, result_native } = root_only {
             // The factory creates a distinct object. Only its provider domain
             // is coupled to the retained input: no nullability, child values,
@@ -9801,7 +9865,8 @@ fn propagate_native_collection_child_allocations(
                     if !RustSlotShape::native_child_type_at_path(&target.2, suffix).is_some_and(
                         |ty| {
                             let ty = optional_element_type(&ty).unwrap_or(ty);
-                            matches!(ty, JavaType::Array(_))
+                            (suffix.is_empty() && target.1.is_empty() && constraints.native_properties_slots.contains(&target.0))
+                                || matches!(ty, JavaType::Array(_))
                                 || crate::stdlib::java_collection_kind_for_type(&ty).is_some()
                                 || java_type_name_for_signature_dispatch(&ty).is_some_and(|name| {
                                     crate::stdlib::functional_interface_shape(
@@ -14040,6 +14105,7 @@ fn build_signature_plan_from_constraints(
             plan.type_params_by_owner.entry(owner).or_insert(params);
         }
     }
+    project_selected_properties_result_slots(support_program,constraints,usage,facts,representations,&mut plan);
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
@@ -14264,6 +14330,170 @@ fn verify_source_generic_allocations_finalized(plan: &mut SignaturePlan) {
     }
 }
 
+/// Preserve actual selected native result ABI across genuine reference value
+/// edges. Its nominal Java wildcard remains separate from canonical backend
+/// element storage; no Properties generic child is invented.
+fn project_selected_properties_result_slots(program:&Program,constraints:&SignatureConstraintState,usage:&UsageFacts,
+    facts:&FactSet,reps:&RepresentationPlan,plan:&mut SignaturePlan){
+    use crate::native_properties_plan::NativePropertiesOperation as P;
+    use crate::plan_contracts::SlotResolution;
+    let mut products=HashMap::<SignatureDependencyNode,(P,RustSlotShape)>::new();
+    let mut blocked=HashSet::<SignatureDependencyNode>::new();
+    let mut capture=|body:&MethodUsageFacts,caller:SignatureCallableKey|{
+        for(op,parent,target)in body.native_properties_results(){
+            let(Some(parent_node),Some(target_node))=(collection_storage_slot_dependency_node(constraints,body,&caller,parent),
+                collection_storage_slot_dependency_node(constraints,body,&caller,target))else{continue;};
+            if !parent.path.is_empty()||!target.path.is_empty()||!constraints.native_properties_slots.contains(&parent_node){continue;}
+            let Some(declared)=constraints.method_allocation_slots.get(&target_node)else{continue;};
+            if java_type_name(&declared.ty).is_some_and(|name|declared.scope.iter().any(|binder|binder==name)){continue;}
+            let nominal=crate::types::without_nullable(&declared.ty);
+            let compatible=match op{
+                P::PropertyNames=>matches!(nominal,JavaType::Named{name,args} if matches!(name.as_str(),"Enumeration"|"java.util.Enumeration")
+                    && (args.is_empty()||matches!(args.as_slice(),[JavaType::Wildcard(None)])))
+                    && !EffectiveFacts::new(facts).parsed_source_controls_native_carrier(nominal),
+                P::GetProperty=>crate::native_jdk_string::owner(nominal,&EffectiveFacts::new(facts)).is_some(),
+                _=>constraints.native_properties_object_results.contains(&target_node),
+            };
+            if !compatible{continue;}
+            let SlotResolution::Resolved(parent_shape)=plan.native_contract_shape(&parent_node)else{continue;};
+            if crate::native_properties_storage::object_storage_domain(parent_shape,facts,reps).is_none(){continue;}
+            let category=if matches!(op,P::Get|P::Put|P::SetProperty){P::Get}else{*op};
+            let product=(category,parent_shape.clone());
+            if products.get(&target_node).is_some_and(|old|old.0!=product.0){products.remove(&target_node);blocked.insert(target_node);}
+            else if !blocked.contains(&target_node){products.entry(target_node).or_insert(product);}
+        }
+    };
+    for(key,body)in usage.method_entries(){if let Some(key)=method_key_for_usage(constraints,key){capture(body,SignatureCallableKey::Method(key));}}
+    for(key,body)in usage.constructor_entries(){let key=ConstructorKey::from_usage_key(key);if constraints.constructors.contains_key(&key){capture(body,SignatureCallableKey::Constructor(key));}}
+    for(key,body)in usage.field_initializer_entries(){if constraints.fields.contains_key(key){capture(body,SignatureCallableKey::FieldInitializer(key.clone()));}}
+    drop(capture);
+    let mut capture_additional=|body:&MethodUsageFacts,caller:SignatureCallableKey|{
+        for(op,target)in body.native_properties_fresh_results(){
+            if *op!=P::PropertyNames||!target.path.is_empty(){continue;}
+            let Some(node)=collection_storage_slot_dependency_node(constraints,body,&caller,target)else{continue;};
+            let Some(declared)=constraints.method_allocation_slots.get(&node)else{continue;};
+            let nominal=crate::types::without_nullable(&declared.ty);
+            if !matches!(nominal,JavaType::Named{name,args} if matches!(name.as_str(),"Enumeration"|"java.util.Enumeration")
+                && matches!(args.as_slice(),[JavaType::Wildcard(None)]))
+                || java_type_name(nominal).is_some_and(|name|declared.scope.iter().any(|binder|binder==name))
+                || EffectiveFacts::new(facts).native_enumeration_element_type(nominal).is_none(){continue;}
+            // A proven fresh constructor is a local temporary; it has no
+            // invented SignatureDependencyNode or alias edge to its result.
+            let parent=RustSlotShape::for_storage(JavaType::Named{name:"java.util.Properties".into(),args:vec![]});
+            if crate::native_properties_storage::object_storage_domain(&parent,facts,reps).is_none(){continue;}
+            if !blocked.contains(&node){products.entry(node).or_insert((P::PropertyNames,parent));}
+        }
+        for(parent,input)in body.native_properties_object_inputs(){
+            if !parent.path.is_empty()||!input.path.is_empty(){continue;}
+            let(Some(parent),Some(input))=(collection_storage_slot_dependency_node(constraints,body,&caller,parent),
+                collection_storage_slot_dependency_node(constraints,body,&caller,input))else{continue;};
+            if !constraints.native_properties_slots.contains(&parent)||!constraints.native_properties_object_results.contains(&input){continue;}
+            let SlotResolution::Resolved(parent_shape)=plan.native_contract_shape(&parent)else{continue;};
+            if crate::native_properties_storage::object_storage_domain(parent_shape,facts,reps).is_none(){continue;}
+            if !blocked.contains(&input){products.entry(input).or_insert((P::Get,parent_shape.clone()));}
+        }
+    };
+    for(key,body)in usage.method_entries(){if let Some(key)=method_key_for_usage(constraints,key){capture_additional(body,SignatureCallableKey::Method(key));}}
+    for(key,body)in usage.constructor_entries(){let key=ConstructorKey::from_usage_key(key);if constraints.constructors.contains_key(&key){capture_additional(body,SignatureCallableKey::Constructor(key));}}
+    for(key,body)in usage.field_initializer_entries(){if constraints.fields.contains_key(key){capture_additional(body,SignatureCallableKey::FieldInitializer(key.clone()));}}
+    // Only actual positional reference aliases, not defaults/backing/domain
+    // edges, may carry a selected result's stored-header schema.
+    let edges=collection_storage_edges(constraints,usage,CollectionStorageEdgeKind::All);
+    loop{
+        let mut additions=Vec::new();
+        for(left,right,_,kind)in &edges{
+            if !left.1.is_empty()||!right.1.is_empty()||!matches!(kind,CollectionStorageProjection::Value|CollectionStorageProjection::Alias){continue;}
+            for(source,target)in[(left,right),(right,left)]{
+                if let Some(product)=products.get(&source.0) && !products.contains_key(&target.0)&&!blocked.contains(&target.0){
+                    let SlotResolution::Resolved(shape)=plan.native_contract_shape(&target.0)else{continue;};
+                    let nominal=crate::types::without_nullable(shape.nominal_java_type());
+                    let eligible=match product.0{
+                        P::PropertyNames=>matches!(nominal,JavaType::Named{name,args} if matches!(name.as_str(),"Enumeration"|"java.util.Enumeration")
+                            && (matches!(args.as_slice(),[JavaType::Wildcard(None)])
+                                || matches!(args.as_slice(),[JavaType::Named{name,args}] if args.is_empty()&&matches!(name.as_str(),"Object"|"java.lang.Object")))
+                            && !EffectiveFacts::new(facts).parsed_source_controls_native_carrier(nominal)),
+                        P::GetProperty=>crate::native_jdk_string::slot_owner(shape,&EffectiveFacts::new(facts)).is_some(),
+                        _=>EffectiveFacts::new(facts).native_erased_object_carrier(nominal),
+                    };
+                    if eligible{additions.push((target.0.clone(),product.clone()));}
+                }
+            }
+        }
+        if additions.is_empty(){break;}
+        for(node,product)in additions{
+            if products.get(&node).is_some_and(|old|old.0!=product.0){products.remove(&node);blocked.insert(node);}
+            else if !blocked.contains(&node){products.insert(node,product);}
+        }
+    }
+    fn install(plan:&mut SignaturePlan,node:&SignatureDependencyNode,shape:RustSlotShape){
+        let local=|locals:&mut Vec<LocalPlan>,name:&str,binding:Option<&BindingId>,shape:RustSlotShape|{
+            let mut positions=locals.iter().enumerate().filter(|(_,local)|binding.map_or_else(||local.name()==name,|id|local.binding()==id)).map(|(index,_)|index);
+            let Some(index)=positions.next()else{return;};if positions.next().is_none(){locals[index].shape=shape;}
+        };
+        match node{
+            SignatureDependencyNode::Field{field}=>{if let Some(target)=plan.fields.get_mut(field){*target=shape;}},
+            SignatureDependencyNode::MethodReturn{method}=>{if let Some(target)=plan.methods.get_mut(method){target.return_shape=Some(shape);}},
+            SignatureDependencyNode::MethodParam{method,index,..}=>{if let Some(target)=plan.methods.get_mut(method).and_then(|m|m.params.get_mut(*index)){target.shape=shape;}},
+            SignatureDependencyNode::MethodLocal{method,name,binding}=>{if let Some(target)=plan.methods.get_mut(method){local(&mut target.locals,name,binding.as_ref(),shape);}},
+            SignatureDependencyNode::ConstructorParam{constructor,index,..}=>{if let Some(target)=plan.constructors.get_mut(constructor).and_then(|c|c.params.get_mut(*index)){target.shape=shape;}},
+            SignatureDependencyNode::ConstructorLocal{constructor,name,binding}=>{if let Some(target)=plan.constructors.get_mut(constructor){local(&mut target.locals,name,binding.as_ref(),shape);}},
+            SignatureDependencyNode::FieldInitializerLocal{field,binding}=>{if let Some(target)=plan.field_initializer_locals.get_mut(field){local(target,binding.name(),Some(binding),shape);}},_=>{},
+        }
+    }
+    for(node,(operation,parent))in products{
+        let SlotResolution::Resolved(before)=plan.native_contract_shape(&node)else{continue;};
+        let mut shape=match operation{
+            P::PropertyNames=>crate::native_properties_storage::property_names_result_shape(&parent,facts,reps),
+            P::Get|P::Put|P::SetProperty=>crate::native_properties_storage::result_object_slot(&parent,facts,reps),
+            P::GetProperty=>{
+                if crate::native_jdk_string::slot_owner(before,&EffectiveFacts::new(facts)).is_none(){None}
+                else {
+                    // getProperty null flow was seeded before solving. This
+                    // product selects the native String ABI; it cannot erase
+                    // solved immutable header allocation/domain evidence or
+                    // invent a different null shell at linked declarations.
+                    let mut string=before.clone();
+                    apply_required_dispatch(&mut string,DispatchShape::Concrete);
+                    if !(string.ownership==OwnershipShape::SharedBorrow&&string.view==ViewShape::Str){
+                        preserve_native_reference_protocol_view(&mut string);
+                    }
+                    Some(string)
+                }
+            },_=>None,
+        };
+        if let Some(shape)=shape.as_mut(){
+            shape.ownership=before.ownership;shape.borrow_target=before.borrow_target;
+            if operation==P::Get {
+                // This is the consumer's checked storage ABI. The actual
+                // producer still publishes its parent-domain result, then
+                // applies a proven canonical local-view conversion if needed.
+                shape.native_allocation=crate::storage_strategy::StoragePlacement::new(true,false,before.native_allocation.sync());
+                // An input producer keeps its proven null state. Native
+                // nullable results were seeded into the same solver earlier;
+                // canonicalization changes the header ABI, not null flow.
+                if crate::types::optional_element_type(&before.java_ty).is_none(){
+                    shape.java_ty=crate::types::without_nullable(&shape.java_ty).clone();
+                }
+            }
+            shape.retain_nominal_java_type(before.nominal_java_type());
+        }
+        if let Some(shape)=shape{install(plan,&node,shape);}
+    }
+    // Mirror complete method shapes into the canonical Java index before any
+    // trait contract or frozen plan consumer can observe another ABI.
+    fn mirror(ty:&TypeDecl,plan:&mut SignaturePlan){
+        for member in &ty.members{match member{
+            Member::Method(method)|Member::InstanceInitializer(crate::java_ir::InstanceInitializerDecl{frame:method,..})=>{
+                let key=MethodKey::source_method(ty,method);let java_key=JavaCallableKey::source_method_for_type(ty,method);
+                if let Some(shape)=plan.methods.get(&key).cloned()
+                    && let Some(owner)=plan.methods_by_java_key.by_owner.get_mut(java_key.owner())
+                    && owner.contains_key(&java_key){owner.insert(java_key,shape);}
+            },Member::Type(nested)=>mirror(nested,plan),_=>{},}
+        }
+    }
+    for ty in &program.types{mirror(ty,plan);}
+}
+
 fn native_contract_inventory(
     program: &Program,
     constraints: &SignatureConstraintState,
@@ -14385,6 +14615,53 @@ fn native_contract_inventory(
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { query_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
+    let mut properties_header_retention=|body:&MethodUsageFacts,caller:SignatureCallableKey|{
+        for(defaults,result)in body.native_properties_defaults(){
+            if let(Some(left),Some(right))=(collection_storage_slot_dependency_node(constraints,body,&caller,defaults),
+                collection_storage_slot_dependency_node(constraints,body,&caller,result)){
+                if defaults.path.is_empty()&&result.path.is_empty()&&constraints.native_properties_slots.contains(&left)&&constraints.native_properties_slots.contains(&right){
+                    inventory.properties_defaults.push((NativeSlotKey{node:left,path:vec![]},NativeSlotKey{node:right,path:vec![]}));
+                }
+            }
+        }
+
+        for(op,parent,result)in body.native_properties_results(){
+            if !matches!(op,crate::native_properties_plan::NativePropertiesOperation::Get|crate::native_properties_plan::NativePropertiesOperation::Put|crate::native_properties_plan::NativePropertiesOperation::SetProperty){continue;}
+            if let(Some(left),Some(right))=(collection_storage_slot_dependency_node(constraints,body,&caller,parent),collection_storage_slot_dependency_node(constraints,body,&caller,result)){
+                if parent.path.is_empty()&&result.path.is_empty()&&constraints.native_properties_slots.contains(&left)&&constraints.native_properties_object_results.contains(&right){
+                    inventory.properties_object_results.push((NativeSlotKey{node:left,path:vec![]},NativeSlotKey{node:right,path:vec![]}));
+                }
+            }
+        }
+        for retained in body.native_properties_source_retentions(){
+            let Some(target_node)=collection_storage_slot_dependency_node(constraints,body,&caller,&retained.receiver)else{continue;};
+            if !constraints.native_properties_slots.contains(&target_node)||!retained.receiver.path.is_empty(){continue;}
+            let Some(target_slot)=slots.iter().find(|slot|slot.node==target_node)else{continue;};
+            let target_shape=physical_header_root(&target_node,&target_slot.ty);
+            let Some(domain)=crate::native_properties_storage::object_storage_domain(&target_shape,facts,representations)else{continue;};
+            let Some(decl)=crate::inherited_members::find_type_decl_for_owner_context(program,"",&retained.owner)else{continue;};
+            if !exact_source(&retained.owner,decl)||!matches!(decl.kind,crate::java_ir::TypeKind::Class|crate::java_ir::TypeKind::Record)
+                ||!decl.original_declaration.as_ref().is_some_and(|origin|origin.matches_type_declaration(decl)){continue;}
+            let target=NativeSlotKey{node:target_node,path:vec![]};
+            let key=if let Some(source)=&retained.source{
+                let Some(node)=collection_storage_slot_dependency_node(constraints,body,&caller,source)else{continue;};
+                let Some(slot)=slots.iter().find(|slot|slot.node==node)else{continue;};
+                if java_type_name_for_signature_dispatch(&retained.ty).is_some_and(|name|slot.scope.iter().any(|binder|binder==name)){continue;}
+                NativeSlotKey{node,path:source.path.clone()}
+            }else{target.clone()};
+            inventory.properties_source_header_retentions.push((key.clone(),target));
+            if !inventory.source_protocol_providers.iter().any(|provider|provider.slot==key&&provider.type_name==decl.name){
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement{slot:key.clone(),type_name:decl.name.clone(),
+                    physical:crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&decl.name),representations.storage_placement_for(&decl.name))});
+            }
+            let instance=(retained.owner.clone(),retained.ty.clone());
+            if !inventory.source_storage_instances.contains(&instance){inventory.source_storage_instances.push(instance);}
+            inventory.requirements.push(NativeRequirement{slot:key,placement:domain});
+        }
+    };
+    for(key,body)in usage.method_entries(){if let Some(key)=method_key_for_usage(constraints,key){properties_header_retention(body,SignatureCallableKey::Method(key));}}
+    for(key,body)in usage.constructor_entries(){let key=ConstructorKey::from_usage_key(key);if constraints.constructors.contains_key(&key){properties_header_retention(body,SignatureCallableKey::Constructor(key));}}
+    for(key,body)in usage.field_initializer_entries(){if constraints.fields.contains_key(key){properties_header_retention(body,SignatureCallableKey::FieldInitializer(key.clone()));}}
     // This selected Map-store provenance is distinct from historical scalar
     // and array erasure routes. Source domain retention is necessary with
     // either erased payload ABI; only canonical-copy admission needs the
@@ -14427,6 +14704,50 @@ fn native_contract_inventory(
     }
     for (key, body) in usage.field_initializer_entries() {
         if constraints.fields.contains_key(key) { map_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
+    }
+    // A selected List SOURCE store owns the original header independently
+    // of whether another operation has proved canonical erased-copy storage.
+    let mut list_header_retention = |body: &MethodUsageFacts, caller: SignatureCallableKey| {
+        for (source_owner, source_ty, source, target) in body.native_list_source_header_retentions() {
+            let Some(target_node) = collection_storage_slot_dependency_node(constraints, body, &caller, target) else { continue; };
+            let Some(target_slot) = slots.iter().find(|slot| slot.node == target_node) else { continue; };
+            if java_type_name_for_signature_dispatch(&target_slot.ty).is_some_and(|name| target_slot.scope.iter().any(|binder| binder == name)) { continue; }
+            let Some(domain) = crate::plan_contracts::native_list_source_header_domain(
+                &physical_header_root(&target_node, &target_slot.ty), &target.path, facts, representations,
+            ) else { continue; };
+            let Some(decl) = crate::inherited_members::find_type_decl_for_owner_context(program, "", source_owner) else { continue; };
+            if !exact_source(source_owner, decl)
+                || !matches!(decl.kind, crate::java_ir::TypeKind::Class | crate::java_ir::TypeKind::Record)
+                || !decl.type_params.is_empty()
+                || !decl.original_declaration.as_ref().is_some_and(|origin| origin.matches_type_declaration(decl)) { continue; }
+            let target_key = NativeSlotKey { node: target_node, path: target.path.clone() };
+            let key = if let Some(source) = source {
+                let Some(node) = collection_storage_slot_dependency_node(constraints, body, &caller, source) else { continue; };
+                let Some(slot) = slots.iter().find(|slot| slot.node == node) else { continue; };
+                if java_type_name_for_signature_dispatch(source_ty).is_some_and(|name| slot.scope.iter().any(|binder| binder == name)) { continue; }
+                NativeSlotKey { node, path: source.path.clone() }
+            } else { target_key.clone() };
+            inventory.list_source_header_retentions.push((key.clone(), target_key));
+            if !inventory.source_protocol_providers.iter().any(|provider| provider.slot == key && provider.type_name == decl.name) {
+                inventory.source_protocol_providers.push(crate::plan_contracts::SourceProtocolProviderPlacement {
+                    slot: key.clone(), type_name: decl.name.clone(),
+                    physical: crate::storage_strategy::effective_storage_placement(facts.storage_placement_for(&decl.name), representations.storage_placement_for(&decl.name)),
+                });
+            }
+            let instance = (source_owner.clone(), source_ty.clone());
+            if !inventory.source_storage_instances.contains(&instance) { inventory.source_storage_instances.push(instance); }
+            inventory.requirements.push(NativeRequirement { slot: key, placement: domain });
+        }
+    };
+    for (key, body) in usage.method_entries() {
+        if let Some(key) = method_key_for_usage(constraints, key) { list_header_retention(body, SignatureCallableKey::Method(key)); }
+    }
+    for (key, body) in usage.constructor_entries() {
+        let key = ConstructorKey::from_usage_key(key);
+        if constraints.constructors.contains_key(&key) { list_header_retention(body, SignatureCallableKey::Constructor(key)); }
+    }
+    for (key, body) in usage.field_initializer_entries() {
+        if constraints.fields.contains_key(key) { list_header_retention(body, SignatureCallableKey::FieldInitializer(key.clone())); }
     }
     // Array retention is a separate structural premise from selected Map
     // stores. Source identity always belongs to the producer's scope.
@@ -19715,7 +20036,14 @@ pub fn field_shape_constraints_with_facts(
     // source objects retain their separate canonical storage layout.
     let stored_owner_binder = java_type_name(&field.ty)
         .is_some_and(|name| ty.type_params.iter().any(|binder| binder == name));
-    let retained_root = matches!(field.ty, JavaType::Array(_))
+    let properties_binder_shadow=java_type_name(&field.ty).is_some_and(|name|
+        ty.type_params.iter().any(|binder|binder==name||binder==name.split('.').next().unwrap_or(name)));
+    if !properties_binder_shadow && crate::native_properties_storage::default_owner(&field.ty,facts).is_some(){
+        push_unique_signature_constraints(&mut constraints,&[SignatureConstraint::RequiredNativeAllocation(
+            crate::storage_strategy::StoragePlacement::new(true,false,synchronized_payload))]);
+    }
+    let retained_root = crate::native_properties_storage::default_owner(&field.ty,facts).is_none()
+        && (matches!(field.ty, JavaType::Array(_))
         || effective
             .retained_native_container_kind(&field.ty)
             .is_some()
@@ -19723,7 +20051,7 @@ pub fn field_shape_constraints_with_facts(
             || effective.native_functional_carrier(&field.ty).is_some()
             || effective.native_appendable_reference_carrier(&field.ty)
             || effective.native_sequence_reference_carrier(&field.ty)
-            || effective.native_matcher_reference_carrier(&field.ty)));
+            || effective.native_matcher_reference_carrier(&field.ty))));
     let retained_root = retained_root
         || (synchronized_payload && (effective.native_number_reference_carrier(&field.ty)
             || effective.native_erased_object_carrier(&field.ty)));
@@ -37478,11 +37806,13 @@ fn local_plan(
     let effective_facts = EffectiveFacts::new(facts);
     let mut constraints =
         local_constraints_without_stale_nullable_call_result(initializer, constraints).into_owned();
+    if !normalize_declared_native_string_local_constraints(java_ty, declared_java_ty, facts, &mut constraints) {
     normalize_declared_object_representation_local_constraints(
         &java_ty,
         representations,
         &mut constraints,
     );
+    }
     let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
         && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
@@ -37581,6 +37911,22 @@ fn local_plan(
         signature_constraints_prove_non_null_storage(&constraints)
             && !constraints_require_nullable_storage(&constraints),
     )
+}
+
+/// Qualified native String TYPE identity has the same local ABI as the
+/// intrinsic spelling. An erased initializer is converted at its cast/use;
+/// it cannot replace the original declaration with an Any storage slot.
+fn normalize_declared_native_string_local_constraints(
+    actual: &JavaType,
+    declared: &JavaType,
+    facts: &FactSet,
+    constraints: &mut Vec<SignatureConstraint>,
+) -> bool {
+    if !native_jdk_string_return_type(actual, facts) || !native_jdk_string_return_type(declared, facts) {
+        return false;
+    }
+    normalize_declared_string_param_constraints(constraints);
+    true
 }
 
 fn normalize_declared_object_representation_local_constraints(
@@ -45292,3 +45638,7 @@ mod binding_slot_identity_contracts;
 #[cfg(test)]
 #[path = "signature_native_string_return_tests.rs"]
 mod native_string_return_contracts;
+
+#[cfg(test)]
+#[path = "native_properties_storage_join_tests.rs"]
+mod native_properties_storage_join_contracts;

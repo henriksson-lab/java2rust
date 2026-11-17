@@ -368,6 +368,7 @@ fn rust_type_for_slot_with_effective_facts_and_representations(
     }
     let source_view = representations.current_source_slot_view(shape, facts);
     let shape = source_view.as_ref().unwrap_or(shape);
+    if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts, representations) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, &effective_facts) {
         return rust_type_for_slot_with_effective_facts_and_representations(&projected, facts, effective_facts, representations);
     }
@@ -757,6 +758,7 @@ pub fn rust_type_for_slot_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> RustType {
+    if let Some(rendered) = crate::native_properties_storage::slot_rust_type(shape, facts.base_facts(), &RepresentationPlan::default()) { return rendered; }
     if let Some(projected) = crate::native_jdk_string::projected_slot(shape, facts) {
         return rust_type_for_slot_with_effective_facts(&projected, facts);
     }
@@ -1186,6 +1188,7 @@ fn project_nested_native_allocations(
                     "Stream" | "Spliterator"
                 )
                 || facts.native_cursor_element_type(&java_ty).is_some()
+                || facts.native_enumeration_element_type(&java_ty).is_some()
                 || facts.native_iterable_element_type(&java_ty).is_some()
                 || facts.native_list_cursor_element_type(&java_ty).is_some()
                 || facts.native_functional_carrier(&java_ty).is_some()
@@ -1201,6 +1204,8 @@ fn project_nested_native_allocations(
         };
         let storage_child = if matches!(java_ty, JavaType::Array(_)) {
             rust_storage_array_element_java_type(java_child.clone())
+        } else if index == 0 && facts.native_enumeration_element_type(&java_ty).is_some() {
+            facts.native_enumeration_element_type(&java_ty).unwrap()
         } else {
             crate::shape_projection::native_protocol_child_java_type(&java_ty, index, facts)
                 .unwrap_or_else(|| crate::types::generic_read_type_preserving_optional(java_child))
@@ -2485,6 +2490,13 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
             ),
         ));
     }
+    // The cursor handle's nullability is independent of its stored item.
+    // Keep the ordinary optional branch above this required-cursor renderer.
+    if let Some(element) = effective_facts.native_enumeration_element_type(ty) {
+        return rust_generic_type("Enumeration", vec![rust_type_for_java_generic_arg_with_representations(
+            &element, &effective_facts, representations,
+        )]);
+    }
     if let Some(element) = effective_facts.native_iterable_element_type(ty) {
         return rust_generic_type(
             "Iterable",
@@ -2966,6 +2978,11 @@ pub fn native_java_rust_type_policy_with_effective_facts(
 ) -> NativeJavaRustTypePolicy {
     if let JavaType::Nullable(inner) = ty {
         return NativeJavaRustTypePolicy::Optional { element_ty: (**inner).clone() };
+    }
+    if let Some(element) = facts.native_enumeration_element_type(ty) {
+        return NativeJavaRustTypePolicy::Direct { ty: rust_generic_type("Enumeration", vec![
+            rust_type_for_java_generic_arg_with_effective_facts(&element, facts),
+        ]) };
     }
     if facts.native_jdk_string_owner(ty).is_some() {
         return NativeJavaRustTypePolicy::Direct {

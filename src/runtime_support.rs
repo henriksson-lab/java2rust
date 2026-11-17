@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::rust_ir::{RustExpr, RustFile, RustItem, RustStmt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams }
+pub(crate) enum RuntimeNeed { ErasedSequenceFactories, ErasedObjectCore, NativeTextFacades, NativeStreams, NativeProperties }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct RuntimeNeeds(BTreeSet<RuntimeNeed>, Option<FrameIdentity>);
@@ -17,6 +17,12 @@ impl RuntimeNeeds {
         // Finite static recipes; support construction never lowers source Java.
         loop {
             let before = self.0.len();
+            if self.contains(RuntimeNeed::NativeProperties) {
+                // Fixed Properties entries retain canonical Object operations.
+                // Text/iterator assembly uses the separate producer recipes;
+                // this token does not force unrelated native text facades.
+                self.0.insert(RuntimeNeed::ErasedObjectCore);
+            }
             if self.contains(RuntimeNeed::ErasedSequenceFactories) {
                 self.0.insert(RuntimeNeed::ErasedObjectCore);
                 self.0.insert(RuntimeNeed::NativeTextFacades);
@@ -455,5 +461,21 @@ impl CompleteRenderValue for crate::representation_lowering::RepresentationTypeE
             Self::RawRustItem(text) => !text.is_empty(),
             Self::LowerAsConcreteStruct => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod properties_support_contracts {
+    use super::*;
+    #[test]
+    fn committed_properties_demand_keeps_only_its_required_erased_core_dependency() {
+        let needs=RuntimeNeeds::one(RuntimeNeed::NativeProperties).dependency_closure();
+        assert!(needs.contains(RuntimeNeed::NativeProperties));
+        assert!(needs.contains(RuntimeNeed::ErasedObjectCore));
+        assert!(!needs.contains(RuntimeNeed::NativeTextFacades));
+        assert!(!needs.contains(RuntimeNeed::NativeStreams));
+        let value=needs.preserve(RustExpr::Literal("0".into()));
+        assert!(RuntimeNeeds::of_expr(&value).contains(RuntimeNeed::NativeProperties));
+        assert!(RuntimeNeeds::of_expr(&RustExpr::Literal("0".into())).is_empty());
     }
 }

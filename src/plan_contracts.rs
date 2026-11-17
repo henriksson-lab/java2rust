@@ -58,8 +58,16 @@ pub(crate) struct NativeContractInventory {
     /// Selected native Map stores retain source headers. Their owning erased
     /// header domain is derived physically, independently of native shells.
     pub map_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
+    /// Selected native List stores retain originals at their actual child endpoint.
+    pub list_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
     /// Declared Object[] births retain source headers in the actual child domain.
     pub array_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
+    /// Fixed Object storage belongs to the selected Properties ROOT, not
+    /// fabricated key/value generic child positions.
+    pub properties_source_header_retentions: Vec<(NativeSlotKey, NativeSlotKey)>,
+    /// Actual retained defaults original and distinct newly allocated owner.
+    pub properties_defaults: Vec<(NativeSlotKey, NativeSlotKey)>,
+    pub properties_object_results: Vec<(NativeSlotKey, NativeSlotKey)>,
     pub source_object_query_headers: Vec<SourceObjectQueryHeaderRequirement>,
     pub source_storage_instances: Vec<(String, crate::java_ir::JavaType)>,
 }
@@ -234,6 +242,33 @@ pub(crate) struct ValidatedNativeContracts<'a> {
     report: NativeContractReport,
 }
 
+/// Actual stored-header domain for a selected List SOURCE store. This is
+/// allocation evidence only; canonical erased-copy authority is independent.
+pub(crate) fn native_list_source_header_domain(
+    root: &RustSlotShape, path: &[usize], facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+) -> Option<StoragePlacement> {
+    let (last, prefix) = path.split_last()?;
+    if *last != 0 { return None; }
+    let mut parent = root.clone();
+    for index in prefix {
+        parent = crate::shape_projection::native_collection_stored_child_shape(&parent, *index, facts, representations)?;
+    }
+    let crate::java_ir::JavaType::Named { name, .. } = crate::types::without_nullable(&parent.java_ty) else { return None; };
+    let short = match name.as_str() {
+        "List" | "java.util.List" => "List", "ArrayList" | "java.util.ArrayList" => "ArrayList",
+        "LinkedList" | "java.util.LinkedList" => "LinkedList", _ => return None,
+    };
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if effective.parsed_source_controls_native_carrier(&parent.java_ty)
+        || [name.as_str(), &format!("java.util.{short}")].into_iter().any(|owner|
+            !effective.allows_platform_hierarchy_fallback(owner)
+                || crate::native_jdk_string::replacement_backend_selected(owner, &effective)) { return None; }
+    let child = crate::shape_projection::native_collection_stored_child_shape(&parent, 0, facts, representations)?;
+    if !effective.native_erased_object_carrier(&child.java_ty) { return None; }
+    Some(StoragePlacement::new(true, false, child.native_allocation.sync()))
+}
+
 fn placement_at(shape: &RustSlotShape, path: &[usize]) -> StoragePlacement {
     if path.is_empty() {
         return shape.native_allocation;
@@ -274,6 +309,29 @@ impl<'a> ResolvedNativeContracts<'a> {
                 "native_contract_ambiguous_inherited_field",
                 "declaring-field evidence is tied; no unique substitution contract",
             );
+        }
+        for(defaults,result)in &inventory.properties_defaults{
+            let domains=self.representations.and_then(|representations|{
+                let SlotResolution::Resolved(defaults_shape)=self.signatures.native_contract_shape(&defaults.node)else{return None;};
+                let SlotResolution::Resolved(result_shape)=self.signatures.native_contract_shape(&result.node)else{return None;};
+                Some((crate::native_properties_storage::object_storage_domain(defaults_shape,self.facts,representations)?,
+                    crate::native_properties_storage::object_storage_domain(result_shape,self.facts,representations)?))
+            });
+            if !defaults.path.is_empty()||!result.path.is_empty()||domains.is_none_or(|(input,output)|output.sync()&&!input.sync()){
+                diagnostic(&mut report,defaults,Some(result),"properties_defaults","native_contract_properties_defaults_domain",
+                    "synchronized Properties must retain the actual synchronized defaults original before allocation");
+            }
+        }
+        for(parent,result)in &inventory.properties_object_results{
+            let valid=self.representations.is_some_and(|representations|{
+                let SlotResolution::Resolved(parent_shape)=self.signatures.native_contract_shape(&parent.node)else{return false;};
+                let SlotResolution::Resolved(result_shape)=self.signatures.native_contract_shape(&result.node)else{return false;};
+                parent.path.is_empty()&&result.path.is_empty()
+                    &&crate::native_properties_storage::object_storage_domain(parent_shape,self.facts,representations)
+                        .is_some_and(|domain|!result_shape.native_allocation.sync()||domain.sync())
+            });
+            if !valid{diagnostic(&mut report,parent,Some(result),"properties_result","native_contract_properties_result_domain",
+                "synchronized stored Object result requires the actual Properties owner domain before allocation");}
         }
         for required in &inventory.requirements {
             let Some(shape) = resolve(
@@ -339,6 +397,16 @@ impl<'a> ResolvedNativeContracts<'a> {
                             _ => false,
                         })
                 );
+                let list_header_evidence = self.representations.is_some_and(|representations|
+                    inventory.list_source_header_retentions.iter()
+                        .filter(|(source,_)| *source == required.slot)
+                        .any(|(_,target)| match self.signatures.native_contract_shape(&target.node) {
+                            SlotResolution::Resolved(list) => native_list_source_header_domain(
+                                list, &target.path, self.facts, representations,
+                            ).is_some_and(|domain| satisfies(domain, required_domain)),
+                            _ => false,
+                        })
+                );
                 let array_header_evidence = self.representations.is_some_and(|representations|
                     inventory.array_source_header_retentions.iter()
                         .filter(|(source,target)| *source == required.slot
@@ -351,6 +419,11 @@ impl<'a> ResolvedNativeContracts<'a> {
                             _ => false,
                         })
                 );
+                let properties_header_evidence=self.representations.is_some_and(|representations|
+                    inventory.properties_source_header_retentions.iter().filter(|(source,_)|*source==required.slot)
+                        .any(|(_,target)|target.path.is_empty()&&match self.signatures.native_contract_shape(&target.node){
+                            SlotResolution::Resolved(properties)=>crate::native_properties_storage::object_storage_domain(properties,self.facts,representations)
+                                .is_some_and(|domain|satisfies(domain,required_domain)),_=>false}));
                 let query_header_evidence = required.slot.path.is_empty()
                     && shape.ownership == crate::slot_shape::OwnershipShape::Owned
                     && inventory.source_object_query_headers.iter().any(|query|
@@ -358,7 +431,7 @@ impl<'a> ResolvedNativeContracts<'a> {
                             && inventory.source_protocol_providers.iter().any(|provider|
                                 provider.slot == required.slot && provider.type_name == query.type_name)
                             && satisfies(StoragePlacement::new(query.physical.shared(), false, query.physical.sync()), required_domain));
-                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !array_header_evidence && !query_header_evidence {
+                if !satisfies(placement_at(shape, &required.slot.path), required.placement) && !retained_evidence && !map_header_evidence && !list_header_evidence && !array_header_evidence && !properties_header_evidence && !query_header_evidence {
                     diagnostic(&mut report, &required.slot, None, "source_protocol_provider",
                         "native_contract_missing_requirement", "source provider slot lacks accumulated domain evidence");
                 } else if !all_producers_satisfy {
@@ -412,6 +485,15 @@ impl<'a> ResolvedNativeContracts<'a> {
                         // header internally. A domain qualifier here never
                         // adds an outer container allocation around them.
                         || effective.native_shared_reference_carrier(&child)
+                        // Properties owns its mutable state behind its fixed
+                        // native header. Only the proven root can retain that
+                        // header; no invented Map child or extra Rc is admitted.
+                        || (required.slot.path.is_empty()
+                            && !required.placement.interior_mutable()
+                            && self.representations.is_some_and(|representations|
+                                crate::native_properties_storage::object_storage_domain(
+                                    shape, self.facts, representations,
+                                ).is_some()))
                         // Native cursors already own canonical local cursor
                         // state; their reference copy has no outer Rc shell.
                         // This is not evidence for a synchronized cursor.
@@ -730,6 +812,8 @@ fn diagnostic(
             | "native_contract_non_native_position"
             | "native_contract_missing_requirement"
             | "native_contract_generic_obligation"
+            | "native_contract_properties_defaults_domain"
+            | "native_contract_properties_result_domain"
     ) {
         report.invalid_nodes.insert(source.node.clone());
         if let Some(target) = target {

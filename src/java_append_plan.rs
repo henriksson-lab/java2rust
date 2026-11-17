@@ -317,6 +317,52 @@ pub(crate) fn plan_char_array_append<'a>(
     })
 }
 
+// Project a single value read, never its invariant container or payload.
+// Contravariant and unbounded existential reads have Object's static API.
+fn object_append_read_type(ty: &JavaType) -> JavaType {
+    match ty {
+        JavaType::Wildcard(None | Some(crate::java_ir::WildcardBound::Super(_))) =>
+            JavaType::Named { name: "java.lang.Object".into(), args: vec![] },
+        JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Extends(bound))) => object_append_read_type(bound),
+        _ => ty.clone(),
+    }
+}
+
+fn object_append_default_operation(receiver: &JavaType, argument: &JavaType, types: &TypeEnv, facts: &FactSet) -> bool {
+    let JavaType::Named { name, args } = receiver else { return false; };
+    if !args.is_empty() { return false; }
+    let selected = types.static_type_alias(name).unwrap_or(name);
+    let Some(simple) = NATIVE_BUILDER_TYPES.into_iter().find(|simple|
+        selected == *simple || selected == format!("java.lang.{simple}")) else { return false; };
+    if types.is_type_parameter_name(name) || types.local_type_prefix_blocks(name.split('.').next().unwrap_or(name))
+        || types.scoped_type_prefix_bindings().is_some_and(|scope|
+            scope.is_source_owner(name) || scope.is_source_owner(selected)
+                || matches!(scope.get(name.split('.').next().unwrap_or(name)), Some(None)))
+    { return false; }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let authoritative = |provenance| provenance != crate::facts::FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(provenance) >= crate::effective_facts::fact_precedence_key(crate::facts::FactProvenance::BuiltinExternalModel);
+    for owner in [name.as_str(), selected, simple, &format!("java.lang.{simple}")] {
+        if java_type_owner_is_parsed_source(owner, types, facts)
+            || !effective.allows_platform_hierarchy_fallback(owner)
+            || effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+            || effective.external_crate_rust_type_name_for(owner).is_some()
+            || facts.facade_abi_for_external_call(owner,"append",1,std::slice::from_ref(argument)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_rust_result_for_receiver(Some(owner),"append",Some(1)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_rust_return_type_for_receiver(Some(owner),"append",Some(1)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_crate_api_mapping_for_receiver(owner,"append",Some(1)).is_some_and(|row|authoritative(row.provenance))
+            || facts.external_api_effect_for_call(Some(owner),"append",std::slice::from_ref(argument)).is_some_and(|row|authoritative(row.provenance))
+        { return false; }
+    }
+    true
+}
+
+fn selected_builder_owner_matches(left: &str, right: &str) -> bool {
+    NATIVE_BUILDER_TYPES.into_iter().any(|simple|
+        (left == simple || left == format!("java.lang.{simple}"))
+            && (right == simple || right == format!("java.lang.{simple}")))
+}
+
 pub(crate) fn plan_object_append<'a>(
     expr: &'a Expr,
     types: &TypeEnv,
@@ -326,6 +372,7 @@ pub(crate) fn plan_object_append<'a>(
         receiver: Some(receiver),
         name,
         args,
+        resolved,
         ..
     } = expr
     else {
@@ -344,6 +391,17 @@ pub(crate) fn plan_object_append<'a>(
     let argument_ty = types
         .type_parameter_receiver_bound(&argument_ty)
         .unwrap_or(argument_ty);
+    let argument_ty = object_append_read_type(&argument_ty);
+    if !object_append_default_operation(&receiver_ty, &argument_ty, types, facts) { return None; }
+    if let Some(call) = resolved {
+        let same_owner = match &receiver_ty { JavaType::Named { name, .. } =>
+            selected_builder_owner_matches(name, &call.declaring_type), _ => false };
+        if !same_owner || !call.invocation_is_consistent()
+            || !matches!(call.kind, crate::java_ir::CallKind::Instance)
+            || !matches!(call.arg_target_types.as_slice(), [JavaType::Named { name, args }]
+                if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object"))
+        { return None; }
+    }
     // Primitive, String and array overloads retain their own native lowering.
     // An explicit Object cast has Object's static type and takes this route.
     if !matches!(
@@ -549,3 +607,7 @@ mod tests {
         crate::parser::parse_hierarchy_type("java.lang.CharSequence")
     }
 }
+
+#[cfg(test)]
+#[path = "java_append_generic_read_tests.rs"]
+mod generic_read_contracts;

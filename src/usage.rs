@@ -655,6 +655,17 @@ fn rust_method_family_key_matches(
     key.method_name() == rust_base || key.method_name().starts_with(&overload_prefix)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativePropertiesEntryRole { Key, Value }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NativePropertiesSourceRetention {
+    pub owner: String,
+    pub ty: JavaType,
+    pub source: Option<NativeCollectionStorageSlot>,
+    pub receiver: NativeCollectionStorageSlot,
+    pub role: NativePropertiesEntryRole,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MethodUsageFacts {
     raw_origin_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
@@ -709,11 +720,22 @@ pub struct MethodUsageFacts {
     // A selected Object query invokes SOURCE identity without storing the
     // query. Unary header demand; deliberately no destination/alias edge.
     native_object_query_source_headers: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>)>,
+    native_properties_source_retentions: Vec<NativePropertiesSourceRetention>,
+    // A new owner retains defaults only by domain; Sync result demands Sync
+    // defaults, while a local result may hold either original via ReadView.
+    native_properties_defaults: Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
+    native_properties_results: Vec<(crate::native_properties_plan::NativePropertiesOperation, NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
+    // Selected fresh receiver results have no fictitious binding/root node.
+    native_properties_fresh_results: Vec<(crate::native_properties_plan::NativePropertiesOperation, NativeCollectionStorageSlot)>,
+    // Exact existing Object producers passed to the native fixed Object ABI.
+    native_properties_object_inputs: Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
     // Selected Map stores retain source headers independently of copy ABI.
     native_map_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
     // Declared Object[] elements retain the original source allocation even
     // when their erased native payload has no explicit allocation shell.
     native_array_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
+    // Selected List stores retain the original SOURCE allocation in real child[0].
+    native_list_source_header_retentions: Vec<(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)>,
     native_value_allocation_requirements: Vec<(NativeCollectionStorageSlot, crate::storage_strategy::StoragePlacement)>,
     // Fresh source allocations and `this` need no intermediate local slot.
     // Retain their concrete type until the destination's domain is solved.
@@ -1016,6 +1038,12 @@ impl MethodUsageFacts {
         &self.native_collection_retention_requirements
     }
 
+    pub(crate) fn native_properties_source_retentions(&self)->&[NativePropertiesSourceRetention]{&self.native_properties_source_retentions}
+    pub(crate) fn native_properties_results(&self)->&[(crate::native_properties_plan::NativePropertiesOperation,NativeCollectionStorageSlot,NativeCollectionStorageSlot)]{&self.native_properties_results}
+    pub(crate) fn native_properties_defaults(&self)->&[(NativeCollectionStorageSlot,NativeCollectionStorageSlot)]{&self.native_properties_defaults}
+    pub(crate) fn native_properties_fresh_results(&self)->&[(crate::native_properties_plan::NativePropertiesOperation,NativeCollectionStorageSlot)]{&self.native_properties_fresh_results}
+    pub(crate) fn native_properties_object_inputs(&self)->&[(NativeCollectionStorageSlot,NativeCollectionStorageSlot)]{&self.native_properties_object_inputs}
+
     pub(crate) fn native_object_query_source_headers(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>)] {
         &self.native_object_query_source_headers
     }
@@ -1034,6 +1062,10 @@ impl MethodUsageFacts {
 
     pub(crate) fn native_array_source_header_retentions(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)] {
         &self.native_array_source_header_retentions
+    }
+
+    pub(crate) fn native_list_source_header_retentions(&self) -> &[(String, JavaType, Option<NativeCollectionStorageSlot>, NativeCollectionStorageSlot)] {
+        &self.native_list_source_header_retentions
     }
 
     pub(crate) fn erased_source_producers(&self) -> &[(JavaType, NativeCollectionStorageSlot)] {
@@ -6724,7 +6756,9 @@ fn native_storage_value_type(
     context: &UsageAnalysisContext<'_>,
 ) -> bool {
     let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
-    matches!(ty, JavaType::Array(_))
+    (crate::native_properties_storage::default_owner(&ty,context.facts).is_some()
+        && !usage_java_type_name(&ty).is_some_and(|name|types.is_type_parameter_name(name)))
+        || matches!(ty, JavaType::Array(_))
         || crate::effective_facts::EffectiveFacts::new(context.facts).native_sequence_reference_carrier(&ty)
         || crate::effective_facts::EffectiveFacts::new(context.facts).native_matcher_reference_carrier(&ty)
         || crate::effective_facts::EffectiveFacts::new(context.facts).native_number_reference_carrier(&ty)
@@ -6768,6 +6802,156 @@ fn native_bulk_collection_type(
     .then_some(selected)
 }
 
+fn record_properties_source_store(expr:&Expr, receiver:NativeCollectionStorageSlot, role:NativePropertiesEntryRole,
+    facts:&mut MethodUsageFacts,owner:&str,types:&TypeEnv,context:&UsageAnalysisContext<'_>){
+    if let Expr::Ternary{then_expr,else_expr,..}=expr{
+        record_properties_source_store(then_expr,receiver.clone(),role,facts,owner,types,context);
+        record_properties_source_store(else_expr,receiver,role,facts,owner,types,context);return;
+    }
+    if let Expr::Binary{op:BinaryOp::Assign,right,..}=expr{
+        record_properties_source_store(right,receiver,role,facts,owner,types,context);return;
+    }
+    let ty=native_storage_expr_type(expr,facts,owner,types,context);
+    let Some(name)=usage_java_type_name(crate::types::without_nullable(&ty))else{return;};
+    if types.is_type_parameter_name(name)||facts.type_params_in_scope.iter().any(|binder|binder==name)
+        ||!crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(crate::types::without_nullable(&ty)){return;}
+    let Some(symbols)=context.source_symbols.as_ref()else{return;};
+    let selected=symbols.source_type_name(name);
+    if !symbols.has_source_type(selected){return;}
+    let source=native_collection_storage_slot(expr,facts,owner,types,context);
+    if source.is_none()&&!matches!(expr,Expr::New{body:None,..}|Expr::This){return;}
+    let row=NativePropertiesSourceRetention{owner:selected.to_string(),ty,source,receiver,role};
+    if !facts.native_properties_source_retentions.contains(&row){facts.native_properties_source_retentions.push(row);}
+}
+
+fn record_native_iterator_erased_copy_requirement(
+    expr: &Expr, facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver:Some(receiver), name, args, resolved, .. }=expr else{return;};
+    if !matches!(name.as_str(),"iterator"|"listIterator"|"list_iterator"|"next"|"previous"|"nextElement"|"next_element"){return;}
+    let types=native_storage_type_env(&[expr],facts,owner,types,context);
+    let ty=native_storage_expr_type(receiver,facts,owner,&types,context);
+    let effective=crate::effective_facts::EffectiveFacts::new(context.facts);
+    let factory=matches!(name.as_str(),"iterator"|"listIterator"|"list_iterator");
+    if crate::call_plan::facade_abi_for_receiver_call(receiver,name,args,context.facts,&context.external_lookup,&types)
+        .is_some_and(|row|matches!(row.provenance,crate::facts::FactProvenance::UserOverride|crate::facts::FactProvenance::ExternalLibraryPack)){return;}
+    let source=if factory {
+        let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeCollectionMethod{method,..})=
+            crate::call_plan::plan_call_expr_with_external_index(Some(receiver),name,args,resolved.as_ref(),context.facts,&context.external_lookup,&types)
+        else{return;};
+        if !matches!(method,crate::call_plan::NativeCollectionMethod::Iterator|crate::call_plan::NativeCollectionMethod::ListIterator){return;}
+        let JavaType::Named{name:native,..}=crate::types::without_nullable(&ty)else{return;};
+        let short=match native.as_str(){
+            "List"|"java.util.List"=>"List","Collection"|"java.util.Collection"=>"Collection",
+            "ArrayList"|"java.util.ArrayList"=>"ArrayList","LinkedList"|"java.util.LinkedList"=>"LinkedList",
+            "Set"|"java.util.Set"=>"Set","HashSet"|"java.util.HashSet"=>"HashSet",
+            "LinkedHashSet"|"java.util.LinkedHashSet"=>"LinkedHashSet",_=>return,
+        };
+        let argument_types=args.iter().map(|arg|native_storage_expr_type(arg,facts,owner,&types,context)).collect::<Vec<_>>();
+        let override_fact=|p|matches!(p,crate::facts::FactProvenance::UserOverride|crate::facts::FactProvenance::ExternalLibraryPack|crate::facts::FactProvenance::ParsedSource);
+        for selected in [native.as_str(),&format!("java.util.{short}")] {
+            if context.facts.external_rust_result_for_receiver(Some(selected),name,Some(args.len())).is_some_and(|row|override_fact(row.provenance))
+                ||context.facts.external_rust_return_type_for_receiver(Some(selected),name,Some(args.len())).is_some_and(|row|override_fact(row.provenance))
+                ||context.facts.external_crate_api_mapping_for_receiver(selected,name,Some(args.len())).is_some_and(|row|override_fact(row.provenance))
+                ||context.facts.external_api_effect_for_call(Some(selected),name,&argument_types).is_some_and(|row|override_fact(row.provenance))
+            {return;}
+        }
+        if types.is_type_parameter_name(native)||facts.type_params_in_scope.iter().any(|binder|binder==native)
+            ||crate::call_plan::java_type_owner_is_parsed_source(native,&types,context.facts)
+            ||[native.as_str(),&format!("java.util.{short}")].into_iter().any(|owner|
+                !effective.allows_platform_hierarchy_fallback(owner)
+                    ||crate::native_jdk_string::replacement_backend_selected(owner,&effective)){return;}
+        native_sequence_element_storage_slot(receiver,facts,owner,&types,context)
+    }else{
+        if crate::expr_shape::native_cursor_read_child_for_type(receiver,name,args,resolved.as_ref(),&ty,&types,context.facts).is_none(){return;}
+        native_collection_storage_slot(receiver,facts,owner,&types,context).and_then(|slot|slot.child(&[0]))
+    };
+    let Some(source)=source else{return;};
+    let read = crate::shape_projection::native_protocol_child_java_type(&ty,0,&effective)
+        .or_else(|| (!factory).then(||crate::expr_shape::native_cursor_read_child_for_type(receiver,name,args,resolved.as_ref(),&ty,&types,context.facts)).flatten());
+    if read.as_ref().is_some_and(|read|effective.native_erased_object_carrier(read)) {
+        if factory {
+            // A Java cursor retains its actual collection/backing-map owner.
+            // Reuse the live retained iterator path, not a Vec snapshot. The
+            // copied child endpoint may already project through map.values().
+            let mut parent=source.clone();
+            if parent.path.pop().is_some()
+                && let Some(ty)=crate::slot_shape::RustSlotShape::native_child_type_at_path(&parent.root_ty,&parent.path)
+            {
+                parent.ty=ty;
+                if native_storage_value_type(&parent.ty,&types,context)
+                    && !facts.native_collection_retention_requirements.contains(&parent)
+                {facts.native_collection_retention_requirements.push(parent);}
+            }
+        }
+        if !facts.native_erased_copy_requirements.contains(&source){facts.native_erased_copy_requirements.push(source);}
+    }
+}
+
+/// A fresh SOURCE object stored through an exact native List operation is an
+/// original owning-reference producer even without an intervening Object local
+/// or return. The actual child endpoint remains subject to the independent
+/// original erased-position proof; this is not a canonical-storage grant.
+fn record_native_list_source_producer(
+    expr: &Expr, facts: &mut MethodUsageFacts, owner: &str,
+    types: &TypeEnv, context: &UsageAnalysisContext<'_>,
+) {
+    let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr else { return; };
+    if !matches!(name.as_str(), "add" | "set") { return; }
+    let storage_types = native_storage_type_env(&[expr], facts, owner, types, context);
+    if crate::call_plan::facade_abi_for_receiver_call(receiver, name, args, context.facts,
+        &context.external_lookup, &storage_types).is_some_and(|abi| matches!(abi.provenance,
+            crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack
+                | crate::facts::FactProvenance::ParsedSource)) { return; }
+    let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeCollectionMethod {
+        method, receiver_ty, ..
+    }) = crate::call_plan::plan_call_expr_with_external_index(Some(receiver), name, args,
+        resolved.as_ref(), context.facts, &context.external_lookup, &storage_types) else { return; };
+    if !matches!(method, crate::call_plan::NativeCollectionMethod::ListAdd
+        | crate::call_plan::NativeCollectionMethod::ListInsert | crate::call_plan::NativeCollectionMethod::ListSet) { return; }
+    let receiver_ty = receiver_ty.unwrap_or_else(|| native_storage_expr_type(receiver, facts, owner, &storage_types, context));
+    let JavaType::Named { name: native, .. } = crate::types::without_nullable(&receiver_ty) else { return; };
+    let short = match native.as_str() {
+        "List" | "java.util.List" => "List", "ArrayList" | "java.util.ArrayList" => "ArrayList",
+        "LinkedList" | "java.util.LinkedList" => "LinkedList", _ => return,
+    };
+    let effective = crate::effective_facts::EffectiveFacts::new(context.facts);
+    if storage_types.is_type_parameter_name(native) || facts.type_params_in_scope.iter().any(|binder| binder == native)
+        || crate::call_plan::java_type_owner_is_parsed_source(native, &storage_types, context.facts) { return; }
+    let argument_types = args.iter().map(|arg| native_storage_expr_type(arg, facts, owner, &storage_types, context)).collect::<Vec<_>>();
+    let replaced = |p| matches!(p, crate::facts::FactProvenance::UserOverride
+        | crate::facts::FactProvenance::ExternalLibraryPack | crate::facts::FactProvenance::ParsedSource);
+    for selected in [native.as_str(), &format!("java.util.{short}")] {
+        if !effective.allows_platform_hierarchy_fallback(selected)
+            || crate::native_jdk_string::replacement_backend_selected(selected, &effective)
+            // Exact short-name selection can otherwise return a built-in
+            // before consulting the proven qualified native owner's facade.
+            || context.facts.facade_abi_for_external_call(selected, name, args.len(), &argument_types)
+                .is_some_and(|row| replaced(row.provenance))
+            || context.facts.external_rust_result_for_receiver(Some(selected), name, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+            || context.facts.external_rust_return_type_for_receiver(Some(selected), name, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+            || context.facts.external_crate_api_mapping_for_receiver(selected, name, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+            || context.facts.external_api_effect_for_call(Some(selected), name, &argument_types).is_some_and(|row| replaced(row.provenance)) { return; }
+    }
+    let Some(container) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) else { return; };
+    for (argument, child) in method.stored_argument_children() {
+        let Some(value) = args.get(*argument) else { continue; };
+        // Existing SOURCE bindings need their own retention contract. This
+        // finite producer route handles only genuine fresh births / `this`.
+        if !matches!(value, Expr::New { body: None, .. } | Expr::This) { continue; }
+        let Some(target) = container.child(&[*child]) else { continue; };
+        if !effective.native_erased_object_carrier(&crate::types::generic_read_type_preserving_optional(&target.ty)) { continue; }
+        let source_ty = native_storage_expr_type(value, facts, owner, &storage_types, context);
+        let source_ty = crate::types::without_nullable(&source_ty);
+        if usage_java_type_name(source_ty).is_some_and(|name| storage_types.is_type_parameter_name(name)
+            || facts.type_params_in_scope.iter().any(|binder| binder == name))
+            || !effective.has_parsed_source_definition(source_ty) { continue; }
+        record_source_header_retention(value, target.clone(), facts, owner, &storage_types, context, SourceHeaderRetentionKind::List);
+        record_native_value_domain_storage(value, target, facts, owner, &storage_types, context);
+    }
+}
+
 fn record_native_call_input_domains(
     expr: &Expr,
     facts: &mut MethodUsageFacts,
@@ -6792,6 +6976,37 @@ fn record_native_call_input_domains(
             record_native_stream_item_domains(receiver,&produced,facts,owner,&storage_types,context);
         }
     }
+    {
+        let mut operands=vec![receiver.as_ref()];operands.extend(args.iter());
+        let storage_types=native_storage_type_env(&operands,facts,owner,types,context);
+        if let Some(plan)=crate::native_properties_plan::select(expr,&storage_types,context.facts){
+            use crate::native_properties_plan::NativePropertiesOperation as P;
+            if matches!(plan.operation,P::Get|P::ContainsKey) {
+                if let Some(query)=args.first(){record_object_query_source_header(query,facts,owner,&storage_types,context);}
+            }
+            if matches!(plan.operation,P::Put|P::Get|P::ContainsKey)
+                && let Some(parent)=native_collection_storage_slot(receiver,facts,owner,&storage_types,context){
+                for arg in args {
+                    if let Some(input)=native_collection_storage_slot(arg,facts,owner,&storage_types,context)
+                        && crate::effective_facts::EffectiveFacts::new(context.facts).native_erased_object_carrier(&input.ty) {
+                        let row=(parent.clone(),input);
+                        if !facts.native_properties_object_inputs.contains(&row){facts.native_properties_object_inputs.push(row);}
+                    }
+                }
+            }
+            if plan.operation==P::Put
+                && let Some(target)=native_collection_storage_slot(receiver,facts,owner,&storage_types,context){
+                for(index,role)in[(0,NativePropertiesEntryRole::Key),(1,NativePropertiesEntryRole::Value)]{
+                    record_properties_source_store(&args[index],target.clone(),role,facts,owner,&storage_types,context);
+                }
+            }
+        }
+    }
+    record_native_list_source_producer(expr, facts, owner, types, context);
+    // Iterator reads copy original Java references. Flow edges alone cannot
+    // create a canonical erased carrier; this selected copy demand retains
+    // the existing signature solver's exact original-position proof gate.
+    record_native_iterator_erased_copy_requirement(expr, facts, owner, types, context);
     // Map values views copy the backing map's actual value headers. Seed only
     // the selected native operation; declaration authority is checked later by
     // the signature solver at the exact receiver binding/child path.
@@ -8590,7 +8805,7 @@ fn record_erased_source_header_retention(
 }
 
 #[derive(Clone, Copy)]
-enum SourceHeaderRetentionKind { Map, Array }
+enum SourceHeaderRetentionKind { Map, Array, List }
 
 fn record_source_header_retention(
     expr: &Expr, destination: NativeCollectionStorageSlot, facts: &mut MethodUsageFacts,
@@ -8608,7 +8823,7 @@ fn record_source_header_retention(
     let source_ty = native_storage_expr_type(expr, facts, owner, types, context);
     if usage_java_type_name(crate::types::without_nullable(&source_ty)).is_some_and(|name|
         types.is_type_parameter_name(name)
-            || (matches!(kind, SourceHeaderRetentionKind::Array)
+            || (matches!(kind, SourceHeaderRetentionKind::Array | SourceHeaderRetentionKind::List)
                 && facts.type_params_in_scope.iter().any(|binder| binder == name)))
         || !crate::effective_facts::EffectiveFacts::new(context.facts).has_parsed_source_definition(crate::types::without_nullable(&source_ty))
     { return; }
@@ -8624,6 +8839,7 @@ fn record_source_header_retention(
     let retentions = match kind {
         SourceHeaderRetentionKind::Map => &mut facts.native_map_source_header_retentions,
         SourceHeaderRetentionKind::Array => &mut facts.native_array_source_header_retentions,
+        SourceHeaderRetentionKind::List => &mut facts.native_list_source_header_retentions,
     };
     if !retentions.contains(&retention) { retentions.push(retention); }
 }
@@ -8711,6 +8927,36 @@ fn record_native_value_domain_storage(
     context: &UsageAnalysisContext<'_>,
 ) {
     let destination=physical_raw_storage_destination(destination,facts,context);
+    if let Expr::Call{receiver:Some(receiver),..}=expr{
+        let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
+        if let Some(plan)=crate::native_properties_plan::select(expr,&storage_types,context.facts)
+            && matches!(plan.operation,crate::native_properties_plan::NativePropertiesOperation::GetProperty
+                |crate::native_properties_plan::NativePropertiesOperation::PropertyNames
+                |crate::native_properties_plan::NativePropertiesOperation::Get
+                |crate::native_properties_plan::NativePropertiesOperation::Put
+                |crate::native_properties_plan::NativePropertiesOperation::SetProperty)
+            && let Some(parent)=native_collection_storage_slot(receiver,facts,owner,&storage_types,context){
+            let row=(plan.operation,parent,destination.clone());
+            if !facts.native_properties_results.contains(&row){facts.native_properties_results.push(row);}
+        } else if let Some(plan)=crate::native_properties_plan::select(expr,&storage_types,context.facts)
+            && plan.operation==crate::native_properties_plan::NativePropertiesOperation::PropertyNames
+            && matches!(receiver.as_ref(),Expr::New{body:None,..})
+            && crate::native_properties_plan::select(receiver,&storage_types,context.facts).is_some_and(|ctor|
+                matches!(ctor.operation,crate::native_properties_plan::NativePropertiesOperation::Constructor
+                    |crate::native_properties_plan::NativePropertiesOperation::ConstructorDefaults)) {
+            let row=(plan.operation,destination.clone());
+            if !facts.native_properties_fresh_results.contains(&row){facts.native_properties_fresh_results.push(row);}
+        }
+    }
+    if matches!(expr,Expr::New{..}) {
+        let storage_types=native_storage_type_env(&[expr],facts,owner,types,context);
+        if let Some(plan)=crate::native_properties_plan::select(expr,&storage_types,context.facts)
+            && plan.operation==crate::native_properties_plan::NativePropertiesOperation::ConstructorDefaults
+            && let Some(defaults)=native_collection_storage_slot(&plan.args[0],facts,owner,&storage_types,context){
+            let edge=(defaults,destination.clone());
+            if !facts.native_properties_defaults.contains(&edge){facts.native_properties_defaults.push(edge);}
+        }
+    }
     record_native_stream_backing_retention(expr, &destination, facts, owner, types, context);
 
     // toArray(generator) returns the array actually supplied by the selected

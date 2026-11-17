@@ -97,7 +97,7 @@ pub(crate) fn bind_raw_units_implementation(
         pending.extend(crate::original_java_authority::bind_original_initializers_in_unit(current,selected_unit.as_ref(),&source_names));
         for (current, declared) in current.types.iter_mut().zip(&original.types) {
             bind_declaration(current, declared, original, &hierarchy, &mut pending, selected_unit.as_ref(), &source_names);
-            for canonical in ["java.util.HashSet"] {
+            for canonical in ["java.util.HashSet", "java.util.Properties"] {
                 bind_platform_nominal_declaration(current, declared, &hierarchy, selected_unit.as_ref(), &source_names, &mut pending, canonical);
             }
         }
@@ -2301,8 +2301,98 @@ mod platform_named_registration_contracts {
         let mut program=crate::parser::parse_java_source(source).program;
         let raw=program.clone();
         assert!(bind_raw_units(&mut[(&mut program,source)]).is_empty());
-        assert_eq!(program,raw,"Properties canonicalization stays inactive until its new physical runtime contract lands");
+        let Member::Field(field)=&program.types[0].members[0]else{panic!()};
+        assert_eq!(field.ty,nominal("java.util.Properties".into()),"active native Properties uses its original selected TYPE, not a bare identifier");
+        assert_eq!(program.types[0].original_declaration,raw.types[0].original_declaration);
+        assert_eq!(program.types[0].source_names,raw.types[0].source_names);
     }
+}
+
+#[cfg(test)]
+mod properties_qualified_declaration_contracts {
+    use super::*;
+    fn member_field<'a>(ty:&'a TypeDecl,name:&str)->&'a crate::java_ir::FieldDecl {
+        ty.members.iter().find_map(|m|match m{Member::Field(field)if field.name==name=>Some(field),_=>None}).unwrap()
+    }
+    #[test]
+    fn native_properties_is_qualified_but_class_and_method_binders_keep_distinct_identity() {
+        let source="import java.util.Properties; class Bound<Properties> {Properties field; java.util.Properties real; Properties read(Properties input){return input;} <Properties> Properties other(Properties input){return input;} java.util.Properties nativeRead(java.util.Properties input){return input;}}";
+        let mut parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors());
+        let pending=bind_raw_units(&mut[(&mut parsed.program,source)]);
+        assert!(pending.is_empty(),"raw Properties TYPE binding: {pending:?}; source={source}");
+        let owner=&parsed.program.types[0];
+        assert_eq!(member_field(owner,"field").ty,nominal("Properties".into()),"original class binder is not a platform declaration");
+        assert_eq!(member_field(owner,"real").ty,nominal("java.util.Properties".into()));
+        let catalog=crate::scoped_type_parameters::BinderCatalog::collect(&mut parsed.program);
+        let pending=catalog.normalize(&mut parsed.program);
+        assert!(pending.is_empty(),"original Properties binder normalization: {pending:?}; source={source}");
+        let owner=&parsed.program.types[0];let class_binder=&owner.type_params[0];
+        assert_ne!(class_binder,"Properties");
+        assert_eq!(member_field(owner,"field").ty,nominal(class_binder.clone()));
+        for member in &owner.members {
+            let Member::Method(method)=member else{continue;};
+            if method.name=="nativeRead" {
+                assert_eq!(method.return_type,nominal("java.util.Properties".into()));
+                assert_eq!(method.params[0].ty,method.return_type);
+            } else {
+                let binder=if method.type_params.is_empty(){class_binder}else{assert_ne!(method.type_params[0],*class_binder);&method.type_params[0]};
+                assert_ne!(binder,"Properties");assert_eq!(method.return_type,nominal(binder.clone()));assert_eq!(method.params[0].ty,method.return_type);
+            }
+        }
+    }
+    #[test]
+    fn a_single_properties_binder_is_reserved_without_any_nominal_or_peer_collision() {
+        for source in [
+            "class ClassOnly<Properties>{Properties field;Properties read(Properties input){return input;}}",
+            "class MethodOnly{<Properties> Properties read(Properties input){return input;}}",
+        ] {
+            let mut program=crate::parser::parse_java_source(source).program;
+            assert!(crate::original_binder_body_scopes::OriginalBinderBodyScopes::metadata_without_rename_if_proven(&[&program]).is_none(),
+                "reserved Properties binder needs real original root/site rows, not collision-only metadata: {source}");
+            let pending=bind_raw_units(&mut[(&mut program,source)]);
+            assert!(pending.is_empty(),"raw single Properties binder TYPE binding: {pending:?}; source={source}");
+            let catalog=crate::scoped_type_parameters::BinderCatalog::collect(&mut program);
+            let pending=catalog.normalize(&mut program);
+            assert!(pending.is_empty(),"single Properties binder normalization: {pending:?}; source={source}");
+            let owner=&program.types[0];
+            let method=owner.members.iter().find_map(|m|match m{Member::Method(method)=>Some(method),_=>None}).unwrap();
+            let names=if owner.type_params.is_empty(){&method.type_params}else{&owner.type_params};
+            assert_eq!(names.len(),1);assert_ne!(names[0],"Properties","only one binder; no accidental collision can trigger this rename");
+            assert_eq!(method.return_type,nominal(names[0].clone()));assert_eq!(method.params[0].ty,method.return_type);
+            if !owner.type_params.is_empty(){assert_eq!(member_field(owner,"field").ty,method.return_type);}
+        }
+    }
+    #[test]
+    fn source_java_prefix_properties_keeps_original_source_identity_with_native_peer() {
+        let source="import java.util.Properties; class Shadow {static class java {static class util {static class Properties {}}} java.util.Properties own; java.util.Properties read(java.util.Properties input){return input;}} class NativePeer {Properties alias; java.util.Properties exact; Properties read(Properties input){return input;}}";
+        let mut program=crate::parser::parse_java_source(source).program;
+        let raw=program.clone();let pending=bind_raw_units(&mut[(&mut program,source)]);
+        assert!(pending.is_empty(),"source java-prefix Properties selection: {pending:?}; source={source}");
+        let source_type=match &raw.types[0].members[0]{Member::Type(java)=>match &java.members[0]{Member::Type(util)=>match &util.members[0]{Member::Type(properties)=>properties,_=>panic!()},_=>panic!()},_=>panic!()};
+        let source_binary=&source_type.source_names.as_ref().unwrap().binary;
+        assert_ne!(source_binary,"java.util.Properties");
+        assert_eq!(member_field(&program.types[0],"own").ty,nominal(source_binary.clone()));
+        for name in ["alias","exact"] {assert_eq!(member_field(&program.types[1],name).ty,nominal("java.util.Properties".into()));}
+        let Member::Method(source_method)=program.types[0].members.last().unwrap()else{panic!()};
+        assert_eq!(source_method.return_type,nominal(source_binary.clone()));assert_eq!(source_method.params[0].ty,source_method.return_type);
+        let Member::Method(native_method)=program.types[1].members.last().unwrap()else{panic!()};
+        assert_eq!(native_method.return_type,nominal("java.util.Properties".into()));assert_eq!(native_method.params[0].ty,native_method.return_type);
+        assert_eq!(program.types[0].original_declaration,raw.types[0].original_declaration);
+    }
+    #[test]
+    fn exact_properties_qname_uses_closed_catalog_and_rejects_binder_or_foreign_prefix() {
+        for(source,expected)in[("class P {}",true),("class P<java> {}",false)]{
+            let parsed=crate::parser::parse_java_source(source);
+            let scopes=OriginalTypeNameScopes::from_original_units_with_type_census(&[&parsed.program],None).unwrap();
+            let result=scopes.bind_name("P",None,None,"java.util.Properties",OriginalTypeNameRole::Body);
+            assert_eq!(matches!(&result,Ok(OriginalTypeNameBinding::External(name))if name=="java.util.Properties"),expected,
+                "actual original namespace result {result:?}; source={source}");
+            let foreign=scopes.bind_name("P",None,None,"java.foreign.Properties",OriginalTypeNameRole::Body);
+            assert!(foreign.is_err(),"closed QName pair cannot authorize a foreign family: {foreign:?}");
+        }
+    }
+
 }
 
 #[cfg(test)]

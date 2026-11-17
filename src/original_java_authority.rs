@@ -522,6 +522,7 @@ pub struct VerifiedOriginalEnvironment {
     formal_bindings: Vec<OwnedFormalBinding>,
     hierarchy_bindings: Vec<OwnedHierarchyOwnerBinding>,
     object_equals: Vec<OwnedObjectEquals>,
+    object_hash: Vec<OwnedObjectEquals>,
     anonymous_classes: Vec<OwnedAnonymousClass>,
     initializer_scopes: Vec<initializer_types::OwnedInitializerScope>,
     initializer_types: Vec<initializer_types::OwnedInitializerType>,
@@ -547,6 +548,7 @@ pub struct VerifiedAnonymousClass {
     expression_descriptor:String,
     constructor:String,
     equals_dispatch:Option<VerifiedObjectEqualsDispatch>,
+    hash_dispatch:Option<VerifiedObjectHashDispatch>,
 }
 impl VerifiedAnonymousClass {
     pub fn original(&self)->&OriginalAnonymousClassId{&self.original}
@@ -555,6 +557,7 @@ impl VerifiedAnonymousClass {
     pub fn expression_descriptor(&self)->&str{&self.expression_descriptor}
     pub fn constructor(&self)->&str{&self.constructor}
     pub fn equals_dispatch(&self)->Option<&VerifiedObjectEqualsDispatch>{self.equals_dispatch.as_ref()}
+    pub fn hash_dispatch(&self)->Option<&VerifiedObjectHashDispatch>{self.hash_dispatch.as_ref()}
 }
 /// Attribution only. This does not prove a lifted carrier or emitted method.
 #[derive(Debug,Clone,PartialEq,Eq)]
@@ -567,10 +570,12 @@ impl VerifiedAnonymousClassContext {
     pub fn classes(&self)->&[VerifiedAnonymousClass]{&self.classes}
     pub(crate) fn reserved_rust_names(&self)->&std::collections::BTreeSet<String>{&self.reserved_rust_names}
     pub(crate) fn compatible_named(&self,other:&VerifiedObjectEqualsContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn compatible_hash(&self,other:&VerifiedObjectHashContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     pub(crate) fn compatible_raw(&self,other:&VerifiedRawCollectionContext)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
     pub(crate) fn validate_companion_contexts(&self,facts:&crate::facts::FactSet)->Result<(),String>{
         if facts.original_object_equals_context.as_ref().is_some_and(|other|!self.compatible_named(other))
-            ||facts.original_raw_collection_context.as_ref().is_some_and(|other|!self.compatible_raw(other)){
+            ||facts.original_raw_collection_context.as_ref().is_some_and(|other|!self.compatible_raw(other))
+            ||facts.original_object_hash_context.as_ref().is_some_and(|other|!self.compatible_hash(other)){
             return Err("anonymous authority cannot combine independently analyzed original universes".into());
         }Ok(())
     }
@@ -616,6 +621,16 @@ pub enum VerifiedObjectEqualsDispatch {
 pub struct VerifiedObjectEqualsContext {
     environment: Arc<VerifiedOriginalEnvironment>,
     outcomes: Vec<(OriginalDeclarationId, String, String, VerifiedObjectEqualsDispatch)>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifiedObjectHashDispatch {
+    ObjectIdentity,
+    Source { declaration: OriginalDeclarationId },
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedObjectHashContext {
+    environment: Arc<VerifiedOriginalEnvironment>,
+    outcomes: Vec<(OriginalDeclarationId, String, String, VerifiedObjectHashDispatch)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OwnedBinding {
@@ -1082,6 +1097,7 @@ impl VerifiedOriginalEnvironment {
         let mut formal_bindings = Vec::new();
         let mut hierarchy_bindings = Vec::new();
         let mut object_equals = Vec::new();
+        let mut object_hash = Vec::new();
         let mut anonymous_classes = Vec::new();
         let mut initializer_scopes = Vec::new();
         let mut initializer_types = Vec::new();
@@ -1173,6 +1189,24 @@ impl VerifiedOriginalEnvironment {
                     descriptor:fields[10].clone(),
                 });
             }
+            if kind == "OBJECT_HASH" && fields.len() == 11 {
+                let path = |uri: &str| -> Result<PathBuf,String> {
+                    let name = uri.strip_prefix("file://").ok_or("owned declaration URI not file")?;
+                    if name.contains('%') { return Err("encoded declaration URI is not yet admitted".into()); }
+                    let result = PathBuf::from(name).canonicalize().map_err(|e|e.to_string())?;
+                    if !sources.contains_key(&result) {return Err("unlisted declaration source".into());}
+                    Ok(result)
+                };
+                object_hash.push(OwnedObjectEquals {
+                    source: path(&fields[0])?, start_utf16: fields[1].parse().map_err(|_|"bad class start")?,
+                    end_utf16: fields[2].parse().map_err(|_|"bad class end")?, canonical_owner:fields[3].clone(),
+                    binary_owner:fields[4].clone(), outcome:fields[5].clone(), method_owner:fields[6].clone(),
+                    method_source:(!fields[7].is_empty()).then(||path(&fields[7])).transpose()?,
+                    method_start_utf16:(!fields[8].is_empty()).then(||fields[8].parse().map_err(|_|"bad method start")).transpose()?,
+                    method_end_utf16:(!fields[9].is_empty()).then(||fields[9].parse().map_err(|_|"bad method end")).transpose()?,
+                    descriptor:fields[10].clone(),
+                });
+            }
             if kind=="ANONYMOUS_CLASS"&&fields.len()==9 {
                 let name=fields[0].strip_prefix("file://").ok_or("anonymous source URI not file")?;
                 if name.contains('%'){return Err("encoded anonymous source URI not admitted".into());}
@@ -1198,6 +1232,7 @@ impl VerifiedOriginalEnvironment {
             formal_bindings,
             hierarchy_bindings,
             object_equals,
+            object_hash,
             anonymous_classes,
             initializer_scopes,
             initializer_types,
@@ -1991,9 +2026,23 @@ impl VerifiedOriginalEnvironment {
                     Some(VerifiedObjectEqualsDispatch::Source{declaration:method})
                 },_=>None,
             });
+            let mut matching=self.object_hash.iter().filter(|v|v.source==observation.source&&v.binary_owner==observation.binary_owner
+                &&v.start_utf16==observation.body_start_utf16&&v.end_utf16==observation.body_end_utf16);
+            let selected=matching.next();if matching.next().is_some(){return Err("duplicate anonymous hash observation".into());}
+            let hash_dispatch=selected.and_then(|v|match v.outcome.as_str(){
+                "OBJECT" if v.method_owner=="java.lang.Object"&&v.descriptor=="()int"=>Some(VerifiedObjectHashDispatch::ObjectIdentity),
+                "SOURCE" if v.descriptor=="()int"=>{
+                    let source=v.method_source.as_ref()?;let method_index=indexes.get(source)?;
+                    let a=utf16_to_original_utf8(&method_index.unit,v.method_start_utf16?)?;
+                    let b=utf16_to_original_utf8(&method_index.unit,v.method_end_utf16?)?;
+                    let mut methods=method_index.named_declarations.iter().filter(|d|d.kind=="method_declaration"&&d.start==a&&d.end==b);
+                    let method=methods.next()?.clone();if methods.next().is_some(){return None;}
+                    Some(VerifiedObjectHashDispatch::Source{declaration:method})
+                },_=>None,
+            });
             classes.push(VerifiedAnonymousClass{original,binary_owner:observation.binary_owner.clone(),
                 base_descriptor:observation.base_descriptor.clone(),expression_descriptor:observation.expression_descriptor.clone(),
-                constructor:observation.constructor.clone(),equals_dispatch});
+                constructor:observation.constructor.clone(),equals_dispatch,hash_dispatch});
         }
         self.validate_unchanged()?;
         let mut reserved_rust_names=std::collections::BTreeSet::new();
@@ -2053,6 +2102,46 @@ impl VerifiedOriginalEnvironment {
         self.validate_unchanged()?;
         Ok(VerifiedObjectEqualsContext{environment:self.clone(),outcomes})
     }
+    pub fn object_hash_context(self: &Arc<Self>, units: &[(PathBuf,&crate::parser::ParsedProgram)]) -> Result<VerifiedObjectHashContext,String> {
+        self.validate_unchanged()?;
+        let mut indexes = BTreeMap::new();
+        for (path,unit) in units {
+            let path=path.canonicalize().map_err(|e|e.to_string())?;
+            if !unit.original_syntax.valid_syntax || self.sources.get(&path).map(String::as_str)!=Some(unit.original_syntax.unit.as_ref()) {
+                return Err("hash declaration syntax/source mismatch".into());
+            }
+            if indexes.insert(path,&unit.original_syntax).is_some(){return Err("duplicate original unit".into());}
+        }
+        if indexes.keys().ne(self.sources.keys()){return Err("hash original source census mismatch".into());}
+        let declaration = |path:&PathBuf,start:usize,end:usize,class:bool| -> Option<OriginalDeclarationId> {
+            let index=indexes.get(path)?;
+            let start=utf16_to_original_utf8(index.unit.as_ref(),start)?;
+            let end=utf16_to_original_utf8(index.unit.as_ref(),end)?;
+            let mut matching=index.named_declarations.iter().filter(|d|d.start==start&&d.end==end&&if class {
+                matches!(d.kind.as_str(),"class_declaration"|"record_declaration"|"enum_declaration")
+            }else{d.kind=="method_declaration"});
+            let result=matching.next()?.clone();
+            matching.next().is_none().then_some(result)
+        };
+        let mut outcomes=Vec::new();
+        for selected in &self.object_hash {
+            let Some(class)=declaration(&selected.source,selected.start_utf16,selected.end_utf16,true) else {continue};
+            let outcome=match selected.outcome.as_str(){
+                "OBJECT" if selected.method_owner=="java.lang.Object"&&selected.descriptor=="()int"=>VerifiedObjectHashDispatch::ObjectIdentity,
+                "SOURCE" if selected.descriptor=="()int"=>{
+                    let Some(method)=selected.method_source.as_ref().zip(selected.method_start_utf16).zip(selected.method_end_utf16)
+                        .and_then(|((path,start),end)|declaration(path,start,end,false)) else {continue};
+                    VerifiedObjectHashDispatch::Source{declaration:method}
+                },
+                _=>continue,
+            };
+            // Duplicated or conflicting observations never acquire authority.
+            if outcomes.iter().any(|(old,_,_,_)|old==&class){return Err("duplicate hash class observation".into());}
+            outcomes.push((class,selected.canonical_owner.clone(),selected.binary_owner.clone(),outcome));
+        }
+        self.validate_unchanged()?;
+        Ok(VerifiedObjectHashContext{environment:self.clone(),outcomes})
+    }
 }
 impl VerifiedObjectEqualsContext {
     pub(crate) fn dispatch_for_type(&self,ty:&crate::java_ir::TypeDecl)->Option<&VerifiedObjectEqualsDispatch>{
@@ -2071,6 +2160,38 @@ impl VerifiedObjectEqualsContext {
         if actual!=expected{return Err("equals original compilation source census/content mismatch".into());}Ok(())
     }
     pub(crate) fn dispatch_for(&self, names:&crate::java_ir::SourceTypeNames) -> Option<&VerifiedObjectEqualsDispatch> {
+        let origin=names.original_declaration.as_ref()?;
+        self.outcomes.iter().find(|(id,canonical,binary,_)|id==origin&&canonical==&names.canonical&&binary==&names.binary).map(|(_,_,_,outcome)|outcome)
+    }
+    pub(crate) fn same_universe(&self,other:&Self)->bool{self.environment.execution==other.environment.execution&&self.environment==other.environment}
+    pub(crate) fn source_method_matches(declaration:&OriginalDeclarationId,method:&crate::java_ir::MethodDecl)->bool{
+        method.original_type_context.as_ref().is_some_and(|index|index.named_declarations.iter().any(|d|d==declaration&&d.start==method.span.start()&&d.end==method.span.end()))
+    }
+}
+impl VerifiedObjectHashContext {
+    pub(crate) fn dispatch_for_type(&self,ty:&crate::java_ir::TypeDecl)->Option<&VerifiedObjectHashDispatch>{
+        let names=ty.source_names.as_ref()?;let origin=names.original_declaration.as_ref()?;
+        if origin.start!=ty.span.start()||origin.end!=ty.span.end(){return None;}
+        let matching_kind=matches!((ty.kind,origin.kind.as_str()),
+            (crate::java_ir::TypeKind::Class,"class_declaration")
+            |(crate::java_ir::TypeKind::Record,"record_declaration")
+            |(crate::java_ir::TypeKind::Enum,"enum_declaration"));
+        matching_kind.then(||self.dispatch_for(names)).flatten()
+    }
+    pub(crate) fn validate_companion_contexts(&self, facts: &crate::facts::FactSet) -> Result<(),String> {
+        if facts.original_object_equals_context.as_ref().is_some_and(|other| self.environment.execution != other.environment.execution || self.environment != other.environment)
+            || facts.original_anonymous_class_context.as_ref().is_some_and(|other| self.environment.execution != other.environment.execution || self.environment != other.environment)
+            || facts.original_raw_collection_context.as_ref().is_some_and(|other| self.environment.execution != other.environment.execution || self.environment != other.environment)
+        { return Err("hash authority cannot combine independently analyzed original universes".into()); }
+        Ok(())
+    }
+    pub fn validate_original_sources(&self,sources:&[&str])->Result<(),String>{
+        self.environment.validate_unchanged()?;
+        let mut actual=sources.to_vec();actual.sort_unstable();
+        let mut expected=self.environment.sources.values().map(String::as_str).collect::<Vec<_>>();expected.sort_unstable();
+        if actual!=expected{return Err("hash original compilation source census/content mismatch".into());}Ok(())
+    }
+    pub(crate) fn dispatch_for(&self, names:&crate::java_ir::SourceTypeNames) -> Option<&VerifiedObjectHashDispatch> {
         let origin=names.original_declaration.as_ref()?;
         self.outcomes.iter().find(|(id,canonical,binary,_)|id==origin&&canonical==&names.canonical&&binary==&names.binary).map(|(_,_,_,outcome)|outcome)
     }
@@ -3722,7 +3843,7 @@ mod source_type_observation_index_contracts {
             source_plan: None, observations: String::new(), input_bytes: BTreeMap::new(),
             sources: BTreeMap::from([(path.to_path_buf(), SOURCE.into())]), source_request_count: 1,
             bindings: vec![], type_bindings: types, formal_bindings: formals, hierarchy_bindings: vec![],
-            object_equals: vec![], anonymous_classes: vec![], initializer_scopes: vec![], initializer_types: vec![], initializer_binders:vec![],
+            object_equals: vec![], object_hash: vec![], anonymous_classes: vec![], initializer_scopes: vec![], initializer_types: vec![], initializer_binders:vec![],
         }
     }
     fn utf16(offset: usize) -> usize { SOURCE[..offset].encode_utf16().count() }
@@ -3946,3 +4067,35 @@ mod named_callable_local_type_selection_contracts {
 }
 
 pub(crate) fn bind_original_initializers_in_unit(program:&mut crate::java_ir::Program,unit:Option<&OriginalTypeSelectionUnit<'_>>,names:&std::collections::HashMap<String,Option<String>>)->Vec<String>{initializer_types::bind_initializers_in_unit(program,unit,names)}
+
+#[cfg(test)]
+mod owned_object_hash_tests {
+    use super::*;
+    #[test]
+    fn original_hash_dispatch_requires_exact_root_method_and_source_census() {
+        let root=std::env::temp_dir().join(format!("java2rust-owned-hash-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&root).unwrap();
+        let file=root.join("HashProof.java");let peer=root.join("Peer.java");
+        let source="class HashProof { static class Base { public int hashCode(){return 7;} } static class Child extends Base {} static class Typo {public int hash_code(){return 9;}} static class Overload {public static int hashCode(int ignored){return ignored;}} static class Plain {} static class Native extends java.util.ArrayList<Object> {} }";
+        std::fs::write(&file,source).unwrap();std::fs::write(&peer,"class Peer {}").unwrap();
+        let parsed=crate::parser::parse_java_source(source);let peer_parsed=crate::parser::parse_java_source("class Peer {}");
+        let environment=Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone(),peer.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("analysis")}).unwrap());
+        assert!(environment.object_hash_context(&[(file.clone(),&parsed)]).is_err());
+        assert!(environment.object_hash_context(&[(file.clone(),&parsed),(file.clone(),&parsed)]).is_err());
+        let context=environment.object_hash_context(&[(file.clone(),&parsed),(peer.clone(),&peer_parsed)]).unwrap();
+        let nested=|name:&str|parsed.program.types[0].members.iter().find_map(|member|match member{crate::java_ir::Member::Type(ty)if ty.name==name=>Some(ty),_=>None}).unwrap();
+        let base=nested("Base");let child=nested("Child");
+        let Some(VerifiedObjectHashDispatch::Source{declaration})=context.dispatch_for_type(child)else{panic!("actual inherited hash operation missing: {context:?}")};
+        let method=base.members.iter().find_map(|member|match member{crate::java_ir::Member::Method(method)=>Some(method),_=>None}).unwrap();
+        assert!(VerifiedObjectHashContext::source_method_matches(declaration,method));
+        for name in ["Typo","Overload","Plain"]{assert_eq!(context.dispatch_for_type(nested(name)),Some(&VerifiedObjectHashDispatch::ObjectIdentity),"{name}");}
+        assert!(context.dispatch_for_type(nested("Native")).is_none(),"non-SOURCE native override is not Object identity");
+        let mut moved=child.clone();moved.span=base.span;assert!(context.dispatch_for_type(&moved).is_none());
+        let mut renamed=child.source_names.as_ref().unwrap().clone();renamed.canonical="HashProof.Plain".into();assert!(context.dispatch_for(&renamed).is_none());
+        assert!(context.validate_original_sources(&[source,"class Peer {int changed;}"]).is_err());
+        let mut merged=crate::facts::FactSet::default();merged.original_object_hash_context=Some(context.clone());
+        let equals=environment.object_equals_context(&[(file,&parsed),(peer,&peer_parsed)]).unwrap();merged.original_object_equals_context=Some(equals);
+        assert!(context.validate_companion_contexts(&merged).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

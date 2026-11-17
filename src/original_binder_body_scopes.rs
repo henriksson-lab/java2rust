@@ -255,8 +255,7 @@ impl OriginalBinderBodyScopes {
             .extend(inventory.out.nominal.iter().cloned());
         inventory.trigger |= inventory.binders.iter().any(|n| {
             inventory.out.nominal.contains(n)
-                || n == "Object"
-                || crate::stdlib::boxed_primitive_type(n).is_some()
+                || crate::platform_type_parameter_requires_distinct_identity(n)
         });
         // Token names are reservation only. Carrying ancestor binder spellings
         // above conservatively detects a trigger, never supplies NAME proof.

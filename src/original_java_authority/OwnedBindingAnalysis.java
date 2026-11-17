@@ -411,6 +411,7 @@ public final class OwnedBindingAnalysis {
                 String relation=target.getKind()==ElementKind.INTERFACE?"EXTENDS":"IMPLEMENTS";
                 int ordinal=0;for(Tree written:node.getImplementsClause())emitHierarchyOwner(node,written,relation,ordinal++);
                 emitObjectEqualsDispatch(node,target);
+                emitObjectHashDispatch(node,target);
             }
             return super.visitClass(node,value);
         }
@@ -445,6 +446,39 @@ public final class OwnedBindingAnalysis {
                 } else outcome="OTHER";
             }
             record("OBJECT_EQUALS",unit.getSourceFile().toUri().toString(),Long.toString(start),Long.toString(end),
+                target.getQualifiedName().toString(),elements.getBinaryName(target).toString(),outcome,methodOwner,methodUri,methodStart,methodEnd,descriptor);
+        }
+        void emitObjectHashDispatch(ClassTree node, TypeElement target) {
+            long start=positions.getStartPosition(unit,node),end=positions.getEndPosition(unit,node);
+            if(start<0||end<0)return;
+            TypeElement object=elements.getTypeElement("java.lang.Object");
+            if(object==null||!elements.getModuleOf(object).getQualifiedName().contentEquals("java.base"))return;
+            ExecutableElement root=null;
+            for(Element element:object.getEnclosedElements())if(element instanceof ExecutableElement) {
+                ExecutableElement method=(ExecutableElement)element;
+                if(method.getSimpleName().contentEquals("hashCode")&&method.getParameters().isEmpty()
+                    &&method.getReturnType().getKind()==TypeKind.INT)root=method;
+            }
+            if(root==null)return;
+            List<ExecutableElement> selected=new ArrayList<>();
+            for(Element element:elements.getAllMembers(target))if(element instanceof ExecutableElement) {
+                ExecutableElement method=(ExecutableElement)element;
+                Element enclosing=method.getEnclosingElement();
+                if(!(enclosing instanceof TypeElement)||enclosing.getKind()==ElementKind.INTERFACE)continue;
+                if(method.equals(root)||elements.overrides(method,root,target))selected.add(method);
+            }
+            String outcome="UNKNOWN",methodOwner="",methodUri="",methodStart="",methodEnd="",descriptor="";
+            if(selected.size()==1) {
+                ExecutableElement method=selected.get(0);methodOwner=owner(method.getEnclosingElement());descriptor=types.erasure(method.asType()).toString();
+                TreePath path=trees.getPath(method);
+                if(method.equals(root))outcome="OBJECT";
+                else if(path!=null&&!method.getModifiers().contains(Modifier.ABSTRACT)) {
+                    CompilationUnitTree declarationUnit=path.getCompilationUnit();
+                    long a=positions.getStartPosition(declarationUnit,path.getLeaf()),b=positions.getEndPosition(declarationUnit,path.getLeaf());
+                    if(a>=0&&b>=0) {outcome="SOURCE";methodUri=declarationUnit.getSourceFile().toUri().toString();methodStart=Long.toString(a);methodEnd=Long.toString(b);}
+                } else outcome="OTHER";
+            }
+            record("OBJECT_HASH",unit.getSourceFile().toUri().toString(),Long.toString(start),Long.toString(end),
                 target.getQualifiedName().toString(),elements.getBinaryName(target).toString(),outcome,methodOwner,methodUri,methodStart,methodEnd,descriptor);
         }
         @Override public Void visitNewClass(NewClassTree node, Void value) {

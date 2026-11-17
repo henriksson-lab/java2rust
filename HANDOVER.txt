@@ -1,3 +1,30 @@
+CURRENT VERIFIED CHECKPOINT: native Properties/reference and cursor contracts (2026-11-17)
+Read docs/commons-cli-properties-checkpoint.txt first. Goal active and incomplete.
+Fresh all26 CLI generates without errors; Rust errors47->31, invalid files3->2,
+reachable no-op calls remain3. Full generated compilation/parity have NOT passed.
+Current60 focused contracts,35BIN tests,8actualJava/Rust fixture cases and9affected
+Numbers/RNG/CSV/array preservation checks PASS; Main cargo check PASS39.7s.
+All libtest hosts used RUST_MIN_STACK=8388608. No pinned Java/generated body edits.
+Production/full26 source: .tmp/a702-cli-properties-string-domain (actualOPT1 CLI7af396da...,
+pairedregularrlib2ece4ebd...; fullhashes in normal-r1/RESULT.json). Complete frozen
+pipeline execution view prevents using Main's old assembler with the new producer.
+Current tests/promoted source: .tmp/a704-cli-string-retention-test (source rows
+1fd5542861a4668fe63778810a4b08a42413b4dbe1d3552dced70f0150158734).
+A703/A704 only differ from A702 in one cfg(test) file; production/pipeline exact
+byte equivalence and actual rustc dependency exclusion independently verified.
+A7038-case actualparity andA70460/35/9 tests retain their real producer provenance;
+never relabel old artifacts as current builds. See doc/evidence equivalence receipts.
+Next actual31-error owner plan: .tmp/a702-cli-properties-string-domain/CONVERTER-NEXT-FAMILY-ACTUAL-PLAN.txt.
+Three legacy-parser Enumeration schemas remain, plus retained-list sort/JavaOption
+carrier/comparator/exception joins. Generic Converter/Supplier header+result ABI and
+nullable lazy defaults are the next major cross-function batch; Class/reflection and
+real native conversion backends remain distinct requirements. The premature Supplier
+unwrap is independently byte-identical on historical A693, not a new regression.
+Full CLI acceptance still required; other Commons libraries remain backlog.
+Use git HEAD for committed checkpoint; detailed continuation .tmp/HANDOVER-CLI-DELIVERY.txt.
+
+Earlier checkpoints follow.
+
 CURRENT VERIFIED CHECKPOINT: map defaults and checked Reader ingress (2026-11-17)
 Read docs/commons-cli-map-reader-checkpoint.txt first.
 Full CLI goal active and incomplete: fresh all26 diagnostic has 47 Rust errors,

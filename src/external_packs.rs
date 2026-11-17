@@ -32211,44 +32211,46 @@ pub fn java_platform_api_effect_for_receiver_with_arity(
             provenance: FactProvenance::BuiltinExternalModel,
         });
     }
-    if simple_receiver == "Properties" {
-        let (expected_args, role, return_type, receiver_mutability, nullability) = match method_name
-        {
-            "load" if matches_arg_count(1) => (
-                1,
-                ExternalApiRole::Mutator,
-                JavaType::Void,
-                ReceiverMutabilityFact::MutatesReceiver,
-                NullabilityState::DefinitelyNonNull,
-            ),
-            "getProperty" | "get_property" if matches_arg_count(1) => (
-                1,
-                ExternalApiRole::Getter,
-                JavaType::String,
-                ReceiverMutabilityFact::ReadOnly,
-                NullabilityState::MaybeNull,
-            ),
-            _ => return None,
-        };
-        return Some(ExternalApiEffectFact {
-            method_name: method_name.to_string(),
-            receiver_type: Some(receiver_type.to_string()),
-            arg_count: Some(expected_args),
-            parameter_patterns: None,
-            role,
-            receiver_mutability,
-            return_type: Some(return_type),
-            return_nullability: nullability,
-            thrown: if method_name == "load" {
-                vec![JavaType::Named {
-                    name: "IOException".to_string(),
-                    args: Vec::new(),
-                }]
-            } else {
-                Vec::new()
-            },
-            provenance: FactProvenance::BuiltinExternalModel,
-        });
+    if matches!(receiver_type, "Properties" | "java.util.Properties") {
+        let schema = [0, 1, 2].into_iter().filter(|arity| matches_arg_count(*arity)).find_map(|arity|
+            crate::native_properties_plan::logical_method_return_type(receiver_type, method_name, arity)
+                .map(|result| (arity, result)));
+        if let Some((arity, result)) = schema {
+            let nullable = crate::types::optional_element_type(&result).is_some();
+            let mutation = matches!(method_name, "put" | "setProperty" | "set_property" | "clear");
+            let mut thrown = Vec::new();
+            if matches!(method_name, "getProperty" | "get_property" | "put" | "setProperty" | "set_property" | "get" | "containsKey" | "contains_key") {
+                thrown.push(JavaType::Named { name: "NullPointerException".into(), args: vec![] });
+                // Modeled runtime callback completion, NOT a Java checked
+                // throws declaration. Match the existing Number ABI sentinel.
+                thrown.push(JavaType::Named { name: "JavaException".into(), args: vec![] });
+            } else if matches!(method_name, "propertyNames" | "property_names") {
+                thrown.push(JavaType::Named { name: "ClassCastException".into(), args: vec![] });
+            }
+            return Some(ExternalApiEffectFact {
+                method_name: method_name.into(), receiver_type: Some(receiver_type.into()),
+                arg_count: Some(arity), parameter_patterns: None,
+                role: if mutation { ExternalApiRole::Mutator } else if matches!(method_name,"containsKey"|"contains_key") {ExternalApiRole::BooleanGetter} else { ExternalApiRole::Getter },
+                receiver_mutability: if mutation { ReceiverMutabilityFact::MutatesReceiver } else { ReceiverMutabilityFact::ReadOnly },
+                return_type: Some(crate::types::without_nullable(&result).clone()),
+                return_nullability: if nullable { NullabilityState::MaybeNull } else { NullabilityState::DefinitelyNonNull },
+                thrown, provenance: FactProvenance::BuiltinExternalModel,
+            });
+        }
+        // Preserve the old load effect as descriptive legacy metadata only.
+        // The new owning carrier deliberately has no load implementation;
+        // its caller must surface that unfulfilled compatibility boundary.
+        if method_name == "load" && matches_arg_count(1) {
+            return Some(ExternalApiEffectFact {
+                method_name: method_name.into(), receiver_type: Some(receiver_type.into()), arg_count: Some(1),
+                parameter_patterns: None, role: ExternalApiRole::Mutator,
+                receiver_mutability: ReceiverMutabilityFact::MutatesReceiver,
+                return_type: Some(JavaType::Void), return_nullability: NullabilityState::DefinitelyNonNull,
+                thrown: vec![JavaType::Named { name: "IOException".into(), args: vec![] }],
+                provenance: FactProvenance::BuiltinExternalModel,
+            });
+        }
+        return None;
     }
     if matches!(simple_receiver, "ClassLoader" | "JavaLangClassLoader")
         && matches!(

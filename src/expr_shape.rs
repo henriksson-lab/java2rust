@@ -1855,12 +1855,96 @@ fn native_collection_cursor_factory_shape(expr:&Expr,env:&ShapeEnv,ctx:ExprShape
     let Expr::Call{receiver:Some(receiver),name,args,resolved,..}=expr else{return None;};
     if !(matches!(name.as_str(),"iterator")&&args.is_empty()
         || matches!(name.as_str(),"listIterator"|"list_iterator")&&args.len()<=1){return None;}
-    let facts=ctx.facts?;let representations=ctx.representations?;
-    if resolved.as_ref().is_some_and(|call|crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)){return None;}
     let parent=infer_expr_shape_with_context(receiver,env,ctx);
-    let crate::call_plan::CallTargetPlan::NativeCollectionMethod{method,..}=
-        crate::call_plan::plan_native_collection_receiver_call_for_type(receiver,name,Some(args),&parent.java_ty,env.type_env())? else{return None;};
-    crate::shape_projection::retained_native_collection_cursor_shape(&parent,method,facts,representations)
+    selected_native_collection_cursor_factory_shape(receiver,name,args,resolved.as_ref(),&parent,env,ctx)
+}
+
+// Both the READ preflight and ordinary native-call producer must use this
+// selected boundary. Otherwise a declined preflight can re-enter through
+// ordinary receiver inference and inherit a custom factory's source schema.
+fn selected_native_collection_cursor_factory_shape(
+    receiver:&Expr,name:&str,args:&[Expr],resolved:Option<&crate::java_ir::ResolvedCall>,
+    parent:&RustSlotShape,env:&ShapeEnv,ctx:ExprShapeContext<'_>,
+)->Option<RustSlotShape>{
+    use crate::facts::FactProvenance as P;
+    let facts=ctx.facts?;let representations=ctx.representations?;
+    if resolved.is_some_and(|call|crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),facts)){return None;}
+    let JavaType::Named{name:owner,..}=crate::types::without_nullable(&parent.java_ty)else{return None;};
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    if env.type_env().is_type_parameter_name(owner)
+        ||crate::call_plan::java_type_owner_is_parsed_source(owner,env.type_env(),facts)
+        ||!effective.allows_platform_hierarchy_fallback(owner)
+        ||crate::native_jdk_string::replacement_backend_selected(owner,&effective){return None;}
+    let owned_index;
+    let index=match ctx.external_index {Some(index)=>index,None=>{owned_index=facts.external_lookup_index();&owned_index}};
+    let overriding=|provenance|matches!(provenance,P::UserOverride|P::ExternalLibraryPack|P::ParsedSource);
+    if crate::call_plan::facade_abi_for_receiver_call(receiver,name,args,facts,index,env.type_env())
+        .is_some_and(|row|overriding(row.provenance)){return None;}
+    let arg_types=args.iter().map(|arg|infer_expr_type(arg,env.type_env())).collect::<Vec<_>>();
+    if facts.external_rust_result_for_receiver(Some(owner),name,Some(args.len())).is_some_and(|row|overriding(row.provenance))
+        ||facts.external_rust_return_type_for_receiver(Some(owner),name,Some(args.len())).is_some_and(|row|overriding(row.provenance))
+        ||facts.external_crate_api_mapping_for_receiver(owner,name,Some(args.len())).is_some_and(|row|overriding(row.provenance))
+        ||facts.external_api_effect_for_call(Some(owner),name,&arg_types).is_some_and(|row|overriding(row.provenance)){return None;}
+    let crate::call_plan::CallExprPlan::Target(crate::call_plan::CallTargetPlan::NativeCollectionMethod{method,..})=
+        crate::call_plan::plan_call_expr_with_external_index(Some(receiver),name,args,resolved,facts,index,env.type_env()) else{return None;};
+    crate::shape_projection::retained_native_collection_cursor_shape(parent,method,facts,representations)
+}
+
+/// Selected native cursor READ identity. Enumeration is a fixed JDK read
+/// protocol too; its successful value is its actual stored child, not a fresh
+/// Object inferred from an existential Java declaration.
+pub(crate) fn native_cursor_read_child_for_type(
+    receiver: &Expr, name: &str, args: &[Expr], resolved: Option<&crate::java_ir::ResolvedCall>,
+    receiver_ty: &JavaType, types: &TypeEnv, facts: &FactSet,
+) -> Option<JavaType> {
+    use crate::facts::FactProvenance as P;
+    if !args.is_empty() { return None; }
+    let JavaType::Named { name: owner, args: children } = crate::types::without_nullable(receiver_ty) else { return None; };
+    let family = match owner.as_str() {
+        "Iterator" | "java.util.Iterator" | "JavaIterator" => "java.util.Iterator",
+        "ListIterator" | "java.util.ListIterator" | "JavaListIterator" => "java.util.ListIterator",
+        "Enumeration" | "java.util.Enumeration" => "java.util.Enumeration",
+        _ => return None,
+    };
+    let selected = types.static_type_alias(owner).unwrap_or(owner);
+    let same_family = |candidate: &str| match family {
+        "java.util.Iterator" => matches!(candidate,"Iterator"|"java.util.Iterator"|"JavaIterator"),
+        "java.util.ListIterator" => matches!(candidate,"ListIterator"|"java.util.ListIterator"|"JavaListIterator"|"Iterator"|"java.util.Iterator"),
+        _ => matches!(candidate,"Enumeration"|"java.util.Enumeration"),
+    };
+    if children.len()!=1 || !same_family(selected) || types.is_type_parameter_name(owner)
+        || types.local_type_prefix_blocks(owner.split('.').next().unwrap_or(owner))
+        || crate::call_plan::java_type_owner_is_parsed_source(owner,types,facts)
+        || resolved.is_some_and(|call|call.kind!=crate::java_ir::CallKind::Instance
+            || !same_family(&call.declaring_type)
+            || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,types,facts))
+    { return None; }
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    let override_fact=|p|matches!(p,P::UserOverride|P::ExternalLibraryPack|P::ParsedSource);
+    for owner in [owner.as_str(),family] {
+        if !effective.allows_platform_hierarchy_fallback(owner)
+            || crate::native_jdk_string::replacement_backend_selected(owner,&effective)
+            || facts.facade_abi_for_external_call(owner,name,0,&[]).is_some_and(|row|override_fact(row.provenance))
+            || facts.external_rust_result_for_receiver(Some(owner),name,Some(0)).is_some_and(|row|override_fact(row.provenance))
+            || facts.external_rust_return_type_for_receiver(Some(owner),name,Some(0)).is_some_and(|row|override_fact(row.provenance))
+            || facts.external_crate_api_mapping_for_receiver(owner,name,Some(0)).is_some_and(|row|override_fact(row.provenance))
+            || facts.external_api_effect_for_call(Some(owner),name,&[]).is_some_and(|row|override_fact(row.provenance))
+        { return None; }
+    }
+    let index=facts.external_lookup_index();
+    if crate::call_plan::facade_abi_for_receiver_call(receiver,name,args,facts,&index,types)
+        .is_some_and(|row|override_fact(row.provenance)) { return None; }
+    if family=="java.util.Enumeration" {
+        if !matches!(name,"nextElement"|"next_element") { return None; }
+        let read = crate::types::generic_read_type_preserving_optional(&children[0]);
+        let nullable = crate::types::nullable_element_type(&read);
+        let required = nullable.as_ref().unwrap_or(&read);
+        let read = if matches!(required,JavaType::Wildcard(None)|JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_)))) {
+            JavaType::Named{name:"java.lang.Object".into(),args:vec![]}
+        } else { required.clone() };
+        return Some(if nullable.is_some(){crate::types::nullable_java_type(read)}else{read});
+    }
+    crate::call_plan::native_cursor_returned_child(receiver_ty,name,0,types,facts)
 }
 
 /// Physical result of selected native protocols whose getter discharges its
@@ -1891,8 +1975,8 @@ pub(crate) fn native_stored_call_result_shape(
         .unwrap_or_else(|| infer_expr_type(receiver, env.type_env()));
     let effective = crate::effective_facts::EffectiveFacts::new(facts);
     if materialized.is_none() && effective.parsed_source_controls_native_carrier(&nominal) { return None; }
-    let cursor = crate::call_plan::native_cursor_returned_child(
-        &nominal, name, args.len(), env.type_env(), facts,
+    let cursor = native_cursor_read_child_for_type(receiver, name, args, resolved.as_ref(),
+        &nominal, env.type_env(), facts,
     ).is_some();
     let collection = crate::call_plan::plan_native_collection_receiver_call_for_type(
         receiver, name, Some(args), &nominal, env.type_env(),
@@ -1902,12 +1986,15 @@ pub(crate) fn native_stored_call_result_shape(
     if !cursor && !collection { return None; }
     let representations = ctx.representations?;
     let parent = materialized.unwrap_or_else(|| infer_expr_shape_with_context(receiver, env, ctx));
-    if crate::call_plan::native_cursor_returned_child(
-        &parent.java_ty, name, args.len(), env.type_env(), facts,
-    ).is_some() {
+    if let Some(read) = native_cursor_read_child_for_type(receiver, name, args, resolved.as_ref(),
+        &parent.java_ty, env.type_env(), facts,
+    ) {
         let mut child = crate::shape_projection::native_collection_stored_child_shape(
             &parent, 0, facts, representations,
         )?;
+        if matches!(crate::types::without_nullable(&child.java_ty),JavaType::Wildcard(None)|JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_)))) {
+            child.java_ty = read;
+        }
         child.ownership = crate::slot_shape::OwnershipShape::Owned;
         child.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
         return Some(child);
@@ -3145,10 +3232,12 @@ fn native_java_call_expr_shape(
 
     if let crate::call_plan::CallTargetPlan::NativeCollectionMethod { receiver, method, .. } = &target
         && matches!(method, crate::call_plan::NativeCollectionMethod::Iterator | crate::call_plan::NativeCollectionMethod::ListIterator)
-        && let Some(representations)=ctx.representations
+        && ctx.representations.is_some()
     {
         let parent=infer_expr_shape_with_context_and_external_index(receiver,env,ctx,external_index);
-        if let Some(cursor)=crate::shape_projection::retained_native_collection_cursor_shape(&parent,*method,facts,representations){return Some(cursor);}
+        // Do not fall through to a generic collection result after declining
+        // its selected factory boundary; that would mint the same false ABI.
+        return selected_native_collection_cursor_factory_shape(receiver,name,args,resolved,&parent,env,ctx);
     }
     if let crate::call_plan::CallTargetPlan::NativeCollectionMethod {
         receiver, method, ..

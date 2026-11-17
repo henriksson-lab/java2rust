@@ -1,0 +1,87 @@
+Current checkpoint: Apache Commons CLI Properties and reference contracts, 2026-11-17
+
+The CLI delivery goal remains active and incomplete. Fresh untouched full26
+production translation has zero generation/parse failures and 31 Rust errors,
+down from 47 at the preceding committed map/Reader checkpoint. Invalid-pattern
+files decreased from three to two; three reachable no-op calls remain. Scanner
+zeros do not establish backend support: explicit unsupported reference/SAM
+operations remain among the Rust errors. Full generated compilation and whole
+CLI Java/Rust parity have NOT passed.
+
+The general translator/runtime changes introduce an owning native Properties
+backend for selected constructors/defaults, getProperty overloads, Object
+put/get/setProperty/containsKey, size/clear and propertyNames. Local and Sync
+headers are separate allocations; retained defaults preserve the original
+header and live state. Stored values retain canonical Object headers, including
+non-String values. Operations check hash/equals failures before mutation and
+release payload guards before user callbacks. Enumeration validates names at
+construction, snapshots keys and preserves shared cursor progress.
+
+Original Java Object.hashCode authority now travels independently of equals
+through verified declaration/census receipts and the actual emitted outer
+companion. Typed key operations preserve original identity and checked effects;
+no generic payload Clone or raw method-name authority is substituted. Native
+String/Integer factories publish both operation capabilities. Unknown erased
+key capability is not turned into Java null or an invented hash.
+
+Generic cursor reads preserve the actual stored header while retaining the
+logical wildcard. Native Object append handles null and checked virtual display.
+SOURCE List stores record genuine producer and retention demands at the real
+stored child, independently of canonical-copy authority. Fresh construction
+creates an owning header once; there is no payload clone or local-to-Sync
+promotion. Selected source/provider/backend boundaries remain explicit.
+
+Solved canonical Object locals survive both initializer-refinement passes.
+Qualified original String locals and Properties result publication retain the
+actual header, null shell and complete solved allocation domain. Exact native
+Enumeration rendering preserves its canonical child and separate optional
+cursor shell. The assembler shares one complete producer-owned Properties and
+iterator kernel, including private state and public status/adapter types.
+
+Verification evidence is deliberately attributed to its real source snapshot:
+- A702 is the production/full26 source and authenticated OPT1 producer.
+- A703 differs only in a cfg(test) regression recipe and passes eight actual
+  independent original-Java/generated-Rust cases across five integration hosts.
+- A704 differs only in that same cfg(test) file, adding real selected
+  StringBuilder retention calls so the domain regression requires nonzero
+  actual allocation requirements. Production and pipeline bytes match A702.
+  Independent full-file/mode and rustc dependency checks bind this equivalence.
+- A704 passes all 60 focused contracts, all 35 BIN contracts and all nine
+  affected Numbers/RNG/CSV/array preservation checks across five entire hosts.
+- Main cargo check --offline --locked --lib --bin new-java2rust passes after
+  exact 22-update/23-addition source promotion. All standalone hosts ran with
+  RUST_MIN_STACK=8388608. All recorded children were terminal and reaped.
+
+The full26 runner uses a byte-identical frozen execution view and one guarded
+link to the original checkout. It cannot silently mix a newer translator with
+Main's older assembly script. The complete 26-file/dependency/resource census,
+original javac, exact pinned source and JDK guards, actual CLI/regular-rlib roles,
+terminal child reaping and before/after source checks are retained in evidence.
+
+Full26 evidence: .tmp/a702-cli-properties-string-domain/BASELINE-RESULT.json
+Full26 frozen source rows: 876df9ef3e98cc82e5addfe85fa75a6c99c4e069506d1e5be79f1487c93adf97
+Actual OPT1 CLI: /data/henriksson/github/claude/new_java2rust/.tmp/a702-cli-properties-string-domain/normal-target/debug/new-java2rust
+SHA256 7af396da652fa67d3cd43d50960f72a0c5438469fb7e8f0bf65b27ac4011bd81
+Paired regular rlib: /data/henriksson/github/claude/new_java2rust/.tmp/a702-cli-properties-string-domain/normal-target/debug/libnew_java2rust.rlib
+SHA256 2ece4ebde9390e63cef4ce040bacc0f80eb061a223eb755fa8a7f174448acd64
+Behavioral parity: .tmp/a703-cli-string-domain-regression/production-r1/RESULT.json
+Focused/preservation: .tmp/a704-cli-string-retention-test
+Independent source equivalence: .tmp/a704-independent-test-review/RESULT.json
+
+Acceptance gaps remain. Three old parser Enumeration consumer schemas still
+need joining; retained-list sort, JavaOption payload/header transport and source
+comparator equality remain. The next major coherent batch is original generic
+Converter/Supplier header and result transport, preserving nullable lazy defaults
+and performing concrete casts at Java's use site outside ParseException wrapping.
+Actual Class/reflection, Date/Path/URL backends and exception-carrier joins are
+separate requirements. See A702/CONVERTER-NEXT-FAMILY-ACTUAL-PLAN.txt and its
+31-error owner inventory; the nullable Supplier defect is independently proven
+byte-identical on the old A693 producer, not a new checkpoint regression.
+
+This checkpoint does not establish arbitrary dynamic Object-key ingress,
+Properties subclass/default virtual dispatch, structural callback mutation or
+concurrent ordering, or load/store/XML support. A separate direct-nested nullable
+argument compatibility-resolver counterexample is retained under A702; the
+String-local domain test does not prove that seam. Original Apache inputs and
+generated bodies were never edited. Broader historical tests are not adopted
+as current passes; other Commons libraries remain backlog.

@@ -508,6 +508,11 @@ fn project_binders(
 }
 
 pub(crate) fn native_argument_allocation_target(ty: &JavaType, path: &[usize]) -> bool {
+    // Structural eligibility only. Actual default-owner/source/binder/provider
+    // admission is checked at usage and installed signature endpoint census.
+    // Fixed Properties entries are not Java generic storage children.
+    if path.is_empty() && matches!(crate::types::without_nullable(ty),JavaType::Named{name,args}
+        if args.is_empty()&&matches!(name.as_str(),"Properties"|"java.util.Properties")){return true;}
     RustSlotShape::native_child_type_at_path(ty, path).is_some_and(|ty| {
         let ty = crate::types::optional_element_type(&ty).unwrap_or(ty);
         matches!(ty, JavaType::Array(_))

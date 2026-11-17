@@ -3104,6 +3104,11 @@ RUST
       >> "$shared_support_path" || exit 1
   fi
   printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nFile\nURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
+  # The checked iterator export owns its complete nominal group. Its public
+  # status enum must not survive in a module and be reexported over the same
+  # crate-root definition; the private state and adapter have the same owner.
+  printf '%s\n' JavaIteratorRemoveStatus JavaIteratorState JavaIteratorSpliterator \
+    >> "$shared_support_types_path"
 fi
 
 if grep -R -q 'java_is_serializable' "$generated_dir"; then
@@ -3132,6 +3137,30 @@ pub type OrgBroadinstituteHellbenderUtilsReadSAMRecordToGATKReadAdapter = SAMRec
 
 RUST
   printf "OrgBroadinstituteHellbenderUtilsReadReadUtils\nOrgBroadinstituteHellbenderUtilsReadSAMRecordToGATKReadAdapter\n" >> "$shared_support_types_path"
+fi
+
+# Properties is one producer-owned nominal kernel across source modules.
+# Seed independently of IO: constructor/signature-only support has the same
+# private core, state, Object operations and Enumeration dependencies.
+if grep -R -q '^pub struct JavaPropertiesObjectKey<O>' "$generated_dir"; then
+  properties_runtime_path="$out_dir/producer-runtime-checked-properties.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    checked-properties "$properties_runtime_path" > /dev/null || exit 1
+  # Only byte-identical producer support is an interchangeable complete group.
+  if ! python3 - "$shared_support_path" "$properties_runtime_path" <<'PYPROPERTIES'
+from pathlib import Path
+import sys
+shared=Path(sys.argv[1]);kernel=Path(sys.argv[2]).read_text().strip()
+raise SystemExit(0 if shared.exists() and kernel in shared.read_text() else 1)
+PYPROPERTIES
+  then
+    cat "$properties_runtime_path" >> "$shared_support_path"
+  fi
+  printf '%s\n' JavaPropertiesObjectKey JavaProperties JavaSyncProperties JavaPropertiesReadView \
+    JavaPropertiesStoredObject JavaPropertiesEntry JavaPropertiesState JavaLocalPropertiesCore \
+    JavaSyncPropertiesCore JavaPropertiesReadOriginal JavaPropertiesStorage \
+    java_properties_null java_properties_string java_properties_find java_properties_get \
+    java_properties_put java_properties_merge_names >> "$shared_support_types_path"
 fi
 
 raw_generated_backup_dir="$out_dir/generated-raw-before-support-strip"

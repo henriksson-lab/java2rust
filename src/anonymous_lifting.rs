@@ -54,6 +54,7 @@ impl AnonymousTypeOrigin {
     pub(crate) fn lexical_static_fields(&self)->&[AnonymousLexicalStaticField]{&self.lexical_static_fields}
     pub(crate) fn lexical_static_field(&self,name:&str)->Option<&AnonymousLexicalStaticField>{self.lexical_static_fields.iter().find(|field|field.name==name)}
     pub(crate) fn equals_dispatch(&self)->Option<&crate::original_java_authority::VerifiedObjectEqualsDispatch>{self.verified.equals_dispatch()}
+    pub(crate) fn hash_dispatch(&self)->Option<&crate::original_java_authority::VerifiedObjectHashDispatch>{self.verified.hash_dispatch()}
     /// Original declaration attribution only; actual current body/ABI and
     /// post-emission inventory are additional factory-publication gates.
     pub(crate) fn original_method(&self,method:&MethodDecl)->bool{

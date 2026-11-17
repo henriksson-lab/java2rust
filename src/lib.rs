@@ -32,6 +32,7 @@ pub enum RuntimeSupport {
     LosslessJavaText,
     CheckedIterator,
     CheckedEnumeration,
+    CheckedProperties,
     JavaPathArgument,
 }
 
@@ -42,6 +43,7 @@ impl RuntimeSupport {
             "lossless-java-text" => Some(Self::LosslessJavaText),
             "checked-iterator" => Some(Self::CheckedIterator),
             "checked-enumeration" => Some(Self::CheckedEnumeration),
+            "checked-properties" => Some(Self::CheckedProperties),
             "java-path-argument" => Some(Self::JavaPathArgument),
             _ => None,
         }
@@ -53,6 +55,7 @@ impl RuntimeSupport {
             Self::LosslessJavaText => stdlib::java_utf16_string_support_item(),
             Self::CheckedIterator => stdlib::java_iterator_runtime_support_item(),
             Self::CheckedEnumeration => stdlib::java_enumeration_runtime_support_item(),
+            Self::CheckedProperties => stdlib::java_properties_runtime_support_item(),
             Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").to_string()),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
@@ -86,6 +89,8 @@ mod inherited_members;
 mod inner_class_capture;
 mod item_assembly;
 mod java_append_plan;
+mod native_properties_plan;
+mod native_properties_storage;
 mod java_sequence_plan;
 mod instantiated_native_ancestry;
 mod java_spliterator_plan;
@@ -616,6 +621,11 @@ fn translate_source_with_facts_and_optional_original_type_context(
         let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
         return Translation{rust:String::new(),diagnostics};
     }
+    if let Some(context)=&external_facts.original_object_hash_context
+        && let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&[source])) {
+        let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);
+        return Translation{rust:String::new(),diagnostics};
+    }
     let mut parsed = parser::parse_java_source(source);
     let type_census = match original_string_type_binding::bind_raw_units_with_receipt_and_original_type_context(&mut [(&mut parsed.program, source)], original_type_context_binding(original_type_binding)) {
         Ok(receipt) => receipt,
@@ -774,6 +784,10 @@ fn translate_source_with_context_sources_and_summary_sources_and_optional_origin
     if let Some(context)=&external_facts.original_object_equals_context {
         let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
+    }
+    if let Some(context)=&external_facts.original_object_hash_context {
+        let sources=std::iter::once(source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason);return Translation{rust:String::new(),diagnostics};}
     }
     let mut parsed = parser::parse_java_source(source);
     let mut summary_program = Program::default();
@@ -1014,6 +1028,13 @@ fn translate_batch_sources_with_context_sources_summary_sources_options_and_opti
     if let Some(context)=&external_facts.original_object_equals_context {
         let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
         if let Err(reason)=context.validate_original_sources(&sources){
+            let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
+            return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
+        }
+    }
+    if let Some(context)=&external_facts.original_object_hash_context {
+        let sources=primary_sources.iter().map(BatchSource::source).chain(context_sources.iter().map(String::as_str)).chain(summary_sources.iter().map(String::as_str)).collect::<Vec<_>>();
+        if let Err(reason)=context.validate_companion_contexts(external_facts).and_then(|_|context.validate_original_sources(&sources)){
             let translations=primary_sources.iter().map(|source|{let mut diagnostics=DiagnosticBag::new();diagnostics.error("original_java_authority_mismatch",reason.clone());BatchTranslation::new(source.path().to_owned(),String::new(),diagnostics)}).collect();
             return BatchTranslationReport{translations,timings:Default::default(),analysis_profile:Default::default(),events:Vec::new()};
         }
@@ -3121,7 +3142,7 @@ fn prepare_program_after_parse_with_scopes(
 /// binder-aware alpha-renaming before resolution so all later plans agree,
 /// without changing qualified references to the actual platform classes.
 fn platform_type_parameter_requires_distinct_identity(name:&str)->bool{
-    stdlib::boxed_primitive_type(name).is_some()||name=="Object"
+    stdlib::boxed_primitive_type(name).is_some()||matches!(name,"Object"|"Properties")
 }
 
 fn unique_callable_type_param_name(original: &str, scope: &str, used: &BTreeSet<String>) -> String {
