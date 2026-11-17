@@ -17827,47 +17827,57 @@ impl JavaSyncErasedReference {
 "# } else { "" };
     // This exact runtime endpoint owns a real immutable numeric header.
     // Publication is typed, not an arbitrary Rust-value equals capability.
-    let object_integer_equals_factory = r#"
-impl JavaErasedValue {
-    pub fn from_java_boxed_integer_with_object_equals(original: JavaBoxedInteger) -> Self {
-        let operation_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
-        let hash_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+    // Closed native endpoints: every wrapper already owns its immutable
+    // original Arc header. Publishing equals/hash copies only that header;
+    // arbitrary Rust Clone implementations never grant this capability.
+    let object_numeric_equals_factory = [
+        ("JavaBoxedByte", "byte"),
+        ("JavaBoxedShort", "short"),
+        ("JavaBoxedInteger", "integer"),
+        ("JavaBoxedLong", "long"),
+        ("JavaBoxedFloat", "float"),
+        ("JavaBoxedDouble", "double"),
+    ].into_iter().map(|(wrapper, suffix)| format!(r#"
+impl JavaErasedValue {{
+    pub fn from_java_boxed_{suffix}_with_object_equals(original: {wrapper}) -> Self {{
+        let operation_original = <{wrapper} as std::clone::Clone>::clone(&original);
+        let hash_original = <{wrapper} as std::clone::Clone>::clone(&original);
         Self::from_native_reference(original)
-            .with_synchronized_java_canonical_object_equals_projection(move || {
-                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&operation_original);
+            .with_synchronized_java_canonical_object_equals_projection(move || {{
+                let original = <{wrapper} as std::clone::Clone>::clone(&operation_original);
                 // Invoke the native wrapper operation, not the canonical
                 // header whose projection would recursively invoke itself.
-                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {{
                     java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any))
-                })) as Box<dyn JavaCanonicalObjectEquals>
-            })
-            .with_synchronized_java_canonical_object_hash_projection(move || {
-                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&hash_original);
+                }})) as Box<dyn JavaCanonicalObjectEquals>
+            }})
+            .with_synchronized_java_canonical_object_hash_projection(move || {{
+                let original = <{wrapper} as std::clone::Clone>::clone(&hash_original);
                 Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
-            })
-    }
-}
-impl JavaSyncErasedReference {
-    pub fn from_java_boxed_integer_with_object_equals(original: JavaBoxedInteger) -> Self {
-        let operation_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
-        let hash_original = <JavaBoxedInteger as std::clone::Clone>::clone(&original);
+            }})
+    }}
+}}
+impl JavaSyncErasedReference {{
+    pub fn from_java_boxed_{suffix}_with_object_equals(original: {wrapper}) -> Self {{
+        let operation_original = <{wrapper} as std::clone::Clone>::clone(&original);
+        let hash_original = <{wrapper} as std::clone::Clone>::clone(&original);
         Self::from_native_reference(original)
-            .with_java_canonical_object_equals_projection(move || {
-                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&operation_original);
+            .with_java_canonical_object_equals_projection(move || {{
+                let original = <{wrapper} as std::clone::Clone>::clone(&operation_original);
                 // Invoke the native wrapper operation, not the canonical
                 // header whose projection would recursively invoke itself.
-                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {
+                Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other: Option<&JavaErasedValue>| {{
                     java_erased_any_equals_result(&original, other.map(|value| value as &dyn std::any::Any))
-                })) as Box<dyn JavaCanonicalObjectEquals>
-            })
-            .with_java_canonical_object_hash_projection(move || {
-                let original = <JavaBoxedInteger as std::clone::Clone>::clone(&hash_original);
+                }})) as Box<dyn JavaCanonicalObjectEquals>
+            }})
+            .with_java_canonical_object_hash_projection(move || {{
+                let original = <{wrapper} as std::clone::Clone>::clone(&hash_original);
                 Box::new(JavaCanonicalObjectHashOperation::from_fn(move || JavaHashCode::java_hash_code_result(&original))) as Box<dyn JavaCanonicalObjectHash>
-            })
-    }
-}
+            }})
+    }}
+}}
 
-"#;
+"#)).collect::<String>();
     let reference_array_support = concat!(
         include_str!("java_erased_storage.rs"),
         "\n",
@@ -18427,7 +18437,7 @@ pub fn java_retarget_erased_generic_value<
 
 {object_string_result_protocol}
 {object_string_equals_factory}
-{object_integer_equals_factory}
+{object_numeric_equals_factory}
 
 pub fn java_erased_object_to_string_result<T: std::any::Any>(value: &T) -> Result<{object_string_value_type}, JavaException> {{
     java_erased_any_to_string_result(value)
@@ -51847,3 +51857,7 @@ mod retained_list_sort_runtime_contracts;
 #[cfg(test)]
 #[path = "source_equals_registry_tests.rs"]
 mod source_equals_emission_registry_contracts;
+
+#[cfg(test)]
+#[path = "native_numeric_erasure_factory_tests.rs"]
+mod native_numeric_erasure_factory_contracts;

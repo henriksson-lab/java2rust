@@ -706,7 +706,7 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
                 *sync,
             )
         }
-        (_, DispatchShape::BoxedDynTrait { trait_name }) if matches!(nominal_dispatch_type(&shape.java_ty), JavaType::Named { args, .. } if !args.is_empty()) => {
+        (_, DispatchShape::BoxedDynTrait { trait_name }) if matches!(nominal_dispatch_type(&shape.java_ty), JavaType::Named { name, args } if !args.is_empty() || representations.source_producer_declaration_for_name(name, facts).is_some()) => {
             rust_boxed_dyn_trait_type(parameterized_dyn_trait_path(
                 trait_name,
                 &shape.java_ty,
@@ -714,7 +714,7 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
                 representations,
             ))
         }
-        (_, DispatchShape::DynTrait { trait_name }) if matches!(nominal_dispatch_type(&shape.java_ty), JavaType::Named { args, .. } if !args.is_empty()) => {
+        (_, DispatchShape::DynTrait { trait_name }) if matches!(nominal_dispatch_type(&shape.java_ty), JavaType::Named { name, args } if !args.is_empty() || representations.source_producer_declaration_for_name(name, facts).is_some()) => {
             RustType::DynTrait(parameterized_dyn_trait_path(
                 trait_name,
                 &shape.java_ty,
@@ -4302,6 +4302,13 @@ pub(crate) fn parameterized_dyn_trait_path(
         return trait_path;
     };
     if args.is_empty() {
+        if let Some(proof) = representations.source_producer_declaration_for_name(name, facts.base_facts()) {
+            let roles = proof.roles();
+            let arguments = (0..proof.declaration().type_params.len()).map(|index|
+                if index == roles.result_parameter { "JavaErasedValue" } else { "JavaException" }
+            ).collect::<Vec<_>>().join(", ");
+            return format!("{trait_path}<{arguments}>");
+        }
         return trait_path;
     }
     let args = args
@@ -4343,6 +4350,11 @@ pub(crate) fn rust_type_for_source_generic_argument(
     facts: &EffectiveFacts<'_>,
     representations: &RepresentationPlan,
 ) -> RustType {
+    if let Some(proof) = representations.source_producer_declaration_for_name(owner, facts.base_facts()) {
+        let contract = proof.roles();
+        if index == contract.result_parameter { return RustType::Named("JavaErasedValue".into()); }
+        if contract.effect_parameters.contains(&index) { return RustType::Named("JavaException".into()); }
+    }
     if let Some(contract) = representations.producer_erasure_contract_for_name(owner) {
         if index == contract.result_parameter && matches!(java_ty, JavaType::Wildcard(None)) {
             return RustType::Named("JavaErasedValue".to_string());

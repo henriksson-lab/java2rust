@@ -36,7 +36,7 @@ pub(crate) fn take_simple_name_catalog_scan_count() -> usize {
     SIMPLE_NAME_CATALOG_SCANS.with(|count| count.replace(0))
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RepresentationPlan {
     source_class_views: BTreeMap<String, crate::source_class_views::ClassViewLayout>,
     /// Exact canonical/binary source aliases name the emitted declaration.
@@ -90,6 +90,7 @@ pub struct RepresentationPlan {
     /// Binder roles for open, fixed-input source producer interfaces. Keeping
     /// effect binders distinct prevents inventing value operations on throws E.
     producer_erasure_contracts: HashMap<String, crate::source_callback_erasure::ProducerErasureContract>,
+    source_producer_declarations: HashMap<String, crate::source_callback_erasure::SourceProducerDeclaration>,
     /// A source `java.util.Map.Entry` implementation needs a virtual value
     /// carrier; tuple snapshots cannot retain its override or shared state.
     source_map_entry_value_carrier: bool,
@@ -375,6 +376,13 @@ pub(crate) fn plan_representations_with_prepared_source_aliases(
                 .and_modify(|old| *old = None).or_insert(identity);
         }
     }
+    // Only the exact prepared SOURCE namespace can publish the new typed/raw
+    // producer role projection. Legacy raw classifiers remain separate.
+    plan.source_producer_declarations = all_types(program).into_iter().filter_map(|ty| {
+        plan.current_source_owner_in_program(&ty.name, facts, program)?;
+        let proof = crate::source_callback_erasure::SourceProducerDeclaration::capture(program, ty)?;
+        Some((ty.name.clone(), proof))
+    }).collect();
     plan.source_class_views = crate::source_class_views::seed(program, facts, &plan);
     plan
 }
@@ -2481,10 +2489,44 @@ impl RepresentationPlan {
         self.producer_erasure_contracts.get(declaration.java_name())
     }
 
+    /// Renderer query on the immutable prepared plan. Consumers with a current
+    /// AST must additionally use source_producer_declaration below.
+    pub(crate) fn source_producer_declaration_for_name(
+        &self, name: &str, facts: &FactSet,
+    ) -> Option<&crate::source_callback_erasure::SourceProducerDeclaration> {
+        let owner = self.current_parsed_source_owner_with_facts(name, facts)?;
+        let proof = self.source_producer_declarations.get(owner)?;
+        if self.prepared_source_aliases.iter().any(|(alias, selected)| selected.as_deref() == Some(owner)
+            && source_owner_spelling_has_selected_override(alias, owner, facts)) { return None; }
+        self.matches_current_source_identity(proof.declaration(), facts).then_some(proof)
+    }
+
+    pub(crate) fn source_producer_declaration(
+        &self, interface: &TypeDecl, program: &Program, facts: &FactSet,
+    ) -> Option<&crate::source_callback_erasure::SourceProducerDeclaration> {
+        let owner = self.current_source_owner_in_program(&interface.name, facts, program)?;
+        let mut current = all_types(program).into_iter().filter(|ty| ty.name == owner);
+        let declaration = current.next()?;
+        if current.next().is_some() || declaration != interface { return None; }
+        let proof = self.source_producer_declaration_for_name(&interface.name, facts)?;
+        proof.matches_current(declaration).then_some(proof)
+    }
+
+    /// Immutable physical transport classification, never permission to copy
+    /// or construct a callback. Current declaration/signature proof is separate.
+    pub(crate) fn has_source_producer_result_transport(&self, ty: &JavaType) -> bool {
+        let JavaType::Named { name, args } = ty else { return false; };
+        self.prepared_source_aliases.get(name).and_then(Option::as_deref)
+            .and_then(|owner| self.source_producer_declarations.get(owner))
+            .is_some_and(|proof| args.is_empty()
+                || args.len() == proof.declaration().type_params.len())
+    }
+
     pub(crate) fn uses_erased_producer_result(&self, ty: &JavaType) -> bool {
         let JavaType::Named { name, args } = ty else {
             return false;
         };
+        if self.has_source_producer_result_transport(ty) { return true; }
         self.producer_erasure_contract_for_name(name)
             .is_some_and(|contract| {
                 matches!(
@@ -7417,3 +7459,7 @@ mod covariant_parent_view_contracts;
 #[cfg(test)]
 #[path = "representation_owned_hierarchy_tests.rs"]
 mod owned_hierarchy_contracts;
+
+#[cfg(test)]
+#[path = "source_producer_declaration_tests.rs"]
+mod source_producer_declaration_contracts;

@@ -3908,7 +3908,10 @@ fn lower_type(
     if let Some(item) = source_map_entry_adapter_item_for_type(ty, ctx) {
         file.items.push(RustItem::Raw(item));
     }
-    for item in crate::representation_lowering::trait_impl_emissions_with_emitted_methods(
+    let canonical_result_factory = |actual: &RustSlotShape, target: &RustSlotShape| {
+        source_producer_bridge_canonical_factory(actual, target, ctx)
+    };
+    for item in crate::representation_lowering::trait_impl_emissions_with_emitted_methods_and_canonical_results(
         ctx.representations,
         ctx.support_local_type_program,
         ty,
@@ -3916,6 +3919,7 @@ fn lower_type(
         ctx.facts,
         ctx.exceptions,
         Some(&emitted_method_names),
+        Some(&canonical_result_factory),
      runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -5205,6 +5209,60 @@ fn source_java_canonical_equals_factory_eligible(ty:&TypeDecl,ctx:LowerCtx<'_>)-
     if let Some((owner,method))=selected{
         matches!(source_object_equals_formal(owner,method,ctx),Some(SourceObjectEqualsFormal::LegacyErased|SourceObjectEqualsFormal::CanonicalLocal))
     }else{true}
+}
+
+/// A SOURCE SAM bridge may erase only the actual original reference header.
+/// The factory itself is emitted by the same source operation producer; an
+/// unavailable operation remains a missing/unsupported producer, never Any
+/// boxing of a payload. The returned callable consumes a non-null payload;
+/// its caller owns optional/result staging and preserves Java null.
+fn source_producer_bridge_canonical_factory(
+    actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+) -> Option<String> {
+    use crate::slot_shape::BorrowTarget;
+    if !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
+        || target.native_allocation.sync()
+        || !matches!(target.ownership, OwnershipShape::Owned)
+    { return None; }
+    let java = crate::types::without_nullable(&actual.java_ty);
+    let JavaType::Named { name, .. } = java else { return None; };
+    if java_type_is_in_scope_type_parameter(java, ctx) { return None; }
+    let source = find_context_type_decl_by_erased_name(ctx, name)?;
+    let header = crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+        source, ctx.support_local_type_program, ctx.source_summary_type_program,
+        ctx.facts, ctx.representations,
+    )?;
+    if !source_java_canonical_equals_factory_eligible(source, ctx) { return None; }
+    let mut owned = actual.clone();
+    owned.java_ty = java.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = BorrowTarget::Carrier;
+    let rendered = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &owned, ctx.facts, ctx.representations,
+    ));
+    // SOURCE placement comes from its representation policy, independently
+    // of the slot's native-container allocation axis. Compare the actual
+    // rendered owning header to that authenticated SOURCE policy.
+    if rendered != header.physical_header {
+        return None;
+    }
+    let path = emit::emit_expr(&owner_associated_path_projection(
+        &rust_use_name_for_source_type(source),
+        &source_java_canonical_equals_factory_name(source, ctx.support_local_type_program),
+    ));
+    match actual.ownership {
+        OwnershipShape::Owned => Some(path),
+        OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
+            if actual.borrow_target == BorrowTarget::Carrier => {
+            let mut borrowed = actual.clone();
+            borrowed.java_ty = java.clone();
+            let ty = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                &borrowed, ctx.facts, ctx.representations,
+            ));
+            Some(format!("(|__java_original_header: {ty}| {path}(<{rendered} as std::clone::Clone>::clone(&*__java_original_header)))"))
+        }
+        _ => None,
+    }
 }
 fn source_java_canonical_equals_selected<'a>(ty:&TypeDecl,ctx:LowerCtx<'a>)->Option<Option<(&'a TypeDecl,&'a MethodDecl)>>{
     use crate::original_java_authority::{VerifiedObjectEqualsContext,VerifiedObjectEqualsDispatch};
@@ -30016,6 +30074,13 @@ fn lower_external_call_return_for_erased_slot(
         Expr::Cast { expr: inner, .. } if matches!(inner.as_ref(), Expr::Call { .. }) => inner,
         _ => return None,
     };
+    // A positively selected SOURCE canonical result owns its physical ABI.
+    // This nominal external-return shortcut must not infer it again from T.
+    // Delegate the complete expression (including any explicit checkcast) to
+    // ordinary slot lowering, which consumes the authenticated result schema.
+    if physical_source_erased_result_shape(call, ctx).is_some() {
+        return None;
+    }
     if let Some(lowered) =
         lower_java_object_to_string_call_expr_for_slot(call, env, slot, ctx, refinements)
     {
@@ -33700,7 +33765,13 @@ fn initializer_selected_native_static_method(
 )->Option<crate::call_plan::NativeJavaStaticMethod>{
     let receiver=receiver?;let proof=ctx.current_initializer_type_scope?.proof?;
     if resolved.is_some_and(|call|ctx.source_symbols.has_source_type(&call.declaring_type)){return None;}
+    if let Some(receipt) = crate::call_plan::selected_native_boxed_numeric_text_factory(
+        receiver, name, args, resolved, env.type_env(), ctx.facts, Some(&proof),
+    ) { return Some(receipt.method()); }
     match crate::call_plan::plan_native_java_static_for_initializer(&proof,receiver,name,args,resolved,env.type_env(),ctx.facts){
+        // The numeric selector above owns its exact overload/backend proof;
+        // the older initializer presence scan cannot donate another one.
+        Some(CallTargetPlan::NativeJavaStatic{method: crate::call_plan::NativeJavaStaticMethod::BoxedNumericTextFactory{..}})=>None,
         Some(CallTargetPlan::NativeJavaStatic{method})=>Some(method),_=>None,
     }
 }
@@ -41109,37 +41180,6 @@ fn lower_call_expr_variant_with_refinements(
             {
                 return lower_string_value_of_arg_to_string(&args[0], env, ctx, refinements);
             }
-            let boxed_value_of_parse_primitive = match &target {
-                CallTargetPlan::StaticOwner { owner, rust_name }
-                    if matches!(rust_name.as_str(), "valueOf" | "value_of") =>
-                {
-                    match static_value_of_simple_owner_name(owner).as_str() {
-                        "Byte" => Some(PrimitiveType::Byte),
-                        "Short" => Some(PrimitiveType::Short),
-                        "Integer" => Some(PrimitiveType::Int),
-                        "Long" => Some(PrimitiveType::Long),
-                        "Float" => Some(PrimitiveType::Float),
-                        "Double" => Some(PrimitiveType::Double),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            if let Some(primitive) = boxed_value_of_parse_primitive
-                && args.len() == 1
-                && (matches!(
-                    crate::types::infer_expr_type(&args[0], env.type_env()),
-                    JavaType::String
-                ) || expr_shape_is_string_or_optional_string(&args[0], env, ctx))
-            {
-                let parse =
-                    lower_boxed_numeric_parse_result(&args[0], primitive, env, ctx, refinements);
-                return if ctx.result_propagation_mode == ResultPropagationMode::Propagate {
-                    propagate_result_projection(parse)
-                } else {
-                    crate::coercion::unwrap_result_or_panic_uncaught_java_exception(parse)
-                };
-            }
             if matches!(
                 target,
                 CallTargetPlan::NativeJavaInstance {
@@ -46315,15 +46355,27 @@ fn captured_assignment_source_interface_header(shape:&RustSlotShape,ctx:LowerCtx
     let java=required(&shape.java_ty)?;
     let nominal=required(shape.nominal_java_type())?;
     let JavaType::Named{name,args}=&java else{return None};
+    let generic_view=!args.is_empty();
     let scoped=|ty:&JavaType|matches!(ty,JavaType::Named{name,..}|JavaType::Unknown(name)
         if !name.contains('.') && java_type_is_in_scope_type_parameter(ty,ctx));
-    if !args.is_empty() || scoped(&java) || scoped(&nominal) {return None;}
+    if scoped(&java) || scoped(&nominal) {return None;}
     let declaration=find_context_type_decl_by_erased_name(ctx,name)?;
-    if declaration.kind!=TypeKind::Interface || !declaration.type_params.is_empty()
+    if declaration.kind!=TypeKind::Interface
         || !ctx.source_emission.contains_declaration(declaration) {return None;}
     let mut owned=shape.clone();owned.java_ty=java;
     owned.nominal_java_ty=Some(nominal);
     owned.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    // Exact original result-only producer views share one owning physical
+    // header. Rebinding/copying it invokes no SAM and does not inspect T.
+    if let Some(recipe)=crate::source_callbacks::source_producer_header_recipe_for_slot(
+        &owned,ctx.support_local_type_program,ctx.facts,ctx.representations,ctx.signatures,
+    ) {
+        let header=rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations);
+        if emit::emit_type(&header)!=recipe.header.owned_rust_type {return None;}
+        let expected=if shape.optional_element_type().is_some(){RustType::Option(Box::new(header))}else{header};
+        return (rust_type_for_slot_with_facts_and_representations(shape,ctx.facts,ctx.representations)==expected).then_some(());
+    }
+    if generic_view || !declaration.type_params.is_empty() {return None;}
     let _lease=crate::source_interface_projection::acquire_catalog_lease(ctx.facts,ctx.representations)?;
     let plan=crate::source_interface_projection::selected_capability_plan(&owned,ctx.facts)?;
     // Aliases prove Java owner selection; all other qualifiers remain actual.
@@ -51068,9 +51120,15 @@ fn lower_static_value_of_string_name_call(
     };
     let argument_is_string = expr_shape_is_string_or_optional_string(&args[0], env, ctx)
         || java_type_is_string_type(&crate::types::infer_expr_type(&args[0], env.type_env()));
-    if let Some(primitive) = boxed_parse_primitive
-        && argument_is_string
-    {
+    if boxed_parse_primitive.is_some() {
+        let receiver = receiver?;
+        let initializer = ctx.current_initializer_type_scope.and_then(|scope| scope.proof);
+        let receipt = crate::call_plan::selected_native_boxed_numeric_text_factory(
+            receiver, name, args, resolved, env.type_env(), ctx.facts, initializer.as_ref(),
+        )?;
+        let primitive = receipt.primitive();
+        // Preserve the exact selected text factory and its original owning
+        // numeric header; no selected provider can enter this shortcut.
         // Boxed numeric values use primitive Rust storage, so Java's
         // `X.valueOf(String)` has the same runtime operation and exception
         // boundary as `X.parseX(String)`.  Keep this centralized rather than
@@ -51581,6 +51639,24 @@ fn lower_static_storage_field_access_for_slot(
     let actual = static_storage_field_shape_for_owner(&owner, field, &field_name, env, ctx)?;
     let rust_owner = emitted_static_storage_rust_owner(&owner, ctx);
     let getter = qualified_static_storage_accessor_projection(&rust_owner, &field_name);
+    // Cross-owner static reads bypass the general value-lowering tail. Their
+    // selected getter still owns the same settled producer header; adapt that
+    // header here without invoking its SAM or replaying the static read.
+    let declared_source_shape = preferred_static_storage_context_type(&owner, ctx)
+        .filter(|owner_ty| ctx.source_emission.contains_declaration(owner_ty)
+            && ctx.representations.current_source_owner_in_program(
+                &owner_ty.name, ctx.facts, ctx.support_local_type_program,
+            ) == Some(owner_ty.name.as_str()))
+        .and_then(|owner_ty| {
+            crate::java_naming::source_static_field_decl(owner_ty, field)?;
+            ctx.signatures.field_shape(&owner_ty.name, &field_name)
+                .or_else(|| ctx.signatures.field_shape(&owner_ty.name, field))
+        });
+    if declared_source_shape == Some(&actual)
+        && let Some(value) = lower_source_producer_same_header_value_for_slot(
+            getter.clone(), &actual, slot, ctx,
+        )
+    { return Some(value); }
     Some(apply_expr_to_slot_via_plan(getter, actual, slot, ctx.facts))
 }
 
@@ -68113,11 +68189,45 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = physical_source_erased_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = properties::result_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = map_get_or_default_result_shape(expr, env, ctx) { return actual; }
+    if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr {
+        let initializer = ctx.current_initializer_type_scope.and_then(|scope| scope.proof);
+        if let Some(receipt) = crate::call_plan::selected_native_boxed_numeric_text_factory(
+            receiver, name, args, resolved.as_ref(), env.type_env(), ctx.facts, initializer.as_ref(),
+        ) {
+            // The selected native producer emits this exact owning wrapper.
+            // A nominal short-name summary cannot replace its physical ABI
+            // before a checked Number upcast/canonical Object boundary.
+            return value_shape(crate::java_number_plan::numeric_wrapper_java_type(receipt.primitive()).unwrap());
+        }
+    }
     let actual = unprojected_physical_call_value_shape(expr, env, ctx);
     let actual = ctx.representations.current_source_slot_view(&actual, ctx.facts).unwrap_or(actual);
     crate::native_jdk_string::projected_slot(&actual, &crate::effective_facts::EffectiveFacts::new(ctx.facts)).unwrap_or(actual)
+}
+
+/// Selected SOURCE producer/method-binder calls publish an erased physical
+/// result independently of invocation inference's nominal Java T. Recovering
+/// that T is a concrete consumer operation, never part of the producer call.
+fn physical_source_erased_result_shape(expr: &Expr, ctx: LowerCtx) -> Option<RustSlotShape> {
+    let Expr::Call { resolved: Some(call), .. } = expr else { return None; };
+    if !call.invocation_is_consistent()
+        || ctx.source_emission.rust_owner(&call.declaring_type).is_none()
+    { return None; }
+    ctx.signatures.selected_erased_source_call_result_shape(
+        call, ctx.support_local_type_program, ctx.representations, ctx.facts,
+    )
+}
+
+fn current_method_has_erased_reference_binder(ty: &JavaType, ctx: LowerCtx) -> bool {
+    let Some(method) = ctx.current_method_decl else { return false; };
+    let Some(name) = ctx.current_type else { return false; };
+    let Some(owner) = find_context_type_decl_by_erased_name(ctx, name) else { return false; };
+    let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return false; };
+    args.is_empty() && ctx.signatures.method_erased_reference_binder_ordinals(owner, method)
+        .is_some_and(|ordinals| ordinals.iter().any(|ordinal| method.type_params.get(*ordinal) == Some(name)))
 }
 
 fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
@@ -93506,6 +93616,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return value;
     }
+    if let Some(value) = lower_selected_erased_source_result_for_slot(expr, env, &slot, ctx, refinements) {
+        return value;
+    }
     if let Some(value) =
         lower_erased_producer_result_cast_for_slot(expr, env, &slot, ctx, refinements)
     {
@@ -95304,7 +95417,8 @@ fn lower_expr_for_slot_with_refinements_impl(
         lower_source_receiver_call_expr_for_slot(expr, env, &slot, ctx, refinements)
     {
         let source_call_expr = if let Some(source_actual) =
-            source_method_type_param_return_argument_shape(expr, env, ctx)
+            physical_source_erased_result_shape(expr, ctx)
+                .or_else(|| source_method_type_param_return_argument_shape(expr, env, ctx))
                 .or_else(|| source_method_return_shape_for_call(expr, env, ctx))
             // The lowered call is allowed to know more than a secondary
             // receiver lookup. In particular, a nested call can resolve the
@@ -95439,7 +95553,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         return external_expr;
     }
     let shape_ctx = ctx.expr_shape_context();
-    let mut actual = optional_erased_slot_non_optional_expr_shape(expr, env, &slot, shape_ctx)
+    let selected_erased_source_actual = physical_source_erased_result_shape(expr, ctx);
+    let mut actual = selected_erased_source_actual.clone()
+        .or_else(|| optional_erased_slot_non_optional_expr_shape(expr, env, &slot, shape_ctx))
         .or_else(|| arrays_as_list_single_object_array_actual_shape(expr, env, ctx))
         .or_else(|| source_method_type_param_return_argument_shape(expr, env, ctx))
         .or_else(|| match expr {
@@ -95671,7 +95787,8 @@ fn lower_expr_for_slot_with_refinements_impl(
             typed_none_projection(&emit::emit_type(&element)),
         );
     }
-    if matches!(actual.dispatch, DispatchShape::Concrete)
+    if selected_erased_source_actual.is_none()
+        && matches!(actual.dispatch, DispatchShape::Concrete)
         && let Some(produced) = preferred_planned_or_external_call_result_shape(expr, env, ctx)
             .map(|shape| representation_aware_return_shape_for_body_lowering(&shape, ctx))
         && !matches!(produced.dispatch, DispatchShape::Concrete)
@@ -95710,6 +95827,9 @@ fn lower_expr_for_slot_with_refinements_impl(
         };
     }
 
+    if let Some(header) = lower_source_producer_same_header_value_for_slot(
+        lowered_expr.clone(), &actual, &slot, ctx,
+    ) { return header; }
     if slot_conversion_is_representation_identity(&actual, &slot, ctx) {
         return make_java_null_expect_catchable_in_propagating_ctx(lowered_expr, ctx);
     }
@@ -96115,6 +96235,10 @@ fn lower_source_producer_recovery_cast_for_slot(
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
 
+    if let Some(value) = lower_source_producer_same_header_cast_for_slot(expr, env, slot, ctx, refinements) {
+        return Some(value);
+    }
+
     let Expr::Cast { ty, expr: inner } = expr else {
         return None;
     };
@@ -96122,6 +96246,11 @@ fn lower_source_producer_recovery_cast_for_slot(
         return None;
     };
     let interface = find_context_type_decl_by_erased_name(ctx, name)?;
+    if ctx.representations.source_producer_declaration(interface, ctx.support_local_type_program, ctx.facts).is_some() {
+        // This declaration uses an erased physical result for all Java views.
+        // Never recreate a per-apply T recovery adapter for its view cast.
+        return None;
+    }
     let contract = ctx.representations.producer_erasure_contract(interface)?;
     let target_result = args.get(contract.result_parameter)?;
     if matches!(target_result, JavaType::Wildcard(_)) {
@@ -96221,12 +96350,112 @@ fn lower_source_producer_recovery_cast_for_slot(
     runtime_builder.finish(runtime_value)
 }
 
+fn lower_source_producer_same_header_cast_for_slot(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let Expr::Cast { ty, expr: inner } = expr else { return None; };
+    if java_type_is_in_scope_type_parameter(crate::types::without_nullable(ty), ctx) { return None; }
+    let target = slot_target_shape(slot)?;
+    let target_recipe = crate::source_callbacks::source_producer_header_recipe_for_slot(
+        target, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
+    )?;
+    let actual = physical_call_value_shape(inner, env, ctx);
+    if actual.ownership != OwnershipShape::Owned { return None; }
+    let actual_recipe = crate::source_callbacks::source_producer_header_recipe_for_slot(
+        &actual, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
+    )?;
+    if actual_recipe.declaration.original_owner() != target_recipe.declaration.original_owner()
+        || actual_recipe.header.owned_rust_type != target_recipe.header.owned_rust_type
+    { return None; }
+    let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return None; };
+    let cast_owner = find_context_type_decl_by_erased_name(ctx, name)?;
+    if cast_owner.original_declaration.as_ref() != Some(target_recipe.declaration.original_owner())
+        || !ctx.source_emission.contains_declaration(cast_owner)
+    { return None; }
+    let value = lower_expr_with_refinements(inner, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, inner, env, ctx);
+    lower_source_producer_same_header_value_for_slot(value, &actual, slot, ctx)
+}
+
+/// The settled declaration/signature recipe proves that Clone copies only an
+/// owning callback header. Emission membership is an independent requirement:
+/// a context-only or replaced source declaration cannot provide this protocol.
+fn current_source_producer_header_recipe_for_slot(
+    shape: &RustSlotShape, ctx: LowerCtx,
+) -> Option<crate::source_callbacks::SourceProducerHeaderRecipe> {
+    let recipe = crate::source_callbacks::source_producer_header_recipe_for_slot(
+        shape, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
+    )?;
+    ctx.source_emission.contains_declaration(recipe.declaration.declaration()).then_some(recipe)
+}
+
+/// Copy the original owning SOURCE producer header at any selected value
+/// boundary. Logical generic views are not separate runtime allocations.
+fn lower_source_producer_same_header_value_for_slot(
+    value: RustExpr, actual: &RustSlotShape, slot: &Slot, ctx: LowerCtx,
+) -> Option<RustExpr> {
+    if actual.ownership != OwnershipShape::Owned { return None; }
+    let target = slot_target_shape(slot)?;
+    let target_recipe = current_source_producer_header_recipe_for_slot(target, ctx)?;
+    let actual_recipe = current_source_producer_header_recipe_for_slot(actual, ctx)?;
+    if actual_recipe.declaration.original_owner() != target_recipe.declaration.original_owner()
+        || actual_recipe.header.owned_rust_type != target_recipe.header.owned_rust_type
+    { return None; }
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        RustExprShape::ResultPropagated
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        RustExprShape::ResultPanicRecovered
+    } else { RustExprShape::SlotAdapted };
+    let header = &actual_recipe.header.owned_rust_type;
+    let mut produced = target_recipe.header.owned_shape;
+    let text = ctx.render_runtime_expr(&value);
+    let copy = if actual.optional_element_type().is_some() {
+        produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+        format!("({}).as_ref().map(|__java_original_producer| <{header} as std::clone::Clone>::clone(__java_original_producer))", text.text())
+    } else if target.optional_element_type().is_some() {
+        produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+        format!("Some(<{header} as std::clone::Clone>::clone(&({})))", text.text())
+    } else {
+        format!("<{header} as std::clone::Clone>::clone(&({}))", text.text())
+    };
+    let value = crate::runtime_support::RenderedFragment::combine(copy, &[&text]).into_expr();
+    Some(apply_expr_to_slot_via_plan(
+        RustExpr::shaped_as(completion, Some(produced.clone()), value), produced, slot, ctx.facts,
+    ))
+}
+
 fn erased_producer_result_projection(
     ty: &JavaType,
     cast_shape: &RustSlotShape,
     rust_type: &str,
     ctx: LowerCtx,
 ) -> String {
+    if let JavaType::Primitive(primitive) = crate::types::without_nullable(ty) {
+        let owner = match primitive {
+            PrimitiveType::Byte => Some("java.lang.Byte"),
+            PrimitiveType::Short => Some("java.lang.Short"),
+            PrimitiveType::Int => Some("java.lang.Integer"),
+            PrimitiveType::Long => Some("java.lang.Long"),
+            PrimitiveType::Float => Some("java.lang.Float"),
+            PrimitiveType::Double => Some("java.lang.Double"),
+            _ => None,
+        };
+        if let Some(owner) = owner {
+            let boxed = JavaType::Named { name: owner.into(), args: Vec::new() };
+            let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+            if effective.native_boxed_number_primitive(&boxed) == Some(*primitive) {
+                let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations, boxed);
+                let header = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                    &shape, ctx.facts, ctx.representations,
+                ));
+                // Java casts to the precise wrapper before unboxing. A
+                // canonical result stores that original wrapper header, not
+                // an unlabelled primitive payload.
+                return format!("__java_erased.try_downcast_clone::<{header}>().map(|__java_checked_wrapper| __java_checked_wrapper.primitive_value())");
+            }
+        }
+    }
     if let crate::representation::ObjectRepresentation::SourceHierarchyCarrier {
         carrier_name,
         variants,
@@ -96272,6 +96501,40 @@ fn lower_erased_producer_result_cast_value(
     let Expr::Cast { ty, expr: inner } = expr else {
         return None;
     };
+    if let Some(actual) = physical_source_erased_result_shape(inner, ctx) {
+        let value = lower_expr_with_refinements(inner, env, ctx, refinements);
+        let value = apply_result_propagation_policy_from_ctx(value, inner, env, ctx);
+        if current_method_has_erased_reference_binder(ty, ctx)
+            || native_object_erasure_uses_default_backend(ty, ctx)
+        {
+            // Java's cast to this unbounded method binder erases to Object.
+            // The later concrete caller performs its own checkcast.
+            return Some((RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(actual.clone()), value), actual));
+        }
+        let mut target = crate::shape_projection::storage_shape_for_java_type(ctx.representations, ty.clone());
+        if matches!(ty, JavaType::Primitive(_))
+            && crate::effective_facts::EffectiveFacts::new(ctx.facts)
+                .native_boxed_number_primitive(actual.nominal_java_type()).is_some()
+        {
+            let mut checked = crate::shape_projection::storage_shape_for_java_type(
+                ctx.representations, crate::types::without_nullable(actual.nominal_java_type()).clone(),
+            );
+            checked.ownership = OwnershipShape::Owned;
+            checked.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            if actual.optional_element_type().is_some() {
+                checked.java_ty = crate::types::nullable_java_type(checked.java_ty);
+            }
+            let recovered = lower_checked_erased_source_result_value(
+                value, &actual, &checked, actual.nominal_java_type(), ctx,
+            );
+            let value = apply_expr_to_slot_via_plan(recovered, checked, &Slot::Return(target.clone()), ctx.facts);
+            return Some((value, target));
+        }
+        if actual.optional_element_type().is_some() && !matches!(ty, JavaType::Primitive(_)) {
+            target.java_ty = crate::types::nullable_java_type(target.java_ty);
+        }
+        return Some((lower_checked_erased_source_result_value(value, &actual, &target, ty, ctx), target));
+    }
     let Expr::Call {
         receiver: Some(receiver),
         name,
@@ -96373,6 +96636,94 @@ fn lower_erased_producer_result_cast_value(
     runtime_builder.finish(runtime_value)
 }
 
+/// Implicit generic invocation casts have the same Java timing as explicit
+/// checkcasts. Keep a raw/erased result through forwarders and Object uses;
+/// only this concrete destination projects its original header once.
+fn lower_selected_erased_source_result_for_slot(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let actual = physical_source_erased_result_shape(expr, ctx)?;
+    let target = slot_target_shape(slot)?;
+    let nominal = target.nominal_java_type();
+    if crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
+        || native_object_erasure_uses_default_backend(&target.java_ty, ctx)
+    {
+        // The selected callee already produces its original erased header.
+        // Complete the SOURCE boundary here before nominal external-call
+        // adapters can reconstruct T and convert the same result again.
+        let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+        let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+        let completion = if crate::coercion::expr_is_result_propagated(&value) {
+            RustExprShape::ResultPropagated
+        } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+            RustExprShape::ResultPanicRecovered
+        } else { RustExprShape::SlotAdapted };
+        return Some(apply_expr_to_slot_via_plan(
+            RustExpr::shaped_as(completion, Some(actual.clone()), value), actual, slot, ctx.facts,
+        ));
+    }
+    if current_method_has_erased_reference_binder(nominal, ctx) { return None; }
+    let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    if matches!(crate::types::without_nullable(&target.java_ty), JavaType::Primitive(_))
+        && crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_boxed_number_primitive(actual.nominal_java_type()).is_some()
+    {
+        // Invocation conversion checks the inferred reference result first.
+        // The primitive destination may additionally widen after unboxing.
+        let mut checked = crate::shape_projection::storage_shape_for_java_type(
+            ctx.representations, crate::types::without_nullable(actual.nominal_java_type()).clone(),
+        );
+        checked.ownership = OwnershipShape::Owned;
+        checked.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if actual.optional_element_type().is_some() {
+            checked.java_ty = crate::types::nullable_java_type(checked.java_ty);
+        }
+        let recovered = lower_checked_erased_source_result_value(
+            value, &actual, &checked, actual.nominal_java_type(), ctx,
+        );
+        return Some(apply_expr_to_slot_via_plan(recovered, checked, slot, ctx.facts));
+    }
+    let recovered = lower_checked_erased_source_result_value(value, &actual, target, nominal, ctx);
+    let produced = recovered.recorded_slot_shape()?.clone();
+    Some(apply_expr_to_slot_via_plan(recovered, produced, slot, ctx.facts))
+}
+
+fn lower_checked_erased_source_result_value(
+    value: RustExpr, actual: &RustSlotShape, target: &RustSlotShape,
+    concrete_java: &JavaType, ctx: LowerCtx,
+) -> RustExpr {
+    let mut required = target.clone();
+    required.java_ty = target.optional_element_type().unwrap_or_else(|| target.java_ty.clone());
+    required.ownership = OwnershipShape::Owned;
+    required.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let rust_type = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+        &required, ctx.facts, ctx.representations,
+    ));
+    let projection = erased_producer_result_projection(concrete_java, &required, &rust_type, ctx);
+    let value = ctx.render_runtime_expr(&value);
+    let text = if actual.optional_element_type().is_some() {
+        format!("({}).map(|__java_erased| {{ {projection} }}).transpose()", value.text())
+    } else {
+        format!("{{ let __java_erased = {}; {projection} }}", value.text())
+    };
+    let projected = crate::runtime_support::RenderedFragment::combine(text, &[&value]).into_expr();
+    let mut projected = apply_result_value_policy_from_ctx(projected, ctx);
+    let mut produced = required;
+    if actual.optional_element_type().is_some() {
+        if target.optional_element_type().is_some() {
+            produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+        } else {
+            projected = unwrap_required_java_value(projected, ctx);
+        }
+    } else if target.optional_element_type().is_some() {
+        produced.java_ty = crate::types::nullable_java_type(produced.java_ty);
+        projected = option_some_projection(projected);
+    }
+    RustExpr::shaped_as(RustExprShape::ResultPropagated, Some(produced), projected)
+}
+
 fn lower_erased_producer_result_cast_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -96412,6 +96763,11 @@ fn lower_source_producer_erasure_for_slot(
         return None;
     };
     let interface = find_context_type_decl_by_erased_name(ctx, name)?;
+    if ctx.representations.source_producer_declaration(interface, ctx.support_local_type_program, ctx.facts).is_some() {
+        // Its physical vtable/result is already erased. Rewrapping would
+        // allocate another erased value and change result identity/type.
+        return None;
+    }
     let contract = ctx.representations.producer_erasure_contract(interface)?;
     if !matches!(
         args.get(contract.result_parameter),
@@ -101499,7 +101855,13 @@ fn source_functional_callback_adapter(
     };
     let bounds = if sync { " + ::std::marker::Send + ::std::marker::Sync" } else { "" };
     let adapter = anonymous_functional_adapter_type_name(trait_name, "typed_callback");
-    let mut abi_types = vec![&target.java_ty, &result.java_ty];
+    // This producer's Java result/effect arguments are nominal views of one
+    // erased physical header. They must not reappear as unused Rust adapter
+    // parameters (or impose Clone on a captured Java T payload).
+    let mut abi_types = vec![&result.java_ty];
+    if !header_recipe.as_ref().is_some_and(|recipe|recipe.producer_originals.is_some()) {
+        abi_types.push(&target.java_ty);
+    }
     abi_types.extend(inputs.iter().map(|shape| &shape.java_ty));
     let (adapter_params, adapter_args) = source_callback_adapter_generics(&abi_types, ctx);
 
@@ -101576,7 +101938,29 @@ fn lower_functional_slot_lambda(
     let target_type = target
         .optional_element_type()
         .unwrap_or_else(|| target.java_ty.clone());
-    if ctx
+    let selected_producer = match &target_type {
+        JavaType::Named { name, .. } => find_context_type_decl_by_erased_name(ctx, name)
+            .is_some_and(|interface| ctx.representations.source_producer_declaration(
+                interface, ctx.support_local_type_program, ctx.facts,
+            ).is_some()),
+        _ => false,
+    };
+    if selected_producer && crate::source_callbacks::source_producer_header_recipe_for_slot(
+        target, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
+    ).is_none() {
+        return Some(crate::unsupported::compile_error_expr("original SOURCE result producer requires its settled canonical result and owning header recipe"));
+    }
+    // A prepared physical carrier remains erased for every logical view.
+    // Missing current declaration proof cannot downgrade it into the legacy
+    // wildcard adapter: grounding its result would leave that classifier true.
+    if !selected_producer
+        && ctx.representations.has_source_producer_result_transport(&target_type)
+    {
+        return Some(crate::unsupported::compile_error_expr(
+            "original SOURCE result producer requires its current declaration proof before callback construction",
+        ));
+    }
+    if !selected_producer && ctx
         .representations
         .uses_erased_producer_result(&target_type)
     {
@@ -101585,6 +101969,15 @@ fn lower_functional_slot_lambda(
         };
         let interface = find_context_type_decl_by_erased_name(ctx, name)?;
         let contract = ctx.representations.producer_erasure_contract(interface)?;
+        if args.len() != interface.type_params.len()
+            || !matches!(args.get(contract.result_parameter), Some(JavaType::Wildcard(None)))
+            || contract.effect_parameters.iter().any(|index|
+                args.get(*index).is_none() || interface.type_param_bounds.get(*index).is_none())
+        {
+            return Some(crate::unsupported::compile_error_expr(
+                "legacy producer callback requires a complete wildcard descriptor",
+            ));
+        }
         // Java checks a wildcard lambda/reference against its non-wildcard
         // ground descriptor. Construct that ordinary typed callback first;
         // its returned Object then crosses the same erasure boundary as a
@@ -101609,6 +102002,15 @@ fn lower_functional_slot_lambda(
             args: grounded_args,
         };
         grounded.ownership = OwnershipShape::Owned;
+        // The recursive descriptor must leave the erasure tier. This is a
+        // structural progress check, independent of available thread stack.
+        if grounded.java_ty == target_type
+            || ctx.representations.uses_erased_producer_result(&grounded.java_ty)
+        {
+            return Some(crate::unsupported::compile_error_expr(
+                "legacy producer callback grounding must produce a non-wildcard descriptor",
+            ));
+        }
         let value = lower_functional_slot_lambda(expr, env, &Slot::Assignment(grounded), ctx)?;
         let mut produced = target.clone();
         produced.java_ty = target_type;
@@ -107677,13 +108079,13 @@ fn map_default_copy_value(shape: &RustSlotShape, name: &str, env: &ShapeEnv, ctx
     if native_bulk_pure_header_copy(&required, env, ctx).is_some()
         || captured_assignment_numeric_header(&required, ctx).is_some()
         || map_default_class_marker(&required.java_ty, env, ctx).is_some()
+        || current_source_producer_header_recipe_for_slot(&owned, ctx).is_some()
     {
         let rust = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations));
         return Some(format!("<{rust} as std::clone::Clone>::clone({name})"));
     }
-    // A SOURCE interface's clone_box alone is not proof of reference-header
-    // copy: its implementation may clone payload or be deliberately unsupported.
-    // Admit it only once an original owning carrier protocol is available.
+    // A SOURCE interface's clone_box alone is insufficient. The recipe above
+    // additionally proves its original owning header and settled emitted ABI.
 
     None
 }
@@ -124469,7 +124871,8 @@ fn lower_source_receiver_call_expr_for_slot(
     let Expr::Call { .. } = expr else {
         return None;
     };
-    let method_shape = source_method_return_shape_for_call(expr, env, ctx);
+    let method_shape = physical_source_erased_result_shape(expr, ctx)
+        .or_else(|| source_method_return_shape_for_call(expr, env, ctx));
     let accessor_shape = source_trivial_accessor_getter_lowered_type(expr, env, ctx);
     let method_actual = method_shape
         .as_ref()
@@ -154783,6 +155186,93 @@ fn lower_canonical_owned_argument_boundary(
     Some(apply_expr_to_slot_via_plan(value,owned,&argument_slot(target.clone()),ctx.facts))
 }
 
+/// Compose only a proven native numeric reference upcast with the requested
+/// canonical Object boundary. The Java Number cast is validated, while the
+/// canonical carrier retains the original exact wrapper and dynamic class.
+fn lower_native_numeric_canonical_boundary(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    if !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts) { return None; }
+    let (source, upcast) = match expr {
+        Expr::Cast { ty, expr: inner } => {
+            let required = crate::types::without_nullable(ty);
+            let JavaType::Named { name, args } = required else { return None; };
+            if !args.is_empty() || !matches!(name.as_str(), "Number" | "java.lang.Number")
+                || java_type_is_in_scope_type_parameter(required, ctx)
+                || crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+            { return None; }
+            let types = env.type_env();
+            let type_prefix = name.split('.').next().unwrap_or(name);
+            if types.is_type_parameter_name(type_prefix) || types.local_type_prefix_blocks(type_prefix)
+                || types.static_type_alias(name).is_some_and(|owner|
+                !matches!(owner, "Number" | "java.lang.Number"))
+                || (name == "Number" && types.scoped_type_prefix_bindings().is_some_and(|scope|
+                    scope.get("Number").is_some_and(|owner| owner.as_deref() != Some("java.lang.Number"))))
+                || (name == "java.lang.Number" && (types.static_type_alias("java").is_some()
+                    || types.scoped_type_prefix_bindings().is_some_and(|scope| scope.get("java").is_some())))
+            { return None; }
+            let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+            if !effective.native_number_reference_carrier(required)
+                || [name.as_str(), "java.lang.Number"].into_iter().any(|owner|
+                    crate::native_jdk_string::replacement_backend_selected(owner, &effective)
+                        || !effective.allows_platform_hierarchy_fallback(owner))
+                || effective.type_capability_overrides_for(required)
+                    .any(|row| row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+            { return None; }
+            (inner.as_ref(), Some(ty))
+        }
+        _ => (expr, None),
+    };
+    let mut actual = physical_call_value_shape(source, env, ctx);
+    if actual.ownership != OwnershipShape::Owned { return None; }
+    // Only an owning, exact native wrapper can satisfy this receipt. An
+    // already-materialized Number view or canonical Object cannot enter here.
+    fn closed_erasure(plan: &crate::conversion_plan::ShapeCoercionPlan) -> bool {
+        if plan.native_boxed_canonical_erasure().is_some() { return true; }
+        match plan.optional() {
+            crate::conversion_plan::OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+            | crate::conversion_plan::OptionalShapeCoercionPolicy::MapElement { element_plan, .. } => closed_erasure(element_plan),
+            _ => false,
+        }
+    }
+    let boundary = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, target, ctx.facts);
+    if !boundary.unsupported_diagnostics().is_empty() || !closed_erasure(&boundary) { return None; }
+    if let Some(number_ty) = upcast {
+        let cast = crate::conversion_plan::plan_cast_conversion_from_actual(
+            actual.clone(), number_ty, ctx.expr_shape_context(),
+        );
+        fn numeric_upcast(plan: &crate::conversion_plan::ShapeCoercionPlan) -> bool {
+            if matches!(plan.numeric_reference(), Some(crate::conversion_plan::NumericReferenceCoercion::NumberView { .. })) {
+                return true;
+            }
+            match plan.optional() {
+                crate::conversion_plan::OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
+                | crate::conversion_plan::OptionalShapeCoercionPolicy::MapElement { element_plan, .. } => numeric_upcast(element_plan),
+                _ => false,
+            }
+        }
+        if !cast.coercion().unsupported_diagnostics().is_empty() || !numeric_upcast(cast.coercion()) {
+            return None;
+        }
+    }
+    let value = lower_expr_for_slot_with_refinements(
+        source, env, Slot::Assignment(actual.clone()), ctx, refinements,
+    );
+    let value = apply_result_propagation_policy_from_ctx(value, source, env, ctx);
+    // A selected getter/call can publish a more precise physical result. It
+    // must still satisfy the same typed header contract after evaluation.
+    if let Some(produced) = value.recorded_slot_shape() { actual = produced.clone(); }
+    let completed = crate::conversion_plan::shape_coercion_plan_with_facts(&actual, target, ctx.facts);
+    if !completed.unsupported_diagnostics().is_empty() || !closed_erasure(&completed) {
+        return Some(crate::unsupported::compile_error_expr(
+            "selected native numeric producer did not retain its validated owning header",
+        ));
+    }
+    Some(apply_expr_to_slot_via_plan(value, actual, slot, ctx.facts))
+}
+
 fn lower_canonical_erased_reference_for_slot(
     expr: &Expr,
     env: &ShapeEnv,
@@ -154792,6 +155282,9 @@ fn lower_canonical_erased_reference_for_slot(
 ) -> Option<RustExpr> {
     let expr = native_platform_object_upcast_operand(expr, env, ctx);
     if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_has_source_constructor_proof(expr){return None;}
+    if let Some(value) = lower_native_numeric_canonical_boundary(expr, env, slot, ctx, refinements) {
+        return Some(value);
+    }
 
     let target = slot_target_shape(slot)?;
     if target.ownership != OwnershipShape::Owned
@@ -154819,6 +155312,7 @@ fn lower_canonical_erased_reference_for_slot(
     let integer_header = if actual.view == ViewShape::Native && actual.dispatch == DispatchShape::Concrete
         && !actual.native_allocation.sync()
         && captured_assignment_numeric_header(&owned, ctx) == Some(PrimitiveType::Int)
+        && crate::conversion_plan::native_boxed_canonical_erasure_plan(&owned, target, ctx.facts).is_some()
     {
         let rendered = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
         fn header_loan(actual: &RustType, owned: &RustType) -> bool {
@@ -155673,6 +156167,10 @@ mod array_factory_references;
 mod generic_return_carrier_contracts;
 
 #[cfg(test)]
+#[path="lower_source_producer_result_tests.rs"]
+mod source_producer_result_contracts;
+
+#[cfg(test)]
 mod conversion_null_boundary_contracts {
     use super::*;
     fn expect(value: RustExpr) -> RustExpr {
@@ -155945,3 +156443,7 @@ mod source_enum_query_contracts;
 #[cfg(test)]
 #[path = "lower_source_equals_receipt_tests.rs"]
 mod source_equals_receipt_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_numeric_erasure_tests.rs"]
+mod native_numeric_erasure_contracts;

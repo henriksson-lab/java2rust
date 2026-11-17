@@ -1,0 +1,69 @@
+SOURCE producer headers and native numeric ingress checkpoint (2026-11-17)
+
+This is a verified compiler/runtime checkpoint, not completed Commons CLI delivery.
+Exact untouched CLI 1.9.0 pin: 698b238276c0e22e97e4aec703a0b00201d29666.
+
+Changes
+- Project reference method binders through SOURCE declaration/signature/header
+  storage and consumers. Copy authenticated owning producer headers through
+  wildcard/raw/default forwarding, static accessors, aliases and map arguments.
+  Retain current declaration, body, domain and selected-provider proof gates.
+- Materialize original boxed numeric headers before canonical Object erasure.
+  Six exact Local/Sync factory pairs preserve wrapper identity, class, equals
+  and hash operations. Selected text factories share namespace, overload,
+  backend and physical-result authority with emission; SOURCE names retain
+  their own implementations. Validated Number casts preserve the wrapper.
+- Diagnose active optional conversions through their complete element plan,
+  matching structured emission while preserving outer allocation failures.
+
+Frozen evidence
+Candidate .tmp/a748-cli-numeric-selected-producer-completion/source: 3415 files,
+manifest 7990622dad5f53c27a9cc3b4491fef427e729a0c8ba8fefa49d6f4e71727905d.
+The 26 promoted source/test paths exactly match PROMOTED-SOURCE-ROWS.json.
+The two experimental numeric-parity fixture paths remain in the frozen
+candidate as failed diagnostic work, with no parity credit or delivery waiver.
+
+Actual optimized CLI SHA256:
+f6e9de9b990fdc2a955e08d6ce453c192b7567b72a210377ce6df3bf863c18a9
+Actual paired regular rlib SHA256:
+e18bd4365933e3b2315c84a212480145330d27dbe25a8a55808c528d5061e3c3
+
+Verification
+- Focused build and optimized CLI/regular-rlib build pass.
+- 22 numeric contracts, 81 related preservation contracts and 35 resolver
+  contracts pass on the authenticated frozen libtest host, at RUST_MIN_STACK
+  8388608. The 103-test union has no duplicate rerun credit.
+- All six existing generated-code behavior tests pass. The additional numeric
+  oracle passes strict original JDK19 javac and two Java runs, but both generated
+  Rust modes fail on fully qualified numeric factory calls in a block lambda.
+  The behavior controller therefore correctly reports FAIL_PRESERVED, not PASS.
+- Fresh complete 27-unit measurement (all 26 production units plus unchanged
+  generic principal) generates nonempty output for every unit. Generation,
+  parse, scanner unsupported and stub counters are zero; Rust errors are31:
+  production22 plus principal9. Three invalid-pattern files and three reachable
+  no-op call sites remain. Source/pin/JDK/tool/producer guards and child reaping
+  pass. There is no whole-Rust compilation or full behavioral parity pass.
+- Compared with frozen A744's39 errors (production30 plus principal9), exactly
+  eight numeric refusals disappear. No added diagnostic family/owner appears;
+  principal, ParseException and PatternOptionBuilder output is byte-identical.
+
+Main cargo check --offline --locked --lib --tests passes in 64.33s, with all
+3416 Main input rows unchanged before/after the check and every promoted code
+path byte-identical to frozen A748. See main-check-r1/RESULT.json.
+Five targeted Numbers/CSV behavior checks pass (inherited Number conversions,
+nullable header recovery and generic map insertion). Four RNG contracts pass,
+including both separately hash-guarded eight-file pinned client-api checks.
+Their first launcher omitted the required pinned-root environment and failed;
+the established guarded recipe recovered both on the same artifact. Source,
+producer and pin guards and all child reaping pass.
+Full repository tests were not rerun. Earlier independently reproduced baseline
+failures remain historical evidence, not a current all-tests-pass claim.
+
+Remaining work
+DEFAULT wildcard local physical dispatch still causes a payload downcast;
+throwable original identity, SOURCE clone semantics, Class/reflection and native
+File/URL/Date/Path/Character/large-number operations still need verified work.
+The new failed numeric oracle needs actual contextual TYPE/argument admission
+tracing before a repair; no global namespace allowance is justified.
+Repeatable corpus preparation/translation remains scripts/run-apache-commons-corpus.py.
+The delivery specification and all acceptance gates remain unchanged.

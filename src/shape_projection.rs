@@ -54,6 +54,15 @@ pub(crate) fn inherit_native_functional_value_domain(
         }
     }
     value.inherit_nested_collection_views(parent);
+    // The selected SAM descriptor supplies the path mapping. Its result may
+    // carry a canonical Object header independently of allocation placement.
+    for path in parent.erased_reference_storage.paths() {
+        if let Some(suffix) = path.strip_prefix(&[index]) {
+            let mut path = projection.to_vec();
+            path.extend_from_slice(suffix);
+            value.erased_reference_storage.require_canonical_at(&path);
+        }
+    }
     for (path, placement) in &parent.nested_native_allocations {
         if let Some(suffix) = path.strip_prefix(&[index]) {
             let mut path = projection.to_vec();
@@ -2586,6 +2595,34 @@ mod tests {
         );
         assert_eq!(result.java_ty, physical);
         assert_eq!(result.nominal_java_type(), &parse("ToIntBiFunction<Child, Integer>"));
+    }
+
+    #[test]
+    fn native_sam_projects_canonical_result_without_promoting_callback_allocation() {
+        use crate::erased_reference_storage::ErasedReferenceLayout;
+        let mut parent = RustSlotShape::for_storage(storage_type("Supplier<Object>"));
+        parent.retain_nominal_java_type(&storage_type("Supplier<T>"));
+        parent.erased_reference_storage.require_canonical_at(&[0]);
+        parent.erased_reference_storage.require_canonical_at(&[1]);
+        let mut result = RustSlotShape::for_storage(storage_type("Object"));
+        let allocation = result.native_allocation;
+        inherit_native_functional_value_domain(
+            &mut result, &parent, crate::stdlib::FunctionalTypeSource::TypeArgument(0),
+        );
+        assert_eq!(result.erased_reference_storage.paths().collect::<Vec<_>>(), vec![&[] as &[usize]]);
+        assert_eq!(result.erased_reference_storage.at(&[]), ErasedReferenceLayout::CanonicalHeader);
+        assert_eq!(result.nominal_java_type(), &storage_type("T"));
+        assert_eq!(result.native_allocation, allocation);
+        assert_eq!(parent.native_allocation, allocation);
+
+        let mut iterator = RustSlotShape::for_storage(storage_type("Iterator<Object>"));
+        inherit_native_functional_value_domain(
+            &mut iterator, &parent, crate::stdlib::FunctionalTypeSource::AppliedUnary {
+                type_name: "Iterator", argument: 0,
+            },
+        );
+        assert_eq!(iterator.erased_reference_storage.paths().collect::<Vec<_>>(), vec![&[0][..]]);
+        assert_eq!(iterator.erased_reference_storage.at(&[]), ErasedReferenceLayout::LegacyOpaque);
     }
 
     #[test]

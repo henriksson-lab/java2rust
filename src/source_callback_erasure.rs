@@ -35,6 +35,49 @@ pub(crate) struct ProducerErasureContract {
     pub throws: Vec<JavaType>,
 }
 
+/// Declaration role proof captured only after the prepared SOURCE alias lease
+/// selects this exact current declaration. It grants no storage/copy/call ABI.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SourceProducerDeclaration {
+    owner: crate::original_java_authority::OriginalDeclarationId,
+    sam: crate::original_java_authority::OriginalDeclarationId,
+    declaration: TypeDecl,
+    roles: ProducerErasureContract,
+}
+impl SourceProducerDeclaration {
+    pub(crate) fn capture(program: &Program, interface: &TypeDecl) -> Option<Self> {
+        let roles = producer_contract(program, interface)?;
+        let owner = interface.source_names.as_ref()?.original_declaration.as_ref()?.clone();
+        if !owner.matches_type_declaration(interface) { return None; }
+        let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
+        let sam = method.original_type_context.as_ref()?
+            .named_declaration_at(method.span, "method_declaration")?.clone();
+        Some(Self { owner, sam, declaration: interface.clone(), roles })
+    }
+    pub(crate) fn roles(&self) -> &ProducerErasureContract { &self.roles }
+    pub(crate) fn declaration(&self) -> &TypeDecl { &self.declaration }
+    pub(crate) fn original_owner(&self) -> &crate::original_java_authority::OriginalDeclarationId { &self.owner }
+    pub(crate) fn original_sam(&self) -> &crate::original_java_authority::OriginalDeclarationId { &self.sam }
+    pub(crate) fn method(&self) -> &MethodDecl {
+        crate::source_callbacks::declared_single_abstract_method(&self.declaration)
+            .expect("captured producer has one selected SAM")
+    }
+    pub(crate) fn matches_method(&self, method: &MethodDecl) -> bool {
+        self.method() == method && method.original_type_context.as_ref()
+            .and_then(|context| context.named_declaration_at(method.span, "method_declaration")) == Some(&self.sam)
+    }
+    pub(crate) fn result_ordinal(&self) -> usize { self.roles.result_parameter }
+    pub(crate) fn effect_ordinals(&self) -> &[usize] { &self.roles.effect_parameters }
+
+    pub(crate) fn matches_current(&self, interface: &TypeDecl) -> bool {
+        self.declaration == *interface
+            && interface.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(&self.owner)
+            && crate::source_callbacks::declared_single_abstract_method(interface)
+                .and_then(|method| method.original_type_context.as_ref()?
+                    .named_declaration_at(method.span, "method_declaration")) == Some(&self.sam)
+    }
+}
+
 /// A fixed-input, generic-result SAM can erase its output without accepting
 /// arbitrary values for a hidden input parameter. Dependent inputs/defaults
 /// and value-bearing exception parameters need richer protocols.

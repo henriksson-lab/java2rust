@@ -2,7 +2,7 @@
 //! physical producers when invocation conversion boxes a primitive.
 use super::*;
 
-fn prepared(source:&str)->LowerCtx<'static>{
+pub(super) fn prepared(source:&str)->LowerCtx<'static>{
     let mut parsed=crate::parser::parse_java_source(source);
     assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
     let receipt=crate::original_string_type_binding::bind_raw_units_with_receipt(&mut[(&mut parsed.program,source)]).unwrap();

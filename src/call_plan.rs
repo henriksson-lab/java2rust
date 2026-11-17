@@ -4039,6 +4039,116 @@ fn native_utility_static_owner(
         && (types.scoped_type_prefix_bindings().is_some() || !static_type_alias_shadows_native_owner(&written_owner,native_owner,types))).then_some(())
 }
 
+/// Method-provider selection is independent of the wrapper TYPE/backend.
+/// Language boxing and written factories share the same typed member winner.
+pub(crate) fn native_boxed_numeric_operation_backend(
+    primitive: PrimitiveType, method: &str, arg_types: &[JavaType], facts: &FactSet,
+) -> bool {
+    let Some(JavaType::Named { name: owner, .. }) =
+        crate::java_number_plan::numeric_wrapper_java_type(primitive) else { return false; };
+    let authority = |p| p != crate::facts::FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(p)
+            >= crate::effective_facts::fact_precedence_key(crate::facts::FactProvenance::BuiltinExternalModel);
+    let names = if matches!(method, "valueOf" | "value_of") {
+        vec!["valueOf", "value_of"]
+    } else { vec![method] };
+    for name in names {
+        let arity = arg_types.len();
+        let effect_candidate = facts.external_api_effect_facts.iter().any(|row|
+            authority(row.provenance) && row.method_name == name
+                && row.arg_count.is_none_or(|n| n == arity)
+                && row.receiver_type.as_deref().is_none_or(|candidate|
+                    crate::facts::external_type_name_matches(candidate, &owner)));
+        if facts.facade_abi_for_external_call(&owner, name, arity, arg_types)
+                .is_some_and(|row| authority(row.provenance))
+            || facts.external_rust_result_for_receiver(Some(&owner), name, Some(arity))
+                .is_some_and(|row| authority(row.provenance))
+            || facts.external_rust_return_type_for_receiver(Some(&owner), name, Some(arity))
+                .is_some_and(|row| authority(row.provenance))
+            || facts.external_crate_api_mapping_for_receiver(&owner, name, Some(arity))
+                .is_some_and(|row| authority(row.provenance))
+            || (effect_candidate && facts.external_api_effect_for_call(Some(&owner), name, arg_types)
+                .is_some_and(|row| authority(row.provenance)))
+        { return false; }
+    }
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NativeBoxedNumericTextFactory {
+    primitive: PrimitiveType,
+    decode: bool,
+}
+impl NativeBoxedNumericTextFactory {
+    pub(crate) fn primitive(self) -> PrimitiveType { self.primitive }
+    pub(crate) fn method(self) -> NativeJavaStaticMethod {
+        NativeJavaStaticMethod::BoxedNumericTextFactory { primitive: self.primitive, decode: self.decode }
+    }
+}
+
+fn native_boxed_numeric_text_operation(
+    primitive: PrimitiveType, name: &str, args: &[Expr], types: &TypeEnv, facts: &FactSet,
+) -> Option<NativeBoxedNumericTextFactory> {
+    let owner = crate::java_number_plan::numeric_wrapper_java_type(primitive)?;
+    if crate::conversion_plan::native_boxed_numeric_default_owner(&owner, facts) != Some(primitive) {
+        return None;
+    }
+    let decode = name == "decode";
+    let integral = !matches!(primitive, PrimitiveType::Float | PrimitiveType::Double);
+    if !((matches!(name, "valueOf" | "value_of") && (args.len() == 1 || integral && args.len() == 2))
+        || decode && integral && args.len() == 1) { return None; }
+    let text = args.first()?;
+    let text_ty = infer_expr_type(text, types);
+    let required_text = crate::types::without_nullable(&text_ty);
+    if !matches!(text, Expr::Literal(crate::java_ir::Literal::Null))
+        && EffectiveFacts::new(facts).native_jdk_string_owner(required_text).is_none()
+    { return None; }
+    let mut selected_arguments = vec![JavaType::String];
+    if args.len() == 2 {
+        if !matches!(infer_expr_type(&args[1], types), JavaType::Primitive(
+            PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char | PrimitiveType::Int))
+        { return None; }
+        selected_arguments.push(JavaType::Primitive(PrimitiveType::Int));
+    }
+    native_boxed_numeric_operation_backend(primitive, name, &selected_arguments, facts)
+        .then_some(NativeBoxedNumericTextFactory { primitive, decode })
+}
+
+/// Preserve the actual written/current TYPE selection before the text parser
+/// can manufacture a wrapper result shape. A same leaf or Rust header is not
+/// a selected native factory. Instance/value receivers retain ordinary plans.
+pub(crate) fn selected_native_boxed_numeric_text_factory(
+    receiver: &Expr, name: &str, args: &[Expr], resolved: Option<&ResolvedCall>,
+    types: &TypeEnv, facts: &FactSet,
+    initializer: Option<&crate::original_java_authority::CurrentInitializerTypeScope<'_>>,
+) -> Option<NativeBoxedNumericTextFactory> {
+    if resolved.is_some_and(|call| call.kind != CallKind::Static
+        || !call.invocation_is_consistent()
+        || types.scoped_type_prefix_bindings().is_some_and(|scope| scope.committed_source_static_call(call)))
+    { return None; }
+    for primitive in [PrimitiveType::Byte, PrimitiveType::Short, PrimitiveType::Int,
+        PrimitiveType::Long, PrimitiveType::Float, PrimitiveType::Double] {
+        let JavaType::Named { name: owner, .. } =
+            crate::java_number_plan::numeric_wrapper_java_type(primitive)? else { return None; };
+        let simple = owner.rsplit('.').next()?;
+        let selected = if let Some(proof) = initializer {
+            proof.selected_owner(receiver).is_some_and(|selected| selected == owner
+                && !java_type_owner_is_parsed_source(&selected, types, facts))
+        } else {
+            native_utility_static_owner(Some(receiver), resolved, types, facts, simple).is_some()
+        };
+        if !selected { continue; }
+        if resolved.is_some_and(|call| !native_static_owner_matches(&call.declaring_type, simple)
+            || java_type_owner_is_parsed_source(&call.declaring_type, types, facts)
+            || call.invocation.as_ref().is_some_and(|receipt|
+                !native_static_owner_matches(&receipt.declaration.declaring_type, simple)
+                    || java_type_owner_is_parsed_source(&receipt.declaration.declaring_type, types, facts)))
+        { return None; }
+        return native_boxed_numeric_text_operation(primitive, name, args, types, facts);
+    }
+    None
+}
+
 /// The selected array argument is the source cut of an Arrays.stream factory.
 /// Keep namespace and SOURCE ownership selection shared with other utilities;
 /// this witness alone does not choose an element representation or backend.
@@ -5269,16 +5379,6 @@ fn static_utility_owner_call_target<'a>(
         return Some(CallTargetPlan::StaticOwner {
             owner: rust_static_owner_type_name_with_facts(native_receiver_key, facts),
             rust_name: external_method_rust_name_with_external_index(native_receiver_key, name, arg_count, external_index),
-        });
-    }
-    if matches!(name, "valueOf" | "value_of")
-        && receiver_key.rsplit('.').next().unwrap_or(&receiver_key) == "Integer"
-        && args
-            .and_then(|args| args.first())
-            .is_some_and(|arg| matches!(infer_expr_type(arg, types), JavaType::String))
-    {
-        return Some(CallTargetPlan::NativeJavaStatic {
-            method: NativeJavaStaticMethod::IntegerValueOfString,
         });
     }
     if !unqualified_lowercase_native_static_owner_alias(receiver_name, native_receiver_key)
@@ -7053,6 +7153,29 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
     receiver_name:&str,name:&str,args:Option<&'a[Expr]>,types:&TypeEnv,facts:&FactSet,
 )->Option<CallTargetPlan<'a>> {
     let target=plan_native_java_static_owner_call(receiver_name,name,args,types)?;
+    if let CallTargetPlan::NativeJavaStatic { method:
+        NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. }
+        | NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive } } = &target
+    {
+        let JavaType::Named { name: platform, .. } = crate::java_number_plan::numeric_wrapper_java_type(*primitive)? else { return None; };
+        let simple = platform.rsplit('.').next()?;
+        let selected = native_static_namespace_owner(receiver_name, types, simple)?;
+        if !native_static_owner_matches(selected, simple)
+            || java_type_owner_is_parsed_source(selected, types, facts)
+            || (types.scoped_type_prefix_bindings().is_none()
+                && static_type_alias_shadows_native_owner(receiver_name, simple, types))
+        { return None; }
+    }
+    if let CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. } } = &target {
+        return native_boxed_numeric_text_operation(*primitive, name, args?, types, facts)
+            .map(|receipt| CallTargetPlan::NativeJavaStatic { method: receipt.method() });
+    }
+    if let CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedPrimitiveValueOf { primitive } } = &target {
+        let owner = crate::java_number_plan::numeric_wrapper_java_type(*primitive)?;
+        if crate::conversion_plan::native_boxed_numeric_default_owner(&owner, facts) != Some(*primitive)
+            || !native_boxed_numeric_operation_backend(*primitive, "valueOf", &[JavaType::Primitive(*primitive)], facts)
+        { return None; }
+    }
     if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}) {
         let owner=native_static_namespace_owner(receiver_name,types,"System")?;
         if !native_system_identity_hash_code_allowed(owner,name,facts){return None;}
@@ -13651,3 +13774,7 @@ mod selected_arrays_as_list_null_contracts {
 #[cfg(test)]
 #[path = "call_plan_arrays_stream_source_tests.rs"]
 mod selected_arrays_stream_source_contracts;
+
+#[cfg(test)]
+#[path = "call_plan_native_numeric_factory_tests.rs"]
+mod native_numeric_factory_selection_contracts;

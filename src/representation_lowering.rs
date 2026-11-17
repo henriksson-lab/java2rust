@@ -5029,6 +5029,22 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods(
     exceptions: &ProgramExceptionPlan,
     emitted_methods: Option<&HashSet<String>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
+    trait_impl_emissions_with_emitted_methods_and_canonical_results(
+        representations, program, ty, signatures, facts, exceptions, emitted_methods,
+        None, runtime_fragments,
+    )
+}
+
+pub(crate) fn trait_impl_emissions_with_emitted_methods_and_canonical_results(
+    representations: &RepresentationPlan,
+    program: &Program,
+    ty: &TypeDecl,
+    signatures: &SignaturePlan,
+    facts: &FactSet,
+    exceptions: &ProgramExceptionPlan,
+    emitted_methods: Option<&HashSet<String>>,
+    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+ runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Vec<String> {
     runtime_fragments.transaction_value(|runtime_fragments| {
 
     if representations.abstract_owner_has_no_runtime_instances(&ty.name) {
@@ -5076,6 +5092,7 @@ pub(crate) fn trait_impl_emissions_with_emitted_methods(
                 exceptions,
                 representations,
                 emitted_methods,
+                canonical_factory,
              runtime_fragments)
         })
         .collect()
@@ -7075,6 +7092,8 @@ fn producer_erasure_adapter_item(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
 ) -> Option<String> {
+    if crate::source_callbacks::source_producer_header_recipe(interface, program, facts, representations, signatures).is_some() { return None; }
+
     let contract = representations.producer_erasure_contract(interface)?;
     let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
     let source_shape = specialized_interface_method_return_shape(
@@ -7220,6 +7239,8 @@ fn producer_recovery_adapter_item(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
 ) -> Option<String> {
+    if crate::source_callbacks::source_producer_header_recipe(interface, program, facts, representations, signatures).is_some() { return None; }
+
     let contract = representations.producer_erasure_contract(interface)?;
     let method = crate::source_callbacks::declared_single_abstract_method(interface)?;
     let exception_plan = trait_method_exception_plan(interface, method, program, exceptions);
@@ -7379,6 +7400,8 @@ fn generic_interface_retarget_adapter_item(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
 ) -> Option<String> {
+    if crate::source_callbacks::source_producer_header_recipe(interface, program, facts, representations, signatures).is_some() { return None; }
+
     let [type_param] = interface.type_params.as_slice() else {
         return None;
     };
@@ -8210,6 +8233,7 @@ fn trait_impl_for_type(
     exceptions: &ProgramExceptionPlan,
     representations: &RepresentationPlan,
     emitted_methods: Option<&HashSet<String>>,
+    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
@@ -8370,6 +8394,7 @@ fn trait_impl_for_type(
                     shared_adapter,
                     &contract.owner_substitutions,
                     immutable_shared_receiver,
+                    canonical_factory,
                  runtime_fragments)
             })
             .collect::<Vec<_>>()
@@ -9106,9 +9131,13 @@ fn trait_impl_method(
     shared_adapter: Option<SharedTraitAdapter>,
     owner_substitutions: &HashMap<String, JavaType>,
     immutable_shared_receiver: bool,
+    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
+    let authenticated_producer = crate::source_callbacks::source_producer_header_recipe(
+        interface, program, facts, representations, signatures,
+    ).filter(|recipe| recipe.declaration.matches_method(declared_interface_method));
     let mut trait_return_shape = specialized_interface_method_return_shape(
         interface,
         declared_interface_method,
@@ -9117,7 +9146,7 @@ fn trait_impl_method(
         signatures,
         representations,
     );
-    if let Some(mut specialized_shape) = specialized_interface_trait_return_shape(
+    if authenticated_producer.is_none() && let Some(mut specialized_shape) = specialized_interface_trait_return_shape(
         ty,
         interface,
         declared_interface_method,
@@ -9138,7 +9167,7 @@ fn trait_impl_method(
         }
         trait_return_shape = Some(specialized_shape);
     }
-    if trait_return_shape.as_ref().is_some_and(|shape| {
+    if authenticated_producer.is_none() && trait_return_shape.as_ref().is_some_and(|shape| {
         shape.java_ty != interface_method.return_type
             && shape.optional_element_type().as_ref() != Some(&interface_method.return_type)
             && !java_types_differ_only_by_nested_optionality(
@@ -9373,13 +9402,21 @@ fn trait_impl_method(
     } else {
         format!("{implementing_owner_name}::{rust_name}({receiver_arg})")
     };
+    let producer_return = authenticated_producer.as_ref().map(|recipe| {
+        implementation_signature.return_shape().and_then(|actual|
+            adapt_source_producer_canonical_result(&call, actual, &recipe.header.result,
+                exceptions.method_plan(implementing_owner, implementing_method), interface_exceptions,
+                facts, canonical_factory))
+            .unwrap_or_else(|| "compile_error!(\"selected SOURCE producer bridge requires its original owning result header factory\")".into())
+    });
     let source_parent_return = implementation_signature.return_shape().and_then(|actual|
         trait_return_shape_for_body.as_ref().or(interface_signature.return_shape()).and_then(|target|
             adapt_covariant_source_parent_result(&call, actual, target,
                 exceptions.method_plan(implementing_owner, implementing_method), interface_exceptions,
                 facts, representations, program)));
-    let source_parent_result_adapted = source_parent_return.is_some();
-    let call = if let Some(adapted) = source_parent_return {
+    let source_parent_result_adapted = producer_return.is_some() || source_parent_return.is_some();
+    let call = if let Some(adapted) = producer_return { adapted
+    } else if let Some(adapted) = source_parent_return {
         adapted
     } else if covariant_return(&effective_implementation) {
         adapt_covariant_trait_impl_return(
@@ -9715,6 +9752,50 @@ fn java_types_differ_only_by_nested_optionality(left: &JavaType, right: &JavaTyp
     }
 }
 
+/// The concrete method keeps its solved typed result. Only this selected
+/// interface bridge erases the returned original header; null and checked
+/// completion shells are traversed once, never recovered to nominal T here.
+fn adapt_source_producer_canonical_result(
+    call: &str, actual: &RustSlotShape, target: &RustSlotShape,
+    actual_effect: MethodExceptionPlan, target_effect: MethodExceptionPlan,
+    facts: &FactSet,
+    canonical_factory: Option<&dyn Fn(&RustSlotShape, &RustSlotShape) -> Option<String>>,
+) -> Option<String> {
+    if !crate::erased_reference_storage::canonical_header_slot(target, facts) { return None; }
+    let actual_null = actual.optional_element_type().is_some();
+    let target_null = target.optional_element_type().is_some();
+    if actual_null && !target_null { return None; }
+    let factory = if crate::erased_reference_storage::canonical_header_slot(actual, facts) {
+        if actual.native_allocation.sync() != target.native_allocation.sync() { return None; }
+        None
+    } else { Some(canonical_factory?(actual, target)?) };
+    let payload = |name: &str| match &factory { Some(factory) => format!("({factory})({name})"), None => name.to_string() };
+    let adapt = |value: &str| match (actual_null, target_null) {
+        (true, true) => {
+            // A concrete SOURCE return may lend the whole nullable owning
+            // header. Project that carrier loan before mapping its payload;
+            // Option::map must never move the Option through &/&mut.
+            let receiver = if actual.borrow_target == crate::slot_shape::BorrowTarget::Carrier {
+                match actual.ownership {
+                    OwnershipShape::SharedBorrow => format!("{value}.as_ref()"),
+                    OwnershipShape::MutableBorrow => format!("{value}.as_mut()"),
+                    _ => value.to_string(),
+                }
+            } else { value.to_string() };
+            format!("{receiver}.map(|__java_producer_value| {})", payload("__java_producer_value"))
+        },
+        (false, true) => format!("Some({})", payload(value)),
+        (false, false) => payload(value),
+        (true, false) => unreachable!(),
+    };
+    match (actual_effect.wrap_returns_in_result(), target_effect.wrap_returns_in_result()) {
+        (true, true) => Some(format!("{call}.map(|__java_producer_result| {})", adapt("__java_producer_result"))),
+        (false, true) => Some(format!("{{ let __java_producer_result = {call}; Ok({}) }}", adapt("__java_producer_result"))),
+        (false, false) => Some(format!("{{ let __java_producer_result = {call}; {} }}", adapt("__java_producer_result"))),
+        (true, false) => None,
+    }
+}
+
 fn adapt_trait_impl_forwarded_return(
     call: String,
     trait_return_shape: Option<&RustSlotShape>,
@@ -9984,6 +10065,33 @@ fn trait_impl_forwarded_arg(
      &mut crate::runtime_support::FragmentBuilder::new(None))
 }
 
+/// A native identity String is an owning reference wrapper, not Deref<str>.
+/// Choose a header loan only when BOTH selected slots and actual rendered ABI
+/// agree; the legacy UTF8 String/text-view lane keeps its ordinary as_deref.
+fn native_string_header_forwarded_argument(
+    arg_name: &str, actual: &RustSlotShape, target: &RustSlotShape, facts: &FactSet,
+) -> Option<String> {
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if !facts.java_string_identity_representation
+        || actual.ownership != OwnershipShape::Owned
+        || target.ownership != OwnershipShape::SharedBorrow
+        || actual.view != ViewShape::Native
+        || !matches!(target.view, ViewShape::Native | ViewShape::Str)
+        || actual.dispatch != DispatchShape::Concrete || target.dispatch != DispatchShape::Concrete
+        || crate::native_jdk_string::slot_owner(actual, &effective).is_none()
+        || crate::native_jdk_string::slot_owner(target, &effective).is_none() { return None; }
+    let source = rust_type_for_slot_with_facts(actual, facts);
+    let destination = rust_type_for_slot_with_facts(target, facts);
+    let header = RustType::Named("JavaString".into());
+    let borrowed_header = RustType::Ref { mutable: false, lifetime: None, inner: Box::new(header.clone()) };
+    match (source, destination) {
+        (RustType::Option(source), RustType::Option(target))
+            if source.as_ref() == &header && target.as_ref() == &borrowed_header => Some(format!("{arg_name}.as_ref()")),
+        (source, target) if source == header && target == borrowed_header => Some(format!("&{arg_name}")),
+        _ => None,
+    }
+}
+
 fn trait_impl_forwarded_arg_with_facts(
     arg_name: &str,
     trait_shape: &RustSlotShape,
@@ -9993,6 +10101,10 @@ fn trait_impl_forwarded_arg_with_facts(
     runtime_fragments.transaction_value(|runtime_fragments| {
 
     let arg_name = rust_identifier_token(arg_name);
+    if let Some(value) = implementation_shape.and_then(|target|
+        native_string_header_forwarded_argument(&arg_name, trait_shape, target, facts)) {
+        return value;
+    }
     if let Some(shape) = implementation_shape
         && trait_shape.java_ty == shape.java_ty
         && trait_shape.view == shape.view
@@ -10583,6 +10695,17 @@ pub(crate) fn specialized_interface_method_return_shape(
     representations: &RepresentationPlan,
 ) -> Option<RustSlotShape> {
     let solved = trait_method_return_shape_plan(interface, method, program, signatures)?;
+    if representations.uses_erased_producer_result(&JavaType::Named { name: interface.name.clone(), args: vec![] })
+        && solved.ownership == OwnershipShape::Owned
+        && solved.erased_reference_storage.at(&[]) == crate::erased_reference_storage::ErasedReferenceLayout::CanonicalHeader
+        && matches!(crate::types::without_nullable(&solved.java_ty), JavaType::Named { name, args }
+            if args.is_empty() && matches!(name.as_str(), "Object" | "java.lang.Object"))
+    {
+        // The declaration's final ABI transports the original erased header.
+        // Nominal T remains on the solved slot for the real caller's checkcast;
+        // substituting an implementation's Token here would split the vtable.
+        return Some(solved);
+    }
     let shape = crate::shape_projection::specialize_slot_shape_java_type(&solved, effective_return);
     let generic_value = matches!(&method.return_type, JavaType::Named { name, args }
         if args.is_empty()
@@ -15788,3 +15911,7 @@ mod raw_root_header_snapshot_contracts {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "source_producer_bridge_tests.rs"]
+mod source_producer_bridge_contracts;

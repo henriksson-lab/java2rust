@@ -52,3 +52,11 @@ identity and body checks remain intact. Main check passes. Resolver cohort has
 reproduced on unchanged baselines and remain recorded as failures. The separate
 A744 generic candidate is unpromoted, with72focusedpasses and a fresh full27
 measurement pending. No full CLI Rust compilation or parity acceptance yet.
+
+Latest SOURCE producer/numeric checkpoint:
+docs/commons-cli-producer-header-checkpoint.txt. Fresh A748 full27 has31 Rust
+errors (production22/principal9), invalid3/noop3, zero generation/parse/scanner
+unsupported/stub failures, and all final guards/reaping pass. This improves the
+previous frozen A74439 errors by exactly8 numeric refusals. Focused103 plus
+resolver35 and existing6 behavior tests pass. New numeric generated2 tests fail;
+original Java oracle passes. No full Rust/parity acceptance or scope waiver.

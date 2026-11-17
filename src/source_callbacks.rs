@@ -34,6 +34,9 @@ pub(crate) fn declared_single_abstract_method(ty: &TypeDecl) -> Option<&MethodDe
 /// header-copy recipe, not a certificate for erased Object origins or casts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceCallbackHeaderRecipe {
+    /// Present only for the independently authenticated result-only SOURCE tier.
+    pub producer_originals: Option<(crate::original_java_authority::OriginalDeclarationId,
+        crate::original_java_authority::OriginalDeclarationId)>,
     pub owner: JavaType,
     pub method: MethodKey,
     pub signature: crate::signature::MethodSignaturePlan,
@@ -47,6 +50,98 @@ pub struct SourceCallbackHeaderRecipe {
     pub sync: bool,
 }
 
+/// Post-signature proof for the exact original result-only SOURCE declaration.
+/// Roles alone cannot grant a header copy. This settled recipe additionally
+/// retains the final full slots and actual emitted owning trait header.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SourceProducerHeaderRecipe {
+    pub declaration: crate::source_callback_erasure::SourceProducerDeclaration,
+    pub header: SourceCallbackHeaderRecipe,
+}
+
+pub(crate) fn source_producer_header_recipe(
+    interface: &TypeDecl, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceProducerHeaderRecipe> {
+    use crate::slot_shape::{BorrowTarget, DispatchShape, OwnershipShape};
+    let declaration = representations.source_producer_declaration(interface, program, facts)?.clone();
+    if facts.object_safe_trait_fact_for_name(&interface.name) != Some(true) { return None; }
+    let method = declared_single_abstract_method(interface)?;
+    if !declaration.matches_method(method) { return None; }
+    let signature = signatures.method_signature(interface, method)?.clone();
+    let result = signature.return_shape()?.clone();
+    if result.ownership != OwnershipShape::Owned
+        || !crate::erased_reference_storage::canonical_header_slot(&result, facts)
+        || result.nominal_java_type() != &method.return_type { return None; }
+    let inputs = crate::representation_lowering::trait_method_param_shape_plan(interface, method, program, signatures);
+    if inputs.len() != method.params.len() { return None; }
+    let mut all = Vec::new(); collect_types(&program.types, &mut all);
+    for source in all.into_iter().filter(|source| source.kind != TypeKind::Interface
+        && !source.modifiers.contains(&Modifier::Abstract)) {
+        if !crate::representation_lowering::implemented_interfaces_for_type(program, source)
+            .iter().any(|owner| owner == &interface.name) { continue; }
+        if representations.current_source_owner_in_program(&source.name, facts, program)? != source.name
+            || crate::representation_lowering::source_interface_canonical_header_impl_policy_with_context(
+                source, program, program, facts, representations).is_none() { return None; }
+    }
+    let owner = JavaType::Named { name: interface.name.clone(), args: interface.type_params.iter()
+        .map(|name| JavaType::Named { name: name.clone(), args: vec![] }).collect() };
+    let mut owned_shape = crate::shape_projection::storage_shape_for_java_type(representations, owner.clone());
+    owned_shape.ownership = OwnershipShape::Owned; owned_shape.borrow_target = BorrowTarget::Carrier;
+    if !matches!(owned_shape.dispatch, DispatchShape::BoxedDynTrait { .. }) { return None; }
+    let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(&owned_shape, facts, representations);
+    if !matches!(&rendered, crate::rust_ir::RustType::Generic { base, args }
+        if base == "Box" && matches!(args.as_slice(), [crate::rust_ir::RustType::DynTrait(_)])) { return None; }
+    let header = SourceCallbackHeaderRecipe {
+        producer_originals: Some((declaration.original_owner().clone(), declaration.original_sam().clone())),
+        owner, method: MethodKey::source_method(interface, method), signature,
+        declared_inputs: method.params.iter().map(|param| param.ty.clone()).collect(),
+        declared_result: method.return_type.clone(), declared_throws: method.throws.clone(), inputs, result,
+        owned_shape, owned_rust_type: crate::emit::emit_type(&rendered),
+        sync: crate::representation_lowering::source_interface_requires_send(program, interface, representations, facts),
+    };
+    Some(SourceProducerHeaderRecipe { declaration, header })
+}
+
+/// Instantiate a settled producer header without equating its erased logical
+/// result/effect arguments. Full actual nominal/nested metadata is retained;
+/// only genuine physical root axes and rendered header must coincide.
+pub(crate) fn source_producer_header_recipe_for_slot(
+    target: &crate::slot_shape::RustSlotShape, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceProducerHeaderRecipe> {
+    use crate::slot_shape::{BorrowTarget, OwnershipShape};
+    let nominal = crate::types::without_nullable(target.nominal_java_type());
+    let JavaType::Named { name, args } = nominal else { return None; };
+    let owner = representations.current_source_owner_in_program(name, facts, program)?;
+    fn find<'a>(types: &'a [TypeDecl], owner: &str, out: &mut Vec<&'a TypeDecl>) {
+        for ty in types { if ty.name == owner { out.push(ty); }
+            for member in &ty.members { if let Member::Type(child) = member { find(std::slice::from_ref(child), owner, out); } }
+        }
+    }
+    let mut found = Vec::new(); find(&program.types, owner, &mut found);
+    if found.len() != 1 { return None; }
+    let interface = found[0];
+    if !args.is_empty() && args.len() != interface.type_params.len() { return None; }
+    let mut recipe = source_producer_header_recipe(interface, program, facts, representations, signatures)?;
+    let template = &recipe.header.owned_shape;
+    let mut actual = target.clone();
+    let JavaType::Named { name: actual_owner, args: actual_args } = crate::types::without_nullable(&actual.java_ty) else { return None; };
+    if representations.current_source_owner_in_program(actual_owner, facts, program)? != owner
+        || !actual_args.is_empty() && actual_args.len() != interface.type_params.len() { return None; }
+    actual.java_ty = crate::types::without_nullable(&actual.java_ty).clone();
+    actual.nominal_java_ty = Some(nominal.clone());
+    actual.ownership = OwnershipShape::Owned; actual.borrow_target = BorrowTarget::Carrier;
+    if actual.dispatch != template.dispatch || actual.view != template.view
+        || actual.native_allocation != template.native_allocation
+        || actual.erased_reference_storage.root_only() != template.erased_reference_storage.root_only()
+        || crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&actual, facts, representations)) != recipe.header.owned_rust_type { return None; }
+    recipe.header.owner = nominal.clone(); recipe.header.owned_shape = actual;
+    Some(recipe)
+}
+
 /// Bounded nongeneric tier of the SAME adapter selected by callback lowering.
 /// Invocation Result wrapping remains the independent exception planner's
 /// responsibility: both Fn return ABIs own the same Rc/Arc identity header.
@@ -58,8 +153,10 @@ pub(crate) fn typed_callback_header_recipe(
     signatures: &crate::signature::SignaturePlan,
 ) -> Option<SourceCallbackHeaderRecipe> {
     use crate::slot_shape::{BorrowTarget, DispatchShape, OwnershipShape};
-    if !interface.type_params.is_empty()
-        || facts.object_safe_trait_fact_for_name(&interface.name) != Some(true) { return None; }
+    if !interface.type_params.is_empty() {
+        return source_producer_header_recipe(interface, program, facts, representations, signatures).map(|recipe| recipe.header);
+    }
+    if facts.object_safe_trait_fact_for_name(&interface.name) != Some(true) { return None; }
     let method = declared_single_abstract_method(interface)?;
     if !method.type_params.is_empty() { return None; }
     let signature = signatures.method_signature(interface, method)?.clone();
@@ -85,6 +182,7 @@ pub(crate) fn typed_callback_header_recipe(
     };
     result.retain_nominal_java_type(&method.return_type);
     Some(SourceCallbackHeaderRecipe {
+        producer_originals: None,
         owner, method: MethodKey::source_method(interface, method), signature,
         declared_inputs: method.params.iter().map(|param|param.ty.clone()).collect(),
         declared_result: method.return_type.clone(), declared_throws: method.throws.clone(),
@@ -1871,3 +1969,7 @@ class CallbackForwarding {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "source_producer_header_tests.rs"]
+mod source_producer_header_contracts;

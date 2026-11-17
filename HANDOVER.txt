@@ -1,3 +1,18 @@
+LATEST CHECKPOINT (2026-11-17): SOURCE producer headers and native numeric ingress.
+See docs/commons-cli-producer-header-checkpoint.txt for exact scope and evidence.
+Frozen A748 general code promoted; Main compilation check PASS. Result lives in
+.tmp/a748-cli-numeric-selected-producer-completion/main-check-r1/RESULT.json.
+22 numeric +81 related +35 resolver tests PASS; existing6 behavior tests PASS.
+Targeted Numbers/CSV5 and RNG4 PASS (pinned2 recovered same artifact/recipe).
+New numeric Java oracle PASS, generated2 modes FAIL and remain diagnostic work.
+Fresh full27:31 Rust errors=22 production+9 principal; invalid3/reachable-noop3.
+All27 generate, guards/reaping PASS; full CLI delivery still UNFULFILLED.
+Next: fix authenticated DEFAULT local physical dispatch; diagnose contextual
+FQN numeric block-lambda call admission. Larger exception/clone/reflection/native
+carrier designs and draft tests are saved outside frozen A748 source.
+Live task handles and subsequent work: .tmp/CURRENT-CLI-DELIVERY.json and
+.tmp/HANDOVER-CLI-DELIVERY.txt. Other Commons corpora remain backlog.
+
 CURRENT CHECKPOINT: deterministic caller-bound snapshots (2026-11-17)
 
 Read docs/commons-cli-caller-snapshot-checkpoint.txt first. Only two metadata

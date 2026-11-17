@@ -306,6 +306,20 @@ pub(crate) fn current_header_copy_contract<'a>(
     target:&RustSlotShape, program:Option<&Program>, signatures:Option<&crate::signature::SignaturePlan>,
     facts:&'a FactSet, representations:&RepresentationPlan,
 )->Option<&'a str> {
+    // This is copy-only permission, not a generic erased Object cast catalog.
+    // Exact current declaration + settled signature + actual owning root are
+    // recomputed before the legacy nongeneric publication/argument veto.
+    if let (Some(program), Some(signatures)) = (program, signatures)
+        && let Some(recipe) = crate::source_callbacks::source_producer_header_recipe_for_slot(
+            target, program, facts, representations, signatures)
+    {
+        let mut all = Vec::new(); declarations(&program.types, &mut all);
+        let symbols = crate::resolve::source_symbols_from_canonical_program(program);
+        let owner = &recipe.declaration.declaration().name;
+        if !has_known_uncanonical_creation(program, owner, &all, &symbols, Some(&recipe.header)) {
+            return Some("current-original-source-producer-owning-header-v1");
+        }
+    }
     let _lease=acquire_catalog_lease(facts,representations)?;
     let plan=selected_capability_plan(target,facts)?;
     if let Some(contract)=plan.canonical_copy_contract.as_deref(){return Some(contract);}
@@ -448,11 +462,18 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
             _=>false,
         }
     }
+    let producer_arity = recipe.and_then(|recipe| recipe.producer_originals.as_ref()).and_then(|(original, _)| {
+        let mut declarations = all.iter().filter(|owner| owner.name == target
+            && owner.source_names.as_ref().and_then(|names| names.original_declaration.as_ref()) == Some(original));
+        let declaration = declarations.next()?;
+        declarations.next().is_none().then_some(declaration.type_params.len())
+    });
     let exact_target=|ty:&JavaType| {
         let ty=match ty {JavaType::Nullable(inner)=>inner.as_ref(),ty=>ty};
-        matches!(ty,JavaType::Named{name,args} if args.is_empty() && name==target)
+        matches!(ty,JavaType::Named{name,args} if symbols.source_type_name(name)==target
+            && (args.is_empty() || producer_arity==Some(args.len())))
     };
-    fn typed_creation(value:&Expr,target:&str)->bool {
+    fn typed_creation(value:&Expr,target:&str,producer_arity:Option<usize>)->bool {
         match value {
             Expr::Lambda{..}|Expr::MethodReference{..}=> {
                 let mut creations=0;let mut anonymous=false;
@@ -468,12 +489,12 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
                 }
                 creations==1 && !anonymous
             },
-            Expr::Cast{ty:JavaType::Named{name,args},expr} if name==target && args.is_empty()=>typed_creation(expr,target),
-            Expr::Ternary{then_expr,else_expr,..}=>typed_creation(then_expr,target)&&typed_creation(else_expr,target),
+            Expr::Cast{ty:JavaType::Named{name,args},expr} if name==target && (args.is_empty() || producer_arity==Some(args.len()))=>typed_creation(expr,target,producer_arity),
+            Expr::Ternary{then_expr,else_expr,..}=>typed_creation(then_expr,target,producer_arity)&&typed_creation(else_expr,target,producer_arity),
             _=>false,
         }
     }
-    let certified=|value:&Expr,ty:&JavaType| recipe.is_some() && exact_target(ty) && typed_creation(value,target);
+    let certified=|value:&Expr,ty:&JavaType| recipe.is_some() && exact_target(ty) && typed_creation(value,target,producer_arity);
     let mut blocked=false;
     crate::semantic_analysis::walk_program_exprs(program,&mut |expr|match expr {
         Expr::New{ty,body:Some(_),..} if outer_target(ty)=>blocked=true,

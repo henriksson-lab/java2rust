@@ -261,6 +261,7 @@ impl UnsupportedCoercionMessagePolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Coercion {
+    NativeBoxedCanonicalErasure(crate::conversion_plan::NativeBoxedCanonicalErasurePlan),
     NativeIterableListView,
     /// Java prints a concatenated `double`/`float` with a decimal point.
     ToJavaFloatStringForConcat {
@@ -495,6 +496,10 @@ pub fn plan_shape_coercion_with_facts(
 
 impl ShapeCoercionPlan {
     pub fn coercions(&self) -> Vec<Coercion> {
+        if let Some(plan) = self.native_boxed_canonical_erasure() {
+            return vec![Coercion::NativeBoxedCanonicalErasure(plan.clone())];
+        }
+
         if let Some(diagnostic) = self.native_allocation().unsupported_diagnostic() {
             return vec![Coercion::UnsupportedNativeAllocation {
                 message: diagnostic.message().to_string(),
@@ -1237,6 +1242,11 @@ fn apply_shape_coercion_plan_steps(expr: RustExpr, plan: &ShapeCoercionPlan) -> 
         // conversion checks remain visible to the caller's null policy.
         return RustExpr::shaped_as(RustExprShape::PlainValue, Some(plan.target().clone()),
             apply_shape_coercion_plan_steps(value, followup));
+    }
+    if let Some(receipt) = plan.native_boxed_canonical_erasure() {
+        let value = native_boxed_canonical_erasure_projection(expr, receipt);
+        let shape = value.recorded_shape().unwrap_or(RustExprShape::PlainValue);
+        return RustExpr::shaped_as(shape, Some(plan.target().clone()), value);
     }
     if let Some(diagnostic) = plan.native_allocation().unsupported_diagnostic() {
         return crate::unsupported::compile_error_expr(diagnostic.message());
@@ -12550,6 +12560,19 @@ fn string_literal_to_string_projection(raw: &str) -> Option<RustExpr> {
     ))
 }
 
+fn native_boxed_canonical_erasure_projection(
+    value: RustExpr, receipt: &crate::conversion_plan::NativeBoxedCanonicalErasurePlan,
+) -> RustExpr {
+    let propagated = expr_is_result_propagated(&value);
+    let recovered = rust_expr_is_result_panic_recovered(&value);
+    let header = function_call_projection(
+        RustExpr::path([receipt.factory_owner(), receipt.factory_method()]), vec![value]);
+    let header = if propagated { RustExpr::shaped(RustExprShape::ResultPropagated, header) }
+        else if recovered { RustExpr::shaped(RustExprShape::ResultPanicRecovered, header) }
+        else { header };
+    crate::runtime_support::RuntimeNeeds::one(crate::runtime_support::RuntimeNeed::ErasedObjectCore).preserve(header)
+}
+
 pub(crate) fn erased_object_box_projection(value: RustExpr) -> RustExpr {
     if rust_expr_is_erased_object_clone_helper_call(&value) {
         return value;
@@ -17512,6 +17535,7 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
 
 fn apply_one_inner(expr: RustExpr, coercion: &Coercion) -> RustExpr {
     match coercion {
+        Coercion::NativeBoxedCanonicalErasure(receipt) => native_boxed_canonical_erasure_projection(expr, receipt),
         Coercion::Identity => expr,
         Coercion::UnsupportedNativeAllocation { message } => {
             crate::unsupported::compile_error_expr(message)

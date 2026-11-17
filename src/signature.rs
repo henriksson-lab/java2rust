@@ -6,6 +6,8 @@ use std::sync::Arc;
 mod method_generic_bounds;
 #[path = "method_generic_projection.rs"]
 mod method_generic_projection;
+#[path="signature_erased_forwarding_flow.rs"]
+mod erased_forwarding_flow;
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::call_plan::{nullable_collection_element_argument_index, resolved_call_arg_target_type};
@@ -58,6 +60,7 @@ pub struct SignaturePlan {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     method_generic_bounds: HashMap<(MethodKey, usize), RustSlotShape>,
     method_generic_projections: Vec<method_generic_projection::MethodGenericProjection>,
+    source_object_producer_returns: Vec<method_generic_projection::SourceObjectProducerReturn>,
     native_contracts: crate::plan_contracts::NativeContractInventory,
     native_contract_report: Option<Arc<crate::plan_contracts::NativeContractReport>>,
     transport_optimization: crate::canonical_transport_optimizer::TransportOptimizationReport,
@@ -14021,6 +14024,8 @@ fn build_signature_plan_from_constraints(
     }
     project_selected_properties_result_slots(support_program,constraints,usage,facts,representations,&mut plan);
     replay_inherited_native_cursor_local_schemas(support_program, facts, representations, &mut plan);
+    method_generic_projection::publish_erased_slots(program,support_program,representations,facts,constraints,&mut plan);
+    erased_forwarding_flow::publish(constraints,usage,facts,representations,&mut plan);
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
@@ -15415,6 +15420,45 @@ impl SignaturePlan {
         let mut found=self.method_generic_projections.iter().filter(|p|p.matches(owner,method));
         let selected=found.next()?;
         found.next().is_none().then(||selected.retained_ordinals())
+    }
+
+    /// Live Java reference binders forwarded through authenticated producer
+    /// value roles. This is not the absence-only binder projection.
+    pub(crate) fn method_erased_reference_binder_ordinals(
+        &self, owner:&TypeDecl, method:&MethodDecl,
+    )->Option<&[usize]>{
+        let mut found=self.method_generic_projections.iter().filter(|p|p.matches(owner,method));
+        let selected=found.next()?;
+        found.next().is_none().then(||selected.erased_reference_ordinals())
+    }
+
+    /// The selected physical result, independently of nominal generic result
+    /// instantiation. Consumers must not reconstruct `T` as a payload ABI.
+    pub(crate) fn selected_erased_source_call_result_shape(
+        &self,resolved:&ResolvedCall,program:&Program,reps:&RepresentationPlan,facts:&FactSet,
+    )->Option<RustSlotShape>{
+        if !resolved.invocation_is_consistent(){return None;}
+        let owner=reps.current_source_owner_in_program(&resolved.declaring_type,facts,program)?;
+        fn find<'a>(ty:&'a TypeDecl,name:&str,out:&mut Vec<&'a TypeDecl>){
+            if ty.name==name{out.push(ty);}for member in &ty.members{if let Member::Type(child)=member{find(child,name,out)}}
+        }
+        let mut owners=Vec::new();for ty in &program.types{find(ty,owner,&mut owners)}let[owner]=owners.as_slice()else{return None};
+        let mut methods=owner.members.iter().filter_map(|member|match member{
+            Member::Method(method)if MethodKey::source_method(owner,method).rust_name==resolved.rust_name=>Some(method),_=>None});
+        let method=methods.next()?;if methods.next().is_some(){return None;}
+        let live=self.method_erased_reference_binder_ordinals(owner,method).is_some_and(|xs|!xs.is_empty());
+        let sam=reps.source_producer_declaration(owner,program,facts).is_some_and(|proof|proof.matches_method(method));
+        let concrete_object=self.source_object_producer_returns.iter().any(|proof|proof.matches(owner,method));
+        if !live&&!sam&&!concrete_object{return None;}
+        let replacement=|p|matches!(p,FactProvenance::UserOverride|FactProvenance::ExternalLibraryPack);
+        if facts.facade_abi_for_external_call(&resolved.declaring_type,&method.name,method.params.len(),&resolved.arg_target_types).is_some_and(|f|replacement(f.provenance))
+            ||facts.external_rust_result_for_receiver(Some(&resolved.declaring_type),&method.name,Some(method.params.len())).is_some_and(|f|replacement(f.provenance))
+            ||facts.external_rust_return_type_for_receiver(Some(&resolved.declaring_type),&method.name,Some(method.params.len())).is_some_and(|f|replacement(f.provenance))
+            ||facts.external_crate_api_mapping_for_receiver(&resolved.declaring_type,&method.name,Some(method.params.len())).is_some_and(|f|replacement(f.provenance))
+        {return None;}
+        let mut shape=self.method_signature(owner,method)?.return_shape.clone()?;
+        if !crate::erased_reference_storage::canonical_header_slot(&shape,facts){return None;}
+        shape.retain_nominal_java_type(&resolved.return_type);Some(shape)
     }
 
     pub fn method_signature(

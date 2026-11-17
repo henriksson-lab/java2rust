@@ -5,6 +5,12 @@ use crate::java_ir::*;
 use crate::java_signature::{JavaCallableKey,JavaOwnerKey};
 use crate::original_java_authority::OriginalDeclarationId;
 use crate::signature::SignaturePlan;
+#[path = "method_generic_erased_forwarding.rs"]
+mod erased_forwarding;
+
+pub(super) fn native_supplier_role(ty:&JavaType,scope:&[String],facts:&crate::facts::FactSet)->bool {
+    erased_forwarding::supplier_role(ty,scope,facts)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MethodGenericProjection {
@@ -14,9 +20,11 @@ pub(crate) struct MethodGenericProjection {
     method: OriginalDeclarationId,
     declaration: MethodDecl,
     retained: Vec<usize>,
+    erased: Vec<usize>,
 }
 impl MethodGenericProjection {
     pub(crate) fn retained_ordinals(&self) -> &[usize] { &self.retained }
+    pub(crate) fn erased_reference_ordinals(&self) -> &[usize] { &self.erased }
     pub(crate) fn matches(&self, owner: &TypeDecl, method: &MethodDecl) -> bool {
         owner == &self.owner_snapshot
             && owner.source_names.as_ref().and_then(|n| n.original_declaration.as_ref()) == Some(&self.owner)
@@ -24,6 +32,18 @@ impl MethodGenericProjection {
             && self.declaration == *method
             && owner.source_names.as_ref().is_some_and(|names|
                 JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method)==self.callable)
+    }
+}
+
+#[derive(Debug,Clone,PartialEq)]
+pub(super) struct SourceObjectProducerReturn {
+    owner:TypeDecl, method:MethodDecl, original:OriginalDeclarationId,
+    interface:OriginalDeclarationId, sam:OriginalDeclarationId,
+}
+impl SourceObjectProducerReturn {
+    pub(super) fn matches(&self,owner:&TypeDecl,method:&MethodDecl)->bool{
+        owner==&self.owner&&method==&self.method
+            &&method.original_type_context.as_ref().and_then(|index|index.named_declaration_at(method.span,"method_declaration"))==Some(&self.original)
     }
 }
 
@@ -161,7 +181,7 @@ pub(crate) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
             };
             let retained=(0..method.type_params.len()).filter(|i|!absent(*i)).collect::<Vec<_>>();
             if retained.len()==method.type_params.len(){continue;}
-            out.push(MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:ty.clone(),method:origin.clone(),declaration:method.clone(),retained});
+            out.push(MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:ty.clone(),method:origin.clone(),declaration:method.clone(),retained,erased:Vec::new()});
         }
     }
     fn owners<'a>(ty:&'a TypeDecl,role:usize,out:&mut Vec<(usize,&'a TypeDecl)>){
@@ -169,6 +189,20 @@ pub(crate) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
     }
     let mut current=Vec::new();for ty in &program.types{owners(ty,0,&mut current);}for ty in &support.types{owners(ty,1,&mut current);}
     let mut out=Vec::new();for ty in program.types.iter().chain(&support.types){visit(ty,signatures,representations,facts,&current,&mut out);}
+    for mut fresh in erased_forwarding::collect(program,support,signatures,representations,facts) {
+        let Some(signature)=signatures.method_signature(&fresh.owner_snapshot,&fresh.declaration)else{continue};
+        fresh.erased.retain(|ordinal|{
+            let binder=&fresh.declaration.type_params[*ordinal];
+            signature.params().iter().map(|p|p.shape()).chain(signature.locals().iter().map(|p|p.shape())).chain(signature.return_shape())
+                .all(|shape|erased_forwarding::physically_absent(shape,binder,&fresh.declaration.type_params,representations,facts))
+        });
+        if fresh.erased.is_empty(){continue;}
+        fresh.retained=(0..fresh.declaration.type_params.len()).filter(|i|!fresh.erased.contains(i)).collect();
+        if let Some(old)=out.iter_mut().find(|old|old.callable==fresh.callable&&old.owner==fresh.owner
+            &&old.owner_snapshot==fresh.owner_snapshot&&old.declaration==fresh.declaration){
+            old.retained.retain(|i|fresh.retained.contains(i));old.erased=fresh.erased;
+        }else{out.push(fresh);}
+    }
     // A duplicate callable/declaration is ambiguity, not a first-wins proof.
     let snapshot=out;let mut out=Vec::new();
     for p in &snapshot {
@@ -176,6 +210,86 @@ pub(crate) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
         if same.iter().all(|q|*q==p)&&!out.contains(p){out.push(p.clone());}
     }
     out
+}
+
+
+/// Publish value-role erasure from exact current declarations before callable
+/// ABI finalization. Logical declarations and ordinal identities are retained.
+pub(super) fn publish_erased_slots(program:&Program,support:&Program,reps:&crate::representation::RepresentationPlan,
+    facts:&crate::facts::FactSet,constraints:&crate::signature::SignatureConstraintState,plan:&mut SignaturePlan){
+    fn install(owner:&TypeDecl,method:&MethodDecl,shape:crate::signature::MethodSignaturePlan,plan:&mut SignaturePlan){
+        let key=crate::signature::MethodKey::source_method(owner,method);
+        let java=JavaCallableKey::source_method_for_type(owner,method);
+        if !plan.methods.contains_key(&key)||plan.methods_by_java_key.get(&java).is_none(){return;}
+        plan.methods.insert(key,shape.clone());
+        if let Some(rows)=plan.methods_by_java_key.by_owner.get_mut(java.owner()) {rows.insert(java,shape);}
+    }
+    fn visit(ty:&TypeDecl,unit:&Program,reps:&crate::representation::RepresentationPlan,facts:&crate::facts::FactSet,plan:&mut SignaturePlan){
+        if let Some(proof)=reps.source_producer_declaration(ty,unit,facts){
+            let method=proof.method();
+            if proof.matches_method(method)&&let Some(mut signature)=plan.method_signature(ty,method).cloned(){
+                let binder=&ty.type_params[proof.result_ordinal()];
+                if let Some(before)=signature.return_shape.as_ref()
+                    &&let Some(shape)=erased_forwarding::project_slot(before,binder,&ty.type_params,reps,facts){
+                    signature.return_shape=Some(shape.clone());install(ty,method,signature,plan);
+                    plan.interface_return_shapes.insert(crate::signature::MethodKey::source_method(ty,method),Some(shape));
+                }
+            }
+        }
+        for member in &ty.members{if let Member::Type(child)=member{visit(child,unit,reps,facts,plan)}}
+    }
+    for unit in [program,support]{for ty in &unit.types{visit(ty,unit,reps,facts,plan)}}
+    // A concrete implementation declared as original native Object has the
+    // same erased return ABI as its selected producer SAM. This requests a
+    // canonical return boundary; it never invents a factory for opaque values.
+    fn object_implementations(ty:&TypeDecl,unit:&Program,reps:&crate::representation::RepresentationPlan,facts:&crate::facts::FactSet,constraints:&crate::signature::SignatureConstraintState,plan:&mut SignaturePlan){
+        if ty.kind==TypeKind::Class&&reps.current_source_owner_in_program(&ty.name,facts,unit).is_some(){
+            for ancestor in crate::representation_lowering::interface_ancestor_instantiations(unit,ty){
+                let interface=ancestor.interface;
+                let Some(proof)=reps.source_producer_declaration(interface,unit,facts)else{continue};
+                let mut contract=proof.method().clone();
+                let(result,params)=crate::representation_lowering::interface_method_types_in_target(unit,ty,interface,&contract);
+                contract.return_type=result;for(p,ty)in contract.params.iter_mut().zip(params){p.ty=ty;}
+                let Some((owner,method))=crate::representation_lowering::selected_interface_implementation(ty,&contract,unit)else{continue};
+                if !reps.matches_current_source_identity(owner,facts)||method.type_params.len()!=0
+                    ||method.body.is_none()||method.modifiers.iter().any(|m|matches!(m,Modifier::Static|Modifier::Abstract|Modifier::Native)){continue;}
+                let node=crate::signature::SignatureDependencyNode::MethodReturn{method:crate::signature::MethodKey::source_method(owner,method)};
+                if !constraints.verified_erased_positions.contains(&(node,Vec::new())){continue;}
+                let Some(mut signature)=plan.method_signature(owner,method).cloned()else{continue};
+                let Some(before)=signature.return_shape.as_ref()else{continue};
+                let effective=crate::effective_facts::EffectiveFacts::new(facts);
+                let native=|ty:&JavaType|effective.native_erased_object_carrier(ty)
+                    &&matches!(crate::types::without_nullable(ty),JavaType::Named{name,args}if args.is_empty()&&matches!(name.as_str(),"Object"|"java.lang.Object"));
+                if !native(&method.return_type)||!native(&contract.return_type)||!native(before.nominal_java_type())
+                    ||["Object","java.lang.Object"].iter().any(|name|crate::native_jdk_string::replacement_backend_selected(name,&effective)){continue;}
+                let Some(index)=method.original_type_context.as_ref()else{continue};
+                let Some(original)=index.named_declaration_at(method.span,"method_declaration")else{continue};
+                let mut shape=before.clone();let object=JavaType::Named{name:"java.lang.Object".into(),args:vec![]};
+                shape.java_ty=if before.optional_element_type().is_some(){crate::types::nullable_java_type(object)}else{object};
+                shape.ownership=crate::slot_shape::OwnershipShape::Owned;shape.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+                shape.dispatch=crate::slot_shape::DispatchShape::Concrete;shape.view=crate::slot_shape::ViewShape::Native;
+                shape.erased_reference_storage.require_canonical_at(&[]);shape.retain_nominal_java_type(&method.return_type);
+                signature.return_shape=Some(shape);install(owner,method,signature,plan);
+                let receipt=SourceObjectProducerReturn{owner:owner.clone(),method:method.clone(),original:original.clone(),interface:proof.original_owner().clone(),sam:proof.original_sam().clone()};
+                if !plan.source_object_producer_returns.contains(&receipt){plan.source_object_producer_returns.push(receipt);}
+            }
+        }
+        for member in &ty.members{if let Member::Type(child)=member{object_implementations(child,unit,reps,facts,constraints,plan)}}
+    }
+    for unit in [program,support]{for ty in &unit.types{object_implementations(ty,unit,reps,facts,constraints,plan)}}
+    let projections=erased_forwarding::collect(program,support,plan,reps,facts);
+    for proof in projections{
+        let owner=&proof.owner_snapshot;let method=&proof.declaration;
+        let Some(mut signature)=plan.method_signature(owner,method).cloned()else{continue};
+        for ordinal in &proof.erased{
+            let binder=&method.type_params[*ordinal];
+            for param in &mut signature.params{if let Some(shape)=erased_forwarding::project_slot(&param.shape,binder,&method.type_params,reps,facts){param.shape=shape;}}
+            for local in &mut signature.locals{if let Some(shape)=erased_forwarding::project_slot(&local.shape,binder,&method.type_params,reps,facts){local.shape=shape;}}
+            if let Some(before)=signature.return_shape.as_ref()
+                &&let Some(shape)=erased_forwarding::project_slot(before,binder,&method.type_params,reps,facts){signature.return_shape=Some(shape);}
+        }
+        install(owner,method,signature,plan);
+    }
 }
 
 #[cfg(test)]
@@ -325,3 +439,7 @@ mod contracts {
         assert!(source_method(&instance.rust,"VirtualProjection","retain").split('(').next().unwrap().contains("Unused"),"instance contract stays identity");
     }
 }
+
+#[cfg(test)]
+#[path="method_generic_erased_forwarding_tests.rs"]
+mod erased_forwarding_contracts;
