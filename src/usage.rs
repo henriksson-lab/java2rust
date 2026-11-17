@@ -6937,9 +6937,6 @@ fn record_native_list_source_producer(
     let Some(container) = native_collection_storage_slot(receiver, facts, owner, &storage_types, context) else { return; };
     for (argument, child) in method.stored_argument_children() {
         let Some(value) = args.get(*argument) else { continue; };
-        // Existing SOURCE bindings need their own retention contract. This
-        // finite producer route handles only genuine fresh births / `this`.
-        if !matches!(value, Expr::New { body: None, .. } | Expr::This) { continue; }
         let Some(target) = container.child(&[*child]) else { continue; };
         if !effective.native_erased_object_carrier(&crate::types::generic_read_type_preserving_optional(&target.ty)) { continue; }
         let source_ty = native_storage_expr_type(value, facts, owner, &storage_types, context);
@@ -6947,8 +6944,12 @@ fn record_native_list_source_producer(
         if usage_java_type_name(source_ty).is_some_and(|name| storage_types.is_type_parameter_name(name)
             || facts.type_params_in_scope.iter().any(|binder| binder == name))
             || !effective.has_parsed_source_definition(source_ty) { continue; }
+        // Existing bindings retain their ORIGINAL source header in the real
+        // receiver child domain. Only birth provenance stays fresh-only.
         record_source_header_retention(value, target.clone(), facts, owner, &storage_types, context, SourceHeaderRetentionKind::List);
-        record_native_value_domain_storage(value, target, facts, owner, &storage_types, context);
+        if matches!(value, Expr::New { body: None, .. } | Expr::This) {
+            record_native_value_domain_storage(value, target, facts, owner, &storage_types, context);
+        }
     }
 }
 
@@ -19966,3 +19967,7 @@ mod query_receiver_retention_contracts;
 #[cfg(test)]
 #[path = "usage_map_default_tests.rs"]
 mod map_default_receiver_contracts;
+
+#[cfg(test)]
+#[path = "list_existing_binding_domain_tests.rs"]
+mod list_existing_binding_domain_contracts;

@@ -4099,3 +4099,7 @@ mod owned_object_hash_tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "original_comparator_equals_tests.rs"]
+mod comparator_class_chain_equals_contracts;

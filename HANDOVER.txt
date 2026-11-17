@@ -1,3 +1,29 @@
+CURRENT VERIFIED CHECKPOINT: cursor schemas, retained sorting and actual source equality (2026-11-17)
+Read docs/commons-cli-cursor-sort-checkpoint.txt first. Full CLI goal active/incomplete.
+Fresh untouched all26 CLI: Rust errors31->26, invalid files2, reachable no-op calls3;
+generation/parse/construct-scanner/stub counters0. Whole Rust compilation/full CLI
+behavioral parity have NOT passed. Independent exact error-owner delta removes
+three inherited Properties Enumeration errors, HelpFormatter sort and comparator
+equality; no added Rust error. Remaining generic/native/clone/exception architecture
+work is explicit in the checkpoint and .tmp/a714-a711-full26-family-review/PLAN.txt.
+Current86 focused,35BIN,11Java/Rust fixture cases and9affected Numbers/RNG/CSV/array
+preservation cases PASS; Main cargo check PASS40.974s; all libtest hosts8MiB.
+Source/producers/pins guarded, children reaped; original Java/generated bodies untouched.
+Evidence .tmp/a711-cli-iterator-read-nullability, source rowsc28ac7087772553f5b79c69d75ba679941fed79229f2b3379cb844335714793b.
+Actual OPT1 full26 pair f9165c7730ff3171bcaf0ef9e5caa4e24109c31dc986d7ebd4a3306f07bde8b2 /
+da2fe878345845cc711f1c4fdd0a6cb154728654e6ec16512ff5fc1f710edf3d; exact frozenpipelineview.
+Source code and pipeline match frozen source; documentation updated after Main check.
+Keep general readonly child widening as explicitly unimplemented, never mutable fallback.
+Next generic ABI must preserve callback identity/state, late caller cast and Supplier
+laziness/catch timing; Class/reflection/native Date/Path/URL and Throwable identity
+remain substantial backend gaps. Fresh CommandLine nullable res bug is unchanged;
+A713 simple nullableString probePASS rules out a blanket String rewrite.
+Detailed live continuation .tmp/HANDOVER-CLI-DELIVERY.txt. A714 proposed acceptance
+runner is isolated/uncommitted; controller-only checks are not runtime acceptance.
+Other Commons backlog; use git HEAD for the committed checkpoint.
+
+Earlier verified checkpoints follow.
+
 CURRENT VERIFIED CHECKPOINT: native Properties/reference and cursor contracts (2026-11-17)
 Read docs/commons-cli-properties-checkpoint.txt first. Goal active and incomplete.
 Fresh all26 CLI generates without errors; Rust errors47->31, invalid files3->2,

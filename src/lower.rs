@@ -267,7 +267,6 @@ use crate::stdlib::{
     external_api_facade_support_items_with_semantic_plans,
     external_static_string_constant_support_items_with_context_programs_and_declared_owners,
     java_arrays_set_all_support_item, java_class_support_item_with_classloader_shim,
-    java_erased_object_runtime_support_item_with_source_programs_facts_and_representations,
     java_map_entry_trait_support_item, java_map_entry_value_support_item,
     java_monitor_support_item,
     java_semantic_hash_collection_support_item, java_stream_support_item,
@@ -1044,6 +1043,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             })
     }
     let mut user_file = RustFile::default();
+    let mut source_equals_emissions = Vec::new();
 
     let suppressed_nested_type_simple_aliases =
         suppressed_nested_type_simple_aliases(program, &local_types);
@@ -1055,6 +1055,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             &mut diagnostics,
             ctx,
             &suppressed_nested_type_simple_aliases,
+            &mut source_equals_emissions,
         );
     }
     for ty in &program.types {
@@ -1065,6 +1066,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
             &mut diagnostics,
             ctx,
             &suppressed_nested_type_simple_aliases,
+            &mut source_equals_emissions,
         );
     }
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_types");
@@ -1262,7 +1264,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 ctx.signatures,
             ));
         file.items.push(
-            java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(
+            crate::stdlib::java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
                 &[
                     program,
                     ctx.support_local_type_program,
@@ -1272,6 +1274,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 facts,
                 Some(ctx.representations),
                 uses_java_platform_facades,
+                Some(&source_equals_emissions),
             ),
         );
     }
@@ -3478,6 +3481,7 @@ fn lower_type(
     diagnostics: &mut DiagnosticBag,
     ctx: LowerCtx,
     suppressed_nested_type_simple_aliases: &HashSet<String>,
+    source_equals_emissions: &mut Vec<SourceObjectEqualsEmission>,
 ) {
     let runtime_builder = crate::runtime_support::FragmentBuilder::new(ctx.runtime_frame);
     let runtime_fragments = &runtime_builder;
@@ -3503,6 +3507,7 @@ fn lower_type(
                 diagnostics,
                 ctx,
                 suppressed_nested_type_simple_aliases,
+                source_equals_emissions,
             );
             if let Some(item) =
                 nested_type_simple_alias_item(nested, suppressed_nested_type_simple_aliases)
@@ -3610,6 +3615,11 @@ fn lower_type(
             file.items.push(RustItem::Raw(bound_item));
         }
         file.items.push(RustItem::Raw(item));
+        if ty.kind == TypeKind::Enum
+            && matches!(ctx.representations.representation_for(&JavaType::Named { name: ty.name.clone(), args: vec![] }),
+                crate::representation::ObjectRepresentation::JavaEnum { .. }) {
+            source_equals_emissions.push(SourceObjectEqualsEmission::enum_protocol(ty));
+        }
         let erased_static_functions = erased_source_static_free_functions(program, ty, ctx);
         if !erased_static_functions.is_empty() {
             file.items
@@ -3726,7 +3736,8 @@ fn lower_type(
             .abstract_owner_uses_runtime_carrier(&ty.name);
     let mut functions = Vec::new();
     let mut static_functions = Vec::new();
-    let mut protocol_callables = (ctx.representations.source_class_view_layout(&JavaType::Named{name:ty.name.clone(),args:ty.type_params.iter().map(|_|JavaType::Wildcard(None)).collect()}).is_some()
+    let mut protocol_callables = (source_shared_storage_placement(&ty.name,ctx).shared()
+        || ctx.representations.source_class_view_layout(&JavaType::Named{name:ty.name.clone(),args:ty.type_params.iter().map(|_|JavaType::Wildcard(None)).collect()}).is_some()
         || crate::java_number_plan::source_type_extends_native_number(ty, ctx.support_local_type_program, ctx.facts)
         || ctx.signatures.native_contract_inventory()
         .source_spliterator_plans.iter().any(|plan| plan.owner == ty.name)
@@ -3911,15 +3922,21 @@ fn lower_type(
     if let Some(item) = source_java_map_key_impl_item_for_type(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
-    if let Some(item) = source_java_object_equals_impl_item_for_type(ty, ctx, runtime_fragments) {
+    let equals_factory = protocol_callables.as_ref()
+        .and_then(|inventory|source_java_object_equals_erasure_factory(ty,ctx,inventory));
+    let equals_item = source_java_object_equals_impl_item_for_type(
+        ty, ctx, protocol_callables.as_ref(), equals_factory.is_some(), runtime_fragments,
+    );
+    if let Some(receipt) = SourceObjectEqualsEmission::class_protocol(ty, ctx, equals_item.is_some()) {
+        source_equals_emissions.push(receipt);
+    }
+    if let Some(item) = equals_item {
         file.items.push(RustItem::Raw(item));
     }
     if let Some(inventory)=protocol_callables.as_ref()
         && let Some(factory)=source_java_object_hash_erasure_factory(ty,ctx,inventory)
     { file.items.push(RustItem::Raw(factory)); }
-    if let Some(inventory)=protocol_callables.as_ref()
-        && let Some(factory)=source_java_object_equals_erasure_factory(ty,ctx,inventory)
-    { file.items.push(RustItem::Raw(factory)); }
+    if let Some(factory)=equals_factory { file.items.push(RustItem::Raw(factory)); }
     if let Some(item) = source_java_hash_impl_item_for_type(ty, ctx, runtime_fragments) {
         file.items.push(RustItem::Raw(item));
     }
@@ -5014,9 +5031,50 @@ fn source_java_hash_impl_item_for_type(ty: &TypeDecl, ctx: LowerCtx<'_>, runtime
     })
 }
 
+/// A case minted in the same lowering frame as the actual companion impl.
+/// This is emission evidence, not Java attribution or a user capability fact.
+#[derive(Debug, Clone)]
+pub(crate) struct SourceObjectEqualsEmission {
+    declaration: TypeDecl,
+    placement: crate::storage_strategy::StoragePlacement,
+    header_template: String,
+    emitted: bool,
+    enum_protocol: bool,
+}
+impl SourceObjectEqualsEmission {
+    fn class_protocol(ty: &TypeDecl, ctx: LowerCtx, emitted: bool) -> Option<Self> {
+        if !matches!(ty.kind,TypeKind::Class|TypeKind::Record)
+            || ctx.representations.abstract_owner_has_no_runtime_instances(&ty.name) {return None;}
+        let placement=source_shared_storage_placement(&ty.name,ctx);
+        if !placement.shared()||!placement.is_implemented(){return None;}
+        Some(Self {declaration:ty.clone(),placement,header_template:placement.wrap(rust_use_name_for_source_type(ty)),emitted,enum_protocol:false})
+    }
+    fn enum_protocol(ty:&TypeDecl)->Self {
+        Self {declaration:ty.clone(),placement:Default::default(),header_template:crate::java_naming::rust_name_for_java_named_type(&ty.name),emitted:true,enum_protocol:true}
+    }
+    pub(crate) fn status_for(&self, ty:&TypeDecl, placement:crate::storage_strategy::StoragePlacement, header:&str)->Option<bool>{
+        let same_original=self.declaration.original_declaration.as_ref().zip(ty.original_declaration.as_ref())
+            .is_some_and(|(saved,current)|saved==current);
+        let same_emitted_owner=crate::java_signature::JavaOwnerKey::source_type(&self.declaration)
+            ==crate::java_signature::JavaOwnerKey::source_type(ty);
+        if !same_original&&!same_emitted_owner{return None;}
+        // Owner recognition here grants nothing: a changed snapshot/header
+        // for a type actually emitted in this frame is explicitly unproved,
+        // not a context-only absence that may reach native identity fallback.
+        if &self.declaration!=ty || self.placement!=placement{return Some(false);}
+        // Generic instantiations use the very same emitted generic impl under
+        // the current facts/representation renderer. Nongeneric headers must
+        // also match its exact physical type rather than an ambient alias.
+        if ty.type_params.is_empty()&&self.header_template!=header{return Some(false);}
+        Some(self.emitted)
+    }
+}
+
 fn source_java_object_equals_impl_item_for_type(
     ty: &TypeDecl,
     ctx: LowerCtx<'_>,
+    inventory: Option<&crate::source_emission::SourceCallableEmissionInventory>,
+    canonical_factory_emitted: bool,
  runtime_fragments: &crate::runtime_support::FragmentBuilder<'_>) -> Option<String> {
     runtime_fragments.transaction(|runtime_fragments| {
 
@@ -5042,10 +5100,21 @@ fn source_java_object_equals_impl_item_for_type(
     if let Some((owner,method))=selected
         && !matches!(source_object_equals_formal(owner,method,ctx),Some(SourceObjectEqualsFormal::LegacyErased|SourceObjectEqualsFormal::CanonicalLocal))
     {return None;}
+    if let Some((owner,method))=selected {
+        let parameter=ctx.signatures.method_signature(owner,method)?.params().first()?.shape();
+        let argument=rust_type_for_slot_with_facts_and_representations(parameter,ctx.facts,ctx.representations);
+        let actual=inventory?.exact_companion(&crate::java_signature::JavaCallableKey::source_method_for_type(owner,method),&[argument])?;
+        let result=match actual.return_type.as_ref()? {
+            RustType::Generic{base,args}if base=="Result"&&args.len()==2
+                &&args[1]==RustType::Named("JavaException".into())=>&args[0],
+            result=>result,
+        };
+        if result!=&RustType::Bool{return None;}
+    }
     if let Some((owner,method))=selected
         && source_object_equals_formal(owner,method,ctx)==Some(SourceObjectEqualsFormal::CanonicalLocal)
     {
-        if !source_java_canonical_equals_factory_eligible(ty,ctx){return None;}
+        if !canonical_factory_emitted{return None;}
         return Some(format!("{prefix} JavaObjectEquals for {target} {{\n    fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException>{{match self.java_object_equals_dispatch(other){{JavaObjectEqualsDispatch::Ready(value)=>value,_=>panic!(\"unsupported legacy equals ABI: argument has no canonical reference receipt\")}}}}\n    fn java_object_equals_dispatch(&self,other:Option<&dyn std::any::Any>)->JavaObjectEqualsDispatch{{let other=match other{{None=>None,Some(value)=>match java_erased_reference_header_from_transport(value){{Some(header)=>Some(header),None=>return JavaObjectEqualsDispatch::PendingArgumentHeader}}}};JavaObjectEqualsDispatch::Ready(JavaCanonicalObjectEquals::java_canonical_object_equals_result(self,other.as_ref()))}}\n}}"));
     }
     let (body, mut bounds) = if let Some((owner, method)) = selected {
@@ -26051,8 +26120,10 @@ fn refine_local_plan_from_initializer(
         });
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     if let (Some(old), Some(new)) = (
-        effective.native_cursor_element_type(&local_plan.shape().java_ty),
-        effective.native_cursor_element_type(&initializer_shape.java_ty),
+        effective.native_enumeration_element_type(&local_plan.shape().java_ty)
+            .or_else(|| effective.native_cursor_element_type(&local_plan.shape().java_ty)),
+        effective.native_enumeration_element_type(&initializer_shape.java_ty)
+            .or_else(|| effective.native_cursor_element_type(&initializer_shape.java_ty)),
     ) {
         let payload = |ty: &JavaType| {
             crate::types::generic_read_type(
@@ -26060,6 +26131,8 @@ fn refine_local_plan_from_initializer(
             )
         };
         if same_concrete_java_type(&payload(&old), &payload(&new))
+            && effective.native_enumeration_element_type(&local_plan.shape().java_ty).is_some()
+                == effective.native_enumeration_element_type(&initializer_shape.java_ty).is_some()
             && effective
                 .native_list_cursor_element_type(&local_plan.shape().java_ty)
                 .is_some()
@@ -26078,6 +26151,14 @@ fn refine_local_plan_from_initializer(
                 shape.require_native_allocation_at(path, *placement);
             }
             shape.inherit_nested_collection_views(&initializer_shape);
+            // The selected producer publishes its actual owning Object child.
+            // Qualified JavaType alone cannot recreate that storage receipt in
+            // a delegated body whose original local plan predates publication.
+            if crate::shape_projection::native_collection_stored_child_shape(&initializer_shape, 0, ctx.facts, ctx.representations)
+                .is_some_and(|child| crate::erased_reference_storage::canonical_header_slot(&child, ctx.facts))
+            {
+                shape.erased_reference_storage.require_canonical_at(&[0]);
+            }
             local_plan.set_shape(shape);
             return local_plan;
         }
@@ -34611,6 +34692,15 @@ fn lower_planned_call_expr_stmt(
             )))
         }
         CallStatementPlan::NativeCollectionsSort { target, comparator } => {
+            if source_call_has_declared_implementation(expr, env, ctx) { return None; }
+            if let Expr::Call { receiver: Some(receiver), name, args, .. } = expr
+                && crate::call_plan::facade_abi_for_receiver_call(receiver, name, args, ctx.facts,
+                    ctx.external_index, env.type_env()).is_some_and(|abi| matches!(abi.provenance,
+                        crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+            { return None; }
+            if let Some(value) = lower_retained_list_sort_statement(expr, target, comparator, env, ctx) {
+                return Some(value);
+            }
             if let Some(comparator) = comparator
                 && let Some(element) = native_ordering_element_type(target, env, ctx)
                 && let Some(callback) =
@@ -35205,6 +35295,88 @@ fn lower_ordered_arrays_set_all_stmt(
     })
 }
 
+/// Retained sort operates on the original header, never a RefMut slice.
+fn lower_retained_list_sort_statement(
+    original: &Expr, target: &Expr, comparator: Option<&Expr>, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustStmt> {
+    let shape = physical_call_value_shape(target, env, ctx);
+    if !shape.native_allocation.shared() { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if effective.retained_native_collection_kind(&shape.java_ty) != Some(crate::stdlib::JavaCollectionKind::List) { return None; }
+    let fail = |reason: &str| Some(expr_stmt(crate::unsupported::compile_error_expr(reason)));
+    if source_call_has_declared_implementation(original, env, ctx) { return None; }
+    let Expr::Call { receiver, name, args, .. } = original else { return None; };
+    if let Some(receiver) = receiver.as_deref()
+        && crate::call_plan::facade_abi_for_receiver_call(receiver, name, args, ctx.facts,
+            ctx.external_index, env.type_env()).is_some_and(|abi|
+                matches!(abi.provenance, crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack))
+    { return None; }
+    let JavaType::Named { name: owner, .. } = crate::types::without_nullable(&shape.java_ty) else { return fail("retained List sort lacks exact native owner"); };
+    let Some(short) = owner.strip_prefix("java.util.").or_else(|| (!owner.contains('.')).then_some(owner.as_str())) else { return None; };
+    if env.type_env().is_type_parameter_name(short) || env.type_env().local_type_prefix_blocks(owner.split('.').next().unwrap_or(owner))
+        || [short.to_string(), format!("java.util.{short}")].iter().any(|owner|
+            !effective.allows_platform_hierarchy_fallback(owner)
+                || effective.external_rust_crate_mapping_pack_for_type(owner).is_some()
+                || effective.external_crate_rust_type_name_for(owner).is_some()
+                || effective.type_capability_overrides_for(&JavaType::Named { name: owner.clone(), args: vec![] })
+                    .any(|fact| fact.provenance == crate::facts::FactProvenance::UserOverride))
+    { return None; }
+    if native_bulk_current_collection_header(&shape, env, ctx).is_none() { return fail("retained List sort lacks actual original collection header"); }
+    let Some(mut child) = native_collection_child_result_shape(&shape, 0, ctx) else { return fail("retained List sort lacks actual element slot"); };
+    child.ownership = OwnershipShape::Owned;
+    let rust_child = rust_type_for_slot_with_facts_and_representations(&child, ctx.facts, ctx.representations);
+    fn scalar(ty: &RustType) -> bool { match ty {
+        RustType::Bool | RustType::I8 | RustType::I16 | RustType::I32 | RustType::I64
+            | RustType::F32 | RustType::F64 | RustType::Char => true,
+        RustType::Option(inner) => scalar(inner), _ => false,
+    } }
+    if !scalar(&rust_child) && native_bulk_nullable_header_copy(&child, env, ctx).is_none()
+        && !native_string_materialization_has_header(&child, ctx)
+        && captured_assignment_numeric_header(&child, ctx).is_none() {
+        return fail("retained List sort requires original element header-copy evidence");
+    }
+    let null = Expr::Literal(Literal::Null);
+    // Storage nullability is not another Java generic argument. Keep the
+    // original List<T> argument for overload selection, while the callback
+    // input retains the actual stored nullable/canonical header slot.
+    let nominal_child = crate::shape_projection::native_protocol_child_java_type(
+        shape.nominal_java_type(), 0, &effective,
+    )?;
+    let comparator = lower_native_ordering_callback_with_nominal(
+        comparator.unwrap_or(&null), &child, &nominal_child, env, ctx,
+    )?;
+    let mut owned = shape.clone(); owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let source = lower_argument_for_explicit_slot(target, env, Slot::Argument(owned), ctx);
+    let source_name = env.fresh_local_name("__java_sort_source");
+    let comparator_name = env.fresh_local_name("__java_sort_comparator");
+    let source_value = RustExpr::Var(source_name.clone());
+    let source_value = if shape.optional_element_type().is_some() { unwrap_required_java_value(source_value, ctx) } else { source_value };
+    let child_text = emit::emit_type(&rust_child);
+    let copied = |name: &str| function_call_projection(
+        RustExpr::Raw(format!("<{child_text} as std::clone::Clone>::clone")), vec![RustExpr::Var(name.into())]);
+    let compare = RustExpr::Closure {
+        is_move: false,
+        params: vec![RustClosureParam { pattern: "__java_sort_left".into(), ty: Some(format!("&{child_text}")) },
+            RustClosureParam { pattern: "__java_sort_right".into(), ty: Some(format!("&{child_text}")) }],
+        return_type: None,
+        body: RustClosureBody::Expr(Box::new(function_call_projection(RustExpr::Var(comparator_name.clone()),
+            vec![copied("__java_sort_left"), copied("__java_sort_right")]))),
+    };
+    let invoke = function_call_projection(RustExpr::path(["java_native_collection_sort_by_result"]), vec![
+        force_shared_borrow_projection(source_value), compare,
+        RustExpr::Raw(format!("<{child_text} as std::clone::Clone>::clone")),
+    ]);
+    Some(expr_stmt(RustExpr::Block { stmts: vec![
+        ordered_assignment_let_stmt(&source_name, apply_result_propagation_policy_from_ctx(source, target, env, ctx)),
+        RustStmt::Let { mutable: true, name: comparator_name, ty: None, value: Some(comparator) },
+    ], tail: Some(Box::new(apply_result_value_policy_from_ctx(invoke, ctx))) }))
+}
+
+#[cfg(test)]
+#[path = "lower_retained_sort_tests.rs"]
+mod retained_list_sort_contracts;
+
 fn native_ordering_element_type(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<JavaType> {
     let shape = physical_call_value_shape(expr, env, ctx);
     let ty = shape.optional_element_type().unwrap_or(shape.java_ty);
@@ -35220,18 +35392,37 @@ fn lower_native_ordering_callback(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
+    lower_native_ordering_callback_with_nominal(comparator,
+        &crate::shape_projection::storage_shape_for_java_type(ctx.representations, element.clone()),
+        element, env, ctx)
+}
+
+fn lower_native_ordering_callback_with_nominal(
+    comparator: &Expr,
+    element_slot: &RustSlotShape,
+    nominal_element: &JavaType,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+) -> Option<RustExpr> {
+    let element = &element_slot.java_ty;
+    let nominal_java_ty = JavaType::Named {
+        name: "Comparator".into(), args: vec![nominal_element.clone()],
+    };
     let java_ty = JavaType::Named {
         name: "Comparator".to_string(),
         args: vec![element.clone()],
     };
     crate::effective_facts::EffectiveFacts::new(ctx.facts).native_functional_carrier(&java_ty)?;
-    let natural_type = || {
-        crate::slot_render::rust_type_for_java_generic_arg_with_representations(
-            element,
-            &crate::effective_facts::EffectiveFacts::new(ctx.facts),
-            ctx.representations,
-        )
-    };
+    let natural_type = || rust_type_for_slot_with_facts_and_representations(
+        element_slot, ctx.facts, ctx.representations,
+    );
+    // The established single-child transport prefixes the complete actual
+    // storage schema (allocation domains, views and canonical Object paths).
+    // Its constructor mints no native authority; Comparator is checked above.
+    let mut callback_shape = crate::shape_projection::native_cursor_shape_with_element(
+        "Comparator", element_slot.clone(),
+    );
+    callback_shape.retain_nominal_java_type(&nominal_java_ty);
     let natural_callback = || {
         let payload =
             crate::types::optional_element_type(element).unwrap_or_else(|| element.clone());
@@ -35299,7 +35490,9 @@ fn lower_native_ordering_callback(
     if actual.optional_element_type().is_some() {
         // Java's null comparator selects natural order. Evaluate a stored
         // comparator once, sharing its callback state when it is non-null.
-        let mut optional = RustSlotShape::for_storage(crate::types::optional_java_type(java_ty));
+        let mut optional = callback_shape.clone();
+        optional.java_ty = crate::types::optional_java_type(optional.java_ty.clone());
+        optional.retain_nominal_java_type(&crate::types::optional_java_type(nominal_java_ty.clone()));
         if crate::effective_facts::EffectiveFacts::new(ctx.facts)
             .native_functional_carrier(
                 &actual
@@ -35362,7 +35555,7 @@ fn lower_native_ordering_callback(
     }
     Some(lower_functional_callback_with_contract(
         comparator,
-        &RustSlotShape::for_storage(java_ty),
+        &callback_shape,
         true,
         env,
         ctx,
@@ -66141,6 +66334,35 @@ fn lower_source_callback_argument(
     ))
 }
 
+/// A selected Properties header already owns its runtime allocation. Its
+/// Copy operation is a proven header Clone, including physical nullable loans;
+/// native_allocation.shared alone is not this layout certificate.
+fn native_properties_callback_capture_copy(value: RustExpr, actual: &RustSlotShape, ctx: LowerCtx) -> Option<RustExpr> {
+    crate::native_properties_storage::object_storage_domain(actual, ctx.facts, ctx.representations)?;
+    let mut owned = actual.clone(); owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    if actual.optional_element_type().is_some()
+        && matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+        && actual.borrow_target == crate::slot_shape::BorrowTarget::Payload
+    {
+        let mut required = owned.clone(); required.java_ty = actual.optional_element_type()?;
+        let header = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&required, ctx.facts, ctx.representations));
+        let copy = function_call_projection(RustExpr::Raw(format!("<{header} as std::clone::Clone>::clone")),
+            vec![RustExpr::Var("__java_properties_capture_loan".into())]);
+        return Some(RustExpr::shaped(RustExprShape::PlainValue,
+            receiver_method_call_projection_exact(receiver_method_call_projection_exact(value,"as_ref",vec![]),"map",
+                vec![single_untyped_closure_expr("__java_properties_capture_loan",copy)])));
+    }
+    let header = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations));
+    let loan = if actual.ownership == OwnershipShape::Owned { force_shared_borrow_projection(value) } else { value };
+    Some(RustExpr::shaped(RustExprShape::PlainValue,
+        function_call_projection(RustExpr::Raw(format!("<{header} as std::clone::Clone>::clone")),vec![loan])))
+}
+
+#[cfg(test)]
+#[path = "lower_properties_callback_capture_tests.rs"]
+mod properties_callback_capture_contracts;
+
 fn lower_functional_callback_with_contract(
     arg: &Expr,
     shape: &RustSlotShape,
@@ -66167,8 +66389,11 @@ fn lower_functional_callback_with_contract(
             .and_then(|name| find_context_type_decl_by_erased_name(ctx, name))
             .is_some_and(|owner| owner.kind == TypeKind::Interface)
     };
+    let properties_reference = |shape: &RustSlotShape| {
+        crate::native_properties_storage::object_storage_domain(shape, ctx.facts, ctx.representations).is_some()
+    };
     let retained_reference = |shape: &RustSlotShape| {
-        if shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
+        if properties_reference(shape) || shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
         {
             return true;
         }
@@ -66281,7 +66506,9 @@ fn lower_functional_callback_with_contract(
             owned.view = ViewShape::Native;
         }
         let value = RustExpr::Var(name.clone());
-        let value = if (string_reference(actual) || interface_reference(actual) || native_facade)
+        let value = if let Some(value) = native_properties_callback_capture_copy(value.clone(), actual, ctx) {
+            value
+        } else if (string_reference(actual) || interface_reference(actual) || native_facade)
             && matches!(
                 actual.ownership,
                 OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
@@ -82072,6 +82299,34 @@ fn owning_reference_array_identity_header(shape: &RustSlotShape, ctx: LowerCtx) 
             RustType::Ref { inner, .. } if matches!(inner.as_ref(), RustType::Named(name) if name == header)),
         _ => false,
     }
+}
+
+/// Exact producer-backed SOURCE enum endpoint. Its Copy discriminant is an
+/// original singleton token; a Rust trait/type-name resemblance is not proof.
+fn source_enum_equals_header(shape:&RustSlotShape,ctx:LowerCtx)->bool {
+    let base=shape.optional_element_type().unwrap_or_else(||shape.java_ty.clone());
+    let JavaType::Named{name,args}=&base else{return false;};
+    if !args.is_empty(){return false;}
+    let Some(decl)=find_source_enum_type_decl_for_java_type(&base,ctx)else{return false;};
+    if decl.kind!=TypeKind::Enum || !ctx.source_emission.contains_declaration(decl)
+        || !decl.original_declaration.as_ref().is_some_and(|id|id.matches_type_declaration(decl))
+        || !ctx.representations.same_current_source_owner_in_program(name,&decl.name,ctx.facts,ctx.support_local_type_program)
+        || !ctx.representations.same_current_source_owner_in_program(
+            concrete_java_type_name(crate::types::without_nullable(shape.nominal_java_type())).unwrap_or(""),
+            &decl.name,ctx.facts,ctx.support_local_type_program)
+    {return false;}
+    let Some(representation)=ctx.representations.type_representation(&decl.name)else{return false;};
+    if representation.provenance()!=crate::representation::RepresentationProvenance::ParsedSource {return false;}
+    let crate::representation::ObjectRepresentation::JavaEnum{variants,..}=representation.representation()else{return false;};
+    let current_variants=crate::constructor_plan::enum_constant_fields(decl)
+        .map(|field|crate::object_model::rust_enum_variant_name_from_parsed_constant(&field.name)).collect::<Vec<_>>();
+    if current_variants!=*variants{return false;}
+    let mut owned=shape.clone();owned.ownership=OwnershipShape::Owned;
+    if !matches!(owned.view,ViewShape::Native)||!matches!(owned.dispatch,DispatchShape::Concrete)
+        || owned.native_allocation.shared()||!owned.nested_native_allocations.is_empty(){return false;}
+    let expected=RustType::Named(crate::java_naming::rust_name_for_java_named_type(&decl.name));
+    let expected=if owned.optional_element_type().is_some(){RustType::Option(Box::new(expected))}else{expected};
+    rust_type_for_slot_with_facts_and_representations(&owned,ctx.facts,ctx.representations)==expected
 }
 
 fn reference_identity_enum_carrier(shape:&RustSlotShape,ctx:LowerCtx)->bool {
@@ -101517,6 +101772,59 @@ fn lower_native_anonymous_functional_for_slot(
     ))
 }
 
+/// A fresh, selected native constructor has no existing storage endpoint.
+/// Establish its owning birth slot before constructing the readonly view;
+/// an existing local/header must never be promoted by this path.
+fn fresh_unmodifiable_native_backing_shape(
+    source: &Expr, actual: &RustSlotShape, target: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> Option<RustSlotShape> {
+    let Expr::New { ty, args, resolved, body: None, qualifier: None, .. } = source else { return None; };
+    if !crate::call_plan::new_expression_is_plain(source) || actual.native_allocation.shared()
+        || !target.native_allocation.shared() || !target.native_allocation.is_implemented()
+    { return None; }
+    let selected = plan_new_target_for_args_with_facts(ty, resolved.as_ref(), ctx.representations,
+        ctx.facts, args, env.type_env());
+    selected.native_collection()?;
+    if selected.external_crate().is_some() || !native_bulk_copy_owner(ty, env, ctx) { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    let JavaType::Named { name, .. } = ty else { return None; };
+    let short = name.strip_prefix("java.util.").or_else(|| (!name.contains('.')).then_some(name.as_str()))?;
+    let arg_types = args.iter().map(|arg| crate::types::infer_expr_type(arg, env.type_env())).collect::<Vec<_>>();
+    let authoritative = |provenance| matches!(provenance, crate::facts::FactProvenance::UserOverride
+        | crate::facts::FactProvenance::ExternalLibraryPack | crate::facts::FactProvenance::ParsedSource);
+    for owner in [short.to_string(), format!("java.util.{short}")] {
+        let key = crate::facts::CallableKey::constructor(owner.clone(), vec![crate::facts::TypePattern::Any; arg_types.len()]);
+        if !effective.allows_platform_hierarchy_fallback(&owner)
+            || crate::native_jdk_string::replacement_backend_selected(&owner, &effective)
+            || ctx.facts.external_constructor_for(&owner, &arg_types).is_some_and(|row| authoritative(row.provenance))
+            || ctx.facts.external_constructor_rust_result_for(&owner, args.len()).is_some_and(|row| authoritative(row.provenance))
+            || ctx.facts.facade_abi_for_call(&key, &arg_types).is_some_and(|row| authoritative(row.provenance))
+            || ctx.facts.facade_abi_for_external_call(&owner, "new", args.len(), &arg_types).is_some_and(|row| authoritative(row.provenance))
+        { return None; }
+    }
+    let constructed = resolved.as_ref().map_or(ty, |ctor| &ctor.constructed_type);
+    let declared_child = crate::shape_projection::native_protocol_child_java_type(constructed, 0, &effective)?;
+    let target_nominal_child = crate::shape_projection::native_protocol_child_java_type(target.nominal_java_type(), 0, &effective)?;
+    let same_source = match (&declared_child, &target_nominal_child) {
+        (JavaType::Named { name: left, args: la }, JavaType::Named { name: right, args: ra }) if la == ra =>
+            ctx.representations.same_current_source_owner_in_program(left, right, ctx.facts, ctx.support_local_type_program),
+        _ => false,
+    };
+    let same_string = crate::native_jdk_string::owner(&declared_child, &effective).is_some()
+        && crate::native_jdk_string::owner(&target_nominal_child, &effective).is_some();
+    if declared_child != target_nominal_child && !same_source && !same_string { return None; }
+    let child = native_collection_child_result_shape(target, 0, ctx)?;
+    // This helper is the established one-child structural transport, not a
+    // native owner permission: the actual constructor was selected above.
+    let mut birth = crate::shape_projection::native_cursor_shape_with_element(name, child);
+    birth.retain_nominal_java_type(constructed);
+    birth.native_allocation = target.native_allocation;
+    birth.ownership = OwnershipShape::Owned;
+    birth.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    birth.view = actual.view.clone(); birth.dispatch = actual.dispatch.clone();
+    Some(birth)
+}
+
 /// Construct a factory result in its canonical storage slot. An explicit
 /// reference-array argument creates a distinct fixed-size collection that
 /// retains the original array allocation rather than copying its elements.
@@ -101602,12 +101910,19 @@ fn lower_retained_collection_factory(
         };
         let mut backing = unmodifiable_factory_source_shape(source, env, ctx);
         if !backing.native_allocation.shared()
+            && let Some(birth) = fresh_unmodifiable_native_backing_shape(source, &backing, target, env, ctx)
+        {
+            backing = birth;
+        }
+        if !backing.native_allocation.shared()
             || target.native_allocation.sync() && !backing.native_allocation.sync()
             || crate::effective_facts::EffectiveFacts::new(ctx.facts)
                 .retained_native_collection_kind(&backing.java_ty)
                 .is_none()
         {
-            return None;
+            return Some(crate::unsupported::compile_error_expr(
+                "selected retained readonly collection requires a proven original backing domain and exact child representation",
+            ));
         }
         let nullable = backing.optional_element_type().is_some();
         backing.ownership = OwnershipShape::Owned;
@@ -101749,6 +102064,10 @@ fn lower_retained_collection_factory(
         value, target, slot, ctx,
     ))
 }
+
+#[cfg(test)]
+#[path = "lower_fresh_readonly_backing_tests.rs"]
+mod fresh_readonly_backing_contracts;
 
 fn retained_native_collection_payload_for_slot(
     value: RustExpr,
@@ -101971,30 +102290,18 @@ fn lower_retained_collection_construction(
             ctx,
         )
     } else if kind == crate::stdlib::JavaCollectionKind::List {
-        let linked_list = matches!(expr, Expr::New { ty, .. }
-            if concrete_java_type_name(ty).is_some_and(|name| !crate::stdlib::native_list_empty_add_changes(name))
-                && crate::effective_facts::EffectiveFacts::new(ctx.facts)
-                    .retained_native_collection_kind(ty).is_some());
+        // The actual authenticated constructor, not a later List alias,
+        // determines successful-sort cursor behavior.
+        let linked_list = concrete_java_type_name(ty).is_some_and(|name|
+            matches!(name, "LinkedList" | "java.util.LinkedList"));
         function_call_projection(
             RustExpr::path([
-                crate::slot_render::retained_native_collection_runtime_name(
-                    target.native_allocation,
-                ),
-                if linked_list {
-                    "list_with_empty_add_policy"
-                } else {
-                    "list"
-                },
+                crate::slot_render::retained_native_collection_runtime_name(target.native_allocation),
+                "list_with_sort_policy",
             ]),
-            if linked_list {
-                vec![
-                    value,
-                    RustExpr::Literal("true".into()),
-                    RustExpr::Literal("false".into()),
-                ]
-            } else {
-                vec![value, RustExpr::Literal("true".into())]
-            },
+            vec![value, RustExpr::Literal("true".into()),
+                RustExpr::Literal((!linked_list).to_string()),
+                RustExpr::path(["JavaNativeListSortPolicy", if linked_list { "DefaultList" } else { "ArrayList" }])],
         )
     } else {
         function_call_projection(
@@ -138001,7 +138308,7 @@ class CallbackHolder {
         enum_payload_location_test_ctx_from_parsed(crate::parser::parse_java_source(source))
     }
 
-    fn enum_payload_location_test_ctx_from_parsed(parsed: crate::parser::ParsedProgram) -> LowerCtx<'static> {
+    pub(super) fn enum_payload_location_test_ctx_from_parsed(parsed: crate::parser::ParsedProgram) -> LowerCtx<'static> {
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
         assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
         let program = Box::leak(Box::new(resolved.program));
@@ -154521,10 +154828,11 @@ fn lower_canonical_erased_reference_for_slot(
         header_loan(&rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations), &rendered).then_some(rendered)
     } else { None };
     let native_integer = integer_header.is_some();
+    let source_enum = source_enum_equals_header(&actual,ctx);
     let mut expected = integer_header;
     let mut synchronized = false;
     let mut object_equals_owner = None;
-    if !native_string && !native_integer {
+    if !native_string && !native_integer && !source_enum {
         let JavaType::Named { name, args } = &base else {
             return None;
         };
@@ -154577,6 +154885,8 @@ fn lower_canonical_erased_reference_for_slot(
             )
         } else if native_integer {
             function_call_projection(RustExpr::path(["JavaErasedValue", "from_java_boxed_integer_with_object_equals"]), vec![source])
+        } else if source_enum {
+            function_call_projection(RustExpr::path(["JavaErasedValue","from_source_enum_with_object_equals"]),vec![source])
         } else if let Some((owner,factory))=&object_equals_owner {
             function_call_projection(owner_associated_path_projection(owner,factory),vec![source])
         } else if synchronized {
@@ -155627,3 +155937,11 @@ mod original_object_hash_contracts;
 #[cfg(test)]
 #[path = "lower_cursor_object_append_tests.rs"]
 mod cursor_object_append_contracts;
+
+#[cfg(test)]
+#[path = "lower_source_enum_query_tests.rs"]
+mod source_enum_query_contracts;
+
+#[cfg(test)]
+#[path = "lower_source_equals_receipt_tests.rs"]
+mod source_equals_receipt_contracts;

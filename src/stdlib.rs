@@ -9542,6 +9542,22 @@ pub fn java_enum_set_complement<E: JavaEnum, V: JavaEnumSetValue<E>>(
         .collect()
 }"#
         .to_string() + include_str!("java_enum_reference.rs")
+            + r#"
+impl JavaErasedValue {
+    /// The selected SOURCE enum token is its canonical singleton reference.
+    /// The compiler proves this endpoint is an emitted JavaSourceEnum; this
+    /// operation never clones its per-constant payload/state table.
+    pub fn from_source_enum_with_object_equals<E: JavaSourceEnum + JavaObjectEquals + 'static>(original: E) -> Self {
+        let operation_original=original.clone();
+        Self::from_native_reference(original).with_java_canonical_object_equals_projection(move || {
+            let original=operation_original.clone();
+            Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other:Option<&JavaErasedValue>| {
+                JavaObjectEquals::java_object_equals_result(&original,other.map(|value|value.as_any()))
+            })) as Box<dyn JavaCanonicalObjectEquals>
+        })
+    }
+}
+"#
             + if facts.java_string_identity_representation {
                 "\nfn java_enum_name_string(name: &\'static str) -> JavaLogicalString { JavaString::intern_literal(name) }\n"
             } else {
@@ -10838,6 +10854,25 @@ impl<T> JavaSharedAllocationAccess for JavaSyncNativeRef<std::sync::Mutex<T>> {
     type Value = T;
     fn java_read<R>(&self, read: impl std::ops::FnOnce(&T) -> R) -> R { read(&self.lock().expect("Java shared object mutex poisoned")) }
     fn java_write<R>(&self, write: impl std::ops::FnOnce(&mut T) -> R) -> R { write(&mut self.lock().expect("Java shared object mutex poisoned")) }
+}
+
+/// Sort only copies certified Java headers. No Clone bound permits copying
+/// an arbitrary source payload, and no allocation guard spans Java compare.
+pub fn java_native_collection_sort_by_result<T, B, H, F>(source: &H, mut compare: F, copy: fn(&T) -> T) -> Result<(), JavaException>
+where B: JavaNativeCollectionBacking<T>,
+    H: JavaSharedAllocationAccess<Value = JavaNativeCollectionStorage<T, B>>,
+    F: FnMut(&T, &T) -> Result<i32, JavaException>,
+{
+    let Some((mut values, expected)) = source.java_read(|list| list.sort_snapshot(copy))? else { return Ok(()); };
+    // Stable checked insertion sort of references; exact TimSort callback
+    // counts and exception partial permutations are not this API contract.
+    for sorted in 1..values.len() {
+        let mut index = sorted;
+        while index > 0 && compare(&values[index - 1], &values[index])? > 0 {
+            values.swap(index - 1, index); index -= 1;
+        }
+    }
+    source.java_write(|list| list.sort_commit(values, expected))
 }
 
 pub fn java_native_collection_contains_projected_result<T: Clone + 'static, Q>(
@@ -17588,6 +17623,19 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     representations: Option<&RepresentationPlan>,
     native_text_runtime: bool,
 ) -> crate::rust_ir::RustItem {
+    java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
+        programs,source_downcast_programs,facts,representations,native_text_runtime,None,
+    )
+}
+
+pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
+    programs: &[&Program],
+    source_downcast_programs: &[&Program],
+    facts: &FactSet,
+    representations: Option<&RepresentationPlan>,
+    native_text_runtime: bool,
+    equals_emissions: Option<&[crate::lower::SourceObjectEqualsEmission]>,
+) -> crate::rust_ir::RustItem {
     // Only reference text protocols when the emitter selected their actual
     // platform runtime. A Number-only unit has no such input carrier.
     let numeric_sequence_type_tests = if native_text_runtime {
@@ -17638,7 +17686,7 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
             true,
         );
     let mut source_equals_downcasts =
-        source_erased_object_equals_downcasts(source_downcast_programs, facts, representations);
+        source_erased_object_equals_downcasts(source_downcast_programs, facts, representations, equals_emissions);
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
     let numeric_types = native_boxed_number_runtime_types();
@@ -18472,6 +18520,7 @@ pub trait JavaObjectEquals {{
 pub enum JavaObjectEqualsDispatch {{
     NotApplicable,
     PendingArgumentHeader,
+    PendingReceiverOperation,
     Ready(Result<bool, JavaException>),
 }}
 
@@ -18581,6 +18630,7 @@ pub fn java_source_object_equals_result(left: &dyn std::any::Any, right: Option<
         JavaObjectEqualsDispatch::NotApplicable=>None,
         JavaObjectEqualsDispatch::Ready(result)=>Some(result),
         JavaObjectEqualsDispatch::PendingArgumentHeader=>panic!("unsupported legacy equals ABI: argument has no canonical reference receipt"),
+        JavaObjectEqualsDispatch::PendingReceiverOperation=>panic!("unsupported Java SOURCE equals: receiver has no emitted original operation"),
     }}
 }}
 // Only intrinsic final/native operations use this payload projection. Source
@@ -18637,6 +18687,7 @@ pub fn java_erased_any_equals_result(left:&dyn std::any::Any,right:Option<&dyn s
     match java_try_erased_any_equals_result(left,right) {{
         JavaObjectEqualsDispatch::Ready(result)=>result,
         JavaObjectEqualsDispatch::PendingArgumentHeader=>panic!("unsupported legacy equals ABI: argument has no canonical reference receipt"),
+        JavaObjectEqualsDispatch::PendingReceiverOperation=>panic!("unsupported Java SOURCE equals: receiver has no emitted original operation"),
         JavaObjectEqualsDispatch::NotApplicable=>unreachable!("native equality terminates dispatch"),
     }}
 }}
@@ -19303,16 +19354,34 @@ fn source_anonymous_original_header_downcasts(programs:&[&Program],facts:&FactSe
     (local.into_iter().collect::<Vec<_>>().join("\n"),sync.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
-fn source_erased_object_equals_downcasts(
+fn source_equals_emission_status(
+    cases:&[crate::lower::SourceObjectEqualsEmission],decl:&TypeDecl,
+    placement:crate::storage_strategy::StoragePlacement,header:&str,
+)->Option<bool>{
+    let mut selected=None;
+    for status in cases.iter().filter_map(|case|case.status_for(decl,placement,header)){
+        if !status{return Some(false);} // conflict/stale evidence is terminal
+        selected=Some(true);
+    }
+    selected
+}
+
+pub(crate) fn source_erased_object_equals_downcasts(
     programs: &[&Program],
     facts: &FactSet,
     plan: Option<&RepresentationPlan>,
+    emissions: Option<&[crate::lower::SourceObjectEqualsEmission]>,
 ) -> String {
     let mut arms = BTreeSet::new();
     let mut register = |java_ty: &JavaType, decl: &TypeDecl| {
         if decl.kind == TypeKind::Enum {
             let rust_type = rust_name_for_java_named_type(&decl.name);
-            arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEqualsDispatch::Ready(JavaObjectEquals::java_object_equals_result(value, right.map(java_erased_equals_native_payload))); }}"));
+            let status=emissions.and_then(|cases|source_equals_emission_status(cases,decl,Default::default(),&rust_type));
+            match (emissions.is_some(),status) {
+                (_,Some(true))=>{arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEqualsDispatch::Ready(JavaObjectEquals::java_object_equals_result(value, right.map(java_erased_equals_native_payload))); }}"));},
+                (true,None)=>{}, // another primary contributes its actual operation
+                _=>{arms.insert(format!("    if left.is::<{rust_type}>() {{ return JavaObjectEqualsDispatch::PendingReceiverOperation; }}"));},
+            }
             return;
         }
         if !matches!(decl.kind, TypeKind::Class | TypeKind::Record)
@@ -19331,7 +19400,12 @@ fn source_erased_object_equals_downcasts(
             return;
         }
         let rust_type = source_object_protocol_storage_rust_type(java_ty, facts, plan);
-        arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEquals::java_object_equals_dispatch(value, right); }}"));
+        let status=emissions.and_then(|cases|source_equals_emission_status(cases,decl,placement,&rust_type));
+        match (emissions.is_some(),status) {
+            (_,Some(true))=>{arms.insert(format!("    if let Some(value) = left.downcast_ref::<{rust_type}>() {{ return JavaObjectEquals::java_object_equals_dispatch(value, right); }}"));},
+            (true,None)=>{}, // never publish context-only negative rows across modules
+            _=>{arms.insert(format!("    if left.is::<{rust_type}>() {{ return JavaObjectEqualsDispatch::PendingReceiverOperation; }}"));},
+        }
     };
     fn visit(ty: &TypeDecl, register: &mut impl std::ops::FnMut(&JavaType, &TypeDecl)) {
         if ty.type_params.is_empty() {
@@ -37507,6 +37581,10 @@ pub(crate) fn java_native_collection_runtime_support() -> String {
         r#"#[derive(Clone, Copy, PartialEq, Eq)]
 enum JavaNativeCollectionMutation {{ Mutable, FixedSize, ImmutableEmpty, ImmutableSingleton, Unmodifiable, RemoveOnly }}
 
+/// Selected native implementation policy, retained by the original list header.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JavaNativeListSortPolicy {{ ArrayList, DefaultList, ArrayBacked, SmallImmutable, Reject }}
+
 impl<T> JavaReferenceIdentity for JavaLocalNativeRef<T> {{
     fn java_reference_identity(&self) -> *const () {{ self.identity_ptr() }}
 }}
@@ -37691,6 +37769,7 @@ pub struct JavaNativeCollectionStorage<T, B> {{
     list: bool,
     mutation: JavaNativeCollectionMutation,
     empty_add_changes: bool,
+    sort_policy: JavaNativeListSortPolicy,
     equals: Option<fn(&T, &T) -> bool>,
     deque_null: Option<fn(&T) -> bool>,
 }}
@@ -37773,7 +37852,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
         view
     }}
     fn unmodifiable_policy<S: JavaNativeCollectionBacking<T>>(source: &JavaNativeCollectionStorage<T, S>) -> Self {{
-        Self {{ items: Vec::new(), backing: B::default(), changes: 0, list: source.list, mutation: JavaNativeCollectionMutation::Unmodifiable, empty_add_changes: false, equals: source.equals, deque_null: source.deque_null }}
+        Self {{ items: Vec::new(), backing: B::default(), changes: 0, list: source.list, mutation: JavaNativeCollectionMutation::Unmodifiable, empty_add_changes: false, sort_policy: JavaNativeListSortPolicy::Reject, equals: source.equals, deque_null: source.deque_null }}
     }}
 
     fn require_not_unmodifiable(&self) -> Result<(), JavaException> {{
@@ -37786,7 +37865,39 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
     }}
 
     pub fn list_with_empty_add_policy(items: Vec<T>, allow_remove: bool, empty_add_changes: bool) -> Self {{
-        Self {{ items, backing: B::default(), changes: 0, list: true, mutation: if allow_remove {{ JavaNativeCollectionMutation::Mutable }} else {{ JavaNativeCollectionMutation::FixedSize }}, empty_add_changes, equals: None, deque_null: None }}
+        Self::list_with_sort_policy(items, allow_remove, empty_add_changes,
+            if allow_remove {{ JavaNativeListSortPolicy::ArrayList }} else {{ JavaNativeListSortPolicy::ArrayBacked }})
+    }}
+    pub fn list_with_sort_policy(items: Vec<T>, allow_remove: bool, empty_add_changes: bool, sort_policy: JavaNativeListSortPolicy) -> Self {{
+        Self {{ items, backing: B::default(), changes: 0, list: true, mutation: if allow_remove {{ JavaNativeCollectionMutation::Mutable }} else {{ JavaNativeCollectionMutation::FixedSize }}, empty_add_changes, sort_policy, equals: None, deque_null: None }}
+    }}
+
+    fn sort_snapshot(&self, copy: fn(&T) -> T) -> Result<Option<(Vec<T>, usize)>, JavaException> {{
+        self.require_list()?;
+        if self.sort_policy == JavaNativeListSortPolicy::Reject {{
+            return Err(JavaException::new("UnsupportedOperationException", "List sort is unsupported".to_string()));
+        }}
+        if self.sort_policy == JavaNativeListSortPolicy::SmallImmutable {{ return Ok(None); }}
+        let values = self.with_items(|items| items.iter().map(copy).collect());
+        Ok(Some((values, self.modification_count())))
+    }}
+    fn sort_commit(&mut self, values: Vec<T>, expected: usize) -> Result<(), JavaException> {{
+        if self.sort_policy != JavaNativeListSortPolicy::DefaultList
+            && (self.modification_count() != expected || self.len() != values.len()) {{
+            return Err(JavaException::new("ConcurrentModificationException", "List changed during sort".to_string()));
+        }}
+        // Default List.sort creates its iterator AFTER comparison. Reset the
+        // snapshot prefix against that current list, keeping an appended tail.
+        // Replacements preserve original backing (including Arrays.asList).
+        // No Java callback occurs while this short payload write is active.
+        for (index, value) in values.into_iter().enumerate() {{
+            if self.sort_policy == JavaNativeListSortPolicy::DefaultList && index >= self.len() {{
+                return Err(JavaException::new("NoSuchElementException", "List iterator exhausted during sort writeback".to_string()));
+            }}
+            self.list_set_result(index as i32, value)?;
+        }}
+        if self.sort_policy == JavaNativeListSortPolicy::ArrayList {{ self.changed(); }}
+        Ok(())
     }}
 
     /// Preserve ArrayDeque's concrete null/List/iteration policy through a
@@ -37852,7 +37963,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
     /// The equality witness belongs to the selected Java collection, not to
     /// Rust PartialEq. Linked/hash sets retain their supplied iteration order.
     pub fn set<I: IntoIterator<Item = T>>(items: I, equals: fn(&T, &T) -> bool) -> Self {{
-        let mut collection = Self {{ items: Vec::new(), backing: B::default(), changes: 0, list: false, mutation: JavaNativeCollectionMutation::Mutable, empty_add_changes: false, equals: Some(equals), deque_null: None }};
+        let mut collection = Self {{ items: Vec::new(), backing: B::default(), changes: 0, list: false, mutation: JavaNativeCollectionMutation::Mutable, empty_add_changes: false, sort_policy: JavaNativeListSortPolicy::Reject, equals: Some(equals), deque_null: None }};
         for item in items {{ collection.insert(item); }}
         collection.changes = 0;
         collection
@@ -37860,7 +37971,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
 
     /// Factories need no equality capability until a query is performed.
     pub fn immutable_empty(list: bool) -> Self {{
-        Self {{ items: Vec::new(), backing: B::default(), changes: 0, list, mutation: JavaNativeCollectionMutation::ImmutableEmpty, empty_add_changes: false, equals: None, deque_null: None }}
+        Self {{ items: Vec::new(), backing: B::default(), changes: 0, list, mutation: JavaNativeCollectionMutation::ImmutableEmpty, empty_add_changes: false, sort_policy: JavaNativeListSortPolicy::SmallImmutable, equals: None, deque_null: None }}
     }}
 
     pub fn immutable_singleton(value: T, list: bool) -> Self {{
@@ -51728,3 +51839,11 @@ mod properties_logical_metadata_contracts {
         assert!(!kernel.contains("pub type Properties =")&&!kernel.contains("fn load("),"legacy load is not claimed by this new kernel");
     }
 }
+
+#[cfg(test)]
+#[path = "retained_list_sort_runtime_tests.rs"]
+mod retained_list_sort_runtime_contracts;
+
+#[cfg(test)]
+#[path = "source_equals_registry_tests.rs"]
+mod source_equals_emission_registry_contracts;

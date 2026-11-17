@@ -1,0 +1,89 @@
+Apache Commons CLI cursor, sorting and equality checkpoint, 2026-11-17
+
+The complete untouched CLI 1.9.0 pin remains
+698b238276c0e22e97e4aec703a0b00201d29666, all 26 production files and actual
+closure. This is a verified compiler checkpoint; full CLI acceptance is incomplete.
+
+Fresh full26 measurement: generation and parse failures 0; unsupported-construct
+scanner counters and stubbed constants 0; Rust errors 31 -> 26; invalid-pattern
+files remain 2; reachable no-op call sites remain 3. Scanner zeros do not establish
+implemented backends. Independent error/owner comparison found exactly five errors
+removed and no added Rust errors: inherited Properties Enumeration in BasicParser,
+GnuParser and PosixParser; retained sorting in HelpFormatter; and actual source
+Object equality for HelpFormatter.OptionComparator.
+
+General changes
+- Replay the declaring Properties cursor schema into inherited bodies using exact
+  original declaration/method/binding identity. Enumeration keeps a separate native
+  contract. Preserve owning Properties headers across callback capture.
+- Preserve actual SOURCE headers through retained list stores, native enum queries
+  and stable checked sorting. Sort callbacks run outside payload guards. Constructor
+  policies retain ArrayList cursor invalidation, default List writeback, array backing
+  and immutable behavior. Exact TimSort comparison counts and exception partial
+  permutations are not claimed.
+- Replace method-wide iterator nullability broadcasts with existing receiver-specific
+  child/value edges. Keep nullable aliases, rebinding and later writes. Authoritative
+  nullable cursor-read values survive immutable-local stale call summaries.
+- Construct real readonly views over proven fresh native collection backings.
+  Existing local values are not promoted across domains. Unproved backing/domain or
+  child joins fail explicitly instead of silently producing mutable output. General
+  legal child widening, such as ArrayList<String> to readonly List<Object>, remains
+  unimplemented at that boundary; this is not a new supported conversion.
+- Obtain Object.equals authority from the actual nearest class implementation,
+  excluding abstract, native and unavailable bodies. Register actual emitted
+  operations only. Stale/conflicting same-owner receipts remain pending; context-only
+  declarations cannot shadow another file's genuine operation.
+
+Current verification
+86 selected focused contracts PASS (including the 12-contract repair subset).
+35 command-line tests PASS. All 11 independent original-Java/generated-Rust fixture
+cases PASS, including the previous eight cases plus inherited cursors, retained
+sorting and comparator equality. These are contract fixtures, not full CLI parity.
+Nine affected Numbers/RNG/CSV/array behavioral cases PASS. Main cargo check PASS
+40.974 seconds. All standalone libtest hosts used RUST_MIN_STACK=8388608; controlled
+children were reaped and the recorded source/producer guards passed. No original
+pinned production source or generated deliverable body was edited.
+
+Evidence and provenance
+Evidence root: .tmp/a711-cli-iterator-read-nullability.
+Frozen source: 3396 files; source rows SHA256
+c28ac7087772553f5b79c69d75ba679941fed79229f2b3379cb844335714793b.
+All frozen rows matched Main before documentation updates; code and pipeline files
+remain identical. The exact changed source/test inventory is 24 files.
+Actual full26 OPT1 producer: normal-target/debug/new-java2rust SHA256
+f9165c7730ff3171bcaf0ef9e5caa4e24109c31dc986d7ebd4a3306f07bde8b2.
+Paired regular normal-target/debug/libnew_java2rust.rlib SHA256
+da2fe878345845cc711f1c4fdd0a6cb154728654e6ec16512ff5fc1f710edf3d.
+Full run 262.174 seconds, terminal/reaped, final guards equal. It used a complete
+byte/mode-identical frozen pipeline view and the sole explicit untouched checkout
+link, preserving source, original pin/JDK/cache and authenticated producer evidence.
+Actual API0 fixture producer: focused-target/debug/new-java2rust SHA256
+811d3876cef01af79e8d6b7d5a419c03b9dcf4cc970beec0c162e21cfe1358af.
+Paired regular focused-target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib SHA256
+9aec93074759dfc9c31ddd72fa85dbb80404e4dae34d91ac0247f4b4f3c398fc.
+The distinct test host, CLI and regular rlib roles retain their raw Cargo receipts;
+no historical producer evidence is relabelled as a current build.
+
+Remaining work
+The 26 actual errors comprise 15 generic SAM/result/header errors (including two
+Date callback result failures), eight Class/native converter errors, two Option.clone
+carrier errors and one ParseException runtime/source carrier join. Full compilation,
+zero invalid/no-op gates and meaningful actual CLI parsing/conversion/help/error/state
+parity remain required. Generic output transport needs one proven owning SAM header,
+physical erased method-result forwarding, late caller checks and independently
+selected native Supplier defaults. Reflection/class initialization/constructors,
+real Date/Path/URL behavior and SOURCE Throwable identity need actual backend work.
+
+The fresh CommandLine Supplier methods still unwrap nullable res too early and
+fold the fallback branch away; bodies are byte-identical to A702. The separate
+A713 diagnostic passes five simple nullable String observations in Java twice and
+A709 Rust, so a global String-local rewrite is not justified by that evidence.
+Current 26-error inventory and exact delta:
+.tmp/a714-a711-full26-family-review/{ACTUAL26-ERROR-INVENTORY.json,DELTA.json,PLAN.txt}.
+The A708 original-only six-row generic Converter/Supplier oracle and A709 architecture
+reviews prepare the next batch; they are not generated Rust acceptance results.
+
+A proposed reusable acceptance runner is isolated in .tmp/a714-cli-acceptance-runner.
+Its syntax/negative-input/lifecycle probes are not translation or full CLI proof.
+Keep it outside this compiler checkpoint until separately reviewed and exercised.
+Other Commons libraries remain backlog. The persistent full CLI goal stays active.

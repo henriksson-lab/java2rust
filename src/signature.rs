@@ -10112,6 +10112,22 @@ fn propagate_collection_element_transfer_nullability(
                 nullable_storage_requirement(&target.3, target.1.clone()),
             ));
         }
+        // A selected native cursor read copies this exact stored child. Its
+        // nullable value is stronger than a legacy non-null call summary at
+        // the destination. Keep structural value evidence separately so final
+        // immutable-local anchoring cannot discard it as a stale summary.
+        // This is the existing receiver-child edge, never all `next` calls in
+        // a callable, and does not make a source/provider cursor native.
+        if nullable_reference && source.1 == [0] && target.1.is_empty()
+            && matches!(&target.0, SignatureDependencyNode::MethodLocal { .. }
+                | SignatureDependencyNode::ConstructorLocal { .. })
+            && matches!(crate::types::without_nullable(&source.3), JavaType::Named { name, args }
+                if args.len() == 1 && matches!(name.as_str(), "Iterator" | "java.util.Iterator"
+                    | "JavaIterator" | "ListIterator" | "java.util.ListIterator" | "JavaListIterator"))
+            && !matches!(target.2, JavaType::Primitive(_) | JavaType::Void)
+        {
+            pending.push((target.0.clone(), SignatureConstraint::NullableValueAtPath(vec![])));
+        }
         // Sequence depth constraints address map values differently from
         // structural child indexes. Leave map-key/value qualification to its
         // existing dedicated solver until that mapping is explicit here.
@@ -10416,24 +10432,6 @@ fn constructor_binding_stores_nullable_collection_element(
     })
 }
 
-fn binding_receives_call_named(binding: &BindingUseFacts, expected: &str) -> bool {
-    binding
-        .uses()
-        .iter()
-        .any(|usage| matches!(usage, BindingUse::AssignedFromCall { name, .. } if name == expected))
-}
-
-fn binding_is_nullable_sequence_call_receiver(
-    binding: &BindingUseFacts,
-    expected: &str,
-    has_constraint: impl Fn(&BindingUseFacts) -> bool,
-) -> bool {
-    has_constraint(binding)
-        && binding.uses().iter().any(
-            |usage| matches!(usage, BindingUse::ReceiverForCall { name, .. } if name == expected),
-        )
-}
-
 fn propagate_nullable_collection_element_carriers(
     constraints: &mut SignatureConstraintState,
     usage: &UsageFacts,
@@ -10445,8 +10443,6 @@ fn propagate_nullable_collection_element_carriers(
     let mut method_params = Vec::new();
     let mut constructor_params = Vec::new();
     let mut fields = Vec::new();
-    let mut nullable_method_results = Vec::new();
-    let mut nullable_constructor_results = Vec::new();
 
     for (usage_key, method_usage) in usage.method_entries() {
         let Some(caller_key) = method_key_for_usage(constraints, usage_key) else {
@@ -10501,36 +10497,11 @@ fn propagate_nullable_collection_element_carriers(
                 }
             }
         }
-        let nullable_iterator_created =
-            method_usage.all_binding_facts().into_iter().any(|binding| {
-                binding_is_nullable_sequence_call_receiver(binding, "iterator", |binding| {
-                    method_binding_has_constraint(caller_constraints, binding, &element_constraint)
-                })
-            });
-        if nullable_iterator_created {
-            method_bindings.extend(
-                method_usage
-                    .all_binding_facts()
-                    .into_iter()
-                    .filter(|binding| binding_receives_call_named(binding, "iterator"))
-                    .map(|binding| (caller_key.clone(), binding.clone())),
-            );
-        }
-        let nullable_iterator_advanced =
-            method_usage.all_binding_facts().into_iter().any(|binding| {
-                binding_is_nullable_sequence_call_receiver(binding, "next", |binding| {
-                    method_binding_has_constraint(caller_constraints, binding, &element_constraint)
-                })
-            });
-        if nullable_iterator_advanced {
-            nullable_method_results.extend(
-                method_usage
-                    .all_binding_facts()
-                    .into_iter()
-                    .filter(|binding| binding_receives_call_named(binding, "next"))
-                    .map(|binding| (caller_key.clone(), binding.clone())),
-            );
-        }
+        // Iterator factories and reads transfer only their selected receiver's
+        // stored child through nullable_collection_storage_flows. Broadcasting
+        // a nullable sibling's qualifier to every iterator/next result in this
+        // callable corrupts independent native cursor ABIs. The scoped storage
+        // edges also retain alias/reassignment and later nullable-write joins.
         for call_site in method_usage.call_sites() {
             let Some(callee_key) = call_site
                 .resolved()
@@ -10678,50 +10649,11 @@ fn propagate_nullable_collection_element_carriers(
                 }
             }
         }
-        let nullable_iterator_created =
-            constructor_usage
-                .all_binding_facts()
-                .into_iter()
-                .any(|binding| {
-                    binding_is_nullable_sequence_call_receiver(binding, "iterator", |binding| {
-                        constructor_binding_has_constraint(
-                            caller_constraints,
-                            binding,
-                            &element_constraint,
-                        )
-                    })
-                });
-        if nullable_iterator_created {
-            constructor_bindings.extend(
-                constructor_usage
-                    .all_binding_facts()
-                    .into_iter()
-                    .filter(|binding| binding_receives_call_named(binding, "iterator"))
-                    .map(|binding| (caller_key.clone(), binding.clone())),
-            );
-        }
-        let nullable_iterator_advanced =
-            constructor_usage
-                .all_binding_facts()
-                .into_iter()
-                .any(|binding| {
-                    binding_is_nullable_sequence_call_receiver(binding, "next", |binding| {
-                        constructor_binding_has_constraint(
-                            caller_constraints,
-                            binding,
-                            &element_constraint,
-                        )
-                    })
-                });
-        if nullable_iterator_advanced {
-            nullable_constructor_results.extend(
-                constructor_usage
-                    .all_binding_facts()
-                    .into_iter()
-                    .filter(|binding| binding_receives_call_named(binding, "next"))
-                    .map(|binding| (caller_key.clone(), binding.clone())),
-            );
-        }
+        // Iterator factories and reads transfer only their selected receiver's
+        // stored child through nullable_collection_storage_flows. Broadcasting
+        // a nullable sibling's qualifier to every iterator/next result in this
+        // callable corrupts independent native cursor ABIs. The scoped storage
+        // edges also retain alias/reassignment and later nullable-write joins.
         for call_site in constructor_usage.call_sites() {
             let Some(callee_key) = call_site
                 .resolved()
@@ -10840,24 +10772,6 @@ fn propagate_nullable_collection_element_carriers(
             &key,
             &binding,
             element_constraint.clone(),
-            scope,
-        );
-    }
-    for (key, binding) in nullable_method_results {
-        changed |= add_method_binding_fact_constraint_scoped(
-            constraints,
-            &key,
-            &binding,
-            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
-            scope,
-        );
-    }
-    for (key, binding) in nullable_constructor_results {
-        changed |= add_constructor_binding_fact_constraint_scoped(
-            constraints,
-            &key,
-            &binding,
-            SignatureConstraint::RequiredStorageNullability(NullabilityState::MaybeNull),
             scope,
         );
     }
@@ -14106,6 +14020,7 @@ fn build_signature_plan_from_constraints(
         }
     }
     project_selected_properties_result_slots(support_program,constraints,usage,facts,representations,&mut plan);
+    replay_inherited_native_cursor_local_schemas(support_program, facts, representations, &mut plan);
     plan.native_contracts = native_contract_inventory(support_program, constraints, representations, facts, usage);
     reconcile_inherited_field_storage_shapes(program, support_program, &mut plan);
     plan.source_callbacks =
@@ -14333,6 +14248,73 @@ fn verify_source_generic_allocations_finalized(plan: &mut SignaturePlan) {
 /// Preserve actual selected native result ABI across genuine reference value
 /// edges. Its nominal Java wildcard remains separate from canonical backend
 /// element storage; no Properties generic child is invented.
+/// A selected native cursor's physical child is part of the implementation
+/// body contract. Flattened inherited bodies must replay that final declaring
+/// local schema, rather than reconstructing it from pre-publication constraints.
+fn replay_inherited_native_cursor_local_schemas(
+    program: &Program, facts: &FactSet, reps: &RepresentationPlan, plan: &mut SignaturePlan,
+) {
+    fn cursor(shape: &RustSlotShape, facts: &FactSet) -> bool {
+        let effective = EffectiveFacts::new(facts);
+        let ty = crate::types::without_nullable(&shape.java_ty);
+        let JavaType::Named { name, args } = ty else { return false; };
+        let admitted = |ty: &JavaType| {
+            let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return false; };
+            args.len() == 1 && matches!(name.as_str(), "Enumeration" | "java.util.Enumeration"
+                | "Iterator" | "java.util.Iterator" | "ListIterator" | "java.util.ListIterator")
+                && !effective.parsed_source_controls_native_carrier(ty)
+                && effective.allows_platform_hierarchy_fallback(name)
+                && !crate::native_jdk_string::replacement_backend_selected(name, &effective)
+        };
+        let _ = (name, args);
+        admitted(ty) && admitted(shape.nominal_java_type())
+            && (effective.native_enumeration_element_type(ty).is_some()
+                || effective.native_cursor_element_type(ty).is_some())
+    }
+    fn visit(ty: &TypeDecl, program: &Program, facts: &FactSet, reps: &RepresentationPlan, plan: &mut SignaturePlan) {
+        for inherited in crate::inherited_members::inherited_instance_method_refs_for_type(ty, program) {
+            let declaring = inherited.declaring_ty(); let method = inherited.method();
+            let Some(origin) = declaring.original_declaration.as_ref().filter(|id| id.matches_type_declaration(declaring)) else { continue; };
+            let Some(method_id) = method.original_type_context.as_ref()
+                .and_then(|index| index.named_declaration_at(method.span, "method_declaration")) else { continue; };
+            if !method_id.is_direct_type_child_of(origin)
+                || method_id.original_source_arc() != origin.original_source_arc()
+                || method.span.start() < declaring.span.start() || method.span.end() > declaring.span.end()
+                || method.body.is_none() { continue; }
+            let Some(signature) = plan.method_signature(declaring, method) else { continue; };
+            let Some(bindings) = crate::inherited_members::source_ancestor_type_arguments(program, ty, declaring) else { continue; };
+            let specialized = crate::shape_projection::specialize_source_method_signature(&signature, method, &bindings, reps);
+            let key = MethodKey::rust_identity(ty.name.clone(), inherited.rust_name());
+            let Some(target) = plan.methods.get_mut(&key) else { continue; };
+            let mut binding_counts = HashMap::<BindingId, usize>::new();
+            for local in &target.locals { *binding_counts.entry(local.binding().clone()).or_default() += 1; }
+            for local in &mut target.locals {
+                if binding_counts.get(local.binding()) != Some(&1) { continue; }
+                let mut matches = specialized.locals().iter().filter(|original| original.binding() == local.binding());
+                let Some(original) = matches.next() else { continue; };
+                if matches.next().is_some() || !cursor(original.shape(), facts) || !cursor(local.shape(), facts) { continue; }
+                let Some(child) = crate::shape_projection::native_collection_stored_child_shape(original.shape(), 0, facts, reps) else { continue; };
+                if !crate::erased_reference_storage::canonical_header_slot(&child, facts) { continue; }
+                // The nominal cursor must still name the same native family;
+                // source overrides/foreign cursors cannot borrow this product.
+                let family = |shape: &RustSlotShape| match crate::types::without_nullable(shape.nominal_java_type()) {
+                    JavaType::Named { name, .. } => Some(crate::stdlib::canonical_external_receiver_type_key(name)), _ => None,
+                };
+                if family(original.shape()) != family(local.shape()) { continue; }
+                let mut shape = crate::shape_projection::specialize_slot_shape_java_type(local.shape(), &original.shape().java_ty);
+                shape.erased_reference_storage.require_canonical_at(&[0]);
+                *local.shape_mut() = shape;
+            }
+            let updated = target.clone();
+            let java_key = JavaCallableKey::source_method_for_type(ty, method);
+            if let Some(owner) = plan.methods_by_java_key.by_owner.get_mut(java_key.owner())
+                && owner.contains_key(&java_key) { owner.insert(java_key, updated); }
+        }
+        for member in &ty.members { if let Member::Type(child) = member { visit(child, program, facts, reps, plan); } }
+    }
+    for ty in &program.types { visit(ty, program, facts, reps, plan); }
+}
+
 fn project_selected_properties_result_slots(program:&Program,constraints:&SignatureConstraintState,usage:&UsageFacts,
     facts:&FactSet,reps:&RepresentationPlan,plan:&mut SignaturePlan){
     use crate::native_properties_plan::NativePropertiesOperation as P;
@@ -37987,7 +37969,10 @@ fn local_constraints_without_stale_nullable_call_result<'a>(
     // A non-null factory describes this initializer, not every later value
     // of a rebound Java local. Keep independently collected nullable storage
     // evidence (including an explicit later null assignment) in that case.
-    if constraints.contains(&SignatureConstraint::MutableBinding) {
+    if constraints.contains(&SignatureConstraint::MutableBinding)
+        || constraints.iter().any(|constraint| matches!(constraint,
+            SignatureConstraint::NullableValueAtPath(path) if path.is_empty()))
+    {
         return std::borrow::Cow::Borrowed(constraints);
     }
     if !signature_constraints_prove_non_null_storage(constraints) {
@@ -41683,7 +41668,7 @@ fn constraints_require_nullable_storage(constraints: &[SignatureConstraint]) -> 
             SignatureConstraint::RequiredStorageNullability(
                 NullabilityState::MaybeNull | NullabilityState::DefinitelyNull
             )
-        )
+        ) || matches!(constraint, SignatureConstraint::NullableValueAtPath(path) if path.is_empty())
     })
 }
 
@@ -45642,3 +45627,11 @@ mod native_string_return_contracts;
 #[cfg(test)]
 #[path = "native_properties_storage_join_tests.rs"]
 mod native_properties_storage_join_contracts;
+
+#[cfg(test)]
+#[path = "signature_inherited_cursor_schema_tests.rs"]
+mod inherited_cursor_schema_contracts;
+
+#[cfg(test)]
+#[path = "signature_native_iterator_schema_tests.rs"]
+mod native_iterator_schema_contracts;

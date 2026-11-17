@@ -427,19 +427,30 @@ public final class OwnedBindingAnalysis {
                     &&types.isSameType(method.getParameters().get(0).asType(),object.asType()))root=method;
             }
             if(root==null)return;
+            // Interfaces may redeclare Object.equals abstractly. In that
+            // case getAllMembers omits the actual Object class method; select
+            // the nearest class implementation from the real superclass chain.
             List<ExecutableElement> selected=new ArrayList<>();
-            for(Element element:elements.getAllMembers(target))if(element instanceof ExecutableElement) {
-                ExecutableElement method=(ExecutableElement)element;
-                Element enclosing=method.getEnclosingElement();
-                if(!(enclosing instanceof TypeElement)||enclosing.getKind()==ElementKind.INTERFACE)continue;
-                if(method.equals(root)||elements.overrides(method,root,target))selected.add(method);
+            TypeElement current=target;
+            Set<String> visitedClasses=new HashSet<>();
+            while(current!=null&&current.getKind()!=ElementKind.INTERFACE
+                &&visitedClasses.add(elements.getBinaryName(current).toString())) {
+                for(Element element:current.getEnclosedElements())if(element instanceof ExecutableElement) {
+                    ExecutableElement method=(ExecutableElement)element;
+                    if(method.equals(root)||elements.overrides(method,root,target))selected.add(method);
+                }
+                if(!selected.isEmpty())break; // abstract/native overrides also hide Object
+                Element parent=types.asElement(current.getSuperclass());
+                current=parent instanceof TypeElement?(TypeElement)parent:null;
             }
             String outcome="UNKNOWN",methodOwner="",methodUri="",methodStart="",methodEnd="",descriptor="";
             if(selected.size()==1) {
                 ExecutableElement method=selected.get(0);methodOwner=owner(method.getEnclosingElement());descriptor=types.erasure(method.asType()).toString();
                 TreePath path=trees.getPath(method);
                 if(method.equals(root))outcome="OBJECT";
-                else if(path!=null&&!method.getModifiers().contains(Modifier.ABSTRACT)) {
+                else if(path!=null&&!method.getModifiers().contains(Modifier.ABSTRACT)
+                    &&!method.getModifiers().contains(Modifier.NATIVE)
+                    &&path.getLeaf() instanceof MethodTree&&((MethodTree)path.getLeaf()).getBody()!=null) {
                     CompilationUnitTree declarationUnit=path.getCompilationUnit();
                     long a=positions.getStartPosition(declarationUnit,path.getLeaf()),b=positions.getEndPosition(declarationUnit,path.getLeaf());
                     if(a>=0&&b>=0) {outcome="SOURCE";methodUri=declarationUnit.getSourceFile().toUri().toString();methodStart=Long.toString(a);methodEnd=Long.toString(b);}

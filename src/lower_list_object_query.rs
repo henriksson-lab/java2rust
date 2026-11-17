@@ -113,6 +113,7 @@ pub(super) fn lower(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustE
     let legacy_query = legacy_query && integer.is_none();
     let null = crate::types::is_null_reference_expression(&args[0]);
     let has_operation = legacy_query || integer.is_some() || null || crate::erased_reference_storage::canonical_header_slot(&query_actual, ctx.facts) || native_string_materialization_has_header(&query_actual, ctx)
+        || source_enum_equals_header(&query_actual,ctx)
         || match &query_base {
             JavaType::Named { name, args } if args.is_empty() => find_context_type_decl_by_erased_name(ctx, name)
                 .is_some_and(|source| source_java_canonical_equals_factory_eligible(source, ctx)),

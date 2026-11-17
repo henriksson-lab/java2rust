@@ -28,6 +28,6 @@ The user cleared the previous all-eight goal. This CLI delivery goal is now
 active in the persistent goal service. Other corpora remain longer-term backlog.
 
 Current verified progress and remaining gates are recorded in
-docs/commons-cli-properties-checkpoint.txt. The latest full 26-file diagnostic
-has zero generation failures, 31 Rust errors, two invalid-pattern files and
+docs/commons-cli-cursor-sort-checkpoint.txt. The latest full 26-file diagnostic
+has zero generation failures, 26 Rust errors, two invalid-pattern files and
 three reachable no-op calls. It does not fulfill this delivery goal.
