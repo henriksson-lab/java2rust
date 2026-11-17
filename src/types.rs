@@ -439,7 +439,13 @@ impl TypeEnv {
     }
 
     pub(crate) fn type_parameter_names(&self) -> Vec<String> {
-        self.type_param_bounds.keys().cloned().collect()
+        // These names are published in invocation receipts and complete source
+        // declaration snapshots. Hash iteration would make independent global
+        // and per-unit resolution disagree without any Java semantic change.
+        // Declaration binder ordinals continue to come from their own catalog.
+        let mut names = self.type_param_bounds.keys().cloned().collect::<Vec<_>>();
+        names.sort();
+        names
     }
 
     pub(crate) fn is_type_parameter_name(&self, name: &str) -> bool {

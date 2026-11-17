@@ -1918,3 +1918,55 @@ mod fixed_sam_result_consumption_contracts {
         assert!(result.diagnostics.has_errors(),"a scalar expression is not a void-compatible statement expression");
     }
 }
+
+#[cfg(test)]
+mod caller_scope_snapshot_contracts {
+    use super::*;
+    const SOURCE: &str = r#"
+interface Producer<T,E extends Throwable,F extends Throwable,G extends Throwable> {
+    T apply(String value) throws E,F,G;
+    default void audit() { Helper.touch(); }
+}
+class Helper { static void touch() {} }
+"#;
+    fn audit_call(program: &Program) -> &ResolvedCall {
+        let owner = program.types.iter().find(|ty| ty.name == "Producer").unwrap();
+        let method = owner.members.iter().find_map(|member| match member {
+            Member::Method(method) if method.name == "audit" => Some(method), _ => None,
+        }).unwrap();
+        match &method.body.as_ref().unwrap().statements[0] {
+            Stmt::Expr(Expr::Call { resolved: Some(call), .. }) => call,
+            other => panic!("actual selected retained body call: {other:?}"),
+        }
+    }
+    #[test]
+    fn caller_bound_receipts_and_refresh_preserve_complete_declaration_snapshots() {
+        let parsed = crate::parser::parse_java_source(SOURCE);
+        assert!(!parsed.diagnostics.has_errors());
+        let throwable = JavaType::Named { name: "Throwable".into(), args: vec![] };
+        let expected: Vec<(String, JavaType)> = vec![("E".into(), throwable.clone()), ("F".into(), throwable.clone()),
+            ("G".into(), throwable), ("T".into(), JavaType::Named { name: "Object".into(), args: vec![] })];
+        let mut previous = None;
+        // Each resolution constructs fresh scope HashMaps. Compare the actual
+        // published receipt and entire declaration, not a sorted test copy.
+        for _ in 0..8 {
+            let result = resolve_program(&parsed.program, parsed.diagnostics.clone());
+            assert!(!result.diagnostics.has_errors(), "{:?}", result.diagnostics);
+            let call = audit_call(&result.program);
+            assert!(call.invocation_is_consistent());
+            let receipt = call.invocation.as_ref().unwrap();
+            assert!(receipt.structurally_valid());
+            assert_eq!(receipt.caller_type_param_bounds, expected,
+                "lexical bound publication must not depend on a scope's hash seed");
+            let symbols = ProgramSymbols::from_program(&result.program);
+            let refreshed = refresh_call(receipt, &HashMap::new(), &symbols, &result.facts)
+                .expect("unchanged selected call remains applicable");
+            assert_eq!(&refreshed, receipt.as_ref(),
+                "reconstructing a scope must preserve the complete selected receipt");
+            let owner = result.program.types.iter().find(|ty| ty.name == "Producer").unwrap();
+            if let Some(previous) = &previous { assert_eq!(owner, previous,
+                "full source snapshots must agree without ignoring retained bodies"); }
+            previous = Some(owner.clone());
+        }
+    }
+}

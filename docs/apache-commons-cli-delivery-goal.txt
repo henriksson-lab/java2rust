@@ -44,3 +44,11 @@ The unchanged public boundary caller now emits all27 real units after four
 resolver fixes; whole27 still95Rusterrors and no Rustparity. Fresh A735
 production26 remains26Rusterrors/2invalid/3reachable noops. GenericABI work remains
 unpromoted pending a focused forwarding failure. Full delivery criteria unchanged.
+
+Current metadata-only checkpoint: docs/commons-cli-caller-snapshot-checkpoint.txt.
+Sorted caller-bound publication stabilizes full source snapshots; declaration
+identity and body checks remain intact. Main check passes. Resolver cohort has
+90/91 passes and generic/varargs targets have25/32; all eight failures are
+reproduced on unchanged baselines and remain recorded as failures. The separate
+A744 generic candidate is unpromoted, with72focusedpasses and a fresh full27
+measurement pending. No full CLI Rust compilation or parity acceptance yet.

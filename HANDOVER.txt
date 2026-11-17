@@ -1,3 +1,27 @@
+CURRENT CHECKPOINT: deterministic caller-bound snapshots (2026-11-17)
+
+Read docs/commons-cli-caller-snapshot-checkpoint.txt first. Only two metadata
+source files are promoted: sorted type-parameter name publication and an actual
+resolver/refresh/full-declaration regression. Bounds, original identities,
+declaration ordinals and full snapshot gates are preserved.
+
+Main check --lib --tests passes. Resolver cohort: 90/91 pass; the remaining
+stream-provider assertion also fails on the unchanged old artifact. Generic
+and varargs suites: 25/32 pass; all seven first failures match an independently
+built unchanged Main baseline. Full targets remain FAIL, not waived passes.
+All libtests use the established 8 MiB stack. Exact evidence and limits are in
+the checkpoint and A743/BASELINE-COMPARISON.json.
+
+Full CLI goal remains ACTIVE/UNFULFILLED. Last Main full26 measurement A735
+predates this metadata change (26 Rust errors/invalid2/noop3); no fresh Main CLI
+or whole Rust/parity acceptance is claimed. The generic ABI is still unpromoted.
+A744 combines certified header copies, deterministic metadata and guarded legacy
+grounding. Its 72 tests and normal build pass; fresh full27 is pending. Live
+continuation: .tmp/HANDOVER-CLI-DELIVERY.txt. Keep pinned inputs and scratch out
+of commits and preserve exact source/producer provenance.
+
+Previous checkpoints and history follow:
+
 CURRENT CHECKPOINT: logical lambda result consumption (2026-11-17)
 
 Only3 resolverfiles from A731 promoted; all48 focused tests/OPT1/MaincheckPASS.

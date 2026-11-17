@@ -1,0 +1,54 @@
+Deterministic caller-bound snapshots checkpoint (2026-11-17)
+
+This checkpoint changes two source files: types.rs publishes type-parameter
+names in sorted order, and resolve_invocation.rs adds a resolver regression.
+Declaration binder ordinals, bounds, source identities and full declaration
+snapshot validation remain intact. No generic producer ABI changes are promoted.
+
+The problem was metadata publication, not a Java body change. Caller bounds
+were collected from a HashMap into SelectedInvocation. Independent resolutions
+could therefore produce unequal full declaration snapshots for identical input.
+A public resolver probe observed nine row orders in 16 resolutions and 12
+adjacent declaration mismatches; sorting only those receipt rows made the full
+declarations equal. An authenticated three-file Java probe independently exposed
+a current-producer proof failure in an unrelated default-method body.
+
+The new regression performs eight actual resolutions, checks the exact retained
+bounds, refreshes the selected invocation, and compares complete declarations.
+It does not ignore bodies or grant permission from cached representation flags.
+
+Verification:
+- Main-derived frozen source A743: 3403 files, row manifest
+  d8152b668c34e6002cdd6af4231564b0e84ba30e671c44b5c815f25f749d2f8e.
+- Translator lib/bin test hosts compile. The 91-case resolver/constructor/throws
+  cohort has 90 passes and one failure. The stream-method-provider failure is
+  reproduced at the same assertion on the pre-change A731 artifact, whose src
+  bytes match Main before this checkpoint. The new receipt regression passes.
+- Full generic_method_binding target: 24 passes, six failures.
+  Full parser_generic_varargs target: one pass, one failure.
+  All seven first failures, including error details and locations, match an
+  independently built baseline containing all 3403 unchanged Main8455 blobs.
+  These targets remain FAIL; baseline equivalence is not a target pass.
+- Actual Main cargo check --offline --locked --lib --tests passes (66.386s).
+  Its tracked inputs match the frozen A743 image before and after the check.
+- Standalone libtest hosts use RUST_MIN_STACK=8388608. Source, host and producer
+  guards and child reaping are recorded with the actual artifacts.
+
+Evidence is under .tmp/a743-deterministic-caller-metadata, especially
+metadata-contracts-r1/RESULT.json, BASELINE-COMPARISON.json,
+provider-baseline-r1/RESULT.json and main-check-r1/RESULT.json. The unchanged
+baseline is .tmp/a745-main-generic-baseline. Scratch is excluded from this commit.
+
+The Apache Commons CLI 1.9.0 delivery goal remains active and incomplete.
+The last production-only diagnostic for Main before this metadata change is
+A735: 26 Rust errors, two invalid-pattern files and three reachable no-op calls.
+That is historical evidence, not a fresh result for this checkpoint. Whole CLI
+Rust compilation and Java/Rust behavioral parity have not passed.
+
+The separate A744 generic candidate includes the metadata fix, certified static
+and map header copies, and fail-closed/progress checks for producer grounding.
+Its 72 focused tests and normal producer build pass. The same three-file probe
+now emits both factory methods without missing-proof diagnostics, preserving
+full snapshot checks; this is emission evidence, not Rust parity. Fresh full27
+measurement and remaining native/representation work do not belong to this
+metadata-only promotion. See .tmp/HANDOVER-CLI-DELIVERY.txt for live continuation.
