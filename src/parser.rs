@@ -575,7 +575,7 @@ fn qualify_java_sql_expr(expr: &mut Expr, imported: &JavaSqlImports) {
             qualify_java_sql_type(ty, imported);
             qualify_java_sql_expr(expr, imported);
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body, .. } => {
             for param in params {
                 if let Some(ty) = &mut param.ty {
                     qualify_java_sql_type(ty, imported);
@@ -2927,7 +2927,7 @@ fn parse_lambda_node(node: tree_sitter::Node, source: &str) -> Expr {
                 "lambda_expression without body",
             )))
         });
-    Expr::Lambda { params, body }
+    Expr::Lambda { params, body, origin: crate::original_java_authority::FunctionalExprOrigin::parsed(span(node)) }
 }
 
 fn parse_lambda_params(node: tree_sitter::Node, source: &str) -> Vec<LambdaParam> {
@@ -2982,6 +2982,7 @@ fn parse_method_reference_node(node: tree_sitter::Node, source: &str) -> Expr {
         })
         .map(|node| Box::new(parse_expr_node(node, source)));
     Expr::MethodReference {
+        origin: crate::original_java_authority::FunctionalExprOrigin::parsed(span(node)),
         target,
         method,
         receiver,

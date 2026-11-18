@@ -712,7 +712,7 @@ impl Walker<'_> {
                 self.ty(ty);
                 self.expr(expr);
             }
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body , ..} => {
                 let mut scope = self.clone();
                 for param in params {
                     if let Some(ty) = &mut param.ty {

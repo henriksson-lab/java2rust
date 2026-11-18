@@ -615,10 +615,14 @@ pub enum Expr {
         binding: Option<String>,
     },
     Lambda {
+        /// Parser-owned syntax site, separate from current body/target authority.
+        origin: crate::original_java_authority::FunctionalExprOrigin,
         params: Vec<LambdaParam>,
         body: LambdaBody,
     },
     MethodReference {
+        /// Parser-owned syntax site; synthetic references remain unowned.
+        origin: crate::original_java_authority::FunctionalExprOrigin,
         target: String,
         method: String,
         /// Parsed receiver/ambiguous expression name. Type-only constructor

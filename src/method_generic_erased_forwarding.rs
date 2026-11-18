@@ -113,7 +113,7 @@ impl Check<'_>{
             },
             Expr::InstanceOf{ty,expr,..}=>!contains(ty,self.binder)&&self.expr(expr),
             Expr::ClassLiteral(ty)=>!contains(ty,self.binder),
-            Expr::Lambda{params,body}=>params.is_empty()&&match body{
+            Expr::Lambda{params,body,..}=>params.is_empty()&&match body{
                 LambdaBody::Expr(e)=>self.expr(e),LambdaBody::Block(b)=>self.block(b)},
             Expr::MethodReference{target,receiver,..}=>target!=self.binder
                 &&!target.strip_prefix(self.binder).is_some_and(|tail|tail.starts_with('.')||tail.starts_with('$'))
@@ -213,11 +213,14 @@ pub(super) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
             let mut raw=Vec::new();raw_methods(&raw_program.program.types,owner,method.span,&mut raw);let[raw]=raw.as_slice()else{continue};
             if raw.type_param_bounds.iter().any(Option::is_some)||raw.name!=method.name||raw.params.len()!=method.params.len()||raw.modifiers!=method.modifiers||raw.type_params!=method.type_params
                 ||raw.original_type_context.as_ref().and_then(|i|i.named_declaration_at(raw.span,"method_declaration"))!=Some(origin){continue;}
-            let Some(signature)=signatures.method_signature(ty,method)else{continue};let(mut erased,mut direct,mut calls)=(Vec::new(),Vec::new(),Vec::new());
+            let Some(signature)=signatures.method_signature(ty,method)else{continue};let(mut erased,mut direct,mut calls,mut header_origins)=(Vec::new(),Vec::new(),Vec::new(),Vec::new());
             for(ordinal,binder)in method.type_params.iter().enumerate(){
                 if raw.type_param_bounds.get(ordinal).is_some_and(Option::is_some)||method.type_param_bounds.get(ordinal).is_some_and(Option::is_some){continue;}
                 let mut check=Check{binder,scope:&method.type_params,reps,facts,seed:false,calls:Vec::new()};
                 if !check.method(method)||declaration_absent(raw,&raw.type_params[ordinal]){continue;}
+                let header=header_forwarding::analyze(ty,method,ordinal,support,reps,facts,signatures);
+                if header.saw_header && header.proof.is_none(){continue;}
+                if let Some(origin)=header.proof{check.seed=true;header_origins.push(origin);}
                 // Every actual slot carrying this binder must be expressible
                 // by the same selected value/metadata role recipe.
                 if signature.params().iter().map(|p|p.shape()).chain(signature.locals().iter().map(|p|p.shape())).chain(signature.return_shape())
@@ -226,7 +229,7 @@ pub(super) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
             }
             if erased.is_empty(){continue;}
             let retained=(0..method.type_params.len()).filter(|i|!erased.contains(i)).collect();
-            let p=MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:(*ty).clone(),method:origin.clone(),declaration:method.clone(),retained,erased};
+            let p=MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:(*ty).clone(),method:origin.clone(),declaration:method.clone(),retained,erased,header_origins};
             if !candidates.iter().any(|(old,_,_)|old==&p){candidates.push((p,direct,calls));}
         }
     }
@@ -284,6 +287,7 @@ pub(super) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
         p.erased.retain(|i|live.contains(&(method.clone(),*i))&&!invalid.contains(&(method.clone(),*i)));
         if p.erased.is_empty(){continue;}
         p.retained=(0..p.declaration.type_params.len()).filter(|i|!p.erased.contains(i)).collect();
+        p.header_origins.retain(|origin|p.erased.contains(&origin.ordinal()));
         let Some(signature)=signatures.method_signature(&p.owner_snapshot,&p.declaration)else{continue};
         if p.retained.iter().any(|ordinal|{
             let binder=&p.declaration.type_params[*ordinal];

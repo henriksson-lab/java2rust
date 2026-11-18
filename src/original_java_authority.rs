@@ -2,6 +2,8 @@
 //! observations cannot construct a verified environment.
 #[path = "original_java_authority/callable_types.rs"]
 mod callable_types;
+mod functional_sites;
+pub use functional_sites::{FunctionalExprOrigin,FunctionalSiteKind,OriginalFunctionalSiteId};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -161,6 +163,7 @@ pub struct OriginalSyntaxIndex {
     uses: Vec<OriginalTypeUseId>,
     named_declarations: Vec<OriginalDeclarationId>,
     anonymous_classes: Vec<OriginalAnonymousClassId>,
+    functional_sites: Vec<OriginalFunctionalSiteId>,
     initializers: Vec<OriginalInitializerId>,
     formals: Vec<OriginalFormalTypeUse>,
     hierarchy_uses: Vec<OriginalHierarchyTypeUse>,
@@ -172,6 +175,12 @@ impl OriginalSyntaxIndex {
         &self.uses
     }
     pub fn anonymous_classes(&self)->&[OriginalAnonymousClassId]{&self.anonymous_classes}
+    pub fn functional_sites(&self)->&[OriginalFunctionalSiteId]{&self.functional_sites}
+    pub(crate) fn functional_site_at(&self,span:crate::diagnostics::Span,kind:FunctionalSiteKind)->Option<&OriginalFunctionalSiteId>{
+        if !self.valid_syntax{return None;}
+        let mut sites=self.functional_sites.iter().filter(|site|site.source_span()==span&&site.kind()==kind);
+        let site=sites.next()?;sites.next().is_none().then_some(site)
+    }
     pub(crate) fn declaration_at(
         &self,
         span: crate::diagnostics::Span,
@@ -386,11 +395,13 @@ impl OriginalSyntaxIndex {
             uses: Vec::new(),
             named_declarations: Vec::new(),
             anonymous_classes: Vec::new(),
+            functional_sites: Vec::new(),
             initializers: Vec::new(),
             formals: Vec::new(),
             hierarchy_uses: Vec::new(),
         };
         walk(root, &result.unit, &mut Vec::new(), &mut result.uses, &mut result.named_declarations, &mut result.anonymous_classes, &mut result.formals, &mut result.hierarchy_uses);
+        result.functional_sites = functional_sites::capture(root, &result.unit);
         result.initializers = initializer_types::capture_initializers(root, &result);
         result
     }
@@ -417,8 +428,8 @@ mod attach_syntax {
                         }));}
                     }
                 },
-                Expr::Lambda{body,..}=>match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)},
-                Expr::MethodReference{receiver,..}=>if let Some(v)=receiver{expr(v,index);},
+                Expr::Lambda{origin,body,..}=>{origin.attach(index,FunctionalSiteKind::Lambda);match body{LambdaBody::Expr(v)=>expr(v,index),LambdaBody::Block(b)=>block(b,index)}},
+                Expr::MethodReference{origin,receiver,..}=>{origin.attach(index,FunctionalSiteKind::MethodReference);if let Some(v)=receiver{expr(v,index);}},
                 Expr::Literal(_)|Expr::Var(_)|Expr::This|Expr::Super|Expr::ClassLiteral(_)|Expr::Unsupported{..}|Expr::Raw(_)=>{},
             }
         }

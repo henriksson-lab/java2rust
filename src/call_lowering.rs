@@ -1619,7 +1619,7 @@ fn apply_native_collection_static_method(
 }
 
 pub(crate) fn apply_collection_remove_if(receiver: RustExpr, predicate: &Expr) -> Option<RustExpr> {
-    let Expr::Lambda { params, body } = predicate else {
+    let Expr::Lambda { params, body , ..} = predicate else {
         return None;
     };
     let param = &params.first()?.name;

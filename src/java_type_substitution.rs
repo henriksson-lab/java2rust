@@ -1045,7 +1045,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
             ty_in_scope(declared, substitutions, values);
             expr(value, substitutions, values);
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             for param in params.iter_mut() {
                 if let Some(declared) = &mut param.ty {
                     ty_in_scope(declared, substitutions, values);
@@ -1067,7 +1067,7 @@ fn expr(value: &mut Expr, substitutions: &Substitutions, values: &ValueScope<'_>
         }
         Expr::MethodReference {
             target, receiver, method,
-        } => {
+         ..} => {
             if let Some(receiver) = receiver {
                 expr(receiver, substitutions, values);
             }

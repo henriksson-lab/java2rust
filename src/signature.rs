@@ -6,6 +6,7 @@ use std::sync::Arc;
 mod method_generic_bounds;
 #[path = "method_generic_projection.rs"]
 mod method_generic_projection;
+pub(crate) use method_generic_projection::HeaderMaterialization;
 #[path="signature_erased_forwarding_flow.rs"]
 mod erased_forwarding_flow;
 
@@ -15480,6 +15481,16 @@ impl SignaturePlan {
         found.next().is_none().then(||selected.erased_reference_ordinals())
     }
 
+    pub(crate) fn method_header_origin_for_cast(
+        &self, owner: &TypeDecl, method: &MethodDecl, cast: &Expr,
+        program: &Program, reps: &RepresentationPlan, facts: &FactSet,
+    ) -> Option<HeaderMaterialization> {
+        let mut found = self.method_generic_projections.iter().filter(|proof| proof.matches(owner, method));
+        let proof = found.next()?;
+        if found.next().is_some() { return None; }
+        proof.header_origin_for_cast(owner, method, cast, program, reps, facts, self)
+    }
+
     /// The selected physical result, independently of nominal generic result
     /// instantiation. Consumers must not reconstruct `T` as a payload ABI.
     pub(crate) fn selected_erased_source_call_result_shape(
@@ -23943,7 +23954,7 @@ fn collect_binding_nullability_states_from_expr(
                 collect_binding_nullability_states_from_expr(element, states, scopes);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_scope = SourceScope::default();
             for param in params {
                 lambda_scope
@@ -24824,7 +24835,7 @@ fn collect_binding_nullability_states_by_binding_from_expr(
                 }
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_scope = SourceScope::default();
             for param in params {
                 lambda_scope
@@ -25645,7 +25656,7 @@ fn collect_local_constraint_sets_from_expr(
                 visit!(expr);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_types = local_types.clone();
             for param in params {
                 if let Some(ty) = param.ty.as_ref().or_else(|| {
@@ -26253,7 +26264,7 @@ fn collect_local_plans_from_expr(
                 visit(expr);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             for param in params {
                 if let Some(binding) = &param.binding
                     && let Some(set) = local_constraint_set_for_binding(constraints, binding)
@@ -33686,7 +33697,7 @@ class GuardFlow {
     fn input_stream_read_lambda_keyword_param_shadows_source_name() {
         let mut names = HashSet::new();
         collect_input_stream_read_buffer_argument_names_from_expr(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "type__".to_string(),
@@ -33783,7 +33794,7 @@ class GuardFlow {
     fn mutated_lambda_keyword_param_shadows_source_name() {
         let mut mutated = HashSet::new();
         collect_mutated_local_names_from_expr(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "type__".to_string(),
@@ -33954,7 +33965,7 @@ class GuardFlow {
     fn field_receiver_mutated_lambda_keyword_param_shadows_source_name() {
         let mut mutated = HashSet::new();
         collect_field_receiver_mutated_names_from_expr(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "type__".to_string(),
@@ -34083,7 +34094,7 @@ class GuardFlow {
     fn array_element_mutated_lambda_keyword_param_shadows_source_name() {
         let mut mutated = HashSet::new();
         collect_array_element_mutated_names_from_expr(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "type__".to_string(),
@@ -34216,7 +34227,7 @@ class GuardFlow {
     fn map_view_mutated_lambda_param_shadows_source_name_and_alias() {
         let mut mutated = HashSet::new();
         collect_map_view_backing_receiver_mutated_names_from_expr(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "view__".to_string(),
@@ -39729,7 +39740,7 @@ fn collect_map_view_backing_receiver_mutated_names_from_expr(
                 );
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_aliases = aliases.clone();
             for param in params {
                 lambda_aliases.remove(&param.source_name);
@@ -39898,7 +39909,7 @@ fn collect_field_receiver_mutated_names_from_expr(expr: &Expr, mutated: &mut Has
                 collect_field_receiver_mutated_names_from_expr(arg, mutated);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40199,7 +40210,7 @@ fn collect_array_element_mutated_names_from_expr(expr: &Expr, mutated: &mut Hash
                 collect_array_element_mutated_names_from_expr(arg, mutated);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40520,7 +40531,7 @@ fn collect_input_stream_read_buffer_argument_names_from_expr(
                 collect_input_stream_read_buffer_argument_names_from_members(body, names);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_names = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -40791,7 +40802,7 @@ fn collect_mutated_local_names_from_expr(expr: &Expr, mutated: &mut HashSet<Stri
                 collect_mutated_local_names_from_members(body, mutated);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_mutated = HashSet::new();
             match body {
                 LambdaBody::Expr(expr) => {
@@ -44572,7 +44583,7 @@ mod compound_write_signature_contracts {
         collect_field_receiver_mutated_names_from_expr(&expr,&mut fields);
         assert!(locals.contains("index"));assert!(arrays.contains("values"));assert!(fields.contains("cell"));
         assert!(!arrays.contains("index")&&!fields.contains("values"));
-        let lambda=Expr::Lambda{params:vec![crate::java_ir::LambdaParam{binding:None,name:"values__".into(),source_name:"values".into(),ty:Some(JavaType::Array(Box::new(JavaType::Primitive(crate::java_ir::PrimitiveType::Int))))}],body:crate::java_ir::LambdaBody::Expr(Box::new(crate::parser::parse_expr("values[0] += 1")))};
+        let lambda=Expr::Lambda{ origin: Default::default(),params:vec![crate::java_ir::LambdaParam{binding:None,name:"values__".into(),source_name:"values".into(),ty:Some(JavaType::Array(Box::new(JavaType::Primitive(crate::java_ir::PrimitiveType::Int))))}],body:crate::java_ir::LambdaBody::Expr(Box::new(crate::parser::parse_expr("values[0] += 1")))};
         let mut shadowed=HashSet::new();collect_array_element_mutated_names_from_expr(&lambda,&mut shadowed);
         assert!(shadowed.is_empty(),"deferred lambda parameter cannot mutate the enclosing array binding");
     }

@@ -114,8 +114,8 @@ fn body_type_demands(program:&Program)->HashSet<String> {
         Expr::Call{receiver,type_args,args,..}=>{if let Some(e)=receiver{expr(e,out)}for t in type_args{ty(t,out)}for e in args{expr(e,out)}},
         Expr::New{ty:t,qualifier,args,body,..}=>{ty(t,out);if let Some(e)=qualifier{expr(e,out)}for e in args{expr(e,out)}if let Some(ms)=body{for m in ms{member(m,out)}}},
         Expr::Cast{ty:t,expr:e}|Expr::InstanceOf{ty:t,expr:e,..}=>{ty(t,out);expr(e,out)},
-        Expr::Lambda{params,body}=>{for p in params{if let Some(t)=&p.ty{ty(t,out)}}match body{LambdaBody::Expr(e)=>expr(e,out),LambdaBody::Block(b)=>block(b,out)}},
-        Expr::MethodReference{target,method,receiver}=>{
+        Expr::Lambda{params,body, ..}=>{for p in params{if let Some(t)=&p.ty{ty(t,out)}}match body{LambdaBody::Expr(e)=>expr(e,out),LambdaBody::Block(b)=>block(b,out)}},
+        Expr::MethodReference{target,method,receiver, ..}=>{
             if let Some(e)=receiver{expr(e,out)}
             // A constructor/array reference stores its written TYPE in this
             // IR field. Parsing it discovers demand only; actual selection

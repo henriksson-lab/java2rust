@@ -689,7 +689,7 @@ fn expr_assigns_to_binding(expr: &Expr, binding_name: &str, binding_shadowed: bo
             expr_assigns_to_binding(array, binding_name, binding_shadowed)
                 || expr_assigns_to_binding(index, binding_name, binding_shadowed)
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let lambda_binding_shadowed = binding_shadowed
                 || params
                     .iter()
@@ -2659,7 +2659,7 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_rejects_lambda_body_mutation() {
         let method = private_static_idless_method_with_body(vec![
-            Stmt::Expr(Expr::Lambda {
+            Stmt::Expr(Expr::Lambda { origin: Default::default(),
                 params: Vec::new(),
                 body: LambdaBody::Block(Block {
                     statements: vec![Stmt::Assign {
@@ -2690,7 +2690,7 @@ mod tests {
     #[test]
     fn idless_borrowed_return_policy_ignores_lambda_param_shadow_mutation() {
         let method = private_static_idless_method_with_body(vec![
-            Stmt::Expr(Expr::Lambda {
+            Stmt::Expr(Expr::Lambda { origin: Default::default(),
                 params: vec![crate::java_ir::LambdaParam {
                     binding: None,
                     name: "value".to_string(),

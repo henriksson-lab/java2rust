@@ -1968,7 +1968,7 @@ fn collect_external_api_effects_from_expr_with_env(
             target,
             method,
             receiver,
-        } = expr
+         ..} = expr
         {
             if !is_non_external_method_reference(target, method) {
                 let receiver = receiver
@@ -7588,7 +7588,7 @@ fn walk_expr_with_types(expr: &Expr, types: &TypeEnv, visit: &mut impl FnMut(&Ex
     walk_expr_outside_lambdas(expr, &mut |expr| {
         visit(expr, types);
         match expr {
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body , ..} => {
                 let mut nested = types.clone();
                 for param in params {
                     // Do not accidentally inherit an outer binding's type for

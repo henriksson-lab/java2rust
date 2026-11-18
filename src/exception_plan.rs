@@ -3953,7 +3953,7 @@ fn collect_typed_source_field_lambdas_in_expr(
                 );
             }
         }
-        let Expr::Lambda { params: source_params, body } = node else { return; };
+        let Expr::Lambda { params: source_params, body , ..} = node else { return; };
         let Some(key) = sites.source_lambda_callable(body, creator) else { return; };
         keys.source_creations.borrow_mut().insert(key.clone());
         keys.visited_synthetics.borrow_mut().insert(key.clone());
@@ -4421,14 +4421,14 @@ fn block_has_unhandled_nullable_callback_receiver(
                 && input.optional_element_type().is_some()
             {
                 found |= match comparator {
-                    Expr::Lambda { params, body } => {
+                    Expr::Lambda { params, body , ..} => {
                         let names = params.iter().map(|parameter| parameter.name.clone()).collect::<HashSet<_>>();
                         match body {
                             crate::java_ir::LambdaBody::Expr(value) => expr_has_nullable_receiver_deref(value, &names),
                             crate::java_ir::LambdaBody::Block(block) => block_has_unhandled_nullable_receiver_deref(block, &names),
                         }
                     }
-                    Expr::MethodReference { target, method, receiver } => {
+                    Expr::MethodReference { target, method, receiver , ..} => {
                         // Binary references use one receiver plus one argument,
                         // or two static arguments. The unary callback selector
                         // probes different arities and cannot prove this cut.

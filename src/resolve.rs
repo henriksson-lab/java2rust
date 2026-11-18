@@ -2162,7 +2162,7 @@ fn assign_local_binding_ids_for_expr(
     occurrences: &mut HashMap<(BindingKind, String), usize>,
 ) {
     match expr {
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             for param in params {
                 param.binding = Some(next_binding_id(
                     BindingKind::Local,
@@ -2830,7 +2830,7 @@ fn qualify_nested_expr_types(
             qualify_nested_java_type(ty, direct_nested, captured_type_params);
             qualify_nested_expr_types(expr, direct_nested, captured_type_params);
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             for param in params {
                 if let Some(ty) = &mut param.ty {
                     qualify_nested_java_type(ty, direct_nested, captured_type_params);
@@ -7073,13 +7073,16 @@ fn resolve_expr_calls_with_target(
                 } else {
                     methods.to_vec()
                 };
+                let interface_this = receiver.as_deref().filter(|value|matches!(value,Expr::This))
+                    .filter(|_|symbols.source_type_kind(current_type)==Some(TypeKind::Interface))
+                    .map(|_|JavaType::Named{name:current_type.to_string(),args:Vec::new()});
                 match resolve_same_class_call_with_type_args_and_exprs_and_target(
                     name,
                     &arg_types,
                     &unqualified_methods,
                     symbols,
                     external_facts,
-                    None,
+                    interface_this.as_ref(),
                     env,
                     type_args,
                     Some((args.as_slice(), current_type)),
@@ -7751,7 +7754,7 @@ fn resolve_lambda_with_single_param_type(
     external_facts: &ResolverExternalFacts<'_>,
     enclosing_member: Option<&str>,
 ) {
-    let Expr::Lambda { params, body } = expr else {
+    let Expr::Lambda { params, body , ..} = expr else {
         return;
     };
 
@@ -7932,7 +7935,7 @@ fn resolve_lambda_with_expected_type(
         }
         return;
     }
-    let Expr::Lambda { params, body } = expr else {
+    let Expr::Lambda { params, body , ..} = expr else {
         return;
     };
     let (expected_params, expected_return) = if let Some(functional_method) =
@@ -8519,13 +8522,16 @@ fn infer_resolver_expr_type_with_facts(
                 } else {
                     symbols.methods_for_hierarchy(current_type)
                 };
+                let interface_this = receiver.as_deref().filter(|value|matches!(value,Expr::This))
+                    .filter(|_|symbols.source_type_kind(current_type)==Some(TypeKind::Interface))
+                    .map(|_|JavaType::Named{name:current_type.to_string(),args:Vec::new()});
                 if let Ok(Some(selection)) = resolve_same_class_call(
                     name,
                     &arg_types,
                     &methods,
                     symbols,
                     external_facts,
-                    None,
+                    interface_this.as_ref(),
                     env,
                 ) {
                     return selection.call.return_type;
@@ -8899,14 +8905,15 @@ fn source_receiver_type_for_method_from_known_actual(
         .filter_map(|candidate| {
             let bound_name = primary_named_intersection_bound(candidate)?;
             let owner = symbols.source_type_name(bound_name).to_string();
-            symbols
+            (symbols
                 .methods_for_hierarchy(&owner)
                 .iter()
                 .any(|method| {
                     !method.is_static
                         && method.java_name == method_name
                         && method.params.len() == arg_count
-                })
+                }) || symbols.source_type_kind(&owner)==Some(TypeKind::Interface)
+                    && crate::stdlib::is_known_object_inherited_method(method_name,arg_count))
                 .then(|| (owner, candidate.clone()))
         })
         .next()
@@ -9018,7 +9025,7 @@ fn infer_stream_map_return_type(
         Some(JavaType::Named { name, args }) if name == "Stream" => args.first()?,
         _ => return None,
     };
-    let Expr::Lambda { params, body } = &args[0] else {
+    let Expr::Lambda { params, body , ..} = &args[0] else {
         return None;
     };
 
@@ -9196,7 +9203,7 @@ fn supplier_nominal_result_type(
     facts: &ResolverExternalFacts<'_>,
 ) -> Option<JavaType> {
     match supplier {
-        Expr::Lambda { params, body } if params.is_empty() => match body {
+        Expr::Lambda { params, body , ..} if params.is_empty() => match body {
             LambdaBody::Expr(value) => Some(infer_resolver_expr_type_with_facts(
                 value, current_type, symbols, env, facts,
             )),
@@ -9204,7 +9211,7 @@ fn supplier_nominal_result_type(
                 block, current_type, symbols, &mut env.clone(), facts,
             ),
         },
-        Expr::MethodReference { target, method, receiver } => {
+        Expr::MethodReference { target, method, receiver , ..} => {
             if method == "new" {
                 let JavaType::Named { name, args } = crate::parser::parse_hierarchy_type(target) else { return None; };
                 let owner=symbols.source_type_name_in_body(&name,current_type,env)?;
@@ -9467,7 +9474,7 @@ fn infer_stream_lambda_flat_map_return_type(
         Some(JavaType::Named { name, args }) if name == "Stream" => args.first()?,
         _ => return None,
     };
-    let Expr::Lambda { params, body } = &args[0] else {
+    let Expr::Lambda { params, body , ..} = &args[0] else {
         return None;
     };
 
@@ -9754,7 +9761,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         crate::call_plan::plan_native_string_constructor(
             &target_type, arguments.len(), Some((&arguments, &types)), facts,
         )?;
-        return Some(Expr::Lambda {
+        return Some(Expr::Lambda { origin: Default::default(),
             params,
             body: LambdaBody::Expr(Box::new(Expr::New { origin: Default::default(),
                 ty: target_type,
@@ -9821,7 +9828,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         }
         (receiver, args)
     };
-    Some(Expr::Lambda {
+    Some(Expr::Lambda { origin: Default::default(),
         params,
         body: LambdaBody::Expr(Box::new(Expr::Call {
             type_args: Vec::new(),
@@ -10490,6 +10497,51 @@ fn resolve_same_class_call_with_type_args_and_exprs(
     resolve_same_class_call_with_type_args_and_exprs_and_target(name,arg_types,methods,symbols,external_facts,receiver_actual_ty,scope,explicit_type_args,expressions,None)
 }
 
+/// Public Object declarations are members of an interface VALUE receiver even
+/// when no source MethodDecl exists for them. Keep this inventory fact-aware:
+/// ProgramSymbols' hierarchy cache is deliberately source-only and fact-free.
+fn source_interface_object_members(
+    name:&str, args:&[JavaType], methods:&[MethodSymbol], receiver:Option<&JavaType>,
+    symbols:&ProgramSymbols, scope:&TypeEnv, facts:&FactSet,
+)->Vec<MethodSymbol>{
+    if !crate::stdlib::is_known_object_inherited_method(name,args.len()){return Vec::new();}
+    let Some(JavaType::Named{name:written,..})=receiver.map(crate::types::without_nullable)else{return Vec::new();};
+    if scope.is_type_parameter_name(written){return Vec::new();}
+    let receiver_owner=symbols.source_type_name(written);
+    if symbols.source_type_kind(receiver_owner)!=Some(TypeKind::Interface)
+        ||symbols.current_unique_original_owner(receiver_owner).is_none(){return Vec::new();}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    let object="java.lang.Object";
+    if !allows_native_owner(object,symbols,facts)
+        ||crate::native_jdk_string::replacement_backend_selected(object,&effective)
+        ||crate::native_jdk_string::replacement_backend_selected(receiver_owner,&effective){return Vec::new();}
+    let replaced=|p|matches!(p,FactProvenance::UserOverride|FactProvenance::ExternalLibraryPack);
+    for owner in [receiver_owner,object]{
+        if facts.external_api_effect_for_call(Some(owner),name,args).is_some_and(|f|replaced(f.provenance))
+            ||facts.facade_abi_for_external_call(owner,name,args.len(),args).is_some_and(|f|replaced(f.provenance))
+            ||facts.external_rust_result_for_receiver(Some(owner),name,Some(args.len())).is_some_and(|f|replaced(f.provenance))
+            ||facts.external_rust_return_type_for_receiver(Some(owner),name,Some(args.len())).is_some_and(|f|replaced(f.provenance))
+            ||facts.external_crate_api_mapping_for_receiver(owner,name,Some(args.len())).is_some_and(|f|replaced(f.provenance)){return Vec::new();}
+    }
+    let object_type=JavaType::Named{name:object.into(),args:vec![]};
+    let params=if name=="equals"{vec![Param{name:"other".into(),source_name:"other".into(),ty:object_type,is_varargs:false,binding:None}]}else{Vec::new()};
+    let return_type=match name{
+        "equals"=>JavaType::Primitive(PrimitiveType::Boolean),
+        "hashCode"=>JavaType::Primitive(PrimitiveType::Int),
+        "toString"=>JavaType::String,
+        "getClass"=>JavaType::Named{name:"java.lang.Class".into(),args:vec![JavaType::Wildcard(Some(WildcardBound::Extends(Box::new(
+            JavaType::Named{name:receiver_owner.into(),args:vec![]}))))]},
+        _=>return Vec::new(),
+    };
+    let native=MethodSymbol{inherited_contract:false,declaring_type:object.into(),owner_type_params:Vec::new(),owner_type_param_bounds:Vec::new(),
+        method_type_params:Vec::new(),method_type_param_bounds:Vec::new(),java_name:name.into(),rust_name:crate::parser::to_snake_case(name),params,return_type,is_static:false,declared_throws:Vec::new()};
+    // An actual source redeclaration owns its erased slot. Other overloads stay
+    // alongside Object's declaration and use the ordinary JLS selector below.
+    let bounds=symbols.erasure_bounds_for_type(receiver_owner);
+    let slot=semantic_hierarchy_method_signature(&native,&bounds,symbols);
+    if methods.iter().any(|method|!method.is_static&&semantic_hierarchy_method_signature(method,&bounds,symbols)==slot){Vec::new()}else{vec![native]}
+}
+
 fn resolve_same_class_call_with_type_args_and_exprs_and_target(
     name: &str,
     arg_types: &[JavaType],
@@ -10502,6 +10554,12 @@ fn resolve_same_class_call_with_type_args_and_exprs_and_target(
     expressions: Option<(&[Expr], &str)>,
     expected: Option<&JavaType>,
 ) -> Result<Option<MethodResolution>, String> {
+    let native_object_members=source_interface_object_members(name,arg_types,methods,receiver_actual_ty,symbols,scope,external_facts);
+    let completed_methods=(!native_object_members.is_empty()).then(||{
+        let mut complete=methods.to_vec();complete.extend(native_object_members);complete
+    });
+    let methods=completed_methods.as_deref().unwrap_or(methods);
+
     let candidates = methods
         .iter()
         .filter(|method| {
@@ -13605,7 +13663,7 @@ impl CaptureAnalyzer<'_> {
 
     fn analyze_expr(&mut self, expr: &Expr, ctx: &mut CaptureContext) {
         match expr {
-            Expr::Lambda { params, body } => self.analyze_lambda(params, body, ctx),
+            Expr::Lambda { params, body , ..} => self.analyze_lambda(params, body, ctx),
             Expr::MethodReference {
                 target, receiver, ..
             } => self.analyze_method_reference(target, receiver.as_deref(), ctx),
@@ -13666,7 +13724,7 @@ impl CaptureAnalyzer<'_> {
         target: &JavaType,
     ) {
         match expr {
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body , ..} => {
                 self.analyze_lambda_with_target(params, body, ctx, Some(target))
             }
             Expr::MethodReference {
@@ -13878,7 +13936,7 @@ impl CaptureAnalyzer<'_> {
             }
             Expr::Var(name) => capture_var(name, ctx, captures),
             Expr::This | Expr::Super => capture_this(ctx, captures),
-            Expr::Lambda { params, body } => self.analyze_lambda(params, body, ctx),
+            Expr::Lambda { params, body , ..} => self.analyze_lambda(params, body, ctx),
             Expr::MethodReference {
                 target, receiver, ..
             } => {
@@ -14390,7 +14448,7 @@ mod tests {
         let symbols = ProgramSymbols::from_program(&parsed.program);
         let facts = FactSet::default();
         let external = ResolverExternalFacts::new(&facts);
-        let supplier = Expr::MethodReference { target: "this".into(), method: "next".into(), receiver: Some(Box::new(Expr::This)) };
+        let supplier = Expr::MethodReference { origin: Default::default(), target: "this".into(), method: "next".into(), receiver: Some(Box::new(Expr::This)) };
         let call = native_stream_generate_call(&Expr::Var("Stream".into()), "generate", &[supplier],
             &[], None, "Host", &symbols, &TypeEnv::new(), &external).unwrap();
         assert_eq!(call.return_type, crate::parser::parse_hierarchy_type("java.util.stream.Stream<String>"));
@@ -15195,7 +15253,7 @@ mod tests {
         ] {
             let argument = crate::java_ir::Expr::Cast {
                 ty: parse(cast),
-                expr: Box::new(crate::java_ir::Expr::MethodReference {
+                expr: Box::new(crate::java_ir::Expr::MethodReference { origin: Default::default(),
                     target: "Host".into(),
                     method: "value".into(),
                     receiver: None,
@@ -15209,7 +15267,7 @@ mod tests {
         }
         let lambda = crate::java_ir::Expr::Cast {
             ty: parse("IntSupplier"),
-            expr: Box::new(crate::java_ir::Expr::Lambda {
+            expr: Box::new(crate::java_ir::Expr::Lambda { origin: Default::default(),
                 params: Vec::new(),
                 body: crate::java_ir::LambdaBody::Expr(Box::new(
                     crate::parser::parse_expr("1"),
@@ -16600,7 +16658,7 @@ class Composition {
             };
             args[0].clone()
         };
-        let Expr::Lambda { params, body } = callback(
+        let Expr::Lambda { params, body , ..} = callback(
             methods
                 .iter()
                 .find(|method| method.name == "delayed")
@@ -16728,7 +16786,7 @@ class OwnComposition {
         let Expr::Lambda {
             params,
             body: LambdaBody::Expr(body),
-        } = unbound
+         ..} = unbound
         else {
             panic!("typed lambda");
         };
@@ -18375,3 +18433,7 @@ mod inherited_source_identity_candidate_contracts {
         assert_eq!(symbols.member_type_in_header(&crate::parser::parse_hierarchy_type("q.Child"),&child),crate::parser::parse_hierarchy_type(&child));
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_source_interface_object_tests.rs"]
+mod source_interface_object_contracts;

@@ -26,7 +26,7 @@ fn reference_target(expr: &Expr) -> Option<&str> {
             target,
             method,
             receiver: None,
-        } if method == "new" => Some(target),
+         ..} if method == "new" => Some(target),
         Expr::Cast { expr, .. } => reference_target(expr),
         _ => None,
     }
@@ -215,7 +215,7 @@ pub(super) fn lower_stream_generator(
             target,
             method,
             receiver,
-        } = callback
+         ..} = callback
         {
             crate::resolve::resolve_source_method_reference_with_receiver(
                 target,

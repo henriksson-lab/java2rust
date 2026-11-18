@@ -2854,7 +2854,7 @@ fn expr_type_param_collection_bulk_copy_needs_clone(
         Expr::Cast { expr, .. } | Expr::InstanceOf { expr, .. } => {
             expr_type_param_collection_bulk_copy_needs_clone(type_param, expr, locals)
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut scoped = locals.clone();
             for param in params {
                 if let Some(ty) = &param.ty {
@@ -3677,7 +3677,7 @@ fn reusable_callback_capture_requires_clone(
     let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
         let mut found = false;
         crate::semantic_analysis::walk_expr_outside_lambdas(expr, &mut |node| {
-            let Expr::Lambda { params, body } = node else {
+            let Expr::Lambda { params, body , ..} = node else {
                 return;
             };
             let captures = crate::resolve::captures_for_lambda(
@@ -4051,7 +4051,7 @@ fn retained_iterable_boundary_requires_parameter(
             source, env, ctx,
         ));
     }
-    let Expr::Lambda { params, body } = source else {
+    let Expr::Lambda { params, body , ..} = source else {
         return false;
     };
     let target = crate::types::optional_element_type(target).unwrap_or_else(|| target.clone());

@@ -4333,7 +4333,7 @@ fn plan_iterable_for_each_statement<'a>(
         return None;
     }
     let receiver = receiver?;
-    let Expr::Lambda { params, body } = &args[0] else {
+    let Expr::Lambda { params, body , ..} = &args[0] else {
         return None;
     };
     let param_names = params

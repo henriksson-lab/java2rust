@@ -467,7 +467,7 @@ impl ValueTypeUses {
                     self.ty(&call.return_type);
                 }
             }
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body , ..} => {
                 for param in params {
                     if let Some(ty) = &param.ty {
                         self.ty(ty);

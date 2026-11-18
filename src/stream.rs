@@ -1092,7 +1092,7 @@ fn lambda_plan(lambda: &Expr) -> Option<LambdaPlan<'_>> {
 
 fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPlan<'_>> {
     match lambda {
-        Expr::Lambda { params, body } if params.len() == 1 => {
+        Expr::Lambda { params, body , ..} if params.len() == 1 => {
             let param = params.first()?;
             let body = match body {
                 LambdaBody::Expr(body) => StreamLambdaBody::Expr(body),
@@ -1117,7 +1117,7 @@ fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPla
             target,
             method,
             receiver,
-        } => {
+         ..} => {
             let occupied = std::collections::HashSet::from([crate::parser::to_snake_case(target)]);
             let param = crate::java_naming::allocate_rust_ident("value", &occupied);
             Some(LambdaPlan {
@@ -1136,7 +1136,7 @@ fn unary_lambda_plan(lambda: &Expr, allows_void_block: bool) -> Option<LambdaPla
 
 pub(crate) fn reduce_lambda_plan(lambda: &Expr) -> Option<ReduceLambdaPlan<'_>> {
     match lambda {
-        Expr::Lambda { params, body } if params.len() == 2 => {
+        Expr::Lambda { params, body , ..} if params.len() == 2 => {
             let body = match body {
                 LambdaBody::Expr(body) => StreamLambdaBody::Expr(body),
                 LambdaBody::Block(block) if block_returns_value(block) => {
@@ -1248,7 +1248,7 @@ fn is_non_null_filter_arg(expr: &Expr) -> bool {
             crate::stdlib::canonical_external_receiver_type_key(target) == "Objects"
                 && matches!(method.as_str(), "nonNull" | "non_null")
         }
-        Expr::Lambda { params, body } if params.len() == 1 => {
+        Expr::Lambda { params, body , ..} if params.len() == 1 => {
             let param_name = &params[0].name;
             let LambdaBody::Expr(expr) = body else {
                 return false;
@@ -1644,7 +1644,7 @@ mod collector_tests {
         let mapped = call(
             source,
             "map",
-            vec![Expr::MethodReference {
+            vec![Expr::MethodReference { origin: Default::default(),
                 target: "String".to_string(),
                 method: "trim".to_string(),
                 receiver: None,

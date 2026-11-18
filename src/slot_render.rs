@@ -2547,6 +2547,9 @@ fn rust_type_for_java_type_with_effective_facts_and_representations(
             return RustType::Named("compile_error!(\"native Class token backend requires a compatible selected mapping\")".into());
         }
         let token_ty = args.first().map_or(RustType::Unit, |arg| {
+            if source_interface_class_token_marker(arg, &effective_facts) {
+                return RustType::Unit;
+            }
             let token = match arg {
                 JavaType::Wildcard(Some(WildcardBound::Extends(bound)))
                 | JavaType::Wildcard(Some(WildcardBound::Super(bound))) => bound.as_ref(),
@@ -3449,9 +3452,31 @@ fn external_crate_mapped_named_rust_type(
     }
 }
 
+/// SOURCE interfaces have no concrete Rust instance type suitable for a
+/// sized Class phantom. Use an opaque, allocation-free phantom while retaining
+/// the exact Java Class argument in the slot shape. Runtime Class identity and
+/// ancestry live in the token, never in this marker. This also covers raw
+/// generic interfaces without inventing missing Rust trait arguments.
+fn source_interface_class_token_marker(arg: &JavaType, facts: &EffectiveFacts<'_>) -> bool {
+    match arg {
+        JavaType::Nullable(inner) => source_interface_class_token_marker(inner, facts),
+        JavaType::Wildcard(Some(WildcardBound::Extends(bound)))
+        | JavaType::Wildcard(Some(WildcardBound::Super(bound))) => {
+            source_interface_class_token_marker(bound, facts)
+        }
+        JavaType::Named { name, .. } => facts
+            .object_safe_trait_fact_for_name_with_provenance(name)
+            .is_some_and(|fact| fact.provenance() == crate::facts::FactProvenance::ParsedSource),
+        _ => false,
+    }
+}
+
 /// A Class marker names a Java type; it does not own that type's instance
 /// storage. Literal producers and Class<T> slots must use this same policy.
 pub(crate) fn class_token_arg_rust_type(arg: &JavaType, facts: &EffectiveFacts<'_>) -> RustType {
+    if source_interface_class_token_marker(arg, facts) {
+        return RustType::Unit;
+    }
     match arg {
         // A class token describes the Java type, not its storage qualifier.
         JavaType::Nullable(inner) => class_token_arg_rust_type(inner, facts),
@@ -6332,6 +6357,28 @@ mod initializer_class_token_contracts {
         implements:vec![], extends:None, final_type:None, object_safe_trait:None,
         provenance:FactProvenance::ParsedSource,
     } }
+    #[test]
+    fn source_interface_class_phantoms_are_sized_without_instance_storage() {
+        let mut facts=FactSet::default();
+        for (name,object_safe) in [("Port",true),("GenericPort",false)] {
+            facts.object_safety_facts.push(ObjectSafetyFact {
+                type_name:name.into(),object_safe,violations:vec![],
+                provenance:FactProvenance::ParsedSource,
+            });
+            for arg in [name.to_string(),format!("{name}<String>")] {
+                for argument in [arg.clone(),format!("? extends {arg}"),format!("? super {arg}")] {
+                    let ty=crate::parser::parse_hierarchy_type(&format!("java.lang.Class<{argument}>"));
+                    for reps in [false,true] {
+                        assert_eq!(render(&ty,&facts,reps),"JavaClass<()>");
+                        assert_eq!(render(&crate::types::nullable_java_type(ty.clone()),&facts,reps),"Option<JavaClass<()>>");
+                    }
+                }
+            }
+        }
+        // Ordinary concrete class phantoms keep their existing type identity.
+        let ty=crate::parser::parse_hierarchy_type("java.lang.Class<Concrete>");
+        for reps in [false,true] {assert_eq!(render(&ty,&facts,reps),"JavaClass<Concrete>");}
+    }
     #[test]
     fn qualified_native_class_slots_share_literal_marker_and_nullable_shell() {
         let mut facts=FactSet::default();

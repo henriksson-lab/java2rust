@@ -720,7 +720,7 @@ fn nominal_stream_mapper_value_type(expr: &Expr, env: &TypeEnv) -> JavaType {
 fn nominal_reference_stream_map_result(receiver: &JavaType, mapper: &Expr, env: &TypeEnv) -> Option<JavaType> {
     let JavaType::Named { args, .. } = nominal_reference_stream_receiver(receiver, env)? else { return None; };
     let result = match mapper {
-        Expr::Lambda { params, body } if params.len() == 1 => {
+        Expr::Lambda { params, body , ..} if params.len() == 1 => {
             // Java forbids redeclaring an enclosing local as a lambda
             // parameter. A normalized parser name colliding with an existing
             // local is therefore not proof of a distinct source binding.

@@ -15030,7 +15030,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
             &Expr::Call { type_args: Vec::new(),
                 receiver: Some(Box::new(for_each_receiver)),
                 name: "forEach".to_string(),
-                args: vec![Expr::Lambda {
+                args: vec![Expr::Lambda { origin: Default::default(),
                     params: vec![LambdaParam {
                         binding: None,
                         name: "name".to_string(),
@@ -15063,7 +15063,7 @@ fn call_plan_owns_trivial_accessor_call_selection_before_lowering() {
             &Expr::Call { type_args: Vec::new(),
                 receiver: Some(Box::new(Expr::Var("source".to_string()))),
                 name: "forEach".to_string(),
-                args: vec![Expr::Lambda {
+                args: vec![Expr::Lambda { origin: Default::default(),
                     params: vec![
                         LambdaParam {
                             binding: None,

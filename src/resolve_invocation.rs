@@ -1255,7 +1255,7 @@ fn native_static_poly_proof(
 fn validate_poly(expr:&Expr,target:&JavaType,current:&str,symbols:&ProgramSymbols,env:&TypeEnv,facts:&FactSet)->Result<(),String>{
     let (inputs,result)=sam(target,symbols,facts).ok_or("unproven functional interface contract")?;
     match expr {
-        Expr::Lambda{params,body}=>{
+        Expr::Lambda{params,body, ..}=>{
             if params.len()!=inputs.len(){return Err("refuted lambda parameter arity does not match selected SAM".into())}
             let mut local=env.clone();
             for (p,t) in params.iter().zip(inputs){
@@ -1272,7 +1272,7 @@ fn validate_poly(expr:&Expr,target:&JavaType,current:&str,symbols:&ProgramSymbol
                 }
             }
         }
-        Expr::MethodReference{target:owner,method,receiver}=>{
+        Expr::MethodReference{target:owner,method,receiver, ..}=>{
             if method == "new" {
                 if receiver.is_some() { return Err("unproven constructor-reference expression receiver".into()); }
                 if array_constructor_reference_selection(owner,target,&inputs,current,symbols,env,facts)?.is_some() { return Ok(()); }
@@ -1628,7 +1628,7 @@ mod native_math_poly_contracts {
     }
     fn double() -> JavaType { JavaType::Primitive(PrimitiveType::Double) }
     fn reference(target: &str, method: &str) -> Expr {
-        Expr::MethodReference { target: target.into(), method: method.into(), receiver: None }
+        Expr::MethodReference { origin: Default::default(), target: target.into(), method: method.into(), receiver: None }
     }
 
     #[test]

@@ -1,0 +1,87 @@
+ORIGINAL SOURCE PRODUCER HEADER CHECKPOINT — 2026-11-19
+
+Scope and outcome
+Complete owning SOURCE producer references now survive unbounded generic
+forwarding without running the callback, cloning the Java payload, or losing
+identity, checked Object operations, runtime Class metadata or later interface
+projection. PatternOptionBuilder.unsupported() now returns JavaErasedValue from
+the actual stored Converter header; the Map consumer performs an exact checked
+Converter projection. No pinned Java or generated bodies were edited.
+
+The full Commons CLI goal remains active and unfulfilled. The fresh full27 run
+has 28 Rust errors (20 production/shared support, 8 oracle), down from A756's 29.
+Invalid-pattern files fall from 3 to 2. All 27 units generate and parse; scanner
+unsupported constructs and stubbed constants remain zero. Three reachable
+no-op facade call sites remain. This is a verified translator checkpoint, not
+whole-CLI Rust compilation or full CLI behavioral parity.
+
+General implementation
+- Parser-owned lambda/method-reference syntax origins retain immutable unit,
+  site and lexical-owner identity. Syntax identity alone grants no capability.
+- Strict admitted SOURCE producer vtables expose the complete original
+  reference. Callback adapters retain their real Rc/Arc closure owner; named
+  factories retain their existing concrete owning header and exact positive
+  interface projections. Raw concrete payloads receive no fictional owner.
+- Runtime capabilities preserve Class and checked nullable toString alongside
+  equals/hash. Default Object.toString invokes the selected virtual checked
+  hash only when requested, including unsigned negative hash formatting.
+- Generic forwarding proves every materialization and return path, replays
+  current field/parameter/call/signature/provider contracts, and elides only
+  justified unbounded method-result ordinals. Bounds, mixed opaque values,
+  intermediate casts and unproved flow remain outside this permission.
+- Uniform admitted producer views consistently use their actual boxed header;
+  incompatible named-only wildcard enum inventory is removed at admission.
+- Native Object member resolution and lowering retain original selection and
+  provider checks. Receiver snapshots precede argument evaluation, which
+  precedes a receiver null check. Fresh owning SOURCE-call legacy Object
+  results retain their existing transport; no arbitrary Any header is minted.
+- SOURCE callback capture containment now propagates the actual callback Sync
+  storage demand through bound receiver constructors, aliases and consumers.
+  Native and SOURCE graph identities stay distinct; no local header is upgraded
+  by wrapping it during lowering.
+- SOURCE-interface Class phantoms use sized Unit consistently while retaining
+  exact Java logical bounds and runtime token identity. Fresh String concat
+  crosses the existing canonical-header boundary before generic coercion.
+
+Evidence
+Frozen source: .tmp/a761-cli-original-header-boundary-captures/source
+3,448 input rows; SOURCE-ROWS SHA256:
+62b0ccc1cdb752cd0a9f131741e4107d7b26c0cb64338c2b8296f161bafe2b2a
+Focused build PASS80.26s; optimized normal pair PASS173.38s.
+New header contracts28 PASS (repair9 is a subset, not extra coverage).
+Resolver preservation35 PASS. Both authentic Java/Rust header behavior modes
+PASS, exercising17 checks each. Existing behavior12 PASS. Targeted Numbers2,
+CSV3 and pinned RNG4 PASS. Main cargo check --lib --tests PASS62.17s, all3,448
+input rows guarded before/after. Broader preservation receipt is recorded in
+new-contracts-r1/RESULT.json: all125 PASS; it is separate from full CLI acceptance.
+All executed standalone hosts use RUST_MIN_STACK=8388608.
+
+Actual optimized producer pins, authenticated from Cargo artifact roles:
+CLI: 7676089176e27b019ae210995febc1ef58619edadf035a2b6d200b4d8b665350
+regular rlib: 4a96145f35a1086631d650b264071a7eeeb483bae0380c85b18e40effae9629b
+The fresh full27 controller reports source/view/pin/JDK/tool/producer guards
+unchanged and all controlled children reaped. Exact producer bookends also
+passed both independent diagnostic reviews.
+
+Review and limits
+Exactly one prior semantic compile failure was removed: PatternOptionBuilder's
+unsupported-to-Converter recovery. Converter.DATE changes E0308 to E0271 for
+the same existing SimpleDateFormat.parse()->() facade boundary; the remaining
+27 owner/message failures retain their previous semantic families. See
+FRESH-FULL27-HEADER-REVIEW.{json,txt} and REMAINING-CONTRACT-REVIEW.txt in A761.
+
+Current prepared Java producer parameters deliberately publish an owning ABI.
+The lower-level borrowed original-reference recipe is not claimed as exercised
+by that publication policy. Generic local-reference forwarding still cannot
+invent a Sync receipt. Unknown legacy Any values, full native reflection,
+source clone, source Throwable identity/cause recovery and unsupported native
+platform results remain explicit frontiers. Unchecked legacy Class.for_name
+is not presented as complete checked reflection support.
+
+Next coherent work
+Prioritize the bounded owning Throwable-header/typed recovery and actual
+mixed-carrier identity consumer contracts from the remaining-failure review.
+Plan through producers, storage, signatures and consumers before editing.
+Keep clone birth, native result families and reflection as separate explicit
+architectural batches. Preserve the frozen evidence and use the existing
+controllers; avoid another corpus sweep before this CLI delivery is complete.

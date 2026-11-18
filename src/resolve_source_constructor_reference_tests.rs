@@ -8,7 +8,7 @@ fn symbols(source: &str) -> ProgramSymbols {
 }
 fn check(source: &str, owner: &str, functional: &str) -> Result<(), String> {
     validate_poly(
-        &Expr::MethodReference { target: owner.into(), method: "new".into(), receiver: None },
+        &Expr::MethodReference { origin: Default::default(), target: owner.into(), method: "new".into(), receiver: None },
         &crate::parser::parse_hierarchy_type(functional), "Host", &symbols(source),
         &TypeEnv::new(), &FactSet::default(),
     )
@@ -96,7 +96,7 @@ fn source_constructor_reference_rejects_rust_alias_and_stale_owner_leases() {
             let id=symbols.original_declarations_by_type["Host"].clone();
             symbols.original_declarations_by_type.insert("ValueName".into(),id);
         }
-        assert!(validate_poly(&Expr::MethodReference{target:"ValueName".into(),method:"new".into(),receiver:None},&crate::parser::parse_hierarchy_type("Make"),"Host",&symbols,&TypeEnv::new(),&FactSet::default()).is_err());
+        assert!(validate_poly(&Expr::MethodReference{ origin: Default::default(),target:"ValueName".into(),method:"new".into(),receiver:None},&crate::parser::parse_hierarchy_type("Make"),"Host",&symbols,&TypeEnv::new(),&FactSet::default()).is_err());
     }
 }
 

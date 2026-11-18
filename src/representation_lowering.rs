@@ -6792,6 +6792,17 @@ fn boxed_interface_upcast_impls(
                     .collect::<Option<Vec<_>>>()
                     .expect("parent interface methods have a supported receiver")
                     .join("\n");
+                let methods = if let Some(parent_original) = crate::source_callbacks::source_producer_original_reference_recipe(
+                    parent, program, facts, representations, signatures,
+                ) {
+                    match crate::source_callbacks::source_producer_original_reference_recipe(
+                        ty, program, facts, representations, signatures,
+                    ) {
+                        Some(derived_original) => format!("{methods}\n    fn {}(&self) -> JavaErasedValue {{ {}::{}(&*self.0) }}",
+                            parent_original.method_name, trait_value_path(&derived_trait_path), derived_original.method_name),
+                        None => format!("{methods}\n    fn {}(&self) -> JavaErasedValue {{ compile_error!(\"source parent original-reference projection requires its derived owning protocol\") }}", parent_original.method_name),
+                    }
+                } else { methods };
                 let carrier_name = format!(
                     "__JavaInterfaceUpcast{derived_trait_name}To{parent_trait_name}"
                 );
@@ -6956,6 +6967,13 @@ pub(crate) fn source_interface_trait_item_with_surface(
     );
     methods.extend(trait_object_support_method_signatures(&trait_path));
     forwarding_signatures.extend(trait_object_support_method_signatures(&trait_path));
+    if let Some(original) = crate::source_callbacks::source_producer_original_reference_recipe(
+        ty, program, facts, representations, signatures,
+    ) {
+        let signature = format!("    fn {}(&self) -> JavaErasedValue;", original.method_name);
+        methods.push(signature.clone());
+        forwarding_signatures.push(signature);
+    }
     let forwarding = shared_handle_forwarding_impl_with_policy_and_generics_and_cell_policy(
         &trait_path,
         &ty.type_params,
@@ -8455,9 +8473,27 @@ fn trait_impl_for_type(
             })
             .collect::<Vec<_>>()
     };
+    let original_reference = crate::source_callbacks::source_producer_original_reference_recipe(
+        interface, program, facts, representations, signatures,
+    );
+    let original_method = |header_loan: &str| -> Option<String> {
+        let recipe = original_reference.as_ref()?;
+        let actual = crate::shape_projection::storage_shape_for_java_type(representations,
+            JavaType::Named { name: ty.name.clone(), args: Vec::new() });
+        let mut target = recipe.producer.header.result.clone();
+        target.java_ty = crate::types::without_nullable(&target.java_ty).clone();
+        target.ownership = crate::slot_shape::OwnershipShape::Owned;
+        target.native_allocation = Default::default();
+        target.erased_reference_storage.require_canonical_at(&[]);
+        let body = canonical_factory.and_then(|factory| factory(&actual, &target))
+            .map(|factory| format!("({factory})(std::clone::Clone::clone({header_loan}))"))
+            .unwrap_or_else(|| "compile_error!(\"original SOURCE producer reference requires its emitted complete owner factory\")".into());
+        Some(format!("    fn {}(&self) -> JavaErasedValue {{ {body} }}", recipe.method_name))
+    };
     let mut methods = method_items(false);
     if let Some(adapter) = shared_adapter {
         methods.extend(shared_trait_object_support_impl_methods(&trait_name));
+        if let Some(method) = original_method("&self.0") { methods.push(method); }
         let trait_base = trait_name.split('<').next().unwrap_or(&trait_name);
         let adapter_name = format!("__JavaShared{impl_type_name}As{trait_base}");
         let type_args = (!ty.type_params.is_empty())
@@ -8518,7 +8554,12 @@ fn trait_impl_for_type(
         } else {
             "std::rc::Rc"
         };
-        let mut forwarded = methods
+        let mut forwarded = if original_reference.is_some() {
+            let mut owning = method_items(true);
+            owning.extend(trait_object_support_impl_methods(&trait_name, true));
+            if let Some(method) = original_method("self") { owning.push(method); }
+            owning
+        } else { methods
             .iter()
             .filter_map(|method| concrete_trait_impl_method_signature(method))
             .map(|signature| {
@@ -8535,7 +8576,7 @@ fn trait_impl_for_type(
                 // Rc/Arc itself is always cloneable; its payload need not be.
                 forwarded.extend(trait_object_support_impl_methods(&trait_name, true));
                 forwarded
-            });
+            }) };
         if ty.compiler_anonymous_origin.as_ref().is_some_and(|origin|origin.current_type_matches(ty)) {
             for method in &mut forwarded {
                 if method.trim_start().starts_with("fn clone_any(") {
@@ -8558,6 +8599,7 @@ fn trait_impl_for_type(
             .map(|endpoint| endpoint.impl_item("std::boxed::Box::new(value)"));
         let from_item = producer_from.unwrap_or_else(|| format!(
             "impl{impl_generics} From<{handle}<{impl_type}>> for std::boxed::Box<dyn {trait_name}> {{ fn from(value: {handle}<{impl_type}>) -> Self {{ std::boxed::Box::new(value) }} }}"));
+        let concrete_impl = if original_reference.is_some() { String::new() } else { concrete_impl };
         return Some(format!(
             "{concrete_impl}\n\nimpl{impl_generics} {trait_name} for {handle}<{impl_type}> {{\n{}\n}}\n\n{from_item}{reference_conversion}",
             forwarded.join("\n")

@@ -4820,7 +4820,7 @@ fn collect_expr_source_dependency_resolution_counts(
                 report,
             );
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_env = lambda_body_env(env, params);
             match body {
                 LambdaBody::Expr(expr) => collect_expr_source_dependency_resolution_counts(
@@ -5586,7 +5586,7 @@ fn collect_expr_resolved_external_pack_field_access_counts(
                 report,
             );
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_env = lambda_body_env(env, params);
             match body {
                 LambdaBody::Expr(expr) => collect_expr_resolved_external_pack_field_access_counts(

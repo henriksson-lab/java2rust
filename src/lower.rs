@@ -5425,13 +5425,20 @@ fn source_java_object_equals_erasure_factory(
     // Registered anonymous factories must not recurse through their registry.
     let create=if ty.compiler_anonymous_origin.is_some(){create.replace("::from_native_reference(","::from_unprojected_source_reference(")}else{create};
     let hash_capture = if has_hash { "let hash_original = std::clone::Clone::clone(&original);" } else { "" };
-    let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {create} }}\n}}",header.physical_header,header.physical_header);
+    let original_factory = source_producer_object_factory::augment(ty, ctx, inventory, &header, create)?;
+    let create = original_factory.create;
+    let original_captures = original_factory.captures;
+    let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {create} }}\n}}",header.physical_header,header.physical_header);
     if ty.compiler_anonymous_origin.is_some(){
         item.push_str(&format!("\nimpl JavaAnonymousOriginalReference for {} {{ fn java_anonymous_original_reference(&self)->JavaErasedValue {{ {owner}::{factory}(std::clone::Clone::clone(self)) }} }}",header.physical_header));
         if header.placement.sync(){
             let sync_create=create.strip_suffix(".local_view()").unwrap();
-            item.push_str(&format!("\nimpl JavaSyncAnonymousOriginalReference for {} {{ fn java_sync_anonymous_original_reference(&self)->JavaSyncErasedReference {{ let original=std::clone::Clone::clone(self); let operation_original=std::clone::Clone::clone(&original); {hash_capture} {sync_create} }} }}",header.physical_header));
+            item.push_str(&format!("\nimpl JavaSyncAnonymousOriginalReference for {} {{ fn java_sync_anonymous_original_reference(&self)->JavaSyncErasedReference {{ let original=std::clone::Clone::clone(self); let operation_original=std::clone::Clone::clone(&original); {hash_capture} {original_captures} {sync_create} }} }}",header.physical_header));
         }
+    }
+    if !original_factory.items.is_empty() {
+        item.push_str("\n\n");
+        item.push_str(&original_factory.items);
     }
     Some(item)
 }
@@ -32716,7 +32723,7 @@ fn collect_expr_read_counts(expr: &Expr, counts: &mut HashMap<String, usize>) {
                 collect_expr_read_counts(item, counts);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut nested = HashMap::new();
             match body {
                 LambdaBody::Expr(expr) => collect_expr_read_counts(expr, &mut nested),
@@ -33056,7 +33063,7 @@ fn collect_expr_read_names(expr: &Expr, names: &mut std::collections::HashSet<St
                 collect_expr_read_names(item, names);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             match body {
                 LambdaBody::Expr(expr) => collect_expr_read_names(expr, names),
                 LambdaBody::Block(block) => collect_stmt_read_names(&block.statements, names),
@@ -34359,7 +34366,7 @@ fn expr_reads_self(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> bool {
         Expr::ArrayInitializer(values) => {
             values.iter().any(|value| expr_reads_self(value, env, ctx))
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_env = env.clone();
             for param in params {
                 let shape = fallback_local_shape_from_declared_type(
@@ -35266,7 +35273,7 @@ fn lower_ordered_arrays_set_all_stmt(
         force_mutable_borrow_projection(value)
     };
     let mut statements = vec![ordered_assignment_let_stmt(&target_name, target_value)];
-    let callback = if let Expr::Lambda { params, body } = generator {
+    let callback = if let Expr::Lambda { params, body , ..} = generator {
         lower_callback_lambda_expr_with_return_shape(
             params,
             body,
@@ -39516,6 +39523,8 @@ fn lower_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = source_producer_object_calls::lower(expr, env, ctx, refinements) { return value; }
+
     if env.field_initializer_scope_rejected() || ctx.current_field_initializer.is_some_and(|(owner,field)|!current_field_initializer_origin_is_valid(owner,field,ctx)) {
         return crate::unsupported::compile_error_expr("field initializer requires its exact current declaration and original lexical namespace");
     }
@@ -40003,7 +40012,7 @@ fn lower_expr_with_refinements_impl(
             array_element_type_has_default(&array_plan, ctx),
         );
     }
-    if let Expr::Lambda { params, body } = expr {
+    if let Expr::Lambda { params, body , ..} = expr {
         return lower_callback_lambda_expr(params, body, env, ctx);
     }
     if let Expr::MethodReference { target, method, .. } = expr {
@@ -61612,7 +61621,7 @@ fn lower_functional_cast_callback_unshaped(
         return None;
     }
     match inner.as_ref() {
-        Expr::Lambda { params, body } => Some(lower_callback_lambda_expr(params, body, env, ctx)),
+        Expr::Lambda { params, body , ..} => Some(lower_callback_lambda_expr(params, body, env, ctx)),
         Expr::MethodReference { target, method, .. } => {
             let plan = plan_method_reference_with_shape_env(target, method, env, ctx);
             Some(method_reference_expr(&plan))
@@ -66020,7 +66029,7 @@ fn lower_single_input_callback_arg(
     ctx: LowerCtx,
 ) -> Option<RustExpr> {
     match arg {
-        Expr::Lambda { params, body } if params.len() == 1 => {
+        Expr::Lambda { params, body , ..} if params.len() == 1 => {
             Some(lower_callback_lambda_expr_with_shapes(
                 params,
                 body,
@@ -66508,7 +66517,7 @@ fn lower_functional_callback_with_contract(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let Expr::Lambda { params, body } = arg else {
+    let Expr::Lambda { params, body , ..} = arg else {
         return lower_functional_callback_with_contract_impl(arg, shape, returns_result, env, ctx);
     };
     let string_reference = |shape: &RustSlotShape| {
@@ -66736,7 +66745,7 @@ fn lower_functional_callback_with_contract_impl(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> RustExpr {
-    if let Expr::Lambda { params, body } = arg
+    if let Expr::Lambda { params, body , ..} = arg
         && let Some((inputs, result, _)) = source_lambda_contract(shape, ctx)
         && inputs.len() == params.len()
     {
@@ -66862,7 +66871,7 @@ fn lower_functional_callback_with_contract_impl(
                 if result_shape.java_ty==JavaType::Void {
                     return array_factory_references::lower_discarded_factory(&params,&body,&array_type,&inputs,returns_result,env,callback_ctx);
                 }
-                let lambda=Expr::Lambda {params:params.clone(),body};
+                let lambda=Expr::Lambda { origin: Default::default(),params:params.clone(),body};
                 return lower_functional_callback_with_contract(&lambda,&callback_shape,returns_result,env,callback_ctx);
             }
             Ok(None)=>{},
@@ -66896,7 +66905,7 @@ fn lower_functional_callback_with_contract_impl(
         // Ordinary construction owns overload selection, argument contracts,
         // checked failures and destination allocation. A function pointer to
         // nominal `new` cannot retain those contracts.
-        let lambda = Expr::Lambda {
+        let lambda = Expr::Lambda { origin: Default::default(),
             params,
             body: LambdaBody::Expr(Box::new(constructor)),
         };
@@ -66937,7 +66946,7 @@ fn lower_functional_callback_with_contract_impl(
             env.type_env(),
             ctx.facts,
         );
-        let lambda = Expr::Lambda {
+        let lambda = Expr::Lambda { origin: Default::default(),
             body: LambdaBody::Expr(Box::new(Expr::Call {
                 type_args: Vec::new(),
                 receiver: Some(Box::new(receiver)),
@@ -67082,7 +67091,7 @@ fn lower_functional_callback_with_contract_impl(
             callback_ctx,
         );
     }
-    let lowered = if let Expr::Lambda { params, body } = arg {
+    let lowered = if let Expr::Lambda { params, body , ..} = arg {
         lower_callback_lambda_expr_with_shapes(
             params,
             body,
@@ -67131,7 +67140,7 @@ fn lower_functional_callback_with_contract_impl(
                     }
                 })
                 .collect::<Vec<_>>();
-            let lambda = Expr::Lambda {
+            let lambda = Expr::Lambda { origin: Default::default(),
                 body: LambdaBody::Expr(Box::new(Expr::Call {
                     type_args: Vec::new(),
                     receiver: Some(Box::new(crate::parser::parse_expr(target))),
@@ -67161,7 +67170,7 @@ fn lower_functional_callback_with_contract_impl(
         });
         // Retarget the reference with the exact selected overload, using the
         // established typed reference projection rather than guessing arity.
-        let actual = if let Expr::MethodReference { target, method, .. } = arg {
+        let actual = if let Expr::MethodReference { origin, target, method, .. } = arg {
             let method = source_reference
                 .as_ref()
                 .map(|call| call.rust_name.as_str())
@@ -67170,7 +67179,7 @@ fn lower_functional_callback_with_contract_impl(
                 lower_typed_single_input_method_reference(target, method, input, env, ctx)
                     .unwrap_or_else(|| {
                         lower_expr(
-                            &Expr::MethodReference {
+                            &Expr::MethodReference { origin: origin.clone(),
                                 target: target.clone(),
                                 method: method.to_string(),
                                 receiver: match arg {
@@ -67184,7 +67193,7 @@ fn lower_functional_callback_with_contract_impl(
                     })
             } else {
                 lower_expr(
-                    &Expr::MethodReference {
+                    &Expr::MethodReference { origin: origin.clone(),
                         target: target.clone(),
                         method: method.to_string(),
                         receiver: match arg {
@@ -67257,7 +67266,7 @@ fn lower_bound_functional_method_reference(
         target,
         method,
         receiver: source_receiver,
-    } = arg
+     ..} = arg
     else {
         return None;
     };
@@ -67312,7 +67321,7 @@ fn lower_bound_functional_method_reference(
         callback_env.type_env(),
         ctx.facts,
     );
-    let lambda = Expr::Lambda {
+    let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call {
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
@@ -67455,7 +67464,7 @@ fn lower_native_functional_value_as_callback(
             }
         })
         .collect::<Vec<_>>();
-    let lambda = Expr::Lambda {
+    let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call {
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver.to_string()))),
@@ -67616,7 +67625,7 @@ pub(crate) fn lower_native_boxed_compare_method_reference(
     comparator: &Expr, element: &RustSlotShape, left: RustExpr, right: RustExpr,
     env: &ShapeEnv, facts: &FactSet,
 ) -> Option<RustExpr> {
-    let Expr::MethodReference { target, method, receiver } = comparator else { return None; };
+    let Expr::MethodReference { target, method, receiver , ..} = comparator else { return None; };
     if crate::method_reference_plan::bound_method_reference_source(target, receiver.as_deref(), env).is_some() { return None; }
     let crate::call_plan::NativeJavaInstanceMethod::PrimitiveCompareTo { source } =
         crate::call_plan::native_boxed_compare_method_reference(target, method, env.type_env(), facts)?
@@ -67874,7 +67883,7 @@ fn stream_like_map_result_element_shape(
     if !matches!(name.as_str(), "map" | "mapToPair") || args.len() != 1 {
         return None;
     }
-    let Expr::Lambda { params, body } = &args[0] else {
+    let Expr::Lambda { params, body , ..} = &args[0] else {
         return None;
     };
     if params.len() != 1 {
@@ -84446,7 +84455,7 @@ impl StreamComparatorLoweringContext<'_> {
         if sam.method() != "compare" || functional_interface_input_shapes_for_slot(&shape, ctx)?.len() != 2 { return None; }
         match comparator {
             Expr::Lambda { params, .. } if params.len() == 2 => {},
-            Expr::MethodReference { target, method, receiver } => {
+            Expr::MethodReference { target, method, receiver , ..} => {
                 let nominal = callback_nominal_input_types(&shape, ctx)?;
                 // Reuse selected SOURCE invocation identity. Native Integer
                 // references have their separate typed admission path.
@@ -91805,7 +91814,7 @@ fn lower_priority_queue_lambda_comparator_constructor_expr(
     if !crate::stdlib::java_type_is_priority_queue(ty) {
         return None;
     }
-    let [Expr::Lambda { params, body }] = args else {
+    let [Expr::Lambda { params, body , ..}] = args else {
         return None;
     };
     let [left, right] = params.as_slice() else {
@@ -92997,7 +93006,7 @@ fn lower_native_generic_composition_for_slot(
     } else {
         invoke(first_name, vec![invoke(second_name, arguments)])
     };
-    let lambda = Expr::Lambda {
+    let lambda = Expr::Lambda { origin: Default::default(),
         params,
         body: LambdaBody::Expr(Box::new(body)),
     };
@@ -93568,6 +93577,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = source_producer_object_calls::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some(value) = lower_owning_source_producer_ingress_for_slot(expr, env, &slot, ctx, refinements) {
         return value;
     }
@@ -93602,11 +93614,12 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
     if let Some(value)=lower_lifted_anonymous_construction_for_slot(expr,env,&slot,ctx){return value;}
     if let Some((value,actual))=lower_known_source_stream_factory(expr,env,ctx,refinements){return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);}
+    if let Some(value)=lower_plain_object_birth_for_slot(expr,env,&slot,ctx){return value;}
+    if let Some(value) = source_producer_reference::erase_for_slot(expr, env, &slot, ctx, refinements) { return value; }
+    if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
     if let Some((value,actual))=lower_native_string_concat_with_actual(expr,env,ctx,refinements){
         return apply_expr_to_slot_via_plan(value,actual,&slot,ctx.facts);
     }
-    if let Some(value)=lower_plain_object_birth_for_slot(expr,env,&slot,ctx){return value;}
-    if let Some(value)=lower_canonical_erased_reference_for_slot(expr,env,&slot,ctx,refinements){return value;}
     // Object upcasts and legacy ABIs preserve the original native String
     // operation through the same checked owning-header erasure receipt.
     if let Some(target) = slot_target_shape(&slot)
@@ -95564,7 +95577,7 @@ fn lower_expr_for_slot_with_refinements_impl(
             lowered
         };
     }
-    if let Expr::Lambda { params, body } = expr
+    if let Expr::Lambda { params, body , ..} = expr
         && let Some(return_shape) = callback_result_shape_from_functional_slot(&slot, ctx)
     {
         return lower_callback_lambda_expr_with_return_shape(
@@ -96620,6 +96633,7 @@ fn lower_erased_producer_result_cast_value(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
+    if let Some(value) = source_producer_reference::materialize_cast(expr, env, ctx, refinements) { return Some(value); }
     let runtime_builder = crate::runtime_support::FragmentBuilder::new(ctx.runtime_frame);
     let runtime_fragments = &runtime_builder;
     let runtime_value = (|| {
@@ -101916,6 +101930,7 @@ fn source_callback_adapter_generics(
 /// functional implementations. A bare closure cannot implement a multi-input
 /// Java trait, and a blanket implementation would overlap Box forwarding.
 fn source_functional_callback_adapter(
+    expression: &Expr,
     callback: RustExpr,
     target: &RustSlotShape,
     ctx: LowerCtx,
@@ -101991,7 +102006,15 @@ fn source_functional_callback_adapter(
     abi_types.extend(inputs.iter().map(|shape| &shape.java_ty));
     let (adapter_params, adapter_args) = source_callback_adapter_generics(&abi_types, ctx);
 
-    let item = functional_adapter_item_source(
+    let original_recipe = crate::source_callbacks::source_producer_original_reference_recipe_for_slot(
+        target, ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures,
+    );
+    let original_class = if original_recipe.is_some() {
+        Some(source_producer_reference::functional_class(expression, interface, ctx)?)
+    } else { None };
+    let original_method = original_recipe.as_ref().zip(original_class.as_ref()).map(|(recipe, class)|
+        source_producer_reference::callback_original_reference_method(&recipe.method_name, trait_name, class, sync));
+    let mut item = functional_adapter_item_source(
         &adapter,
         &format!("dyn std::ops::Fn({}) -> {result_type}{bounds}", types.join(", ")),
         trait_name,
@@ -102007,7 +102030,16 @@ fn source_functional_callback_adapter(
             "\n{}",
             crate::representation_lowering::trait_object_support_impl_methods(trait_name, true)
                 .into_iter()
+                .map(|method| {
+                    if method.trim_start().starts_with("fn clone_any(") {
+                        if let Some(recipe) = &original_recipe {
+                            return format!("    fn clone_any(&self) -> std::boxed::Box<dyn std::any::Any> {{ std::boxed::Box::new(self.{}()) }}", recipe.method_name);
+                        }
+                    }
+                    method
+                })
                 .chain(std::iter::once("    fn __java_reference_identity(&self) -> *const () { JavaReferenceIdentity::java_reference_identity(&self.__call) }".to_string()))
+                .chain(original_method.into_iter())
                 .collect::<Vec<_>>()
                 .join("\n")
         ),
@@ -102019,6 +102051,11 @@ fn source_functional_callback_adapter(
         &adapter_params,
         &adapter_args,
     );
+    if original_recipe.is_some() {
+        let declaration = if adapter_params.is_empty() { String::new() } else { format!("<{}>", adapter_params.join(", ")) };
+        let arguments = if adapter_args.is_empty() { String::new() } else { format!("<{}>", adapter_args.join(", ")) };
+        item.push_str(&format!("\nimpl{declaration} JavaReferenceIdentity for {adapter}{arguments} {{ fn java_reference_identity(&self) -> *const () {{ JavaReferenceIdentity::java_reference_identity(&self.__call) }} }}"));
+    }
     let adapter_constructor = if adapter_args.is_empty() {
         adapter.clone()
     } else {
@@ -102030,10 +102067,21 @@ fn source_functional_callback_adapter(
         "__marker: std::marker::PhantomData, "
     };
     let callback = ctx.render_runtime_expr(&rust_closure_with_move(callback));
-    let boxed = crate::runtime_support::RenderedFragment::combine(format!(
-        "std::boxed::Box::new({adapter_constructor} {{ {marker}__call: {allocation}::new({}) }}) as std::boxed::Box<dyn {trait_name}>",
-        callback.text(),
-    ), &[&callback]).into_expr();
+    let boxed = if let Some(class) = original_class {
+        let parents = class.parents.iter().map(|parent| format!("{parent:?}")).collect::<Vec<_>>().join(", ");
+        let registration = RustExpr::Raw(format!("JavaClass::<()>::synthetic_literal_with_parents({:?}, {:?}, &[{parents}])", class.name, class.simple));
+        let registration = apply_result_value_policy_from_ctx(registration, ctx);
+        let registration = ctx.render_runtime_expr(&registration);
+        crate::runtime_support::RenderedFragment::combine(format!(
+            "{{ let __java_callback = {allocation}::new({}); let _ = {}; std::boxed::Box::new({adapter_constructor} {{ {marker}__call: __java_callback }}) as std::boxed::Box<dyn {trait_name}> }}",
+            callback.text(), registration.text(),
+        ), &[&callback, &registration]).into_expr()
+    } else {
+        crate::runtime_support::RenderedFragment::combine(format!(
+            "std::boxed::Box::new({adapter_constructor} {{ {marker}__call: {allocation}::new({}) }}) as std::boxed::Box<dyn {trait_name}>",
+            callback.text(),
+        ), &[&callback]).into_expr()
+    };
     Some(RustExpr::Block {
         stmts: vec![RustStmt::Raw(item)],
         tail: Some(Box::new(boxed)),
@@ -102178,7 +102226,7 @@ fn lower_functional_slot_lambda(
         {
             let callback =
                 lower_functional_callback_with_contract(expr, &owned, returns_result, env, ctx);
-            let value = source_functional_callback_adapter(callback, &owned, ctx)?;
+            let value = source_functional_callback_adapter(expr, callback, &owned, ctx)?;
             let value = match target.ownership {
                 OwnershipShape::SharedBorrow => {
                     shared_borrow_expr(deref_borrowed_projection(value))
@@ -102239,7 +102287,7 @@ fn lower_functional_slot_lambda(
             },
         );
     }
-    let Expr::Lambda { params, body } = expr else {
+    let Expr::Lambda { params, body , ..} = expr else {
         return None;
     };
     let shapes = functional_interface_input_shapes_for_slot(target, ctx)?;
@@ -104287,7 +104335,7 @@ fn lower_native_functional_object_for_slot(
             }
         })
         .collect::<Vec<_>>();
-    let lambda = Expr::Lambda {
+    let lambda = Expr::Lambda { origin: Default::default(),
         body: LambdaBody::Expr(Box::new(Expr::Call {
             type_args: Vec::new(),
             receiver: Some(Box::new(Expr::Var(receiver_name.to_string()))),
@@ -109912,7 +109960,7 @@ fn lower_callback_call_expr_for_slot(
     let rust_args = args
         .iter()
         .map(|arg| match arg {
-            Expr::Lambda { params, body } => lower_callback_lambda_expr_with_return_shape(
+            Expr::Lambda { params, body , ..} => lower_callback_lambda_expr_with_return_shape(
                 params,
                 body,
                 env,
@@ -125946,6 +125994,8 @@ fn lower_source_interface_object_protocol_result(
     refinements: &ExprRefinements,
     operation: SourceInterfaceObjectOperation,
 ) -> Option<RustExpr> {
+    if let Some(value) = source_producer_reference::object_protocol_result(receiver, env, ctx, refinements, operation) { return Some(value); }
+
     // The emitted source-call ABI retains captured generic parameters that
     // nominal Java inference may have widened to their bounds. Use the same
     // contract for the reference snapshot and its object-protocol dispatch.
@@ -135587,7 +135637,7 @@ class Child extends Base {}
 
         let mut counts = std::collections::HashMap::new();
         collect_expr_read_counts(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "self__".to_string(),
@@ -135602,7 +135652,7 @@ class Child extends Base {}
 
         let mut lambda_body_names = std::collections::HashSet::new();
         collect_expr_read_names(
-            &Expr::Lambda {
+            &Expr::Lambda { origin: Default::default(),
                 params: vec![LambdaParam {
                     binding: None,
                     name: "type__".to_string(),
@@ -144956,7 +145006,7 @@ class ResourceInitializerLiveness {
                 name: "sort".to_string(),
                 args: vec![
                     Expr::Var("items".to_string()),
-                    Expr::Lambda {
+                    Expr::Lambda { origin: Default::default(),
                         params: Vec::new(),
                         body: LambdaBody::Expr(Box::new(Expr::Literal(Literal::Int(0)))),
                     },
@@ -156581,3 +156631,33 @@ mod default_producer_header_contracts;
 #[cfg(test)]
 #[path = "source_producer_ingress_behavior_tests.rs"]
 mod source_producer_ingress_contracts;
+
+#[path = "lower_source_producer_reference.rs"]
+mod source_producer_reference;
+
+#[path = "lower_source_producer_object_factory.rs"]
+mod source_producer_object_factory;
+
+#[path = "lower_source_producer_object_calls.rs"]
+mod source_producer_object_calls;
+
+#[cfg(test)]
+mod canonical_concat_boundary_contracts {
+    use super::*;
+    use super::tests::lower_test_ctx_with_facts;
+    #[test]
+    fn fresh_concat_crosses_original_string_header_boundary_before_generic_coercion() {
+        let mut facts=crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation=true;
+        let ctx=lower_test_ctx_with_facts(facts);
+        let mut env=ShapeEnv::new();
+        env.insert_local_shape("prefix",RustSlotShape::for_storage(JavaType::String));
+        let expr=Expr::Binary {op:BinaryOp::Add,left:Box::new(Expr::Var("prefix".into())),right:Box::new(Expr::Literal(Literal::String("suffix".into())))};
+        let mut target=RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
+        target.erased_reference_storage.require_canonical_at(&[]);
+        let rust=emit::emit_expr(&lower_expr_for_slot(&expr,&env,Slot::Return(target),ctx));
+        assert!(rust.contains("JavaErasedValue::from_java_string_with_object_equals"),"{rust}");
+        assert_eq!(rust.matches("JavaString::from_payload").count(),1,"concat materialized exactly once: {rust}");
+        assert!(!rust.contains("compile_error!"),"{rust}");
+    }
+}

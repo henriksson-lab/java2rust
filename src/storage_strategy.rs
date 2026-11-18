@@ -726,11 +726,38 @@ fn native_callback_graph_key(name: &str) -> String {
     format!("@native-callback:{}", native_callback_owner_key(name))
 }
 
+/// A containment demand is narrower than a SOURCE emitter permission. Require
+/// the actual selected current declaration and original producer roles, and
+/// keep replacement providers outside this graph. This does not publish a
+/// vtable, owning header, or a prepared namespace lease.
+fn source_producer_capture_owner(
+    program: &Program, facts: &FactSet, identities: &SourceStorageNames,
+    target: &JavaType, origin: &str,
+) -> Option<String> {
+    let JavaType::Named { name, .. } = target else { return None; };
+    let selected = declared_type_name(target, origin, &identities.full_inventory())?;
+    let mut declarations = program.types.iter().flat_map(source_type_decl_and_nested)
+        .filter(|ty| ty.name == selected);
+    let declaration = declarations.next()?;
+    if declarations.next().is_some() { return None; }
+    let proof = crate::source_callback_erasure::SourceProducerDeclaration::capture(program, declaration)?;
+    if !proof.matches_current(declaration) { return None; }
+    if crate::representation::source_owner_spelling_has_selected_override(name, &selected, facts)
+        || identities.aliases.iter().any(|(alias, owner)| owner.as_deref() == Some(selected.as_str())
+            && crate::representation::source_owner_spelling_has_selected_override(alias, &selected, facts))
+    { return None; }
+    Some(selected)
+}
+
 /// One decision per source type.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StoragePlan {
     types: BTreeMap<String, TypeStorageFacts>,
     native_callback_sync: BTreeSet<String>,
+    source_callback_sync: BTreeSet<String>,
+    source_capture_targets: std::collections::HashMap<
+        (crate::facts::CaptureOrigin, crate::binding_id::BindingId), BTreeSet<String>,
+    >,
     native_capture_targets: std::collections::HashMap<
         (crate::facts::CaptureOrigin, crate::binding_id::BindingId),
         BTreeSet<String>,
@@ -747,7 +774,11 @@ impl StoragePlan {
         origin: &crate::facts::CaptureOrigin,
         binding: &crate::binding_id::BindingId,
     ) -> bool {
-        self.native_capture_targets
+        // The consumer constrains native captured allocations; the retaining
+        // callback may itself have either a native or a SOURCE header.
+        self.source_capture_targets.get(&(origin.clone(), binding.clone()))
+            .is_some_and(|targets| targets.iter().any(|target| self.source_callback_sync.contains(target)))
+            || self.native_capture_targets
             .get(&(origin.clone(), binding.clone()))
             .is_some_and(|targets| {
                 targets
@@ -785,6 +816,10 @@ impl StoragePlan {
     }
 
     pub fn extend_from(&mut self, other: StoragePlan) {
+        self.source_callback_sync.extend(other.source_callback_sync);
+        for (binding, targets) in other.source_capture_targets {
+            self.source_capture_targets.entry(binding).or_default().extend(targets);
+        }
         self.native_callback_sync.extend(other.native_callback_sync);
         for (binding, targets) in other.native_capture_targets {
             self.native_capture_targets
@@ -1069,7 +1104,7 @@ fn plan_storage_strategies_with_provider_requirements(
         collect_constructor_inner_identity_requirements(program, facts, &mut types);
     }
     collect_constructor_self_publication_requirements(program, &mut types);
-    // Opaque native callbacks retain their captures even though no source
+    // Opaque callbacks retain their captures even though no source
     // declaration exposes those fields. Include these hidden storage edges
     // in the same process-wide reachability calculation as ordinary fields.
     let mut callback_declared = declared.full_inventory();
@@ -1094,6 +1129,8 @@ fn plan_storage_strategies_with_provider_requirements(
     let mut callback_fields = BTreeMap::new();
     let mut callback_roots = BTreeSet::new();
     let mut native_capture_targets = std::collections::HashMap::<_, BTreeSet<String>>::new();
+    let mut source_capture_targets = std::collections::HashMap::<_, BTreeSet<String>>::new();
+    let mut source_callbacks = BTreeSet::new();
     for ty in &program.types {
         collect_static_reachability_edges(
             ty,
@@ -1118,19 +1155,27 @@ fn plan_storage_strategies_with_provider_requirements(
                 | crate::facts::CaptureOrigin::Constructor { type_name }
                 | crate::facts::CaptureOrigin::Type { type_name } => type_name,
             };
-            // Callback targets are native protocol owners, not source-owner
-            // aliases. Prove the ORIGINAL descriptor before canonicalizing.
-            if crate::effective_facts::EffectiveFacts::new(collection_context.erasure_facts)
-                .native_functional_carrier(target).is_none() { continue; }
-            let Some(target) = declared_type_name(target, origin, &native_callback_names) else {
-                continue;
+            // Native protocol nodes and SOURCE declaration nodes have separate
+            // identities. Never canonicalize a same-spelled SOURCE owner as a
+            // native callback. Both retain captures in their selected domain.
+            let native = crate::effective_facts::EffectiveFacts::new(collection_context.erasure_facts)
+                .native_functional_carrier(target).is_some();
+            let target = if native {
+                declared_type_name(target, origin, &native_callback_names)
+            } else {
+                source_producer_capture_owner(program, facts, &declared, target, origin)
             };
+            let Some(target) = target else { continue; };
+            if !native { source_callbacks.insert(target.clone()); }
             for capture in &owner.captures {
                 if let Some(binding) = &capture.binding {
-                    native_capture_targets
-                        .entry((owner.origin.clone(), binding.clone()))
-                        .or_default()
-                        .insert(native_callback_owner_key(&target));
+                    if native {
+                        native_capture_targets.entry((owner.origin.clone(), binding.clone()))
+                            .or_default().insert(native_callback_owner_key(&target));
+                    } else {
+                        source_capture_targets.entry((owner.origin.clone(), binding.clone()))
+                            .or_default().insert(target.clone());
+                    }
                 }
                 callback_fields.entry(target.clone()).or_default().extend(
                     declared_storage_type_names(&capture.ty, origin, &callback_declared),
@@ -1172,6 +1217,8 @@ fn plan_storage_strategies_with_provider_requirements(
         .filter(|name| callback_reachable.contains(&native_callback_graph_key(name)))
         .map(|name| native_callback_owner_key(name))
         .collect();
+    let source_callback_sync = source_callbacks.into_iter()
+        .filter(|name| callback_reachable.contains(name)).collect();
     for (name, facts) in types.iter_mut() {
         if callback_reachable.contains(name) && !all_static_reachable.contains(name) {
             facts.threaded = true;
@@ -1192,6 +1239,8 @@ fn plan_storage_strategies_with_provider_requirements(
         types,
         native_callback_sync,
         native_capture_targets,
+        source_callback_sync,
+        source_capture_targets,
     }
 }
 
@@ -2508,7 +2557,7 @@ impl ConstructorPublicationScan {
                 false
             }
             Expr::ArrayInitializer(items) => { for item in items { let retained = self.expression(item, locals); self.needs_header |= retained; } false }
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body , ..} => {
                 let mut captured = Self { fields: self.fields.clone(), self_calls: self.self_calls.clone(), ..Self::default() };
                 let mut scope = locals.clone(); for param in params { scope.insert(param.name.clone(), false); scope.insert(param.source_name.clone(), false); }
                 match body { LambdaBody::Expr(body) => { captured.expression(body, &mut scope); }, LambdaBody::Block(body) => captured.block(body, &mut scope) }
@@ -4398,7 +4447,7 @@ fn mark_captures_in_expr(
                 mark_anonymous_capture_aliases(body, owner, declared, outer_locals, into);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_bound = bound.clone();
             lambda_bound.extend(params.iter().map(|param| param.name.clone()));
             match body {
@@ -6618,3 +6667,7 @@ mod checked_split_sequence_formal_catalog_tests {
         assert!(!native_sequence_ingress_formals(&facts).get(&key).is_some_and(|p|p.contains_key(&0)),"universal arity cannot create this formal");
     }
 }
+
+#[cfg(test)]
+#[path = "storage_strategy_source_callback_capture_tests.rs"]
+mod source_callback_capture_contracts;

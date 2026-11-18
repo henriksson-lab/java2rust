@@ -756,7 +756,7 @@ fn walk_expr(
                 walk_expr(expr, &format!("{scope}/argument:{index}"), visitor, values);
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             let mut lambda_values = values.clone();
             for param in params {
                 let ty = param

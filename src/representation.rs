@@ -286,7 +286,7 @@ fn source_alias_has_selected_override(alias: &str, owner: &str, facts: &FactSet)
 
 /// Explicitly selected source backend/capability/member rules remain strict.
 /// This nominal identity gate grants no body, storage or callable ABI proof.
-fn source_owner_spelling_has_selected_override(name: &str, owner: &str, facts: &FactSet) -> bool {
+pub(crate) fn source_owner_spelling_has_selected_override(name: &str, owner: &str, facts: &FactSet) -> bool {
     source_alias_has_selected_override(name, owner, facts)
         || facts.external_rust_crate_mapping_pack_for_type(name).is_some()
         || facts.facade_abi_facts.iter().any(|fact| fact.provenance == FactProvenance::UserOverride && fact.key.owner_type() == name)
@@ -383,6 +383,15 @@ pub(crate) fn plan_representations_with_prepared_source_aliases(
         let proof = crate::source_callback_erasure::SourceProducerDeclaration::capture(program, ty)?;
         Some((ty.name.clone(), proof))
     }).collect();
+    // Uniform SOURCE producer transport includes raw/wildcard and callback
+    // implementations. The earlier closed-world existential inventory sees
+    // only named implementors and cannot represent lambda/method-reference
+    // births. Prune only after prepared namespace/declaration authority exists,
+    // so every later representation, inventory and signature query agrees.
+    let uniform_producers = plan.source_producer_declarations.keys()
+        .filter(|name| plan.source_producer_declaration_for_name(name, facts).is_some())
+        .cloned().collect::<HashSet<_>>();
+    plan.existential_interface_carriers.retain(|name, _| !uniform_producers.contains(name));
     plan.source_class_views = crate::source_class_views::seed(program, facts, &plan);
     plan
 }
@@ -7463,3 +7472,7 @@ mod owned_hierarchy_contracts;
 #[cfg(test)]
 #[path = "source_producer_declaration_tests.rs"]
 mod source_producer_declaration_contracts;
+
+#[cfg(test)]
+#[path="representation_source_producer_uniform_tests.rs"]
+mod source_producer_uniform_contracts;

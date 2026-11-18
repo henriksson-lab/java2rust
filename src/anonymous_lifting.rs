@@ -330,7 +330,7 @@ fn lift_expression(expr:&mut Expr,interfaces:&[&TypeDecl],frames:&[&TypeDecl],st
         // Only the checked whole-bound-unit entry can derive this child frame.
         // Snapshot before the first child rewrite; lambda does not introduce this.
         let Some(child)=lambda_frame.and_then(|frame|frame.enter_lambda(expr)) else{return;};
-        let Expr::Lambda{params,body}=expr else{unreachable!()};
+        let Expr::Lambda{params,body, ..}=expr else{unreachable!()};
         let mut names=outer.clone();
         for param in params {names.insert(param.name.clone());names.insert(param.source_name.clone());}
         match body {

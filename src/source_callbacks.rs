@@ -104,6 +104,52 @@ pub(crate) fn source_producer_header_recipe(
     Some(SourceProducerHeaderRecipe { declaration, header })
 }
 
+/// Separate from copying a header: this protocol retains the original object
+/// with its attributed Object operations. A metadata-limited interface keeps
+/// its old copy-only ABI rather than acquiring an unproved erasure method.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SourceProducerOriginalReferenceRecipe {
+    pub producer: SourceProducerHeaderRecipe,
+    pub method_name: String,
+}
+
+pub(crate) fn source_producer_original_reference_enabled(facts: &FactSet) -> bool {
+    facts.original_object_equals_context.is_some() && facts.original_object_hash_context.is_some()
+}
+
+pub(crate) fn source_producer_original_reference_recipe(
+    interface: &TypeDecl, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceProducerOriginalReferenceRecipe> {
+    if !source_producer_original_reference_enabled(facts) { return None; }
+    let producer = source_producer_header_recipe(interface, program, facts, representations, signatures)?;
+    let mut used = interface.members.iter().filter_map(|member| match member {
+        Member::Method(method) => Some(crate::java_signature::source_method_rust_name(method)),
+        _ => None,
+    }).collect::<HashSet<_>>();
+    for inherited in crate::inherited_members::inherited_instance_method_refs_for_type(interface, program) {
+        used.insert(inherited.rust_name().to_string());
+    }
+    let base = "__java_original_reference";
+    let mut method_name = base.to_string();
+    let mut suffix = 2;
+    while used.contains(&method_name) { method_name = format!("{base}_{suffix}"); suffix += 1; }
+    Some(SourceProducerOriginalReferenceRecipe { producer, method_name })
+}
+
+pub(crate) fn source_producer_original_reference_recipe_for_slot(
+    target: &crate::slot_shape::RustSlotShape, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceProducerOriginalReferenceRecipe> {
+    let header = source_producer_header_recipe_for_slot(target, program, facts, representations, signatures)?;
+    let mut recipe = source_producer_original_reference_recipe(
+        header.declaration.declaration(), program, facts, representations, signatures)?;
+    recipe.producer = header;
+    Some(recipe)
+}
+
 /// Instantiate a settled producer header without equating its erased logical
 /// result/effect arguments. Full actual nominal/nested metadata is retained;
 /// only genuine physical root axes and rendered header must coincide.
@@ -979,7 +1025,7 @@ fn scan_expr_for_callback_param(
             target,
             method,
             receiver: None,
-        } if method != "new" && method_reference_target_is_callback_param(target, param_name) => {
+         ..} if method != "new" && method_reference_target_is_callback_param(target, param_name) => {
             *escaped = true;
         }
         Expr::Call {
@@ -1404,7 +1450,7 @@ pub(crate) fn expr_references_callback_param(expr: &Expr, param_name: &str) -> b
             target,
             method,
             receiver: None,
-        } if method != "new" && method_reference_target_is_callback_param(target, param_name) => {
+         ..} if method != "new" && method_reference_target_is_callback_param(target, param_name) => {
             true
         }
         Expr::FieldAccess(receiver, _)
@@ -1973,3 +2019,52 @@ class CallbackForwarding {
 #[cfg(test)]
 #[path = "source_producer_header_tests.rs"]
 mod source_producer_header_contracts;
+
+/// A call through an existing producer vtable can retain its original object
+/// even when the caller only holds &dyn Producer. This is not permission to
+/// recover/copy an owning Box or clone a borrowed concrete payload.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SourceProducerOriginalReferenceInvocation {
+    pub original: SourceProducerOriginalReferenceRecipe,
+    pub borrowed_vtable: bool,
+}
+pub(crate) fn source_producer_original_reference_invocation_recipe_for_slot(
+    actual: &crate::slot_shape::RustSlotShape, program: &Program, facts: &FactSet,
+    representations: &crate::representation::RepresentationPlan,
+    signatures: &crate::signature::SignaturePlan,
+) -> Option<SourceProducerOriginalReferenceInvocation> {
+    use crate::slot_shape::{OwnershipShape, BorrowTarget};
+    if actual.ownership == OwnershipShape::Owned || actual.borrow_target == BorrowTarget::Carrier {
+        if let Some(original) = source_producer_original_reference_recipe_for_slot(
+            actual, program, facts, representations, signatures,
+        ) { return Some(SourceProducerOriginalReferenceInvocation { original, borrowed_vtable: false }); }
+    }
+    if !matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) { return None; }
+    let JavaType::Named { name, .. } = crate::types::without_nullable(actual.nominal_java_type()) else { return None; };
+    let selected = representations.current_source_owner_in_program(name, facts, program)?;
+    fn find<'a>(types: &'a [TypeDecl], name: &str, found: &mut Vec<&'a TypeDecl>) {
+        for ty in types { if ty.name == name { found.push(ty); }
+            for member in &ty.members { if let Member::Type(inner) = member { find(std::slice::from_ref(inner), name, found); } }
+        }
+    }
+    let mut found = Vec::new(); find(&program.types, selected, &mut found);
+    let [interface] = found.as_slice() else { return None; };
+    let JavaType::Named { name: physical, args: physical_args } = crate::types::without_nullable(&actual.java_ty) else { return None; };
+    if representations.current_source_owner_in_program(physical, facts, program)? != selected
+        || !physical_args.is_empty() && physical_args.len() != interface.type_params.len() { return None; }
+    let JavaType::Named { args: nominal_args, .. } = crate::types::without_nullable(actual.nominal_java_type()) else { return None; };
+    if !nominal_args.is_empty() && nominal_args.len() != interface.type_params.len() { return None; }
+    let original = source_producer_original_reference_recipe(interface, program, facts, representations, signatures)?;
+    let rendered = crate::slot_render::rust_type_for_slot_with_facts_and_representations(
+        &original.producer.header.owned_shape, facts, representations);
+    let crate::rust_ir::RustType::Generic { base, args } = rendered else { return None; };
+    if base != "Box" { return None; }
+    let [crate::rust_ir::RustType::DynTrait(expected)] = args.as_slice() else { return None; };
+    let mut required = actual.clone();
+    required.java_ty = crate::types::without_nullable(&required.java_ty).clone();
+    required.nominal_java_ty = Some(crate::types::without_nullable(actual.nominal_java_type()).clone());
+    let borrowed = crate::slot_render::rust_type_for_slot_with_facts_and_representations(&required, facts, representations);
+    let crate::rust_ir::RustType::Ref { inner, .. } = borrowed else { return None; };
+    if !matches!(inner.as_ref(), crate::rust_ir::RustType::DynTrait(name) if name == expected) { return None; }
+    Some(SourceProducerOriginalReferenceInvocation { original, borrowed_vtable: true })
+}

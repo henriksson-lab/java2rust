@@ -8,7 +8,7 @@ fn outer_only(expr: &Expr) -> bool {
             target,
             method,
             receiver: None,
-        } if method == "new" => {
+         ..} if method == "new" => {
             matches!(crate::parser::parse_hierarchy_type(target),JavaType::Array(row) if matches!(*row,JavaType::Array(_)))
         }
         Expr::ArrayCreation {

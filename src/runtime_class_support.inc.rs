@@ -1,3 +1,52 @@
+// Functional implementation classes are registered only by a certified
+// allocation birth. This extends metadata queries; it is not a Class.forName
+// lookup, source type declaration, or reflective constructor inventory.
+// Names belong to the current compiled class world. Separate class-loader or
+// source-version namespaces remain the existing JavaClass identity limitation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct JavaSyntheticRuntimeClassMetadata {
+    simple: String,
+    parents: Vec<String>,
+}
+fn java_synthetic_runtime_classes() -> &'static std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, JavaSyntheticRuntimeClassMetadata>>
+> {
+    static CLASSES: std::sync::OnceLock<std::sync::Mutex<
+        std::collections::HashMap<String, JavaSyntheticRuntimeClassMetadata>
+    >> = std::sync::OnceLock::new();
+    &CLASSES
+}
+fn java_synthetic_runtime_class_metadata(name: &str) -> Option<JavaSyntheticRuntimeClassMetadata> {
+    let classes = java_synthetic_runtime_classes().get()?;
+    // No Java/user operations run under this native metadata lock. Recovering
+    // a poisoned lock retains an otherwise valid Rust-owned map.
+    let classes = classes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    classes.get(name).cloned()
+}
+fn java_register_synthetic_runtime_class(
+    name: &'static str, simple: &'static str, parents: &'static [&'static str],
+) -> Result<(), JavaException> {
+    let name = java_runtime_class_canonical_name(name);
+    let mut parents = parents.iter().map(|parent| java_runtime_class_canonical_name(parent)).collect::<Vec<_>>();
+    parents.sort(); parents.dedup();
+    let metadata = JavaSyntheticRuntimeClassMetadata { simple: simple.to_owned(), parents };
+    let classes = java_synthetic_runtime_classes().get_or_init(Default::default);
+    let mut classes = classes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(previous) = classes.get(&name) {
+        if previous != &metadata {
+            return Err(JavaException::new("LinkageError", "inconsistent synthetic runtime class metadata".to_string()));
+        }
+    } else {
+        classes.insert(name, metadata);
+    }
+    Ok(())
+}
+// Synthetic-site registration does not claim general platform interface-kind
+// coverage. The actual selected implementation class is positively noninterface.
+fn java_runtime_class_interface_kind(name: &str) -> Option<bool> {
+    java_synthetic_runtime_class_metadata(name).map(|_| false)
+}
+
 fn java_runtime_class_canonical_name(name: &str) -> String {
     if let Some(component)=name.strip_suffix("[]") {
         let component=java_runtime_class_canonical_name(component);
@@ -18,6 +67,7 @@ fn java_runtime_class_primitive_code(name: &str) -> Option<char> {
     Some(match name { "boolean"=>'Z',"byte"=>'B',"short"=>'S',"char"=>'C',"int"=>'I',"long"=>'J',"float"=>'F',"double"=>'D',"void"=>'V',_=>return None })
 }
 fn java_runtime_class_enum_kind(name: &str) -> Option<bool> {
+    if java_synthetic_runtime_class_metadata(name).is_some() { return Some(false); }
     if name.starts_with('[') || java_runtime_class_primitive_code(name).is_some() { return Some(false); }
     match name {
 /* CLASS_ENUM_KIND */
@@ -44,13 +94,16 @@ fn java_reference_array_store_check(
     if java_runtime_class_is_assignable(&component, actual)? { Ok(()) }
     else { Err(JavaException::new("ArrayStoreException", actual)) }
 }
-fn java_runtime_class_parents(name: &str) -> &'static [&'static str] {
-    match name {
+fn java_runtime_class_parents(name: &str) -> Vec<String> {
+    if let Some(metadata) = java_synthetic_runtime_class_metadata(name) { return metadata.parents; }
+    let parents: &[&str] = match name {
 /* CLASS_PARENTS */
         _ => &[],
-    }
+    };
+    parents.iter().map(|parent| (*parent).to_owned()).collect()
 }
 fn java_runtime_class_ancestry_complete(name: &str) -> bool {
+    if java_synthetic_runtime_class_metadata(name).is_some() { return true; }
     match name {
 /* CLASS_COMPLETE */
         _ => false,
@@ -69,24 +122,25 @@ fn java_runtime_class_is_assignable(target: &str,actual: &str) -> Result<bool,Ja
         };
     }
     if target.starts_with('[') {return Ok(false);}
-    let mut pending=vec![actual];
+    let mut pending=vec![actual.to_owned()];
     let mut visited=std::collections::HashSet::new();
     let mut incomplete=false;
     while let Some(current)=pending.pop() {
-        if !visited.insert(current) {continue;}
+        if !visited.insert(current.clone()) {continue;}
         if current==target {return Ok(true);}
         // Distinct source enum declarations cannot inherit from each other.
         // Stop at that proved boundary, including a constant-specific class's
         // declaring enum, without requiring a complete platform Enum ancestry.
         if java_runtime_class_enum_kind(target)==Some(true)
-            && java_runtime_class_enum_kind(current)==Some(true) {continue;}
-        incomplete |= !java_runtime_class_ancestry_complete(current);
-        pending.extend(java_runtime_class_parents(current).iter().copied());
+            && java_runtime_class_enum_kind(&current)==Some(true) {continue;}
+        incomplete |= !java_runtime_class_ancestry_complete(&current);
+        pending.extend(java_runtime_class_parents(&current));
     }
     if incomplete {Err(JavaException::new("UnsupportedOperationException",format!("Java class ancestry metadata is not registered for {actual} -> {target}")))}
     else {Ok(false)}
 }
 fn java_runtime_class_is_final(name: &str) -> bool {
+    if java_synthetic_runtime_class_metadata(name).is_some() { return true; }
     match name {
 /* CLASS_FINAL */
         _ => false,

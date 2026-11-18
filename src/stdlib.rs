@@ -9262,7 +9262,10 @@ impl<T> JavaClass<T> {
 
     pub fn for_name_result<S: Into<String>>(name: S) -> Result<JavaClass<T>, JavaException> {
         let name = name.into();
-        if name.contains("missing") || name.contains("Missing") || name.contains("no.such") {
+        // Hidden functional implementation metadata is not a class-loader
+        // entry. Its token can be observed only through the actual object.
+        if java_synthetic_runtime_class_metadata(&name).is_some()
+            || name.contains("missing") || name.contains("Missing") || name.contains("no.such") {
             Err(JavaException::new(
                 "ClassNotFoundException",
                 format!("{name} not found"),
@@ -9289,6 +9292,19 @@ impl<T> JavaClass<T> {
     /// Used only by an actual compiler-owned anonymous getClass producer.
     pub fn anonymous_literal(name: &'static str) -> JavaClass<T> {
         JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Known { simple: String::new(), canonical: None }, __enum_constants: None, _marker: std::marker::PhantomData }
+    }
+
+    /// A compiler-owned functional site has a synthetic implementation class,
+    /// not its target interface and not an anonymous source-class declaration.
+    pub fn synthetic_literal(name: &'static str, simple: &'static str) -> JavaClass<T> {
+        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Known { simple: simple.to_owned(), canonical: None }, __enum_constants: None, _marker: std::marker::PhantomData }
+    }
+
+    /// Register exact compiler-certified ancestry at functional object birth.
+    /// Metadata conflicts are linkage failures, never a silent parent union.
+    pub fn synthetic_literal_with_parents(name: &'static str, simple: &'static str, parents: &'static [&'static str]) -> Result<JavaClass<T>, JavaException> {
+        java_register_synthetic_runtime_class(name, simple, parents)?;
+        Ok(Self::synthetic_literal(name, simple))
     }
 
     pub fn naming_if_known(&self) -> Option<(&str, Option<&str>)> {
@@ -17883,6 +17899,8 @@ impl JavaSyncErasedReference {{
         "\n",
         include_str!("java_source_interface_projection.rs"),
         "\n",
+        include_str!("java_source_object_capabilities.rs"),
+        "\n",
         include_str!("java_number_projection.rs"),
         "\n",
         include_str!("java_object_equals_capability.rs"),
@@ -18352,6 +18370,10 @@ impl JavaErasedValue {{
     pub fn sequence_projection(&self) -> &JavaErasedSequenceProjection {{ &self.sequence }}
 
     pub fn try_downcast_clone<T: Clone + std::any::Any>(&self) -> Result<T, JavaException> {{
+        // Positive exact carrier recovery retains the original SOURCE header.
+        // A missing witness supplies no new negative-membership authority;
+        // preserve the legacy payload fallback for existing admitted callers.
+        if let Some(projected) = self.source_interface_projection::<T>() {{ return Ok(projected); }}
         self.value.as_any().downcast_ref::<T>().cloned().ok_or_else(||
             JavaException::new("ClassCastException", "invalid Java erased generic interface cast".to_string()))
     }}
@@ -18475,6 +18497,9 @@ pub fn java_source_object_string_result(value: &dyn std::any::Any) -> Option<Res
 }}
 
 pub fn java_erased_any_object_string_result(value: &dyn std::any::Any) -> Result<Option<{object_string_value_type}>, JavaException> {{
+    if let Some(operation) = java_source_interface_projection::<Box<dyn JavaCanonicalObjectString>, dyn std::any::Any>(value) {{
+        return operation.java_canonical_object_string_result();
+    }}
     if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_object_string_result(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
         return java_erased_any_object_string_result(value.as_any());
@@ -18545,6 +18570,7 @@ pub fn java_erased_any_class_known(value: &dyn std::any::Any) -> Option<JavaClas
     if let Some(value) = value.downcast_ref::<JavaBoxedNumber>() {{ return Some(value.number_class()); }}
     if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_class_known(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{
+        if let Some(class) = value.java_runtime_class() {{ return Some(class); }}
         if let Some(name) = value.reference_identity.and_then(java_array_runtime_class) {{
             return Some(JavaClass::<()>::literal(name));
         }}
@@ -18860,6 +18886,9 @@ fn java_erased_optional_to_string<T: JavaErasedOptionalDisplayElement>(value: &O
 }}
 
 pub fn java_erased_any_to_string(value: &dyn std::any::Any) -> {object_string_value_type} {{
+    if let Some(operation) = java_source_interface_projection::<Box<dyn JavaCanonicalObjectString>, dyn std::any::Any>(value) {{
+        return java_erased_display_unwrap(operation.java_canonical_object_string_result());
+    }}
     if let Some(value) = value.downcast_ref::<JavaSyncErasedReference>() {{ return java_erased_any_to_string(&value.local_view()); }}
     if let Some(value) = value.downcast_ref::<JavaErasedValue>() {{ return java_erased_any_to_string(value.as_any()); }}
     if let Some(value) = value.downcast_ref::<std::boxed::Box<dyn std::any::Any>>() {{
@@ -20976,7 +21005,7 @@ fn expr_mentions_java_type(expr: &Expr, target_simple_name: &str) -> bool {
             java_type_mentions_simple_name(ty, target_simple_name)
                 || expr_mentions_java_type(expr, target_simple_name)
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body, .. } => {
             params.iter().any(|param| {
                 param
                     .ty
@@ -27215,7 +27244,7 @@ impl<'a> ExternalApiFacadeSupport<'a> {
                 self.add_declared_java_type(ty, local_types);
                 self.add_declared_external_types_from_expr(expr, local_types);
             }
-            Expr::Lambda { params, body } => {
+            Expr::Lambda { params, body, .. } => {
                 for param in params {
                     if let Some(ty) = &param.ty {
                         self.add_declared_java_type(ty, local_types);
@@ -32772,7 +32801,7 @@ fn collect_expr_imported_static_owner_calls(
         Expr::InstanceOf { expr, .. } => {
             collect_expr_imported_static_owner_calls(expr, aliases, static_members, shadows, calls)
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body, .. } => {
             let mut lambda_shadows = shadows.clone();
             for param in params {
                 add_imported_static_shadow_name(&mut lambda_shadows, &param.name);
@@ -33124,7 +33153,7 @@ fn collect_stmt_display_return_hints(
             ..
         } => {
             if let Some(expr) = initializer {
-                if let Expr::Lambda { params, body } = expr {
+                if let Expr::Lambda { params, body, .. } = expr {
                     collect_lambda_display_return_hints(params, body, ctx, hints, Some(ty));
                 } else {
                     collect_expr_display_return_hints(expr, ctx, hints);
@@ -33397,7 +33426,7 @@ fn collect_expr_display_return_hints(
                 }
             }
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body, .. } => {
             collect_lambda_display_return_hints(params, body, ctx, hints, None);
         }
         Expr::Literal(_)
@@ -51861,3 +51890,7 @@ mod source_equals_emission_registry_contracts;
 #[cfg(test)]
 #[path = "native_numeric_erasure_factory_tests.rs"]
 mod native_numeric_erasure_factory_contracts;
+
+#[cfg(test)]
+#[path = "java_original_reference_capability_tests.rs"]
+mod original_reference_capability_contracts;

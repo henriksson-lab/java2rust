@@ -2984,7 +2984,7 @@ fn rewrite_type_name_in_expr(expr: &mut Expr, old_name: &str, new_name: &str) {
             rewrite_type_name_in_java_type(ty, old_name, new_name);
             rewrite_type_name_in_expr(expr, old_name, new_name);
         }
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             for param in params {
                 if let Some(ty) = &mut param.ty {
                     rewrite_type_name_in_java_type(ty, old_name, new_name);

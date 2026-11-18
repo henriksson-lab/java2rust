@@ -7,6 +7,9 @@ use crate::original_java_authority::OriginalDeclarationId;
 use crate::signature::SignaturePlan;
 #[path = "method_generic_erased_forwarding.rs"]
 mod erased_forwarding;
+#[path = "method_generic_header_forwarding.rs"]
+mod header_forwarding;
+pub(crate) use header_forwarding::HeaderMaterialization;
 
 pub(super) fn native_supplier_role(ty:&JavaType,scope:&[String],facts:&crate::facts::FactSet)->bool {
     erased_forwarding::supplier_role(ty,scope,facts)
@@ -21,10 +24,21 @@ pub(crate) struct MethodGenericProjection {
     declaration: MethodDecl,
     retained: Vec<usize>,
     erased: Vec<usize>,
+    header_origins: Vec<header_forwarding::HeaderForwarding>,
 }
 impl MethodGenericProjection {
     pub(crate) fn retained_ordinals(&self) -> &[usize] { &self.retained }
     pub(crate) fn erased_reference_ordinals(&self) -> &[usize] { &self.erased }
+    /// A typed HEADER operation at this exact original materialization site.
+    /// Returned shape is the owning materialization slot, not a payload loan.
+    pub(crate) fn header_origin_for_cast(&self, owner:&TypeDecl, method:&MethodDecl, cast:&Expr,
+        program:&Program, reps:&crate::representation::RepresentationPlan, facts:&crate::facts::FactSet,
+        signatures:&SignaturePlan)->Option<HeaderMaterialization>{
+        if !self.matches(owner,method){return None;}
+        let mut origins=self.header_origins.iter().filter_map(|origin|
+            origin.origin_for_cast(owner,method,cast,program,reps,facts,signatures));
+        let shape=origins.next()?;origins.all(|other|other==shape).then_some(shape)
+    }
     pub(crate) fn matches(&self, owner: &TypeDecl, method: &MethodDecl) -> bool {
         owner == &self.owner_snapshot
             && owner.source_names.as_ref().and_then(|n| n.original_declaration.as_ref()) == Some(&self.owner)
@@ -181,7 +195,7 @@ pub(crate) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
             };
             let retained=(0..method.type_params.len()).filter(|i|!absent(*i)).collect::<Vec<_>>();
             if retained.len()==method.type_params.len(){continue;}
-            out.push(MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:ty.clone(),method:origin.clone(),declaration:method.clone(),retained,erased:Vec::new()});
+            out.push(MethodGenericProjection{callable:JavaCallableKey::source_method_for_owner(JavaOwnerKey::resolved_source(names.canonical.clone()),method),owner:owner.clone(),owner_snapshot:ty.clone(),method:origin.clone(),declaration:method.clone(),retained,erased:Vec::new(),header_origins:Vec::new()});
         }
     }
     fn owners<'a>(ty:&'a TypeDecl,role:usize,out:&mut Vec<(usize,&'a TypeDecl)>){
@@ -197,10 +211,11 @@ pub(crate) fn collect(program:&Program,support:&Program,signatures:&SignaturePla
                 .all(|shape|erased_forwarding::physically_absent(shape,binder,&fresh.declaration.type_params,representations,facts))
         });
         if fresh.erased.is_empty(){continue;}
+        fresh.header_origins.retain(|origin|fresh.erased.contains(&origin.ordinal()));
         fresh.retained=(0..fresh.declaration.type_params.len()).filter(|i|!fresh.erased.contains(i)).collect();
         if let Some(old)=out.iter_mut().find(|old|old.callable==fresh.callable&&old.owner==fresh.owner
             &&old.owner_snapshot==fresh.owner_snapshot&&old.declaration==fresh.declaration){
-            old.retained.retain(|i|fresh.retained.contains(i));old.erased=fresh.erased;
+            old.retained.retain(|i|fresh.retained.contains(i));old.erased=fresh.erased;old.header_origins=fresh.header_origins;
         }else{out.push(fresh);}
     }
     // A duplicate callable/declaration is ambiguity, not a first-wins proof.

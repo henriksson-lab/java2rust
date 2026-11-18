@@ -231,7 +231,7 @@ pub(super) fn poly_results(
         return Err("unproven diamond owner functional descriptor".into());
     };
     match expr {
-        Expr::Lambda { params, body } => {
+        Expr::Lambda { params, body , ..} => {
             if params.len() != inputs.len() {
                 return Err("refuted diamond lambda arity".into());
             }
