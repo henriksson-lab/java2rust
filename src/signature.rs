@@ -1757,6 +1757,7 @@ pub struct SignatureConstraintState {
     initializer_storage_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     generic_allocation_edges: Arc<Vec<crate::source_generic_allocations::GenericAllocationEdge>>,
     native_reference_slots: Arc<HashSet<SignatureDependencyNode>>,
+    source_producer_allocation_coordinates: Arc<source_producer_allocation::Coordinates>,
     native_properties_slots: Arc<HashSet<SignatureDependencyNode>>,
     native_properties_object_results: Arc<HashSet<SignatureDependencyNode>>,
     immutable_string_allocation_projection: Arc<ImmutableStringAllocationProjection>,
@@ -3285,6 +3286,9 @@ fn install_source_generic_allocation_edges_with_representations(
     representations: Option<&RepresentationPlan>, constraints: &mut SignatureConstraintState,
 ) {
     let slots = source_generic_allocation_slots(program, constraints);
+    constraints.source_producer_allocation_coordinates = Arc::new(representations
+        .map(|reps|source_producer_allocation::Coordinates::collect(program,&slots,facts,reps))
+        .unwrap_or_default());
     let source_identities = crate::resolve::source_type_identity_aliases(program);
     constraints.source_reference_domains = Arc::new(slots.iter().filter_map(|slot| {
         let source_ty = match &slot.ty {
@@ -7563,8 +7567,11 @@ fn source_call_argument_constraints_for_caller(
                 .get(*index)
                 .is_some_and(|target| erased_reference_transfer(binding.java_ty(), target));
             for requirement in caller_binding_constraints_for_callee_param(requirements) {
-                if !native_reference_allocation_transfer_allowed(constraints,
-                    &SignatureDependencyNode::MethodParam { method: callee.clone(), name: set.param_names[*index].clone(), index: *index }, &requirement)
+                if !source_value_allocation_transfer_from_optional(constraints,(match caller {
+                    SignatureCallableKey::Method(key)=>method_binding_fact_dependency_node(constraints,key,binding),
+                    SignatureCallableKey::Constructor(key)=>constructor_binding_fact_dependency_node(constraints,key,binding),
+                    SignatureCallableKey::FieldInitializer(key)=>initializer_binding_dependency_node(constraints,key,binding),
+                }).as_ref(),&SignatureDependencyNode::MethodParam { method: callee.clone(), name: set.param_names[*index].clone(), index: *index }, &requirement)
                 { continue; }
                 if public_api == Some(true)
                     && !(set.native_erased_facade_params.contains(index)
@@ -8931,6 +8938,28 @@ fn call_result_storage_edges(
     edges
 }
 
+#[path = "signature_source_producer_allocation.rs"]
+mod source_producer_allocation;
+
+/// Invocation-role coordinates are preserved by the generic-binder/override
+/// result graph, rather than copied into the implementor object's storage.
+fn source_value_allocation_transfer_allowed(
+    constraints: &SignatureConstraintState, source: &SignatureDependencyNode,
+    target: &SignatureDependencyNode, requirement: &SignatureConstraint,
+) -> bool {
+    source_value_allocation_transfer_from_optional(constraints,Some(source),target,requirement)
+}
+fn source_value_allocation_transfer_from_optional(
+    constraints: &SignatureConstraintState, source: Option<&SignatureDependencyNode>,
+    target: &SignatureDependencyNode, requirement: &SignatureConstraint,
+) -> bool {
+    // Preserve the preexisting target policy even when no origin can be
+    // selected. Missing binding/field authority never widens a transfer.
+    if !native_reference_allocation_transfer_allowed(constraints,target,requirement) {return false;}
+    let SignatureConstraint::RequiredNestedNativeAllocation{path,..}=requirement else{return true;};
+    !source.is_some_and(|source|constraints.source_producer_allocation_coordinates.is_result_to_concrete(source,target,path))
+}
+
 /// A generic binder stores the instantiated Rust carrier as T, so placement
 /// observed for T=int[] is not a requirement to wrap T=Leaf in an array shell.
 /// Project only transfers out of a binder position: concrete erased
@@ -8957,7 +8986,7 @@ fn method_generic_allocation_transfer_allowed_with_prefix(
     requirement: &SignatureConstraint,
     source_prefix: &[usize],
 ) -> bool {
-    if !native_reference_allocation_transfer_allowed(constraints, target, requirement) {
+    if !source_value_allocation_transfer_allowed(constraints, source, target, requirement) {
         return false;
     }
     let path = match requirement {
@@ -11528,7 +11557,8 @@ fn propagate_method_local_alias_constraints(
                         local_binding.as_ref(),
                     ) {
                         if method_binding_fact_dependency_node(constraints, &method_key, binding)
-                            .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                            .is_some_and(|target| !source_value_allocation_transfer_allowed(constraints,
+                            &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},&target,constraint))
                         {
                             continue;
                         }
@@ -11615,7 +11645,8 @@ fn propagate_constructor_local_alias_constraints(
                     local_binding.as_ref(),
                 ) {
                     if constructor_binding_fact_dependency_node(constraints, &key, binding)
-                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                        .is_some_and(|target| !source_value_allocation_transfer_allowed(constraints,
+                            &SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:local_name.clone(),binding:local_binding.clone()},&target,constraint))
                     {
                         continue;
                     }
@@ -11674,7 +11705,8 @@ fn propagate_method_local_alias_source_constraints(
                 }
                 for constraint in method_binding_fact_slot_requirements(method_constraints, binding)
                 {
-                    if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodLocal { method: method_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
+                    if !source_value_allocation_transfer_from_optional(constraints,method_binding_fact_dependency_node(constraints,&method_key,binding).as_ref(),
+                        &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| method_usage.binding_facts_for_declaration_id(id))
@@ -11754,7 +11786,8 @@ fn propagate_constructor_local_alias_source_constraints(
                 for constraint in
                     constructor_binding_fact_slot_requirements(constructor_constraints, binding)
                 {
-                    if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::ConstructorLocal { constructor: key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
+                    if !source_value_allocation_transfer_from_optional(constraints,constructor_binding_fact_dependency_node(constraints,&key,binding).as_ref(),
+                        &SignatureDependencyNode::ConstructorLocal{constructor:key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
                     let target_ty = local_binding
                         .as_ref()
                         .and_then(|id| constructor_usage.binding_facts_for_declaration_id(id))
@@ -11862,7 +11895,8 @@ fn propagate_method_field_storage_constraints(
                         continue;
                     }
                     if method_binding_fact_dependency_node(constraints, &method_key, binding)
-                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, &constraint))
+                        .is_some_and(|target| !source_value_allocation_transfer_from_optional(constraints,
+                            field_key_for_resolved_source(constraints,method_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),&target,&constraint))
                     { continue; }
                     pending.push((method_key.clone(), binding.clone(), constraint.clone()));
                 }
@@ -11910,7 +11944,8 @@ fn propagate_constructor_field_storage_constraints(
                         continue;
                     }
                     if constructor_binding_fact_dependency_node(constraints, &key, binding)
-                        .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, &constraint))
+                        .is_some_and(|target| !source_value_allocation_transfer_from_optional(constraints,
+                            field_key_for_resolved_source(constraints,key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),&target,&constraint))
                     { continue; }
                     pending.push((key.clone(), binding.clone(), constraint.clone()));
                 }
@@ -11974,7 +12009,9 @@ fn propagate_method_field_local_alias_constraints(
                 {
                     continue;
                 }
-                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodLocal { method: method_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
+                if !source_value_allocation_transfer_from_optional(constraints,
+                    field_key_for_resolved_source(constraints,method_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),
+                        &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
                 local_pending.push((
                     method_key.clone(),
                     local_name.clone(),
@@ -11990,6 +12027,10 @@ fn propagate_method_field_local_alias_constraints(
                 if erases {
                     continue;
                 }
+                if field_key_for_resolved_source(constraints,method_key.type_name(),field_name).is_some_and(|field|
+                    !source_value_allocation_transfer_allowed(constraints,
+                        &SignatureDependencyNode::MethodLocal{method:method_key.clone(),name:local_name.clone(),binding:local_binding.clone()},
+                        &SignatureDependencyNode::Field{field},constraint)) { continue; }
                 field_pending.push((
                     method_key.type_name().to_string(),
                     field_name.clone(),
@@ -12078,7 +12119,9 @@ fn propagate_constructor_field_local_alias_constraints(
                 {
                     continue;
                 }
-                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::ConstructorLocal { constructor: constructor_key.clone(), name: local_name.clone(), binding: local_binding.clone() }, constraint) { continue; }
+                if !source_value_allocation_transfer_from_optional(constraints,
+                    field_key_for_resolved_source(constraints,constructor_key.type_name(),field_name).map(|field|SignatureDependencyNode::Field{field}).as_ref(),
+                        &SignatureDependencyNode::ConstructorLocal{constructor:constructor_key.clone(),name:local_name.clone(),binding:local_binding.clone()},constraint) { continue; }
                 local_pending.push((
                     constructor_key.clone(),
                     local_name.clone(),
@@ -12094,6 +12137,10 @@ fn propagate_constructor_field_local_alias_constraints(
                 if erases {
                     continue;
                 }
+                if field_key_for_resolved_source(constraints,constructor_key.type_name(),field_name).is_some_and(|field|
+                    !source_value_allocation_transfer_allowed(constraints,
+                        &SignatureDependencyNode::ConstructorLocal{constructor:constructor_key.clone(),name:local_name.clone(),binding:local_binding.clone()},
+                        &SignatureDependencyNode::Field{field},constraint)) { continue; }
                 field_pending.push((
                     constructor_key.type_name().to_string(),
                     field_name.clone(),
@@ -12289,7 +12336,7 @@ fn propagate_method_return_binding_constraints(
                 })
             {
                 if method_binding_fact_dependency_node(constraints, &method_key, binding)
-                    .is_some_and(|target| !native_reference_allocation_transfer_allowed(constraints, &target, constraint))
+                    .is_some_and(|target| !source_value_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodReturn{method:method_key.clone()}, &target, constraint))
                 {
                     continue;
                 }
@@ -12351,7 +12398,8 @@ fn propagate_method_binding_return_constraints(
                 continue;
             }
             for constraint in method_binding_fact_slot_requirements(method_constraints, binding) {
-                if !native_reference_allocation_transfer_allowed(constraints, &SignatureDependencyNode::MethodReturn { method: method_key.clone() }, constraint) { continue; }
+                if !source_value_allocation_transfer_from_optional(constraints,method_binding_fact_dependency_node(constraints,&method_key,binding).as_ref(),
+                    &SignatureDependencyNode::MethodReturn{method:method_key.clone()},constraint) { continue; }
                 if method_usage.declared_return_type().is_some_and(|ty| {
                     erased_alias_rejects_native_allocation(constraint, ty)
                         || erased_reference_transfer(binding.java_ty(), ty)
@@ -45679,3 +45727,7 @@ mod inherited_cursor_schema_contracts;
 #[cfg(test)]
 #[path = "signature_native_iterator_schema_tests.rs"]
 mod native_iterator_schema_contracts;
+
+#[cfg(test)]
+#[path = "signature_source_producer_allocation_tests.rs"]
+mod source_producer_allocation_contracts;

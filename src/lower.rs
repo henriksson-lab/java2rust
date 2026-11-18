@@ -42295,6 +42295,13 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Expr::Cast { ty, .. } = expr {
+        let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations, ty.clone());
+        let slot = current_source_slot_view(Slot::Assignment(shape), ctx.representations, ctx.facts);
+        if let Some(value) = lower_owning_source_producer_ingress_for_slot(expr, env, &slot, ctx, refinements) {
+            return value;
+        }
+    }
     if let Some((value, _)) = lower_erased_producer_result_cast_value(expr, env, ctx, refinements) {
         return value;
     }
@@ -93561,6 +93568,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some(value) = lower_owning_source_producer_ingress_for_slot(expr, env, &slot, ctx, refinements) {
+        return value;
+    }
     if let Some((value, actual)) = properties::lower(expr, env, ctx, refinements, Some(&slot)) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -96403,6 +96413,67 @@ fn lower_source_producer_recovery_cast_for_slot(
 
     })();
     runtime_builder.finish(runtime_value)
+}
+
+/// Construct the already emitted SOURCE producer vtable around the original
+/// owning class header. Java generic assignment/raw-cast authority is separate
+/// from the physical From endpoint: equal erased Rust types do not prove it.
+fn lower_owning_source_producer_ingress_for_slot(
+    expr: &Expr, env: &ShapeEnv, slot: &Slot, ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    let target = slot_target_shape(slot)?;
+    let recipe = current_source_producer_header_recipe_for_slot(target, ctx)?;
+    let (source, raw_cast) = if let Expr::Cast { ty, expr: inner } = expr {
+        if java_type_is_in_scope_type_parameter(crate::types::without_nullable(ty), ctx) { return None; }
+        let JavaType::Named { name, args } = crate::types::without_nullable(ty) else { return None; };
+        if !args.is_empty() { return None; }
+        let cast_owner = find_context_type_decl_by_erased_name(ctx, name)?;
+        if ctx.representations.current_source_owner_in_program(name, ctx.facts, ctx.support_local_type_program)? != cast_owner.name
+            || cast_owner.original_declaration.as_ref() != Some(recipe.declaration.original_owner())
+            || !ctx.source_emission.contains_declaration(cast_owner)
+        { return None; }
+        (inner.as_ref(), true)
+    } else { (expr, false) };
+    let actual = physical_call_value_shape(source, env, ctx);
+    let plan = if raw_cast {
+        crate::source_producer_ingress::plan_physical(&actual, target,
+            ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures)
+    } else {
+        crate::source_producer_ingress::plan_exact_assignment(&actual, target,
+            ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures)
+    }?;
+    if !ctx.source_emission.contains_declaration(plan.source_declaration())
+        || !ctx.source_emission.contains_declaration(plan.interface_declaration())
+        || !plan.matches_current(ctx.support_local_type_program, ctx.facts, ctx.representations, ctx.signatures)
+    { return None; }
+    // Select the concrete source slot, so this cannot recurse through the
+    // interface boundary. Complete checked effects before constructing a vtable.
+    let value = lower_expr_for_slot_with_refinements(source, env,
+        Slot::Assignment(plan.source().clone()), ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, source, env, ctx);
+    if value.recorded_slot_shape().is_some_and(|produced| produced != plan.source()) {
+        return Some(crate::unsupported::compile_error_expr(
+            "SOURCE producer ingress source completion changed the certified owning slot"));
+    }
+    let completion = if crate::coercion::expr_is_result_propagated(&value) {
+        RustExprShape::ResultPropagated
+    } else if crate::coercion::rust_expr_is_result_panic_recovered(&value) {
+        RustExprShape::ResultPanicRecovered
+    } else { RustExprShape::SlotAdapted };
+    let text = ctx.render_runtime_expr(&value);
+    let header = plan.source_header();
+    let code = if actual.optional_element_type().is_some() {
+        let converted = plan.emit_from(&format!("<{header} as std::clone::Clone>::clone(__java_original_producer)"));
+        format!("({}).as_ref().map(|__java_original_producer| {converted})", text.text())
+    } else {
+        plan.emit_from(&format!("<{header} as std::clone::Clone>::clone(&({}))", text.text()))
+    };
+    let produced = plan.target().clone();
+    let value = crate::runtime_support::RenderedFragment::combine(code, &[&text]).into_expr();
+    Some(apply_expr_to_slot_via_plan(
+        RustExpr::shaped_as(completion, Some(produced.clone()), value), produced, slot, ctx.facts,
+    ))
 }
 
 fn lower_source_producer_same_header_cast_for_slot(
@@ -156506,3 +156577,7 @@ mod native_numeric_erasure_contracts;
 #[cfg(test)]
 #[path = "lower_default_header_tests.rs"]
 mod default_producer_header_contracts;
+
+#[cfg(test)]
+#[path = "source_producer_ingress_behavior_tests.rs"]
+mod source_producer_ingress_contracts;

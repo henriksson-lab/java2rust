@@ -102,3 +102,11 @@ parse/scanner-unsupported/stub counters0 and final guards/reaping pass. One
 DEFAULT payload-downcast error removed relative to A74831; no new families.
 115 focused/related+35 resolver+10 behavior tests pass, including both original
 DEFAULT and numeric parity modes. Full Rust/CLI acceptance remains unfulfilled.
+
+Latest owning SOURCE ingress checkpoint (2026-11-18):
+docs/commons-cli-owning-ingress-checkpoint.txt. Fresh A756 full27 has29Rusterrors
+(production21+oracle8), invalid3/noop3 and allguard/reapingPASS; only rawWrong
+E0107 removed versus A753. Boundary27/broader125/resolver35PASS. Same original
+fixture passes production and separately attributed standalone recovery; plain
+metadata-limited standalone failure remains recorded. Full CLI delivery remains
+unfulfilled; do not reinterpret these checkpoints as whole-crate acceptance.

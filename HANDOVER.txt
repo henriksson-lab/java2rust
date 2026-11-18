@@ -1,3 +1,34 @@
+VERIFIED OWNING INGRESS CHECKPOINT (2026-11-18):
+Read docs/commons-cli-owning-ingress-checkpoint.txt first. Maincontains exact
+frozenA756 translator/fixture changes plus separately verified attributed
+standalone test setup. MaincheckPASS65.09s/all3433rowsguarded; boundary27PASS,
+broader125PASS(includesboundary), resolver35PASS, Numbers6/CSV3PASS, RNG4PASS.
+Originalfixture productionPASS +same-library attributedstandalone recoveryPASS;
+plainAPIandfirstrecoverycontrollerFAIL remainpreserved, no relabeling.
+Freshfull27Rust29=production21+oracle8,invalid3/noop3,allguards/reapingPASS;
+exactlyrawWrongE0107removed,production+sharedlibbyte-identicalA753.
+FullCLIgoalACTIVE/UNFULFILLED. All verifier sessions terminal/reaped. NextP1
+coherent HEADER origin/vtable/generic return campaign plans saved underA756;
+current .tmp/HANDOVER-CLI-DELIVERY.txt supersedes older LIVE/PAUSED entries.
+
+CURRENT A756 (2026-11-18): see docs/commons-cli-owning-ingress-checkpoint.txt.
+Mainworktree has exact frozenA756 core11paths (standalone test uses attributed
+caller separately verified). Boundary27/broader125/resolver35PASS. Freshfull27
+Rust29=production21+oracle8, invalid3/noop3; allguards/reapingPASS, exactlyrawWrong
+E0107removed/noaddedfamilies. Originalfixture productionPASS+attributedstandalone
+recoveryPASS; oldplainAPIandfirstrecoverycontrollerFAIL preserved. Maincheck
+andaffectedNumberCSVpreservation pending; do notcommitbeforetheirresults.
+GoalACTIVE/unfulfilled. Maincurrently9d1base withuncommitted verifiedcandidate.
+
+RESUMED by user2026-11-18: goal ACTIVE; paused reboot notes below are historical.
+Current frozen A756 rebuildPASS; verification ongoing, not yet promoted.
+Latest live state: .tmp/HANDOVER-CLI-DELIVERY.txt and CURRENT-CLI-DELIVERY.json.
+
+REBOOT HANDOVER (2026-11-18): goal PAUSED; do not resume until requested.
+Read docs/commons-cli-reboot-handover-2026-11-18.txt first.
+A756 frozen/unpromoted; focused build interrupted exit130, no RESULT/no tests.
+Main9d1ea59 strategy/audit docs, last promoted codea3923b1. Preserve .tmp.
+
 STRATEGY UPDATE (2026-11-17, user authorized): full CLI acceptance unchanged.
 Read docs/apache-commons-cli-delivery-goal.txt revised strategy and
 docs/commons-cli-architectural-blocker-plan.txt before another repair campaign.

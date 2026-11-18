@@ -166,6 +166,7 @@ pub mod original_java_authority;
 pub mod anonymous_lifting;
 pub mod erased_reference_storage;
 mod source_callbacks;
+mod source_producer_ingress;
 mod source_callback_erasure;
 mod source_constant_values;
 mod source_emission;

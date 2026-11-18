@@ -1,5 +1,16 @@
 Apache Commons CLI delivery: architectural blocker plan (2026-11-17)
 
+Current update (2026-11-18)
+A756 fresh full27 supersedes the historical A753 measurement below: Rust29=
+production21+oracle8, invalid3/noop3, all guards/reapingPASS. Only the oracle's
+raw Wrong E0107 disappeared; production26 and shared library are byte-identical.
+Owning ingress and its allocation-coordinate mapping pass boundary27/broader125
+and resolver35; unchanged original fixture passes production and separately
+attributed standalone recovery against the same library. Plain metadata-limited
+API failure stays preserved. See docs/commons-cli-owning-ingress-checkpoint.txt.
+The source/header, identity/clone, throwable, reflection/native and writer/date
+contracts below remain open; a local checkpoint does not fulfill delivery.
+
 Purpose and decision gate
 Follow docs/apache-commons-cli-delivery-goal.txt. Complete the whole untouched
 CLI corpus; do not substitute compiling helpers for full delivery. The next

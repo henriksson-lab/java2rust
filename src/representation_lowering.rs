@@ -8222,6 +8222,62 @@ pub(crate) fn specialized_interface_contract_method(
     method
 }
 
+/// The concrete owning From endpoint shared by the SOURCE producer emitter
+/// and value-boundary planner. This is not a permission to clone a payload.
+#[derive(Clone, Debug)]
+pub(crate) struct SourceProducerFromEndpoint {
+    pub(crate) source_header: String,
+    pub(crate) target_header: String,
+    pub(crate) actual_interface: JavaType,
+    pub(crate) implementation_signatures: Vec<crate::signature::MethodSignaturePlan>,
+}
+impl SourceProducerFromEndpoint {
+    fn impl_item(&self, body: &str) -> String {
+        format!("impl From<{}> for {} {{ fn from(value: {}) -> Self {{ {} }} }}",
+            self.source_header, self.target_header, self.source_header, body)
+    }
+}
+pub(crate) fn source_producer_from_endpoint(
+    source: &TypeDecl, interface: &TypeDecl, program: &Program,
+    facts: &FactSet, representations: &RepresentationPlan, signatures: &SignaturePlan,
+) -> Option<SourceProducerFromEndpoint> {
+    if !source.type_params.is_empty() || source.kind != TypeKind::Class
+        || representations.current_source_owner_in_program(&source.name, facts, program)? != source.name
+        || representations.current_source_owner_in_program(&interface.name, facts, program)? != interface.name
+    { return None; }
+    // The supplied emitter view must be this complete current declaration,
+    // not a same-name clone with changed implementation/header evidence.
+    let mut current = Vec::new();
+    for ty in &program.types { collect_type_decls_for_trait_receiver(ty, &mut current); }
+    let mut current = current.into_iter().filter(|ty| ty.name == source.name);
+    if current.next()? != source || current.next().is_some() { return None; }
+    let recipe = crate::source_callbacks::source_producer_header_recipe(
+        interface, program, facts, representations, signatures)?;
+    let header = source_interface_canonical_header_impl_policy_with_context(
+        source, program, program, facts, representations)?;
+    let args = interface_type_arguments_in_target(program, source, interface)?;
+    if args.len() != interface.type_params.len() { return None; }
+    let actual_interface = JavaType::Named { name: interface.name.clone(), args: args.clone() };
+    let trait_base = dyn_trait_name_for(representations, &interface.name)?;
+    let trait_path = crate::slot_render::parameterized_dyn_trait_path(
+        &trait_base, &actual_interface, &crate::effective_facts::EffectiveFacts::new(facts), representations);
+    let target_header = format!("Box<dyn {trait_path}>");
+    if target_header != recipe.header.owned_rust_type { return None; }
+    let substitutions = interface.type_params.iter().cloned().zip(args).collect();
+    let mut implementation_signatures = Vec::new();
+    for contract in specialized_interface_instance_contracts(program, interface, &substitutions) {
+        let effective = specialized_interface_contract_method(&contract);
+        let candidates = implementing_method_candidates_in_hierarchy(source, &effective, program);
+        // Use the SAME facts-aware override selector as trait_impl_method.
+        let selected = select_compatible_interface_implementation(
+            source, &effective, program, &candidates, Some(facts));
+        if let Some((owner, method)) = selected {
+            implementation_signatures.push(signatures.method_signature(owner, method)?.clone());
+        } else if contract.method.body.is_none() { return None; }
+    }
+    Some(SourceProducerFromEndpoint { source_header: header.physical_header, target_header, actual_interface, implementation_signatures })
+}
+
 fn trait_impl_for_type(
     ty: &TypeDecl,
     interface: &TypeDecl,
@@ -8437,8 +8493,14 @@ fn trait_impl_for_type(
             placement,
             representations,
          runtime_fragments);
+        let producer_from = source_producer_from_endpoint(ty, interface, program, facts, representations, signatures)
+            .filter(|endpoint| impl_generics.is_empty() && endpoint.source_header == handle
+                && endpoint.target_header == format!("Box<dyn {trait_name}>"))
+            .map(|endpoint| endpoint.impl_item(&format!("std::boxed::Box::new({adapter_name}(value))")));
+        let from_item = producer_from.unwrap_or_else(|| format!(
+            "impl{impl_generics} From<{handle}> for std::boxed::Box<dyn {trait_name}> {{ fn from(value: {handle}) -> Self {{ std::boxed::Box::new({adapter_name}(value)) }} }}"));
         return Some(format!(
-            "pub struct {adapter_name}{carrier_generics}(pub {handle});\n\n{clone_impl}\n\nimpl{impl_generics} {trait_name} for {adapter_type} {{\n{}\n}}\n\nimpl{impl_generics} {trait_name} for {handle} {{\n{direct_methods}\n}}\n\nimpl{impl_generics} From<{handle}> for std::boxed::Box<dyn {trait_name}> {{\n    fn from(value: {handle}) -> Self {{ std::boxed::Box::new({adapter_name}(value)) }}\n}}{reference_conversion}",
+            "pub struct {adapter_name}{carrier_generics}(pub {handle});\n\n{clone_impl}\n\nimpl{impl_generics} {trait_name} for {adapter_type} {{\n{}\n}}\n\nimpl{impl_generics} {trait_name} for {handle} {{\n{direct_methods}\n}}\n\n{from_item}{reference_conversion}",
             methods.join("\n")
         ));
     }
@@ -8490,8 +8552,14 @@ fn trait_impl_for_type(
             placement,
             representations,
          runtime_fragments);
+        let producer_from = source_producer_from_endpoint(ty, interface, program, facts, representations, signatures)
+            .filter(|endpoint| impl_generics.is_empty() && endpoint.source_header == format!("{handle}<{impl_type}>")
+                && endpoint.target_header == format!("Box<dyn {trait_name}>"))
+            .map(|endpoint| endpoint.impl_item("std::boxed::Box::new(value)"));
+        let from_item = producer_from.unwrap_or_else(|| format!(
+            "impl{impl_generics} From<{handle}<{impl_type}>> for std::boxed::Box<dyn {trait_name}> {{ fn from(value: {handle}<{impl_type}>) -> Self {{ std::boxed::Box::new(value) }} }}"));
         return Some(format!(
-            "{concrete_impl}\n\nimpl{impl_generics} {trait_name} for {handle}<{impl_type}> {{\n{}\n}}\n\nimpl{impl_generics} From<{handle}<{impl_type}>> for std::boxed::Box<dyn {trait_name}> {{\n    fn from(value: {handle}<{impl_type}>) -> Self {{ std::boxed::Box::new(value) }}\n}}{reference_conversion}",
+            "{concrete_impl}\n\nimpl{impl_generics} {trait_name} for {handle}<{impl_type}> {{\n{}\n}}\n\n{from_item}{reference_conversion}",
             forwarded.join("\n")
         ));
     }
@@ -11233,6 +11301,18 @@ fn select_compatible_interface_implementation<'a>(
                     &contract.return_type,
                 ))
     })
+}
+
+/// Use the concrete trait emitter's override/provider policy when certifying
+/// allocation coordinates before final signatures have been solved.
+pub(crate) fn selected_interface_implementation_with_facts<'a>(
+    ty: &'a TypeDecl,
+    contract: &MethodDecl,
+    program: &'a Program,
+    facts: &FactSet,
+) -> Option<(&'a TypeDecl, &'a MethodDecl)> {
+    let candidates = implementing_method_candidates_in_hierarchy(ty, contract, program);
+    select_compatible_interface_implementation(ty, contract, program, &candidates, Some(facts))
 }
 
 pub(crate) fn selected_interface_implementation<'a>(

@@ -1,0 +1,85 @@
+Reboot handover — 2026-11-18
+
+Goal PAUSED at the user's request. Do not resume development until requested.
+Full Apache Commons CLI 1.9.0 delivery remains UNFULFILLED. Exact Java pin:
+698b238276c0e22e97e4aec703a0b00201d29666, all26 production files/closure.
+
+Repository checkpoint
+Main HEAD9d1ea59c14a7a0f0c0f57b890ebd05b83a8d74a9 is the committed strategy/audit
+documentation checkpoint. Last promoted translator code is a3923b1.
+Tracked worktree was clean before saving this reboot note. A755/A756 code is
+ONLY in .tmp; preserve these directories and dependency caches across reboot.
+No source edits are pending from agents. Old exec/session handles are historical
+and must not be reused after reboot.
+
+Read first
+- docs/apache-commons-cli-delivery-goal.txt: current acceptance/strategy.
+- docs/commons-cli-architectural-blocker-plan.txt: consolidated six-blocker plan.
+- AGENTS.md: parallel reasoning, frozen sources, provenance and correctness gates.
+Use parallel independent semantic reviews; centrally coordinate implementation.
+Repair coherent producer/storage/signature/consumer contracts. Reuse existing
+verification runners. Two batches without a delivery-gate improvement trigger
+reassessment. Whole-production Rust compilation is next milestone, not delivery.
+
+Current frozen candidate A756
+.tmp/a756-cli-producer-allocation-coordinates/source
+3430 files; SOURCE-ROWS.json SHA256:
+71ffc17764274751aca838bae2963ada9ba165011ebcb7265fe9e91806361e7e.
+SOURCE-MANIFEST.json, ENTRY.json, ALLOCATION-COORDINATES-READY.json and
+RESULT-COORDINATE-PEER-REVIEW.txt are outside the frozen source.
+
+A756 incorporates A755 owning concrete SOURCE header -> settled producer
+interface ingress. It adds authenticated source/target allocation-coordinate
+projection at return/argument/alias/field seams, preserving original target
+checks when the source is unknown. Existing producer binder/SAM/override graph
+must retain actual callback-result domain demands. New coordinate tier is
+nongeneric concrete implementors, native Object/array result ROOT only;
+nested/effect/String/SOURCE-result/generic-implementor cases gain no permission.
+No validator or original fixture weakening. Three new solver contracts assert
+result-domain preservation, no fictitious Concrete[0], stale/provider negatives,
+real generic storage edges and explicit malformed-path rejection.
+A756 changes signature.rs plus signature_source_producer_allocation.rs and its
+tests; representation_lowering.rs also adds a facts-aware override selector
+wrapper. A755 ingress/lower/helper/fixture changes are inherited. All remain
+UNPROMOTED. Syntax and independent reviews passed; compilation is UNPROVED.
+
+Interrupted verification
+A756 build-focused.py was interrupted by user pause. Old root session32272
+TERMINAL exit130. focused-r1/RESULT.json is ABSENT; stderr ends at compiling
+new-java2rust. No A756 tests, normal build, generated parity or full corpus run.
+Do not label the interrupted build PASS or infer actual producer readiness.
+
+After explicit resume
+1. Check git status and candidate ENTRY/manifest, then run existing
+   python3 .tmp/a756-cli-producer-allocation-coordinates/verify-source.py check
+2. Preserve incomplete focused-r1 logs by moving that directory to a clearly
+   interrupted-attempt name. build-focused.py requires fresh focused-r1 output;
+   rerun the existing controller, rather than inventing another runner. Its
+   dependency target is A755/focused-target, intentionally reused only after
+   the prior process ended. Obtain actual new artifacts/hashes from Cargo roles.
+3. After build PASS, run BOUNDARY_ONLY=1 test-new-contracts.py from A756.
+   Includes signature::source_producer_allocation_contracts:: plus actual
+   owning-ingress translation tests and affected boundary controls.
+4. Run real original-Java/generated-Rust fixture parity with existing
+   test-production-fresh-workspaces.py; then justified related preservation.
+   Use RUST_MIN_STACK=8388608, pin actual producers before/after emissions,
+   keep frozen source untouched and reap all verification children.
+5. Only after coherent verification: normal CLI/regular-rlib pair, fresh
+   full26/full27 measurement, evidence review and promotion/commit. The existing
+   run-principal.py requires actual PRODUCER-PINS.json. Do not guess hashes.
+   Keep scratch, pinned inputs and generated outputs out of commits.
+
+Preserved failure and last full evidence
+Frozen A755 buildPASS; boundary23/24PASS1FAIL, allguards/reapingPASS. Full fixture
+fails before codegen: producer result child[0] copied to nongeneric
+IngressConcrete parameters/locals; validator correctly rejects it. A756 targets
+that exact failure. Original Java fixture javac/runPASS0; no generated parity.
+A755/AUDIT-{PRODUCER-IDENTITY,EXCEPTION-NATIVE,INGRESS-ALLOCATION}.txt preserve
+representatives and whole-path plans; first solver placement seed/LocalSync
+bits were not dynamically measured.
+Last authenticated full run is historical A753: all27 generate, Rust30=
+production21+oracle9, invalid3/reachable-noop3, no full Rust/parity acceptance.
+Its actual producer hashes and detailed evidence are in the tracked blocker
+plan and docs/commons-cli-local-header-checkpoint.txt. Do not adopt these as
+current A756 passes. .tmp/HANDOVER-CLI-DELIVERY.txt and CURRENT-CLI-DELIVERY.json
+retain more history; the paused reboot state here supersedes old ACTIVE rows.

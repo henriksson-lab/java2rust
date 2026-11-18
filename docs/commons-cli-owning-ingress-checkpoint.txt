@@ -1,0 +1,84 @@
+Apache Commons CLI: owning SOURCE producer ingress checkpoint (2026-11-18)
+
+Scope
+General translator fixes preserve an existing owning SOURCE class header when
+constructing its result-only producer interface. Exact Java assignment or raw
+cast authority is separate from the emitted From endpoint. Evaluate the source
+once, complete checked effects, copy only its Rc/Arc header and preserve nulls;
+never copy the Java payload or invoke the callback during conversion. Endpoint
+validation uses current declarations, full snapshots and final method signatures;
+consumer admission additionally requires actual SOURCE emission membership.
+
+The signature solver now distinguishes a producer result ordinal from concrete
+object storage. Current SourceProducer declaration/implementation, saved class
+header and the emitter's facts-aware override selector certify the relation.
+A shared policy covers return/argument/alias/field transfers. Missing origin
+keeps the previous target-side allocation checks. Existing binder-to-SAM-to-
+override paths retain the real callback-result allocation/domain demand.
+
+Positive coordinate tier is nongeneric owning SOURCE implementors, native
+Object/array result ROOT. Nested/effect/String/SOURCE-result/generic-implementor
+cases receive no new permission. Real generic storage edges and explicit
+malformed paths remain checked; no checker or fixture weakening.
+
+Evidence and limits
+Frozen A756 source3430; SOURCE-ROWS SHA256
+71ffc17764274751aca838bae2963ada9ba165011ebcb7265fe9e91806361e7e.
+Local rebuild after reboot PASS79.13s; normal producer build PASS170.70s.
+Focused boundary27PASS; broader125PASS and resolver35PASS are recorded in the matching
+RESULT files under .tmp/a756-cli-producer-allocation-coordinates. Broad cohort
+includes boundary cases; do not add them as distinct passes. All standalone
+hosts use RUST_MIN_STACK=8388608. Source/producer guards and child reaping are
+required for each qualified receipt. Main check --lib --tests PASS65.09s with all3433inputrows guarded before/after.
+Affected Numbers6/CSV3PASS; targeted RNG4PASS with explicit pinned source root.
+Results live in main-check-r1, affected-preservation-r1 and rng-contracts-r1.
+
+Original OwningProducerIngressProbe Java and thin consumer adapter are unchanged.
+Production-mode generated Rust passes original identity, shared mutable state,
+null and three actual callback invocations. Existing10 behavioral tests pass.
+The first standalone caller used metadata-limited translate_source; it FAILS
+because native Object return attribution is absent. Keep that controller FAIL.
+
+The corrected maintained standalone test uses established independent original
+attribution (VerifiedOriginalEnvironment raw/native-read and TYPE contexts),
+then executes actual generated Rust. Same frozen API0 translator library recovery
+PASS; no translator, Java body, generated body or consumer algorithm changed.
+caller-authority-recovery/RESULT-r2.json is the qualified recovery. The first
+recovery caller itself passed, but its controller incorrectly expected generated
+files retained after the common helper deletes successful crates; that original
+RESULT.json remains FAIL. Do not relabel either historical failure or claim
+plain metadata-limited API support from the attributed recovery.
+
+Actual frozen producers
+Normal CLI8f58af4a78fffdec6797b133880378a8ab74d64b65dee890677fad75feb03dc5
+Regular rlib246bba5894188b4c93a648c3c995468fc5bf98d1dea63207a73baa77b0ffd2f1
+API0 CLI668d31608216ef572624c6230b558f4c6ae6fcfb21f710e6f12737b0eb5b337c
+API0 rlibc9d2dc38d928f9aa400766892a97e16f16167feec1ffc362efaff7c239987822
+Paths and actual Cargo artifact roles are recorded by the respective build/test
+controllers. Target basenames alone are not evidence of producer identity.
+
+Fresh whole-corpus result
+A756 full27: all26 production+unchanged oracle generate; original javac0,
+generation/parse/scanner-unsupported/stub counters0. Rust29=production21+oracle8,
+invalid3/reachable-noop3. Final source/input/producer guards and reaping PASS.
+Exactly the old raw Wrong Option.Builder.converter cast's E0107 disappeared.
+All26 production generated files and shared library are byte-identical to A753;
+only the oracle module changed. No new reported diagnostic families/downstream
+exposure. See FRESH-FULL27-REVIEW.json/.txt for exact normalized comparison.
+This is a qualified failure diagnostic, NOT whole Rust or full CLI parity PASS.
+
+Promotion and next work
+Main translator/helper/fixture code is exact frozen A756; only the maintained
+standalone test differs, matching separately verified attributed caller source.
+MAIN-PROMOTION.json records exact paths/hashes. Scratch, pinned inputs and
+build/generated outputs stay outside commits. Reboot note remains historical;
+the user resumed the active, unfulfilled goal while Husky was unavailable.
+
+Continue docs/apache-commons-cli-delivery-goal.txt and the consolidated blocker
+plan. Next general HEADER-return blocker still needs original functional-site
+origin, complete original-reference/Object/Class capabilities, owning-only
+producer vtables and authenticated generic materialization/call-result receipts.
+NEXT-HEADER-ORIGIN-PLAN.txt and NEXT-GENERIC-RETURN-PLAN.txt under A756 specify
+the coherent campaign. Preserve generic bound gates: Number/interface bounds
+can require an in-factory check rather than a deferred consumer cast.
+Whole CLI compilation, behavioral acceptance and all remaining gates are open.
