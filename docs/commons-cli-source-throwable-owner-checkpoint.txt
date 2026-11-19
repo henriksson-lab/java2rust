@@ -1,0 +1,116 @@
+SOURCE Throwable owner checkpoint (2026-11-19)
+
+Goal ACTIVE / UNFULFILLED. This is a verified compiler/runtime checkpoint,
+not whole Commons CLI acceptance. Husky was unavailable; all work ran locally.
+
+Current delivery pin: Commons CLI 1.9.0, untouched commit
+698b238276c0e22e97e4aec703a0b00201d29666; all26 production files plus the
+independent principal oracle. Original javac passes. No pinned Java or
+produced Rust body was altered to obtain a pass.
+
+Result
+------
+Fresh full27: 19 Rust errors, all retained production/shared-support failures,
+zero oracle errors. Historical A765 had24=20production+4oracle; the four
+Throwable oracle errors and ParseException.wrap conversion error are removed.
+All27 generate/parse; summary unsupported statements/members/expressions and
+stubbed constants are0. Invalid-pattern files2 and reachable facade no-ops3
+remain unchanged and still block acceptance. Whole generated Rust compilation
+and full CLI behavioral acceptance have NOT passed.
+
+Exact current19 classification and historical comparisons:
+.tmp/a782-source-throwable-native-snapshot/FRESH-FULL27-CLASSIFICATION.txt
+Seven native canonical births, five Class-token/callback diagnostics, two
+JavaOption downcasts, Paths, reflection constructor lookup, nullable URL-string
+conversion, Date callback result, and TypeHandler inference remain.
+
+Changes
+-------
+Authenticated SOURCE Throwable exports retain their genuine synchronized
+owning header outside the embedded native base. Payload-to-native conversions
+are suppressed on that authenticated path. Native class guards precede exact
+original-owner recovery; typed SOURCE catches bind the recovered physical
+header, and SOURCE/native casts preserve identity, nulls and real variants.
+
+Read the sealed original TYPE authority from its dedicated lowering context,
+not runtime source symbols. Ordinary emitted SOURCE payload/header ABI is the
+recovery authority; unrelated early interface-construction receipts are not.
+Retain complete original header snapshots for throw/cause this, inherited
+owners, native-base accessors and cast inputs. Finish parent loans before
+locking an exported owner. Qualified clone of the already-adapted receiver
+keeps temporary cast owners alive. Preserve actual SOURCE overrides, including
+an override in a dynamic carrier variant.
+
+Default native Throwable accessor results outrank mutable compatibility
+summaries only under their actual native receiver/catalog/provider guards.
+Unresolved native facade calls do not receive fabricated invocation receipts.
+Native Throwable owned captures clone at callback creation and each invocation.
+
+A shared exact TYPE-use/native stored-READ query carries erased Object child
+domains through wildcard views, shallow copies and explicit/inline iterators.
+Logical wildcard variance and list/cursor root identity remain distinct. The
+implicit read Object is java.lang.Object even under a SOURCE Object shadow.
+No wildcard write permission, payload rewrapping or local-to-Sync promotion is
+introduced. Cursor children can be Sync while the cursor itself stays local.
+
+Verification
+------------
+Main cargo check --lib --tests PASS59.52s, all3479 input rows guarded.
+Focused lib/bin hosts build PASS89.74s. Standalone hosts used the established
+RUST_MIN_STACK=8388608 recipe; original analysis/oracles used local JDK19.
+Current kernel34 and exception19 PASS. Six independent Java/Rust behavior
+tests PASS: unchanged full Throwable closure, inherited/throw-this/cause/
+finally/checked casts/native getters/suppression, stored raw graph, wildcard
+copy/null/shared mutable graph, native identity and escaped reusable captures.
+Current Numbers2, CSV3 and RNG4 PASS. Related125 PASS belongs to historical
+A779 before final emission/cursor/capture repairs, not a current A782 rerun.
+All controlled jobs terminal/reaped; all final source/producer guards equal.
+
+Evidence and provenance
+-----------------------
+Frozen source: .tmp/a782-source-throwable-native-snapshot/source
+SOURCE-ROWS: 3479 files, SHA256 503bfa89e115f17c5b88849ac788f0012b213cf4992b5d87bdc0ad333d5d4764
+Full27 normal opt1/debug0 producer pair:
+  cli: /data/henriksson/github/claude/new_java2rust/.tmp/a782-source-throwable-native-snapshot/normal-target/debug/new-java2rust
+    SHA256 5a3578b4cd9f880cb7c9997f7bf440c7e4503c4fd3102c1ce5074365d36b4c39
+  rlib: /data/henriksson/github/claude/new_java2rust/.tmp/a782-source-throwable-native-snapshot/normal-target/debug/libnew_java2rust.rlib
+    SHA256 a9c9adbcfe70c6039e28c99b95f8f31b6870f267e4d0479ef08d26b4cd4f1294
+Behavior actual API0/debug0 producer pair:
+  cli: /data/henriksson/github/claude/new_java2rust/.tmp/a782-source-throwable-native-snapshot/development-target/debug/new-java2rust
+    SHA256 c6a35b47bdaa0b546b496015061595f93e10ff1519023b60f76ef45a7da9c0ea
+  rlib: /data/henriksson/github/claude/new_java2rust/.tmp/a782-source-throwable-native-snapshot/development-target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib
+    SHA256 dcc01ede25d1888bc99497db8b17f868c3b3a6123715a7e46b018a68d4906b5f
+
+Maintained fixture/test entry points:
+tests/source_throwable_owner_contracts.rs
+tests/source_throwable_wildcard_storage_contracts.rs
+tests/source_throwable_storage_contracts.rs
+tests/throwable_runtime_identity_contracts.rs
+
+Preserve failed A776-A781 candidates and their actual results. They are not
+relabelled as passes: the final batch fixes authority/readiness, raw identifier
+binding, owned-header moves, native getter summaries, wildcard/cursor domains,
+nullable borrow inference and temporary lifetime, and capture admission.
+
+Limits and next work
+--------------------
+SOURCE multicatch still requires a genuine joined carrier; it is absent from
+this CLI pin. This native capture admission certifies actual owned headers,
+not arbitrary borrowed payload loans. Existing no-TYPE/provider behavior is
+not permission to fabricate an authenticated SOURCE owner.
+
+Generation is now expensive (fresh full27 total706.80s, generation608.27s).
+Current ancestry replay is repeated inside expression queries. Read
+.tmp/a777-source-throwable-owner-repair/CURRENT-ANCESTRY-CACHE-PLAN.txt for an
+exact immutable-context/full-proof cache with safe replacement fallback; it
+has NOT been implemented. Source correctness is now independently established.
+
+Before the next production campaign, consult the concrete feasibility audits:
+.tmp/a782-source-throwable-native-snapshot/NEXT-CLASS-TOKEN-FEASIBILITY.txt
+.tmp/a782-source-throwable-native-snapshot/NEXT-NATIVE-CANONICAL-BIRTHS.txt
+Class::forName currently uses heuristics and needs real native/SOURCE lookup
+and initialization; routing to that heuristic is not acceptance. BigInteger/
+BigDecimal already retain Arc birth identity and need complete provider export.
+File/URL lack birth headers; boxed Character is conflated with primitive char;
+FileInputStream needs local owner/class preservation through widening. Surface
+substantial representation gaps before expanding a repair campaign.

@@ -304,6 +304,9 @@ mod rendered_abi_tests {
 /// original Java descriptors; only this physical-storage channel is enriched.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RawStorageIndex {
+    // Parameter ordinals are finite; MAX/ MAX-1 tag field/return roles.
+    // Constructor keys contain `:` (impossible in a Java method name).
+    stored_type_uses: std::collections::HashMap<(String, String, usize), (OriginalTypeUseId, JavaType)>,
     fields: std::collections::HashMap<(String, String), JavaType>,
     returns: std::collections::HashMap<(String, String), JavaType>,
     params: std::collections::HashMap<(String, String, usize), JavaType>,
@@ -323,6 +326,9 @@ impl RawStorageIndex {
             for member in &ty.members {
                 match member {
                     crate::java_ir::Member::Field(field) => {
+                        if let Some(origin) = &field.original_type_use {
+                            index.stored_type_uses.insert((ty.name.clone(), field.name.clone(), usize::MAX), (origin.clone(), field.ty.clone()));
+                        }
                         if let Some(physical) = physical_type_for_origin(
                             field.original_type_use.as_ref(),
                             &field.ty,
@@ -335,6 +341,14 @@ impl RawStorageIndex {
                     }
                     crate::java_ir::Member::Method(method) => {
                         let name = crate::java_signature::source_method_rust_name(method);
+                        if let Some(origin) = method.original_type_context.as_ref().and_then(|c| c.return_at(method.span)) {
+                            index.stored_type_uses.insert((ty.name.clone(), name.clone(), usize::MAX-1), (origin.clone(), method.return_type.clone()));
+                        }
+                        for (n, param) in method.params.iter().enumerate() {
+                            if let Some(origin) = method.original_type_context.as_ref().and_then(|c| c.parameter_at(method.span, n)) {
+                                index.stored_type_uses.insert((ty.name.clone(), name.clone(), n), (origin.clone(), param.ty.clone()));
+                            }
+                        }
                         if let Some(origin) = method
                             .original_type_context
                             .as_ref()
@@ -363,6 +377,11 @@ impl RawStorageIndex {
                     crate::java_ir::Member::Constructor(ctor) => {
                         let name = ctor.rust_name.clone().unwrap_or_else(|| "new".into());
                         for (n, param) in ctor.params.iter().enumerate() {
+                            if let Some(origin) = ctor.original_type_context.as_ref().and_then(|c| c.parameter_at(ctor.span, n)) {
+                                index.stored_type_uses.insert((ty.name.clone(), format!("@ctor:{name}"), n), (origin.clone(), param.ty.clone()));
+                            }
+                        }
+                        for (n, param) in ctor.params.iter().enumerate() {
                             if let Some(origin) = ctor
                                 .original_type_context
                                 .as_ref()
@@ -385,6 +404,10 @@ impl RawStorageIndex {
             walk(ty, facts, &mut index);
         }
         index
+    }
+    pub(crate) fn stored_erased_read(&self, owner: &str, member: &str, position: usize, path: &[usize], facts: &crate::facts::FactSet) -> Option<JavaType> {
+        let (origin, root) = self.stored_type_uses.get(&(owner.into(), member.into(), position))?;
+        verified_native_erased_stored_read(origin, root, path, facts)
     }
     pub(crate) fn field(&self, owner: &str, name: &str) -> Option<JavaType> {
         self.fields.get(&(owner.into(), name.into())).cloned()
@@ -507,4 +530,32 @@ mod canonical_erased_conversion_tests {
             }
         }
     }
+}
+
+/// A physical erased READ of one selected native stored child, not a Java
+/// wildcard substitution or a permission to write arbitrary values through it.
+pub(crate) fn verified_native_erased_stored_read(
+    origin: &OriginalTypeUseId, root: &JavaType, path: &[usize], facts: &crate::facts::FactSet,
+) -> Option<JavaType> {
+    if path.is_empty() || !facts.original_raw_collection_context.as_ref()?.native_erased_read_at(origin, path) { return None; }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let mut current = root.clone();
+    for index in path {
+        let parent = crate::types::optional_element_type(&current).unwrap_or(current);
+        let stored = matches!(parent, JavaType::Array(_))
+            || effective.retained_native_container_kind(&parent).is_some()
+            || effective.native_iterable_element_type(&parent).is_some()
+            || effective.native_cursor_element_type(&parent).is_some()
+            || effective.native_map_entry_type_args(&parent).is_some();
+        if !stored || effective.has_parsed_source_definition(&parent) { return None; }
+        if let JavaType::Named { name, .. } = &parent {
+            if effective.external_rust_crate_mapping_pack_for_type(name).is_some()
+                || facts.external_crate_type_mapping_for(name).is_some_and(|f| f.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+            { return None; }
+        }
+        current = if matches!(parent, JavaType::Array(_)) {
+            RustSlotShape::native_child_type_at_path(&parent, &[*index])?
+        } else { crate::shape_projection::native_protocol_child_java_type(&parent, *index, &effective)? };
+    }
+    effective.native_erased_object_carrier(&current).then_some(current)
 }

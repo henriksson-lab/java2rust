@@ -235,3 +235,133 @@ fn unchanged_raw_getter_nominal_preserves_complete_solved_physical_schema() {
     );
     assert_eq!(&selected, actual, "an unchanged raw Java getter descriptor cannot erase its emitted root/child/header ABI");
 }
+
+#[test]
+fn verified_wildcard_reads_carry_child_domain_across_native_copy_and_helper() {
+    let source = r#"
+        import java.util.List; import java.util.ArrayList; import java.util.Collections;
+        class Group { java.util.Map<String,String> options = new java.util.LinkedHashMap<>(); }
+        class Owner {
+            static List ROOT;
+            List<Object> backing;
+            List missing;
+            Owner(List<?> items) { missing = new ArrayList(items); consume(missing); }
+            List<?> read() { return Collections.unmodifiableList(backing); }
+            static Object consume(List<?> values) { return values.iterator().next(); }
+            static void run() {
+                Owner owner = new Owner(new ArrayList<Object>());
+                owner.backing = new ArrayList<Object>();
+                owner.backing.add(new Group()); owner.backing.add(null);
+                Owner copy = new Owner(owner.read()); ROOT = copy.missing;
+            }
+        }
+    "#;
+    let (program, mut facts, usage) = resolved(source, true);
+    let mut reps = crate::representation::plan_representations(&program, &facts);
+    let solved = solve_signatures_and_provider_storage(&program, &mut reps, &usage, &mut facts, &program, None).into_parts().0;
+    let constraints = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    let (constraints, _) = solve_signature_constraints_to_fixpoint(constraints, &usage);
+    let (owner, missing) = field(&program, "missing");
+    assert!(solved.fields[&FieldKey::source_field(owner, missing)].native_allocation.sync());
+    for name in ["backing", "missing"] {
+        let (_, f) = field(&program, name);
+        let shape = &solved.fields[&FieldKey::source_field(owner, f)];
+        assert!(shape.nested_native_allocations.iter().any(|(path, p)| path == &[0] && p.sync()), "{name}: {shape:?}");
+    }
+    for member in &owner.members {
+        match member {
+            Member::Constructor(ctor) => {
+                assert!(sync_child(&constraints.constructors[&ConstructorKey::source_constructor(owner, ctor)].params[0]), "copy input needs same child domain");
+                let transfers = usage.source_constructor_usage(owner, ctor).unwrap().native_collection_storage_flows();
+                assert!(transfers.iter().any(|(from, to)| from.root != to.root && from.path == [0] && to.path == [0]), "copy retains child references: {transfers:?}");
+                assert!(!transfers.iter().any(|(from, to)| from.root != to.root && from.path.is_empty() && to.path.is_empty()), "copy never aliases outer collection roots: {transfers:?}");
+            },
+            Member::Method(method) if method.name == "read" => {
+                assert!(matches!(RustSlotShape::native_child_type_at_path(&method.return_type, &[0]), Some(JavaType::Wildcard(None))), "logical Java wildcard survives");
+                assert!(sync_child(&constraints.methods[&MethodKey::source_method(owner, method)].return_constraints));
+            }
+            Member::Method(method) if method.name == "consume" => {
+                assert!(matches!(RustSlotShape::native_child_type_at_path(&method.params[0].ty, &[0]), Some(JavaType::Wildcard(None))));
+                assert!(sync_child(&constraints.methods[&MethodKey::source_method(owner, method)].params[0]));
+            }
+            _ => {}
+        }
+    }
+    assert!(solved.native_contracts.source_protocol_providers.iter().any(|p| p.type_name == "Group" && p.physical.sync()), "retained Group must settle at birth");
+}
+
+#[test]
+fn wildcard_stored_read_authority_preserves_implicit_object_and_rejects_replacements() {
+    let source = "import java.util.List; class Object {} class Owner { List<?> any; List<? super String> lower; List<? extends String> upper; }";
+    let (program, facts, usage) = resolved(source, true);
+    let reps = crate::representation::plan_representations(&program, &facts);
+    let state = collect_signature_constraints_with_representations(&program, &reps, &usage, &facts);
+    for name in ["any", "lower", "upper"] {
+        let (owner, f) = field(&program, name);
+        let node = SignatureDependencyNode::Field { field: FieldKey::source_field(owner, f) };
+        assert!(!sync_child(collection_storage_node_constraints(&state, &node).unwrap()), "a read receipt alone must not demand Sync");
+    }
+    let query = |facts: &FactSet, name: &str| {
+        let (_, f) = field(&program, name);
+        crate::erased_reference_storage::verified_native_erased_stored_read(f.original_type_use.as_ref().unwrap(), &f.ty, &[0], facts)
+    };
+    for name in ["any", "lower"] {
+        let actual = query(&facts, name).expect("exact native wildcard read");
+        assert!(matches!(crate::types::without_nullable(&actual), JavaType::Named { name, args } if name == "java.lang.Object" && args.is_empty()), "implicit Object cannot bind SOURCE Object: {actual:?}");
+    }
+    assert!(query(&facts, "upper").is_none(), "extends String retains its typed read");
+    let mut missing = facts.clone(); missing.original_raw_collection_context = None;
+    assert!(query(&missing, "any").is_none());
+    let mut replaced = facts.clone();
+    replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+        type_name: "java.util.List".into(), rust_type_name: "JavaNativeCollection".into(), reference_identity_method: None,
+        provenance: crate::facts::FactProvenance::UserOverride,
+    });
+    assert!(query(&replaced, "any").is_none(), "same physical spelling cannot lend native storage authority");
+    let (source_program, source_facts, _) = resolved("class List<T> {} class Owner { List<?> any; }", true);
+    let (_, f) = field(&source_program, "any");
+    assert!(crate::erased_reference_storage::verified_native_erased_stored_read(f.original_type_use.as_ref().unwrap(), &f.ty, &[0], &source_facts).is_none(), "SOURCE List cannot borrow JDK storage protocol");
+}
+
+#[test]
+fn explicit_wildcard_iterator_local_retains_sync_child_without_promoting_cursor_root() {
+    let source = r#"
+        import java.util.List; import java.util.Iterator;
+        class Owner {
+            static List ROOT;
+            Owner(List items) { ROOT = items; consume(items); }
+            static Object consume(List<?> values) {
+                Iterator<?> it = values.iterator();
+                return it.hasNext() ? it.next() : null;
+            }
+        }
+    "#;
+    let (program, mut facts, usage) = resolved(source, true);
+    let owner = program.types.iter().find(|t| t.name == "Owner").unwrap();
+    let method = owner.members.iter().find_map(|m| match m { Member::Method(m) if m.name == "consume" => Some(m), _ => None }).unwrap();
+    let mut reps = crate::representation::plan_representations(&program, &facts);
+    let solved = solve_signatures_and_provider_storage(&program, &mut reps, &usage, &mut facts, &program, None).into_parts().0;
+    let local = solved.required_method_signature(owner, method).locals().iter().find(|p| p.name() == "it").unwrap();
+    assert!(matches!(RustSlotShape::native_child_type_at_path(local.shape().nominal_java_type(), &[0]), Some(JavaType::Wildcard(None))), "logical wildcard survives: {:?}", local.shape());
+    assert!(!local.shape().native_allocation.sync(), "Sync child does not make the local cursor itself Sync");
+    assert!(local.shape().nested_native_allocations.iter().any(|(path, p)| path == &[0] && p.sync()), "{:?}", local.shape());
+    let child_edges = usage.source_method_usage(owner, method).unwrap().native_collection_storage_flows();
+    assert!(child_edges.iter().any(|(from, to)| from.root != to.root && from.path == [0] && to.path == [0]), "{child_edges:?}");
+    assert!(!child_edges.iter().any(|(from, to)| from.root != to.root && from.path.is_empty() && to.path.is_empty()), "cursor never aliases backing root");
+
+    // A current replacement factory cannot borrow the native read transfer.
+    let mut replaced = facts.clone();
+    replaced.external_rust_return_type_facts.push(crate::facts::ExternalRustReturnTypeFact {
+        receiver_type: Some("java.util.List".into()), method_name: "iterator".into(), arg_count: Some(0),
+        rust_type_name: "JavaIterator".into(), return_slot: crate::facts::FacadeSlot::Owned,
+        borrowed_return_recovery: None, provenance: crate::facts::FactProvenance::UserOverride,
+    });
+    let replaced_usage = crate::semantic_analysis::analyze_program(&program, &replaced, &FactSet::default()).usage;
+    assert!(!replaced_usage.source_method_usage(owner, method).unwrap().native_collection_storage_flows().iter()
+        .any(|(from, to)| from.root != to.root && from.path == [0] && to.path == [0]), "replacement factory has no native retained-child receipt");
+    let (unproved_program, _, unproved_usage) = resolved(source, false);
+    let unproved_owner = unproved_program.types.iter().find(|t| t.name == "Owner").unwrap();
+    let unproved_method = unproved_owner.members.iter().find_map(|m| match m { Member::Method(m) if m.name == "consume" => Some(m), _ => None }).unwrap();
+    assert!(!unproved_usage.source_method_usage(unproved_owner, unproved_method).unwrap().native_collection_storage_flows().iter()
+        .any(|(from, to)| from.root != to.root && from.path == [0] && to.path == [0]), "no original TYPE authority means no wildcard native read transfer");
+}

@@ -9914,7 +9914,16 @@ fn propagate_native_collection_child_allocations(
                     if !RustSlotShape::native_child_type_at_path(&target.2, suffix).is_some_and(
                         |ty| {
                             let ty = optional_element_type(&ty).unwrap_or(ty);
-                            (suffix.is_empty() && target.1.is_empty() && constraints.native_properties_slots.contains(&target.0))
+                            let mut position = target.1.clone(); position.extend_from_slice(suffix);
+                            // An exact original native stored READ proves the
+                            // implicit java.lang.Object carrier of ? / ? super.
+                            // Logical wildcard/input variance is unchanged.
+                            let erased_wildcard_read = matches!(ty, JavaType::Wildcard(None)
+                                | JavaType::Wildcard(Some(crate::java_ir::WildcardBound::Super(_))))
+                                && constraints.raw_schema_stored_children.get(&target.0).is_some_and(|paths|
+                                    paths.iter().any(|(_, child, erased)| *erased && child == &position));
+                            erased_wildcard_read
+                                || (suffix.is_empty() && target.1.is_empty() && constraints.native_properties_slots.contains(&target.0))
                                 || matches!(ty, JavaType::Array(_))
                                 || crate::stdlib::java_collection_kind_for_type(&ty).is_some()
                                 || java_type_name_for_signature_dispatch(&ty).is_some_and(|name| {
@@ -43781,13 +43790,15 @@ fn install_raw_schema_stored_child_paths(program: &Program, facts: &FactSet, sta
     let effective = EffectiveFacts::new(facts);
     let mut relations = HashMap::new();
     for slot in source_generic_allocation_slots(program, state) {
-        if !collection_storage_node_constraints(state, &slot.node).unwrap_or_default().iter()
-            .any(|c| matches!(c, SignatureConstraint::RequiredRawCollectionSchema { .. })) { continue; }
+        let raw_schema = collection_storage_node_constraints(state, &slot.node).unwrap_or_default().iter()
+            .any(|c| matches!(c, SignatureConstraint::RequiredRawCollectionSchema { .. }));
         let mut paths = Vec::new();
         let mut work = vec![(effective_native_storage_type(state, &slot.node, &slot.ty), Vec::new())];
         while let Some((parent, prefix)) = work.pop() {
             let parent = optional_element_type(&parent).unwrap_or(parent);
-            if !matches!(parent, JavaType::Array(_)) && effective.retained_native_container_kind(&parent).is_none() { continue; }
+            if !matches!(parent, JavaType::Array(_))
+                && effective.retained_native_container_kind(&parent).is_none()
+                && effective.native_cursor_element_type(&parent).is_none() { continue; }
             if java_type_name(&parent).is_some_and(|name|
                 effective.external_rust_crate_mapping_pack_for_type(name).is_some()
                     || facts.external_crate_type_mapping_for(name).is_some_and(|mapping|
@@ -43798,12 +43809,14 @@ fn install_raw_schema_stored_child_paths(program: &Program, facts: &FactSet, sta
             for index in 0..count {
                 let Some(child) = RustSlotShape::native_child_type_at_path(&parent, &[index]) else { continue; };
                 let mut path = prefix.clone(); path.push(index);
-                let erased = effective.native_erased_object_carrier(&child);
+                let verified_read = state.original_storage_origins.get(&slot.node).and_then(|origin|
+                    crate::erased_reference_storage::verified_native_erased_stored_read(origin, &slot.ty, &path, facts));
+                let erased = effective.native_erased_object_carrier(&child) || verified_read.is_some();
                 let retained = erased || matches!(child, JavaType::Array(_))
                     || effective.retained_native_container_kind(&child).is_some()
                     || effective.native_functional_carrier(&child).is_some()
                     || effective.native_appendable_reference_carrier(&child);
-                if retained { paths.push((prefix.clone(), path.clone(), erased)); }
+                if retained && (raw_schema || verified_read.is_some()) { paths.push((prefix.clone(), path.clone(), erased)); }
                 work.push((child, path));
             }
         }

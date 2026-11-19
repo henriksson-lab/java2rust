@@ -119,7 +119,21 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     .is_some_and(|name| {
         crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
     }) && rust_type_is_top_level_shared_handle(&header);
+    // A SOURCE Throwable union retains one genuine original owning header in
+    // each real variant. Compare that header through the same snapshot seam as
+    // a concrete SOURCE Arc, after the complete recovery contract is ready.
+    let source_throwable_union = matches!(actual.dispatch, DispatchShape::ClosedEnum { .. })
+        && source_throwable::recovery_shape(
+            &actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone()),
+            ctx,
+        )
+        .is_some_and(|shape| {
+            rust_type_for_slot_with_facts_and_representations(
+                &shape, ctx.facts, ctx.representations,
+            ) == header
+        });
     if !(canonical
+        || source_throwable_union
         || native_throwable
         || text
         || boxed

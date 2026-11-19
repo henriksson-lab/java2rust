@@ -670,6 +670,8 @@ pub(crate) struct NativePropertiesSourceRetention {
 pub struct MethodUsageFacts {
     raw_origin_context: Option<std::sync::Arc<crate::original_java_authority::OriginalSyntaxIndex>>,
     raw_binding_types: HashMap<BindingId,JavaType>,
+    stored_read_binding_origins: HashMap<BindingId, (crate::original_java_authority::OriginalTypeUseId, JavaType)>,
+    stored_read_return_origin: Option<(crate::original_java_authority::OriginalTypeUseId, JavaType)>,
     raw_return_type: Option<JavaType>,
     declared_return_type: Option<JavaType>,
     declared_field_types: std::sync::Arc<HashMap<String, JavaType>>,
@@ -2566,6 +2568,7 @@ fn analyze_type_usage(
                 let mut method_facts = MethodUsageFacts::default();
                 method_facts.declared_return_type = Some(method.return_type.clone());
                 method_facts.raw_origin_context=method.original_type_context.clone();
+                method_facts.stored_read_return_origin = method.original_type_context.as_ref().and_then(|i| i.return_at(method.span)).map(|origin| (origin.clone(), method.return_type.clone()));
                 method_facts.raw_return_type=method.original_type_context.as_ref().and_then(|index|index.return_at(method.span)).and_then(|origin|crate::erased_reference_storage::physical_type_for_origin(Some(origin),&method.return_type,semantic_facts.facts));
                 method_facts.declared_field_types = std::sync::Arc::clone(&declared_field_types);
                 method_facts.source_local_slots =
@@ -2578,6 +2581,10 @@ fn analyze_type_usage(
                 let mut type_env =
                     usage_type_env(ty, &method.type_params, &method.type_param_bounds);
                 for (index,param) in method.params.iter().enumerate() {
+                    if let Some(binding) = &param.binding
+                        && let Some(origin) = method.original_type_context.as_ref().and_then(|i| i.parameter_at(method.span, index)) {
+                        method_facts.stored_read_binding_origins.insert(binding.clone(), (origin.clone(), param.ty.clone()));
+                    }
                     if let Some(binding)=&param.binding && let Some(physical)=semantic_facts.raw_storage.param(&ty.name,&source_method_rust_name(method),index){method_facts.raw_binding_types.insert(binding.clone(),physical);}
                     type_env.insert_param(param.source_name.clone(), param.ty.clone());
                     insert_binding_use_facts(
@@ -2641,6 +2648,10 @@ fn analyze_type_usage(
                     usage_type_params_in_scope(&ty.type_params, &ctor.type_params);
                 let mut type_env = usage_type_env(ty, &ctor.type_params, &ctor.type_param_bounds);
                 for (index,param) in ctor.params.iter().enumerate() {
+                    if let Some(binding) = &param.binding
+                        && let Some(origin) = ctor.original_type_context.as_ref().and_then(|i| i.parameter_at(ctor.span, index)) {
+                        ctor_facts.stored_read_binding_origins.insert(binding.clone(), (origin.clone(), param.ty.clone()));
+                    }
                     if let Some(binding)=&param.binding && let Some(physical)=semantic_facts.raw_storage.constructor_param(&ty.name,ctor.rust_name.as_deref().unwrap_or("new"),index){ctor_facts.raw_binding_types.insert(binding.clone(),physical);}
                     type_env.insert_param(param.source_name.clone(), param.ty.clone());
                     insert_binding_use_facts(
@@ -4971,6 +4982,10 @@ fn analyze_stmt(
                 self_field_name(initializer, facts, field_names).map(str::to_string)
             });
             insert_binding_use_facts(facts, source_name.clone(), binding.clone(), ty.clone());
+            if let Some(binding) = binding
+                && let Some(origin) = facts.raw_origin_context.as_ref().and_then(|index| index.declaration_at(*original_span)) {
+                facts.stored_read_binding_origins.insert(binding.clone(), (origin.clone(), ty.clone()));
+            }
             if let Some(binding)=binding
                 && let Some(origin)=facts.raw_origin_context.as_ref().and_then(|index|index.declaration_at(*original_span))
                 && let Some(physical)=crate::erased_reference_storage::physical_type_for_origin(Some(origin),ty,semantic_facts.facts){facts.raw_binding_types.insert(binding.clone(),physical);}
@@ -6748,6 +6763,29 @@ fn native_storage_type_env(
         }
     }
     types
+}
+
+fn verified_native_stored_read(
+    slot: &NativeCollectionStorageSlot, facts: &MethodUsageFacts, context: &UsageAnalysisContext<'_>,
+) -> Option<JavaType> {
+    let read = |origin: &crate::original_java_authority::OriginalTypeUseId, root: &JavaType|
+        crate::erased_reference_storage::verified_native_erased_stored_read(origin, root, &slot.path, context.facts);
+    match &slot.root {
+        NativeCollectionStorageRoot::Binding(binding) => {
+            let (origin, root) = facts.stored_read_binding_origins.get(binding)?; read(origin, root)
+        }
+        NativeCollectionStorageRoot::Return => {
+            let (origin, root) = facts.stored_read_return_origin.as_ref()?; read(origin, root)
+        }
+        NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::Field { owner, name }) =>
+            context.raw_storage.stored_erased_read(owner, name, usize::MAX, &slot.path, context.facts),
+        NativeCollectionStorageRoot::Origin(CollectionArgumentOrigin::MethodReturn(call)) =>
+            context.raw_storage.stored_erased_read(&call.declaring_type, &call.rust_name, usize::MAX-1, &slot.path, context.facts),
+        NativeCollectionStorageRoot::MethodArgument { call, index } =>
+            context.raw_storage.stored_erased_read(&call.declaring_type, &call.rust_name, *index, &slot.path, context.facts),
+        NativeCollectionStorageRoot::ConstructorArgument { call, index } =>
+            context.raw_storage.stored_erased_read(&call.declaring_type, &format!("@ctor:{}", call.rust_name), *index, &slot.path, context.facts),
+    }
 }
 
 fn native_storage_value_type(
@@ -9700,11 +9738,16 @@ fn record_native_value_domain_storage(
                 context.facts,
             ),
             Some(crate::call_plan::NativeCollectionNewTarget::FromSource { .. })
-        ) && let Some(source) = native_sequence_element_storage_slot(
+        ) && let Some(mut source) = native_sequence_element_storage_slot(
             source, facts, owner, &storage_types, context,
         )
             && let Some(target) = destination.child(&[0])
         {
+            if let Some(read) = verified_native_stored_read(&source, facts, context) {
+                source.ty = if crate::types::optional_element_type(&source.ty).is_some() {
+                    crate::types::nullable_java_type(crate::types::without_nullable(&read).clone())
+                } else { read };
+            }
             // A copy preserves child values/references, never outer identity
             // or writes from the new collection back into its input.
             facts
@@ -9882,13 +9925,13 @@ fn record_native_value_domain_storage(
             .native_cursor_element_type(&destination.ty)
             .is_some()
             && let Some(child_index) = cursor_child
-            && let Some(source) = if applied_cursor.is_some() {
+            && let Some(mut source) = if applied_cursor.is_some() {
                 native_collection_storage_slot(receiver, facts, owner, &storage_types, context)
                     .and_then(|source| source.child(&[child_index]))
             } else {
                 native_sequence_element_storage_slot(receiver, facts, owner, &storage_types, context)
             }
-            && let Some(target) = destination.child(&[0])
+            && let Some(mut target) = destination.child(&[0])
         {
             // A cursor has its own identity; its stored callback elements are
             // canonical references to the producer's same callable headers.
@@ -9901,6 +9944,42 @@ fn record_native_value_domain_storage(
                     source, target, facts, &storage_types, context,
                 );
             } else {
+                // Native Iterator retains the same erased READ carrier. Its
+                // cursor identity stays independent from the backing owner.
+                let overriding = |p| matches!(p, crate::facts::FactProvenance::UserOverride
+                    | crate::facts::FactProvenance::ExternalLibraryPack | crate::facts::FactProvenance::ParsedSource);
+                let selected_provider = if let JavaType::Named { name: native_owner, .. } = crate::types::without_nullable(&receiver_ty) {
+                    !resolved.as_ref().is_some_and(|call| crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type, &storage_types, context.facts))
+                        && !crate::native_jdk_string::replacement_backend_selected(native_owner, &effective)
+                        && !crate::call_plan::facade_abi_for_receiver_call(receiver, name, args, context.facts, &context.external_lookup, &storage_types).is_some_and(|row| overriding(row.provenance))
+                        && !context.facts.external_rust_result_for_receiver(Some(native_owner), name, Some(args.len())).is_some_and(|row| overriding(row.provenance))
+                        && !context.facts.external_rust_return_type_for_receiver(Some(native_owner), name, Some(args.len())).is_some_and(|row| overriding(row.provenance))
+                        && !context.facts.external_crate_api_mapping_for_receiver(native_owner, name, Some(args.len())).is_some_and(|row| overriding(row.provenance))
+                        && !context.facts.external_api_effect_for_call(Some(native_owner), name, &[]).is_some_and(|row| overriding(row.provenance))
+                } else { false };
+                let selected_native_iterator = applied_cursor.is_none() && selected_provider && matches!(
+                    crate::call_plan::plan_call_expr_with_external_index(
+                        Some(receiver), name, args, resolved.as_ref(), context.facts,
+                        &context.external_lookup, &storage_types,
+                    ),
+                    crate::call_plan::CallExprPlan::Target(
+                        crate::call_plan::CallTargetPlan::NativeCollectionMethod {
+                            method: crate::call_plan::NativeCollectionMethod::Iterator, ..
+                        }
+                    )
+                );
+                if selected_native_iterator
+                    && let Some(source_read) = verified_native_stored_read(&source, facts, context)
+                    && let Some(target_read) = verified_native_stored_read(&target, facts, context)
+                {
+                    source.ty = if crate::types::optional_element_type(&source.ty).is_some() {
+                        crate::types::nullable_java_type(crate::types::without_nullable(&source_read).clone())
+                    } else { source_read };
+                    target.ty = if crate::types::optional_element_type(&target.ty).is_some() {
+                        crate::types::nullable_java_type(crate::types::without_nullable(&target_read).clone())
+                    } else { target_read };
+                    facts.native_collection_storage_flows.push((source.clone(), target.clone()));
+                }
                 facts.nullable_collection_storage_flows.push((source, target));
             }
             return;

@@ -866,6 +866,37 @@ impl ShapeEnv {
         self.record_binding_access_names(&name, &access_name);
     }
 
+    /// A matched SOURCE catch materializes an actual owning header before its
+    /// Java body runs. Preserve that physical shape separately from the Java
+    /// declaration and retain the original catch binding/access-name identity.
+    pub(crate) fn insert_catch_param_shape_with_access_name_java_type_and_binding(
+        &mut self,
+        name: impl Into<String>,
+        access_name: impl Into<String>,
+        shape: RustSlotShape,
+        java_ty: JavaType,
+        binding: Option<BindingId>,
+    ) {
+        let name = name.into();
+        let access_name = access_name.into();
+        self.clear_local_side_facts_for_access_name(&name, &access_name);
+        self.insert_catch_param_with_binding(name.clone(), java_ty, binding.clone());
+        self.local_shapes.insert(name.clone(), shape);
+        // TypeEnv normalizes a Rust raw identifier to the same Java local.
+        // Its own just-inserted type is not a competing declaration. Publish
+        // that exact access spelling under the same catch ID, while retaining
+        // the generic collision veto for any independently bound access name.
+        let raw_same_name = access_name.strip_prefix("r#") == Some(name.as_str())
+            || name.strip_prefix("r#") == Some(access_name.as_str());
+        if raw_same_name && self.binding_id(&access_name).is_none()
+            && let Some(actual_binding) = self.binding_id(&name).cloned()
+        {
+            self.binding_ids.insert(access_name.clone(), actual_binding);
+        }
+        self.bind_access_name_alias(&name, &access_name, binding);
+        self.record_binding_access_names(&name, &access_name);
+    }
+
     pub(crate) fn set_scoped_type_prefix_bindings(&mut self,bindings:std::sync::Arc<crate::resolve::ScopedTypePrefixBindings>){self.types.set_scoped_type_prefix_bindings(bindings);}
     pub(crate) fn note_local_type_prefix(&mut self,local:&crate::java_ir::TypeDecl){self.types.note_local_type_prefix(local);}
     pub(crate) fn install_active_local_type(&mut self,binding:crate::resolve::ActiveLocalTypeBinding){self.types.install_active_local_type(binding);}
@@ -2227,6 +2258,8 @@ fn infer_expr_shape_with_context_and_external_index(
     ctx: ExprShapeContext<'_>,
     external_index: Option<&ExternalFactLookupIndex<'_>>,
 ) -> RustSlotShape {
+    if let Some(actual) = native_throwable_accessor_result_shape(expr, env, ctx) { return actual; }
+
     if let Some(shape)=native_array_stream_factory_shape(expr,env,ctx)
         .or_else(||native_reference_stream_of_shape(expr,env,ctx))
         .or_else(||native_owned_stream_stage_shape(expr,env,ctx)) {return shape;}
@@ -3469,6 +3502,75 @@ pub(crate) fn native_functional_call_result_shape(
         sam.returns()?,
     );
     Some(result)
+}
+
+/// A default native Throwable accessor publishes the runtime's actual value
+/// ABI before compatibility summaries inferred from downstream destinations.
+/// An actual SOURCE declaration or selected replacement operation still wins.
+pub(crate) fn native_throwable_accessor_result_shape(
+    expr: &Expr, env: &ShapeEnv, ctx: ExprShapeContext<'_>,
+) -> Option<RustSlotShape> {
+    let Expr::Call { receiver: Some(receiver), name, args, type_args, resolved, .. } = expr else { return None; };
+    crate::stdlib::native_throwable_accessor_contract(name, args.len())?;
+    if !type_args.is_empty() { return None; }
+    let facts = ctx.facts?;
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let actual = infer_expr_shape_with_context(receiver, env, ctx);
+    if !effective.native_throwable_reference_carrier(&actual.java_ty) { return None; }
+    let JavaType::Named { name: receiver_owner, .. } = crate::types::without_nullable(&actual.java_ty) else { return None; };
+    if env.type_env().is_type_parameter_name(receiver_owner) { return None; }
+    // The existing default Throwable facade owns these zero-argument,
+    // nongeneric members even when the resolver has no callable inventory
+    // entry. Its immutable catalog/typed native receiver is not a fabricated
+    // SelectedInvocation or a compatibility summary's inferred return type.
+    let mut selected_owner = "java.lang.Throwable";
+    if let Some(call) = resolved {
+        if call.kind != crate::java_ir::CallKind::Instance || !call.invocation_is_consistent()
+            || !call.type_args.is_empty() || !call.arg_target_types.is_empty()
+            || !effective.native_throwable_reference_carrier(&JavaType::Named { name: call.declaring_type.clone(), args: vec![] })
+        { return None; }
+        selected_owner = &call.declaring_type;
+        if let Some(invocation) = &call.invocation {
+            let declaration = &invocation.declaration;
+            if !invocation.structurally_valid() || !invocation.pending_poly_arguments.is_empty()
+                || !declaration.declared_params.is_empty() || !declaration.owner_type_params.is_empty()
+                || !declaration.type_params.is_empty()
+                || !(declaration.java_name == *name || crate::parser::to_snake_case(&declaration.java_name) == *name)
+            { return None; }
+        } else if call.rust_name != crate::parser::to_snake_case(name) { return None; }
+    }
+    let replaced = |provenance| provenance != crate::facts::FactProvenance::BuiltinExternalModel
+        && crate::effective_facts::fact_precedence_key(provenance)
+            >= crate::effective_facts::fact_precedence_key(crate::facts::FactProvenance::BuiltinExternalModel);
+    let rust_name = crate::parser::to_snake_case(name);
+    for owner in [receiver_owner.as_str(), selected_owner, "java.lang.Throwable"] {
+        for member in [name.as_str(), rust_name.as_str()] {
+            if facts.facade_abi_for_external_call(owner, member, args.len(), &[]).is_some_and(|row| replaced(row.provenance))
+                || facts.external_crate_api_mapping_for_receiver(owner, member, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+                || facts.external_rust_return_type_for_receiver(Some(owner), member, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+                || facts.external_rust_result_for_receiver(Some(owner), member, Some(args.len())).is_some_and(|row| replaced(row.provenance))
+                || facts.external_api_effect_for_call(Some(owner), member, &[]).is_some_and(|row| replaced(row.provenance))
+            { return None; }
+        }
+    }
+    // The native catalog has no return binder. Its producer's schema,
+    // including genuine nullable Throwable, cannot be specialized by a later
+    // SOURCE destination inferred into a mutable compatibility summary.
+    let mut shape = inherited_native_throwable_accessor_shape(Some(receiver), name, args.len(), env, ctx)?;
+    // The selected java.base declaration's Throwable result is qualified,
+    // independently of a lexical SOURCE class named Throwable.
+    fn qualify(ty: &JavaType) -> JavaType {
+        match ty {
+            JavaType::Named { name, args } if name == "Throwable" && args.is_empty() =>
+                JavaType::Named { name: "java.lang.Throwable".into(), args: vec![] },
+            JavaType::Nullable(inner) => JavaType::Nullable(Box::new(qualify(inner))),
+            JavaType::Array(inner) => JavaType::Array(Box::new(qualify(inner))),
+            _ => ty.clone(),
+        }
+    }
+    shape.java_ty = qualify(&shape.java_ty);
+    shape.nominal_java_ty = shape.nominal_java_ty.as_ref().map(qualify);
+    Some(shape)
 }
 
 fn inherited_native_throwable_accessor_shape(

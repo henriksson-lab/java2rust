@@ -1,3 +1,14 @@
+CURRENT 2026-11-19: SOURCE Throwable original-owner checkpoint. Read
+ docs/commons-cli-source-throwable-owner-checkpoint.txt first. Main check PASS,
+ kernel34/exception19/independentJavaRust6/Numbers2CSV3RNG4 PASS at8MiB/JDK19.
+ Freshfull27 Rust19=19retainedproduction+0oracle (historical24=20+4), all27
+ generate/parse, unsupported/stubs0; invalid2/noop3 remain, fullCLI UNFULFILLED.
+ A782 source3479 rows503bfa89...; allcontrolledjobs reaped/guardsPASS; allwriters
+ closed. WholeThrowable graph/catch/cast/nativeview/wildcard+cursor/capture now
+ verified. Next immutable-context ancestry cache plan before more expensive
+ runs; then native Class/canonical-birth feasibility audits. No new native
+ Class/birth implementation started. Goal ACTIVE; Husky unavailable, localwork.
+
 CURRENT 2026-11-19: SOURCE Throwable storage kernel verified. Read docs/commons-cli-throwable-storage-kernel-checkpoint.txt. Main59.27/focused89.79 PASS, kernel16/exception19/newbehavior2/oldbehavior4/Numbers2CSV3RNG4 PASS. Original/generated raw list+Group+map+late-writer aliases agree; genuine Sync domains originate at birth from sealed TYPE ancestry and raw-schema receipts. Owner runtime seam tested but SOURCE exports/typed recovery/catch binding NOT yet implemented. Fresh scoped A775 still Rust5, no new storage failures; latest full27 A765historical24. A773 historicalrelated125PASS and CSVregressionFAIL preserved; final A774 repairs typed per-use nullable endpoints. Full goal ACTIVE/UNFULFILLED; all controlled jobs/reviewers closed/reaped. Next exact plans A772 OWNING-EXPORT-BOUNDARY/TYPED-CATCH-RECOVERY and A771 OWNER-RECOVERY.
 
 CURRENT 2026-11-19: Native Throwable identity/shared suppression checkpoint. Read docs/commons-cli-native-throwable-checkpoint.txt. Main check PASS62.07s/3459 guarded inputs; focused23/exception19/behavior7/Numbers2CSV3RNG4 PASS. Genuine native header copies now retain identity through alias/cause/fields and typed widening; shared suppression and array snapshots match Java. No SOURCE owner/Sync graph/typed recovery yet. Latest fullCLI measurement remains historical A765 Rust24; no current full run or acceptance claimed. Goal ACTIVE/UNFULFILLED. Next SOURCE authority and raw-child plans in A769; preserve A766/A768 failed evidence and A767 unbuilt candidate.

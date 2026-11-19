@@ -8381,6 +8381,12 @@ fn source_external_supertype_conversion_impls_for_type(
 
     let sub_name = crate::java_naming::rust_name_for_java_named_type(&ty.name);
     let placement = ctx.representations.storage_placement_for(&ty.name);
+    let source_owner_boundary = source_throwable::authenticated(
+        &JavaType::Named { name: ty.name.clone(), args: Vec::new() }, ctx,
+    );
+    if source_owner_boundary && !source_throwable::ready(ty, ctx) {
+        return vec!["compile_error!(\"SOURCE Throwable requires its authenticated final synchronized original header\");".into()];
+    }
     let mut impls = BTreeSet::new();
     let source_input_stream = source_type_extends_jdk_input_stream_facade(ty, ctx);
     if source_input_stream {
@@ -8435,6 +8441,7 @@ fn source_external_supertype_conversion_impls_for_type(
             }
         }
         if sub_name != to_name {
+          if !source_owner_boundary {
             impls.insert(format!(
                 "impl From<{sub_name}> for {to_name} {{\n    fn from(value: {sub_name}) -> Self {{ value.__java_super{retag} }}\n}}"
             ));
@@ -8443,6 +8450,7 @@ fn source_external_supertype_conversion_impls_for_type(
                     "impl From<&{sub_name}> for {to_name} {{\n    fn from(value: &{sub_name}) -> Self {{ value.__java_super.clone(){retag} }}\n}}"
                 ));
             }
+          }
             if placement.shared() && placement.is_implemented() {
                 let handle_name = placement.wrap(sub_name.clone());
                 let super_value = if placement.sync() && placement.interior_mutable() {
@@ -8452,6 +8460,16 @@ fn source_external_supertype_conversion_impls_for_type(
                 } else {
                     "value.__java_super.clone()"
                 };
+                if source_owner_boundary {
+                    // End the payload guard before retaining the actual owner.
+                    // The embedded native base never contains this back-edge.
+                    impls.insert(format!(
+                        "impl From<{handle_name}> for {to_name} {{\n    fn from(value: {handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.with_original_source_owner(value) }}\n}}"
+                    ));
+                    impls.insert(format!(
+                        "impl From<&{handle_name}> for {to_name} {{\n    fn from(value: &{handle_name}) -> Self {{ let base = {{ {super_value} }}; base{retag}.with_original_source_owner(std::clone::Clone::clone(value)) }}\n}}"
+                    ));
+                } else {
                 impls.insert(format!(
                     "impl From<{handle_name}> for {to_name} {{\n    fn from(value: {handle_name}) -> Self {{ {super_value}{retag} }}\n}}"
                 ));
@@ -8459,6 +8477,7 @@ fn source_external_supertype_conversion_impls_for_type(
                     impls.insert(format!(
                         "impl From<&{handle_name}> for {to_name} {{\n    fn from(value: &{handle_name}) -> Self {{ {super_value}{retag} }}\n}}"
                     ));
+                }
                 }
             }
         }
@@ -8491,6 +8510,11 @@ fn source_external_supertype_conversion_impls_for_type(
     .flat_map(|(super_name, adapter)| {
         let to_key = crate::stdlib::canonical_external_receiver_type_key(&adapter.to_type);
         let to_name = crate::java_naming::rust_name_for_java_named_type(&to_key);
+        if source_owner_boundary && crate::stdlib::is_known_throwable_carrier_type(&adapter.to_type) {
+            // The original-owner export above owns every native Throwable
+            // alias. A generic adapter must not restore payload-only exports.
+            return Vec::new();
+        }
         if to_name == "InputStreamReader"
             && crate::facts::external_type_name_matches(
                 &adapter.from_type,
@@ -30843,9 +30867,58 @@ fn lower_throw_expr_with_refinements(
                 };
             }
             let actual = infer_expr_shape_with_context(value, env, ctx.expr_shape_context());
-            let source_ty = actual
-                .optional_element_type()
-                .unwrap_or_else(|| actual.java_ty.clone());
+            let source_ty = if is_this_receiver_expr(value) {
+                current_self_java_type(ctx).unwrap_or_else(|| actual.java_ty.clone())
+            } else {
+                actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone())
+            };
+            if source_throwable::authenticated(&source_ty, ctx) {
+                // Throw the original owning header. Borrowing a Mutex payload
+                // cannot export a SOURCE object's identity or retained graph.
+                if is_this_receiver_expr(value) {
+                    if let Some(handle) = ctx.current_self_handle {
+                        return source_exception_into_runtime(apply_clone_projection(
+                            RustExpr::Var(handle.into()),
+                        ));
+                    }
+                    // An outer-handle companion supplies this owner. The
+                    // borrowed body is excluded by the existing identity gate.
+                    return source_exception_into_runtime(this_expr());
+                }
+                let mut target = actual.clone();
+                target.ownership = OwnershipShape::Owned;
+                target.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+                let lowered = lower_expr_for_slot_with_refinements(
+                    value, env, argument_slot(target), ctx, refinements,
+                );
+                let lowered = apply_result_propagation_policy_from_ctx(lowered, value, env, ctx);
+                let temporary = env.fresh_local_name("__java_throwable_owner");
+                let owner = RustExpr::Var(temporary.clone());
+                let owner = if actual.optional_element_type().is_some() {
+                    let checked = receiver_method_call_projection_exact(
+                        owner,
+                        "ok_or_else",
+                        vec![RustExpr::Closure {
+                            is_move: false,
+                            params: vec![],
+                            return_type: None,
+                            body: RustClosureBody::Expr(Box::new(
+                                crate::exception_lowering::new_exception_expr(
+                                    "NullPointerException",
+                                    rust_string_literal_projection("Java null throwable"),
+                                ),
+                            )),
+                        }],
+                    );
+                    apply_result_value_policy_from_ctx(checked, ctx)
+                } else {
+                    owner
+                };
+                return RustExpr::Block {
+                    stmts: vec![ordered_assignment_let_stmt(&temporary, apply_clone_projection(lowered))],
+                    tail: Some(Box::new(source_exception_into_runtime(owner))),
+                };
+            }
             let native_runtime_throwable = concrete_java_type_name(&source_ty)
                 .is_some_and(crate::stdlib::is_known_throwable_carrier_type)
                 && matches!(
@@ -31046,6 +31119,14 @@ fn lower_platform_exception_constructor(
         if matches!(arg, Expr::Literal(Literal::Null)) {
             return RustExpr::Var("None".into());
         }
+        if is_this_receiver_expr(arg)
+            && current_self_java_type(ctx).is_some_and(|ty| source_throwable::authenticated(&ty, ctx))
+            && let Some(handle) = ctx.current_self_handle
+        {
+            return option_some_projection(source_exception_into_runtime(
+                apply_clone_projection(RustExpr::Var(handle.into())),
+            ));
+        }
         let actual = infer_expr_shape_with_context(arg, env, ctx.expr_shape_context());
         let lowered = lower_expr_with_refinements(arg, env, ctx, refinements);
         if actual.optional_element_type().is_some() {
@@ -31075,7 +31156,12 @@ fn lower_platform_exception_constructor(
     };
     let cause_only = args.len() == 1 && {
         let shape = infer_expr_shape_with_context(&args[0], env, ctx.expr_shape_context());
-        let java_ty = shape.optional_element_type().unwrap_or(shape.java_ty);
+        let java_ty = if is_this_receiver_expr(&args[0]) {
+            current_self_java_type(ctx)
+                .unwrap_or_else(|| shape.optional_element_type().unwrap_or(shape.java_ty))
+        } else {
+            shape.optional_element_type().unwrap_or(shape.java_ty)
+        };
         concrete_java_type_name(&java_ty).is_some_and(|name| {
             name == "JavaException" || crate::stdlib::is_known_throwable_carrier_type(name)
         }) || source_exception_embedded_base(&java_ty, ctx).is_some()
@@ -31229,14 +31315,13 @@ fn lower_control_completion_try(
     let acquisitions = lower_try_resource_acquisitions(resources, &mut resource_env, body_ctx);
     let protected = lower_block(body, &mut resource_env, true, body_ctx);
     let catch_arms = catches.iter().enumerate().map(|(index, catch)| {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(), catch.name.clone(), JavaType::Named { name: "JavaException".into(), args: vec![] }, catch.binding.clone());
-        CatchRenderArm::new(catch.name.clone(),
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
+        CatchRenderArm::new(catch_entry.runtime_name.clone(),
             catch_match_class_names(ctx.current_type, ctx.current_method, index, catch, ctx.facts),
-            lower_block(&catch.body, &mut catch_env, true, LowerCtx {
+            catch_entry.prefix_body(lower_block(&catch.body, &mut catch_env, true, LowerCtx {
                 completion_boundary: Some(&catch.body), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
-            }))
+            })))
     }).collect();
     let finally = finally_block.map(|block| lower_block(block, &mut env.clone(), true, LowerCtx {
         completion_boundary: Some(block), result_propagation_mode: ResultPropagationMode::Propagate, ..ctx
@@ -31424,18 +31509,10 @@ fn lower_try_stmt(
                 .iter()
                 .enumerate()
                 .map(|(clause_index, catch)| {
-                    let mut catch_env = env.clone();
-                    catch_env.insert_catch_param_with_access_name_and_binding(
-                        catch.source_name.clone(),
-                        catch.name.clone(),
-                        JavaType::Named {
-                            name: "JavaException".to_string(),
-                            args: Vec::new(),
-                        },
-                        catch.binding.clone(),
-                    );
+                    let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+                    let mut catch_env = catch_entry.body_env.clone();
                     CatchRenderArm::new(
-                        catch.name.clone(),
+                        catch_entry.runtime_name.clone(),
                         catch_match_class_names(
                             ctx.current_type,
                             ctx.current_method,
@@ -31443,7 +31520,7 @@ fn lower_try_stmt(
                             catch,
                             ctx.facts,
                         ),
-                        lower_block(&catch.body, &mut catch_env, true, ctx),
+                        catch_entry.prefix_body(lower_block(&catch.body, &mut catch_env, true, ctx)),
                     )
                 })
                 .collect();
@@ -31536,18 +31613,10 @@ fn lower_try_stmt(
                 .iter()
                 .enumerate()
                 .map(|(clause_index, catch)| {
-                    let mut catch_env = env.clone();
-                    catch_env.insert_catch_param_with_access_name_and_binding(
-                        catch.source_name.clone(),
-                        catch.name.clone(),
-                        JavaType::Named {
-                            name: "JavaException".to_string(),
-                            args: Vec::new(),
-                        },
-                        catch.binding.clone(),
-                    );
+                    let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+                    let mut catch_env = catch_entry.body_env.clone();
                     CatchRenderArm::new(
-                        catch.name.clone(),
+                        catch_entry.runtime_name.clone(),
                         catch_match_class_names(
                             ctx.current_type,
                             ctx.current_method,
@@ -31555,7 +31624,7 @@ fn lower_try_stmt(
                             catch,
                             ctx.facts,
                         ),
-                        lower_block(&catch.body, &mut catch_env, true, ctx),
+                        catch_entry.prefix_body(lower_block(&catch.body, &mut catch_env, true, ctx)),
                     )
                 })
                 .collect();
@@ -31618,18 +31687,10 @@ fn lower_try_stmt(
         .iter()
         .enumerate()
         .map(|(clause_index, catch)| {
-            let mut catch_env = env.clone();
-            catch_env.insert_catch_param_with_access_name_and_binding(
-                catch.source_name.clone(),
-                catch.name.clone(),
-                JavaType::Named {
-                    name: "JavaException".to_string(),
-                    args: Vec::new(),
-                },
-                catch.binding.clone(),
-            );
+            let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+            let mut catch_env = catch_entry.body_env.clone();
             CatchRenderArm::new(
-                catch.name.clone(),
+                catch_entry.runtime_name.clone(),
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -31637,7 +31698,7 @@ fn lower_try_stmt(
                     catch,
                     ctx.facts,
                 ),
-                lower_block(
+                catch_entry.prefix_body(lower_block(
                     &catch.body,
                     &mut catch_env,
                     wrap_returns_in_ok,
@@ -31645,7 +31706,7 @@ fn lower_try_stmt(
                     // directly. A catch nested inside another guarded closure
                     // must preserve that outer closure's unit return signal.
                     ctx,
-                ),
+                )),
             )
         })
         .collect();
@@ -42356,6 +42417,9 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
+        return value;
+    }
     if let Expr::Cast { ty, .. } = expr {
         let shape = crate::shape_projection::storage_shape_for_java_type(ctx.representations, ty.clone());
         let slot = current_source_slot_view(Slot::Assignment(shape), ctx.representations, ctx.facts);
@@ -44684,6 +44748,70 @@ fn lower_transitive_external_super_carrier_receiver_call(
         env,
         ctx,
     )?;
+    let source_receiver = source_receiver?;
+    let actual = physical_call_value_shape(source_receiver, env, ctx);
+    if matches!(actual.dispatch, DispatchShape::ClosedEnum { .. }) {
+        let java_ty = source_receiver_declared_java_type(source_receiver, env, ctx)?;
+        if source_throwable::authenticated(&java_ty, ctx) {
+            let Some(ready) = source_throwable::recovery_shape(&java_ty, ctx) else {
+                return Some(crate::unsupported::compile_error_expr(
+                    "SOURCE Throwable hierarchy native access requires its complete original owner export",
+                ));
+            };
+            let mut owning = actual.clone();
+            owning.java_ty = crate::types::without_nullable(&owning.java_ty).clone();
+            owning.ownership = OwnershipShape::Owned;
+            owning.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            let header = rust_type_for_slot_with_facts_and_representations(
+                &owning, ctx.facts, ctx.representations,
+            );
+            if !matches!(ready.dispatch, DispatchShape::ClosedEnum { .. })
+                || header != rust_type_for_slot_with_facts_and_representations(
+                    &ready, ctx.facts, ctx.representations,
+                )
+            {
+                return Some(crate::unsupported::compile_error_expr(
+                    "SOURCE Throwable hierarchy native access lost its actual owning carrier",
+                ));
+            }
+            // The selected method gate above excludes actual SOURCE overrides.
+            // Clone the complete enum/header while any containing field loan
+            // exists; finish that statement before Into locks a variant owner.
+            // Qualified Clone cannot select a clone of an opaque payload loan.
+            // Nullable receiver adaptation already returns &Enum, including
+            // a checked cast's temporary Option. Clone in this same statement
+            // so that temporary survives the read. Only an owned nonnull
+            // receiver needs another borrow; borrowing an existing &Enum
+            // would also push the wrong expected type into a trailing `?`.
+            let loan = if actual.optional_element_type().is_some()
+                || matches!(actual.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow)
+            {
+                lowered_receiver?.clone()
+            } else {
+                force_shared_borrow_projection(lowered_receiver?.clone())
+            };
+            let snapshot = function_call_projection(
+                RustExpr::TraitAssociatedPath {
+                    ty: header.clone(),
+                    trait_name: "std::clone::Clone".into(),
+                    member: "clone".into(),
+                },
+                vec![loan],
+            );
+            let owner_name = env.fresh_local_name("__java_throwable_accessor_owner");
+            let native_name = env.fresh_local_name("__java_throwable_accessor_native");
+            return Some(RustExpr::Block {
+                stmts: vec![
+                    RustStmt::Let { mutable: false, name: owner_name.clone(), ty: Some(header), value: Some(snapshot) },
+                    RustStmt::Let { mutable: false, name: native_name.clone(), ty: Some(RustType::Named("JavaException".into())),
+                        value: Some(source_exception_into_runtime(RustExpr::Var(owner_name))) },
+                ],
+                tail: Some(Box::new(receiver_method_call_projection_exact(
+                    RustExpr::Var(native_name), &rust_name, args.to_vec(),
+                ))),
+            });
+        }
+    }
     Some(receiver_method_call_projection_exact(
         field_projection(lowered_receiver?.clone(), "__java_super"),
         &rust_name,
@@ -44742,8 +44870,35 @@ fn transitive_external_super_carrier_target_method(
     {
         return None;
     }
+    // A base-typed union can contain a child overriding this inherited native
+    // operation. The native completion view has no such virtual method slot;
+    // deny that shortcut even when static resolution names the JDK base.
+    if matches!(physical_call_value_shape(source_receiver, env, ctx).dispatch, DispatchShape::ClosedEnum { .. })
+        && source_throwable::authenticated(&receiver_ty, ctx)
+        && source_throwable::recovery_shape(&receiver_ty, ctx).is_some()
+    {
+        if let crate::representation::ObjectRepresentation::ClosedEnum { variants, .. }
+            | crate::representation::ObjectRepresentation::SourceHierarchyCarrier { variants, .. }
+            = ctx.representations.representation_for(&receiver_ty)
+        {
+            for variant in variants {
+                let mut entries = ctx.representations.type_representations().filter(|entry|
+                    crate::java_naming::rust_name_for_java_named_type(entry.java_name()) == variant);
+                let entry = entries.next()?;
+                if entries.next().is_some() { return None; }
+                let concrete = find_context_type_decl_by_erased_name(ctx, entry.java_name())?;
+                if source_hierarchy_declares_instance_method(concrete, rust_name, arg_count, ctx) {
+                    return None;
+                }
+            }
+        }
+    }
     Some(rust_name.to_string())
 }
+
+#[cfg(test)]
+#[path = "lower_source_throwable_native_base_tests.rs"]
+mod source_throwable_native_base_contracts;
 
 fn source_hierarchy_declares_instance_method(
     ty: &TypeDecl,
@@ -66571,6 +66726,29 @@ fn native_properties_callback_capture_copy(value: RustExpr, actual: &RustSlotSha
 #[path = "lower_properties_callback_capture_tests.rs"]
 mod properties_callback_capture_contracts;
 
+/// An owned default-native Throwable slot is already the complete shared
+/// identity header. Capture Clone retains that header, never a SOURCE payload.
+fn native_throwable_callback_capture_reference(
+    shape: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx,
+) -> bool {
+    if shape.ownership != OwnershipShape::Owned { return false; }
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    for ty in [&shape.java_ty, shape.nominal_java_type()] {
+        if !effective.native_throwable_reference_carrier(ty) { return false; }
+        let JavaType::Named { name, .. } = crate::types::without_nullable(ty) else { return false; };
+        if env.type_env().is_type_parameter_name(name) { return false; }
+    }
+    let rendered = rust_type_for_slot_with_facts_and_representations(
+        shape, ctx.facts, ctx.representations,
+    );
+    let header = match &rendered { RustType::Option(inner) => inner.as_ref(), other => other };
+    matches!(header, RustType::Named(name) if name == "JavaException")
+}
+
+#[cfg(test)]
+#[path = "lower_native_throwable_capture_tests.rs"]
+mod native_throwable_capture_contracts;
+
 fn lower_functional_callback_with_contract(
     arg: &Expr,
     shape: &RustSlotShape,
@@ -66601,7 +66779,8 @@ fn lower_functional_callback_with_contract(
         crate::native_properties_storage::object_storage_domain(shape, ctx.facts, ctx.representations).is_some()
     };
     let retained_reference = |shape: &RustSlotShape| {
-        if properties_reference(shape) || shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
+        if native_throwable_callback_capture_reference(shape, env, ctx)
+            || properties_reference(shape) || shape.native_allocation.shared() || string_reference(shape) || interface_reference(shape)
         {
             return true;
         }
@@ -68221,11 +68400,17 @@ fn external_call_expr_result_shape(
         .map(fallback_local_shape_from_declared_type)
 }
 
+#[cfg(test)]
+#[path = "lower_native_throwable_result_tests.rs"]
+mod native_throwable_result_contracts;
+
 fn preferred_planned_or_external_call_result_shape(
     expr: &Expr,
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<RustSlotShape> {
+    if let Some(actual) = crate::expr_shape::native_throwable_accessor_result_shape(expr, env, ctx.expr_shape_context()) { return Some(actual); }
+
     if let Some(shape) = native_enum_set_factory_value_shape(expr, env, ctx) {
         return Some(shape);
     }
@@ -68322,6 +68507,8 @@ fn native_enum_set_factory_value_shape(
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
     if let Some(actual) = physical_source_erased_result_shape(expr, ctx) { return actual; }
+    if let Some(actual) = crate::expr_shape::native_throwable_accessor_result_shape(expr, env, ctx.expr_shape_context()) { return actual; }
+
     if let Some(actual) = properties::result_shape(expr, env, ctx) { return actual; }
     if let Some(actual) = map_get_or_default_result_shape(expr, env, ctx) { return actual; }
     if let Expr::Call { receiver: Some(receiver), name, args, resolved, .. } = expr {
@@ -93660,6 +93847,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = source_producer_object_calls::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -117925,19 +118115,24 @@ fn lower_collection_iterator_next_call_expr_for_slot(
             crate::call_plan::raw_sequence_receiver_erased_element_type(&receiver_shape.java_ty)
         })?;
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    // This selected factory/read preflight retains the actual nullable child
+    // header and validates the current native factory before Sync admission.
+    let selected_stored_result_shape =
+        crate::expr_shape::native_stored_call_result_shape(expr, env, shape_ctx);
+    if receiver_shape.native_allocation.sync() && selected_stored_result_shape.is_none() {
+        return None;
+    }
     let uses_checked_cursor = effective
         .native_iterable_element_type(&receiver_shape.java_ty)
         .is_some()
         || receiver_shape.native_allocation.shared()
-            && !receiver_shape.native_allocation.sync()
+            && (!receiver_shape.native_allocation.sync() || selected_stored_result_shape.is_some())
             && effective
                 .retained_native_collection_kind(&receiver_shape.java_ty)
                 .is_some();
     // The checked cursor returns the stored physical child. Reconstructing
     // from JavaType alone loses erased-header layout and Sync placement.
-    let stored_result_shape = uses_checked_cursor.then(||
-        crate::expr_shape::native_stored_call_result_shape(expr, env, shape_ctx)
-    ).flatten();
+    let stored_result_shape = uses_checked_cursor.then_some(selected_stored_result_shape).flatten();
     let next_result = if uses_checked_cursor {
         // A native Iterable is a retained Java iterator factory, not a slice.
         // Keep both protocol calls (and exceptions), rather than fusing the
@@ -126817,6 +127012,23 @@ fn source_receiver_declared_java_type(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<JavaType> {
+    if let Expr::Cast { ty, .. } = receiver
+        && source_throwable::authenticated(ty, ctx)
+        && let Some(ready) = source_throwable::recovery_shape(ty, ctx)
+    {
+        // Classify the already-materialized cast by its actual owning carrier;
+        // reading its shape does not evaluate the cast or grant a new header.
+        let mut actual = physical_call_value_shape(receiver, env, ctx);
+        actual.java_ty = crate::types::without_nullable(&actual.java_ty).clone();
+        actual.ownership = OwnershipShape::Owned;
+        actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        if actual.dispatch == ready.dispatch
+            && rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations)
+                == rust_type_for_slot_with_facts_and_representations(&ready, ctx.facts, ctx.representations)
+        {
+            return Some(crate::types::without_nullable(ty).clone());
+        }
+    }
     if is_this_receiver_expr(receiver) {
         return Some(JavaType::Named {
             name: ctx.current_type?.to_string(),
@@ -130719,22 +130931,15 @@ fn lower_simple_loop_try_catch_finally_stmt(
             },
         }];
         for (clause_index, catch) in catches.iter().enumerate() {
-            let mut catch_env = env.clone();
-            catch_env.insert_catch_param_with_access_name_and_binding(
-                catch.source_name.clone(),
-                catch.name.clone(),
-                JavaType::Named {
-                    name: "JavaException".to_string(),
-                    args: Vec::new(),
-                },
-                catch.binding.clone(),
-            );
+            let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+            let mut catch_env = catch_entry.body_env.clone();
             let mut catch_body =
                 lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
             rewrite_returns_as_discarded_exprs(&mut catch_body);
+            let catch_body = catch_entry.prefix_body(catch_body);
             arms.push(RustMatchArm {
                 pattern: loop_catch_guard_pattern(
-                    &catch.name,
+                    &catch_entry.runtime_name,
                     catch_match_class_names(
                         ctx.current_type,
                         ctx.current_method,
@@ -130830,22 +131035,15 @@ fn lower_simple_loop_try_catch_finally_stmt(
             },
         }];
         for (clause_index, catch) in catches.iter().enumerate() {
-            let mut catch_env = env.clone();
-            catch_env.insert_catch_param_with_access_name_and_binding(
-                catch.source_name.clone(),
-                catch.name.clone(),
-                JavaType::Named {
-                    name: "JavaException".to_string(),
-                    args: Vec::new(),
-                },
-                catch.binding.clone(),
-            );
+            let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+            let mut catch_env = catch_entry.body_env.clone();
             let mut catch_body =
                 lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
             rewrite_abrupts_as_discarded_exprs(&mut catch_body);
+            let catch_body = catch_entry.prefix_body(catch_body);
             arms.push(RustMatchArm {
                 pattern: loop_catch_guard_pattern(
-                    &catch.name,
+                    &catch_entry.runtime_name,
                     catch_match_class_names(
                         ctx.current_type,
                         ctx.current_method,
@@ -130927,22 +131125,15 @@ fn lower_simple_loop_try_catch_finally_stmt(
         },
     }];
     for (clause_index, catch) in catches.iter().enumerate() {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(),
-            catch.name.clone(),
-            JavaType::Named {
-                name: "JavaException".to_string(),
-                args: Vec::new(),
-            },
-            catch.binding.clone(),
-        );
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
         let mut catch_body =
             lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
         prepend_finally_to_loop_abrupts(&mut catch_body, &finally_body, &lowered_updates);
+        let catch_body = catch_entry.prefix_body(catch_body);
         arms.push(RustMatchArm {
             pattern: loop_catch_guard_pattern(
-                &catch.name,
+                &catch_entry.runtime_name,
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -131016,24 +131207,17 @@ fn lower_simple_loop_try_catch_finally_pending_return_stmt(
         body: ok_none_expr(),
     }];
     for (clause_index, catch) in catches.iter().enumerate() {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(),
-            catch.name.clone(),
-            JavaType::Named {
-                name: "JavaException".to_string(),
-                args: Vec::new(),
-            },
-            catch.binding.clone(),
-        );
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
         let mut catch_body = lower_block(&catch.body, &mut catch_env, wrap_returns_in_ok, ctx);
         rewrite_returns_as_optional_pending_returns(&mut catch_body);
         if !rust_stmts_definitely_terminate_local(&catch_body) {
             catch_body.push(return_stmt(None, true));
         }
+        let catch_body = catch_entry.prefix_body(catch_body);
         arms.push(RustMatchArm {
             pattern: loop_catch_guard_pattern(
-                &catch.name,
+                &catch_entry.runtime_name,
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -131254,22 +131438,15 @@ fn lower_simple_loop_try_with_resources_catch_finally_stmt(
             },
         }];
         for (clause_index, catch) in catches.iter().enumerate() {
-            let mut catch_env = env.clone();
-            catch_env.insert_catch_param_with_access_name_and_binding(
-                catch.source_name.clone(),
-                catch.name.clone(),
-                JavaType::Named {
-                    name: "JavaException".to_string(),
-                    args: Vec::new(),
-                },
-                catch.binding.clone(),
-            );
+            let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+            let mut catch_env = catch_entry.body_env.clone();
             let mut catch_body =
                 lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
             rewrite_returns_as_discarded_exprs(&mut catch_body);
+            let catch_body = catch_entry.prefix_body(catch_body);
             arms.push(RustMatchArm {
                 pattern: loop_catch_guard_pattern(
-                    &catch.name,
+                    &catch_entry.runtime_name,
                     catch_match_class_names(
                         ctx.current_type,
                         ctx.current_method,
@@ -131386,22 +131563,15 @@ fn lower_simple_loop_try_with_resources_catch_finally_stmt(
         },
     }];
     for (clause_index, catch) in catches.iter().enumerate() {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(),
-            catch.name.clone(),
-            JavaType::Named {
-                name: "JavaException".to_string(),
-                args: Vec::new(),
-            },
-            catch.binding.clone(),
-        );
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
         let mut catch_body =
             lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
         prepend_finally_to_loop_abrupts(&mut catch_body, &finally_body, &lowered_updates);
+        let catch_body = catch_entry.prefix_body(catch_body);
         arms.push(RustMatchArm {
             pattern: loop_catch_guard_pattern(
-                &catch.name,
+                &catch_entry.runtime_name,
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -131524,24 +131694,17 @@ fn lower_simple_loop_try_with_resources_catch_finally_pending_return_stmt(
         body: ok_none_expr(),
     }];
     for (clause_index, catch) in catches.iter().enumerate() {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(),
-            catch.name.clone(),
-            JavaType::Named {
-                name: "JavaException".to_string(),
-                args: Vec::new(),
-            },
-            catch.binding.clone(),
-        );
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
         let mut catch_body = lower_block(&catch.body, &mut catch_env, wrap_returns_in_ok, ctx);
         rewrite_returns_as_optional_pending_returns(&mut catch_body);
         if !rust_stmts_definitely_terminate_local(&catch_body) {
             catch_body.push(return_stmt(None, true));
         }
+        let catch_body = catch_entry.prefix_body(catch_body);
         arms.push(RustMatchArm {
             pattern: loop_catch_guard_pattern(
-                &catch.name,
+                &catch_entry.runtime_name,
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -131717,22 +131880,15 @@ fn lower_simple_loop_try_with_resources_catch_stmt(
         },
     }];
     for (clause_index, catch) in catches.iter().enumerate() {
-        let mut catch_env = env.clone();
-        catch_env.insert_catch_param_with_access_name_and_binding(
-            catch.source_name.clone(),
-            catch.name.clone(),
-            JavaType::Named {
-                name: "JavaException".to_string(),
-                args: Vec::new(),
-            },
-            catch.binding.clone(),
-        );
+        let catch_entry = source_throwable_catch::prepare(catch, env, ctx);
+        let mut catch_env = catch_entry.body_env.clone();
         let mut catch_body =
             lower_block_for_body(&catch.body, &[], &mut catch_env, wrap_returns_in_ok, ctx);
         prepend_finally_to_loop_abrupts(&mut catch_body, &[], &lowered_updates);
+        let catch_body = catch_entry.prefix_body(catch_body);
         arms.push(RustMatchArm {
             pattern: loop_catch_guard_pattern(
-                &catch.name,
+                &catch_entry.runtime_name,
                 catch_match_class_names(
                     ctx.current_type,
                     ctx.current_method,
@@ -156752,6 +156908,15 @@ mod canonical_concat_boundary_contracts {
 
 #[path = "lower_reference_identity.rs"]
 mod reference_identity;
+
+#[path = "lower_source_throwable.rs"]
+mod source_throwable;
+
+#[path = "lower_source_throwable_catch.rs"]
+mod source_throwable_catch;
+
+#[path = "lower_source_throwable_cast.rs"]
+mod source_throwable_cast;
 
 #[cfg(test)]
 #[path = "lower_native_string_producer_result_tests.rs"]

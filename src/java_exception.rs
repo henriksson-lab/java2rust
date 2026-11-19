@@ -5,7 +5,7 @@
 // owner -> base -> owner would otherwise form an immediate retention cycle.
 #[derive(Clone)]
 struct JavaExceptionOriginalSourceOwner {
-    owner: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    owner: std::sync::Arc<dyn std::any::Any + ::std::marker::Send + ::std::marker::Sync>,
     identity: usize,
 }
 
@@ -77,7 +77,7 @@ impl JavaException {
     /// producer must prove current declaration, complete synchronized retained
     /// graph and emitted owning endpoint. Rust bounds alone grant no Java
     /// SOURCE permission. Never write this exported view into its owner's base.
-    pub fn with_original_source_owner<T: std::any::Any + Send + Sync>(
+    pub fn with_original_source_owner<T: std::any::Any + ::std::marker::Send + ::std::marker::Sync>(
         mut self,
         original: std::sync::Arc<T>,
     ) -> Self {

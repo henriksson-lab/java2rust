@@ -135,3 +135,22 @@ fn main() { throwable_runtime_probe::run(); }
 "#,
     );
 }
+
+#[test]
+fn escaping_throwable_captures_preserve_original_identity_and_shared_state() {
+    common::verify_java_fixture_zero_contract(
+        "throwable_captured_header",
+        "ThrowableCapturedHeaderProbe",
+        "tests/fixtures/ThrowableCapturedHeaderProbe.java",
+        include_str!("fixtures/ThrowableCapturedHeaderProbe.java"),
+        r#"
+mod throwable_captured_header_probe {
+    use super::*;
+    trait ProbeResult { fn value(self) -> i32; }
+    impl ProbeResult for i32 { fn value(self) -> i32 { self } }
+    impl<E: std::fmt::Debug> ProbeResult for Result<i32,E> { fn value(self) -> i32 { self.unwrap() } }
+    #[test] fn retains_original_header() { assert_eq!(ThrowableCapturedHeaderProbe::run().value(), 0); }
+}
+"#,
+    );
+}
