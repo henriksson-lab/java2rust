@@ -70,10 +70,17 @@ fn java_register_synthetic_runtime_class(
     }
     Ok(())
 }
-// Synthetic-site registration does not claim general platform interface-kind
-// coverage. The actual selected implementation class is positively noninterface.
+// A class-kind answer is positive metadata only. It grants no loading,
+// initialization, backend, header or Number-invocation capability.
 fn java_runtime_class_interface_kind(name: &str) -> Option<bool> {
-    java_synthetic_runtime_class_metadata(name).map(|_| false)
+    let name = java_runtime_class_canonical_name(name);
+    if java_synthetic_runtime_class_metadata(&name).is_some()
+        || java_runtime_class_primitive_code(&name).is_some()
+        || java_runtime_class_component(&name).is_some() { return Some(false); }
+    match name.as_str() {
+/* CLASS_INTERFACE_KIND */
+        _ => None,
+    }
 }
 
 fn java_runtime_class_canonical_name(name: &str) -> String {

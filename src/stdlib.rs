@@ -9200,13 +9200,30 @@ impl ClassLoader {
     } else {
         ""
     };
-    let mut support = r#"#[derive(Clone, Debug, PartialEq, Eq)]
+    let mut support = r#"// One supported compiled class-loader world. This pool intentionally holds
+// strong owners until that world ends; dropping the last token view must not
+// change the Class object's identity when another view is acquired later.
+#[derive(Debug)]
+struct JavaClassObjectIdentity {
+    world: &'static str,
+    binary: String,
+}
+fn java_original_class_identity(binary: &str) -> Option<std::sync::Arc<JavaClassObjectIdentity>> {
+    if binary.is_empty() { return None; }
+    const WORLD: &str = "java2rust.single-supported-loader-world.v1";
+    static IDENTITIES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(&'static str,String),std::sync::Arc<JavaClassObjectIdentity>>>> = std::sync::OnceLock::new();
+    let mut identities=IDENTITIES.get_or_init(Default::default).lock().unwrap_or_else(|error|error.into_inner());
+    Some(identities.entry((WORLD,binary.to_owned())).or_insert_with(||std::sync::Arc::new(JavaClassObjectIdentity{world:WORLD,binary:binary.to_owned()})).clone())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JavaClassNamingDescriptor {
     Unknown,
     Known { simple: String, canonical: Option<String> },
 }
 pub struct JavaClass<T> {
     name: String,
+    original_identity: Option<std::sync::Arc<JavaClassObjectIdentity>>,
     naming: JavaClassNamingDescriptor,
     __enum_constants: Option<fn() -> Option<Vec<JavaEnumReference>>>,
     // A class token names T without owning a T or borrowing any instance.
@@ -9219,7 +9236,7 @@ impl<T> std::fmt::Debug for JavaClass<T> {
     }
 }
 impl<T> Clone for JavaClass<T> {
-    fn clone(&self)->Self {Self {name:self.name.clone(),naming:self.naming.clone(),__enum_constants:self.__enum_constants,_marker:std::marker::PhantomData}}
+    fn clone(&self)->Self {Self {name:self.name.clone(),original_identity:self.original_identity.clone(),naming:self.naming.clone(),__enum_constants:self.__enum_constants,_marker:std::marker::PhantomData}}
 }
 impl<T, U> PartialEq<JavaClass<U>> for JavaClass<T> {
     fn eq(&self, other: &JavaClass<U>) -> bool {
@@ -9237,27 +9254,32 @@ impl<T> std::hash::Hash for JavaClass<T> {
 
 impl<T> JavaMapKey for JavaClass<T> {
     fn java_map_key_eq(&self, other: &Self) -> bool { self == other }
-    fn java_map_key_identity_eq(&self, other: &Self) -> bool { self == other }
+    fn java_map_key_identity_eq(&self, other: &Self) -> bool {
+        self.original_reference_identity().zip(other.original_reference_identity()).is_some_and(|(left,right)|left==right)
+    }
 }
 
 impl<T> Default for JavaClass<T> {
     fn default() -> Self {
-        Self { name: String::new(), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
+        Self { name: String::new(), original_identity: None, naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 }
 
 impl<T> JavaClass<T> {
     pub fn from_token<U>(token: &JavaClass<U>) -> Self {
-        Self { name: token.name.clone(), naming: token.naming.clone(), __enum_constants: token.__enum_constants, _marker: std::marker::PhantomData }
+        Self { name: token.name.clone(), original_identity: token.original_identity.clone(), naming: token.naming.clone(), __enum_constants: token.__enum_constants, _marker: std::marker::PhantomData }
     }
 
     pub fn literal(name: &'static str) -> JavaClass<T> {
-        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
+        let name=java_runtime_class_canonical_name(name);
+        let original_identity=java_original_class_identity(&name);
+        JavaClass { name, original_identity, naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 
     pub fn for_name<S: Into<String>>(name: S) -> JavaClass<T> {
         let name:String=name.into();
-        JavaClass { name: java_runtime_class_canonical_name(&name), naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
+        // Legacy lookup is metadata only until the real loader proves birth.
+        JavaClass { name: java_runtime_class_canonical_name(&name), original_identity: None, naming: JavaClassNamingDescriptor::Unknown, __enum_constants: None, _marker: std::marker::PhantomData }
     }
 
     pub fn for_name_result<S: Into<String>>(name: S) -> Result<JavaClass<T>, JavaException> {
@@ -9273,6 +9295,7 @@ impl<T> JavaClass<T> {
         } else {
             Ok(JavaClass {
                 name: java_runtime_class_canonical_name(&name),
+                original_identity: None,
                 naming: JavaClassNamingDescriptor::Unknown,
                 __enum_constants: None,
                 _marker: std::marker::PhantomData,
@@ -9289,15 +9312,27 @@ impl<T> JavaClass<T> {
         self.name.clone()
     }
 
+    /// Positive actual Class-object identity; metadata-only/default tokens
+    /// cannot be published as Java references merely by owning Rust storage.
+    pub fn original_reference_identity(&self) -> Option<*const ()> {
+        let identity=self.original_identity.as_ref()?;
+        (identity.world=="java2rust.single-supported-loader-world.v1" && identity.binary==self.name)
+            .then(||std::sync::Arc::as_ptr(identity).cast())
+    }
+
     /// Used only by an actual compiler-owned anonymous getClass producer.
     pub fn anonymous_literal(name: &'static str) -> JavaClass<T> {
-        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Known { simple: String::new(), canonical: None }, __enum_constants: None, _marker: std::marker::PhantomData }
+        let mut token=Self::literal(name);
+        token.naming=JavaClassNamingDescriptor::Known { simple: String::new(), canonical: None };
+        token
     }
 
     /// A compiler-owned functional site has a synthetic implementation class,
     /// not its target interface and not an anonymous source-class declaration.
     pub fn synthetic_literal(name: &'static str, simple: &'static str) -> JavaClass<T> {
-        JavaClass { name: java_runtime_class_canonical_name(name), naming: JavaClassNamingDescriptor::Known { simple: simple.to_owned(), canonical: None }, __enum_constants: None, _marker: std::marker::PhantomData }
+        let mut token=Self::literal(name);
+        token.naming=JavaClassNamingDescriptor::Known { simple: simple.to_owned(), canonical: None };
+        token
     }
 
     /// Register exact compiler-certified ancestry at functional object birth.
@@ -9409,7 +9444,12 @@ impl<T> std::fmt::Display for JavaClass<T> {
         match self.name.as_str() {
             "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double"
             | "void" => write!(f, "{}", self.name),
-            name => write!(f, "class {}", name),
+            name if name.starts_with('[') => write!(f,"class {}",name),
+            name => match java_runtime_class_interface_kind(name) {
+                Some(true)=>write!(f,"interface {}",name),
+                Some(false)=>write!(f,"class {}",name),
+                None=>panic!("unsupported Java Class.toString: class/interface kind is unknown for {}",name),
+            },
         }
     }
 }"#
@@ -17733,6 +17773,12 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     source_optional_identity_downcasts.push_str(&provider.optional_identity);
     source_equals_downcasts.push_str(&provider.equals);
     source_class_downcasts.push_str(&provider.class);
+    source_to_string_result_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { value.original_reference_identity().expect(\"unsupported metadata-only Class Object.toString\"); return Some(Ok(Some(java_class_object_text(value)))); }");
+    source_clone_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return Box::new(java_class_object_header(value.clone())); }");
+    source_identity_downcasts.push_str("\n    if let Some(value) = self.downcast_ref::<JavaClass<()>>() { return JavaReferenceIdentity::java_reference_identity(value); }");
+    source_optional_identity_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return value.original_reference_identity(); }");
+    source_equals_downcasts.push_str("\n    if let Some(value) = left.downcast_ref::<JavaClass<()>>() { return JavaObjectEqualsDispatch::Ready(value.java_object_equals_result(right)); }");
+    source_class_downcasts.push_str("\n    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return value.original_reference_identity().map(|_| JavaClass::<()>::literal(\"java.lang.Class\")); }");
     let provider_local_headers = provider.local_header;
     let provider_sync_headers = provider.sync_header;
     let numeric_types = native_boxed_number_runtime_types();
@@ -17943,7 +17989,9 @@ impl JavaSyncErasedReference {{
         "\n",
         include_str!("java_erased_sequence_projection.rs"),
         "\n",
-        include_str!("java_erased_object_borrow.rs")
+        include_str!("java_erased_object_borrow.rs"),
+        "\n",
+        include_str!("java_class_reference.rs")
     );
     let object_string_identity_downcast = if facts.java_string_identity_representation {
         "    if let Some(value) = value.downcast_ref::<JavaString>() { return Some(Ok(Some(std::clone::Clone::clone(value)))); }"
@@ -18253,6 +18301,7 @@ impl JavaPlainObject {{
 /// its concrete runtime type; generated bridge adapters recover that type
 /// when a method consumes the wildcard value.
 pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
+    if let Some(value) = value.downcast_ref::<JavaClass<()>>() {{ return value.original_reference_identity().map(|_| java_class_object_header(value.clone())); }}
 {provider_local_headers}
     if let Some(number)=value.downcast_ref::<JavaLocalNumber>() {{ return java_erased_known_reference_header(number.number_original_reference_borrow()); }}
     if let Some(number)=value.downcast_ref::<JavaSyncNumber>() {{ return java_erased_known_reference_header(number.number_original_reference_borrow()); }}
@@ -18261,6 +18310,7 @@ pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<J
     None
 }}
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
+    if let Some(value) = value.downcast_ref::<JavaClass<()>>() {{ return value.original_reference_identity().map(|_| java_sync_class_object_header(value.clone())); }}
 {provider_sync_headers}
     if let Some(number)=value.downcast_ref::<JavaLocalNumber>() {{ return java_sync_erased_known_reference_header(number.number_original_reference_borrow()); }}
     if let Some(number)=value.downcast_ref::<JavaSyncNumber>() {{ return java_sync_erased_known_reference_header(number.number_original_reference_borrow()); }}
@@ -19170,6 +19220,7 @@ pub(crate) fn java_erased_hash_runtime_support_item(
 ) -> crate::rust_ir::RustItem {
     let mut arms = BTreeSet::new();
     let provider_hash = crate::external_original_reference_runtime::registries(facts).hash;
+    arms.insert("    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return JavaHashCode::java_hash_code_result(value); }".to_string());
     let numeric_types = native_boxed_number_runtime_types();
     for ty in &numeric_types {
         arms.insert(format!("    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Ok(value.java_hash()); }}"));
@@ -20172,20 +20223,10 @@ fn erased_vec_to_string_downcasts() -> String {
     .join("\n")
 }
 
-fn java_class_erased_object_to_string_downcast(programs: &[&Program], facts: &FactSet) -> String {
-    let token_types = java_class_erased_display_token_types(programs, facts);
-    if token_types.is_empty() {
-        return String::new();
-    }
-    token_types
-        .into_iter()
-        .map(|token_type| {
-            format!(
-                "    if let Some(value) = value.downcast_ref::<JavaClass<{token_type}>>() {{\n        return value.to_string().into();\n    }}\n    if let Some(value) = value.downcast_ref::<std::rc::Rc<JavaClass<{token_type}>>>() {{\n        return value.to_string().into();\n    }}\n    if let Some(value) = value.downcast_ref::<std::sync::Arc<JavaClass<{token_type}>>>() {{\n        return value.to_string().into();\n    }}"
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn java_class_erased_object_to_string_downcast(_programs: &[&Program], _facts: &FactSet) -> String {
+    // New Class erasures normalize the phantom marker before storage. A
+    // source-literal marker census is not a complete dynamic type inventory.
+    "    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { value.original_reference_identity().expect(\"unsupported metadata-only Class Object.toString\"); return java_class_object_text(value); }".into()
 }
 
 fn java_class_erased_display_token_types(
@@ -20713,6 +20754,14 @@ fn external_erased_object_to_string_downcasts(programs: &[&Program], facts: &Fac
         let Some(external_type) = fact.receiver_type.as_deref() else {
             continue;
         };
+        if crate::native_class_header::owner(
+            &JavaType::Named { name: external_type.into(), args: vec![] },
+            &crate::effective_facts::EffectiveFacts::new(facts),
+        ).is_some() {
+            // Native Class erasure stores a marker-free original token. Its
+            // dedicated registry owns dispatch; no nominal Class facade exists.
+            continue;
+        }
         if native_collection_receiver_kind_for_type(&JavaType::Named {
             name: external_type.to_string(),
             args: Vec::new(),
@@ -48878,6 +48927,29 @@ class Probe {
             !rendered.contains("downcast_ref::<ExampleWidget>"),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn native_class_display_uses_original_token_registry_without_nominal_facade() {
+        let parsed = crate::parser::parse_java_source(
+            "class Probe { Class<?> token; java.lang.Class<?> qualified; }",
+        );
+        let mut facts = rust_stdlib_signature_facts();
+        facts.external_api_effect_facts = ["Class", "java.lang.Class"].into_iter()
+            .map(|owner| jdk_instance_api_fact(owner, "toString", 0, JavaType::String))
+            .collect();
+        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &facts, None).is_empty());
+        assert!(java_class_erased_object_to_string_downcast(&[&parsed.program], &facts)
+            .contains("downcast_ref::<JavaClass<()>>()"));
+        // A separately selected external Class remains the mapping's carrier.
+        let pack = crate::external_packs::parse_external_pack_manifest(
+            "external-pack dep.class java.lang.Class rust-crate-mapping mapped target=class_runtime\nexternal-pack-api dep.class java.lang.Class toString mapped getter read-only definitely-non-null args=0 return=String\n",
+        );
+        assert!(!pack.diagnostics().has_errors());
+        let mut mapped = facts.clone();
+        mapped.extend_from(pack.facts().clone());
+        assert!(external_erased_object_to_string_downcasts(&[&parsed.program], &mapped, None)
+            .contains("downcast_ref::<class_runtime::Class>"));
     }
 
     #[test]

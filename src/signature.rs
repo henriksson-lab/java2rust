@@ -9,6 +9,8 @@ mod method_generic_projection;
 pub(crate) use method_generic_projection::HeaderMaterialization;
 #[path="signature_erased_forwarding_flow.rs"]
 mod erased_forwarding_flow;
+#[path = "signature_reference_return_nullability.rs"]
+mod reference_return_nullability;
 
 use crate::binding_id::{BindingId, BindingKind};
 use crate::call_plan::{nullable_collection_element_argument_index, resolved_call_arg_target_type};
@@ -2479,6 +2481,8 @@ pub enum SignatureDependencyEdgeKind {
     LocalAlias,
     FieldStorage,
     MethodReturn,
+    /// One-way root null-domain transfer; no alias or representation demand.
+    ReferenceReturnNullability,
     CallArgument,
     CallResult,
     ConstructorDelegationArgument,
@@ -4154,6 +4158,12 @@ pub fn build_signature_dependency_graph_with_facts(
     add_signature_slot_nodes(constraints, &mut graph);
     add_method_usage_dependency_edges(constraints, usage, &mut graph);
     add_constructor_usage_dependency_edges(constraints, usage, &mut graph);
+    for (source, target) in reference_return_nullability::edges(constraints, usage) {
+        add_signature_dependency_edge(
+            &mut graph, source, target,
+            SignatureDependencyEdgeKind::ReferenceReturnNullability,
+        );
+    }
     for (source, target) in call_result_argument_nullability_edges(constraints, usage) {
         // Nullability flows from the produced reference to the receiving slot.
         // These are not alias edges or reverse type/ownership constraints.
@@ -5877,6 +5887,10 @@ fn apply_signature_propagation_sweep_with_stats(
             &mut stats,
             "call_result_argument_nullability",
             || propagate_call_result_argument_nullability(constraints, usage, scope),
+        ) | record_signature_propagation_arm(
+            &mut stats,
+            "reference_return_nullability",
+            || reference_return_nullability::propagate(constraints, usage, scope),
         ) | record_signature_propagation_arm(
             &mut stats,
             "call_argument_collection_carrier_to_callee",

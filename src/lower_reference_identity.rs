@@ -25,6 +25,39 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     ) {
         return None;
     }
+    // Class's represented T is only a phantom marker. Replay the complete
+    // current lexical/backend/value receipt, then snapshot a unit-marker view
+    // of the SAME original class object before either operand's next effect.
+    // This explicit admission is separate from generic mapped/Clone policies.
+    if class_reference::retained_capture(actual, env, ctx)
+        && crate::native_class_header::physical_in_env(
+            actual,
+            env.type_env(),
+            ctx.facts,
+            ctx.representations,
+        )
+        .is_some()
+    {
+        let mut owned = actual.clone();
+        owned.java_ty = JavaType::Named {
+            name: "java.lang.Class".into(),
+            args: vec![JavaType::Wildcard(None)],
+        };
+        if actual.optional_element_type().is_some() {
+            owned.java_ty = crate::types::nullable_java_type(owned.java_ty);
+        }
+        owned.nominal_java_ty = None;
+        owned.ownership = OwnershipShape::Owned;
+        owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        return Some(Retain::Header {
+            owned,
+            header: RustType::Generic {
+                base: "JavaClass".into(),
+                args: vec![RustType::Unit],
+            },
+            text: false,
+        });
+    }
     // An external mapping owns its reference protocol, even if its selected
     // Rust type happens to look like a built-in header or Arc.
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
@@ -124,12 +157,16 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // a concrete SOURCE Arc, after the complete recovery contract is ready.
     let source_throwable_union = matches!(actual.dispatch, DispatchShape::ClosedEnum { .. })
         && source_throwable::recovery_shape(
-            &actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone()),
+            &actual
+                .optional_element_type()
+                .unwrap_or_else(|| actual.java_ty.clone()),
             ctx,
         )
         .is_some_and(|shape| {
             rust_type_for_slot_with_facts_and_representations(
-                &shape, ctx.facts, ctx.representations,
+                &shape,
+                ctx.facts,
+                ctx.representations,
             ) == header
         });
     if !(canonical
@@ -345,3 +382,133 @@ pub(super) fn lower(
 #[cfg(test)]
 #[path = "lower_reference_identity_tests.rs"]
 mod contracts;
+
+#[cfg(test)]
+mod class_identity_contracts {
+    use super::*;
+    fn context() -> LowerCtx<'static> {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        tests::lower_test_ctx_with_facts(facts)
+    }
+    fn token(name: &str) -> RustSlotShape {
+        RustSlotShape::for_storage(JavaType::Named {
+            name: name.into(),
+            args: vec![JavaType::Named {
+                name: "NonCloneMarker".into(),
+                args: vec![],
+            }],
+        })
+    }
+    #[test]
+    fn class_identity_retains_original_unit_view_and_preserves_nullable_physical_loan() {
+        let ctx = context();
+        let env = ShapeEnv::new();
+        for nullable in [false, true] {
+            for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow] {
+                let mut actual = token("java.lang.Class");
+                if nullable {
+                    actual.java_ty = crate::types::nullable_java_type(actual.java_ty);
+                }
+                actual.ownership = ownership;
+                let Retain::Header { owned, header, .. } =
+                    plan(&actual, &env, ctx).expect("actual current Class header")
+                else {
+                    panic!("header snapshot")
+                };
+                assert_eq!(owned.ownership, OwnershipShape::Owned);
+                assert_eq!(owned.optional_element_type().is_some(), nullable);
+                assert_eq!(
+                    header,
+                    RustType::Generic {
+                        base: "JavaClass".into(),
+                        args: vec![RustType::Unit]
+                    }
+                );
+            }
+        }
+        let mut binder = ShapeEnv::new();
+        binder.insert_type_param_declaration("Class", None);
+        assert!(plan(&token("Class"), &binder, ctx).is_none());
+        assert!(plan(&token("foreign.Class"), &env, ctx).is_none());
+        let mut facts = ctx.facts.clone();
+        facts
+            .external_crate_type_mapping_facts
+            .push(crate::facts::ExternalCrateTypeMappingFact {
+                type_name: "java.lang.Class".into(),
+                rust_type_name: "JavaClass".into(),
+                reference_identity_method: None,
+                provenance: crate::facts::FactProvenance::UserOverride,
+            });
+        assert!(
+            plan(
+                &token("java.lang.Class"),
+                &env,
+                tests::lower_test_ctx_with_facts(facts)
+            )
+            .is_none()
+        );
+    }
+    #[test]
+    fn class_and_object_operands_use_ordered_snapshots_once_without_value_equality() {
+        let ctx = super::super::generic_return_carrier_contracts::prepared_with_original_facts(
+            "class P{static Class<?> saved;static Object next(){saved=null;return String.class;}static boolean run(){return saved==next();}}",
+        );
+        let owner = ctx.program.types.iter().find(|ty| ty.name == "P").unwrap();
+        let method = ctx.current_method_decl.unwrap();
+        let env = shape_env_for_method(
+            owner,
+            method,
+            ctx.signatures.required_method_signature(owner, method),
+            ctx.signatures,
+        );
+        let Stmt::Return(Some(Expr::Binary { left, right, .. })) =
+            &method.body.as_ref().unwrap().statements[0]
+        else {
+            panic!("binary return")
+        };
+        let result = lower(
+            BinaryOp::Eq,
+            left,
+            right,
+            &env,
+            ctx,
+            &ExprRefinements::default(),
+        )
+        .expect("mixed Class/Object physical identity");
+        let text = emit::emit_expr(&result);
+        assert!(text.contains("java_reference_equals"), "{text}");
+        assert!(
+            text.contains("JavaClass::<()>::from_token"),
+            "unit view retains original markerful owner: {text}"
+        );
+        assert_eq!(
+            text.matches("P::next(").count(),
+            1,
+            "RHS executes once: {text}"
+        );
+        let left_snapshot = text.find("__java_reference_snapshot").unwrap();
+        assert!(
+            left_snapshot < text.find("P::next(").unwrap(),
+            "retain and release field read before RHS: {text}"
+        );
+        assert!(
+            !text.contains("java_object_equals") && !text.contains("=="),
+            "reference identity never invokes equals: {text}"
+        );
+        let null = lower(
+            BinaryOp::Ne,
+            left,
+            &Expr::Literal(Literal::Null),
+            &env,
+            ctx,
+            &ExprRefinements::default(),
+        )
+        .expect("Class/null identity");
+        let null = emit::emit_expr(&null);
+        assert!(
+            null.contains("java_reference_equals") && null.contains("__java_null_reference"),
+            "{null}"
+        );
+    }
+}

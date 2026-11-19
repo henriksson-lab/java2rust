@@ -62,7 +62,11 @@ fn support_with_hierarchy_queries(
     let mut aliases = BTreeMap::<String, String>::new();
     for name in [
         "Object",
+        "Class",
         "String",
+        "Runnable",
+        "Appendable",
+        "AutoCloseable",
         "Number",
         "CharSequence",
         "Cloneable",
@@ -223,6 +227,56 @@ fn support_with_hierarchy_queries(
         }
     }
     record("native_subtype_pairs");
+    // Kind is a positive declaration fact, independent of enum membership,
+    // import aliases, ancestry completeness, owner ABI and class loading.
+    let mut interface_kinds = BTreeMap::new();
+    for name in [
+        "java.lang.Object", "java.lang.String", "java.lang.Class", "java.lang.Number",
+        "java.lang.Enum", "java.lang.Record", "java.lang.Boolean", "java.lang.Byte",
+        "java.lang.Short", "java.lang.Integer", "java.lang.Long", "java.lang.Float",
+        "java.lang.Double", "java.lang.Character", "java.lang.Void",
+        "java.math.BigInteger", "java.math.BigDecimal",
+    ] { interface_kinds.insert(name.to_string(), false); }
+    // This existing finite catalogue names actual native exception CLASSES
+    // (and Object). It is not a spelling-based superclass/member inference.
+    for (_, binary) in crate::stdlib::JDK_EXCEPTION_BINARY_NAMES {
+        interface_kinds.insert((*binary).to_string(), false);
+    }
+    for name in [
+        "java.lang.Runnable", "java.lang.CharSequence", "java.lang.Comparable",
+        "java.lang.Cloneable", "java.lang.Iterable", "java.lang.Appendable",
+        "java.lang.AutoCloseable", "java.io.Closeable", "java.io.Serializable",
+        "java.lang.constant.Constable", "java.lang.constant.ConstantDesc",
+        "java.lang.annotation.Annotation", "java.lang.reflect.Type",
+        "java.util.Collection", "java.util.List", "java.util.Set", "java.util.Map",
+        "java.util.Map$Entry", "java.util.SortedMap", "java.util.NavigableMap",
+        "java.util.SortedSet", "java.util.NavigableSet", "java.util.Queue", "java.util.Deque",
+        "java.util.Iterator", "java.util.ListIterator", "java.util.Spliterator",
+        "java.util.Enumeration", "java.util.Comparator", "java.util.concurrent.Callable",
+        "java.nio.file.Path",
+    ] { interface_kinds.insert(name.to_string(), true); }
+    // Enumerate candidate names, then require the EXISTING finite modeled
+    // JDK declaration catalogue. A grammar match/import alone proves nothing.
+    // Callable belongs to java.util.concurrent, never java.util.function.
+    let functional_roots = ["Supplier", "Consumer", "Function", "Predicate",
+        "BiFunction", "BiConsumer", "BiPredicate", "UnaryOperator", "BinaryOperator"];
+    let primitives = ["Int", "Long", "Double", "Boolean"];
+    let mut candidates = BTreeSet::new();
+    for root in functional_roots {
+        candidates.insert(root.to_string());
+        for prefix in primitives {
+            candidates.insert(format!("{prefix}{root}"));
+            candidates.insert(format!("To{prefix}{root}"));
+            candidates.insert(format!("Obj{prefix}{root}"));
+            for result in primitives { candidates.insert(format!("{prefix}To{result}{root}")); }
+        }
+    }
+    for candidate in candidates {
+        let binary = format!("java.util.function.{candidate}");
+        if crate::stdlib::native_functional_runtime_parent_names(&binary).is_some() {
+            interface_kinds.insert(binary, true);
+        }
+    }
     let mut enum_kinds = BTreeMap::new();
     for name in [
         "java.lang.Object",
@@ -256,6 +310,10 @@ fn support_with_hierarchy_queries(
         ));
         let binary = crate::java_naming::source_binary_class_name(ty, program.package.as_deref());
         enum_kinds.insert(binary.clone(), ty.kind == TypeKind::Enum);
+        // Annotation declarations are represented as Interface by the parser.
+        // An anonymous/enum-constant implementation is always a real class.
+        interface_kinds.insert(binary.clone(), ty.kind == TypeKind::Interface
+            && ty.compiler_anonymous_origin.is_none());
         if ty.kind == TypeKind::Enum {
             let mut anonymous = 0;
             for field in crate::constructor_plan::enum_constant_fields(ty) {
@@ -263,6 +321,7 @@ fn support_with_hierarchy_queries(
                     anonymous += 1;
                     let subclass = format!("{binary}${anonymous}");
                     enum_kinds.insert(subclass.clone(), false);
+                    interface_kinds.insert(subclass.clone(), false);
                     parents
                         .entry(subclass.clone())
                         .or_default()
@@ -327,6 +386,9 @@ fn support_with_hierarchy_queries(
         .map(|(name, is_enum)| format!("        {name:?} => Some({is_enum}),"))
         .collect::<Vec<_>>()
         .join("\n");
+    let interface_arms = interface_kinds.into_iter()
+        .map(|(name, is_interface)| format!("        {name:?} => Some({is_interface}),"))
+        .collect::<Vec<_>>().join("\n");
     let final_arms = final_classes
         .into_iter()
         .map(|name| format!("        {name:?} => true,"))
@@ -338,7 +400,8 @@ fn support_with_hierarchy_queries(
         .replace("/* CLASS_PARENTS */", &parent_arms)
         .replace("/* CLASS_COMPLETE */", &complete_arms)
         .replace("/* CLASS_FINAL */", &final_arms)
-        .replace("/* CLASS_ENUM_KIND */", &enum_arms);
+        .replace("/* CLASS_ENUM_KIND */", &enum_arms)
+        .replace("/* CLASS_INTERFACE_KIND */", &interface_arms);
     record("render_metadata");
     support
 }
@@ -418,5 +481,29 @@ mod local_hierarchy_index_metadata_tests {
         assert!(support.contains("p.Mode"));
         assert!(support.contains("p.Point"));
         assert!(support.contains("p.End"));
+    }
+}
+
+#[cfg(test)]
+mod declaration_kind_contracts {
+    use super::*;
+
+    #[test]
+    fn kind_inventory_uses_declared_source_and_finite_native_proof_not_import_spelling() {
+        let parsed = crate::parser::parse_java_source(
+            "package p; import foreign.Runnable; import java.util.function.UnknownCallable; interface Shape {} @interface Marker {} class Plain {} enum Choice { FIRST } record Pair(int n) {}",
+        );
+        assert!(!parsed.diagnostics.has_errors(), "{:?}", parsed.diagnostics);
+        let runtime = support(&[&parsed.program], &FactSet::default());
+        for name in ["p.Shape", "p.Marker"] {
+            assert!(runtime.contains(&format!("{name:?} => Some(true),")), "{name}");
+        }
+        for name in ["p.Plain", "p.Choice", "p.Pair", "java.math.BigInteger", "java.math.BigDecimal"] {
+            assert!(runtime.contains(&format!("{name:?} => Some(false),")), "{name}");
+        }
+        for name in ["foreign.Runnable", "java.util.function.UnknownCallable"] {
+            assert!(!runtime.contains(&format!("{name:?} => Some(true),")));
+            assert!(!runtime.contains(&format!("{name:?} => Some(false),")));
+        }
     }
 }

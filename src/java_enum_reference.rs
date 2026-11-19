@@ -139,12 +139,7 @@ impl<T> JavaClass<T> {
     }
     /// Class generic arguments describe a use-site view, not a new Class.
     pub fn retarget<U>(&self) -> JavaClass<U> {
-        JavaClass {
-            name: self.name.clone(),
-            naming: self.naming.clone(),
-            __enum_constants: self.__enum_constants,
-            _marker: std::marker::PhantomData,
-        }
+        JavaClass::from_token(self)
     }
     pub fn enum_reference_constants_result(
         &self,

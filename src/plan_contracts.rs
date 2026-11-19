@@ -445,6 +445,12 @@ impl<'a> ResolvedNativeContracts<'a> {
                     report.coverage.checked += 1;
                     report.checked_nodes.insert(required.slot.node.clone());
                 }
+            } else if crate::native_class_header::crosses_phantom_marker(
+                &shape.java_ty,&required.slot.path,self.facts,
+            ) {
+                diagnostic(&mut report,&required.slot,None,"selected_requirement",
+                    "native_contract_class_phantom_path",
+                    "Class marker arguments are represented types, not native payload storage");
             } else if RustSlotShape::native_child_type_at_path(&shape.java_ty, &required.slot.path)
                 .is_none()
             {
@@ -464,6 +470,13 @@ impl<'a> ResolvedNativeContracts<'a> {
                     let child = crate::types::optional_element_type(&child).unwrap_or(child);
                     let effective = crate::effective_facts::EffectiveFacts::new(self.facts);
                     crate::slot_render::native_allocation_has_outer_carrier(&child, &effective)
+                        // Class owns an immutable Arc-backed original header.
+                        // Incoming Object-domain shared/interior/sync bits
+                        // retain that environment, not a mutable Class payload
+                        // or an extra allocation shell. Phantom T is excluded.
+                        || self.representations.is_some_and(|representations|
+                            crate::native_class_header::at_path(shape, &required.slot.path,
+                                self.facts, representations).is_some())
                         // Retained source Spliterator views own a canonical
                         // operation header internally. Require their selected
                         // original callable proof, not an OfInt leaf spelling.
@@ -812,6 +825,7 @@ fn diagnostic(
     if matches!(
         code,
         "native_contract_invalid_path"
+            | "native_contract_class_phantom_path"
             | "native_contract_non_native_position"
             | "native_contract_missing_requirement"
             | "native_contract_generic_obligation"
@@ -859,5 +873,35 @@ impl<'a> FrozenNativeSlot<'a> {
     }
     pub(crate) fn shape(&self) -> &'a RustSlotShape {
         self.shape
+    }
+}
+
+#[cfg(test)]
+mod class_phantom_invalid_node_contract {
+    use super::*;
+    #[test]
+    fn phantom_path_failure_invalidates_both_participating_nodes() {
+        let node = |name: &str| SignatureDependencyNode::Field {
+            field: crate::signature::FieldKey::rust_identity("Probe", name),
+        };
+        let source = NativeSlotKey {
+            node: node("source"),
+            path: vec![0],
+        };
+        let target = NativeSlotKey {
+            node: node("target"),
+            path: vec![],
+        };
+        let mut report = NativeContractReport::default();
+        diagnostic(
+            &mut report,
+            &source,
+            Some(&target),
+            "selected_requirement",
+            "native_contract_class_phantom_path",
+            "Class marker is not stored payload",
+        );
+        assert!(report.invalid_nodes.contains(&source.node));
+        assert!(report.invalid_nodes.contains(&target.node));
     }
 }

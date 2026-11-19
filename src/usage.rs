@@ -18,6 +18,12 @@ use crate::types::TypeEnv;
 #[path = "usage_native_bulk_contracts.rs"]
 mod native_bulk_child_transfer_contracts;
 
+#[path = "usage_reference_return_nullability.rs"]
+mod reference_return_nullability;
+pub(crate) use reference_return_nullability::{
+    ReferenceReturnNullabilitySource, is_reference_type as returned_value_is_reference_type,
+};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageFacts {
     methods: HashMap<UsageMethodKey, MethodUsageFacts>,
@@ -689,6 +695,8 @@ pub struct MethodUsageFacts {
     call_sites: Vec<CallSiteUse>,
     constructor_call_sites: Vec<ConstructorCallSiteUse>,
     returned_call_results: Vec<ReturnedCallResultUse>,
+    // Directional value-domain evidence, separate from reference aliasing.
+    reference_return_nullability_sources: Vec<ReferenceReturnNullabilitySource>,
     assigned_call_results: Vec<AssignedCallResultUse>,
     native_collection_storage_flows:
         Vec<(NativeCollectionStorageSlot, NativeCollectionStorageSlot)>,
@@ -1090,6 +1098,10 @@ impl MethodUsageFacts {
 
     pub fn returned_call_results(&self) -> &[ReturnedCallResultUse] {
         &self.returned_call_results
+    }
+
+    pub(crate) fn reference_return_nullability_sources(&self) -> &[ReferenceReturnNullabilitySource] {
+        &self.reference_return_nullability_sources
     }
 
     pub fn field_uses(&self) -> &[FieldUse] {
@@ -5343,6 +5355,11 @@ fn analyze_stmt(
                     source_return_nullability,
                 );
                 return;
+            }
+            if declared_return_type.is_some_and(reference_return_nullability::is_reference_type) {
+                reference_return_nullability::record_sources(
+                    expr, facts, current_type, type_env, semantic_facts,
+                );
             }
             if let Some(target) = facts.raw_return_type.as_ref().or(declared_return_type).cloned() {
                 record_native_value_domain_storage(

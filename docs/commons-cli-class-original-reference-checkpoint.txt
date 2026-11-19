@@ -1,0 +1,112 @@
+Native Class original-reference checkpoint — 2026-11-19
+
+Goal ACTIVE and UNFULFILLED. Fresh A797 full CLI measurement has 13 retained
+production/shared-support Rust errors and zero direct oracle errors, versus
+A789's 17. Exactly four unresolved Class cast errors were removed. A793's new
+nullable-Class projection failure is also closed. There are no new error
+families. All 26 untouched production files plus the unchanged oracle generate
+and parse; unsupported constructs and stubbed constants remain zero. Invalid
+pattern files 2 and reachable facade no-op calls 3 remain. The whole CLI crate
+does not compile, and full CLI behavioral parity has not run.
+
+What changed
+
+JavaClass<T> now retains an original immutable class-object identity in the
+single supported loader world, independently of its phantom T. Literal/source,
+primitive, array, interface, enum and synthetic token births preserve identity
+through copies and marker retagging. Enum retargeting also retains its callback.
+Default and heuristic for_name tokens remain metadata-only: they cannot publish
+an original reference. This batch does not implement real Class.forName or
+class initialization, and kind/ancestry metadata is not loading permission.
+
+Native Class values cross legacy Box<dyn Any>, canonical Object, generic fields,
+producer results and escaping callbacks through one marker-free original token.
+Typed recovery preserves null and throws ClassCastException for proved negative
+membership. Identity comparison is separate from Object.equals. Hash, text and
+getClass use the original object protocols. Complete physical owner/loan proof
+and current lexical/backend selection are required; matching Rust names, Clone,
+SOURCE shadows, type binders and replacement mappings do not grant capability.
+Class allocation qualifiers describe its immutable reference environment rather
+than a mutable phantom payload. Phantom argument paths never prove child storage.
+
+Conditional and Switch results use an explicit planned join, distinct from an
+already existing physical header. Every nonnull leaf must prove selected native
+Class or default Object ownership and carrier geometry, with at least one Class
+participant. Class markers join at Class<?>; Object transport modes must agree.
+Normal branch slot lowering preserves lazy evaluation and completes checked
+results before casts or Object publication. Global common_type inference and
+unknown-type permissions are unchanged.
+
+A separate directional solver contract carries only root MaybeNull from exact
+returned reference bindings, declared SOURCE fields and selected SOURCE method
+results through reference casts and selected conditional/Switch values. Calls
+are atomic; their receivers/arguments are not returned values. Guarded local
+proofs and binding identities are respected. No ownership, dispatch, element
+nullability or reverse constraint flows along these edges. An existing separate
+collection-domain path remains conservative for some guarded Rust return ABIs;
+this checkpoint does not claim to tighten that older behavior.
+
+Verification
+
+Frozen evidence: .tmp/a797-class-guard-contract-checkpoint
+Source files: 3510. SOURCE-ROWS SHA256:
+90241e51062c21e93f1d5f07cbc0d94fe9d62c58b379a8f2c5609dd2ea036f6b
+Main --lib --tests check PASS56.01s; focused build PASS99.05s;
+normal opt1/debug0 build PASS183.17s. Final Main code inputs match the frozen
+snapshot; this documentation and the handover were written afterward.
+
+All standalone hosts used RUST_MIN_STACK=8388608, offline Cargo and JDK19 where
+Java analysis/oracles were needed. Actual settings are recorded in each RESULT.
+Focused contracts: 43 PASS, including seven join and seven null-flow tests.
+Generated Class/runtime/String/BigMath: 9 hosts / 9 cases PASS.
+SOURCE Throwable, Numbers and CSV preservation: 8 hosts / 11 cases PASS.
+RNG pinned preservation: 4 PASS.
+Standalone math runtime: all 11 inputs exactly match the historical A787
+23-test independent-JDK19 pass; see UNCHANGED-MATH-RUNTIME-ROWS.json. That old
+runtime result is not represented as a new execution.
+
+The independent original Java Class fixture and generated Rust both return 0.
+It covers legacy/canonical casts, bad casts, null, identity, equals/hash/text,
+Class.getClass, generic/phantom markers, source/array/primitive/interface/enum
+metadata, stored values, reusable captures, conditional joins, nested checked
+casts, lazy checked branches and Switch null/identity selection.
+
+Authenticated normal producer pair:
+CLI: .tmp/a797-class-guard-contract-checkpoint/normal-target/debug/new-java2rust
+a75bcf18be68cd15c23f5132626fe69ba16e83f329e64b394a2a516b6e813040
+Regular rlib: same directory /libnew_java2rust.rlib
+4af6a77afef5e1378b561cc0dff5c65cb265b911c793d6dccf1af892b24e03a2
+Cargo artifact records identify the source, actual profile and roles. All source,
+producer, cache, original-source and tool guards pass; all controlled children
+are terminal and reaped. Independent audit bookends match.
+
+Fresh full27 translation234.446s; total340.193s. This is diagnostic evidence,
+not corpus compilation or parity acceptance. Recorded measurement command:
+  python3 -B .tmp/a797-class-guard-contract-checkpoint/audit/run-principal.py
+This was a one-shot invocation against the frozen source and recorded normal
+producer roles. Preserve its existing work directory and result. Build/test
+controllers and exact commands are beside the result. A reusable final delivery
+runner remains part of the unfulfilled goal.
+
+Remaining delivery work
+
+The 13 compiler errors are five native births (File, URL, FileInputStream,
+Character twice), two SOURCE Option clone/downcast errors, Class::for_name,
+Paths::get, reflection constructor lookup, nullable BigDecimal String input,
+Date callback result and TypeHandler inference. Invalid/no-op gates also remain.
+
+Next bounded audit: .tmp/a797-audit/NEXT-JAVA-OPTION-CLONE-PLAN.txt. Object.clone
+needs a fresh SOURCE owner and proven shallow reference-field retention; Rust
+Clone alone is insufficient. Class.forName needs a closed authenticated lookup
+catalog and real initialization semantics. Native births need their actual Java
+semantics, not only erasure wrappers. See the A793 NEXT-NATIVE-BIRTH-PLAN.txt for
+File/URL/stream gaps and Character's current primitive/boxed ABI conflation.
+
+A790-A796 failures remain preserved. A796's sole final contract failure was an
+overstrong new guard-ABI assertion; A797 differs only in that test, which now
+checks the new pass's actual negative contract. Production code and Java oracle
+were unchanged. See A796/audit/GUARDED-NULLABILITY-ASSERTION-AUDIT.txt.
+
+No push is authorized. Stage/commit this verified checkpoint; continue the goal
+from the remaining actual production failures without changing pinned sources,
+excluding difficult paths or weakening acceptance gates.

@@ -39,7 +39,7 @@ fn selected_operation(expr:&Expr,ctx:LowerCtx)->Option<Operation> {
     };
     Some(operation)
 }
-fn native_provider(owner:&str,name:&str,args:&[JavaType],ctx:LowerCtx)->bool {
+pub(super) fn native_provider(owner:&str,name:&str,args:&[JavaType],ctx:LowerCtx)->bool {
     let effective=crate::effective_facts::EffectiveFacts::new(ctx.facts);
     let replacement=|p|p!=crate::facts::FactProvenance::BuiltinExternalModel
         && crate::effective_facts::fact_precedence_key(p)>=crate::effective_facts::fact_precedence_key(crate::facts::FactProvenance::BuiltinExternalModel);

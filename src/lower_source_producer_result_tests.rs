@@ -163,7 +163,7 @@ fn late_checked_result_preserves_null_and_evaluates_producer_once() {
     let target = RustSlotShape::for_storage(crate::types::nullable_java_type(crate::parser::parse_type("Token")));
     let value = lower_checked_erased_source_result_value(
         RustExpr::Raw("invoke_original_producer()".into()), &actual, &target,
-        &crate::parser::parse_type("Token"), ctx,
+        &crate::parser::parse_type("Token"), &ShapeEnv::new(), ctx,
     );
     let text = emit::emit_expr(&value);
     assert_eq!(text.matches("invoke_original_producer()").count(), 1, "{text}");
@@ -180,7 +180,7 @@ fn primitive_checkcast_recovers_exact_boxed_header_before_unboxing() {
         PrimitiveType::Long, PrimitiveType::Float, PrimitiveType::Double] {
         let ty = JavaType::Primitive(primitive);
         let shape = RustSlotShape::for_storage(ty.clone());
-        let projection = erased_producer_result_projection(&ty, &shape, "forbidden_raw_primitive", ctx);
+        let projection = erased_producer_result_projection(&ty, &shape, "forbidden_raw_primitive", &ShapeEnv::new(), ctx);
         assert!(projection.contains("try_downcast_clone::<JavaBoxed"), "{projection}");
         assert!(projection.contains(".primitive_value()"), "{projection}");
         assert!(!projection.contains("forbidden_raw_primitive"), "must check the Java wrapper, not unlabelled bits: {projection}");

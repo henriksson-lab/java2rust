@@ -38,6 +38,7 @@ use crate::usage::{MethodUsageFacts, UsageFacts};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObservableAlias {
     native_allocation_preserved: bool,
+    native_class_selection_current: bool,
     /// Actual binding-keyed physical slots at a direct local copy boundary.
     /// Nominal subtype names alone cannot certify an owning conversion.
     source_transfer_shapes: Option<(crate::slot_shape::RustSlotShape, crate::slot_shape::RustSlotShape)>,
@@ -74,6 +75,7 @@ impl ObservableAlias {
     ) -> Self {
         Self {
             native_allocation_preserved: false,
+            native_class_selection_current: false,
             source_transfer_shapes: None,
             callable,
             original,
@@ -184,6 +186,7 @@ pub(crate) fn report_observable_aliases(
             || source_parent_reference_copy_is_represented(&alias, support_program, facts, representations)
             || native_throwable_suppression_alias_is_represented(&alias, support_program, facts)
             || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
+            || native_class_reference_alias_is_represented(&alias, facts, representations)
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
             || source_same_type_reference_copy_is_represented(&alias, representations)
@@ -411,6 +414,26 @@ fn source_map_entry_alias_mutation_is_represented(
     }
     let placement = representations.storage_placement_for(name);
     placement.shared() && placement.interior_mutable() && !placement.sync()
+}
+
+fn native_class_reference_alias_is_represented(
+    alias:&ObservableAlias, facts:&FactSet, representations:&RepresentationPlan,
+)->bool{
+    if !alias.native_class_selection_current
+        || !matches!(alias.mutation(),MutationKind::MutatingCall{..}){return false;}
+    let Some((original,target))=&alias.source_transfer_shapes else{return false;};
+    if crate::native_class_header::physical(original,facts,representations).is_none(){return false;}
+    if crate::native_class_header::physical(target,facts,representations).is_some(){return true;}
+    let effective=crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.native_erased_object_carrier(&target.java_ty){return false;}
+    let mut payload=target.clone();
+    payload.java_ty=crate::types::without_nullable(&payload.java_ty).clone();
+    payload.ownership=crate::slot_shape::OwnershipShape::Owned;
+    payload.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    let rendered=crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts_and_representations(&payload,facts,representations));
+    // The Class erasure producer retains the complete original unit-marker
+    // token in either canonical transport, including the legacy Any capsule.
+    matches!(rendered.as_str(),"Box<dyn std::any::Any>"|"JavaErasedValue"|"JavaSyncErasedReference")
 }
 
 fn direct_local_alias_mutation_is_represented(alias: &ObservableAlias, facts: &FactSet) -> bool {
@@ -836,6 +859,11 @@ fn collect_in_body(
                 let actual = native_storage.shapes.get(binding)?;
                 Some(((*actual).clone(), target))
             });
+            alias.native_class_selection_current = point.original_ty.as_ref().is_some_and(|original|
+                crate::native_class_header::selected_in_env(original,type_env,facts).is_some())
+                && alias.source_transfer_shapes.as_ref().is_some_and(|(actual,_)|
+                    crate::native_class_header::selected_in_env(&actual.java_ty,type_env,facts).is_some());
+
             alias.native_allocation_preserved = matches!(point.stmt, Stmt::VarDecl { .. })
                 && point.alias.local_name().is_some_and(|name| {
                     placement_at(&point.original)

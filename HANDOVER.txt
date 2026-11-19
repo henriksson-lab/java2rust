@@ -1,3 +1,15 @@
+CURRENT 2026-11-19: verified native Class original-reference checkpoint.
+Read docs/commons-cli-class-original-reference-checkpoint.txt first. A797 Main,
+focused and optimized builds pass; contracts43, generated Class/runtime9,
+SOURCE/Numbers/CSV11 and RNG4 pass. Independent original-Java/generated-Rust
+Class fixture passes including nullable/nested/checked/Switch joins. Fresh full27
+has13 production errors and0 oracle errors (17→13, exactly four Class casts
+removed), no new families; invalid2/noop3 remain. Whole CLI compilation/parity
+is UNFULFILLED; goal ACTIVE. All jobs/readers/writers closed and guards pass.
+Frozen A7973510 rows90241e51... . Next SOURCE Option.clone producer/field
+retention audit is .tmp/a797-audit/NEXT-JAVA-OPTION-CLONE-PLAN.txt; forName and
+native births still need real semantics. Preserve A790-A796 failed evidence.
+
 CURRENT 2026-11-19: verified native BigMath original-owner checkpoint.
 Read docs/commons-cli-bigmath-original-owner-checkpoint.txt first. Main check,
 focused/normal builds PASS; contracts13, generated behavior/preservation14,

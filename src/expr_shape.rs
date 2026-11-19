@@ -2386,6 +2386,25 @@ fn infer_expr_shape_with_context_and_external_index(
             }
         }
     }
+    if matches!(expr, Expr::Ternary { .. } | Expr::Switch { .. })
+        && let (Some(facts), Some(representations)) = (ctx.facts(), ctx.representations())
+        && let Some(join) = crate::reference_aggregate_join::plan(
+            expr,
+            env.type_env(),
+            facts,
+            representations,
+            |leaf| {
+                Some(infer_expr_shape_with_context_and_external_index(
+                    leaf,
+                    env,
+                    ctx,
+                    external_index,
+                ))
+            },
+        )
+    {
+        return join.owning_shape;
+    }
     match expr {
         Expr::Literal(lit) => RustSlotShape::conservative(crate::types::literal_type(lit)),
         Expr::Var(name) => env
