@@ -1,3 +1,11 @@
+CURRENT 2026-11-19: exact immutable-context ancestry cache checkpoint. Read
+ docs/commons-cli-ancestry-cache-checkpoint.txt then owner checkpoint. A783 Main
+ check3482rowsPASS, kernel39PASS, independentJavaRust6PASS. Freshfull27same19
+ production/0oracle; all28Rustsourcefilesbyte-identicalA782. Translation608→216s,
+ total707→313s measured. Alljobs/reviewers/writersclosed/reaped/guardsPASS.
+ GoalACTIVE/UNFULFILLED, invalid2/noop3 remain. Resume production-family repairs;
+ substantial ClassforName/nativebirth gaps need upfront audit, notheuristics.
+
 CURRENT 2026-11-19: SOURCE Throwable original-owner checkpoint. Read
  docs/commons-cli-source-throwable-owner-checkpoint.txt first. Main check PASS,
  kernel34/exception19/independentJavaRust6/Numbers2CSV3RNG4 PASS at8MiB/JDK19.

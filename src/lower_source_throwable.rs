@@ -2,6 +2,10 @@
 //! A native base value never becomes a replacement SOURCE payload or variant.
 use super::*;
 
+#[path = "lower_source_throwable_cache.rs"]
+mod ancestry_cache;
+pub(super) use ancestry_cache::AncestryFrame;
+
 struct Endpoint {
     header: String,
     constructor: Option<(String, String)>,
@@ -70,12 +74,22 @@ fn authenticated_decl(ty: &TypeDecl, ctx: LowerCtx) -> bool {
         .iter()
         .any(|proof| {
             proof.owner() == ty.name
-                && proof.current(
-                    ctx.support_local_type_program,
-                    ctx.prepared_original_types,
-                    Some(ctx.source_emission),
-                    ctx.facts,
-                )
+                && current_ancestry(proof, ctx)
+        })
+}
+fn current_ancestry(
+    proof: &crate::source_throwable_authority::SourceThrowableAncestryProof,
+    ctx: LowerCtx,
+) -> bool {
+    ctx.source_throwable_ancestry
+        .and_then(|frame| frame.validated(proof, ctx))
+        .unwrap_or_else(|| {
+            proof.current(
+                ctx.support_local_type_program,
+                ctx.prepared_original_types,
+                Some(ctx.source_emission),
+                ctx.facts,
+            )
         })
 }
 /// TYPE/current-provider/emission authority only. Final header readiness is a

@@ -359,6 +359,7 @@ struct LowerCtx<'a> {
     constructor_virtual_view: Option<&'a str>,
     completion_boundary: Option<&'a Block>,
     prepared_original_types: Option<&'a crate::original_string_type_binding::PreparedOriginalTypeReplay>,
+    source_throwable_ancestry: Option<&'a source_throwable::AncestryFrame<'a>>,
     runtime_frame: Option<&'a crate::runtime_support::RuntimeSupportFrame>,
     program: &'a Program,
     facts: &'a FactSet,
@@ -898,6 +899,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     let ctx = LowerCtx {
         constructor_owners:Some(&constructor_owners),
         prepared_original_types: callable_context.prepared_original_types.as_ref(),
+        source_throwable_ancestry: None,
         runtime_frame: Some(&runtime_frame),
         program,
         facts,
@@ -950,6 +952,9 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         clone_requirement_cache: &clone_requirement_cache,
         source_context_fallback_signature_cache: &source_context_fallback_signature_cache,
     };
+    let source_throwable_ancestry = source_throwable::AncestryFrame::capture(ctx);
+    let ctx = LowerCtx { source_throwable_ancestry: Some(&source_throwable_ancestry), ..ctx };
+    record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_context_and_ancestry");
     let uses_platform_iterable_for_each = usage
         .method_usages()
         .chain(usage.constructor_usages())
@@ -139394,6 +139399,7 @@ class CallbackHolder {
         let liveness = Box::leak(Box::new(crate::liveness::LivenessAnalysis::default()));
         LowerCtx {
         prepared_original_types: None,
+        source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
 
             program,
@@ -151981,6 +151987,7 @@ class NumericBox {
         let env = ShapeEnv::default();
         let ctx = LowerCtx {
         prepared_original_types: None,
+        source_throwable_ancestry: None,
         runtime_frame: None, // Test-only detached expression context; no file frame claim.
 
             program,

@@ -1,0 +1,72 @@
+SOURCE Throwable ancestry replay cache (2026-11-19)
+
+Goal ACTIVE/UNFULFILLED. This improves translator throughput; it does not
+change the full CLI acceptance criteria or retire the remaining19 errors.
+Previous semantic checkpoint: 4ca449380ab3efafeb54c96d57fe2af66daac0b1,
+docs/commons-cli-source-throwable-owner-checkpoint.txt.
+
+Implementation
+--------------
+Capture the current full typed ancestry proof set once after final emitter
+assembly for a lowering frame. The receipt borrows exact primary/support/
+summary programs, facts, prepared TYPE replay, emitter payload, signatures
+and source symbols. Borrowed lifetimes keep those objects alive; there is no
+global pointer cache or owner-name-to-permission map.
+
+Every use compares exact input references and complete proof equality. Context
+replacement declines cache use and performs the original current-proof replay.
+Declaration/binder/backend/provider gates and final physical owning header,
+field/storage and recovery readiness checks remain current and uncached.
+The existing lowering profiler now separates source_context_and_ancestry.
+
+Verification
+------------
+Frozen A783: source3482 files; SOURCE-ROWS SHA256
+b536a2107e66837440f64c23658bbd6cac1dfecf26e785fc9cb675c7e31adc9c
+Main --lib --tests PASS59.77s/all3482 input rows guarded; focused lib/bin build
+PASS90.04s. Kernel39 PASS, including five new cache tests: exact proof/emitter,
+eight replaced anchors with real fallback, missing/changed authority negative
+fallback, same owner/different proof, and unchanged ancestry with invalid final
+header/provider readiness. All six independent Java/Rust semantic probes PASS.
+Standalone hosts use RUST_MIN_STACK=8388608 and actual local JDK19.
+
+Fresh full27 retains the same19 production/shared-support Rust errors,
+zero oracle errors. All27 generate/parse, unsupported/stubs0; invalid2 and
+reachable facade no-ops3 remain. Whole Rust compilation/full CLI acceptance
+are still unfulfilled. All controlled jobs are terminal/reaped and final
+source/producer guards equal.
+
+Exact output comparison: all28 generated-crate/src Rust files are byte-identical
+to the uncached A782 output. Metrics for errors, invalid patterns, reachable
+no-ops, generation/parse/unsupported/stub counts are equal. Both producers and
+both frozen source manifests were checked before and after comparison.
+
+Single measured comparison (same local machine, jobs4, actual opt1/debug0):
+                       uncached A782       cached A783
+translation              608.267s           216.299s
+crate assembly            87.696s            86.532s
+cargo check                6.994s             6.726s
+total                    706.803s           313.286s
+Emission worker timing: CommandLine308.090s→20.825s; principal oracle
+503.029s→53.779s. HelpFormatter22.798s→25.475s includes one new frame capture.
+These are measured runs, not a universal speed guarantee. Existing preparation
+and assembly costs remain; this cache does not address those phases.
+
+Evidence
+--------
+.tmp/a783-source-throwable-ancestry-cache/{SOURCE-MANIFEST,OUTPUT-COMPARISON}.json
+.tmp/a783-source-throwable-ancestry-cache/{main-check-r1,focused-r1,
+new-contracts-r1,throwable-parity-r1,normal-r1}/RESULT.json
+.tmp/a783-source-throwable-ancestry-cache/RESULT.json
+Producer paths, hashes and artifact roles are recorded in the normal and
+behavior build results and PRODUCER-PINS.json. No pinned Java or generated
+Rust body was edited. Current Numbers/CSV/RNG/exception preservation remains
+A782 evidence; this optimization's full CLI source output is byte-identical.
+
+Next
+----
+Resume production support work from the fresh19 and feasibility audits in
+A782. Class lookup must replace the existing forName heuristic before claiming
+acceptance. BigInteger/BigDecimal already have owning identities; File/URL and
+boxed Character need distinct representation policies. No such production
+repair has been folded into this performance change.
