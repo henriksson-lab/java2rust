@@ -110,12 +110,15 @@ pub(super) fn endpoint(
     {
         return (node, slot.path.clone(), child, bound.java_bound.clone());
     }
-    (
-        node,
-        slot.path.clone(),
-        slot.ty.clone(),
-        slot.root_ty.clone(),
-    )
+    let root = effective_native_storage_type(state, &node, &slot.root_ty);
+    // The usage child carries per-operation evidence, including a literal
+    // null argument absent from the declared generic root. Only an exact raw
+    // receipt that expands that root may publish a newly materialized child.
+    let child = if root != slot.root_ty {
+        RustSlotShape::native_child_type_at_path(&root, &slot.path)
+            .unwrap_or_else(|| slot.ty.clone())
+    } else { slot.ty.clone() };
+    (node, slot.path.clone(), child, root)
 }
 
 fn node_type(state: &SignatureConstraintState, node: &SignatureDependencyNode) -> Option<JavaType> {
@@ -248,6 +251,51 @@ pub(super) fn edges(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_map_literal_null_endpoint_retains_operation_child_nullability() {
+        let parsed = crate::parser::parse_java_source(
+            "class Owner { java.util.Map<String,Integer> headers; void put(){headers.put(null,1);} }",
+        );
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        assert!(!resolved.diagnostics.has_errors(), "{:?}", resolved.diagnostics);
+        let owner = &resolved.program.types[0];
+        let field = owner.members.iter().find_map(|member| match member {
+            Member::Field(field) if field.name == "headers" => Some(field), _ => None,
+        }).unwrap();
+        let node = SignatureDependencyNode::Field { field: FieldKey::source_field(owner, field) };
+        let nullable_key = crate::types::nullable_java_type(JavaType::String);
+        let slot = crate::usage::NativeCollectionStorageSlot {
+            root: crate::usage::NativeCollectionStorageRoot::Origin(crate::usage::CollectionArgumentOrigin::Field {
+                owner: owner.name.clone(), name: field.name.clone(),
+            }),
+            path: vec![0], ty: nullable_key.clone(), root_ty: field.ty.clone(),
+        };
+        let actual = endpoint(&SignatureConstraintState::default(), node, &slot);
+        assert_eq!(actual.2, nullable_key, "literal null evidence belongs to the operation child, not the generic declaration");
+        assert_eq!(actual.3, field.ty);
+        assert_ne!(RustSlotShape::native_child_type_at_path(&field.ty, &[0]).unwrap(), actual.2,
+            "the declared non-null child is deliberately less precise than this operation");
+    }
+
+    #[test]
+    fn real_generic_map_null_key_reaches_field_and_bound_storage() {
+        let parsed = crate::parser::parse_java_source(include_str!("../tests/corpus/csv/GenericMapInsertContracts.java"));
+        let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        facts.extend_from(resolved.facts);
+        let usage = crate::usage::analyze_usage_with_facts(&resolved.program, &facts);
+        let representations = crate::representation::plan_representations(&resolved.program, &facts);
+        let solved = solve_signatures_with_facts(&resolved.program, &representations, &usage, &facts);
+        let owner = &resolved.program.types[0];
+        let field = owner.members.iter().find_map(|member| match member {
+            Member::Field(field) if field.name == "headers" => Some(field), _ => None,
+        }).unwrap();
+        let actual = &solved.fields[&FieldKey::source_field(owner, field)];
+        let (key, _) = crate::stdlib::java_map_type_args(&actual.java_ty).unwrap();
+        assert!(crate::types::optional_element_type(key).is_some(), "literal null key must remain a null-capable stored key: {actual:?}");
+    }
 
     #[test]
     fn native_method_bound_contracts_survive_separate_primary_emission() {

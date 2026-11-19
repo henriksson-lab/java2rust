@@ -1,4 +1,5 @@
 mod source_class_views;
+mod source_throwable_authority;
 mod runtime_support;
 mod source_array_query;
 mod abstract_declaration;

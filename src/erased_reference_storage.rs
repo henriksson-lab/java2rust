@@ -1,7 +1,7 @@
 //! Canonical erased-reference ABI is independent of native retention placement.
 //! A demand never serves as proof that an opaque Object producer is canonical.
 use crate::java_ir::JavaType;
-use crate::original_java_authority::{OriginalDeclarationId, VerifiedTypeUse};
+use crate::original_java_authority::{OriginalDeclarationId, OriginalTypeUseId, VerifiedTypeUse};
 use crate::slot_shape::RustSlotShape;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -103,6 +103,11 @@ impl VerifiedRawCollectionDeclaration {
     }
     pub fn origin(&self) -> &OriginalDeclarationId {
         self.use_binding.original().declaration()
+    }
+    /// Exact original TYPE-use role, range and parameter ordinal. The enclosing
+    /// declaration alone cannot distinguish two raw parameters of one method.
+    pub(crate) fn type_use_origin(&self) -> &OriginalTypeUseId {
+        self.use_binding.original()
     }
     pub fn native_owner(&self) -> NativeRawCollectionOwner {
         self.owner

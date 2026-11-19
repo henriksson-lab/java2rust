@@ -1007,6 +1007,11 @@ fn replay_nominal_storage_qualifiers(
     physical: &JavaType,
     selected: &JavaType,
 ) -> JavaType {
+    // Selecting the exact same Java declaration is not a specialization.
+    // Physical storage may have additional structure (an authenticated raw
+    // collection schema or erased method-binder carrier). Preserve that whole
+    // tree rather than rebuilding it from the unchanged nominal descriptor.
+    if selected == nominal { return physical.clone(); }
     if let JavaType::Nullable(inner) = physical {
         return crate::types::nullable_java_type(replay_nominal_storage_qualifiers(
             crate::types::without_nullable(nominal), inner,
@@ -3319,5 +3324,28 @@ mod inline_native_sam_input_contracts {
         assert!(inline_native_functional_input_shapes(&optional, &default, &reps).is_none());
         let scalar = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Int));
         assert!(inline_native_functional_input_shapes(&scalar, &default, &reps).is_none());
+    }
+}
+
+#[cfg(test)]
+mod unchanged_nominal_storage_contracts {
+    use super::*;
+    #[test]
+    fn unchanged_scalar_nominal_keeps_projected_header_but_changed_nominal_still_specializes() {
+        let nominal = JavaType::Named { name: "T".into(), args: vec![] };
+        let mut actual = RustSlotShape::for_storage(crate::types::nullable_java_type(
+            JavaType::Named { name: "java.lang.Object".into(), args: vec![] },
+        ));
+        actual.retain_nominal_java_type(&nominal);
+        actual.erased_reference_storage.require_canonical_at(&[]);
+        actual.native_allocation = crate::storage_strategy::StoragePlacement::new(true, false, true);
+        actual.ownership = crate::slot_shape::OwnershipShape::SharedBorrow;
+        actual.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        assert_eq!(specialize_nominal_slot_shape_java_type(&actual, &nominal), actual);
+        let selected = JavaType::Named { name: "Concrete".into(), args: vec![] };
+        let specialized = specialize_nominal_slot_shape_java_type(&actual, &selected);
+        assert_eq!(specialized.java_ty, crate::types::nullable_java_type(selected.clone()));
+        assert_eq!(specialized.nominal_java_type(), &selected);
+        assert_ne!(specialized.java_ty, actual.java_ty, "changed nominal still selects its actual concrete type");
     }
 }

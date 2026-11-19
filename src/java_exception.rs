@@ -1,5 +1,14 @@
 // Java exception state and logical message API. The producer selects the
 // text alias and explicit formatter adapter; no scalar projection lives here.
+// An exported completion may retain a proven synchronized SOURCE header.
+// Keep this cap outside the embedded native base/shared suppression state:
+// owner -> base -> owner would otherwise form an immediate retention cycle.
+#[derive(Clone)]
+struct JavaExceptionOriginalSourceOwner {
+    owner: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+    identity: usize,
+}
+
 #[derive(Clone)]
 pub struct JavaException {
     class_name: &'static str,
@@ -10,6 +19,7 @@ pub struct JavaException {
     // identity and mutable suppression state; it never retains its own owner.
     suppressed: std::sync::Arc<std::sync::Mutex<Vec<JavaException>>>,
     null_callback_receiver: bool,
+    original_source_owner: Option<JavaExceptionOriginalSourceOwner>,
 }
 
 impl JavaAppendValue for JavaException {
@@ -26,7 +36,7 @@ impl JavaAppendValue for &JavaException {
 
 impl PartialEq for JavaException {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.suppressed, &other.suppressed)
+        self.reference_identity() == other.reference_identity()
     }
 }
 impl Eq for JavaException {}
@@ -53,11 +63,40 @@ impl std::fmt::Debug for JavaException {
 }
 
 impl JavaException {
-    /// Identity of this native Throwable allocation, independent of text,
-    /// class aliases, cause and later suppression mutations. No Java operation
-    /// or payload/state lock is needed to read it.
+    /// Identity of the retained original SOURCE allocation, or of this native
+    /// Throwable when no SOURCE owner is attached. Text, metadata views and
+    /// suppression mutations never change it; reading it invokes no operation.
     pub fn reference_identity(&self) -> *const () {
-        std::sync::Arc::as_ptr(&self.suppressed).cast()
+        self.original_source_owner.as_ref().map_or_else(
+            || std::sync::Arc::as_ptr(&self.suppressed).cast(),
+            |original| original.identity as *const (),
+        )
+    }
+
+    /// Compiler-owned export of an authenticated final SOURCE header. The
+    /// producer must prove current declaration, complete synchronized retained
+    /// graph and emitted owning endpoint. Rust bounds alone grant no Java
+    /// SOURCE permission. Never write this exported view into its owner's base.
+    pub fn with_original_source_owner<T: std::any::Any + Send + Sync>(
+        mut self,
+        original: std::sync::Arc<T>,
+    ) -> Self {
+        let identity = std::sync::Arc::as_ptr(&original) as usize;
+        if let Some(previous) = &self.original_source_owner {
+            assert_eq!(previous.identity, identity, "compiler SOURCE Throwable original owner conflict");
+        }
+        self.original_source_owner = Some(JavaExceptionOriginalSourceOwner {
+            owner: std::sync::Arc::new(original),
+            identity,
+        });
+        self
+    }
+
+    /// Exact positive original-header query. Absence grants no Java subtype
+    /// nonmembership; checked recovery also needs its current target receipt.
+    /// T is the complete stored header type, e.g. Arc<Mutex<SourcePayload>>.
+    pub fn cloned_original_source_owner<T: Clone + std::any::Any>(&self) -> Option<T> {
+        self.original_source_owner.as_ref()?.owner.as_ref().downcast_ref::<T>().cloned()
     }
 
     pub fn new(class_name: &'static str, message: impl Into<JavaExceptionText>) -> JavaException {
@@ -76,6 +115,7 @@ impl JavaException {
             cause: cause.map(std::boxed::Box::new),
             suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
+            original_source_owner: None,
         }
     }
 
@@ -165,6 +205,7 @@ impl JavaException {
             cause: Some(std::boxed::Box::new(cause)),
             suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
+            original_source_owner: None,
         }
     }
 
@@ -224,7 +265,7 @@ impl JavaException {
     pub fn add_suppressed_result(&self, exception: JavaException) -> Result<(), JavaException> {
         // Self-suppression would also create an artificial strong self-cycle.
         // Validate it before acquiring the state lock or constructing an error.
-        if self == &exception {
+        if self == &exception || std::sync::Arc::ptr_eq(&self.suppressed, &exception.suppressed) {
             return Err(JavaException::new("IllegalArgumentException", "Self-suppression not permitted"));
         }
         self.suppressed.lock().expect("Java Throwable suppression mutex poisoned").push(exception);

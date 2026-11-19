@@ -1,0 +1,71 @@
+SOURCE THROWABLE STORAGE KERNEL CHECKPOINT — 2026-11-19
+
+Verified outcome
+The original Java and generated Rust storage probe agree on the retained raw
+list, its original SOURCE Group element, live map mutations in both directions,
+constructor/getter identity, removal through a getter and later helper writes.
+The final source/collection/header domains are genuinely synchronized from birth;
+no payload copy, local-to-Sync wrapper or generated Java/body rewrite is used.
+This establishes the bounded storage path needed by the CLI exception graph.
+SOURCE exception owner export, typed recovery and catch binding are NOT wired.
+
+General implementation
+- A separate sealed superclass selection is captured before preparation using
+  original javac TYPE ownership. Current full class headers, declaration census,
+  transitive SOURCE identities and actual emission are replayed. Only an exact
+  default java.base Throwable terminal activates the new owner storage demand.
+  Mutable exception facts, foreign/source shadows and missing TYPE authority
+  cannot supply it. Existing Spliterator ancestry products remain separate.
+- The existing joint source/provider solver applies that demand. Native raw
+  collection physical roots use their own exact TYPE-use receipt, including
+  parameter role/range; a receipt cannot migrate to another storage node.
+- A monotone stored-child pass propagates synchronized erased element domains
+  after raw schema installation and after later parent demand growth. Endpoints,
+  source slots and contract inventory use the same physical root query. Native
+  canonical-header and selected SOURCE retention checks remain independent.
+- Unchanged selected nominal types retain the entire solved physical tree.
+  Reprojecting every typed child was a regression: it erased literal null-map-key
+  evidence. Final code reprojects only when the authenticated raw schema changes
+  the root; typed per-use nullability survives. The existing CSV parity fixture
+  catches this and now passes again.
+- Completed SOURCE equals/header factories expose a genuine synchronized
+  endpoint using the same selected operations and captures. String ingress uses
+  its synchronized identity factory. Local/unproved SOURCE headers and missing
+  factories are declined; this grants no blanket Object/enum/numeric permission.
+- JavaException has an optional exact owning Arc header seam outside embedded
+  base/suppression state. Direct emitted-runtime tests verify owner lifetime,
+  causes/clones, wrong-type queries, self-suppression, Send/panic and final weak
+  release. No SOURCE compiler export invokes this seam yet.
+
+Current evidence
+Frozen source: .tmp/a774-source-throwable-typed-endpoint/source (3464 rows)
+SOURCE-ROWS SHA256:
+55bca6aa22050d0957171c5f0ce24a0cb034db860f930c1895e0f9e3f42cff51
+Main cargo check --lib --tests PASS59.27s; focused host build PASS89.79s.
+Kernel/authority/endpoint contracts16 PASS; exception lowering19 PASS.
+New storage/runtime checks2 PASS; previous native/SOURCE/reference behavior4 PASS.
+Targeted Numbers2, CSV3 and pinned RNG4 PASS. All standalone libtest hosts use
+RUST_MIN_STACK=8388608. Source, actual producer and host guards pass; all
+controlled children are terminal/reaped. Exact API0 Cargo roles/pins are in
+checkpoint PRODUCER-PINS.json, using its separate development-target.
+A773's related125 PASS is historical pre-endpoint-repair evidence, not relabeled
+as an A774 run. A771 compile failure, A772 raw-result failures and A773 CSV
+null-key regression remain preserved in their immutable evidence directories.
+
+Full goal and next work
+Full CLI acceptance remains ACTIVE/UNFULFILLED. Latest full27 measurement is
+historical A765: Rust24 (production/shared20,oracle4), invalid2/reachable-noop3.
+There is no new whole-CLI compile or parity claim here.
+Fresh original scoped Throwable closure in .tmp/a775-source-throwable-owner-entry
+passes Java and generation but still has5 Rust errors around owning SOURCE
+export/recovery and mixed native/SOURCE consumers. No new storage failure was
+exposed. Exact producer/fixture/tool guards pass and children are reaped.
+
+Next, publish authenticated final Arc/&Arc exports that retain originals and
+exclude payload-only SOURCE-to-Throwable exports at that strict boundary. Keep
+constructor native-base initialization, guard release and inherited/this owner
+routing correct. Recover exact concrete/closed-union variants, bind typed catches
+at entry across all control/finally paths, and preserve physical union casts.
+Plans: A772/OWNING-EXPORT-BOUNDARY.txt, TYPED-CATCH-RECOVERY-PLAN.txt and
+A771/OWNER-RECOVERY-PLAN.txt. Prove the unchanged full Throwable closure before
+another substantial full27 measurement. Husky remains unavailable; work is local.

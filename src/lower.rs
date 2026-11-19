@@ -5193,6 +5193,12 @@ fn source_object_equals_operation<'a>(ty:&'a TypeDecl,ctx:LowerCtx<'a>)->Option<
 /// executable. The call site has an ordinary hard Rust associated-function and
 /// JavaCanonicalObjectEquals trait witness, never a synthetic identity fallback.
 fn source_java_canonical_equals_factory_name(ty:&TypeDecl,program:&Program)->String{
+    source_java_canonical_reference_factory_name(ty,program,"__java_erased_reference_with_object_equals")
+}
+fn source_java_canonical_sync_equals_factory_name(ty:&TypeDecl,program:&Program)->String{
+    source_java_canonical_reference_factory_name(ty,program,"__java_sync_erased_reference_with_object_equals")
+}
+fn source_java_canonical_reference_factory_name(ty:&TypeDecl,program:&Program,base:&str)->String{
     let mut used=std::collections::HashSet::new();
     for member in &ty.members{match member{
         Member::Method(method)=>{let name=crate::java_signature::source_method_rust_name(method);used.insert(crate::java_naming::outer_handle_companion_name(&name));used.insert(name);},
@@ -5200,7 +5206,7 @@ fn source_java_canonical_equals_factory_name(ty:&TypeDecl,program:&Program)->Str
         _=>{},
     }}
     for inherited in crate::inherited_members::inherited_instance_method_refs_for_type(ty,program){let name=inherited.rust_name().to_owned();used.insert(crate::java_naming::outer_handle_companion_name(&name));used.insert(name);}
-    let base="__java_erased_reference_with_object_equals";let mut name=base.to_owned();let mut n=2;
+    let mut name=base.to_owned();let mut n=2;
     while used.contains(&name){name=format!("{base}_{n}");n+=1;}name
 }
 fn source_java_canonical_equals_factory_eligible(ty:&TypeDecl,ctx:LowerCtx<'_>)->bool{
@@ -5467,6 +5473,14 @@ fn source_java_object_equals_erasure_factory(
     let create = original_factory.create;
     let original_captures = original_factory.captures;
     let mut item=format!("impl JavaCanonicalObjectEquals for {} {{ fn java_canonical_object_equals_result(&self, other: Option<&JavaErasedValue>) -> Result<bool,JavaException> {{ {body} }} }}\nimpl {owner} {{\n    pub fn {factory}(original: {}) -> JavaErasedValue {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {create} }}\n}}",header.physical_header,header.physical_header);
+    // Publish the same selected operation/header product in its genuine
+    // synchronized domain. No local erased value is upgraded.
+    if header.placement.sync() {
+        let sync_factory=source_java_canonical_sync_equals_factory_name(ty,ctx.support_local_type_program);
+        let sync_create=create.strip_suffix(".local_view()")?;
+        item.push_str(&format!("\nimpl {owner} {{ pub fn {sync_factory}(original: {}) -> JavaSyncErasedReference {{ let operation_original = std::clone::Clone::clone(&original); {hash_capture} {original_captures} {sync_create} }} }}",header.physical_header));
+    }
+
     if ty.compiler_anonymous_origin.is_some(){
         item.push_str(&format!("\nimpl JavaAnonymousOriginalReference for {} {{ fn java_anonymous_original_reference(&self)->JavaErasedValue {{ {owner}::{factory}(std::clone::Clone::clone(self)) }} }}",header.physical_header));
         if header.placement.sync(){
@@ -155535,7 +155549,6 @@ fn lower_canonical_erased_reference_for_slot(
     if target.ownership != OwnershipShape::Owned
         || !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
         || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
-        || target.native_allocation.sync()
     {
         return None;
     }
@@ -155568,6 +155581,8 @@ fn lower_canonical_erased_reference_for_slot(
     } else { None };
     let native_integer = integer_header.is_some();
     let source_enum = source_enum_equals_header(&actual,ctx);
+    if target.native_allocation.sync() && (native_integer || source_enum) { return None; }
+
     let mut expected = integer_header;
     let mut synchronized = false;
     let mut object_equals_owner = None;
@@ -155602,9 +155617,13 @@ fn lower_canonical_erased_reference_for_slot(
         }
         expected = Some(rendered);
         synchronized = header.placement.sync();
+        if target.native_allocation.sync() && !header.placement.sync() { return None; }
         if source_java_canonical_equals_factory_eligible(source,ctx) {
-            object_equals_owner=Some((rust_use_name_for_source_type(source),source_java_canonical_equals_factory_name(source,ctx.support_local_type_program)));
-        }
+            let factory=if target.native_allocation.sync() {
+                source_java_canonical_sync_equals_factory_name(source,ctx.support_local_type_program)
+            } else { source_java_canonical_equals_factory_name(source,ctx.support_local_type_program) };
+            object_equals_owner=Some((rust_use_name_for_source_type(source),factory));
+        } else if target.native_allocation.sync() { return None; }
     }
     let value = lower_argument_for_explicit_slot(expr, env, Slot::Argument(owned), ctx);
     let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
@@ -155619,7 +155638,7 @@ fn lower_canonical_erased_reference_for_slot(
     let convert = |source: RustExpr| {
         if native_string {
             function_call_projection(
-                RustExpr::path(["JavaErasedValue", "from_java_string_with_object_equals"]),
+                RustExpr::path([if target.native_allocation.sync() { "JavaSyncErasedReference" } else { "JavaErasedValue" }, "from_java_string_with_object_equals"]),
                 vec![source],
             )
         } else if native_integer {

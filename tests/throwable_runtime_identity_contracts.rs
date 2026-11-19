@@ -14,7 +14,60 @@ mod throwable_runtime_probe {
     use translated::*;
     fn send_sync<T: Send + Sync>() {}
     fn id(value: &JavaException) -> usize { value.reference_identity() as usize }
+    struct SourceOwner { base: JavaException, value: i32 }
+    struct OtherOwner;
+    fn original_owner_seam() {
+        use std::sync::{Arc,Mutex};
+        let base=JavaException::new("Exception","source base");
+        let owner=Arc::new(Mutex::new(SourceOwner{base:base.clone(),value:7}));
+        let weak=Arc::downgrade(&owner);
+        let original_identity=Arc::as_ptr(&owner) as usize;
+        let exported={owner.lock().unwrap().base.clone()}.with_original_source_owner(owner.clone());
+        assert_eq!(id(&exported),original_identity);
+        assert!(base.cloned_original_source_owner::<Arc<Mutex<SourceOwner>>>().is_none(),"embedded base never points back to its SOURCE owner");
+        assert!(exported.cloned_original_source_owner::<Arc<Mutex<OtherOwner>>>().is_none(),"exact header type only");
+        assert!(exported.cloned_original_source_owner::<SourceOwnerMarker>().is_none());
+        let recovered=exported.cloned_original_source_owner::<Arc<Mutex<SourceOwner>>>().unwrap();
+        assert!(Arc::ptr_eq(&owner,&recovered));
+        recovered.lock().unwrap().value=23;
+        assert_eq!(owner.lock().unwrap().value,23,"recovery retains original mutable payload");
+        let repeated=base.clone().with_original_source_owner(owner.clone());
+        assert_eq!(repeated,exported,"separate exported views of same owner compare identical");
+        let alias=exported.clone();
+        let wrapper=JavaException::from_cause_constructor("Exception",Some(alias.clone()));
+        let cause=wrapper.get_cause().unwrap();
+        assert_eq!(id(&cause),original_identity);
+        assert_ne!(id(&wrapper),original_identity,"wrapper is a separate native birth");
+        assert!(Arc::ptr_eq(&owner,&cause.cloned_original_source_owner::<Arc<Mutex<SourceOwner>>>().unwrap()));
+        let suppressed=JavaException::new("Exception","source suppressed");
+        cause.add_suppressed(suppressed.clone());
+        assert_eq!(base.get_suppressed(),vec![Some(suppressed)]);
+        assert_eq!(base.add_suppressed_result(exported.clone()).unwrap_err().class_name(),"IllegalArgumentException","owner-free base recognizes its exported alias");
+        assert_eq!(exported.add_suppressed_result(base.clone()).unwrap_err().class_name(),"IllegalArgumentException");
+        assert_eq!(base.get_suppressed().len(),1,"self-suppression creates no owner back-edge");
+        let worker=std::thread::Builder::new().stack_size(8388608).spawn(move || {
+            let source=alias.cloned_original_source_owner::<Arc<Mutex<SourceOwner>>>().unwrap();
+            source.lock().unwrap().value=31;
+            alias
+        }).unwrap().join().unwrap();
+        assert_eq!(id(&worker),original_identity);
+        assert_eq!(owner.lock().unwrap().value,31);
+        let payload=worker.clone();
+        let panic=std::panic::catch_unwind(std::panic::AssertUnwindSafe(move ||std::panic::panic_any(payload))).unwrap_err();
+        let panicked=*panic.downcast::<JavaException>().unwrap();
+        assert_eq!(id(&panicked),original_identity);
+        assert!(panicked.cloned_original_source_owner::<Arc<Mutex<SourceOwner>>>().is_some());
+        drop(owner);drop(recovered);drop(exported);drop(repeated);drop(cause);drop(worker);drop(panicked);
+        assert!(weak.upgrade().is_some(),"wrapper cause keeps original owner alive");
+        let final_cause=wrapper.get_cause().unwrap();drop(wrapper);
+        assert!(weak.upgrade().is_some(),"cloned cause keeps original owner alive");
+        drop(final_cause);
+        assert!(weak.upgrade().is_none(),"exported cap releases owner; embedded base/core has no strong back-edge");
+        assert_eq!(base.get_suppressed().len(),1,"native state survives independently of source owner");
+    }
+    #[derive(Clone)] struct SourceOwnerMarker;
     pub fn run() {
+        original_owner_seam();
         send_sync::<JavaException>();
         let original=JavaException::new("Exception", "original");
         let identity=id(&original);

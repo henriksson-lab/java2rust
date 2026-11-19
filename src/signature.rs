@@ -1746,6 +1746,8 @@ pub struct SignatureConstraintState {
     array_root_queries: Arc<crate::source_array_query::Catalog>,
     original_storage_origins: HashMap<SignatureDependencyNode,crate::original_java_authority::OriginalTypeUseId>,
     verified_erased_positions: HashSet<(SignatureDependencyNode,Vec<usize>)>,
+    // Original-receipt-backed stored paths, activated only by an actual Sync parent demand.
+    raw_schema_stored_children: Arc<HashMap<SignatureDependencyNode, Vec<(Vec<usize>, Vec<usize>, bool)>>>,
     method_generic_bounds: HashMap<(MethodKey, usize), method_generic_bounds::MethodGenericBound>,
     method_generic_bound_edges: Vec<NativeCollectionStorageEdge>,
     field_java_types: HashMap<FieldKey, JavaType>,
@@ -1778,6 +1780,7 @@ impl PartialEq for SignatureConstraintState {
     fn eq(&self, other: &Self) -> bool {
         self.methods == other.methods
             && self.method_generic_bounds == other.method_generic_bounds
+            && self.raw_schema_stored_children == other.raw_schema_stored_children
             && self.constructors == other.constructors
             && self.fields == other.fields
             && self.field_initializer_locals == other.field_initializer_locals
@@ -2537,12 +2540,20 @@ fn solve_signatures_and_provider_storage_impl(
 ) -> ProfiledSignaturePlan {
     facts.invalidate_source_interface_projection_catalog();
     let mut requirements = BTreeMap::<String, crate::storage_strategy::StoragePlacement>::new();
+    let throwable_owners = crate::source_throwable_authority::plan(support_program, prepared, emission, facts);
     loop {
-        let solved = solve_signatures_with_source_protocol_context(
+        let mut solved = solve_signatures_with_source_protocol_context(
             program, representations, usage, facts, support_program, progress_sink, summaries, emission, prepared,
         );
+        solved.plan.native_contracts.source_throwable_owners = throwable_owners.clone();
         let inventory = &solved.plan.native_contracts;
         let mut grew = false;
+        for proof in &throwable_owners {
+            let current = requirements.entry(proof.owner().to_owned()).or_default();
+            let next = current.join(crate::storage_strategy::StoragePlacement::new(true, false, true));
+            grew |= next != *current;
+            *current = next;
+        }
         for provider in &inventory.source_spliterator_plans {
             let Some(requested)=provider.provider_storage_demand else {continue;};
             let Some(construction)=provider.flattened_state_base.as_ref() else {continue;};
@@ -3056,6 +3067,8 @@ fn collect_signature_constraints_with_optional_representations(
     seed_verified_raw_collection_declarations(program,facts,&mut constraints);
     array_factory_demands::seed(program,facts,&mut constraints);
     install_verified_erased_positions(program,facts,&mut constraints);
+    install_raw_schema_stored_child_paths(program, facts, &mut constraints);
+    propagate_raw_schema_stored_child_domains(&mut constraints, None);
     seed_native_spliterator_overrides(program, facts, usage, &mut constraints);
     seed_native_appendable_overrides(program, facts, &mut constraints);
     seed_native_sequence_slice_domains(program, facts, &mut constraints);
@@ -3400,7 +3413,7 @@ fn source_generic_allocation_slots(
         slots: &mut Vec<GenericAllocationSlot>,
     ) {
         let mut push = |node, java_ty: &JavaType, shadows: &[String], declaration| {
-            let physical=raw_schema_java_type(java_ty,collection_storage_node_constraints(constraints,&node).unwrap_or_default());
+            let physical=effective_native_storage_type(constraints, &node, java_ty);
             slots.push(GenericAllocationSlot {
                 node,
                 owner: ty.name.clone(),
@@ -5926,6 +5939,8 @@ fn apply_signature_propagation_sweep_with_stats(
             || propagate_collection_element_transfer_nullability(constraints, usage, scope),
         ) | record_signature_propagation_arm(&mut stats, "call_result_to_binding", || {
             propagate_call_result_constraints_to_bindings(constraints, usage, scope)
+        }) | record_signature_propagation_arm(&mut stats, "raw_schema_stored_child_domain", || {
+            propagate_raw_schema_stored_child_domains(constraints, scope)
         }) | record_signature_propagation_arm(
             &mut stats,
             "assigned_call_native_allocation",
@@ -9759,7 +9774,8 @@ fn propagate_native_collection_child_allocations(
                 if !placement.sync() { continue; }
                 let declared = constraints.method_allocation_slots.get(&endpoint.0)
                     .map(|slot| &slot.ty).unwrap_or(&endpoint.3);
-                if let Some(JavaType::Array(child)) = RustSlotShape::native_child_type_at_path(declared, &path)
+                let physical = effective_native_storage_type(constraints, &endpoint.0, declared);
+                if let Some(JavaType::Array(child)) = RustSlotShape::native_child_type_at_path(&physical, &path)
                     && is_erased_object_alias_type(&child)
                 {
                     let mut child_path = path;
@@ -14551,7 +14567,7 @@ fn native_contract_inventory(
     // constraint at child[1]. This demand belongs to a proven source header,
     // never to the native payload of an unrelated typed child.
     let physical_header_root = |node: &SignatureDependencyNode, root: &JavaType| {
-        let mut physical = RustSlotShape::for_storage(root.clone());
+        let mut physical = RustSlotShape::for_storage(effective_native_storage_type(constraints, node, root));
         for requirement in collection_storage_node_constraints(constraints, node).unwrap_or_default() {
             match requirement {
                 SignatureConstraint::RequiredNativeAllocation(placement) => physical.require_native_allocation_at(&[], *placement),
@@ -43743,6 +43759,82 @@ mod intrinsic_generic_storage_contracts {
     }
 }
 
+/// Physical native storage is declaration-local authority. Never borrow a
+/// different node's raw receipt, nor replace the original nominal Java IR.
+fn effective_native_storage_type(
+    state: &SignatureConstraintState, node: &SignatureDependencyNode, declared: &JavaType,
+) -> JavaType {
+    let mut selected = None;
+    for requirement in collection_storage_node_constraints(state, node).unwrap_or_default() {
+        let SignatureConstraint::RequiredRawCollectionSchema { receipt, nominal } = requirement else { continue; };
+        if state.original_storage_origins.get(node) != Some(receipt.type_use_origin()) { return declared.clone(); }
+        let mut shape = RustSlotShape::for_storage(declared.clone());
+        shape.retain_nominal_java_type(nominal);
+        let Ok(physical) = receipt.materialize(receipt.origin(), &shape) else { return declared.clone(); };
+        if selected.as_ref().is_some_and(|old| old != &physical.java_ty) { return declared.clone(); }
+        selected = Some(physical.java_ty);
+    }
+    selected.unwrap_or_else(|| declared.clone())
+}
+
+fn install_raw_schema_stored_child_paths(program: &Program, facts: &FactSet, state: &mut SignatureConstraintState) {
+    let effective = EffectiveFacts::new(facts);
+    let mut relations = HashMap::new();
+    for slot in source_generic_allocation_slots(program, state) {
+        if !collection_storage_node_constraints(state, &slot.node).unwrap_or_default().iter()
+            .any(|c| matches!(c, SignatureConstraint::RequiredRawCollectionSchema { .. })) { continue; }
+        let mut paths = Vec::new();
+        let mut work = vec![(effective_native_storage_type(state, &slot.node, &slot.ty), Vec::new())];
+        while let Some((parent, prefix)) = work.pop() {
+            let parent = optional_element_type(&parent).unwrap_or(parent);
+            if !matches!(parent, JavaType::Array(_)) && effective.retained_native_container_kind(&parent).is_none() { continue; }
+            if java_type_name(&parent).is_some_and(|name|
+                effective.external_rust_crate_mapping_pack_for_type(name).is_some()
+                    || facts.external_crate_type_mapping_for(name).is_some_and(|mapping|
+                        mapping.provenance != crate::facts::FactProvenance::BuiltinExternalModel)) { continue; }
+            // Container type arguments are stored values; SAM/Class/source
+            // type arguments cannot enter this worklist through this gate.
+            let count = if crate::stdlib::java_map_type_args(&parent).is_some() { 2 } else { 1 };
+            for index in 0..count {
+                let Some(child) = RustSlotShape::native_child_type_at_path(&parent, &[index]) else { continue; };
+                let mut path = prefix.clone(); path.push(index);
+                let erased = effective.native_erased_object_carrier(&child);
+                let retained = erased || matches!(child, JavaType::Array(_))
+                    || effective.retained_native_container_kind(&child).is_some()
+                    || effective.native_functional_carrier(&child).is_some()
+                    || effective.native_appendable_reference_carrier(&child);
+                if retained { paths.push((prefix.clone(), path.clone(), erased)); }
+                work.push((child, path));
+            }
+        }
+        if !paths.is_empty() { paths.sort(); paths.dedup(); relations.insert(slot.node, paths); }
+    }
+    state.raw_schema_stored_children = Arc::new(relations);
+}
+
+fn propagate_raw_schema_stored_child_domains(state: &mut SignatureConstraintState, scope: Option<SignatureMutationScope<'_>>) -> bool {
+    let mut pending = Vec::new();
+    for (node, paths) in state.raw_schema_stored_children.iter() {
+        let requirements = collection_storage_node_constraints(state, node).unwrap_or_default();
+        for (parent, child, erased) in paths {
+            let sync = requirements.iter().any(|c| match c {
+                SignatureConstraint::RequiredNativeAllocation(p) => parent.is_empty() && p.sync(),
+                SignatureConstraint::RequiredNestedNativeAllocation { path, placement } => path == parent && placement.sync(),
+                _ => false,
+            });
+            if !sync { continue; }
+            pending.push((node.clone(), native_allocation_requirement(child.clone(),
+                crate::storage_strategy::StoragePlacement::new(true, true, true))));
+            if *erased && state.verified_erased_positions.contains(&(node.clone(), child.clone())) {
+                pending.push((node.clone(), SignatureConstraint::RequiredCanonicalErasedHeaderAt(child.clone())));
+            }
+        }
+    }
+    let mut changed = false;
+    for (node, requirement) in pending { changed |= add_collection_storage_constraint_scoped(state, &node, requirement, scope); }
+    changed
+}
+
 fn raw_schema_java_type(java_ty:&JavaType,constraints:&[SignatureConstraint])->JavaType {
     constraints.iter().find_map(|constraint|if let SignatureConstraint::RequiredRawCollectionSchema{receipt,nominal}=constraint {let mut shape=RustSlotShape::for_storage(java_ty.clone());shape.retain_nominal_java_type(nominal);receipt.materialize(receipt.origin(),&shape).ok().map(|shape|shape.java_ty)}else{None}).unwrap_or_else(||java_ty.clone())
 }
@@ -45742,3 +45834,7 @@ mod native_iterator_schema_contracts;
 #[cfg(test)]
 #[path = "signature_source_producer_allocation_tests.rs"]
 mod source_producer_allocation_contracts;
+
+#[cfg(test)]
+#[path = "signature_raw_stored_child_tests.rs"]
+mod raw_stored_child_domain_contracts;

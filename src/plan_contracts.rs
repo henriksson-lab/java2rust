@@ -42,6 +42,9 @@ pub(crate) struct SourceObjectQueryHeaderRequirement {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NativeContractInventory {
+    /// Sealed original TYPE ancestry, kept separate from final owning header
+    /// and native transfer permissions. A demand never proves Send by itself.
+    pub source_throwable_owners: Vec<crate::source_throwable_authority::SourceThrowableAncestryProof>,
     pub generic_edges: Arc<Vec<GenericAllocationEdge>>,
     pub initializer_edges: Vec<(SignatureDependencyNode, SignatureDependencyNode)>,
     pub requirements: Vec<NativeRequirement>,
