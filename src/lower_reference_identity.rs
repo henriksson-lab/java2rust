@@ -1,0 +1,325 @@
+//! Reference operators consume retained physical headers, independently of Java T.
+//! Every read completes and releases its field loan before the next Java read.
+use super::*;
+
+#[derive(Clone)]
+enum Retain {
+    Header {
+        owned: RustSlotShape,
+        header: RustType,
+        text: bool,
+    },
+    Producer {
+        actual: RustSlotShape,
+        method: String,
+    },
+    Legacy {
+        loan: RustSlotShape,
+    },
+}
+
+fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain> {
+    if !matches!(
+        actual.ownership,
+        OwnershipShape::Owned | OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow
+    ) {
+        return None;
+    }
+    // An external mapping owns its reference protocol, even if its selected
+    // Rust type happens to look like a built-in header or Arc.
+    let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+    if concrete_java_type_name(
+        &actual
+            .optional_element_type()
+            .unwrap_or_else(|| actual.java_ty.clone()),
+    )
+    .is_some_and(|name| {
+        effective
+            .external_rust_crate_mapping_pack_for_type(name)
+            .is_some()
+            || effective.external_crate_rust_type_name_for(name).is_some()
+            || crate::native_jdk_string::replacement_backend_selected(name, &effective)
+    }) {
+        return None;
+    }
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    owned.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    let physical =
+        rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let nullable = actual.optional_element_type().is_some();
+    let header = match (&physical, nullable) {
+        (RustType::Option(inner), true) => inner.as_ref().clone(),
+        (_, false) => physical.clone(),
+        _ => return None,
+    };
+    if let Some(invocation) =
+        crate::source_callbacks::source_producer_original_reference_invocation_recipe_for_slot(
+            actual,
+            ctx.support_local_type_program,
+            ctx.facts,
+            ctx.representations,
+            ctx.signatures,
+        )
+    {
+        // The certified vtable operation returns a LOCAL original-reference
+        // view even for an owning synchronized producer. This comparison
+        // never requests a synchronized destination or upgrades that view.
+        if ctx
+            .source_emission
+            .contains_declaration(invocation.original.producer.declaration.declaration())
+        {
+            return Some(Retain::Producer {
+                actual: actual.clone(),
+                method: invocation.original.method_name,
+            });
+        }
+        return None;
+    }
+    let canonical = crate::erased_reference_storage::canonical_header_slot(actual, ctx.facts)
+        && native_object_erasure_uses_default_backend(&actual.java_ty, ctx)
+        && matches!(&header, RustType::Named(name) if matches!(name.as_str(), "JavaErasedValue" | "JavaSyncErasedReference"));
+    if !canonical
+        && native_object_erasure_uses_default_backend(&actual.java_ty, ctx)
+        && matches!(&header, RustType::Generic { base, args } if base == "Box" && args == &[RustType::DynTrait("std::any::Any".into())])
+    {
+        let mut loan = actual.clone();
+        loan.ownership = OwnershipShape::SharedBorrow;
+        loan.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+        let reference = RustType::Ref {
+            mutable: false,
+            lifetime: None,
+            inner: Box::new(header.clone()),
+        };
+        let expected = if nullable {
+            RustType::Option(Box::new(reference))
+        } else {
+            reference
+        };
+        if rust_type_for_slot_with_facts_and_representations(&loan, ctx.facts, ctx.representations)
+            == expected
+        {
+            return Some(Retain::Legacy { loan });
+        }
+        return None;
+    }
+    let text = native_text_identity_header_name(actual, ctx).is_some();
+    let boxed = boxed_identity_operand_plan(actual, ctx).is_some();
+    let source_shared = concrete_java_type_name(
+        &actual
+            .optional_element_type()
+            .unwrap_or_else(|| actual.java_ty.clone()),
+    )
+    .is_some_and(|name| {
+        crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
+    }) && rust_type_is_top_level_shared_handle(&header);
+    if !(canonical
+        || text
+        || boxed
+        || source_shared
+        || source_class_views::identity_capability(actual, ctx)
+        || owning_reference_array_identity_header(actual, ctx)
+        || reference_identity_enum_carrier(actual, ctx))
+    {
+        return None;
+    }
+    // Owning projection is not sufficient: the actual slot must carry that
+    // same header (or its loan), never a mutex payload or nominal T witness.
+    let actual_type =
+        rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations);
+    let expected_loan = RustType::Ref {
+        mutable: actual.ownership == OwnershipShape::MutableBorrow,
+        lifetime: None,
+        inner: Box::new(header.clone()),
+    };
+    let loan_type = if nullable {
+        RustType::Option(Box::new(expected_loan.clone()))
+    } else {
+        expected_loan
+    };
+    let matches = match actual.ownership {
+        OwnershipShape::Owned => actual_type == physical,
+        _ => {
+            actual_type == loan_type
+                || nullable
+                    && actual_type
+                        == RustType::Ref {
+                            mutable: actual.ownership == OwnershipShape::MutableBorrow,
+                            lifetime: None,
+                            inner: Box::new(physical.clone()),
+                        }
+        }
+    };
+    matches.then_some(Retain::Header {
+        owned,
+        header,
+        text,
+    })
+}
+
+fn snapshot(
+    expr: &Expr,
+    retain: &Retain,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> RustExpr {
+    if let Retain::Legacy { loan } = retain {
+        let value = lower_expr_for_slot_with_refinements(
+            expr,
+            env,
+            argument_slot(loan.clone()),
+            ctx,
+            refinements,
+        );
+        let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+        let copy = |value| {
+            receiver_method_call_projection_exact(function_call_projection(
+            RustExpr::path(["java_try_retain_reference_identity"]),
+            vec![receiver_method_call_projection_exact(value, "as_ref", vec![])],
+        ), "expect", vec![RustExpr::Literal("\"unsupported Java reference identity: Object has no retained original reference\"".into())])
+        };
+        let retained = if loan.optional_element_type().is_some() {
+            receiver_method_call_projection_exact(
+                value,
+                "map",
+                vec![single_untyped_closure_expr(
+                    "__java_identity_object",
+                    copy(RustExpr::Var("__java_identity_object".into())),
+                )],
+            )
+        } else {
+            option_some_projection(copy(value))
+        };
+        return RustExpr::Block {
+            stmts: vec![ordered_assignment_let_stmt(
+                "__java_reference_snapshot",
+                retained,
+            )],
+            tail: Some(Box::new(RustExpr::Var("__java_reference_snapshot".into()))),
+        };
+    }
+    let (actual, method) = match retain {
+        Retain::Header { owned, .. } => (owned, None),
+        Retain::Producer { actual, method } => (actual, Some(method)),
+        Retain::Legacy { .. } => unreachable!(),
+    };
+    let value = if matches!(retain, Retain::Header { text: true, .. })
+        && native_string_identity_header(actual, ctx)
+    {
+        lower_owned_native_string_reference_value(expr, actual, env, ctx, refinements).0
+    } else {
+        lower_expr_for_slot_with_refinements(
+            expr,
+            env,
+            Slot::Assignment(actual.clone()),
+            ctx,
+            refinements,
+        )
+    };
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let retain_one = |reference: RustExpr| match retain {
+        Retain::Header { header, .. } => function_call_projection(
+            RustExpr::TraitAssociatedPath {
+                ty: header.clone(),
+                trait_name: "std::clone::Clone".into(),
+                member: "clone".into(),
+            },
+            vec![reference],
+        ),
+        Retain::Producer { .. } => {
+            receiver_method_call_projection_exact(reference, method.unwrap(), vec![])
+        }
+        Retain::Legacy { .. } => unreachable!(),
+    };
+    let nullable = actual.optional_element_type().is_some();
+    let copied = if nullable {
+        receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(value, "as_ref", vec![]),
+            "map",
+            vec![single_untyped_closure_expr(
+                "__java_identity_header",
+                retain_one(RustExpr::Var("__java_identity_header".into())),
+            )],
+        )
+    } else {
+        option_some_projection(retain_one(force_shared_borrow_projection(value)))
+    };
+    RustExpr::Block {
+        stmts: vec![ordered_assignment_let_stmt(
+            "__java_reference_snapshot",
+            copied,
+        )],
+        tail: Some(Box::new(RustExpr::Var("__java_reference_snapshot".into()))),
+    }
+}
+
+pub(super) fn lower(
+    op: BinaryOp,
+    left: &Expr,
+    right: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<RustExpr> {
+    if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+        return None;
+    }
+    let left_null = matches!(left, Expr::Literal(Literal::Null));
+    let right_null = matches!(right, Expr::Literal(Literal::Null));
+    // Null comparisons retain the peer too: its read can throw or reenter.
+    let left_plan = (!left_null)
+        .then(|| plan(&physical_call_value_shape(left, env, ctx), env, ctx))
+        .flatten();
+    let right_plan = (!right_null)
+        .then(|| plan(&physical_call_value_shape(right, env, ctx), env, ctx))
+        .flatten();
+    if !left_null && left_plan.is_none() || !right_null && right_plan.is_none() {
+        return None;
+    }
+    if left_null && right_null {
+        return Some(RustExpr::Literal((op == BinaryOp::Eq).to_string()));
+    }
+    let null = || RustExpr::Block {
+        stmts: vec![RustStmt::Let {
+            mutable: false,
+            name: "__java_null_reference".into(),
+            ty: Some(RustType::Option(Box::new(RustType::Named(
+                "JavaErasedValue".into(),
+            )))),
+            value: Some(RustExpr::Var("None".into())),
+        }],
+        tail: Some(Box::new(RustExpr::Var("__java_null_reference".into()))),
+    };
+    let left = left_plan
+        .as_ref()
+        .map(|p| snapshot(left, p, env, ctx, refinements))
+        .unwrap_or_else(null);
+    let right = right_plan
+        .as_ref()
+        .map(|p| snapshot(right, p, env, ctx, refinements))
+        .unwrap_or_else(null);
+    let comparison =
+        crate::coercion::staged_instance_call_projection(left, vec![right], |left, right| {
+            let equal = function_call_projection(
+                RustExpr::path(["java_reference_equals"]),
+                vec![
+                    receiver_method_call_projection_exact(left, "as_ref", vec![]),
+                    receiver_method_call_projection_exact(right[0].clone(), "as_ref", vec![]),
+                ],
+            );
+            if op == BinaryOp::Ne {
+                logical_not_projection(equal)
+            } else {
+                equal
+            }
+        });
+    let comparison = crate::runtime_support::RuntimeNeeds::one(
+        crate::runtime_support::RuntimeNeed::ErasedObjectCore,
+    ).preserve(comparison);
+    Some(RustExpr::shaped(RustExprShape::PlainValue, comparison))
+}
+
+#[cfg(test)]
+#[path = "lower_reference_identity_tests.rs"]
+mod contracts;

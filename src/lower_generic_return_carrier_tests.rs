@@ -3,6 +3,12 @@
 use super::*;
 
 pub(super) fn prepared(source:&str)->LowerCtx<'static>{
+    prepared_with_facts(source, &FactSet::default())
+}
+
+/// Preserve the default harness while allowing callers to supply authenticated
+/// original-source capabilities before resolution, analysis and signature solve.
+pub(super) fn prepared_with_facts(source:&str, supplied:&FactSet)->LowerCtx<'static>{
     let mut parsed=crate::parser::parse_java_source(source);
     assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
     let receipt=crate::original_string_type_binding::bind_raw_units_with_receipt(&mut[(&mut parsed.program,source)]).unwrap();
@@ -12,7 +18,7 @@ pub(super) fn prepared(source:&str)->LowerCtx<'static>{
     crate::resolve::normalize_native_optional_units(&mut[&mut parsed.program]);
     let owned=receipt.seal_prepared(&parsed.program,&[&parsed.program],crate::original_string_type_binding::PreparedNamespaceMerge::PrimaryInput).unwrap();
     let symbols=crate::resolve::source_symbols_from_prepared_original_types(&parsed.program,owned).unwrap();
-    let external=crate::effective_external_facts_with_stdlib(&FactSet::default(),None);
+    let external=crate::effective_external_facts_with_stdlib(supplied,None);
     let resolved=crate::resolve::resolve_prepared_program_with_source_symbols_and_facts(&parsed.program,crate::diagnostics::DiagnosticBag::new(),&symbols,&external);
     assert!(!resolved.diagnostics.has_errors(),"{:?}",resolved.diagnostics);
     let mut semantic=crate::semantic_analysis::analyze_program_with_config(&resolved.program,&resolved.facts,&external,crate::semantic_analysis_config_from_facts(&external));
@@ -30,6 +36,30 @@ pub(super) fn prepared(source:&str)->LowerCtx<'static>{
         signatures:Box::leak(Box::new(signatures)),source_emission:Box::leak(Box::new(std::sync::Arc::new(emission))),
         liveness:Box::leak(Box::new(crate::liveness::LivenessAnalysis::for_body(method.body.as_ref().unwrap()))),..tests::lower_test_ctx_with_facts(FactSet::default())}
 }
+/// Mint original Object and raw-collection authority from this exact Java
+/// source unit. Nothing is injected into the solved context afterwards.
+pub(super) fn prepared_with_original_facts(source:&str)->LowerCtx<'static>{
+    use crate::original_java_authority::{OriginalEncoding,OwnedOriginalAnalysisRequest,VerifiedOriginalEnvironment};
+    let parsed=crate::parser::parse_java_source(source);
+    assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+    let root=std::env::temp_dir().join(format!("java2rust-physical-identity-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();
+    // All fixtures in this harness use package-private owner P. One exact unit
+    // contains all support interfaces/classes, just like the prepared parser.
+    let file=root.join("P.java");std::fs::write(&file,source).unwrap();
+    let environment=std::sync::Arc::new(VerifiedOriginalEnvironment::analyze(&OwnedOriginalAnalysisRequest{
+        jdk_home:"/usr/lib/jvm/java-19-openjdk-amd64".into(),source_files:vec![file.clone()],encoding:OriginalEncoding::Utf8,workspace:root.join("analysis"),
+    }).unwrap());
+    let mut facts=FactSet::default();
+    facts.java_string_identity_representation=true;
+    facts.original_object_equals_context=Some(environment.object_equals_context(&[(file.clone(),&parsed)]).unwrap());
+    facts.original_object_hash_context=Some(environment.object_hash_context(&[(file.clone(),&parsed)]).unwrap());
+    facts.original_raw_collection_context=Some(environment.raw_collection_context(&[(file,&parsed)]).unwrap());
+    let prepared=prepared_with_facts(source,&facts);
+    std::fs::remove_dir_all(root).unwrap();
+    prepared
+}
+
 fn input(ctx:LowerCtx<'static>)->(&'static Expr,ShapeEnv){
     let owner=ctx.program.types.iter().find(|t|t.name=="P").unwrap();let method=ctx.current_method_decl.unwrap();
     let signature=ctx.signatures.required_method_signature(owner,method);

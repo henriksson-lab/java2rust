@@ -5224,6 +5224,44 @@ fn source_producer_bridge_canonical_factory(
         || target.native_allocation.sync()
         || !matches!(target.ownership, OwnershipShape::Owned)
     { return None; }
+    // A SAM's successful native String result has its own original header
+    // factory. It is independent of the SOURCE object that implements the SAM.
+    // Consume the actual canonical destination; do not normalize its dispatch
+    // into an array-element slot to manufacture a different receipt.
+    if native_string_erasure_actual_header_supported(actual, ctx, false) {
+        // The producer recipe retains its logical SAM result binder in
+        // nominal_java_ty. Destination authority comes from its actual
+        // canonical Object slot and physical header, never rewriting that
+        // logical metadata to satisfy an array's distinct ingress contract.
+        if !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
+            || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
+            || native_string_array_type_is_in_scope_parameter(&target.java_ty, ctx)
+            || !target.nested_native_allocations.is_empty() || !target.nested_collection_views.is_empty()
+            || target.erased_reference_storage.has_nested()
+            || (actual.optional_element_type().is_some() && target.optional_element_type().is_none())
+        { return None; }
+        let mut output = target.clone();
+        output.java_ty = crate::types::without_nullable(&output.java_ty).clone();
+        if !matches!(rust_type_for_slot_with_facts_and_representations(
+            &output, ctx.facts, ctx.representations,
+        ), RustType::Named(name) if name == "JavaErasedValue") { return None; }
+        let factory = "JavaErasedValue::from_java_string_with_object_equals";
+        return match actual.ownership {
+            OwnershipShape::Owned => Some(factory.into()),
+            OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow => {
+                // The shared shape proof established an exact JavaString
+                // header loan (including Payload-role native header loans).
+                // Option/Result shells are handled by the caller's adapter.
+                let mut payload = actual.clone();
+                payload.java_ty = crate::types::without_nullable(&payload.java_ty).clone();
+                let ty = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
+                    &payload, ctx.facts, ctx.representations,
+                ));
+                Some(format!("(|__java_original_header: {ty}| {factory}(<JavaString as std::clone::Clone>::clone(&*__java_original_header)))"))
+            }
+            _ => None,
+        };
+    }
     let java = crate::types::without_nullable(&actual.java_ty);
     let JavaType::Named { name, .. } = java else { return None; };
     if java_type_is_in_scope_type_parameter(java, ctx) { return None; }
@@ -47629,6 +47667,9 @@ fn lower_binary_expr(
             return identity;
         }
         if let Some(identity) = lower_appendable_reference_identity(op, left, &left_shape, right, &right_shape, env, ctx, refinements) {
+            return identity;
+        }
+        if let Some(identity) = reference_identity::lower(op, left, right, env, ctx, refinements) {
             return identity;
         }
         if let Some(identity) = lower_generic_reference_identity(
@@ -93223,13 +93264,16 @@ fn native_platform_object_upcast_operand<'a>(mut expr: &'a Expr, env: &ShapeEnv,
     expr
 }
 
-fn native_string_array_element_erasure_for_shapes(
-    expr: &Expr, actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
-) -> Option<NativeStringArrayElementErasurePlan> {
+// Shared native-owner/backend and exact physical-header proof. Each consumer
+// separately admits its actual destination dispatch/layout; this proof does
+// not rewrite the requested slot or grant SOURCE emitter authority.
+fn native_string_erasure_actual_header_supported(
+    actual: &RustSlotShape, ctx: LowerCtx,
+    intrinsic_literal_owner: bool,
+) -> bool {
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
-    let literal = matches!(expr, Expr::Literal(Literal::String(_) | Literal::StringUtf16(_)));
     let base = actual.optional_element_type().unwrap_or_else(|| actual.java_ty.clone());
-    let native_string = crate::native_jdk_string::intrinsic_literal_owner(expr).is_some()
+    let native_string = intrinsic_literal_owner
         || (crate::native_jdk_string::slot_owner(actual, &effective).is_some()
             && (!native_string_array_type_is_in_scope_parameter(&base, ctx)
                 || actual.nominal_java_ty.as_ref().is_some_and(|nominal| {
@@ -93245,7 +93289,34 @@ fn native_string_array_element_erasure_for_shapes(
             ty != &JavaType::String && !matches!(ty, JavaType::Named { name, args }
                 if name == "java.lang.String" && args.is_empty())
         })
-        || target.ownership != OwnershipShape::Owned || target.dispatch != DispatchShape::ErasedObject
+
+    { return false; }
+    let mut owned = actual.clone();
+    owned.ownership = OwnershipShape::Owned;
+    let owned_rust = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let payload = match &owned_rust { RustType::Option(inner) => inner.as_ref(), ty => ty };
+    if !matches!(payload, RustType::Named(name) if name == "JavaString") { return false; }
+    let physical = rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations);
+    fn header_loan(actual: &RustType, owned: &RustType) -> bool {
+        actual == owned || matches!(actual, RustType::Ref { inner, .. } if inner.as_ref() == owned)
+            || matches!((actual, owned), (RustType::Option(a), RustType::Option(b)) if header_loan(a, b))
+    }
+    // JavaString itself is the owning identity header, including a Native
+    // Payload-role loan. Exact physical header proof excludes str/UTF16 views;
+    // unlike source payload T, no Carrier role is needed to copy this header.
+    if !header_loan(&physical, &owned_rust) { return false; }
+    true
+}
+
+fn native_string_array_element_erasure_for_shapes(
+    expr: &Expr, actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
+) -> Option<NativeStringArrayElementErasurePlan> {
+    // Preserve the array consumer's existing dispatch and intrinsic-literal
+    // admission. Native producer results use only the selected slot owner.
+    if target.dispatch != DispatchShape::ErasedObject
+        || !native_string_erasure_actual_header_supported(actual, ctx,
+            crate::native_jdk_string::intrinsic_literal_owner(expr).is_some())
+        || target.ownership != OwnershipShape::Owned
         || !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
         || !native_object_erasure_uses_default_backend(&target.java_ty, ctx)
         || native_string_array_type_is_in_scope_parameter(&target.java_ty, ctx)
@@ -93256,20 +93327,7 @@ fn native_string_array_element_erasure_for_shapes(
         || target.erased_reference_storage.has_nested()
         || (actual.optional_element_type().is_some() && target.optional_element_type().is_none())
     { return None; }
-    let mut owned = actual.clone();
-    owned.ownership = OwnershipShape::Owned;
-    let owned_rust = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
-    let payload = match &owned_rust { RustType::Option(inner) => inner.as_ref(), ty => ty };
-    if !matches!(payload, RustType::Named(name) if name == "JavaString") { return None; }
-    let physical = rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations);
-    fn header_loan(actual: &RustType, owned: &RustType) -> bool {
-        actual == owned || matches!(actual, RustType::Ref { inner, .. } if inner.as_ref() == owned)
-            || matches!((actual, owned), (RustType::Option(a), RustType::Option(b)) if header_loan(a, b))
-    }
-    // JavaString itself is the owning identity header, including a Native
-    // Payload-role loan. Exact physical header proof excludes str/UTF16 views;
-    // unlike source payload T, no Carrier role is needed to copy this header.
-    if !header_loan(&physical, &owned_rust) { return None; }
+    let literal = matches!(expr, Expr::Literal(Literal::String(_) | Literal::StringUtf16(_)));
     Some(NativeStringArrayElementErasurePlan { actual: actual.clone(), target: target.clone(), literal })
 }
 
@@ -156661,3 +156719,10 @@ mod canonical_concat_boundary_contracts {
         assert!(!rust.contains("compile_error!"),"{rust}");
     }
 }
+
+#[path = "lower_reference_identity.rs"]
+mod reference_identity;
+
+#[cfg(test)]
+#[path = "lower_native_string_producer_result_tests.rs"]
+mod native_string_producer_result_contracts;

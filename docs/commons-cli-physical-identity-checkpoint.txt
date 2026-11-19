@@ -1,0 +1,63 @@
+PHYSICAL REFERENCE IDENTITY CHECKPOINT — 2026-11-19
+
+General translator/runtime fixes retain each operand's original owning header
+through heterogeneous Java reference comparisons. Operands evaluate once in
+left-to-right order; field loans end before the right operand runs. Nulls,
+throwing operands, mutable aliases and distinct equal-looking objects retain
+Java behavior. SOURCE interfaces use their authenticated original-reference
+operation. Unknown legacy Any and opaque erased values receive no invented
+identity. Throwable identity remains outside this batch.
+
+Native String SOURCE-producer results now cross the canonical erased-reference
+boundary using the actual physical header proof while preserving logical SAM
+result types and nullable/Result mapping. Runtime retention uses one shared
+inventory for the six boxed numeric headers and two Number views, preserving
+existing clone, identity, Class and equals capabilities without unboxing.
+
+Fresh full CLI evidence
+Frozen source: .tmp/a765-cli-identity-numeric-preservation/source (3455 rows)
+SOURCE-ROWS SHA256:
+934267fa4bc277c791f95c9da8bf13951efa18c3cc5b9e7842e31bb167be738a
+Actual optimized CLI SHA256:
+79923ae3c67a21b7bfb46c775cc8fd50fb239514e184efa7a4bc8ae99e4640da
+Actual regular rlib SHA256:
+d04bdad8ceb262bdd211cff1dc99d5bc70ade7803c09918b0cccac25c2f77e50
+These artifacts live under the frozen checkpoint's normal-target/debug.
+
+All27 Java inputs match A761 exactly. All generate and parse; unsupported
+constructs and stubbed constants remain zero. Rust errors fall28 to24:
+20 production/shared-support errors remain, plus4 oracle Throwable errors.
+Exactly4 targeted oracle errors disappear; every remaining diagnostic matches
+A761 by owner, message and location. Independent reviews agree; producer,
+source, input and tool guards pass; controlled children are terminal/reaped.
+Invalid-pattern files2 and reachable no-op facade call sites3 remain.
+The whole CLI crate still fails compilation; full CLI parity is unverified.
+
+Verification
+Main cargo check --lib --tests PASS59.56s with3455 inputs guarded.
+New focused contracts17 PASS; related preservation35 PASS.
+Original Java and generated Rust physical-identity fixture PASS in both normal
+and attributed standalone modes. Previous producer/header/map behavior7 PASS.
+Affected Numbers2, CSV3 and pinned RNG4 PASS. All standalone libtest hosts use
+RUST_MIN_STACK=8388608. Source and producer guards pass for these checks.
+Detailed receipts: checkpoint RESULT.json and each *-r1/RESULT.json.
+A762/A763/A764 exploratory failures and the A763 source-guard race are preserved
+as historical evidence; they are not relabeled as current passes.
+
+Next architectural gate
+SOURCE Throwable conversion currently discards the original owner; native
+JavaException has no stable Java allocation identity or shared suppression
+state. Typed ParseException recovery also needs an authenticated original
+subtype header. A local Rc cannot be hidden inside the Send exception ABI.
+The actual six-variant CLI closure includes live raw lists and OptionGroup
+maps; source class Sync placement alone does not solve nested native storage.
+Before implementing, prove complete birth/alias/constructor/getter/throw/cause
+flow on the existing hardest-case fixture, preserving aliases and rejecting
+unproved local ingress. Use existing storage/provider fixpoints if sound;
+otherwise explicitly scope a local/Sync exception ABI redesign.
+Architecture plans and original-Java fixture:
+.tmp/a761-cli-original-header-boundary-captures/NEXT-THROWABLE-DOMAIN-AUDIT.txt
+.tmp/a761-cli-original-header-boundary-captures/throwable-closure-probe
+No Throwable candidate or Rust parity pass is claimed by this checkpoint.
+Full CLI goal remains ACTIVE and UNFULFILLED. Husky is unavailable; all checks
+above ran locally using JDK19, Cargo and the existing offline cache.

@@ -17632,6 +17632,14 @@ fn native_boxed_number_runtime_types() -> [&'static str; 6] {
     ["JavaBoxedByte", "JavaBoxedShort", "JavaBoxedInteger", "JavaBoxedLong", "JavaBoxedFloat", "JavaBoxedDouble"]
 }
 
+/// Exact native owning reference endpoints already admitted by erased
+/// identity/copy/class dispatch. Retention must use this same inventory;
+/// numeric value conversion never substitutes for cloning an original header.
+fn native_number_reference_runtime_types() -> impl Iterator<Item = &'static str> {
+    native_boxed_number_runtime_types().into_iter()
+        .chain(["JavaLocalNumber", "JavaSyncNumber"])
+}
+
 pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts_and_representations(
     programs: &[&Program],
     source_downcast_programs: &[&Program],
@@ -17701,6 +17709,14 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
             representations,
             true,
         );
+    let source_identity_retain_downcasts = source_erased_object_reference_types(
+        source_downcast_programs, facts, representations,
+    ).into_iter().chain(native_number_reference_runtime_types().map(str::to_owned)).map(|rust_type| format!(
+        "    if let Some(original) = value.downcast_ref::<{rust_type}>() {{ return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(std::clone::Clone::clone(original)), JavaReferenceIdentity::java_reference_identity(original))); }}"
+    )).collect::<Vec<_>>().join("\n");
+    let string_identity_retain_downcast = if facts.java_string_identity_representation {
+        "    if let Some(original) = value.downcast_ref::<JavaString>() { return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(<JavaString as std::clone::Clone>::clone(original)), JavaReferenceIdentity::java_reference_identity(original))); }"
+    } else { "" };
     let mut source_equals_downcasts =
         source_erased_object_equals_downcasts(source_downcast_programs, facts, representations, equals_emissions);
     let mut source_class_downcasts =
@@ -17737,9 +17753,7 @@ impl JavaErasedOptionalDisplayElement for {ty} {{
             source_to_string_result_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ let original = value.number_original_reference(); return Some(java_erased_any_object_string_result(original.as_ref())); }}"));
         }
     }
-    for ty in numeric_types.iter().copied().chain(
-        (!numeric_types.is_empty()).then_some(["JavaLocalNumber", "JavaSyncNumber"]).into_iter().flatten(),
-    ) {
+    for ty in native_number_reference_runtime_types() {
         source_clone_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Box::new(value.clone()); }}"));
         source_identity_downcasts.push_str(&format!("\n    if let Some(value) = self.downcast_ref::<{ty}>() {{ return value.java_reference_identity(); }}"));
         source_optional_identity_downcasts.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(value.java_reference_identity()); }}"));
@@ -18232,6 +18246,71 @@ pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<J
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
 {sync_sequence_headers}
 {anonymous_sync_headers}
+    None
+}}
+
+/// A pure identity read must keep the original Java allocation alive while
+/// the other operand is evaluated. This is an owning transport snapshot, not
+/// a new Java object/header or a permission to invoke Object operations.
+pub struct JavaReferenceIdentitySnapshot {{
+    _owner: Box<dyn std::any::Any>,
+    identity: *const (),
+}}
+impl JavaReferenceIdentitySnapshot {{
+    fn __from_retained(owner: Box<dyn std::any::Any>, identity: *const ()) -> Self {{
+        Self {{ _owner: owner, identity }}
+    }}
+}}
+impl JavaReferenceIdentity for JavaReferenceIdentitySnapshot {{
+    fn java_reference_identity(&self) -> *const () {{ self.identity }}
+}}
+/// None explicitly declines an unrecognized payload. In particular, scalar
+/// Clone or text equality never establishes a Java allocation to retain.
+pub fn java_try_retain_reference_identity(mut value: &dyn std::any::Any) -> Option<JavaReferenceIdentitySnapshot> {{
+    loop {{
+        if let Some(original) = value.downcast_ref::<JavaErasedValue>() {{
+            // Opaque storage has a Rust allocation identity as a compatibility
+            // fallback. Only an original Java-reference receipt authorizes
+            // retention here; never publish that storage fallback as Java ==.
+            let identity = original.reference_identity? as *const ();
+            return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original.clone()), identity));
+        }}
+        if let Some(original) = value.downcast_ref::<JavaSyncErasedReference>() {{
+            let identity = original.reference_identity? as *const ();
+            return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original.clone()), identity));
+        }}
+        if let Some(inner) = java_erased_reference_transport_inner(value) {{ value = inner; continue; }}
+        break;
+    }}
+    if let Some(original) = java_erased_known_reference_header(value) {{
+        let identity = original.reference_identity? as *const ();
+        return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original), identity));
+    }}
+    if let Some(original) = value.downcast_ref::<JavaSyncReferenceArrayView>() {{
+        return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original.clone()), original.java_reference_identity()));
+    }}
+    if let Some(original) = value.downcast_ref::<JavaReferenceArrayView>() {{
+        return Some(JavaReferenceIdentitySnapshot::__from_retained(Box::new(original.clone()), original.java_reference_identity()));
+    }}
+    // Registered array evidence already retains weak ownership of the exact
+    // allocation. Upgrade that owner; never copy array elements or run a view.
+    if let Some(identity) = java_registered_array_reference_identity(value) {{
+        let retained: Option<Box<dyn std::any::Any>> = JAVA_LOCAL_ARRAY_CLASSES.with(|classes| {{
+            let classes = classes.borrow();
+            match &classes.get(&(identity as usize))?.owner {{
+                JavaLocalArrayOwner::Rc {{ owner }} => owner.upgrade().map(|owner| Box::new(owner) as Box<dyn std::any::Any>),
+                JavaLocalArrayOwner::Arc {{ owner }} => owner.upgrade().map(|owner| Box::new(owner) as Box<dyn std::any::Any>),
+            }}
+        }}).or_else(|| {{
+            java_sync_array_classes().lock().unwrap().get(&(identity as usize))?
+                .owner.upgrade().map(|owner| Box::new(owner) as Box<dyn std::any::Any>)
+        }});
+        if let Some(owner) = retained {{ return Some(JavaReferenceIdentitySnapshot::__from_retained(owner, identity)); }}
+    }}
+{string_identity_retain_downcast}
+    // java2rust: additive-registry-begin reference_identity_retain
+{source_identity_retain_downcasts}
+    // java2rust: additive-registry-end reference_identity_retain
     None
 }}
 
@@ -19219,33 +19298,43 @@ fn source_erased_object_reference_identity_downcasts_with_optional(
     representations: Option<&RepresentationPlan>,
     optional: bool,
 ) -> String {
+    source_erased_object_reference_types(programs, facts, representations)
+        .into_iter()
+        .map(|rust_type| source_reference_identity_downcast_arm(&rust_type, optional))
+        .collect::<Vec<_>>().join("\n")
+}
+
+fn source_erased_object_reference_types(
+    programs: &[&Program],
+    facts: &FactSet,
+    representations: Option<&RepresentationPlan>,
+) -> BTreeSet<String> {
     let mut arms = BTreeSet::new();
     for rust_type in [
         "std::rc::Rc<JavaPlainObject>",
         "std::sync::Arc<JavaPlainObject>",
     ] {
-        arms.insert(source_reference_identity_downcast_arm(rust_type, optional));
+        arms.insert(rust_type.to_owned());
     }
     fn visit(
         ty: &TypeDecl,
         facts: &FactSet,
         plan: Option<&RepresentationPlan>,
         arms: &mut BTreeSet<String>,
-        optional: bool,
     ) {
         if plan.is_some_and(|plan| plan.abstract_owner_has_no_runtime_instances(&ty.name))
             && !source_type_is_source_hierarchy_carrier_root(ty, plan)
         {
             for member in &ty.members {
                 if let Member::Type(nested) = member {
-                    visit(nested, facts, plan, arms, optional);
+                    visit(nested, facts, plan, arms);
                 }
             }
             return;
         }
         if ty.type_params.is_empty() && source_type_is_source_hierarchy_carrier_root(ty, plan) {
             for rust_type in source_erased_shared_reference_types(ty, facts, plan) {
-                arms.insert(source_reference_identity_downcast_arm(&rust_type, optional));
+                arms.insert(rust_type);
             }
         }
         if ty.type_params.is_empty()
@@ -19263,28 +19352,28 @@ fn source_erased_object_reference_identity_downcasts_with_optional(
                 })
         {
             for rust_type in source_erased_shared_reference_types(ty, facts, plan) {
-                arms.insert(source_reference_identity_downcast_arm(&rust_type, optional));
+                arms.insert(rust_type);
             }
         }
         for member in &ty.members {
             if let Member::Type(nested) = member {
-                visit(nested, facts, plan, arms, optional);
+                visit(nested, facts, plan, arms);
             }
         }
     }
     for program in programs {
         for ty in &program.types {
-            visit(ty, facts, representations, &mut arms, optional);
+            visit(ty, facts, representations, &mut arms);
         }
     }
     visit_source_concrete_generic_instances(programs, &mut |concrete, decl, _| {
         if let Some(rust_type) =
             source_erased_generic_shared_reference_type(concrete, decl, facts, representations)
         {
-            arms.insert(source_reference_identity_downcast_arm(&rust_type, optional));
+            arms.insert(rust_type);
         }
     });
-    arms.into_iter().collect::<Vec<_>>().join("\n")
+    arms
 }
 
 fn source_reference_identity_downcast_arm(rust_type: &str, optional: bool) -> String {
@@ -51894,3 +51983,7 @@ mod native_numeric_erasure_factory_contracts;
 #[cfg(test)]
 #[path = "java_original_reference_capability_tests.rs"]
 mod original_reference_capability_contracts;
+
+#[cfg(test)]
+#[path = "java_reference_identity_snapshot_tests.rs"]
+mod reference_identity_snapshot_contracts;
