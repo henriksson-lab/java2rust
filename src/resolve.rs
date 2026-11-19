@@ -4,6 +4,9 @@ mod unit_imports;
 mod source_abi;
 #[path = "resolve_invocation.rs"]
 mod invocation;
+#[path = "resolve_native_object_clone.rs"]
+mod native_object_clone;
+pub(crate) use native_object_clone::NativeObjectSuperCloneSelection;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -686,6 +689,23 @@ impl SourceSymbols {
 
     pub(crate) fn source_type_name<'a>(&'a self, type_name: &'a str) -> &'a str {
         self.symbols.source_type_name(type_name)
+    }
+
+    /// Select a SOURCE declaration in a Java TYPE position. VALUE locals and
+    /// fields with the same spelling do not shadow a cast/new type name.
+    /// This grants declaration identity only, never a header or conversion.
+    pub(crate) fn selected_source_type_in_body(
+        &self, name: &str, lexical_owner: &str, env: &TypeEnv,
+    ) -> Option<String> {
+        let prefix = name.split('.').next()?;
+        if env.is_type_parameter_name(name) || env.is_type_parameter_name(prefix) {
+            return None;
+        }
+        let lexical = self.symbols.source_type_name(lexical_owner);
+        self.symbols.current_unique_original_owner(lexical)?;
+        let owner = self.symbols.source_type_name_in_body(name, lexical, env)?;
+        self.symbols.current_unique_original_owner(&owner)?;
+        Some(owner)
     }
 
     // Nested TYPE selector pseudo-fields share the legacy symbol table, but
@@ -7029,6 +7049,10 @@ fn resolve_expr_calls_with_target(
                     )
                 })
                 .collect::<Vec<_>>();
+            if let Some(call) = native_object_clone::resolve(
+                receiver.as_deref(), name, args, &arg_types, type_args, current_type,
+                symbols, env, external_facts,
+            ) { *resolved = Some(call); return; }
             if let Some(call) = receiver.as_deref().and_then(|receiver| {
                 native_optional_empty_call(receiver, name, args, type_args, None, current_type, symbols, env)
             }) { *resolved = Some(call); return; }

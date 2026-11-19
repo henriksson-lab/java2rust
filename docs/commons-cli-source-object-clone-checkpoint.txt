@@ -1,0 +1,89 @@
+SOURCE native Object.clone checkpoint — 2026-11-19
+
+Outcome
+The translator compiles and the SOURCE clone batch is verified. Fresh complete
+Commons CLI translation reduces retained production/shared-support errors from
+13 to 11, removing exactly the two JavaOption clone/downcast errors. There are
+zero oracle errors and no new error families. The delivery goal remains ACTIVE
+and UNFULFILLED: whole CLI Rust compilation and behavioral parity are not yet
+proved. Invalid-pattern files2 and reachable no-op sites3 remain unchanged.
+
+Contracts implemented
+Native protected Object.clone selection uses current declarations, actual
+lexical and dynamic SOURCE owners and sealed native Cloneable ancestry. A real
+SOURCE superclass override wins; a SOURCE interface named Cloneable does not
+confer native membership. SOURCE classes named Object and explicitly qualified
+java.lang.Object roots remain distinct. Unknown external ancestry is rejected.
+
+A successful native clone allocates a fresh original SOURCE owner and shallowly
+copies every declared and inherited field, including private ancestor fields.
+Positive field-copy receipts retain reference identity for owning SOURCE values,
+interfaces, String, Class, arrays and collections. No field-copy Java callback
+is invoked. The old owner guard ends before fresh allocation. Dynamic derived
+payloads and their closed-hierarchy variants are preserved without slicing.
+Known non-Cloneable receivers throw CloneNotSupportedException first, using the
+original binary class name. Unsupported generic substitutions, successful
+anonymous/captured outer/monitor layouts and unproved reference copies decline
+rather than fabricate an owner or copy contract.
+
+All expression, slot and cast consumers use the actual produced shape. Explicit
+unrelated SOURCE casts evaluate clone once then throw ClassCastException; a
+non-Cloneable receiver throws CloneNotSupportedException before that cast.
+Target lookup uses the lexical TYPE namespace and actual support declaration,
+including value/type collisions and hard rejection of ambiguous/bound targets.
+
+Native collection copy constructors use an explicit retained-reference element
+copy operation when erased Object elements lack Rust Clone. The fresh outer
+collection is independent while the original element owners remain aliased.
+Existing typed, canonical and Sync routes retain their prior contracts.
+
+Verification
+Frozen A806: .tmp/a806-source-clone-checkpoint/source, 3518 files.
+SOURCE-ROWS.json SHA256:
+29e38117187851c1668600f4189e106e1f8c20bde697c5715ad0c1097d779c8e
+Main code/build inputs match the frozen candidate: FINAL-MAIN-CODE-MATCH.json.
+Checkpoint prose was updated after builds; Cargo target outputs are excluded.
+Main check PASS67.14s; focused build PASS102.81s; normal build PASS190.05s.
+Normal profile opt-level1/debug0; Cargo artifact provenance is in normal-r1.
+Normal CLI: normal-target/debug/new-java2rust, SHA256:
+34b88fb106c720f728cff707520f36f0a5f2f390cfda2c4f6436a7b65cf22b8f
+Regular rlib: normal-target/debug/libnew_java2rust.rlib, SHA256:
+7df90536798d4edd09e50f245abf845bff2fe9ad847a8885c047f7cdd65a1672
+Producer hashes were checked before and after emission.
+
+Focused kernel38 PASS. Native clone2 hosts/5 cases PASS, including independent
+original Java/generated Rust fixtures for fresh identity, constructor counts,
+shallow aliases/live mutations, SAM state, collection copies, dynamic subclass
+fields, superclass dispatch, checked casts and exception precedence.
+Class/runtime/String/BigMath preservation9 hosts/9 cases PASS.
+SOURCE Throwable/Numbers/CSV preservation8 hosts/11 cases PASS; RNG4 PASS.
+Standalone libtests used RUST_MIN_STACK=8388608. Java oracle uses local JDK19.
+Math23 remains historical A787 evidence, with all11 runtime inputs unchanged;
+UNCHANGED-MATH-RUNTIME-ROWS.json records this, not a fresh Math23 execution.
+
+Fresh full27 evidence: RESULT.json and audit/FRESH-FULL27-REVIEW.{json,txt}.
+Untouched pin698b238276c0e22e97e4aec703a0b00201d29666, production26+oracle1;
+original javac exit0. All27 generate/parse; unsupported and stubs0. Translation
+240.248s, total344.540s. Rust errors11, all retained production/shared support;
+compile_candidate=false, acceptance=false. All guards match and controlled
+children are reaped; all readers/writers closed. No full CLI parity is claimed.
+
+Remaining families and next boundary
+Five concrete-to-erased births: File, URL, FileInputStream, Character twice;
+Class.forName, Paths.get, reflective get_constructor, nullable URL(String),
+Date SAM result and TypeHandler inference. The nullable constructor diagnostic
+is URL, not BigDecimal; the older Class checkpoint label is corrected.
+
+Next candidate: coherent native File original-owner/semantics batch. Read
+.tmp/a806-source-clone-checkpoint/audit/NEXT-FILE-ORIGINAL-OWNER-PLAN.txt and
+its guarded JDK19 file oracle. Required work includes native birth authority,
+JavaString path identity/UTF16, normalization, equals/hash, absolute-path and
+fresh getAbsoluteFile semantics; external native subclass/base views are an
+explicit architectural frontier. This is a multi-area batch, not a local cast.
+URL also needs actual parser/null exception semantics and original-owner birth;
+see .tmp/a803-source-clone-cast-scope-repair/audit/NEXT-URL-NULL-STRING-PLAN.txt.
+
+A798-A805 audits and failed verification attempts remain preserved as diagnostic
+evidence, not acceptance. A806 uses existing guarded verification infrastructure;
+its work directory is one-shot. A committed repeatable final delivery runner
+and all delivery acceptance gates remain required by the active goal.

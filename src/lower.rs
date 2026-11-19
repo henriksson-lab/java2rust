@@ -8,6 +8,8 @@ mod source_reference_array_element;
 mod external_original_reference;
 #[path = "lower_class_reference.rs"]
 mod class_reference;
+#[path = "lower_source_object_clone.rs"]
+mod source_object_clone;
 use source_reference_array_element::{source_reference_array_element_plan, lower_source_reference_array_element};
 
 use crate::access_lowering::{lower_bare_name, lower_field_access_with_facts};
@@ -39221,43 +39223,6 @@ fn array_element_type_has_default(
     )
 }
 
-fn object_super_clone_expr(expr: &Expr) -> bool {
-    match expr {
-        Expr::Cast { expr, .. } => object_super_clone_expr(expr),
-        Expr::Call {
-            receiver: Some(receiver),
-            name,
-            args,
-            ..
-        } => matches!(receiver.as_ref(), Expr::Super) && name == "clone" && args.is_empty(),
-        _ => false,
-    }
-}
-
-fn object_super_clone_projection(ctx: LowerCtx) -> RustExpr {
-    let receiver = if let (Some(handle), Some(owner)) = (ctx.current_self_handle, ctx.current_type)
-    {
-        let placement = source_shared_storage_placement(owner, ctx);
-        let payload =
-            shared_storage_receiver_projection(RustExpr::Var(handle.to_string()), placement, false);
-        let payload = if placement.interior_mutable() {
-            deref_borrowed_projection(payload)
-        } else {
-            payload
-        };
-        // Object.clone copies the payload, not the owning Java reference.
-        // A Ref/MutexGuard is a capability to that payload, not an &Self
-        // argument for UFCS. End its shared borrow after the shallow copy.
-        force_shared_borrow_projection(payload)
-    } else {
-        this_expr()
-    };
-    function_call_projection(
-        RustExpr::path(["std", "clone", "Clone", "clone"]),
-        vec![receiver],
-    )
-}
-
 fn preserve_explicit_source_static_method_arguments(
     lowered: RustExpr,
     source: &Expr,
@@ -39921,9 +39886,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_ordering_extremum(expr, env, ctx, refinements) {
         return value;
     }
-    if object_super_clone_expr(expr) {
-        return object_super_clone_projection(ctx);
-    }
+    if let Some((value, _)) = source_object_clone::lower(expr, env, ctx) { return value; }
     if let Expr::Call {
         receiver: Some(receiver),
         name,
@@ -42269,11 +42232,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
                 // a fresh outer collection. Clone element carriers, not the
                 // allocation handle, and release the read loan before use.
                 let source = lower_read_sequence_receiver(source, env, ctx, refinements);
-                Some(receiver_method_call_projection_exact(
-                    source,
-                    "cloned_items",
-                    vec![],
-                ))
+                Some(native_collection_copy_snapshot(source, &source_shape, ctx))
             } else {
                 None
             };
@@ -42436,6 +42395,7 @@ fn lower_cast_expr_variant_with_refinements(
     refinements: &ExprRefinements,
 ) -> RustExpr {
     if let Expr::Cast { ty, expr: source } = expr {
+        if let Some((value, _)) = source_object_clone::cast(ty, source, env, ctx) { return value; }
         if let Some((value, _)) = class_reference::lower_cast(ty, source, env, ctx, refinements) { return value; }
     }
     if let Some((value, _)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
@@ -42504,7 +42464,7 @@ fn lower_cast_expr_variant_with_refinements(
                 .as_ref()
                 .map(|lowered| lowered.actual().clone().into_slot_shape())
                 .unwrap_or_else(|| {
-                    planned_method_call_return_shape(expr, env, ctx).unwrap_or_else(|| {
+                    source_object_clone::shape(expr, env, ctx).or_else(|| planned_method_call_return_shape(expr, env, ctx)).unwrap_or_else(|| {
                         infer_expr_shape_with_context(expr, env, ctx.expr_shape_context())
                     })
                 });
@@ -68554,6 +68514,7 @@ fn native_enum_set_factory_value_shape(
 /// Preserve a selected source ABI and positively inferred native allocation
 /// contracts. Nominal external summaries cannot erase either at a value read.
 fn physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> RustSlotShape {
+    if let Some(actual) = source_object_clone::shape(expr, env, ctx) { return actual; }
     if let Some(actual) = physical_source_erased_result_shape(expr, ctx) { return actual; }
     if let Some(actual) = crate::expr_shape::native_throwable_accessor_result_shape(expr, env, ctx.expr_shape_context()) { return actual; }
 
@@ -93913,6 +93874,13 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Expr::Cast { ty, expr: source } = expr
+        && let Some((value, actual)) = source_object_clone::cast(ty, source, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = source_object_clone::lower(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = source_throwable_cast::lower(expr, env, ctx, refinements) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -94471,41 +94439,6 @@ fn lower_expr_for_slot_with_refinements_impl(
     {
         return value;
     }
-    if object_super_clone_expr(expr) {
-        // `Object.clone()` allocates a shallow copy of the dynamic receiver.
-        // Handle the cast-wrapped call before generic explicit-cast recovery:
-        // its lowered value is already the concrete source clone, not a
-        // `Box<dyn Any>` that needs a runtime downcast. The destination shape
-        // supplies any shared handle or source-hierarchy carrier wrapping.
-        let clone = object_super_clone_projection(ctx);
-        if let Some(current_type) = ctx.current_type
-            && ctx
-                .representations
-                .source_hierarchy_carrier_parts_for_variant(current_type)
-                .is_some()
-        {
-            let clone = wrap_source_hierarchy_carrier_variant_value(
-                clone,
-                current_type,
-                ctx.representations,
-            );
-            return if slot_target_shape(&slot)
-                .is_some_and(|target| target.optional_element_type().is_some())
-            {
-                option_some_projection(clone)
-            } else {
-                clone
-            };
-        }
-        return slot_target_shape(&slot).map_or(clone.clone(), |target| {
-            crate::slot_render::shared_handle_construction_expr_with_representations(
-                target,
-                &crate::effective_facts::EffectiveFacts::new(ctx.facts),
-                ctx.representations,
-                clone,
-            )
-        });
-    }
     if matches!(slot, Slot::StringConcatSegment | Slot::DisplaySegment) {
         let actual =
             actual_shape_for_slot_expr_with_slot(expr, env, ctx.expr_shape_context(), &slot);
@@ -94795,7 +94728,11 @@ fn lower_expr_for_slot_with_refinements_impl(
         return exact_erased_object;
     }
     if let Expr::Cast { ty, expr: inner } = expr {
-        let actual = infer_expr_shape_with_context(inner, env, ctx.expr_shape_context());
+        // Selected native producers publish their actual result before this
+        // specialized hierarchy consumer decides whether erased recovery is
+        // required. A fresh SOURCE clone is already a typed owner/variant.
+        let actual = source_object_clone::shape(inner, env, ctx).unwrap_or_else(||
+            infer_expr_shape_with_context(inner, env, ctx.expr_shape_context()));
         if actual.dispatch == DispatchShape::ErasedObject
             && actual.optional_element_type().is_some()
             && let Some(refined) =
@@ -103012,6 +102949,23 @@ fn retained_native_collection_payload_for_slot(
     )
 }
 
+/// A collection copy retains each Java element reference while creating a
+/// distinct outer list. Legacy erased references have an explicit original-
+/// owner operation and cannot acquire Rust Clone from the container type.
+fn native_collection_copy_snapshot(
+    source: RustExpr,
+    source_shape: &RustSlotShape,
+    ctx: LowerCtx,
+) -> RustExpr {
+    if let Some(copy) = retained_collection_reference_copy_operation(
+        source_shape, ctx.facts, ctx.representations,
+    ) {
+        receiver_method_call_projection_exact(source, "cloned_items_with", vec![copy])
+    } else {
+        receiver_method_call_projection_exact(source, "cloned_items", vec![])
+    }
+}
+
 fn lower_retained_collection_construction(
     expr: &Expr,
     env: &ShapeEnv,
@@ -103072,10 +103026,8 @@ fn lower_retained_collection_construction(
         );
         let source_shape = native_collection_copy_source_payload_shape(source, env, ctx)?;
         let source_value = if source_shape.native_allocation.shared() {
-            receiver_method_call_projection_exact(
-                lower_read_sequence_receiver(source, env, ctx, refinements),
-                "cloned_items",
-                vec![],
+            native_collection_copy_snapshot(
+                lower_read_sequence_receiver(source, env, ctx, refinements), &source_shape, ctx,
             )
         } else {
             lower_expr_for_slot_with_refinements(
@@ -157006,3 +156958,7 @@ mod source_throwable_cast;
 #[cfg(test)]
 #[path = "lower_native_string_producer_result_tests.rs"]
 mod native_string_producer_result_contracts;
+
+#[cfg(test)]
+#[path = "lower_collection_copy_contracts.rs"]
+mod collection_copy_contracts;

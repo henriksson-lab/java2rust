@@ -59204,15 +59204,18 @@ class DeclaredFallibleClone implements Cloneable {
 "#,
     );
 
+    let owner_impl = translation.rust.split("impl DeclaredFallibleClone {")
+        .find(|body| body.contains("pub fn duplicate("))
+        .expect("actual SOURCE owner implementation").split("\n}\n").next().unwrap();
+    let duplicate_signature = owner_impl.lines().find(|line|line.contains("pub fn duplicate("))
+        .expect("actual duplicate signature");
     assert!(
-        translation
-            .rust
-            .contains("pub fn duplicate(&self) -> Result<DeclaredFallibleClone, JavaException>")
-            && translation.rust.contains("return Ok(self.clone()?);")
-            && translation.rust.contains("Self::consume(self.clone()?)")
-            && !translation
-                .rust
-                .contains("return Ok(self.clone()/* TODO(translation): validate added clone */);"),
+        duplicate_signature.contains("-> Result<")
+            && duplicate_signature.contains("DeclaredFallibleClone")
+            && owner_impl.contains("return Ok(self.clone()?);")
+            && (owner_impl.contains("Self::consume(self.clone()?)")
+                || owner_impl.contains("DeclaredFallibleClone::consume(self.clone()?)"))
+            && !owner_impl.contains("self.clone()/* TODO(translation): validate added clone */"),
         "{}",
         translation.rust
     );

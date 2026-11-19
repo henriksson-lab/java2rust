@@ -1,3 +1,18 @@
+CURRENT 2026-11-19: verified SOURCE native Object.clone checkpoint.
+Read docs/commons-cli-source-object-clone-checkpoint.txt first. A806 Main,
+focused and normal builds PASS; kernel38, native clone5, Class/runtime9,
+SOURCE/Numbers/CSV11 and RNG4 PASS. Independent Java/Rust fixtures verify fresh
+owners, shallow aliases, subclass fields, SOURCE dispatch and exception order.
+Fresh full27 has11 production/shared-support errors and0 oracle errors
+(13→11, exactly two JavaOption clone/downcast errors removed); invalid2/noop3
+remain. Whole CLI compilation/parity UNFULFILLED; goal ACTIVE. Husky is down;
+local JDK19/Cargo verification works. All controlled jobs/readers/writers closed,
+children reaped and guards PASS. A806 frozen3518 rows29e38117... .
+Next: File original-owner/semantics audit under A806/audit; URL null String
+constructor is the remaining nullable-constructor failure (not BigDecimal).
+Preserve A798-A805 failed evidence. Do not edit frozen/pinned/generated files.
+Current local delivery pointer: .tmp/CURRENT-CLI-DELIVERY.json.
+
 CURRENT 2026-11-19: verified native Class original-reference checkpoint.
 Read docs/commons-cli-class-original-reference-checkpoint.txt first. A797 Main,
 focused and optimized builds pass; contracts43, generated Class/runtime9,

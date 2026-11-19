@@ -38201,6 +38201,7 @@ impl<T, B: JavaNativeCollectionBacking<T>> JavaNativeCollectionStorage<T, B> {{
         self.with_items(|items| items.get(index).map(copy))
     }}
     pub fn cloned_items(&self) -> Vec<T> where T: Clone {{ self.with_items(|items| items.to_vec()) }}
+    pub fn cloned_items_with(&self, copy: fn(&T) -> T) -> Vec<T> {{ self.with_items(|items| items.iter().map(copy).collect()) }}
 
     fn changed(&mut self) {{ self.changes = self.changes.wrapping_add(1); }}
 
