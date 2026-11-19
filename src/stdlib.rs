@@ -17725,6 +17725,16 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
         source_erased_object_equals_downcasts(source_downcast_programs, facts, representations, equals_emissions);
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
+    let provider = crate::external_original_reference_runtime::registries(facts);
+    source_to_string_downcasts.push_str(&provider.text);
+    source_to_string_result_downcasts.push_str(&provider.checked_text);
+    source_clone_downcasts.push_str(&provider.clone);
+    source_identity_downcasts.push_str(&provider.identity);
+    source_optional_identity_downcasts.push_str(&provider.optional_identity);
+    source_equals_downcasts.push_str(&provider.equals);
+    source_class_downcasts.push_str(&provider.class);
+    let provider_local_headers = provider.local_header;
+    let provider_sync_headers = provider.sync_header;
     let numeric_types = native_boxed_number_runtime_types();
     let mut numeric_text_protocols = String::new();
     for ty in &numeric_types {
@@ -18243,11 +18253,17 @@ impl JavaPlainObject {{
 /// its concrete runtime type; generated bridge adapters recover that type
 /// when a method consumes the wildcard value.
 pub fn java_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaErasedValue> {{
+{provider_local_headers}
+    if let Some(number)=value.downcast_ref::<JavaLocalNumber>() {{ return java_erased_known_reference_header(number.number_original_reference_borrow()); }}
+    if let Some(number)=value.downcast_ref::<JavaSyncNumber>() {{ return java_erased_known_reference_header(number.number_original_reference_borrow()); }}
 {local_sequence_headers}
 {anonymous_local_headers}
     None
 }}
 pub fn java_sync_erased_known_reference_header(value: &dyn std::any::Any) -> Option<JavaSyncErasedReference> {{
+{provider_sync_headers}
+    if let Some(number)=value.downcast_ref::<JavaLocalNumber>() {{ return java_sync_erased_known_reference_header(number.number_original_reference_borrow()); }}
+    if let Some(number)=value.downcast_ref::<JavaSyncNumber>() {{ return java_sync_erased_known_reference_header(number.number_original_reference_borrow()); }}
 {sync_sequence_headers}
 {anonymous_sync_headers}
     None
@@ -18517,6 +18533,13 @@ pub fn java_retarget_erased_generic_value_result<
     let source = &value as &dyn std::any::Any;
     if let Some(same) = source.downcast_ref::<Target>() {{
         return Ok(same.clone());
+    }}
+    // A positively known terminal owner can reconstruct its COMPLETE header.
+    // Number original-reference borrowing never invokes numeric conversions.
+    // Missing recipes retain the legacy fallback; no opaque Any is upgraded.
+    if let Some(erased)=java_erased_known_reference_header(source) {{
+        if let Some(same)=(&erased as &dyn std::any::Any).downcast_ref::<Target>() {{return Ok(same.clone());}}
+        return erased.try_downcast_clone::<Target>();
     }}
     if std::any::TypeId::of::<Target>() == std::any::TypeId::of::<JavaErasedValue>() {{
         let erased = JavaErasedValue::new(value);
@@ -19146,6 +19169,7 @@ pub(crate) fn java_erased_hash_runtime_support_item(
     signatures: &crate::signature::SignaturePlan,
 ) -> crate::rust_ir::RustItem {
     let mut arms = BTreeSet::new();
+    let provider_hash = crate::external_original_reference_runtime::registries(facts).hash;
     let numeric_types = native_boxed_number_runtime_types();
     for ty in &numeric_types {
         arms.insert(format!("    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Ok(value.java_hash()); }}"));
@@ -19225,6 +19249,7 @@ pub fn java_erased_any_hash_code_result(value: &dyn std::any::Any) -> Result<i32
     if let Some(value) = value.downcast_ref::<std::sync::Arc<Box<dyn std::any::Any>>>() {{ return java_erased_any_hash_code_result(value.as_ref().as_ref()); }}
     // java2rust: additive-registry-begin object_hash
 {arms}
+{provider_hash}
     // java2rust: additive-registry-end object_hash
     macro_rules! hash_leaf {{ ($ty:ty) => {{
         if let Some(value) = value.downcast_ref::<$ty>() {{ return JavaHashCode::java_hash_code_result(value); }}

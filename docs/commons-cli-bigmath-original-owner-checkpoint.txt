@@ -1,0 +1,78 @@
+Native BigMath original-reference checkpoint (2026-11-19)
+
+Goal ACTIVE and UNFULFILLED. Fresh A789 full CLI measurement: 17 retained
+production/shared-support Rust errors, no direct oracle errors. Historical
+A783 had 19; exactly the BigInteger::new and BigDecimal::new canonical callback
+boundaries are removed. No new error family appeared. All 27 Java sources
+match the unchanged CLI pin and oracle inputs; generation/parse failures,
+unsupported constructs and stubbed constants remain zero. Invalid-pattern
+files 2 and reachable facade no-ops 3 remain. Whole CLI compilation and parity
+have not passed.
+
+The explicitly selected external provider now exports a complete original-owner
+ABI: retention, identity, Java equals/hash/text/Class, optional independent Sync
+retention, and an all-or-none four-operation Number facet. Receipts replay the
+current pack/mapping/ABI and reject conflicting physical owners, replacements,
+SOURCE owners and lexical binders. Clone or matching Rust type names alone
+supply no permission. BigInteger is correctly nonfinal.
+
+BigInteger and BigDecimal retain their existing Arc allocations. Decimal Java
+hashing preserves scale; integral Number conversions truncate and wrap without
+huge scale powers; integer float conversion avoids intermediate double rounding.
+General lowering retains complete native headers through both canonical Object
+and legacy Box<dyn Any> storage, borrowed/nullable parameters, constructor
+callbacks and reusable captures. Checked native recovery retains original owners.
+Object-to-Number consumes an owned positive projection, rather than trying to
+borrow a Number view from the original payload. Unknown/conflicting capability
+proof is distinct from Java null and certified nonmembership.
+
+The generated runtime shares one provider inventory across identity, clone,
+Class, equals, hash and text registries. Native provider Class ancestry is a
+complete transitive closure, separate from synthetic classes, finality and
+loading permission. Native String has an independently verified complete JDK19
+ancestry closure, available before allocation. This does not grant a native
+backend or header to SOURCE shadows.
+
+Frozen A789 has 3495 files. SOURCE-ROWS SHA256:
+97c7b5747007fb5f5e9a85b52e7af9720537d9f83f50fdcd12e20e03429aa84a
+Main --lib --tests check PASS60.62s, focused lib/bin build PASS91.91s,
+normal opt1/debug0 build PASS169.11s. All Main input hashes matched the frozen
+snapshot before writing this checkpoint documentation.
+
+Focused contracts 13 PASS. Actual generated-code verification: 14 cases across
+11 hosts PASS, including independent original Java versus translated Rust for
+constructors, escaping constructor references, Object/Number/native roundtrips,
+nullable aliases, reference identity, equality/hash/decimal scale, all four
+Number conversions, Class, parse failures and null callbacks. SOURCE Throwable
+preservation 6, Numbers 2 and CSV 3 are included. Focused RNG preservation 4 PASS.
+Math runtime tests 23 PASS at A787, including actual JDK19 oracle comparison;
+all 11 runtime inputs are byte-identical in A789 (recorded comparison). Standalone
+hosts used RUST_MIN_STACK=8388608; no larger stack was used to obtain passes.
+All source/producer guards pass; every controlled child and reader is closed
+and reaped. No frozen input or generated Rust body was edited.
+
+Evidence under .tmp/a789-bigmath-number-owned-projection/:
+SOURCE-MANIFEST.json; main-check-r1/, focused-r1/, normal-r1/RESULT.json;
+new-contracts-r1/, bigmath-parity-r1/, rng-contracts-r1/RESULT.json;
+UNCHANGED-MATH-RUNTIME-ROWS.json; RESULT.json; audit/FRESH-FULL27-REVIEW.json.
+The normal CLI and regular rlib hashes are respectively:
+42a1df27a45f691fd5c93e38c1c444a41a5f353d71e462622aaf81c9033095fd
+e97a54197d2d055d2654250b0e0c2c1f65a8c36eaa3986f96eeaa6539feb4e4c
+Actual API/test-host producer roles are separately authenticated in the behavior
+result. Failed A784-A788 candidates remain immutable and are not relabeled.
+
+Limits and next work: five native births remain (File, URL, FileInputStream and
+two Character sites); Class storage/casts/forName account for five errors;
+JavaOption casts two; Paths, reflection, nullable URL text, Date SAM and
+constructor inference one each. Begin the next Class batch with the concrete
+plans in A783/NEXT-CLASS-DELIVERY-SLICE.txt and A787/audit/
+CLASS-BEFORE-BIRTH-LOOKAHEAD.txt. Before-owner-birth BigMath Class ancestry is
+still incomplete; the native provider registry is populated by actual headers.
+The Class batch needs a pure type catalog and genuine lookup/initialization,
+not fabricated owner births or the existing forName substring heuristic.
+
+A deliberately top-level SOURCE class named String exposed an unrelated global
+Rust runtime-name collision in A788. That failure is preserved; the Class
+metadata regression now uses a nested lexical String shadow and passes. This
+checkpoint does not claim to fix the top-level namespace problem or missing
+SOURCE-subclass/native-base adapters.

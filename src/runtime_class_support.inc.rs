@@ -1,3 +1,32 @@
+// An explicitly selected ordinary provider exports its complete transitive
+// ancestry. This is independent of hidden implementation-class registration,
+// finality, constructor inventory and Class.forName loading permission.
+fn java_provider_runtime_classes() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<String>>> {
+    static CLASSES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>> = std::sync::OnceLock::new();
+    CLASSES.get_or_init(Default::default)
+}
+fn java_provider_runtime_class_parents(name: &str) -> Option<Vec<String>> {
+    java_provider_runtime_classes().lock().unwrap_or_else(|error| error.into_inner()).get(name).cloned()
+}
+fn java_provider_runtime_class(name: &'static str, parents: &'static [&'static str]) -> Result<JavaClass<()>, JavaException> {
+    let literal_name = name;
+    let name = java_runtime_class_canonical_name(name);
+    let mut parents = parents.iter().map(|parent| java_runtime_class_canonical_name(parent)).collect::<Vec<_>>();
+    parents.sort(); parents.dedup();
+    if parents.iter().any(|parent| parent == &name) {
+        return Err(JavaException::new("LinkageError", "provider class ancestry contains itself"));
+    }
+    {
+        let mut classes = java_provider_runtime_classes().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(previous) = classes.get(&name) {
+            if previous != &parents {
+                return Err(JavaException::new("LinkageError", "inconsistent provider class ancestry"));
+            }
+        } else { classes.insert(name.clone(), parents); }
+    }
+    Ok(JavaClass::literal(literal_name))
+}
+
 // Functional implementation classes are registered only by a certified
 // allocation birth. This extends metadata queries; it is not a Class.forName
 // lookup, source type declaration, or reflective constructor inventory.
@@ -94,7 +123,17 @@ fn java_reference_array_store_check(
     if java_runtime_class_is_assignable(&component, actual)? { Ok(()) }
     else { Err(JavaException::new("ArrayStoreException", actual)) }
 }
+// This finite JDK closure is distinct from the partial nominal fact table.
+// It proves Class ancestry only, never native payload/backend/header authority.
+fn java_runtime_class_closed_native_ancestors(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "java.lang.String" => Some(&[/* CLOSED_NATIVE_STRING_ANCESTORS */]),
+        _ => None,
+    }
+}
 fn java_runtime_class_parents(name: &str) -> Vec<String> {
+    if let Some(parents) = java_runtime_class_closed_native_ancestors(name) { return parents.iter().map(|parent|(*parent).to_owned()).collect(); }
+    if let Some(parents) = java_provider_runtime_class_parents(name) { return parents; }
     if let Some(metadata) = java_synthetic_runtime_class_metadata(name) { return metadata.parents; }
     let parents: &[&str] = match name {
 /* CLASS_PARENTS */
@@ -103,6 +142,8 @@ fn java_runtime_class_parents(name: &str) -> Vec<String> {
     parents.iter().map(|parent| (*parent).to_owned()).collect()
 }
 fn java_runtime_class_ancestry_complete(name: &str) -> bool {
+    if java_runtime_class_closed_native_ancestors(name).is_some() { return true; }
+    if java_provider_runtime_class_parents(name).is_some() { return true; }
     if java_synthetic_runtime_class_metadata(name).is_some() { return true; }
     match name {
 /* CLASS_COMPLETE */
@@ -128,6 +169,14 @@ fn java_runtime_class_is_assignable(target: &str,actual: &str) -> Result<bool,Ja
     while let Some(current)=pending.pop() {
         if !visited.insert(current.clone()) {continue;}
         if current==target {return Ok(true);}
+        if let Some(parents)=java_runtime_class_closed_native_ancestors(&current) {
+            if parents.contains(&target) {return Ok(true);}
+            continue; // Full transitive closure: no incomplete interface walk.
+        }
+        if let Some(parents)=java_provider_runtime_class_parents(&current) {
+            if parents.iter().any(|parent|parent==target) {return Ok(true);}
+            continue; // The selected provider exported its COMPLETE ancestry.
+        }
         // Distinct source enum declarations cannot inherit from each other.
         // Stop at that proved boundary, including a constant-specific class's
         // declaring enum, without requiring a complete platform Enum ancestry.

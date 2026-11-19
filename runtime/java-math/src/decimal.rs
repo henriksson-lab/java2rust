@@ -6,6 +6,35 @@ use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 use std::cmp::Ordering;
 
+/// Java equality/hash retain the decimal scale as well as its coefficient.
+/// Rust's Hash implementation is not the Java Object.hashCode contract.
+pub(super) fn java_hash_code(value: &BigDecimal) -> i32 {
+    super::integer::java_bigint_hash(&value.coefficient)
+        .wrapping_mul(31).wrapping_add(value.scale)
+}
+
+/// Truncate toward zero, then retain the low two's-complement 64 bits.
+/// Work is bounded by the existing coefficient, never by a huge scale power.
+/// The low 32 bits of the result are exactly Java intValue's result too.
+pub(super) fn java_integral_low_bits(value: &BigDecimal) -> u64 {
+    if value.coefficient.sign() == Sign::NoSign { return 0; }
+    if value.scale <= 0 {
+        let exponent = -i64::from(value.scale);
+        // 10^n contains 2^n, so every low bit is zero once n>=64.
+        if exponent >= 64 { return 0; }
+        let coefficient = u64::from_le_bytes(super::integer::java_low_signed_bytes(&value.coefficient));
+        return coefficient.wrapping_mul(10u64.wrapping_pow(exponent as u32));
+    }
+    // Decimal truncation can discard digits directly. Building 10^scale
+    // would allocate without bound even when the integral result is zero.
+    let text = value.coefficient.to_str_radix(10);
+    let digits = text.strip_prefix('-').unwrap_or(&text);
+    let kept = digits.len().saturating_sub(value.scale as usize);
+    let magnitude = digits.as_bytes()[..kept].iter().fold(0u64, |bits, digit|
+        bits.wrapping_mul(10).wrapping_add(u64::from(*digit - b'0')));
+    if value.coefficient.sign() == Sign::Minus { magnitude.wrapping_neg() } else { magnitude }
+}
+
 fn invalid(message: impl Into<String>) -> NumberFormatException {
     NumberFormatException(Some(message.into().encode_utf16().collect()))
 }

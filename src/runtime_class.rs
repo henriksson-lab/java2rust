@@ -5,6 +5,18 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+// JDK 19 javap verifies String's five direct interfaces; each interface has
+// no superinterface. Object plus those five is the COMPLETE transitive
+// ancestry, independent of partial subtype facts or whether a String is born.
+const CLOSED_NATIVE_STRING_ANCESTORS: &[&str] = &[
+    "java.lang.Object",
+    "java.io.Serializable",
+    "java.lang.Comparable",
+    "java.lang.CharSequence",
+    "java.lang.constant.Constable",
+    "java.lang.constant.ConstantDesc",
+];
+
 pub(crate) fn support(programs: &[&Program], facts: &FactSet) -> String {
     // Reuse the same existing reachability calculation for every native target
     // of a source declaration. This index borrows only this invocation's facts.
@@ -321,6 +333,7 @@ fn support_with_hierarchy_queries(
         .collect::<Vec<_>>()
         .join("\n");
     let support = runtime
+        .replace("/* CLOSED_NATIVE_STRING_ANCESTORS */", &CLOSED_NATIVE_STRING_ANCESTORS.iter().map(|parent|format!("{parent:?}")).collect::<Vec<_>>().join(","))
         .replace("/* CLASS_ALIASES */", &alias_arms)
         .replace("/* CLASS_PARENTS */", &parent_arms)
         .replace("/* CLASS_COMPLETE */", &complete_arms)

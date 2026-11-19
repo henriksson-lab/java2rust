@@ -53,6 +53,12 @@ impl BigInteger {
             .map_err(|_| ArithmeticException("BigInteger out of long range"))
     }
 
+    /// Convert the integer directly to binary32; an intermediate binary64
+    /// could round a large integer twice at a binary32 midpoint.
+    pub fn float_value(&self) -> f32 {
+        self.0.to_f32().expect("BigInt to_f32 yields a finite value or infinity")
+    }
+
     pub fn double_value(&self) -> f64 {
         // The pinned backend retains discarded sticky bits before converting
         // to IEEE nearest-even, including values wider than a machine word.
@@ -130,15 +136,28 @@ impl BigInteger {
     }
 
     pub fn hash_code(&self) -> i32 {
-        let (_, words) = self.0.to_u32_digits();
-        words
-            .iter()
-            .rev()
-            .fold(0i32, |hash, word| {
-                hash.wrapping_mul(31).wrapping_add(*word as i32)
-            })
-            .wrapping_mul(self.signum())
+        java_bigint_hash(self.0.payload())
     }
+}
+
+/// Java Number integral conversion keeps the low two's-complement bits.
+pub(super) fn java_low_signed_bytes<const N: usize>(value: &BigInt) -> [u8; N] {
+    let extension = if value.sign() == Sign::Minus { 0xff } else { 0 };
+    let mut output = [extension; N];
+    for (destination, source) in output.iter_mut().zip(value.to_signed_bytes_le()) {
+        *destination = source;
+    }
+    output
+}
+
+/// Java BigInteger's signed magnitude hash, also used by BigDecimal's
+/// unscaled-value hash. This does not allocate another Java object/header.
+pub(super) fn java_bigint_hash(value: &BigInt) -> i32 {
+    let (sign, words) = value.to_u32_digits();
+    let signum = match sign { Sign::Minus => -1, Sign::NoSign => 0, Sign::Plus => 1 };
+    words.iter().rev().fold(0i32, |hash, word|
+        hash.wrapping_mul(31).wrapping_add(*word as i32)
+    ).wrapping_mul(signum)
 }
 
 #[cfg(test)]

@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod enum_lowering;
 #[path = "source_reference_array_element.rs"]
 mod source_reference_array_element;
+#[path = "lower_external_original_reference.rs"]
+mod external_original_reference;
 use source_reference_array_element::{source_reference_array_element_plan, lower_source_reference_array_element};
 
 use crate::access_lowering::{lower_bare_name, lower_field_access_with_facts};
@@ -1282,6 +1284,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 Some(&source_equals_emissions),
             ),
         );
+        file.items.extend(crate::external_original_reference_runtime::support_items(facts));
     }
     if emits_erased_object_runtime && uses_java_platform_facades {
         file.items.push(RustItem::Raw(include_str!("java_erased_sequence.rs").into()));
@@ -5231,6 +5234,9 @@ fn source_producer_bridge_canonical_factory(
     actual: &RustSlotShape, target: &RustSlotShape, ctx: LowerCtx,
 ) -> Option<String> {
     use crate::slot_shape::BorrowTarget;
+    if let Some(factory) = external_original_reference::producer_factory(actual, target, ctx) {
+        return Some(factory);
+    }
     if !crate::erased_reference_storage::canonical_header_slot(target, ctx.facts)
         || target.native_allocation.sync()
         || !matches!(target.ownership, OwnershipShape::Owned)
@@ -42720,6 +42726,7 @@ fn checked_reference_cast_actual_shape(target_ty: &JavaType, source: &RustSlotSh
     let target_ty = current.as_ref().unwrap_or(target_ty);
     checked_native_string_cast_actual_shape(target_ty, source, ctx)
         .or_else(|| checked_source_reference_cast_actual_shape(target_ty, source, ctx))
+        .or_else(|| external_original_reference::cast_actual_shape(target_ty, source, ctx))
 }
 
 fn lower_completed_native_string_cast_for_slot(
@@ -42747,8 +42754,10 @@ fn lower_erased_object_cast_to_reference_carrier(
     let source_view = (!java_type_is_in_scope_type_parameter(target_ty, ctx))
         .then(|| ctx.representations.current_source_java_type(target_ty, ctx.facts)).flatten();
     let target_ty = source_view.as_ref().unwrap_or(target_ty);
+    let external_recipe = external_original_reference::cast_recipe(target_ty, env.type_env(), ctx);
     if !matches!(actual_shape.dispatch, DispatchShape::ErasedObject)
         && !crate::erased_reference_storage::canonical_header_slot(actual_shape, ctx.facts)
+        && !(external_recipe.is_some() && external_original_reference::number_cast_source(actual_shape, env, ctx))
     {
         return None;
     }
@@ -42782,7 +42791,9 @@ fn lower_erased_object_cast_to_reference_carrier(
         ctx.facts.storage_placement_for(target_name),
         ctx.representations.storage_placement_for(target_name),
     );
-    let runtime_type = if let Some(runtime_type) = string_runtime_type {
+    let runtime_type = if let Some(recipe) = external_recipe {
+        recipe.physical_owner()
+    } else if let Some(runtime_type) = string_runtime_type {
         runtime_type
     } else if crate::effective_facts::EffectiveFacts::new(ctx.facts)
         .native_shared_reference_carrier(target_ty)
@@ -42809,6 +42820,12 @@ fn lower_erased_object_cast_to_reference_carrier(
         )
     };
     let produced=checked_reference_cast_actual_shape(target_ty,actual_shape,ctx);
+    let number_target = crate::shape_projection::storage_shape_for_java_type(ctx.representations, crate::types::without_nullable(target_ty).clone());
+    let native_number = external_original_reference::number_cast_source(&number_target, env, ctx)
+        && matches!(runtime_type.as_str(), "JavaLocalNumber" | "JavaSyncNumber");
+    let checked_number = |value| function_call_projection(
+        RustExpr::raw_leaf(format!("java_checked_number_reference_cast::<{runtime_type}, _>")), vec![value],
+    );
     let record=|value|match &produced {
         Some(actual)=>RustExpr::shaped_as(RustExprShape::OwnedRecovery,Some(actual.clone()),value),
         None=>value,
@@ -42821,11 +42838,15 @@ fn lower_erased_object_cast_to_reference_carrier(
         let downcast =
             erased_object_downcast_ref_projection(RustExpr::Var("value".into()), &runtime_type);
         let copied = receiver_method_call_projection_exact(downcast, "cloned", vec![]);
-        let checked = receiver_method_call_projection_exact(
+        let checked = if let Some(recipe) = external_recipe {
+            let path = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)?;
+            function_call_projection(RustExpr::path([path]), vec![RustExpr::Var("value".into())])
+        } else if native_number { checked_number(RustExpr::Var("value".into())) }
+        else { receiver_method_call_projection_exact(
             copied,
             "ok_or_else",
             vec![zero_arg_class_cast_exception_closure_expr()],
-        );
+        ) };
         let mapped = receiver_method_call_projection_exact(
             receiver_method_call_projection_exact(lowered, "as_ref", vec![]),
             "map",
@@ -42843,6 +42864,15 @@ fn lower_erased_object_cast_to_reference_carrier(
             receiver_method_call_projection_exact(mapped, "transpose", vec![]),
             ctx,
         )));
+    }
+    if let Some(recipe) = external_recipe {
+        let path = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)?;
+        return Some(record(apply_result_value_policy_from_ctx(function_call_projection(
+            RustExpr::path([path]), vec![force_shared_borrow_projection(lowered)],
+        ), ctx)));
+    }
+    if native_number {
+        return Some(record(apply_result_value_policy_from_ctx(checked_number(force_shared_borrow_projection(lowered)), ctx)));
     }
     Some(record(make_java_null_expect_catchable_in_propagating_ctx(
         erased_object_owned_downcast_clone_projection(lowered, &runtime_type, false),
@@ -98918,10 +98948,12 @@ fn lower_external_crate_constructor_expr_for_slot(
     );
     let external = target.external_crate()?;
     let lowered = lower_expr_with_refinements(expr, env, ctx, refinements);
-    let actual = LoweredType::rust_scalar_return(
-        ty.clone(),
-        format!("{}::{}", external.crate_name(), external.type_name()),
-    );
+    let actual = external_original_reference::constructor_shape(expr, env, ctx)
+        .map(|shape| LoweredType::Slot(Box::new(shape)))
+        .unwrap_or_else(|| LoweredType::rust_scalar_return(
+            ty.clone(),
+            format!("{}::{}", external.crate_name(), external.type_name()),
+        ));
     let plan = plan_lowered_slot_conversion(&actual, slot.clone(), ctx.facts);
     Some(apply_lowered_slot_expr_conversion(
         crate::coercion::LoweredExpr::new(lowered, actual),
@@ -155703,6 +155735,9 @@ fn lower_canonical_erased_reference_for_slot(
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
     let expr = native_platform_object_upcast_operand(expr, env, ctx);
+    if let Some(value) = external_original_reference::lower_boundary(expr, env, slot, ctx, refinements) {
+        return Some(value);
+    }
     if matches!(expr,Expr::New{..})&&!crate::call_plan::new_expression_has_source_constructor_proof(expr){return None;}
     if let Some(value) = lower_native_numeric_canonical_boundary(expr, env, slot, ctx, refinements) {
         return Some(value);

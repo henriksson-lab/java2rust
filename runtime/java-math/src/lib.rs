@@ -10,6 +10,9 @@ mod decimal;
 mod immutable_reference;
 mod integer;
 mod numeric_text;
+#[cfg(test)]
+mod original_object_contracts;
+
 /// OpenJDK's RoundingMode overloads dereference this internal enum field before
 /// delegating to their integer-mode implementation, including unchanged scale.
 pub fn rounding_mode_null_message() -> &'static str {
@@ -448,18 +451,7 @@ impl BigInteger {
     }
 
     fn low_signed_bytes<const N: usize>(&self) -> [u8; N] {
-        // Java Number conversion truncates to the low two's-complement bits;
-        // range-checked backend conversions would reject large values instead.
-        let extension = if self.0.sign() == Sign::Minus {
-            0xff
-        } else {
-            0
-        };
-        let mut output = [extension; N];
-        for (destination, source) in output.iter_mut().zip(self.0.to_signed_bytes_le()) {
-            *destination = source;
-        }
-        output
+        integer::java_low_signed_bytes(self.0.payload())
     }
 }
 
@@ -704,4 +696,56 @@ mod tests {
             assert_eq!(BigInteger::value_of(value).long_value(), value);
         }
     }
+}
+
+
+// These exports describe the actual concrete runtime owner, not a Java
+// declaration that might name a SOURCE subclass. Compiler admission must
+// retain its selected provider and original TYPE-use/physical-owner proof.
+// They do not grant Number invocation or generic external Clone authority.
+macro_rules! immutable_original_object {
+    ($owner:ty, $class:literal, $hash:expr, $text:expr) => {
+        impl $owner {
+            /// Retain this same original Arc owner (never clone its payload).
+            pub fn java_original_reference(&self) -> Self { self.clone() }
+            /// A separate positive transferable-owner witness for this exact
+            /// immutable provider. This is not a local erased-header upgrade.
+            pub fn java_sync_original_reference(&self) -> Self {
+                fn retained_sync_owner<T: Send + Sync>(owner: T) -> T { owner }
+                retained_sync_owner(self.clone())
+            }
+            pub fn java_reference_identity(&self) -> *const () { self.0.identity_ptr() }
+            pub fn java_object_equals(&self, other: Option<&Self>) -> bool {
+                other.is_some_and(|other| self == other)
+            }
+            pub fn java_object_hash_code(&self) -> i32 { ($hash)(self) }
+            pub fn java_object_to_string_utf16(&self) -> Vec<u16> { ($text)(self) }
+            /// All births of this concrete provider owner have this class.
+            /// Nominal Java subtype declarations do not establish this fact.
+            pub fn java_original_class_name(&self) -> &'static str { $class }
+            /// Authentic ancestry of this actual provider class. This list
+            /// alone does not publish executable Number/Comparable views.
+            pub fn java_original_class_parents(&self) -> &'static [&'static str] {
+                &["java.lang.Number", "java.lang.Object", "java.io.Serializable", "java.lang.Comparable"]
+            }
+        }
+    };
+}
+immutable_original_object!(BigInteger, "java.math.BigInteger", BigInteger::hash_code, integer_to_string_utf16);
+immutable_original_object!(BigDecimal, "java.math.BigDecimal", decimal::java_hash_code, decimal_to_string_utf16);
+
+
+// Number invocation is an additional explicit provider facet. Merely knowing
+// Object/class ancestry never grants these four operations to another owner.
+impl BigInteger {
+    pub fn java_number_int_value(&self) -> i32 { self.int_value() }
+    pub fn java_number_long_value(&self) -> i64 { self.long_value() }
+    pub fn java_number_float_value(&self) -> f32 { self.float_value() }
+    pub fn java_number_double_value(&self) -> f64 { self.double_value() }
+}
+impl BigDecimal {
+    pub fn java_number_int_value(&self) -> i32 { decimal::java_integral_low_bits(self) as i32 }
+    pub fn java_number_long_value(&self) -> i64 { decimal::java_integral_low_bits(self) as i64 }
+    pub fn java_number_float_value(&self) -> f32 { self.float_value() }
+    pub fn java_number_double_value(&self) -> f64 { self.double_value() }
 }

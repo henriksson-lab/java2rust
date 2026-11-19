@@ -44,7 +44,7 @@ external-pack-constructor-argument jdk.big_integer java.math.BigInteger 2 0 defi
 external-pack-constructor-argument jdk.big_integer java.math.BigInteger 2 1 definitely-non-null read-only borrowed type=byte[]
 external-pack jdk.big_integer java.lang.ArithmeticException rust-crate-mapping mapped target=java_math_runtime package=java-math-runtime path=..
 external-pack-exception jdk.big_integer java.lang.ArithmeticException unchecked
-external-pack-capability jdk.big_integer java.math.BigInteger clone=true final=true
+external-pack-capability jdk.big_integer java.math.BigInteger clone=true final=false
 external-pack-field jdk.big_integer java.math.BigInteger ZERO mapped type=java.math.BigInteger value=java_math_runtime::BigInteger::value_of(0)
 external-pack-field jdk.big_integer java.math.BigInteger ONE mapped type=java.math.BigInteger value=java_math_runtime::BigInteger::value_of(1)
 external-pack-field jdk.big_integer java.math.BigInteger TWO mapped type=java.math.BigInteger value=java_math_runtime::BigInteger::value_of(2)
@@ -93,3 +93,7 @@ external-pack-api jdk.big_decimal java.math.BigDecimal toBigInteger mapped gette
 
 # toByteArray returns a freshly allocated Java signed-byte array, including zero.
 external-pack-api jdk.big_integer java.math.BigInteger toByteArray mapped getter read-only definitely-non-null args=0 return=byte[] rust=to_byte_array
+
+# Complete immutable original-header exports, independently selected from Clone.
+external-pack-original-reference jdk.big_integer java.math.BigInteger target=java_math_runtime rust-type=BigInteger string-abi=utf16 original=java_original_reference identity=java_reference_identity equals=java_object_equals hash=java_object_hash_code text=java_object_to_string_utf16 class=java_original_class_name parents=java_original_class_parents sync-original=java_sync_original_reference number-int=java_number_int_value number-long=java_number_long_value number-float=java_number_float_value number-double=java_number_double_value
+external-pack-original-reference jdk.big_decimal java.math.BigDecimal target=java_math_runtime rust-type=BigDecimal string-abi=utf16 original=java_original_reference identity=java_reference_identity equals=java_object_equals hash=java_object_hash_code text=java_object_to_string_utf16 class=java_original_class_name parents=java_original_class_parents sync-original=java_sync_original_reference number-int=java_number_int_value number-long=java_number_long_value number-float=java_number_float_value number-double=java_number_double_value

@@ -24,6 +24,12 @@ impl JavaErasedObjectBorrow for JavaErasedValue {
 impl JavaErasedObjectBorrow for JavaSyncErasedReference {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
 }
+impl JavaErasedObjectBorrow for JavaLocalNumber {
+    fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
+}
+impl JavaErasedObjectBorrow for JavaSyncNumber {
+    fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
+}
 impl JavaErasedObjectBorrow for std::rc::Rc<Box<dyn std::any::Any>> {
     fn java_erased_object_borrow(&self) -> &dyn std::any::Any { self }
 }
@@ -59,6 +65,29 @@ pub fn java_erased_object_downcast_ref<T: std::any::Any, B: JavaErasedObjectBorr
             value = number.number_original_reference_borrow();
         } else {
             value = java_erased_reference_transport_inner(value)?;
+        }
+    }
+}
+
+/// A Number view is an owned projection of the original reference, and need
+/// not itself be stored as the erased Rust payload. Missing projection proof
+/// is distinct from a certified Java nonmember.
+pub fn java_checked_number_reference_cast<N: Clone + std::any::Any, B: JavaErasedObjectBorrow + ?Sized>(value: &B) -> Result<N, JavaException> {
+    if let Some(number) = java_erased_object_downcast_ref::<N, B>(value) {
+        return Ok(number.clone());
+    }
+    match java_managed_number_projection::<N>(value.java_erased_object_borrow()) {
+        JavaNumberProjection::Number(number) => Ok(number),
+        JavaNumberProjection::CertifiedNonNumber => Err(JavaException::new("ClassCastException", "invalid Java Number cast")),
+        JavaNumberProjection::Unknown(reason) => {
+            if reason == JavaNumberProjectionUnknown::Unregistered {
+                if let Some(class) = java_erased_any_class_known(value.java_erased_object_borrow()) {
+                    if !java_runtime_class_is_assignable("java.lang.Number", &class.get_name())? {
+                        return Err(JavaException::new("ClassCastException", "invalid Java Number cast"));
+                    }
+                }
+            }
+            Err(JavaException::new("UnsupportedOperationException", format!("Java Number cast has no original reference projection: {reason:?}")))
         }
     }
 }

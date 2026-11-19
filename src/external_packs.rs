@@ -1456,6 +1456,15 @@ pub fn audit_external_pack_fact_boundaries(facts: &FactSet) -> DiagnosticBag {
         }
     }
 
+    for fact in &facts.external_original_reference_provider_facts {
+        if fact.provenance == FactProvenance::ExternalLibraryPack
+            && !pack_named_owns_type(facts, &fact.pack_name, &fact.type_name)
+        {
+            diagnostics.warning("external_pack_manifest_unowned_original_reference_fact",
+                format!("{} has original-reference exports outside pack {}", fact.type_name, fact.pack_name));
+        }
+    }
+
     for mapping in facts
         .external_crate_type_mapping_facts
         .iter()
@@ -1896,6 +1905,12 @@ pub fn parse_external_pack_manifest(source: &str) -> ExternalPackManifestParse {
         }
         let parts = line.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
+            ["external-pack-original-reference", pack, owner, metadata @ ..] => {
+                match crate::external_original_reference_provider::parse_fact(pack, owner, metadata) {
+                    Ok(fact) => facts.external_original_reference_provider_facts.push(fact),
+                    Err(message) => push_external_pack_parse_error(&mut diagnostics, line_index, &message),
+                }
+            }
             [
                 "external-pack",
                 pack_name,

@@ -9696,6 +9696,10 @@ pub(crate) fn native_method_reference_lambda(
     )
 }
 
+#[cfg(test)]
+#[path = "resolve_original_provider_constructor_tests.rs"]
+mod original_provider_constructor_contracts;
+
 pub(crate) fn native_method_reference_lambda_with_receiver(
     target: &str,
     receiver: Option<&Expr>,
@@ -9758,9 +9762,41 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
         // Native constructor callbacks need the same typed body for effect
         // inference as emission. Creating the reference is infallible; array
         // null/range/name failures belong to invocation of its SAM contract.
-        crate::call_plan::plan_native_string_constructor(
+        let native_string = crate::call_plan::plan_native_string_constructor(
             &target_type, arguments.len(), Some((&arguments, &types)), facts,
-        )?;
+        ).is_some();
+        let original_provider = (|| {
+            let recipe = crate::external_original_reference_provider::selected(&target_type, &types, facts)?;
+            let actual_types = arguments.iter().map(|arg| infer_expr_type(arg, &types)).collect::<Vec<_>>();
+            let constructor = facts.external_constructor_for(recipe.owner(), &actual_types)?;
+            if constructor.provenance != crate::facts::FactProvenance::ExternalLibraryPack
+                || constructor.arg_types.len() != actual_types.len()
+                || constructor.arg_types.iter().zip(&actual_types).any(|(expected, actual)| {
+                    // A mapped generic Rust constructor can publish an
+                    // arity-only schema. Admit only this actual String SAM
+                    // input; never retype all one-arg overloads as String.
+                    if matches!(expected, JavaType::Unknown(_)) {
+                        return actual_types.len() != 1
+                            || crate::types::without_nullable(actual) != &JavaType::String;
+                    }
+                    crate::types::without_nullable(expected) != crate::types::without_nullable(actual)
+                })
+            { return None; }
+            let mapping = facts.external_crate_constructor_mapping_for(recipe.owner(), arguments.len())?;
+            let result = facts.external_constructor_rust_result_for(recipe.owner(), arguments.len())?;
+            if mapping.provenance != crate::facts::FactProvenance::ExternalLibraryPack
+                || mapping.pack_name.as_deref() != Some(recipe.pack().pack_name.as_str())
+                || result.provenance != crate::facts::FactProvenance::ExternalLibraryPack
+            { return None; }
+            let plan = crate::call_plan::plan_new_target_for_args_with_facts(
+                &target_type, None, &crate::representation::RepresentationPlan::default(), facts, &arguments, &types,
+            );
+            let external = plan.external_crate()?;
+            (external.crate_name() == recipe.operations().rust_target
+                && external.type_name() == recipe.operations().rust_type_name
+                && external.rust_name() == mapping.rust_name).then_some(())
+        })().is_some();
+        if !native_string && !original_provider { return None; }
         return Some(Expr::Lambda { origin: Default::default(),
             params,
             body: LambdaBody::Expr(Box::new(Expr::New { origin: Default::default(),

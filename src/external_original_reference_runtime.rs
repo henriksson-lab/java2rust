@@ -1,0 +1,200 @@
+//! Complete canonical bridges for explicitly selected external original owners.
+use crate::{external_original_reference_provider::{self, Recipe}, facts::FactSet, java_ir::JavaType, rust_ir::RustItem, types::TypeEnv};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// One inventory for factories and every legacy erased dispatch registry.
+/// Two logical classes cannot independently implement traits on one Rust type.
+pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
+    let env = TypeEnv::default();
+    let mut owners = BTreeMap::new();
+    for fact in &facts.external_original_reference_provider_facts {
+        let ty = JavaType::Named { name: fact.type_name.clone(), args: vec![] };
+        if let Some(recipe) = external_original_reference_provider::selected(&ty, &env, facts) {
+            owners.insert(recipe.owner().to_owned(), recipe);
+        }
+    }
+    let mut physical = BTreeMap::<String, BTreeSet<String>>::new();
+    for recipe in owners.values() {
+        physical.entry(recipe.physical_owner()).or_default().insert(recipe.owner().to_owned());
+    }
+    owners.into_values().filter(|recipe| physical[&recipe.physical_owner()].len() == 1).collect()
+}
+
+fn stem(recipe: Recipe<'_>) -> String {
+    format!("__java_provider_{}", recipe.owner().bytes().map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+pub(crate) fn factory_path(recipe: Recipe<'_>, facts: &FactSet, synchronized: bool) -> Option<String> {
+    inventory(facts).into_iter().find(|current| current.owner() == recipe.owner()
+        && current.operations() == recipe.operations() && current.mapping() == recipe.mapping()
+        && current.pack() == recipe.pack()
+        && (!synchronized || current.operations().sync_original.is_some()))
+        .map(|recipe| format!("{}_{}", stem(recipe), if synchronized {"sync"} else {"local"}))
+}
+pub(crate) fn checked_cast_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
+    factory_path(recipe, facts, false).map(|_| format!("{}_cast", stem(recipe)))
+}
+
+#[derive(Default)]
+pub(crate) struct Registries {
+    pub local_header: String, pub sync_header: String,
+    pub identity: String, pub optional_identity: String,
+    pub clone: String, pub class: String,
+    pub text: String, pub checked_text: String,
+    pub equals: String, pub hash: String,
+}
+pub(crate) fn registries(facts: &FactSet) -> Registries {
+    let mut out = Registries::default();
+    for recipe in inventory(facts) {
+        let ty = recipe.physical_owner(); let stem = stem(recipe);
+        out.local_header.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some({stem}_local(value.{}())); }}", recipe.operations().original));
+        if let Some(original) = &recipe.operations().sync_original {
+            out.sync_header.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some({stem}_sync(value.{original}())); }}"));
+        }
+        out.identity.push_str(&format!("\n    if let Some(value) = self.downcast_ref::<{ty}>() {{ return JavaReferenceIdentity::java_reference_identity(value); }}"));
+        out.optional_identity.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(JavaReferenceIdentity::java_reference_identity(value)); }}"));
+        // Legacy clones become complete canonical headers around the same owner.
+        out.clone.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Box::new({stem}_local(value.{}())); }}", recipe.operations().original));
+        out.class.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some({stem}_class(value)); }}"));
+        out.text.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return {stem}_text(value); }}"));
+        out.checked_text.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(Ok(Some({stem}_text(value)))); }}"));
+        out.equals.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ return JavaObjectEqualsDispatch::Ready({stem}_equals(value,right)); }}"));
+        out.hash.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return JavaHashCode::java_hash_code_result(value); }}"));
+    }
+    out
+}
+
+pub(crate) fn support_items(facts: &FactSet) -> Vec<RustItem> {
+    inventory(facts).into_iter().map(|recipe| RustItem::Raw(support(recipe, facts))).collect()
+}
+fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
+    let ty = recipe.physical_owner(); let stem = stem(recipe); let op = recipe.operations();
+    let owner = format!("{:?}", recipe.owner());
+    let text = if facts.java_string_identity_representation {
+        "JavaString::from_units(units)"
+    } else { "String::from_utf16_lossy(&units)" };
+    let mut out = format!(r#"
+impl JavaReferenceIdentity for {ty} {{
+    fn java_reference_identity(&self)->*const () {{ self.{identity}() }}
+}}
+impl JavaHashCode for {ty} {{
+    fn java_hash_code_result(&self)->Result<i32,JavaException> {{ Ok(self.{hash}()) }}
+}}
+impl JavaObjectEquals for {ty} {{
+    fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException>{{{stem}_equals(self,other)}}
+}}
+fn {stem}_class(original:&{ty})->JavaClass<()> {{
+    assert_eq!(original.{class}(),{owner},"selected provider original Class ABI");
+    java_provider_runtime_class(original.{class}(), original.{parents}())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+}}
+fn {stem}_text(original:&{ty})->JavaLogicalString {{
+    let units=original.{text_method}(); {text}
+}}
+pub fn {stem}_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<{ty},JavaException> {{
+    if let Some(original)=java_erased_object_downcast_ref::<{ty},B>(value) {{
+        let _class={stem}_class(original);
+        return Ok(original.{original}());
+    }}
+    let actual=java_erased_any_class_known(value.java_erased_object_borrow())
+        .unwrap_or_else(||panic!("unsupported provider cast: original runtime Class is unknown"));
+    let subtype=java_runtime_class_is_assignable({owner},&actual.get_name())
+        .unwrap_or_else(|error|panic!("unsupported provider cast: incomplete runtime Class ancestry: {{:?}}",error));
+    if !subtype {{
+        return Err(JavaException::new("ClassCastException",format!("cannot cast {{}} to {{}}",actual.get_name(),{owner})));
+    }}
+    panic!("unsupported provider cast: positive subtype has no original provider base adapter")
+}}
+fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,JavaException> {{
+    let Some(mut other)=other else {{ return Ok(original.{equals}(None)); }};
+    loop {{
+        other=java_erased_equals_native_payload(other);
+        if let Some(number)=other.downcast_ref::<JavaLocalNumber>() {{ other=number.number_original_reference_borrow(); continue; }}
+        if let Some(number)=other.downcast_ref::<JavaSyncNumber>() {{ other=number.number_original_reference_borrow(); continue; }}
+        break;
+    }}
+    if let Some(other)=other.downcast_ref::<{ty}>() {{ return Ok(original.{equals}(Some(other))); }}
+    // A failed Rust downcast is neither Java null nor a closed subtype test.
+    if let Some(class)=java_erased_any_class_known(other) {{
+        if !java_runtime_class_is_assignable({owner}, &class.get_name())? {{ return Ok(false); }}
+    }}
+    panic!("unsupported selected provider equals: missing original subtype base adapter")
+}}
+"#, identity=op.identity, hash=op.hash, class=op.class, parents=op.parents, text_method=op.text, equals=op.equals, original=op.original);
+    if let Some(number) = &op.number {
+        out.push_str(&format!(r#"
+impl JavaNumberAccess for {ty} {{
+    fn int_value_result(&self)->Result<i32,JavaException>{{Ok(self.{int}())}}
+    fn long_value_result(&self)->Result<i64,JavaException>{{Ok(self.{long}())}}
+    fn float_value_result(&self)->Result<f32,JavaException>{{Ok(self.{float}())}}
+    fn double_value_result(&self)->Result<f64,JavaException>{{Ok(self.{double}())}}
+    fn number_class(&self)->JavaClass<()>{{{stem}_class(self)}}
+    fn number_original_reference(&self)->Box<dyn std::any::Any>{{Box::new(self.{original}())}}
+    fn number_original_reference_borrow(&self)->&dyn std::any::Any{{self}}
+}}
+impl From<{ty}> for JavaLocalNumber {{fn from(original:{ty})->Self{{Self::from_source(original)}}}}
+"#, int=number.int, long=number.long, float=number.float, double=number.double, original=op.original));
+        if op.sync_original.is_some() {
+            out.push_str(&format!("\nimpl From<{ty}> for JavaSyncNumber {{fn from(original:{ty})->Self{{Self::from_source(original)}}}}\n"));
+        }
+    }
+    for sync in [false, true] {
+        if !sync && let Some(sync_original)=&op.sync_original {
+            out.push_str(&format!("\npub fn {stem}_local(original:{ty})->JavaErasedValue {{ {stem}_sync(original.{sync_original}()).local_view() }}\n"));
+            continue;
+        }
+        let original_method = if sync { match &op.sync_original {Some(method)=>method, None=>continue} } else {&op.original};
+        let carrier = if sync {"JavaSyncErasedReference"} else {"JavaErasedValue"};
+        let synchronized = sync || op.sync_original.is_some();
+        let attach_prefix = if !sync && synchronized {"with_synchronized_java_canonical_object"} else {"with_java_canonical_object"};
+        let number_captures = if op.number.is_none() {String::new()} else if synchronized {
+            format!("let number_owner=original.{original_method}();\n    let sync_facet_owner=original.{original_method}();\n    let local_number_owner=original.{original_method}();\n    let sync_number_owner=original.{original_method}();\n    ")
+        } else {
+            format!("let number_owner=original.{original_method}();\n    let local_number_owner=original.{original_method}();\n    ")
+        };
+        // Class and original-header copies are the only work performed here.
+        out.push_str(&format!(r#"
+pub fn {stem}_{domain}(original:{ty})->{carrier} {{
+    let class={stem}_class(&original);
+    let equals_owner=original.{original_method}();
+    let hash_owner=original.{original_method}();
+    let text_owner=original.{original_method}();
+    {number_captures}let header={carrier}::from_unprojected_source_reference(original)
+        .with_java_runtime_class(class)
+        .{attach_prefix}_equals_projection(move || {{
+            let original=equals_owner.{original_method}();
+            Box::new(JavaCanonicalObjectEqualsOperation::from_fn(move |other:Option<&JavaErasedValue>| {stem}_equals(&original,other.map(|header|header as &dyn std::any::Any)))) as Box<dyn JavaCanonicalObjectEquals>
+        }})
+        .{attach_prefix}_hash_projection(move || {{
+            let original=hash_owner.{original_method}();
+            Box::new(JavaCanonicalObjectHashOperation::from_fn(move || Ok(original.{hash}()))) as Box<dyn JavaCanonicalObjectHash>
+        }})
+        .{attach_prefix}_string_projection(move || {{
+            let original=text_owner.{original_method}();
+            Box::new(JavaCanonicalObjectStringOperation::from_fn(move || Ok(Some({stem}_text(&original))))) as Box<dyn JavaCanonicalObjectString>
+        }});
+"#, domain=if sync {"sync"} else {"local"}, hash=op.hash));
+        if op.number.is_some() {
+            if synchronized {
+                let number_attach = if sync {"with_number_projection"} else {"with_synchronized_number_projection"};
+                let map_attach = if sync {"with_source_interface_projection"} else {"with_synchronized_source_interface_projection"};
+                out.push_str(&format!(r#"
+    let header=header.{number_attach}(JavaSyncNumberProjection::<JavaLocalNumber>::from_factory({owner},move || JavaNumberProjection::Number(JavaLocalNumber::from_source(number_owner.{original_method}()))));
+    let header=header.{number_attach}(JavaSyncNumberProjection::<JavaSyncNumber>::from_factory({owner},move || JavaNumberProjection::Number(JavaSyncNumber::from_source(sync_facet_owner.{original_method}()))));
+    let header=header.{map_attach}::<JavaLocalNumber,_>(move || JavaLocalNumber::from_source(local_number_owner.{original_method}()));
+    let header=header.{map_attach}::<JavaSyncNumber,_>(move || JavaSyncNumber::from_source(sync_number_owner.{original_method}()));
+"#));
+            } else {
+                out.push_str(&format!(r#"
+    let header=header.with_number_projection(JavaLocalNumberProjection::<JavaLocalNumber>::from_factory({owner},move || JavaNumberProjection::Number(JavaLocalNumber::from_source(number_owner.{original_method}()))));
+    let header=header.with_source_interface_projection::<JavaLocalNumber,_>(move || JavaLocalNumber::from_source(local_number_owner.{original_method}()));
+"#));
+            }
+        }
+        out.push_str("    header\n}\n");
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "external_original_reference_runtime_tests.rs"]
+mod tests;

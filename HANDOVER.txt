@@ -1,3 +1,14 @@
+CURRENT 2026-11-19: verified native BigMath original-owner checkpoint.
+Read docs/commons-cli-bigmath-original-owner-checkpoint.txt first. Main check,
+focused/normal builds PASS; contracts13, generated behavior/preservation14,
+RNG4 PASS. Math23/JDK19 oracle PASS at identical A787 runtime inputs. Fresh
+A789 full27 retains17 production/0oracle errors (19→17, exactly BigMath ctor
+boundaries removed); invalid2/noop3 remain. Full CLI goal ACTIVE/UNFULFILLED.
+All controlled jobs/readers/writers closed/reaped; all guards PASS. Current
+source snapshot A7893495 rows97c7b574... . Next Class storage/catalog/lookup
+slice must fix real before-birth metadata and forName initialization, not
+heuristics. Historical failed A784-A788 remain preserved.
+
 CURRENT 2026-11-19: exact immutable-context ancestry cache checkpoint. Read
  docs/commons-cli-ancestry-cache-checkpoint.txt then owner checkpoint. A783 Main
  check3482rowsPASS, kernel39PASS, independentJavaRust6PASS. Freshfull27same19

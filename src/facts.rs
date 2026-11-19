@@ -63,6 +63,8 @@ pub struct FactSet {
     pub external_conversion_adapter_facts: Vec<ExternalConversionAdapterFact>,
     pub external_crate_api_mapping_facts: Vec<ExternalCrateApiMappingFact>,
     pub external_crate_type_mapping_facts: Vec<ExternalCrateTypeMappingFact>,
+    /// Complete positive ABI of an immutable original provider reference.
+    pub external_original_reference_provider_facts: Vec<ExternalOriginalReferenceProviderFact>,
     pub external_crate_constructor_mapping_facts: Vec<ExternalCrateConstructorMappingFact>,
     pub facade_abi_facts: Vec<FacadeAbiFact>,
     /// Allocation qualifiers supplied by a selected native return ABI. Keep
@@ -126,6 +128,7 @@ impl Default for FactSet {
             external_conversion_adapter_facts: Vec::new(),
             external_crate_api_mapping_facts: Vec::new(),
             external_crate_type_mapping_facts: Vec::new(),
+            external_original_reference_provider_facts: Vec::new(),
             external_crate_constructor_mapping_facts: Vec::new(),
             facade_abi_facts: Vec::new(),
             native_return_allocations: HashMap::new(),
@@ -1748,6 +1751,41 @@ pub struct ExternalCrateTypeMappingFact {
     pub provenance: FactProvenance,
 }
 
+/// Explicit provider exports; Clone and identity comparison alone never mint
+/// this capability. Consumers must replay the exact selected mapping and ABI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalOriginalReferenceProviderFact {
+    pub pack_name: String,
+    pub type_name: String,
+    pub rust_target: String,
+    pub rust_type_name: String,
+    pub string_abi: ExternalStringAbi,
+    pub original: String,
+    pub identity: String,
+    pub equals: String,
+    pub hash: String,
+    pub text: String,
+    pub class: String,
+    /// Returns the complete transitive Java ancestry of the ACTUAL provider
+    /// owner (not only direct parents). This grants no finality or methods.
+    pub parents: String,
+    /// A separate positive synchronized original-owner operation. Its emitted
+    /// caller must still check the actual physical Send + Sync bounds.
+    pub sync_original: Option<String>,
+    /// Positive invocation facet, separate from runtime Number ancestry.
+    /// None means no operation permission, never proof of non-membership.
+    pub number: Option<ExternalOriginalNumberOperations>,
+    pub provenance: FactProvenance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalOriginalNumberOperations {
+    pub int: String,
+    pub long: String,
+    pub float: String,
+    pub double: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternalCrateConstructorMappingFact {
     pub pack_name: Option<String>,
@@ -2655,6 +2693,8 @@ impl FactSet {
             .extend(other.external_crate_api_mapping_facts);
         self.external_crate_type_mapping_facts
             .extend(other.external_crate_type_mapping_facts);
+        self.external_original_reference_provider_facts
+            .extend(other.external_original_reference_provider_facts);
         self.external_crate_constructor_mapping_facts
             .extend(other.external_crate_constructor_mapping_facts);
         self.facade_abi_facts.extend(other.facade_abi_facts);

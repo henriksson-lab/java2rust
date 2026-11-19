@@ -1,3 +1,5 @@
+mod external_original_reference_provider;
+mod external_original_reference_runtime;
 mod source_class_views;
 mod source_throwable_authority;
 mod runtime_support;
@@ -1849,6 +1851,7 @@ fn count_facts(facts: &FactSet) -> usize {
         + facts.external_conversion_adapter_facts.len()
         + facts.external_crate_api_mapping_facts.len()
         + facts.external_crate_type_mapping_facts.len()
+        + facts.external_original_reference_provider_facts.len()
         + facts.external_crate_constructor_mapping_facts.len()
         + facts.facade_abi_facts.len()
         + facts.external_rust_result_facts.len()
