@@ -135,6 +135,7 @@ fn java_reference_array_store_check(
 fn java_runtime_class_closed_native_ancestors(name: &str) -> Option<&'static [&'static str]> {
     match name {
         "java.lang.String" => Some(&[/* CLOSED_NATIVE_STRING_ANCESTORS */]),
+        "java.io.File" => Some(&["java.lang.Object", "java.io.Serializable", "java.lang.Comparable"]),
         _ => None,
     }
 }

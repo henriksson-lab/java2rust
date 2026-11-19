@@ -13778,3 +13778,7 @@ mod selected_arrays_stream_source_contracts;
 #[cfg(test)]
 #[path = "call_plan_native_numeric_factory_tests.rs"]
 mod native_numeric_factory_selection_contracts;
+
+#[path = "call_plan_native_file.rs"]
+mod native_file;
+pub(crate) use native_file::native_file_string_constructor;

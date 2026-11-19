@@ -9809,7 +9809,7 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
             let mapping = facts.external_crate_constructor_mapping_for(recipe.owner(), arguments.len())?;
             let result = facts.external_constructor_rust_result_for(recipe.owner(), arguments.len())?;
             if mapping.provenance != crate::facts::FactProvenance::ExternalLibraryPack
-                || mapping.pack_name.as_deref() != Some(recipe.pack().pack_name.as_str())
+                || mapping.pack_name.as_deref() != Some(recipe.pack()?.pack_name.as_str())
                 || result.provenance != crate::facts::FactProvenance::ExternalLibraryPack
             { return None; }
             let plan = crate::call_plan::plan_new_target_for_args_with_facts(
@@ -9820,7 +9820,10 @@ pub(crate) fn native_method_reference_lambda_with_receiver(
                 && external.type_name() == recipe.operations().rust_type_name
                 && external.rust_name() == mapping.rust_name).then_some(())
         })().is_some();
-        if !native_string && !original_provider { return None; }
+        let native_file = crate::call_plan::native_file_string_constructor(
+            &target_type, None, &arguments, &types, facts,
+        ).is_some();
+        if !native_string && !original_provider && !native_file { return None; }
         return Some(Expr::Lambda { origin: Default::default(),
             params,
             body: LambdaBody::Expr(Box::new(Expr::New { origin: Default::default(),

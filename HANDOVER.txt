@@ -1,3 +1,24 @@
+CURRENT 2026-11-19: verified native File original-owner checkpoint.
+Read docs/commons-cli-file-original-owner-checkpoint.txt first. A815 Main,
+focused/normal builds PASS; kernel25; independent File49 assertions +three
+File consumers +native Throwable/Number targeted checks (7 cases) PASS.
+Class/runtime/String/BigMath9, SOURCE/Numbers/CSV11 and RNG4 PASS.
+Fresh full27:9 retained production/shared-support errors,0 oracle (11→9,
+File birth erasure +TypeHandler untyped Ok inference removed). All27 generate/
+parse, unsupported/stubs0; invalid2/noopcalls3 remain. Full CLI compilation and
+parity UNFULFILLED; goal ACTIVE. All controlled jobs/readers/writers closed,
+children reaped and guards PASS. Frozen A8153528 rows2c1289fb... .
+Native File has real Arc/String ownership, null/callback/cast/Class/identity
+contracts, and shared producer-owned bootstrap support; no handwritten shim.
+Preserve A808-A814 failed evidence. A813 had two preservation failures from
+missing bootstrap File closure; both repaired and rerun in A815. Historical
+A806 broad literal assertion failures are diagnostic controls, not regressions.
+Remaining: URLbirth,FISbirth,Character2,Class.forName,Paths,reflection,
+URLnullableString,DateSAM. A809 audit notes explain Date/Character whole-path
+requirements; no boxed Character or Date parser exists yet. Avoid quick
+primitive erasure or placeholder Date fixes. Root .tmp/CURRENT-CLI-DELIVERY.json
+is updated after this checkpoint commit. Husky down; local JDK19/Cargo works.
+
 CURRENT 2026-11-19: verified SOURCE native Object.clone checkpoint.
 Read docs/commons-cli-source-object-clone-checkpoint.txt first. A806 Main,
 focused and normal builds PASS; kernel38, native clone5, Class/runtime9,

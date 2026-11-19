@@ -3371,11 +3371,19 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         }
     }
     for owner in ["File", "java.io.File"] {
+        for (method, path) in [
+            ("getPath", "File::get_path"), ("get_path", "File::get_path"),
+            ("toString", "File::to_string"), ("to_string", "File::to_string"),
+            ("getAbsolutePath", "File::get_absolute_path"), ("get_absolute_path", "File::get_absolute_path"),
+            ("getAbsoluteFile", "File::get_absolute_file"), ("get_absolute_file", "File::get_absolute_file"),
+        ] {
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, method, 0, path, Vec::new(), FacadeSlot::Owned));
+        }
         facts.facade_abi_facts.push(rust_stdlib_method_abi(
             owner,
             "exists",
             0,
-            "Path::exists",
+            "File::exists",
             Vec::new(),
             FacadeSlot::Owned,
         ));
@@ -6054,6 +6062,10 @@ pub fn known_external_method_return_type(
         {
             Some(JavaType::String)
         }
+        (Some(owner), "getPath" | "get_path" | "getAbsolutePath" | "get_absolute_path", 0)
+            if matches!(owner, "File" | "java.io.File") => Some(JavaType::String),
+        (Some(owner), "getAbsoluteFile" | "get_absolute_file", 0)
+            if matches!(owner, "File" | "java.io.File") => Some(JavaType::Named { name: "java.io.File".into(), args: vec![] }),
         (Some(owner), "exists", 0)
             if canonical_external_receiver_type_key(owner)
                 .rsplit('.')
@@ -9312,6 +9324,17 @@ impl<T> JavaClass<T> {
         self.name.clone()
     }
 
+    pub fn is_interface(&self) -> bool {
+        java_runtime_class_interface_kind(&self.name).unwrap_or_else(||
+            panic!("unsupported Java Class.isInterface: incomplete declaration kind for {}", self.name))
+    }
+
+    pub fn is_enum(&self) -> bool {
+        let name = java_runtime_class_canonical_name(&self.name);
+        java_runtime_class_enum_kind(&name).unwrap_or_else(||
+            panic!("unsupported Java Class.isEnum: incomplete declaration kind for {}", name))
+    }
+
     /// Positive actual Class-object identity; metadata-only/default tokens
     /// cannot be published as Java references merely by owning Rust storage.
     pub fn original_reference_identity(&self) -> Option<*const ()> {
@@ -11246,6 +11269,16 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
                 }),
             ))
 }"#
+}
+
+/// Compiler-owned File closure shared by unit emission and package bootstrap.
+/// Scalar compatibility and managed Java String modes never fork the body.
+pub(crate) fn java_file_runtime_support_item(lossless: bool) -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(include_str!("java_file.rs")
+        .replace("__JAVA_FILE_STRING__", if lossless { "JavaString" } else { "String" })
+        .replace("__JAVA_FILE_UNITS__", if lossless { "value.units().to_vec()" } else { "value.encode_utf16().collect()" })
+        .replace("__JAVA_FILE_FROM_UNITS__", if lossless { "JavaString::from_units(units)" } else { r#"String::from_utf16(&units).expect("scalar File path")"# })
+        .replace("__JAVA_FILE_REFERENCE_ADAPTER__", if lossless { "fn java_file_string_from_reference(value: JavaString) -> JavaFilePathString { value }" } else { "" }))
 }
 
 #[cfg(test)]
@@ -15193,143 +15226,7 @@ impl std::fmt::Display for URI {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct File {
-    value: String,
-}
-
-impl File {
-    pub fn new<P: JavaPathArg>(value: P) -> File {
-        File { value: value.into_path_value() }
-    }
-
-    pub fn new_1<P: JavaPathArg>(value: P) -> File {
-        Self::new(value)
-    }
-
-    pub fn new_2<P: JavaPathArg, C: JavaPathArg>(parent: P, child: C) -> File {
-        let parent = parent.into_path_value();
-        let child = child.into_path_value();
-        if parent.is_empty() {
-            Self::new(child)
-        } else if parent.ends_with('/') {
-            Self::new(format!("{parent}{child}"))
-        } else {
-            Self::new(format!("{parent}/{child}"))
-        }
-    }
-
-    pub fn to_path(&self) -> Path {
-        Path::new(self.value.clone())
-    }
-
-    pub fn get_path(&self) -> String {
-        self.value.clone()
-    }
-
-    pub fn get_absolute_path(&self) -> String {
-        self.value.clone()
-    }
-
-    pub fn is_absolute(&self) -> bool {
-        std::path::Path::new(&self.value).is_absolute()
-    }
-
-    pub fn get_name(&self) -> String {
-        self.value
-            .rsplit('/')
-            .next()
-            .unwrap_or(&self.value)
-            .to_string()
-    }
-
-    pub fn get_parent(&self) -> String {
-        self.value
-            .rsplit_once('/')
-            .map(|(parent, _)| parent.to_string())
-            .unwrap_or_default()
-    }
-
-    pub fn get_parent_file(&self) -> Option<File> {
-        std::path::Path::new(&self.value)
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| File::new(parent.to_string_lossy().into_owned()))
-    }
-
-    pub fn get_canonical_path(&self) -> Result<String, JavaException> {
-        std::fs::canonicalize(std::path::Path::new(&self.value))
-            .map(|path| path.to_string_lossy().into_owned())
-            .map_err(|error| JavaException::new("IOException", error.to_string()))
-    }
-
-    pub fn get_absolute_file(&self) -> File {
-        self.clone()
-    }
-
-    pub fn delete_on_exit(&self) {}
-
-    pub fn is_directory(&self) -> bool {
-        std::path::Path::new(&self.value).is_dir()
-    }
-
-    pub fn is_file(&self) -> bool {
-        std::path::Path::new(&self.value).is_file()
-    }
-
-    pub fn can_read(&self) -> bool {
-        std::fs::File::open(std::path::Path::new(&self.value)).is_ok()
-    }
-
-    pub fn length(&self) -> i64 {
-        std::fs::metadata(std::path::Path::new(&self.value))
-            .map(|metadata| metadata.len() as i64)
-            .unwrap_or(0)
-    }
-
-    pub fn list(&self) -> Vec<Option<String>> {
-        std::fs::read_dir(std::path::Path::new(&self.value))
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| {
-                        entry
-                            .ok()
-                            .and_then(|entry| entry.file_name().into_string().ok())
-                    })
-                    .map(Some)
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn mkdir(&self) -> bool {
-        std::fs::create_dir(std::path::Path::new(&self.value)).is_ok()
-    }
-}
-
-impl std::fmt::Display for File {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.value)
-    }
-}
-
-impl AsRef<std::path::Path> for File {
-    fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(&self.value)
-    }
-}
-
-impl From<File> for std::path::PathBuf {
-    fn from(file: File) -> std::path::PathBuf {
-        std::path::PathBuf::from(file.value)
-    }
-}
-
-impl From<&File> for std::path::PathBuf {
-    fn from(file: &File) -> std::path::PathBuf {
-        std::path::PathBuf::from(file.value.clone())
-    }
-}
+__JAVA_FILE_RUNTIME__
 
 __JAVA_PATH_ARG_RUNTIME__
 
@@ -16607,7 +16504,7 @@ impl JavaIntoPrintStream for ByteArrayOutputStream {
 
 impl JavaIntoPrintStream for File {
     fn into_print_stream(self) -> PrintStream {
-        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_path(self.get_path())))
+        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_path(self.into_file_path_value_result().unwrap_or_else(|error| std::panic::panic_any(error)))))
     }
 }
 
@@ -16964,7 +16861,9 @@ pub mod logger {
         include_str!("java_float_parse.rs"),
     ].concat()
         .replace("__JAVA_WRITER_RUNTIME__", include_str!("java_io_writer.rs"))
+        .replace("__JAVA_FILE_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_file_runtime_support_item(lossless)] }))
         .replace("__JAVA_PATH_ARG_RUNTIME__", include_str!("java_path_arg.rs"))
+        .replace("__JAVA_FILE_STRING__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_CHARSET_TEXT__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_CHARSET_NAME_VALUE__", if lossless { "JavaString::intern_literal(self.object.canonical_name)" } else { "self.object.canonical_name.to_string()" })
         .replace("__JAVA_REGEX_EXCEPTION_TEXT__", if lossless { "JavaString" } else { "String" })
@@ -17765,7 +17664,7 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
         source_erased_object_equals_downcasts(source_downcast_programs, facts, representations, equals_emissions);
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
-    let provider = crate::external_original_reference_runtime::registries(facts);
+    let provider = crate::external_original_reference_runtime::registries(facts, native_text_runtime);
     source_to_string_downcasts.push_str(&provider.text);
     source_to_string_result_downcasts.push_str(&provider.checked_text);
     source_clone_downcasts.push_str(&provider.clone);
@@ -19217,9 +19116,10 @@ pub(crate) fn java_erased_hash_runtime_support_item(
     facts: &FactSet,
     representations: &RepresentationPlan,
     signatures: &crate::signature::SignaturePlan,
+    platform_facades: bool,
 ) -> crate::rust_ir::RustItem {
     let mut arms = BTreeSet::new();
-    let provider_hash = crate::external_original_reference_runtime::registries(facts).hash;
+    let provider_hash = crate::external_original_reference_runtime::registries(facts, platform_facades).hash;
     arms.insert("    if let Some(value) = value.downcast_ref::<JavaClass<()>>() { return JavaHashCode::java_hash_code_result(value); }".to_string());
     let numeric_types = native_boxed_number_runtime_types();
     for ty in &numeric_types {
@@ -20545,7 +20445,7 @@ fn erased_display_to_string_downcast_arms(rust_type: &str) -> String {
     }
     if matches!(
         rust_type,
-        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException" | "Pattern"
+        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException" | "Pattern" | "File"
     ) {
         // Native Rust Display is only an output adapter. Java logical text
         // must call the facade's lossless snapshot, never round-trip through it.
@@ -23177,6 +23077,7 @@ impl JavaPathArg for JavaString {
         java_string_path_value_result(&self)
     }
     fn into_file_path_value_result(self)->Result<String,JavaException> {java_legacy_file_path_value_result(&self)}
+    fn into_java_file_string_result(self)->Result<JavaFilePathString,JavaException> {Ok(java_file_string_from_reference(self))}
 }
 
 impl JavaPathArg for &JavaString {
@@ -23187,6 +23088,7 @@ impl JavaPathArg for &JavaString {
         java_string_path_value_result(self)
     }
     fn into_file_path_value_result(self)->Result<String,JavaException> {java_legacy_file_path_value_result(self)}
+    fn into_java_file_string_result(self)->Result<JavaFilePathString,JavaException> {Ok(java_file_string_from_reference(self.clone()))}
 }
 
 fn java_legacy_file_path_value_result(value:&JavaString)->Result<String,JavaException> {
@@ -29291,11 +29193,11 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             .is_some_and(|arities| arities.contains(&1) || arities.contains(&2))
         {
             self.add_opaque_type("System".to_string());
-            self.add_method(
+            self.add_modelled_static_method(
                 "System".to_string(),
-                r#"    pub fn get_property<K: AsRef<str>>(key: K) -> Option<String> {
-        let key = key.as_ref();
-        match key {
+                r#"    pub fn get_property<K: __SYSTEM_PROPERTY_BOUND__>(key: K) -> Option<__SYSTEM_PROPERTY_TEXT__> {
+        __SYSTEM_PROPERTY_KEY__
+        let value:Option<String> = match key {
             "file.separator" => Some(std::path::MAIN_SEPARATOR.to_string()),
             "line.separator" => Some(if cfg!(windows) { "\r\n" } else { "\n" }.to_string()),
             "path.separator" => Some(if cfg!(windows) { ";" } else { ":" }.to_string()),
@@ -29305,13 +29207,19 @@ impl<'a> ExternalApiFacadeSupport<'a> {
             "user.home" => std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok(),
             "java.io.tmpdir" => Some(std::env::temp_dir().to_string_lossy().into_owned()),
             _ => std::env::var(key).ok(),
-        }
+        };
+        __SYSTEM_PROPERTY_VALUE__
     }"#
-                .to_string(),
+                .replace("__SYSTEM_PROPERTY_BOUND__", if facts.java_string_identity_representation { "JavaTextView" } else { "AsRef<str>" })
+                .replace("__SYSTEM_PROPERTY_KEY__", if facts.java_string_identity_representation { "let units = key.java_text_view(); let key = String::from_utf16(units.units()).ok()?; let key = key.as_str();" } else { "let key = key.as_ref();" })
+                .replace("__SYSTEM_PROPERTY_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" })
+                .replace("__SYSTEM_PROPERTY_VALUE__", if facts.java_string_identity_representation { "value.map(JavaString::fresh)" } else { "value" }),
             );
-            self.add_method(
+            self.add_modelled_static_method(
                 "System".to_string(),
-                "    pub fn get_property_2<K: AsRef<str>, D: Into<String>>(key: K, default_value: D) -> String { Self::get_property(key).unwrap_or_else(|| default_value.into()) }".to_string(),
+                "    pub fn get_property_2<K: __SYSTEM_PROPERTY_BOUND__, D: Into<__SYSTEM_PROPERTY_TEXT__>>(key: K, default_value: D) -> __SYSTEM_PROPERTY_TEXT__ { Self::get_property(key).unwrap_or_else(|| default_value.into()) }"
+                    .replace("__SYSTEM_PROPERTY_TEXT__", if facts.java_string_identity_representation { "JavaString" } else { "String" })
+                    .replace("__SYSTEM_PROPERTY_BOUND__", if facts.java_string_identity_representation { "JavaTextView" } else { "AsRef<str>" }),
             );
         }
         if used_calls
@@ -47085,6 +46993,7 @@ pub(crate) fn external_api_return_nullability(
             NullabilityState::DefinitelyNonNull
         }
         (Some("Long"), "toBinaryString", 1) => NullabilityState::DefinitelyNonNull,
+        (Some("File"), "getPath" | "get_path" | "toString" | "to_string" | "getAbsolutePath" | "get_absolute_path" | "getAbsoluteFile" | "get_absolute_file", 0) => NullabilityState::DefinitelyNonNull,
         (Some("File"), "getParentFile" | "get_parent_file", 0) => NullabilityState::MaybeNull,
         (
             Some("File"),
@@ -52089,3 +51998,7 @@ mod original_reference_capability_contracts;
 #[cfg(test)]
 #[path = "java_reference_identity_snapshot_tests.rs"]
 mod reference_identity_snapshot_contracts;
+
+#[cfg(test)]
+#[path = "java_file_runtime_tests.rs"]
+mod file_runtime_contracts;

@@ -29,7 +29,8 @@ TRAIT_IMPL_RE = re.compile(
     r"^\s*impl(?:\s*<.*>)?\s+(.+?)\s+for\s+(.+?)\s*(?:\{|where\b)"
 )
 FROM_TRAIT_RE = re.compile(
-    r"^From<([A-Za-z_][A-Za-z0-9_]*)(?:<.*>)?>$"
+    r"^From<\s*(?:&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?(?:mut\s+)?)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)(?:<.*>)?\s*>$"
 )
 FN_RE = re.compile(
     r"^\s*(?:pub(?:\(crate\))?\s+)?(?:const\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b"
@@ -1873,6 +1874,21 @@ def remove_items(
     path.write_text("".join(line for index, line in enumerate(lines) if not remove[index]))
 
 
+
+def remove_repeated_shared_aliases(
+    path: Path, shared_alias_text: dict[str, str], source_owned_names: set[str] | None,
+) -> None:
+    repeated_aliases = [
+        item
+        for item in parse_items(path, set(shared_alias_text), source_owned_names)
+        if item["kind"] == "alias"
+        and item.get("prelude", False)
+        and not item.get("source_owned_nested", False)
+        and item["text"].strip() == shared_alias_text.get(item["name"])
+    ]
+    remove_items(path, repeated_aliases, set(), set(), set(shared_alias_text))
+
+
 def restore_source_owned_wrapper_impls(
     generated_path: Path,
     merge_input_path: Path,
@@ -3378,6 +3394,11 @@ def main() -> int:
         for name in sorted(selected_values):
             shared_types.write(f"{name}\n")
 
+    shared_alias_text = {
+        match.group(1): match.group(0).strip()
+        for match in alias_matches_from_text(shared_support_path.read_text())
+        if match.group(1) in shared_aliases
+    }
     for path, items in items_by_path.items():
         matching_input = next(
             (candidate for candidate in merge_input_paths if candidate.name == path.name),
@@ -3417,6 +3438,15 @@ def main() -> int:
         remove_duplicate_source_owned_nested_stubs(path)
         remove_duplicate_top_level_aliases(path)
         remove_duplicate_inherent_methods(path)
+
+        # Reconciliation above can restore dependency-bearing items after the
+        # original item catalog was captured. Re-read aliases against the final
+        # shared declaration, rather than leaving an imported private alias
+        # redeclared locally (or removing a different SOURCE alias by name).
+        remove_repeated_shared_aliases(
+            path, shared_alias_text,
+            source_owned_nested_types_by_filename.get(path.name),
+        )
 
     Path(args.conflicts).write_text("".join(conflict_lines))
     return 0

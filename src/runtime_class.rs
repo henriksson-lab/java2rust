@@ -235,7 +235,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Enum", "java.lang.Record", "java.lang.Boolean", "java.lang.Byte",
         "java.lang.Short", "java.lang.Integer", "java.lang.Long", "java.lang.Float",
         "java.lang.Double", "java.lang.Character", "java.lang.Void",
-        "java.math.BigInteger", "java.math.BigDecimal",
+        "java.math.BigInteger", "java.math.BigDecimal", "java.io.File",
     ] { interface_kinds.insert(name.to_string(), false); }
     // This existing finite catalogue names actual native exception CLASSES
     // (and Object). It is not a spelling-based superclass/member inference.
@@ -279,6 +279,7 @@ fn support_with_hierarchy_queries(
     }
     let mut enum_kinds = BTreeMap::new();
     for name in [
+        "java.io.File",
         "java.lang.Object",
         "java.lang.String",
         "java.lang.Enum",

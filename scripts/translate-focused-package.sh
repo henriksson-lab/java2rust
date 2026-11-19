@@ -2583,6 +2583,81 @@ RUST
   printf "ClassLoader\njava_normalize_scientific_string\njava_floating_scientific_string\njava_float_to_string\njava_double_to_string\n" >> "$shared_support_types_path"
 fi
 
+# Bootstrap platform compatibility users can need File without any per-unit
+# platform runtime. Select its String ABI from actual producer declarations,
+# then request the complete component from that exact pinned producer.
+native_file_bootstrap_mode() {
+  python3 - "$1" "$2" "$3" <<'PY_NATIVE_FILE_MODE'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[3])
+from rust_item_utils import compiler_owned_source_types, rust_semicolon_assembly_lines, rust_type_alias_line_extents, rust_type_alias_declaration_parts, rust_structural_brace_lines
+import re
+paths = sorted(Path(sys.argv[1]).glob("*.rs"))
+source_names = set(Path(sys.argv[2]).read_text().splitlines())
+texts = [path.read_text() for path in paths]
+for text in texts:
+    source_names.update(compiler_owned_source_types(text))
+if "File" in source_names:
+    raise SystemExit("native File bootstrap conflicts with SOURCE root File; qualified platform namespace is unsupported")
+aliases = {}
+structs = set()
+for text in texts:
+    lines = rust_semicolon_assembly_lines(text)
+    for index, (end, name) in rust_type_alias_line_extents(lines).items():
+        declaration, _ = rust_type_alias_declaration_parts(lines, index, end)
+        target = declaration.split("=", 1)[1].rstrip().rstrip(";").strip()
+        aliases.setdefault(name, set()).add(target)
+    depth = 0
+    for line, (opened, closed) in zip(lines, rust_structural_brace_lines(lines)):
+        match = re.match(r"^\s*(?:pub(?:\(crate\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\b", line)
+        if depth == 0 and match:
+            structs.add(match.group(1))
+        depth += opened - closed
+if "File" in structs or "File" in aliases:
+    print("present")
+else:
+    logical = aliases.get("JavaLogicalString", set())
+    managed = (aliases.get("JavaString") == {"JavaUtf16String"}
+               and "JavaUtf16String" in structs
+               and "JavaString" not in source_names
+               and "JavaUtf16String" not in source_names)
+    if logical in (set(), {"JavaString"}) and managed:
+        print("native-file-reference")
+    elif logical == {"String"}:
+        print("native-file")
+    else:
+        raise SystemExit("native File bootstrap lacks one proven selected String ABI")
+PY_NATIVE_FILE_MODE
+}
+
+bootstrap_native_file_support() {
+  local mode
+  mode="$(native_file_bootstrap_mode "$generated_dir" "$source_types_path" "$repo_root/scripts")" || return 1
+  if [[ "$mode" == "present" ]]; then
+    return 0
+  fi
+  local component="$out_dir/producer-runtime-$mode.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    "$mode" "$component" >> "$shared_support_path" || return 1
+  python3 - "$component" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_NATIVE_FILE_NAMES'
+import sys, importlib.util
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("native_file_facade_items", Path(sys.argv[2]) / "merge-shared-support-facades.py")
+items = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(items)
+text = Path(sys.argv[1]).read_text()
+names = items.declared_type_names_from_text(text)
+names.update(match.group(1) for match in items.alias_matches_from_text(text))
+names.update(item["name"] for item in items.parse_top_level_functions_from_text(text))
+if "File" not in names or "JavaFilePathString" not in names or "JavaFileState" not in names:
+    raise SystemExit("producer native File component is incomplete")
+for name in sorted(names):
+    print(name)
+PY_NATIVE_FILE_NAMES
+}
+
 if grep -R -q '^pub struct Path' "$generated_dir" || grep -R -q '^pub struct URI' "$generated_dir" || grep -R -q '^pub struct File' "$generated_dir" || grep -R -q '^pub struct URL' "$generated_dir" || grep -R -q '^pub struct JarURLConnection' "$generated_dir" || grep -R -q '^pub struct JarFile' "$generated_dir" || grep -R -q '^pub struct JarEntry' "$generated_dir" || grep -R -q '^pub struct Manifest' "$generated_dir" || grep -R -q '^pub struct Attributes' "$generated_dir" || grep -R -q '^pub struct AttributesName' "$generated_dir" || grep -R -q '^pub struct Enumeration' "$generated_dir" || grep -R -q 'JavaIterator' "$generated_dir" || grep -R -q '^pub struct AtomicInteger' "$generated_dir" || grep -R -q '^pub struct IOUtils' "$generated_dir" || grep -R -q '^pub struct BufferedImage' "$generated_dir" || grep -R -q '^pub struct Graphics' "$generated_dir"; then
   cat >> "$shared_support_path" <<'RUST'
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -2909,145 +2984,12 @@ impl std::hash::Hash for AtomicInteger {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct File {
-    value: String,
-}
-
-impl File {
-    pub fn new<P: JavaPathArg>(value: P) -> File {
-        File { value: value.into_path_value() }
-    }
-
-    pub fn new_1<P: JavaPathArg>(value: P) -> File {
-        Self::new(value)
-    }
-
-    pub fn new_2<P: JavaPathArg, C: JavaPathArg>(parent: P, child: C) -> File {
-        let parent = parent.into_path_value();
-        let child = child.into_path_value();
-        if parent.is_empty() {
-            Self::new(child)
-        } else if parent.ends_with('/') {
-            Self::new(format!("{parent}{child}"))
-        } else {
-            Self::new(format!("{parent}/{child}"))
-        }
-    }
-
-    pub fn to_path(&self) -> Path {
-        Path::new(self.value.clone())
-    }
-
-    pub fn get_path(&self) -> String {
-        self.value.clone()
-    }
-
-    pub fn get_absolute_path(&self) -> String {
-        self.value.clone()
-    }
-
-    pub fn is_absolute(&self) -> bool {
-        std::path::Path::new(&self.value).is_absolute()
-    }
-
-    pub fn get_name(&self) -> String {
-        self.value
-            .rsplit('/')
-            .next()
-            .unwrap_or(&self.value)
-            .to_string()
-    }
-
-    pub fn get_parent(&self) -> String {
-        self.value
-            .rsplit_once('/')
-            .map(|(parent, _)| parent.to_string())
-            .unwrap_or_default()
-    }
-
-    pub fn get_parent_file(&self) -> Option<File> {
-        std::path::Path::new(&self.value)
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| File::new(parent.to_string_lossy().into_owned()))
-    }
-
-    pub fn get_canonical_path(&self) -> Result<String, JavaException> {
-        std::fs::canonicalize(std::path::Path::new(&self.value))
-            .map(|path| path.to_string_lossy().into_owned())
-            .map_err(|error| JavaException::new("IOException", error.to_string()))
-    }
-
-    pub fn get_absolute_file(&self) -> File {
-        self.clone()
-    }
-
-    pub fn delete_on_exit(&self) {}
-
-    pub fn is_directory(&self) -> bool {
-        std::path::Path::new(&self.value).is_dir()
-    }
-
-    pub fn is_file(&self) -> bool {
-        std::path::Path::new(&self.value).is_file()
-    }
-
-    pub fn can_read(&self) -> bool {
-        std::fs::File::open(std::path::Path::new(&self.value)).is_ok()
-    }
-
-    pub fn length(&self) -> i64 {
-        std::fs::metadata(std::path::Path::new(&self.value))
-            .map(|metadata| metadata.len() as i64)
-            .unwrap_or(0)
-    }
-
-    pub fn list(&self) -> Vec<Option<String>> {
-        std::fs::read_dir(std::path::Path::new(&self.value))
-            .map(|entries| {
-                entries
-                    .filter_map(|entry| {
-                        entry
-                            .ok()
-                            .and_then(|entry| entry.file_name().into_string().ok())
-                    })
-                    .map(Some)
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn mkdir(&self) -> bool {
-        std::fs::create_dir(std::path::Path::new(&self.value)).is_ok()
-    }
-}
-
-impl std::fmt::Display for File {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.value)
-    }
-}
-
-impl AsRef<std::path::Path> for File {
-    fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(&self.value)
-    }
-}
-
-impl From<File> for std::path::PathBuf {
-    fn from(file: File) -> std::path::PathBuf {
-        std::path::PathBuf::from(file.value)
-    }
-}
-
-impl From<&File> for std::path::PathBuf {
-    fn from(file: &File) -> std::path::PathBuf {
-        std::path::PathBuf::from(file.value.clone())
-    }
-}
+// File and its private state/aliases/impls are selected producer output.
+// The facade merger promotes their complete nominal dependency closure;
+// a handwritten replacement here would split the original-owner ABI.
 
 RUST
+  bootstrap_native_file_support || exit 1
   focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
     java-path-argument "$out_dir/producer-runtime-java-path-argument.rs" \
     >> "$shared_support_path" || exit 1
@@ -3103,7 +3045,7 @@ RUST
       checked-enumeration "$out_dir/producer-runtime-checked-enumeration.rs" \
       >> "$shared_support_path" || exit 1
   fi
-  printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nFile\nURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
+  printf "FileSystem\nGraphics\nBufferedImage\nPath\nURI\nURL\nURLConnection\nJarURLConnection\nJarFile\nJarEntry\nManifest\nAttributes\nAttributesName\nEnumeration\nJavaIterator\nAtomicInteger\nJavaPathArg\nIOUtils\nlogger\n" >> "$shared_support_types_path"
   # The checked iterator export owns its complete nominal group. Its public
   # status enum must not survive in a module and be reexported over the same
   # crate-root definition; the private state and adapter have the same owner.

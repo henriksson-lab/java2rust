@@ -142,6 +142,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
     // a nominal source type cannot obtain this permission from its base class.
     let native_throwable = matches!(&header, RustType::Named(name) if name == "JavaException")
         && effective.native_throwable_reference_carrier(&actual.java_ty);
+    let native_file = external_original_reference::native_file_header(actual, env.type_env(), ctx);
     let text = native_text_identity_header_name(actual, ctx).is_some();
     let boxed = boxed_identity_operand_plan(actual, ctx).is_some();
     let source_shared = concrete_java_type_name(
@@ -170,6 +171,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
             ) == header
         });
     if !(canonical
+        || native_file
         || source_throwable_union
         || native_throwable
         || text
@@ -510,5 +512,29 @@ mod class_identity_contracts {
             null.contains("java_reference_equals") && null.contains("__java_null_reference"),
             "{null}"
         );
+    }
+}
+
+#[cfg(test)]
+mod native_file_identity_contracts {
+    use super::*;
+    #[test]
+    fn file_identity_requires_actual_native_original_header_not_path_value_equality() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        let ctx = tests::lower_test_ctx_with_facts(facts);
+        let env = ShapeEnv::new();
+        for nullable in [false, true] {
+            for ownership in [OwnershipShape::Owned, OwnershipShape::SharedBorrow] {
+                let mut actual = RustSlotShape::for_storage(crate::parser::parse_type("java.io.File"));
+                if nullable { actual.java_ty = crate::types::nullable_java_type(actual.java_ty); }
+                actual.ownership = ownership;
+                assert!(matches!(plan(&actual, &env, ctx), Some(Retain::Header { header: RustType::Named(ref name), text: false, .. }) if name == "File"), "actual={actual:?}, physical={:?}, native_header={}", rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations), external_original_reference::native_file_header(&actual, env.type_env(), ctx));
+                actual.view = ViewShape::Str;
+                assert!(plan(&actual, &env, ctx).is_none());
+            }
+        }
+        let foreign = RustSlotShape::for_storage(crate::parser::parse_type("foreign.File"));
+        assert!(plan(&foreign, &env, ctx).is_none());
     }
 }

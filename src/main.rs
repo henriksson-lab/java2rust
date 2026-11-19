@@ -17,7 +17,7 @@ fn main() -> ExitCode {
             "usage: new-java2rust [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt] <file.java>\n       new-java2rust translate-batch --primary dir [--primary-file relative/or/absolute.java ...] [--emit-primary-file relative/or/absolute.java ...] --out-dir dir [--generated-dir dir] [--jobs n, default 10] [--phase-events path] [--worker-events path] [--context-dir dir] [--context-dir-emitted] [--context-source-summary-dir dir] [--context-dir-package dir:package.prefix] [--facts facts.txt] [--external-pack-manifest pack.txt]\n       new-java2rust resolver-bench [--source-root mode:path] [--source-root-package mode:path:package.prefix] [--no-builtin-external-packs] [--builtin-external-pack name] [--facts facts.txt] [--external-pack-manifest pack.txt] <dir>\n       new-java2rust count-invalid-patterns <file.rs>"
         );
         eprintln!(
-            "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator|checked-enumeration|checked-properties|java-path-argument>"
+            "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator|checked-enumeration|checked-properties|java-path-argument|native-file|native-file-reference>"
         );
         eprintln!("       new-java2rust emit-runtime-assets <java-charset|java-text-case> <fresh-directory>");
         eprintln!("       Optional owned TYPE authority: JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK and JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE (no JVM analysis by default)");

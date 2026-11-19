@@ -7614,16 +7614,9 @@ pub(crate) fn strip_redundant_java_null_expect_after_unwrap(expr: RustExpr) -> R
 }
 
 pub(crate) fn file_exists_projection(receiver: RustExpr) -> RustExpr {
-    zero_arg_method_projection(
-        function_call_projection(
-            RustExpr::path(["std", "path", "Path", "new"]),
-            vec![zero_arg_method_projection(
-                zero_arg_method_projection(receiver, "get_path"),
-                "as_str",
-            )],
-        ),
-        "exists",
-    )
+    // The native File owns the Java path and its OS encoding. Converting
+    // getPath to scalar text would lose malformed UTF16 before the OS call.
+    zero_arg_method_projection(receiver, "exists")
 }
 
 pub(crate) fn system_exit_projection(status: RustExpr) -> RustExpr {
@@ -23939,56 +23932,17 @@ mod tests {
     }
 
     #[test]
-    fn jdk_platform_projections_own_runtime_call_spellings() {
+    fn jdk_file_exists_keeps_native_file_encoding_and_single_receiver_evaluation() {
         let exists = file_exists_projection(RustExpr::Var("file".to_string()));
+        assert_eq!(emit::emit_expr(&exists), "file.exists()");
         assert_eq!(
-            emit::emit_expr(&exists),
-            "std::path::Path::new(file.get_path().as_str()).exists()"
+            emit::emit_expr(&file_exists_projection(RustExpr::Raw("make_file()".to_string()))),
+            "make_file().exists()"
         );
-        assert_eq!(
-            exists,
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::Call {
-                    function: Box::new(RustExpr::path(["std", "path", "Path", "new"])),
-                    args: vec![RustExpr::MethodCall {
-                        receiver: Box::new(RustExpr::MethodCall {
-                            receiver: Box::new(RustExpr::Var("file".to_string())),
-                            method: "get_path".to_string(),
-                            args: Vec::new(),
-                        }),
-                        method: "as_str".to_string(),
-                        args: Vec::new(),
-                    }],
-                }),
-                method: "exists".to_string(),
-                args: Vec::new(),
-            }
-        );
-        assert_eq!(
-            emit::emit_expr(&file_exists_projection(RustExpr::Raw(
-                "make_file()".to_string()
-            ))),
-            "std::path::Path::new(make_file().get_path().as_str()).exists()"
-        );
-        assert_eq!(
-            file_exists_projection(RustExpr::Raw("make_file()".to_string())),
-            RustExpr::MethodCall {
-                receiver: Box::new(RustExpr::Call {
-                    function: Box::new(RustExpr::path(["std", "path", "Path", "new"])),
-                    args: vec![RustExpr::MethodCall {
-                        receiver: Box::new(RustExpr::MethodCall {
-                            receiver: Box::new(RustExpr::Raw("make_file()".to_string())),
-                            method: "get_path".to_string(),
-                            args: Vec::new(),
-                        }),
-                        method: "as_str".to_string(),
-                        args: Vec::new(),
-                    }],
-                }),
-                method: "exists".to_string(),
-                args: Vec::new(),
-            }
-        );
+    }
+
+    #[test]
+    fn jdk_platform_projections_own_runtime_call_spellings() {
         assert_eq!(
             emit::emit_expr(&system_exit_projection(RustExpr::Var("status".to_string()))),
             "std::process::exit(status as i32)"

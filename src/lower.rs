@@ -6,6 +6,8 @@ mod enum_lowering;
 mod source_reference_array_element;
 #[path = "lower_external_original_reference.rs"]
 mod external_original_reference;
+#[path = "lower_native_file.rs"]
+mod native_file;
 #[path = "lower_class_reference.rs"]
 mod class_reference;
 #[path = "lower_source_object_clone.rs"]
@@ -1273,6 +1275,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 facts,
                 ctx.representations,
                 ctx.signatures,
+                uses_java_platform_facades,
             ));
         file.items.push(
             crate::stdlib::java_erased_object_runtime_support_item_with_source_programs_facts_representations_and_equals_emissions(
@@ -1288,7 +1291,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
                 Some(&source_equals_emissions),
             ),
         );
-        file.items.extend(crate::external_original_reference_runtime::support_items(facts));
+        file.items.extend(crate::external_original_reference_runtime::support_items(facts, uses_java_platform_facades));
     }
     if emits_erased_object_runtime && uses_java_platform_facades {
         file.items.push(RustItem::Raw(include_str!("java_erased_sequence.rs").into()));
@@ -39831,6 +39834,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_string_substring_call(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_native_string_comparison(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_index(expr, env, ctx) { return value; }
+    if let Some((value, _)) = native_file::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_to_string(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_builder_sequence_range(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_appendable_call(expr, env, ctx) {
@@ -42019,6 +42023,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
                     "unsupported Java expression: anonymous class body requires a lifted object and emitted method inventory",
                 );
             }
+            if let Some(value) = native_file::lower_constructor(expr, env, ctx) { return value; }
             if resolved.as_ref().is_none_or(|constructor| {
                 crate::effective_facts::EffectiveFacts::new(ctx.facts)
                     .native_jdk_string_owner(&constructor.constructed_type)
@@ -42725,9 +42730,14 @@ fn lower_erased_object_cast_to_reference_carrier(
         .then(|| ctx.representations.current_source_java_type(target_ty, ctx.facts)).flatten();
     let target_ty = source_view.as_ref().unwrap_or(target_ty);
     let external_recipe = external_original_reference::cast_recipe(target_ty, env.type_env(), ctx);
+    let native_original_source = external_recipe.is_some()
+        && (native_string_materialization_has_header(actual_shape, ctx)
+            || class_reference::retained_capture(actual_shape, env, ctx)
+            || external_original_reference::native_file_header(actual_shape, env.type_env(), ctx));
     if !matches!(actual_shape.dispatch, DispatchShape::ErasedObject)
         && !crate::erased_reference_storage::canonical_header_slot(actual_shape, ctx.facts)
         && !(external_recipe.is_some() && external_original_reference::number_cast_source(actual_shape, env, ctx))
+        && !native_original_source
     {
         return None;
     }
@@ -42800,8 +42810,12 @@ fn lower_erased_object_cast_to_reference_carrier(
         Some(actual)=>RustExpr::shaped_as(RustExprShape::OwnedRecovery,Some(actual.clone()),value),
         None=>value,
     };
-    let lowered = lower_expr_with_refinements(source, env, ctx, refinements);
-    if actual_shape.optional_element_type().is_some() {
+    let normalized = external_recipe.and_then(|_| external_original_reference::materialize_string_object_cast_source(source, env, ctx, refinements));
+    let lowered = normalized.as_ref().map(|(value, _)| value.clone())
+        .unwrap_or_else(|| lower_expr_with_refinements(source, env, ctx, refinements));
+    let lowered = apply_result_propagation_policy_from_ctx(lowered, source, env, ctx);
+    let cast_source_shape = normalized.as_ref().map(|(_, shape)| shape).unwrap_or(actual_shape);
+    if cast_source_shape.optional_element_type().is_some() {
         // A reference cast copies the canonical target handle; it never
         // consumes the source Object slot. Keep null separate from a failed
         // non-null downcast, and discharge its Result outside the map closure.
@@ -45072,7 +45086,13 @@ fn apply_required_path_constructor_argument_policy(
     }
 
     let shape_ctx = ctx.expr_shape_context();
-    for (java_arg, rust_arg) in java_args.iter().zip(rust_args.iter_mut()) {
+    let nullable_file_parent = java_args.len() == 2
+        && crate::external_original_reference_provider::selected(&target.owner_shape().java_ty, env.type_env(), ctx.facts)
+            .is_some_and(|recipe| recipe.is_default_native_file());
+    for (index, (java_arg, rust_arg)) in java_args.iter().zip(rust_args.iter_mut()).enumerate() {
+        // Both File parent overloads permit null; their child is required.
+        // JavaPathArg preserves the null/empty distinction at this boundary.
+        if nullable_file_parent && index == 0 { continue; }
         let nullable_argument = infer_expr_shape_with_context(java_arg, env, shape_ctx)
             .optional_element_type()
             .is_some()
@@ -68566,6 +68586,7 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     }
     if let Some((_, shape)) = native_string_comparison_plan(expr, env, ctx) { return shape; }
     if let Some((_, shape)) = native_text_index_plan(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_file::getter_shape(expr, env, ctx) { return shape; }
     if native_text_to_string_receiver_shape(expr, env, ctx).is_some() { return value_shape(JavaType::String); }
     if let Some(ty) = crate::java_append_plan::builder_sequence_range_type(expr, env.type_env(), ctx.facts) { return value_shape(ty); }
     if crate::java_append_plan::NativeAppendableOperation::for_call(expr, env.type_env(), ctx.facts).is_some() {
@@ -81394,9 +81415,10 @@ fn lower_checked_java_hash_call(
         let Expr::Call { receiver: Some(receiver), name, args, .. } = expr else { return None; };
         if !matches!(name.as_str(), "hashCode" | "hash_code") || !args.is_empty() { return None; }
         let actual = physical_call_value_shape(receiver, env, ctx);
-        (class_reference::retained_capture(&actual, env, ctx)
-            && ["java.lang.Class", "java.lang.Object"].iter().all(|owner|
-                source_producer_object_calls::native_provider(owner, "hashCode", &[], ctx)))
+        (external_original_reference::native_file_header(&actual, env.type_env(), ctx)
+            || (class_reference::retained_capture(&actual, env, ctx)
+                && ["java.lang.Class", "java.lang.Object"].iter().all(|owner|
+                    source_producer_object_calls::native_provider(owner, "hashCode", &[], ctx))))
             .then_some(crate::java_hash_plan::JavaHashCall { receiver, kind: crate::java_hash_plan::JavaHashKind::Object })
     })?;
     if let Some(result) = lower_source_interface_object_protocol_result(
@@ -81552,6 +81574,7 @@ fn lower_java_equality_call_expr_for_op(
         let argument = equality_operand_shape(&args[0], env, ctx, ctx.expr_shape_context());
         let argument_payload = argument.optional_element_type().unwrap_or(argument.java_ty);
         if native_boxed_primitive_equals_receiver(receiver, env, ctx)
+            || external_original_reference::native_file_header(&physical_call_value_shape(receiver, env, ctx), env.type_env(), ctx)
             || (payload == JavaType::String
                 && argument_payload != JavaType::String
                 && !crate::effective_facts::EffectiveFacts::new(ctx.facts)
@@ -81754,6 +81777,7 @@ fn lower_erased_equals_expr(
         )
         && !current_self_uses_default_object_equals(receiver, ctx)
         && !native_boxed_primitive_equals_receiver(receiver, env, ctx)
+        && !external_original_reference::native_file_header(&physical_call_value_shape(receiver, env, ctx), env.type_env(), ctx)
     {
         return None;
     }
@@ -82044,7 +82068,8 @@ fn lower_erased_object_equals_call_for_op(
         return None;
     }
     let native_boxed_receiver = native_boxed_primitive_equals_receiver(receiver, env, ctx);
-    let mut receiver_shape = if native_boxed_receiver {
+    let native_file_receiver = external_original_reference::native_file_header(&physical_call_value_shape(receiver, env, ctx), env.type_env(), ctx);
+    let mut receiver_shape = if native_boxed_receiver || native_file_receiver {
         physical_call_value_shape(receiver, env, ctx)
     } else {
         equality_operand_shape(receiver, env, ctx, ctx.expr_shape_context())
@@ -82117,14 +82142,17 @@ fn lower_erased_object_equals_call_for_op(
         || source_enum_receiver
         || native_string_receiver
         || native_class_receiver
+        || native_file_receiver
     {
         let (lowered_receiver, materialized_receiver_shape) =
             if native_class_receiver {
                 class_reference::materialize_object(receiver, &receiver_shape, env, ctx, refinements)?
+            } else if native_file_receiver {
+                native_file::materialize_receiver(receiver, &receiver_shape, env, ctx, refinements)?
             } else if native_string_receiver {
                 lower_owned_native_string_reference_value(receiver, &receiver_shape, env, ctx, refinements)
             } else {
-                let lowered_receiver = if native_boxed_receiver || source_enum_receiver {
+                let lowered_receiver = if native_boxed_receiver || source_enum_receiver || native_file_receiver {
                 let mut owned = receiver_shape.clone();
                 owned.ownership = OwnershipShape::Owned;
                 owned.view = ViewShape::Native;
@@ -82184,7 +82212,7 @@ fn lower_erased_object_equals_call_for_op(
         };
         let mut stmts = Vec::new();
         let lowered_receiver =
-            if native_boxed_receiver || source_enum_receiver || native_string_receiver || native_class_receiver {
+            if native_boxed_receiver || source_enum_receiver || native_string_receiver || native_class_receiver || native_file_receiver {
                 // A boxed primitive reference is immutable, but its Java local
                 // may be reassigned while evaluating the argument. Snapshot the
                 // physical value/Option before borrowing it for native dispatch.
@@ -94188,6 +94216,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = lower_native_text_index(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    if let Some((value, actual)) = native_file::lower_getter(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = lower_native_text_to_string(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -96899,7 +96930,7 @@ fn erased_producer_result_projection(
     } else if matches!(cast_shape.dispatch, DispatchShape::ErasedObject) {
         // Use the same concrete Java-reference copy registry as ordinary
         // Object forwarding, without requiring Box<dyn Any>: Clone.
-        "Ok(java_clone_erased_any_ref(__java_erased.as_any()))".to_string()
+        "Ok::<_, JavaException>(java_clone_erased_any_ref(__java_erased.as_any()))".to_string()
     } else {
         format!("__java_erased.try_downcast_clone::<{rust_type}>()")
     }

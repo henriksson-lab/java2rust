@@ -729,6 +729,15 @@ impl<'a> EffectiveFacts<'a> {
             || self.native_throwable_reference_carrier(java_ty) {
             return true;
         }
+        // The immutable File wrapper retains a real original Arc. Its finite
+        // current provider receipt, not its spelling or arbitrary Rust Clone,
+        // permits reference alias copies; lowering replays lexical slot proof.
+        if matches!(name, "File" | "java.io.File")
+            && crate::external_original_reference_provider::selected(
+                &ty, &crate::types::TypeEnv::default(), self.facts,
+            ).is_some_and(|recipe| recipe.is_default_native_file()) {
+            return true;
+        }
         capability_type_name(&ty).is_some_and(|name| {
             crate::stdlib::NATIVE_SHARED_REFERENCE_TYPES
                 .contains(&crate::stdlib::canonical_external_receiver_type_key(name).as_str())

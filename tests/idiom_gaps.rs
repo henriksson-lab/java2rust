@@ -5883,11 +5883,10 @@ class JdkFileReaderAndSystemFacades {
     assert!(
         translation
             .rust
-            .contains("std::path::Path::new(file.get_path().as_str()).exists()")
+            .contains("file.exists()")
             && translation.rust.contains("file.delete_on_exit();")
             && translation.rust.contains("return Ok(true);")
             && translation.rust.contains("std::process::exit(10 as i32)")
-            && !translation.rust.contains("file.exists()")
             && !translation.rust.contains("file.deleteOnExit()")
             && !translation.rust.contains("reader.ready()")
             && !translation.rust.contains("System::exit(10"),
@@ -5970,8 +5969,7 @@ class JdkFileConstructorOverloads {
             && translation.rust.contains(
                 "pub fn new_2<P: JavaPathArg, C: JavaPathArg>(parent: P, child: C) -> File"
             )
-            && (translation.rust.contains("File::new(path)")
-                || translation.rust.contains("File::new_1(path)"))
+            && translation.rust.contains("File::from_java_string_result(")
             && translation.rust.contains("File::new_2(parent, name)"),
         "{}",
         translation.rust
@@ -34336,10 +34334,8 @@ class IdentityStringInterfaces {
     let translation = translate_source(source);
 
     assert!(
-        translation.rust.contains("pub struct JavaString")
-            && translation
-                .rust
-                .contains("impl std::ops::Deref for JavaString")
+        translation.rust.contains("pub struct JavaUtf16String")
+            && translation.rust.contains("pub type JavaString = JavaUtf16String;")
             && translation
                 .rust
                 .contains("impl JavaPathArg for &JavaString")

@@ -39,6 +39,8 @@ pub enum RuntimeSupport {
     CheckedEnumeration,
     CheckedProperties,
     JavaPathArgument,
+    NativeFile,
+    NativeFileReference,
 }
 
 impl RuntimeSupport {
@@ -50,6 +52,8 @@ impl RuntimeSupport {
             "checked-enumeration" => Some(Self::CheckedEnumeration),
             "checked-properties" => Some(Self::CheckedProperties),
             "java-path-argument" => Some(Self::JavaPathArgument),
+            "native-file" => Some(Self::NativeFile),
+            "native-file-reference" => Some(Self::NativeFileReference),
             _ => None,
         }
     }
@@ -61,7 +65,9 @@ impl RuntimeSupport {
             Self::CheckedIterator => stdlib::java_iterator_runtime_support_item(),
             Self::CheckedEnumeration => stdlib::java_enumeration_runtime_support_item(),
             Self::CheckedProperties => stdlib::java_properties_runtime_support_item(),
-            Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").to_string()),
+            Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").replace("__JAVA_FILE_STRING__", "JavaFilePathString")),
+            Self::NativeFile => stdlib::java_file_runtime_support_item(false),
+            Self::NativeFileReference => stdlib::java_file_runtime_support_item(true),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
     }

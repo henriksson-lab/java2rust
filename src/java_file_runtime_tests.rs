@@ -1,0 +1,158 @@
+use super::*;
+
+#[test]
+fn file_runtime_preserves_java_text_owner_and_fresh_native_allocations() {
+    let body=r#"
+mod file_runtime_probe {
+use super::*;
+fn text(value:&str)->JavaString {JavaString::from_units(value.encode_utf16().collect())}
+fn same(left:&JavaString,right:&JavaString)->bool {left.java_identity_eq(right)}
+fn send_sync<T:Send+Sync>(){}
+pub fn run(){
+ send_sync::<File>();
+ let path=text("a/./b");
+ let file=File::from_java_string_result(Some(path.clone())).unwrap();
+ assert!(same(&file.get_path(),&path));
+ assert!(same(&file.to_string(),&path));
+ assert!(same(&file.java_object_to_string(),&path));
+ assert_eq!(file.java_object_to_string_utf16(),path.units());
+ let original_identity=file.java_reference_identity();
+ let alias=file.java_original_reference();
+ let synchronized=file.java_sync_original_reference();
+ assert_eq!(file.java_reference_identity(),alias.java_reference_identity());
+ assert_eq!(file.java_reference_identity(),synchronized.java_reference_identity());
+ let other=File::from_java_string_result(Some(path.clone())).unwrap();
+ assert_ne!(file.java_reference_identity(),other.java_reference_identity());
+ assert!(file.java_object_equals(Some(&other)));assert!(!file.java_object_equals(None));
+ let expected=path.units().iter().fold(0i32,|h,&u|h.wrapping_mul(31).wrapping_add(i32::from(u)))^1234321;
+ assert_eq!(file.java_object_hash_code(),expected);
+ assert_eq!(file.java_original_class_name(),"java.io.File");
+ assert_eq!(file.java_original_class_parents(),&["java.lang.Object","java.io.Serializable","java.lang.Comparable"]);
+ let normalized_input=text("///a//b///");
+ let normalized=File::new_1(normalized_input.clone());
+ assert_eq!(normalized.get_path().units(),text("/a/b").units());
+ assert!(!same(&normalized.get_path(),&normalized_input));
+ assert!(same(&normalized.get_path(),&normalized.to_string()));
+ for path in ["","/","a/./b","a/../b","a\\b"] {
+  let original=text(path);let file=File::new_1(original.clone());
+  assert!(same(&original,&file.get_path()),"normalization must retain unchanged path reference");
+ }
+ let malformed=JavaString::from_units(vec![120,0xd800,121]);
+ let malformed_file=File::new_1(malformed.clone());
+ assert!(same(&malformed_file.get_path(),&malformed));
+ assert_eq!(malformed_file.java_object_to_string_utf16(),vec![120,0xd800,121]);
+ assert_eq!(AsRef::<std::path::Path>::as_ref(&malformed_file),std::path::Path::new("x?y"));
+ assert_eq!(malformed_file.to_path_result().unwrap_err().class_name(),"InvalidPathException");
+ let nul=File::new_1(JavaString::from_units(vec![120,0,121]));
+ assert_eq!(nul.get_path().units(),&[120,0,121]);
+ assert_eq!(nul.to_path_result().unwrap_err().class_name(),"InvalidPathException");
+ assert_eq!((&nul).into_file_path_value_result().unwrap_err().class_name(),"FileNotFoundException");
+ assert!(!nul.exists());
+ assert_eq!(File::from_java_string_result(None).unwrap_err().class_name(),"NullPointerException");
+ let absent_parent=File::new_2(None::<JavaString>,text("child"));
+ assert_eq!(absent_parent.get_path().units(),text("child").units());
+ let empty_parent=File::new_2(text(""),text("child"));
+ assert_eq!(empty_parent.get_path().units(),text("/child").units());
+ let parent=File::new_1(text("/a"));let child=File::new_2(&parent,text("/child"));
+ assert_eq!(child.get_path().units(),text("/a/child").units());
+ assert_ne!(parent.java_reference_identity(),child.java_reference_identity());
+ let root=File::new_1(text("/"));assert!(root.get_parent_file().is_none());
+ let absolute=File::new_1(text("/a/./b"));
+ assert!(same(&absolute.get_path(),&absolute.get_absolute_path()));
+ let first=absolute.get_absolute_file();let second=absolute.get_absolute_file();
+ assert_ne!(first.java_reference_identity(),absolute.java_reference_identity());
+ assert_ne!(first.java_reference_identity(),second.java_reference_identity());
+ assert!(same(&first.get_path(),&absolute.get_path()));
+ let relative=File::new_1(text("a/../b"));let resolved=relative.get_absolute_file();
+ assert!(resolved.is_absolute());
+ let mut expected=std::env::current_dir().unwrap().to_str().unwrap().to_owned();
+ if !expected.ends_with('/') {expected.push('/');}expected.push_str("a/../b");
+ assert_eq!(resolved.get_path().units(),text(&expected).units());
+ let empty=File::new_1(text(""));assert!(empty.get_absolute_file().is_absolute());
+ assert!(std::panic::catch_unwind(||File::default().java_reference_identity()).is_err());
+ assert!(std::panic::catch_unwind(||File::default().java_original_reference()).is_err());
+ // Every view retains the same complete native allocation after another drops.
+ drop(file);assert_eq!(alias.java_reference_identity(),original_identity);
+ assert_eq!(synchronized.java_reference_identity(),original_identity);
+
+ // Exercise the SAME selected factory inventory as production Object erasure.
+ let native=File::new_1(path.clone());let native_id=native.java_reference_identity();
+ let local=__FILE_LOCAL__(native.java_original_reference());
+ let sync=__FILE_SYNC__(native.java_sync_original_reference());
+ assert_eq!(local.java_reference_identity(),native_id);
+ assert_eq!(sync.java_reference_identity(),native_id);
+ let local_alias=local.clone();let sync_alias=sync.clone();
+ let recovered=__FILE_CAST__(&local_alias).unwrap();
+ assert_eq!(recovered.java_reference_identity(),native_id);
+ assert!(same(&recovered.get_path(),&path));
+ assert_eq!(__FILE_CAST__(&sync_alias).unwrap().java_reference_identity(),native_id);
+ let local_from_sync=sync.local_view();
+ assert_eq!(local_from_sync.java_reference_identity(),native_id);
+ let synchronized_again=local.synchronized_reference().expect("File factory retains genuine synchronized storage");
+ assert_eq!(synchronized_again.java_reference_identity(),native_id);
+ for view in [&local,&local_alias,&local_from_sync] {
+  assert!(same(&java_erased_any_object_string_result(view).unwrap().unwrap(),&path));
+  assert_eq!(java_erased_any_class_known(view).unwrap().get_name(),"java.io.File");
+  assert_eq!(java_erased_any_hash_code_result(view).unwrap(),native.java_object_hash_code());
+ }
+ assert!(java_erased_any_equals_result(&local,Some(&local_from_sync)).unwrap());
+ let separate=__FILE_LOCAL__(File::new_1(path.clone()));
+ assert_ne!(separate.java_reference_identity(),native_id);
+ assert!(java_erased_any_equals_result(&local,Some(&separate)).unwrap());
+ let wrong=JavaErasedValue::from_native_reference(text("other"));
+ assert_eq!(__FILE_CAST__(&wrong).unwrap_err().class_name(),"ClassCastException");
+ assert!(std::panic::catch_unwind(||__FILE_LOCAL__(File::default())).is_err());
+ assert!(std::panic::catch_unwind(||__FILE_SYNC__(File::default())).is_err());
+ // Real Sync factories carry both the owner and stored String across threads.
+ let thread_id=native_id as usize;let thread_path=path.clone();
+ std::thread::spawn(move ||{
+  let view=synchronized_again.local_view();
+  assert_eq!(view.java_reference_identity() as usize,thread_id);
+  let restored=__FILE_CAST__(&view).unwrap();
+  assert_eq!(restored.java_reference_identity() as usize,thread_id);
+  assert!(same(&restored.get_path(),&thread_path));
+  assert!(same(&java_erased_any_object_string_result(&view).unwrap().unwrap(),&thread_path));
+ }).join().unwrap();
+ drop(native);drop(local);drop(sync);drop(local_from_sync);
+ assert_eq!(__FILE_CAST__(&local_alias).unwrap().java_reference_identity(),native_id);
+ assert!(same(&__FILE_CAST__(&sync_alias).unwrap().get_path(),&path));
+}
+}
+fn main(){file_runtime_probe::run();}
+"#;
+    let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+    facts.java_string_identity_representation = true;
+    let translation = crate::translate_source_with_facts("import java.io.File; class FileKernelAnchor { static File make(String value) { return new File(value); } static Object erased(File value) { return value; } }", &facts);
+    assert!(!translation.diagnostics.has_errors(), "{:?}", translation.diagnostics);
+    let recipe=crate::external_original_reference_provider::selected(
+        &JavaType::Named{name:"java.io.File".into(),args:vec![]},
+        &crate::types::TypeEnv::default(),&facts,
+    ).expect("current genuine native File receipt");
+    let local=crate::external_original_reference_runtime::factory_path(recipe,&facts,false).unwrap();
+    let sync=crate::external_original_reference_runtime::factory_path(recipe,&facts,true).unwrap();
+    let cast=crate::external_original_reference_runtime::checked_cast_path(recipe,&facts).unwrap();
+    for path in [&local,&sync,&cast] {
+        assert!(translation.rust.contains(&format!("pub fn {path}")),"selected endpoint missing from actual emitted runtime: {path}");
+    }
+    let body=body.replace("__FILE_LOCAL__",&local).replace("__FILE_SYNC__",&sync).replace("__FILE_CAST__",&cast);
+    let source=format!("{}\n{body}",translation.rust);
+    let root=std::env::temp_dir().join(format!("java_file_runtime_{}_{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir(&root).unwrap();let path=root.join("probe.rs");let binary=root.join("probe");std::fs::write(&path,source).unwrap();
+    let mut libraries=Vec::new();
+    for bundle in translation.runtime_bundles() {
+        let export=root.join(format!("runtime-bundle-{}",bundle.name()));bundle.write_to(&export).unwrap();
+        let name=bundle.cargo_package_name().replace('-',"_");let library=root.join(format!("lib{name}.rlib"));
+        let compiled=std::process::Command::new("rustc").args(["--edition=2024","--crate-type=rlib","--crate-name"]).arg(&name)
+            .args(["-C","debuginfo=0","-C","debug-assertions=on","-C","overflow-checks=on"])
+            .arg(bundle.cargo_path_at(&export).join("src/lib.rs")).arg("-o").arg(&library).output().unwrap();
+        assert!(compiled.status.success(),"{}; retained {}",String::from_utf8_lossy(&compiled.stderr),root.display());libraries.push((name,library));
+    }
+    let mut command=std::process::Command::new("rustc");
+    command.args(["--edition=2024","--crate-name","file_runtime_probe","-C","debuginfo=0","-C","debug-assertions=on","-C","overflow-checks=on"])
+        .arg(&path).arg("-o").arg(&binary);
+    for(name,library)in libraries { command.arg("--extern").arg(format!("{name}={}",library.display())); }
+    let compiled=command.output().unwrap();assert!(compiled.status.success(),"{}; retained {}",String::from_utf8_lossy(&compiled.stderr),root.display());
+    let run=std::process::Command::new(&binary).env("RUST_MIN_STACK","8388608").output().unwrap();
+    assert!(run.status.success(),"{}; retained {}",String::from_utf8_lossy(&run.stderr),root.display());
+    std::fs::remove_dir_all(root).unwrap();
+}

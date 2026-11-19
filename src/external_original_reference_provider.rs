@@ -10,33 +10,101 @@ use crate::facts::{
 use crate::java_ir::JavaType;
 use crate::types::TypeEnv;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Recipe<'a> {
-    fact: &'a ExternalOriginalReferenceProviderFact,
-    pack: &'a ExternalLibraryPackFact,
-    mapping: &'a ExternalCrateTypeMappingFact,
+#[path = "native_file_original_provider.rs"]
+mod native_file;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recipe<'a> {
+    External {
+        fact: &'a ExternalOriginalReferenceProviderFact,
+        pack: &'a ExternalLibraryPackFact,
+        mapping: &'a ExternalCrateTypeMappingFact,
+    },
+    DefaultNativeFile(native_file::NativeFileRecipe),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    Utf16Value,
+    LogicalStringHeader,
+}
+/// ABI view, independent of metadata provenance. Native entries are compiled
+/// finite operations, never fabricated ExternalLibraryPack facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Operations<'a> {
+    pub rust_target: &'a str,
+    pub rust_type_name: &'a str,
+    pub original: &'a str,
+    pub identity: &'a str,
+    pub equals: &'a str,
+    pub hash: &'a str,
+    pub text: &'a str,
+    pub class: &'a str,
+    pub parents: &'a str,
+    pub sync_original: Option<&'a str>,
+    pub number: Option<&'a ExternalOriginalNumberOperations>,
+    pub text_kind: TextKind,
 }
 impl<'a> Recipe<'a> {
-    pub(crate) fn operations(self) -> &'a ExternalOriginalReferenceProviderFact {
-        self.fact
+    pub(crate) fn operations(self) -> Operations<'a> {
+        match self {
+            Self::External { fact, .. } => Operations {
+                rust_target: &fact.rust_target,
+                rust_type_name: &fact.rust_type_name,
+                original: &fact.original,
+                identity: &fact.identity,
+                equals: &fact.equals,
+                hash: &fact.hash,
+                text: &fact.text,
+                class: &fact.class,
+                parents: &fact.parents,
+                sync_original: fact.sync_original.as_deref(),
+                number: fact.number.as_ref(),
+                text_kind: TextKind::Utf16Value,
+            },
+            Self::DefaultNativeFile(_) => Operations {
+                rust_target: "",
+                rust_type_name: "File",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                text: "java_object_to_string",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::LogicalStringHeader,
+            },
+        }
     }
-    pub(crate) fn pack(self) -> &'a ExternalLibraryPackFact {
-        self.pack
+    pub(crate) fn pack(self) -> Option<&'a ExternalLibraryPackFact> {
+        match self {
+            Self::External { pack, .. } => Some(pack),
+            _ => None,
+        }
     }
-    pub(crate) fn mapping(self) -> &'a ExternalCrateTypeMappingFact {
-        self.mapping
+    pub(crate) fn mapping(self) -> Option<&'a ExternalCrateTypeMappingFact> {
+        match self {
+            Self::External { mapping, .. } => Some(mapping),
+            _ => None,
+        }
+    }
+    pub(crate) fn is_default_native_file(self) -> bool {
+        matches!(self, Self::DefaultNativeFile(_))
     }
     pub(crate) fn owner(self) -> &'a str {
-        &self.fact.type_name
+        match self {
+            Self::External { fact, .. } => &fact.type_name,
+            Self::DefaultNativeFile(_) => "java.io.File",
+        }
     }
     pub(crate) fn physical_owner(self) -> String {
-        format!("{}::{}", self.fact.rust_target, self.fact.rust_type_name)
+        match self {
+            Self::External { fact, .. } => format!("{}::{}", fact.rust_target, fact.rust_type_name),
+            Self::DefaultNativeFile(_) => "File".into(),
+        }
     }
-    /// Replays the selected provider, never a clone or name-only permission.
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
-        selected(ty, env, facts).is_some_and(|now| {
-            now.fact == self.fact && now.pack == self.pack && now.mapping == self.mapping
-        })
+        selected(ty, env, facts) == Some(self)
     }
 }
 
@@ -86,6 +154,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }) {
         return None;
     }
+    if let Some(native) = native_file::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeFile(native));
+    }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;
     if pack.mode != ExternalLibraryMode::RustCrateMapping
@@ -126,7 +197,7 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     {
         return None;
     }
-    Some(Recipe {
+    Some(Recipe::External {
         fact,
         pack,
         mapping,

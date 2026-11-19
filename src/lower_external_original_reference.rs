@@ -25,6 +25,24 @@ fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Optio
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
+    if recipe.is_default_native_file() {
+        if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
+            ctx.program,
+            ctx.support_local_type_program,
+            ctx.source_summary_type_program,
+        ]) {
+            return None;
+        }
+        if let Some(nominal) = &actual.nominal_java_ty {
+            if !java_type_is_in_scope_type_parameter(nominal, ctx)
+                && !native_object_erasure_uses_default_backend(nominal, ctx)
+                && !external_original_reference_provider::selected(nominal, env, ctx.facts)
+                    .is_some_and(|nominal| nominal.is_default_native_file())
+            {
+                return None;
+            }
+        }
+    }
     let mut owner = actual.clone();
     owner.java_ty = java.clone();
     owner.ownership = OwnershipShape::Owned;
@@ -57,6 +75,12 @@ fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Optio
         _ => return None,
     }
     Some(recipe)
+}
+
+/// A current native File slot owns (or loans) its complete original owner.
+/// This is not constructor selection, subtype membership or a payload clone.
+pub(super) fn native_file_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
+    header(actual, env, ctx).is_some_and(Recipe::is_default_native_file)
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -242,11 +266,28 @@ pub(super) fn constructor_shape(
         args,
         env.type_env(),
     );
-    let external = selected.external_crate()?;
-    if external.crate_name() != recipe.operations().rust_target
-        || external.type_name() != recipe.operations().rust_type_name
-    {
-        return None;
+    if recipe.is_default_native_file() {
+        crate::call_plan::native_file_string_constructor(
+            ty,
+            resolved.as_ref(),
+            args,
+            env.type_env(),
+            ctx.facts,
+        )?;
+        if selected.external_crate().is_some()
+            || selected.native_collection().is_some()
+            || selected.native_string().is_some()
+            || selected.rust_name() != "new_1"
+        {
+            return None;
+        }
+    } else {
+        let external = selected.external_crate()?;
+        if external.crate_name() != recipe.operations().rust_target
+            || external.type_name() != recipe.operations().rust_type_name
+        {
+            return None;
+        }
     }
     let mut actual =
         crate::shape_projection::value_shape_for_java_type(ctx.representations, ty.clone());
@@ -297,7 +338,7 @@ pub(super) fn lower_boundary(
     let name = env.fresh_local_name("__java_external_original");
     let convert = |value| {
         let original =
-            receiver_method_call_projection_exact(value, &recipe.operations().original, vec![]);
+            receiver_method_call_projection_exact(value, recipe.operations().original, vec![]);
         let header = function_call_projection(RustExpr::path([factory.as_str()]), vec![original]);
         if legacy_destination(target, ctx) {
             RustExpr::Cast {
@@ -346,5 +387,135 @@ pub(super) fn lower_boundary(
     let value = RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(produced.clone()), value);
     Some(apply_expr_to_slot_via_plan(
         value, produced, slot, ctx.facts,
+    ))
+}
+
+#[cfg(test)]
+mod native_file_contracts {
+    use super::*;
+    fn context() -> LowerCtx<'static> {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        tests::lower_test_ctx_with_facts(facts)
+    }
+    #[test]
+    fn native_file_header_requires_current_real_owned_or_whole_header_loan() {
+        let ctx = context();
+        let mut shape = RustSlotShape::for_storage(crate::parser::parse_type("java.io.File"));
+        assert!(native_file_header(&shape, &TypeEnv::default(), ctx));
+        shape.ownership = OwnershipShape::SharedBorrow;
+        assert!(native_file_header(&shape, &TypeEnv::default(), ctx));
+        shape.view = ViewShape::Str;
+        assert!(!native_file_header(&shape, &TypeEnv::default(), ctx));
+        let mut shape = RustSlotShape::for_storage(crate::parser::parse_type("java.io.File"));
+        shape.nominal_java_ty = Some(crate::parser::parse_type("SourceFileSubclass"));
+        assert!(
+            !native_file_header(&shape, &TypeEnv::default(), ctx),
+            "no nominal SOURCE base slicing"
+        );
+    }
+    #[test]
+    fn constructor_shape_requires_selected_string_member_and_never_arity_alone() {
+        let ctx = context();
+        let mut env = ShapeEnv::new();
+        env.insert_local("uri", crate::parser::parse_type("java.net.URI"));
+        let exact = crate::parser::parse_expr("new java.io.File(\"x\")");
+        let shape =
+            constructor_shape(&exact, &env, ctx).expect("native String member actual header");
+        assert!(native_file_header(&shape, env.type_env(), ctx));
+        for expression in [
+            "new java.io.File(uri)",
+            "new java.io.File(1)",
+            "new java.io.File(\"x\",\"y\")",
+        ] {
+            assert!(
+                constructor_shape(&crate::parser::parse_expr(expression), &env, ctx).is_none(),
+                "{expression}"
+            );
+        }
+    }
+}
+
+/// The same complete current native owner supplies typed getClass.
+pub(super) fn native_file_class_path(
+    actual: &RustSlotShape,
+    env: &TypeEnv,
+    ctx: LowerCtx,
+) -> Option<String> {
+    let recipe = header(actual, env, ctx)?;
+    if !recipe.is_default_native_file() {
+        return None;
+    }
+    crate::external_original_reference_runtime::class_path(recipe, ctx.facts)
+}
+
+/// Object upcasts may retain a typed native String physically. Complete its
+/// existing canonical header before a checked provider cast inspects it.
+pub(super) fn materialize_string_object_cast_source(
+    source: &Expr,
+    env: &ShapeEnv,
+    ctx: LowerCtx,
+    refinements: &ExprRefinements,
+) -> Option<(RustExpr, RustSlotShape)> {
+    let Expr::Cast { ty, expr: inner } = source else {
+        return None;
+    };
+    if let JavaType::Named { name, .. } = crate::types::without_nullable(ty) {
+        let prefix = name.split('.').next()?;
+        let types = env.type_env();
+        if types.is_type_parameter_name(name)
+            || types.is_type_parameter_name(prefix)
+            || types.local_type_prefix_blocks(prefix)
+            || types
+                .static_type_alias(name)
+                .is_some_and(|owner| !matches!(owner, "Object" | "java.lang.Object"))
+            || crate::call_plan::java_type_owner_is_parsed_source(name, types, ctx.facts)
+            || types.scoped_type_prefix_bindings().is_some_and(|scope| {
+                (name.contains('.') && scope.get(prefix).is_some())
+                    || scope.get(name).is_some_and(|selected| {
+                        selected.is_none_or(|owner| !matches!(owner, "Object" | "java.lang.Object"))
+                    })
+            })
+        {
+            return None;
+        }
+    }
+    if !native_object_erasure_uses_default_backend(ty, ctx)
+        || !crate::effective_facts::EffectiveFacts::new(ctx.facts).native_erased_object_carrier(ty)
+        || java_type_is_in_scope_type_parameter(ty, ctx)
+    {
+        return None;
+    }
+    let actual = physical_call_value_shape(inner, env, ctx);
+    if !native_string_erasure_actual_header_supported(&actual, ctx, false) {
+        return None;
+    }
+    let (value, produced) =
+        lower_owned_native_string_reference_value(inner, &actual, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, inner, env, ctx);
+    let mut erased = RustSlotShape::for_storage(crate::parser::parse_type("java.lang.Object"));
+    erased.ownership = OwnershipShape::Owned;
+    erased.erased_reference_storage.require_canonical_at(&[]);
+    if produced.optional_element_type().is_some() {
+        erased.java_ty = crate::types::nullable_java_type(erased.java_ty);
+    }
+    let factory = source_producer_bridge_canonical_factory(&produced, &erased, ctx)?;
+    let convert =
+        |value| function_call_projection(RustExpr::raw_leaf(factory.clone()), vec![value]);
+    let value = if produced.optional_element_type().is_some() {
+        receiver_method_call_projection_exact(
+            value,
+            "map",
+            vec![single_untyped_closure_expr(
+                "__java_cast_string_owner",
+                convert(RustExpr::Var("__java_cast_string_owner".into())),
+            )],
+        )
+    } else {
+        convert(value)
+    };
+    Some((
+        RustExpr::shaped_as(RustExprShape::OwnedRecovery, Some(erased.clone()), value),
+        erased,
     ))
 }

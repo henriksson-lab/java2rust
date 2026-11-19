@@ -1,0 +1,111 @@
+Native File original-owner checkpoint — 2026-11-19
+Verified checkpoint. Full CLI delivery remains ACTIVE and UNFULFILLED.
+
+The coherent File batch introduces a real immutable original owner instead of a
+Rust path String value. A finite DefaultNativeFile receipt shares the existing
+external-provider factory/registry infrastructure without inventing an external
+pack. Receipt selection replays actual default backend, lexical TYPE/binders,
+SOURCE exclusions, exact builtin member ABI and authoritative overrides.
+Conservative inferred getter/constructor metadata is informational, not a
+replacement provider. Final physical owning/loan types must match File.
+
+File contains an Arc state holding the authoritative Java String header plus a
+pure native filename-encoding cache. Unchanged normalization retains the input
+String; changed slash normalization allocates the normalized String. NUL and
+unpaired surrogate units survive construction. Actual Path/OS conversion has
+its separate validation/encoding boundary. Clone retains original File identity;
+constructors and getAbsoluteFile allocate fresh File owners. Default File is an
+invalid sentinel and cannot be exported as an original reference.
+
+The selected File(String) constructor, direct invocation and escaping SOURCE
+constructor reference share the same typed argument/null/effect boundary.
+Unsupported URI descriptors cannot borrow permission from the Rust arity name.
+Existing parent overloads retain their separate runtime contract, including
+nullable parent vs required child. Successful File births publish their actual
+header before Object/SAM erasure. Explicit exact-header snapshots keep getter,
+equality and class reads from consuming live or nullable Java locals. Checked
+argument/receiver Results complete before invocation and null checks.
+
+One complete inventory supplies local/Sync factories, original identity,
+reference copies, legacy/canonical erasure, equals/hash/text/Class and checked
+recovery. File text facets return the stored String header directly; converting
+UTF16 units back into a new String would lose identity. File equality/hash use
+normalized UTF16 path values, while == compares retained original owners.
+Known wrong classes produce CCE/false as appropriate; unknown or positive
+subtypes without an actual base adapter explicitly remain unsupported.
+File is nonfinal. No SOURCE subclass is sliced or relabelled as native File.
+Metadata records actual File class/nonenum kind and Object/Serializable/
+Comparable ancestry before birth, independently of loading/reflection authority.
+Typed and erased getClass use the same current original-class facet.
+
+A String upcast physically retained as String must enter an existing canonical
+Object header before checked File recovery. The adapter preserves nulls,
+original String identity and completion order, and does not add a global raw
+String borrowing permission. Provider-owned erased borrowing stays scoped to
+the same complete original-owner inventory. Class kind accessors consume
+positive metadata. System property getter emission now keeps its actual String
+carrier/body and accepts lossless text keys; user.dir is verified in the stable
+local working-directory world used by File absolute-path operations.
+
+Package assembly no longer replaces producer output with a handwritten old
+File{value:String} body. File/state/aliases/functions/owned and borrowed PathBuf
+conversions move together. Exact private alias reconciliation prevents duplicate
+root/module aliases. When a bootstrap Path/IO component needs File but primary
+sources emit no File runtime, named pinned producer exports supply this SAME
+File component in its proven scalar or managed String mode. Ambiguous mode or
+SOURCE root-name collision is an explicit assembly failure, not SOURCE body
+replacement. Per-unit emission and bootstrap use the same production helper.
+Five packaging/bootstrap tests and30 existing alias tests pass.
+
+A separate measured generic SAM boundary repair pins JavaException on an
+otherwise infallible legacy Object copy Result. This removes untyped Ok error
+inference without changing null/alias/error behavior or fabricating a Date.
+
+Scope limits
+The File String/Object slice does not complete File subclass adapters or the
+whole filesystem API. Legacy getParent/list nullability, canonicalization,
+deleteOnExit and other pre-existing IO gaps remain explicit. Mutable user.dir /
+process-directory behavior is not claimed. Native File String identity capability
+requires managed Java String mode; scalar mode is compatibility support only.
+Original corpus pins, generated bodies and oracle algorithms remain untouched.
+
+Evidence
+A815 frozen source3528 rows SHA256:
+2c1289fb0462f76e801a86113eb517e7207ae27f32ee381da112c1f1c988bbfd
+Main check57.81s; focused91.60s; normal opt1/debug0 build177.75s PASS.
+Normal CLI SHA4e24f54ddac28453e167e315721a203d956fb0a891beca3902c96914b22d866c
+Regular rlib SHA47b7a87aceb7c42c453c24204de84cae3ad392cc5a1c989b6e0331d44a3928fb
+Paths/artifact profiles are in normal-r1/ROLES.json. Kernel25 PASS; independent
+JDK19/translated File fixture49 assertions PASS plus three existing File consumer
+checks and targeted native Throwable/Number preservation (seven cases total).
+Canonical local/Sync ownership, actual thread transfer, aliases, String identity,
+checked casts, metadata, callbacks, NPE and checked exception order are exercised.
+RUST_MIN_STACK=8388608 is recorded on standalone hosts. No increase was used.
+Math23 remains historical A787 evidence at exactly11 unchanged runtime inputs,
+not a fresh execution. Failed A808-A814 evidence remains separately preserved.
+Fresh A815 full27 has9 retained production/shared-support errors and0 oracle,
+down from A80611: exactly File birth erasure and generic TypeHandler inference
+are removed. All27 inputs generate/parse; unsupported/stubs0; invalid-pattern
+files2 and reachable noop calls3 remain unchanged. Noop facade inventory56 is
+separate from reachable call count. The whole Rust crate still fails compilation;
+no full CLI behavioral parity is claimed. Original javac exits0 at untouched
+pin698b238276c0e22e97e4aec703a0b00201d29666 (26 production+one oracle).
+Translation243.235s, total353.692s. Exact diagnostics match A813; no new families.
+Class/runtime/String/BigMath9 hosts/9 cases PASS; SOURCE/Throwable/Numbers/CSV
+8 hosts/11 cases PASS; RNG4 PASS. All source/tool/producer/pin guards match;
+all controlled jobs and readers/writers are closed and children reaped.
+Raw full evidence: .tmp/a815-file-bootstrap-production-export/RESULT.json and
+its audit/FRESH-FULL27-REVIEW.{json,txt}. MAIN-INPUT/SOURCE manifests and
+FINAL-MAIN-CODE-MATCH.json distinguish tested code from post-build prose.
+
+Historical controls: old broad coercion Result-shape assertion and File common
+facade literal assertions also fail on authenticated A806 hosts. They are not
+new File regressions or accepted passes; diagnostic evidence is under A809/A811.
+The String/File consumer assertion now names the actual managed UTF16 carrier.
+
+Remaining nine current families: URL birth, FileInputStream birth, Character twice,
+Class.forName, Paths.get, reflective constructor, URL nullable String argument,
+Date SAM parse/result. Goal remains ACTIVE/UNFULFILLED until full CLI compilation,
+zero correctness counters, independent behavior and repeatable delivery runner
+are all proved. Date needs a real parser/owner; Character needs a separate boxed
+reference carrier. A809 audit plans explain those boundaries and scope.

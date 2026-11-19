@@ -3533,6 +3533,9 @@ pub(crate) fn native_named_java_rust_type_policy(name: &str) -> NativeNamedJavaR
         "Object" | "java.lang.Object" => NativeJavaRustTypePolicy::Direct {
             ty: erased_object_rust_type(),
         },
+        "java.io.File" => NativeJavaRustTypePolicy::Direct {
+            ty: RustType::Named("File".into()),
+        },
         name if qualified_native_reader_carrier_name(name).is_some() => {
             NativeJavaRustTypePolicy::Direct {
                 ty: RustType::Named(qualified_native_reader_carrier_name(name).unwrap().into()),

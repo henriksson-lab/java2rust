@@ -190,7 +190,6 @@ fn number_invocation_is_an_independent_all_four_operations_facet() {
         .unwrap()
         .operations()
         .number
-        .as_ref()
         .unwrap();
     assert_eq!(
         (&number.int, &number.long, &number.float, &number.double),
@@ -265,4 +264,92 @@ fn exact_big_integer_header_contract_does_not_require_or_claim_java_finality() {
         .is_none(),
         "exact provider header exports cannot be inherited by nominal SOURCE subclasses"
     );
+}
+
+fn native_file_facts() -> FactSet {
+    let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+    facts.java_string_identity_representation = true;
+    facts
+}
+#[test]
+fn default_native_file_uses_finite_current_abi_without_external_pack_metadata() {
+    let facts = native_file_facts();
+    let env = TypeEnv::default();
+    let recipe =
+        selected(&ty("java.io.File"), &env, &facts).expect("current builtin File descriptor");
+    assert!(recipe.is_default_native_file());
+    assert_eq!(recipe.physical_owner(), "File");
+    assert!(recipe.pack().is_none() && recipe.mapping().is_none());
+    assert_eq!(recipe.operations().text_kind, TextKind::LogicalStringHeader);
+    assert_eq!(recipe.operations().text, "java_object_to_string");
+    assert!(recipe.operations().number.is_none());
+    assert!(recipe.operations().sync_original.is_some());
+    assert!(recipe.current(&ty("java.io.File"), &env, &facts));
+    assert!(selected(&ty("foreign.File"), &env, &facts).is_none());
+    assert!(selected(&ty("java.io.File<String>"), &env, &facts).is_none());
+    assert!(selected(&ty("java.io.File"), &env, &FactSet::default()).is_none());
+    let mut legacy = facts.clone();
+    legacy.java_string_identity_representation = false;
+    assert!(selected(&ty("java.io.File"), &env, &legacy).is_none());
+}
+#[test]
+fn native_file_provider_and_constructor_replacements_invalidate_current_receipt() {
+    let facts = native_file_facts();
+    let env = TypeEnv::default();
+    let file = ty("java.io.File");
+    let recipe = selected(&file, &env, &facts).unwrap();
+    let mut replacement = facts.clone();
+    replacement
+        .external_crate_type_mapping_facts
+        .push(ExternalCrateTypeMappingFact {
+            type_name: "java.io.File".into(),
+            rust_type_name: "File".into(),
+            reference_identity_method: None,
+            provenance: FactProvenance::UserOverride,
+        });
+    assert!(!recipe.current(&file, &env, &replacement));
+    let mut replacement = facts.clone();
+    replacement.external_constructor_rust_result_facts.push(
+        crate::facts::ExternalConstructorRustResultFact {
+            type_name: "java.io.File".into(),
+            arg_count: 1,
+            returns_result: true,
+            provenance: FactProvenance::UserOverride,
+        },
+    );
+    assert!(!recipe.current(&file, &env, &replacement));
+    let mut replacement = facts.clone();
+    let mut getter = facts
+        .facade_abi_for_external_call("java.io.File", "getPath", 0, &[])
+        .unwrap()
+        .clone();
+    getter.provenance = FactProvenance::UserOverride;
+    replacement.facade_abi_facts.push(getter);
+    assert!(
+        !recipe.current(&file, &env, &replacement),
+        "identical Rust spelling does not certify a replacement provider"
+    );
+}
+#[test]
+fn native_file_scope_source_binder_and_aliases_do_not_borrow_default_header() {
+    let facts = native_file_facts();
+    let file = ty("File");
+    let mut env = TypeEnv::default();
+    env.insert_static_type_alias("File", "java.io.File");
+    assert!(
+        selected(&file, &env, &facts)
+            .unwrap()
+            .is_default_native_file()
+    );
+    env.insert_type_param_declaration("File", None);
+    assert!(selected(&file, &env, &facts).is_none());
+    let mut env = TypeEnv::default();
+    env.insert_static_type_alias("File", "foreign.File");
+    assert!(selected(&file, &env, &facts).is_none());
+    let mut source = facts.clone();
+    let mut capability = source.type_capability_overrides[0].clone();
+    capability.type_name = "java.io.File".into();
+    capability.provenance = FactProvenance::ParsedSource;
+    source.type_capability_overrides.push(capability);
+    assert!(selected(&ty("java.io.File"), &TypeEnv::default(), &source).is_none());
 }
