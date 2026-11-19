@@ -186,21 +186,31 @@ fn null_peer_still_evaluates_retained_read_and_primitive_operands_decline() {
 }
 
 #[test]
-fn throwable_value_carrier_is_not_given_fabricated_reference_identity() {
+fn native_exception_operands_retain_the_same_runtime_identity_header() {
     let (ctx, left, right, env) = prepared_binary(
         "class P{static boolean run(Exception left,Exception right){return left==right;}}",
     );
+    let output = rendered(left, right, &env, ctx);
+    assert!(output.contains("java_reference_equals"), "{output}");
     assert!(
-        lower(
-            BinaryOp::Eq,
-            left,
-            right,
-            &env,
-            ctx,
-            &ExprRefinements::default()
-        )
-        .is_none(),
-        "value JavaException has no original-owner identity receipt"
+        output.contains("JavaException as std::clone::Clone"),
+        "{output}"
+    );
+}
+
+#[test]
+fn foreign_throwable_leaf_name_cannot_grant_native_reference_identity() {
+    let (ctx, left, _, env) = prepared_binary(
+        "class P{static boolean run(Exception left,Exception right){return left==right;}}",
+    );
+    let mut actual = physical_call_value_shape(left, &env, ctx);
+    actual.java_ty = JavaType::Named {
+        name: "foreign.Exception".into(),
+        args: vec![],
+    };
+    assert!(
+        plan(&actual, &env, ctx).is_none(),
+        "a native Rust spelling cannot authenticate a foreign Java owner"
     );
 }
 
@@ -265,4 +275,52 @@ fn default_preparation_cannot_acquire_original_object_capability_from_leaf_names
     assert!(ctx.facts.original_object_equals_context.is_none());
     assert!(ctx.facts.original_object_hash_context.is_none());
     assert!(!crate::source_callbacks::source_producer_original_reference_enabled(ctx.facts));
+}
+
+#[test]
+fn native_throwable_operands_retain_runtime_identity_envelopes() {
+    let (ctx, left, right, env) = prepared_binary(
+        "class P { static boolean run(Throwable first, Exception second) { return first == second; } }",
+    );
+    let output = rendered(left, right, &env, ctx);
+    assert!(output.contains("java_reference_equals"), "{output}");
+    assert!(
+        output.contains("JavaException as std::clone::Clone"),
+        "{output}"
+    );
+    assert!(
+        !output.contains("ptr_eq") && !output.contains("downcast"),
+        "{output}"
+    );
+}
+
+#[test]
+fn native_throwable_clone_proof_does_not_admit_generic_any_subtype_cast() {
+    let ctx = super::super::generic_return_carrier_contracts::prepared_with_original_facts(
+        "class P { static Exception run(Object object) { return (Exception)object; } }",
+    );
+    let owner = ctx.program.types.iter().find(|ty| ty.name == "P").unwrap();
+    let method = ctx.current_method_decl.unwrap();
+    let signature = ctx.signatures.required_method_signature(owner, method);
+    let env = shape_env_for_method(owner, method, signature, ctx.signatures);
+    let Stmt::Return(Some(Expr::Cast { ty, expr })) = &method.body.as_ref().unwrap().statements[0]
+    else {
+        panic!("prepared native Throwable cast");
+    };
+    assert!(
+        crate::effective_facts::EffectiveFacts::new(ctx.facts)
+            .native_throwable_reference_carrier(ty)
+    );
+    let actual = infer_expr_shape_with_context(expr, &env, ctx.expr_shape_context());
+    assert!(
+        lower_erased_object_cast_to_reference_carrier(
+            ty,
+            expr,
+            &actual,
+            &env,
+            ctx,
+            &ExprRefinements::default()
+        )
+        .is_none()
+    );
 }

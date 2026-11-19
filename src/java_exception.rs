@@ -1,12 +1,14 @@
 // Java exception state and logical message API. The producer selects the
 // text alias and explicit formatter adapter; no scalar projection lives here.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct JavaException {
     class_name: &'static str,
     binary_name: &'static str,
     message: Option<JavaExceptionText>,
     cause: Option<std::boxed::Box<JavaException>>,
-    suppressed: Vec<JavaException>,
+    // This allocation is born once per Java Throwable. Clones retain both its
+    // identity and mutable suppression state; it never retains its own owner.
+    suppressed: std::sync::Arc<std::sync::Mutex<Vec<JavaException>>>,
     null_callback_receiver: bool,
 }
 
@@ -22,8 +24,20 @@ impl JavaAppendValue for &JavaException {
     }
 }
 
+impl PartialEq for JavaException {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.suppressed, &other.suppressed)
+    }
+}
+impl Eq for JavaException {}
+
 impl std::fmt::Debug for JavaException {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Release the state loan before any formatter runs. Summarize each
+        // suppressed header without recursively walking user Throwable graphs.
+        let suppressed = self.get_suppressed().into_iter().flatten()
+            .map(|error| (error.reference_identity(), error.class_name(), error.get_message()))
+            .collect::<Vec<_>>();
         // Keep the lossless stored state available to diagnostics, together
         // with the existing Java text formatter's readable exception text.
         f.debug_struct("JavaException")
@@ -32,13 +46,20 @@ impl std::fmt::Debug for JavaException {
             .field("text", &format_args!("{}", self))
             .field("message", &self.message)
             .field("cause", &self.cause)
-            .field("suppressed", &self.suppressed)
+            .field("suppressed", &suppressed)
             .field("null_callback_receiver", &self.null_callback_receiver)
             .finish()
     }
 }
 
 impl JavaException {
+    /// Identity of this native Throwable allocation, independent of text,
+    /// class aliases, cause and later suppression mutations. No Java operation
+    /// or payload/state lock is needed to read it.
+    pub fn reference_identity(&self) -> *const () {
+        std::sync::Arc::as_ptr(&self.suppressed).cast()
+    }
+
     pub fn new(class_name: &'static str, message: impl Into<JavaExceptionText>) -> JavaException {
         JavaException::from_constructor(class_name, Some(message.into()), None)
     }
@@ -53,7 +74,7 @@ impl JavaException {
             binary_name: java_exception_runtime_name(class_name),
             message,
             cause: cause.map(std::boxed::Box::new),
-            suppressed: Vec::new(),
+            suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
         }
     }
@@ -142,7 +163,7 @@ impl JavaException {
             binary_name: java_exception_runtime_name(class_name),
             message: Some(message.into()),
             cause: Some(std::boxed::Box::new(cause)),
-            suppressed: Vec::new(),
+            suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
         }
     }
@@ -200,12 +221,23 @@ impl JavaException {
         self.cause.as_deref().cloned()
     }
 
-    pub fn add_suppressed(&mut self, exception: JavaException) {
-        self.suppressed.push(exception);
+    pub fn add_suppressed_result(&self, exception: JavaException) -> Result<(), JavaException> {
+        // Self-suppression would also create an artificial strong self-cycle.
+        // Validate it before acquiring the state lock or constructing an error.
+        if self == &exception {
+            return Err(JavaException::new("IllegalArgumentException", "Self-suppression not permitted"));
+        }
+        self.suppressed.lock().expect("Java Throwable suppression mutex poisoned").push(exception);
+        Ok(())
+    }
+
+    pub fn add_suppressed(&self, exception: JavaException) {
+        self.add_suppressed_result(exception).unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     pub fn get_suppressed(&self) -> Vec<Option<JavaException>> {
-        self.suppressed.iter().cloned().map(Some).collect()
+        let snapshot = self.suppressed.lock().expect("Java Throwable suppression mutex poisoned").clone();
+        snapshot.into_iter().map(Some).collect()
     }
 
     pub fn get_class(&self) -> JavaClass<()> {

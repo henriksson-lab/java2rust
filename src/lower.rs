@@ -42669,6 +42669,12 @@ fn lower_erased_object_cast_to_reference_carrier(
     {
         return None;
     }
+    // Native Throwable subtypes share JavaException's Rust type. Retaining
+    // that envelope proves reference copying, not a Java subtype cast; this
+    // generic Any downcast must not admit them without an is_instance check.
+    if crate::effective_facts::EffectiveFacts::new(ctx.facts)
+        .native_throwable_reference_carrier(target_ty)
+    { return None; }
     // String's canonical carrier is a reference too. Reuse the same borrowed
     // checked cast as source handles/enums: consuming an erased Box would move
     // the Java Object slot, while cloning its JavaString carrier preserves the
@@ -76484,7 +76490,12 @@ fn reused_owned_value_needs_clone(
     let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
     let same_native_reference = effective.native_shared_reference_carrier(&actual_shape.java_ty)
         && effective.native_shared_reference_carrier(&target_shape.java_ty)
-        && same_concrete_java_type(&actual_shape.java_ty, &target_shape.java_ty);
+        && (same_concrete_java_type(&actual_shape.java_ty, &target_shape.java_ty)
+            // All admitted native Throwable subtypes share one owning envelope.
+            // Widening Exception to Throwable copies that same header before
+            // a later Java read, including assignment into a static field.
+            || effective.native_throwable_reference_carrier(&actual_shape.java_ty)
+                && effective.native_throwable_reference_carrier(&target_shape.java_ty));
     if actual_shape.ownership == OwnershipShape::SharedBorrow
         || (actual_shape.java_ty != target_shape.java_ty && !same_native_reference)
         || matches!(actual_shape.java_ty, JavaType::Primitive(_))

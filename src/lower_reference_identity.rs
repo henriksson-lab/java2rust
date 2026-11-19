@@ -103,6 +103,12 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         }
         return None;
     }
+    // Native Throwable values are owning reference envelopes. Their runtime
+    // clone retains the stable allocation identity and shared suppressed state.
+    // A SOURCE Throwable still needs its separately proved original owner;
+    // a nominal source type cannot obtain this permission from its base class.
+    let native_throwable = matches!(&header, RustType::Named(name) if name == "JavaException")
+        && effective.native_throwable_reference_carrier(&actual.java_ty);
     let text = native_text_identity_header_name(actual, ctx).is_some();
     let boxed = boxed_identity_operand_plan(actual, ctx).is_some();
     let source_shared = concrete_java_type_name(
@@ -114,6 +120,7 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), ctx.facts)
     }) && rust_type_is_top_level_shared_handle(&header);
     if !(canonical
+        || native_throwable
         || text
         || boxed
         || source_shared
@@ -316,7 +323,8 @@ pub(super) fn lower(
         });
     let comparison = crate::runtime_support::RuntimeNeeds::one(
         crate::runtime_support::RuntimeNeed::ErasedObjectCore,
-    ).preserve(comparison);
+    )
+    .preserve(comparison);
     Some(RustExpr::shaped(RustExprShape::PlainValue, comparison))
 }
 

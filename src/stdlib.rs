@@ -9688,6 +9688,10 @@ impl<A, R> JavaLocalCallback<A, R> {
     }
 }
 
+impl JavaReferenceIdentity for JavaException {
+    fn java_reference_identity(&self) -> *const () { self.reference_identity() }
+}
+
 impl<T: ?Sized> JavaReferenceIdentity for std::rc::Rc<T> {
     fn java_reference_identity(&self) -> *const () { std::rc::Rc::as_ptr(self) as *const () }
 }

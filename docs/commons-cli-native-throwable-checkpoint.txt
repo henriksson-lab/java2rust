@@ -1,0 +1,69 @@
+NATIVE THROWABLE REFERENCE CHECKPOINT — 2026-11-19
+
+Native JavaException now owns a stable reference identity and shared suppression
+state. Clones, cause views and thrown/caught native values retain that identity;
+separately constructed equal-message exceptions remain distinct. Suppression
+mutations through aliases share state; getSuppressed returns an independent
+array snapshot containing the original exception references. State guards end
+before formatting or callbacks. The carrier remains Send+Sync and supports the
+existing Result and panic payload ABIs. Self-suppression is rejected before
+locking via a checked runtime entry and the existing panic adapter.
+
+General translation contracts now recognize genuine native Throwable reference
+copies across local assignment, static/instance fields, arguments, return and
+borrowed recovery, including Exception-to-Throwable widening. Reference
+operators snapshot actual native headers in Java operand order. The alias checker
+admits only shared native suppression mutation and declines SOURCE/context
+shadows, foreign names, replacement backends and member replacements. Explicit
+owned-recovery overrides retain precedence. Object is not a Throwable merely
+because it appears in the shared native class-name catalog.
+
+Reference copying does not prove a checked Java subtype cast: native subtypes
+all use the same Rust JavaException. The generic borrowed Any downcast route
+therefore declines native Throwable targets until an actual subtype check is
+available. No SOURCE owner capability, synchronized SOURCE graph or full Object
+reflection capability is claimed by this batch.
+
+Verification
+Frozen source: .tmp/a769-native-throwable-reference-copy/source (3459 rows)
+SOURCE-ROWS SHA256:
+1ab53f2dd674297ad2cf138383c539edc039208de0b5c755b305c155ee2ee049
+Main cargo check --lib --tests PASS62.07s; focused build PASS84.86s.
+New/related native identity, alias and capability contracts23 PASS.
+Existing exception lowering19 PASS. Native Java/Rust behavior and direct emitted
+runtime checks2 PASS; previous SOURCE-throwable/reference/stream behavior5 PASS.
+Targeted Numbers2, CSV3 and pinned RNG4 PASS. Standalone libtest hosts use
+RUST_MIN_STACK=8388608. Checkpoint RESULT receipts contain source/host guards,
+actual Cargo producer roles and bounded child lifecycle evidence.
+The initial selection recipe used a wrong test-module prefix and executed no
+tests; identity-contracts-r2 recovers on the same authenticated host. A766/A768
+failed candidates and unbuilt A767 remain preserved, without relabeling results.
+
+Full CLI status and next work
+The full goal remains ACTIVE/UNFULFILLED. Whole CLI compilation/parity have not
+been rerun for this foundation batch. The latest full measurement is A765:
+24 Rust errors (20 production/shared support,4 oracle), invalid-pattern files2,
+reachable no-op call sites3. This historical measurement is not a current pass.
+
+The hardest live-list/OptionGroup SOURCE Throwable architecture fixture passes
+independent JDK19 execution. Its A765 Rust baseline had8 errors. The fresh A769/API0 scoped run in
+.tmp/a770-source-throwable-entry now has5 Rust errors, with original Java PASS
+and producer/fixture/tool guards unchanged. This is a scoped architectural
+measurement, not a new full CLI run. SOURCE owner recovery and mixed native/
+SOURCE identity consumers remain unresolved. The actual six-variant CLI
+closure needs original SOURCE owner retention outside the embedded base (avoid
+an immediate owner cycle), typed recovery, and a genuine Send graph at birth.
+A class-Sync seed alone cannot transfer raw List<Object> elements or all writers.
+Public translation replaces caller-supplied storage facts, so the diagnostic
+forcing experiment proved no synchronized candidate. The real next batch must
+seed authenticated SOURCE Throwable demands in the existing joint solver and
+propagate raw-schema-aware child domains through constructors, getters, mutable
+aliases and selected ingress. Keep transfer checks and the original Java pins.
+Plans and exact diagnostic evidence live in A766/STORAGE-PLAN.txt and the
+A769 next-architecture review notes. Husky remains unavailable; all verification
+above used local JDK19/Cargo and the existing offline cache.
+
+Actual API0/debug0 producer pair used by behavior controllers:
+cli: af448e06f9f93aeb4d41439ceada2f8b061008ed012b3b7f739508754221bb37
+rlib: 75683f9f3a22a38bb429adfaa9e15b09e338eee3b3f118189796f71f02548460
+Paths and Cargo roles: checkpoint PRODUCER-PINS.json.

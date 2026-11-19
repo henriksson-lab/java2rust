@@ -684,6 +684,28 @@ impl<'a> EffectiveFacts<'a> {
         ) && self.allows_platform_hierarchy_fallback(name)
     }
 
+    /// Exact default-JDK Throwable carriers own shared exception identity and
+    /// suppressed state internally. SOURCE/native-base inheritance does not
+    /// establish this permission for a source owner's distinct allocation.
+    pub(crate) fn native_throwable_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(java_ty).unwrap_or_else(|| java_ty.clone());
+        let JavaType::Named { name, args } = &ty else { return false; };
+        if !args.is_empty() || crate::stdlib::jdk_exception_binary_name(name).is_none()
+            || !crate::stdlib::is_known_throwable_carrier_type(name)
+            || !self.allows_platform_hierarchy_fallback(name)
+            || self.external_rust_crate_mapping_pack_for_type(name).is_some()
+            || self.facts.external_crate_type_mapping_for(name)
+                .is_some_and(|fact| fact.provenance != FactProvenance::BuiltinExternalModel)
+            || self.object_representation_override_strategy_for(&ty).is_some_and(|selected| {
+                self.facts.hierarchy_overrides.iter().any(|fact| {
+                    std::ptr::eq(selected, &fact.strategy)
+                        && fact.provenance != FactProvenance::BuiltinExternalModel
+                })
+            })
+        { return false; }
+        true
+    }
+
     /// These native values own their reference-counted Java state internally.
     /// An owned Rust Clone retains identity rather than copying the payload.
     pub(crate) fn native_shared_reference_carrier(&self, java_ty: &JavaType) -> bool {
@@ -703,7 +725,8 @@ impl<'a> EffectiveFacts<'a> {
         {
             return false;
         }
-        if self.native_erased_object_carrier(java_ty) {
+        if self.native_erased_object_carrier(java_ty)
+            || self.native_throwable_reference_carrier(java_ty) {
             return true;
         }
         capability_type_name(&ty).is_some_and(|name| {
@@ -1000,6 +1023,11 @@ impl<'a> EffectiveFacts<'a> {
         }
         if self.is_copy_type(java_ty) {
             return OwnedRecoveryCapability::Copy;
+        }
+        if self.native_throwable_reference_carrier(java_ty) {
+            return OwnedRecoveryCapability::ExplicitClone {
+                java_ty: java_ty.clone(),
+            };
         }
         if self.native_jdk_string_owner(java_ty).is_some() {
             return OwnedRecoveryCapability::ExplicitClone {
@@ -1313,6 +1341,78 @@ mod type_fact_lookup_session_tests {
         facts.type_capability_overrides.push(source);
         assert!(!query("PrintStream", &facts));
         assert!(query("java.io.PrintStream", &facts));
+    }
+
+    #[test]
+    fn native_throwable_reference_carriers_require_exact_jdk_owner_and_default_backend() {
+        let facts = facts_for(false);
+        let query = |name: &str, facts: &FactSet| {
+            let ty = crate::parser::parse_hierarchy_type(name);
+            let effective = EffectiveFacts::new(facts);
+            (effective.native_throwable_reference_carrier(&ty), effective.native_shared_reference_carrier(&ty))
+        };
+        for name in ["Exception", "java.lang.Exception", "Throwable", "java.lang.Throwable",
+            "RuntimeException", "java.lang.IllegalStateException", "java.io.IOException", "AssertionError"] {
+            assert_eq!(query(name, &facts), (true, true), "{name}");
+            let nullable = JavaType::Nullable(Box::new(crate::parser::parse_hierarchy_type(name)));
+            assert!(EffectiveFacts::new(&facts).native_throwable_reference_carrier(&nullable));
+        }
+        for name in ["foreign.Exception", "foreign.Throwable", "foreign.IOException", "MissingItems", "NotAnException"] {
+            assert_eq!(query(name, &facts), (false, false), "foreign/suffix spelling is not a native header: {name}");
+        }
+        for name in ["Object", "java.lang.Object"] {
+            assert_eq!(query(name, &facts), (false, true), "Object keeps only its independent erased-reference capability");
+        }
+        assert!(!EffectiveFacts::new(&facts).native_throwable_reference_carrier(
+            &JavaType::Named { name: "Exception".into(), args: vec![JavaType::String] }));
+        let mut source_facts = facts.clone();
+        let mut source = source_facts.type_capability_overrides[0].clone();
+        source.type_name = "Exception".into(); source.provenance = FactProvenance::ParsedSource;
+        source_facts.type_capability_overrides.push(source);
+        assert_eq!(query("Exception", &source_facts), (false, false));
+        assert_eq!(query("java.lang.Exception", &source_facts), (true, true), "qualified platform owner survives lexical SOURCE shadow");
+        let mut replaced = facts.clone();
+        replaced.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.lang.Exception".into(), rust_type_name: "JavaException".into(),
+            reference_identity_method: Some("same_exception".into()), provenance: FactProvenance::UserOverride,
+        });
+        for name in ["Exception", "java.lang.Exception"] {
+            assert_eq!(query(name, &replaced), (false, false), "same Rust spelling is not default runtime authority");
+        }
+        for provenance in [FactProvenance::UserOverride, FactProvenance::ExternalLibraryPack] {
+            let mut overridden = facts.clone();
+            overridden.hierarchy_overrides.push(HierarchyOverride {
+                type_name: "java.lang.Exception".into(), strategy: HierarchyStrategy::ConcreteStruct, provenance,
+            });
+            assert_eq!(query("java.lang.Exception", &overridden), (false, false));
+        }
+    }
+
+    #[test]
+    fn native_throwable_owned_recovery_clones_header_and_keeps_explicit_override_precedence() {
+        let mut facts = facts_for(false);
+        let ty = crate::parser::parse_hierarchy_type("java.lang.Exception");
+        let nullable = JavaType::Nullable(Box::new(ty.clone()));
+        for actual in [&ty, &nullable] {
+            assert_eq!(EffectiveFacts::new(&facts).owned_recovery_capability_for(actual),
+                OwnedRecoveryCapability::ExplicitClone { java_ty: actual.clone() });
+        }
+        facts.owned_recovery_capability_facts.push(crate::facts::OwnedRecoveryCapabilityFact {
+            type_name: "java.lang.Exception".into(), capability: OwnedRecoveryCapability::NonCloneable,
+            provenance: FactProvenance::UserOverride,
+        });
+        for actual in [&ty, &nullable] {
+            assert_eq!(EffectiveFacts::new(&facts).owned_recovery_capability_for(actual), OwnedRecoveryCapability::NonCloneable,
+                "explicit owned-recovery authority wins before intrinsic native header/nullable derivation");
+        }
+        facts.owned_recovery_capability_facts.clear();
+        facts.external_crate_type_mapping_facts.push(crate::facts::ExternalCrateTypeMappingFact {
+            type_name: "java.lang.Exception".into(), rust_type_name: "JavaException".into(),
+            reference_identity_method: None, provenance: FactProvenance::UserOverride,
+        });
+        assert!(!EffectiveFacts::new(&facts).native_throwable_reference_carrier(&ty));
+        assert!(!matches!(EffectiveFacts::new(&facts).owned_recovery_capability_for(&ty),
+            OwnedRecoveryCapability::ExplicitClone { .. }), "a replacement does not gain the default runtime clone proof");
     }
 
     #[test]

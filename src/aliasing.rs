@@ -182,6 +182,7 @@ pub(crate) fn report_observable_aliases(
     for alias in observable_aliases_with_signatures(program, usage, facts, Some(signatures)) {
         if alias.native_allocation_preserved
             || source_parent_reference_copy_is_represented(&alias, support_program, facts, representations)
+            || native_throwable_suppression_alias_is_represented(&alias, support_program, facts)
             || native_protocol_reference_alias_is_represented(&alias, program, facts, representations)
             || direct_local_alias_mutation_is_represented(&alias, facts)
             || source_map_entry_alias_mutation_is_represented(&alias, program, representations)
@@ -225,6 +226,35 @@ fn source_parent_reference_copy_is_represented(
     );
     representations.source_parent_wrap_reference_placement(&plan, facts, support_program)
         .is_some_and(|placement| placement.interior_mutable())
+}
+
+// Native Throwable clones share their suppression allocation. This permission
+// covers that modeled mutation only; a SOURCE subclass still needs its actual
+// original owner and cannot gain alias safety from its external base name.
+fn native_throwable_suppression_alias_is_represented(
+    alias: &ObservableAlias, program: &Program, facts: &FactSet,
+) -> bool {
+    if !matches!(alias.mutation(), MutationKind::MutatingCall { method }
+        if matches!(method.as_str(), "addSuppressed" | "add_suppressed")) { return false; }
+    let suppression_name = |name: &str| matches!(name, "addSuppressed" | "add_suppressed");
+    // This analysis does not retain the selected member receipt. Decline any
+    // replacement that could own the operation instead of this runtime method.
+    if facts.facade_abi_facts.iter().any(|fact| suppression_name(fact.key.member_name()))
+        || facts.external_crate_api_mapping_facts.iter().any(|fact| suppression_name(&fact.method_name))
+        || facts.external_api_effect_facts.iter().any(|fact| suppression_name(&fact.method_name)
+            && fact.provenance == crate::facts::FactProvenance::UserOverride)
+    { return false; }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    let context = alias.callable().rsplit_once('.').map(|(owner, _)| owner).unwrap_or("");
+    let native = |ty: &JavaType| {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        let JavaType::Named { name, .. } = &ty else { return false; };
+        effective.native_throwable_reference_carrier(&ty)
+            && crate::inherited_members::find_type_decl_for_owner_context(program, context, name).is_none()
+            && effective.external_rust_crate_mapping_pack_for_type(name).is_none()
+            && effective.external_crate_rust_type_name_for(name).is_none()
+    };
+    native(alias.aliased_ty()) && alias.original_ty.as_ref().is_some_and(native)
 }
 
 fn native_protocol_reference_alias_is_represented(
@@ -1816,6 +1846,35 @@ mod tests {
         let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
         let usage = crate::usage::analyze_usage_with_facts(&resolved.program, facts);
         observable_aliases_with_facts(&resolved.program, &usage, facts)
+    }
+
+    #[test]
+    fn native_throwable_suppression_alias_requires_exact_native_owners() {
+        for (owner, declaration, expected) in [
+            ("Exception", "", true),
+            ("java.lang.Exception", "", true),
+            ("foreign.Exception", "", false),
+            ("Exception", "class Exception { int n; void addSuppressed(Exception other) { n++; } Throwable[] getSuppressed() { return null; } }", false),
+        ] {
+            let source = format!("{declaration} class Audit {{ int run({owner} original, {owner} other) {{ {owner} alias = original; alias.addSuppressed(other); return original.getSuppressed().length; }} }}");
+            let parsed = parse_java_source(&source);
+            let resolved = crate::resolve::resolve_program(&parsed.program, parsed.diagnostics);
+            let semantic = crate::semantic_analysis::analyze_program(
+                &resolved.program, &resolved.facts, &FactSet::default());
+            let usage = crate::usage::analyze_usage_with_facts(&resolved.program, &semantic.facts);
+            let aliases = observable_aliases_with_facts(&resolved.program, &usage, &semantic.facts);
+            assert_eq!(aliases.len(), 1, "{owner}: {aliases:?}");
+            assert_eq!(native_throwable_suppression_alias_is_represented(&aliases[0], &resolved.program, &semantic.facts), expected, "{owner}");
+            if expected {
+                let mut replaced = semantic.facts.clone();
+                replaced.external_crate_api_mapping_facts.push(crate::facts::ExternalCrateApiMappingFact {
+                    receiver_type: owner.into(), method_name: "addSuppressed".into(), arg_count: Some(1),
+                    rust_name: "custom::mutate".into(), provenance: FactProvenance::UserOverride,
+                });
+                assert!(!native_throwable_suppression_alias_is_represented(&aliases[0], &resolved.program, &replaced));
+            }
+
+        }
     }
 
     #[test]
