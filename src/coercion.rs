@@ -262,6 +262,7 @@ impl UnsupportedCoercionMessagePolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Coercion {
     NativeBoxedCanonicalErasure(crate::conversion_plan::NativeBoxedCanonicalErasurePlan),
+    CharacterReference(crate::conversion_plan::CharacterReferenceCoercion),
     NativeIterableListView,
     /// Java prints a concatenated `double`/`float` with a decimal point.
     ToJavaFloatStringForConcat {
@@ -496,6 +497,9 @@ pub fn plan_shape_coercion_with_facts(
 
 impl ShapeCoercionPlan {
     pub fn coercions(&self) -> Vec<Coercion> {
+        if let Some(plan) = self.character_reference() {
+            return vec![Coercion::CharacterReference(plan.clone())];
+        }
         if let Some(plan) = self.native_boxed_canonical_erasure() {
             return vec![Coercion::NativeBoxedCanonicalErasure(plan.clone())];
         }
@@ -1149,7 +1153,7 @@ fn completes_scalar_boxed_interface_target(plan: &ShapeCoercionPlan) -> bool {
 // Install the operand boundary once, before creating any conversion checks.
 // Recursive conversion steps must not fence a newly introduced nullable check.
 fn conversion_needs_operand_boundary(plan: &ShapeCoercionPlan) -> bool {
-    if plan.numeric_reference().is_some() { return true; }
+    if plan.numeric_reference().is_some() || plan.character_reference().is_some() { return true; }
     match plan.optional() {
         OptionalShapeCoercionPolicy::Unwrap { .. } => true,
         OptionalShapeCoercionPolicy::Wrap { element_plan, .. }
@@ -1221,6 +1225,10 @@ fn apply_shape_coercion_plan_steps(expr: RustExpr, plan: &ShapeCoercionPlan) -> 
                     }))
     }) {
         return expr;
+    }
+    if let Some(character) = plan.character_reference() {
+        return RustExpr::shaped_as(RustExprShape::PlainValue, Some(plan.target().clone()),
+            apply_character_reference_projection(expr, character));
     }
     if let Some(numeric) = plan.numeric_reference() {
         use crate::conversion_plan::NumericReferenceCoercion;
@@ -12553,6 +12561,19 @@ fn string_literal_to_string_projection(raw: &str) -> Option<RustExpr> {
     ))
 }
 
+fn apply_character_reference_projection(expr: RustExpr, character: &crate::conversion_plan::CharacterReferenceCoercion) -> RustExpr {
+    use crate::conversion_plan::CharacterReferenceCoercion;
+    match character {
+        CharacterReferenceCoercion::Box { followup } => apply_shape_coercion_plan_steps(
+            function_call_projection(RustExpr::raw_leaf("JavaBoxedCharacter::value_of"), vec![expr]), followup),
+        CharacterReferenceCoercion::Unbox { followup } => apply_shape_coercion_plan_steps(
+            zero_arg_method_projection(expr, "char_value"), followup),
+        CharacterReferenceCoercion::Erase { factory } => crate::runtime_support::RuntimeNeeds::one(
+            crate::runtime_support::RuntimeNeed::ErasedObjectCore).preserve(
+            function_call_projection(RustExpr::raw_leaf(factory.clone()), vec![expr])),
+    }
+}
+
 fn native_boxed_canonical_erasure_projection(
     value: RustExpr, receipt: &crate::conversion_plan::NativeBoxedCanonicalErasurePlan,
 ) -> RustExpr {
@@ -17529,6 +17550,7 @@ fn apply_one(expr: RustExpr, coercion: &Coercion) -> RustExpr {
 fn apply_one_inner(expr: RustExpr, coercion: &Coercion) -> RustExpr {
     match coercion {
         Coercion::NativeBoxedCanonicalErasure(receipt) => native_boxed_canonical_erasure_projection(expr, receipt),
+        Coercion::CharacterReference(receipt) => apply_character_reference_projection(expr, receipt),
         Coercion::Identity => expr,
         Coercion::UnsupportedNativeAllocation { message } => {
             crate::unsupported::compile_error_expr(message)

@@ -20,6 +20,7 @@ pub(crate) enum Recipe<'a> {
         mapping: &'a ExternalCrateTypeMappingFact,
     },
     DefaultNativeFile(native_file::NativeFileRecipe),
+    DefaultNativeCharacter(crate::native_character_original_provider::NativeCharacterRecipe),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -60,6 +61,20 @@ impl<'a> Recipe<'a> {
                 number: fact.number.as_ref(),
                 text_kind: TextKind::Utf16Value,
             },
+            Self::DefaultNativeCharacter(_) => Operations {
+                rust_target: "",
+                rust_type_name: "JavaBoxedCharacter",
+                original: "java_original_reference",
+                identity: "java_reference_identity",
+                equals: "java_object_equals",
+                hash: "java_object_hash_code",
+                text: "java_object_to_string_utf16",
+                class: "java_original_class_name",
+                parents: "java_original_class_parents",
+                sync_original: Some("java_sync_original_reference"),
+                number: None,
+                text_kind: TextKind::Utf16Value,
+            },
             Self::DefaultNativeFile(_) => Operations {
                 rust_target: "",
                 rust_type_name: "File",
@@ -91,16 +106,21 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_file(self) -> bool {
         matches!(self, Self::DefaultNativeFile(_))
     }
+    pub(crate) fn is_default_native_character(self) -> bool {
+        matches!(self, Self::DefaultNativeCharacter(_))
+    }
     pub(crate) fn owner(self) -> &'a str {
         match self {
             Self::External { fact, .. } => &fact.type_name,
             Self::DefaultNativeFile(_) => "java.io.File",
+            Self::DefaultNativeCharacter(_) => "java.lang.Character",
         }
     }
     pub(crate) fn physical_owner(self) -> String {
         match self {
             Self::External { fact, .. } => format!("{}::{}", fact.rust_target, fact.rust_type_name),
             Self::DefaultNativeFile(_) => "File".into(),
+            Self::DefaultNativeCharacter(_) => "JavaBoxedCharacter".into(),
         }
     }
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -156,6 +176,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }
     if let Some(native) = native_file::selected(owner, facts) {
         return Some(Recipe::DefaultNativeFile(native));
+    }
+    if let Some(native) = crate::native_character_original_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeCharacter(native));
     }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;

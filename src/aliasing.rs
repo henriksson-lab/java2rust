@@ -884,6 +884,18 @@ fn collect_in_body(
                 // nor valid evidence for this reference-preserving boundary.
                 alias.native_allocation_preserved = true;
             }
+            if let Stmt::Assign { target: target @ Expr::ArrayAccess(receiver, _), value: Expr::Var(source) } = point.stmt {
+                // An Object[] cell receives the original immutable Character
+                // header through its checked reference-array codec. Replacing
+                // that cell later does not clone or mutate the Character.
+                // Preserve binding-keyed physical evidence: the root array's
+                // shared placement alone cannot prove its element's identity.
+                alias.native_allocation_preserved |= binding_at(source)
+                    .and_then(|binding| native_storage.shapes.get(binding))
+                    .zip(native_storage.place_shape(receiver, &binding_at, facts))
+                    .zip(native_storage.place_shape(target, &binding_at, facts))
+                    .is_some_and(|((source, array), target)| native_character_array_store_preserves_owner(source, &array, &target, type_env, facts));
+            }
             if let Stmt::Assign { target, .. } = point.stmt {
                 // The receiving place can be a nested array slot or an object
                 // field, not merely a local root. Compare the actual stored
@@ -897,6 +909,47 @@ fn collect_in_body(
         }
         found.push(alias);
     }
+}
+
+/// The codec stores the genuine current Character header, not a value clone.
+/// This proof covers a cell transfer only, not arbitrary array/source aliases.
+fn native_character_array_store_preserves_owner(
+    source: &crate::slot_shape::RustSlotShape,
+    array: &crate::slot_shape::RustSlotShape,
+    target: &crate::slot_shape::RustSlotShape,
+    env: &TypeEnv,
+    facts: &FactSet,
+) -> bool {
+    use crate::slot_shape::{DispatchShape, OwnershipShape, ViewShape};
+    if source.ownership != OwnershipShape::Owned || source.dispatch != DispatchShape::Concrete
+        || source.view != ViewShape::Native || source.erased_reference_storage.has_nested()
+        || !source.nested_native_allocations.is_empty() || !source.nested_collection_views.is_empty()
+        || array.view != ViewShape::ReferenceArray
+    { return false; }
+    let Some(recipe) = crate::external_original_reference_provider::selected(&source.java_ty, env, facts)
+        .filter(|recipe| recipe.is_default_native_character()) else { return false; };
+    if crate::external_original_reference_runtime::factory_path(recipe, facts, array.native_allocation.sync()).is_none() {
+        return false;
+    }
+    let mut required = source.clone();
+    required.java_ty = crate::types::without_nullable(&required.java_ty).clone();
+    let render = |shape| crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts(shape, facts));
+    if render(&required) != "JavaBoxedCharacter" { return false; }
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.native_erased_object_carrier(&target.java_ty)
+        || ["Object", "java.lang.Object"].iter().any(|owner|
+            crate::native_jdk_string::replacement_backend_selected(owner, &effective))
+    { return false; }
+    let mut array_header = array.clone();
+    array_header.java_ty = crate::types::without_nullable(&array_header.java_ty).clone();
+    array_header.ownership = OwnershipShape::Owned;
+    array_header.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    if !matches!(render(&array_header).as_str(), "JavaReferenceArrayView" | "JavaSyncReferenceArrayView") { return false; }
+    let mut target_header = target.clone();
+    target_header.java_ty = crate::types::without_nullable(&target_header.java_ty).clone();
+    target_header.ownership = OwnershipShape::Owned;
+    target_header.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+    matches!(render(&target_header).as_str(), "Box<dyn std::any::Any>" | "JavaErasedValue" | "JavaSyncErasedReference")
 }
 
 fn statement_index(statements: &[&Stmt], needle: &Stmt) -> Option<usize> {
@@ -2779,3 +2832,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "aliasing_native_character_tests.rs"]
+mod native_character_store_contracts;

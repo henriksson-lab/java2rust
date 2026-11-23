@@ -10,10 +10,16 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Finish measuring the already-written A755 owning producer ingress batch. Then,
-before starting another repair campaign, consolidate actual remaining production
-and oracle failures into one maintained architectural blocker audit. Use the
-latest authenticated full run; label older evidence as historical. For each
+Latest authenticated A831 full run has7 production/shared support Rust errors,
+0 oracle, invalid2/noopcalls3 (Character2 removed from A815/A8239).
+The verified Character checkpoint is described in
+docs/commons-cli-character-original-owner-checkpoint.txt.
+Original/generated63 behavior, focused contracts and current SOURCE/Numbers/CSV
+preservation pass; full generated CLI compilation and acceptance remain open.
+The A755 ingress campaign is
+historical and its accepted successor contracts are closed. Maintain actual
+remaining production and oracle failures in the architectural blocker audit.
+Use the latest authenticated full run; label older evidence as historical. For each
 blocker record representative original Java and generated Rust, the smallest
 correct representation/rewrite, producer-to-storage-to-consumer changes, needed
 regressions, dependencies, uncertainty, and the full-CLI gate it prevents.

@@ -1060,6 +1060,7 @@ pub enum NativeJavaInstanceMethod {
     OptionalGet,
     OptionalOrElse,
     PrintStreamFormat,
+    CharacterCharValue,
     PrimitiveNumberValue {
         source: Option<PrimitiveType>,
         target: PrimitiveType,
@@ -1181,6 +1182,7 @@ pub enum NativeJavaStaticMethod {
         primitive: PrimitiveType,
     },
     CharacterValueOf,
+    CharacterScalarValueOf,
     BoxedPrimitiveValueOf {
         primitive: PrimitiveType,
     },
@@ -1529,6 +1531,15 @@ pub(crate) fn intrinsic_call_result_abi(target: &CallTargetPlan<'_>) -> Option<R
 }
 
 pub fn native_java_call_lowered_type(target: &CallTargetPlan<'_>) -> Option<LoweredType> {
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterScalarValueOf }) {
+        return Some(LoweredType::rust_scalar_return(crate::java_character_reference_plan::java_type(), "JavaCodeUnit".into()));
+    }
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf }) {
+        return Some(LoweredType::from_java(crate::java_character_reference_plan::java_type()));
+    }
+    if matches!(target, CallTargetPlan::NativeJavaInstance { method: NativeJavaInstanceMethod::CharacterCharValue, .. }) {
+        return Some(LoweredType::from_java(JavaType::Primitive(PrimitiveType::Char)));
+    }
     if let CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, .. } } = target {
         return Some(LoweredType::from_java(crate::java_number_plan::numeric_wrapper_java_type(*primitive).unwrap()));
     }
@@ -6351,6 +6362,12 @@ fn plan_native_java_receiver_call<'a>(
     {
         return Some(CallTargetPlan::NativeJavaInstance { receiver, method });
     }
+    if matches!(name, "charValue" | "char_value") && arg_count == 0
+        && crate::java_character_reference_plan::selected(&effective_receiver_ty, types, facts)
+        && crate::java_character_reference_plan::member_backend(name, &[], facts)
+    {
+        return Some(CallTargetPlan::NativeJavaInstance { receiver, method: NativeJavaInstanceMethod::CharacterCharValue });
+    }
     let method = match (&effective_receiver_ty, name) {
         (JavaType::Named { name: owner, .. }, "name")
             if arg_count == 0
@@ -6432,6 +6449,7 @@ fn plan_native_java_receiver_call<'a>(
         }
         (JavaType::Named { name, .. } | JavaType::Unknown(name), method)
             if arg_count == 0
+                && !matches!(name.as_str(), "Character" | "java.lang.Character")
                 && crate::stdlib::boxed_primitive_type(name.rsplit('.').next().unwrap_or(name))
                     .is_some()
                 && primitive_value_method_target(method).is_some() =>
@@ -7176,6 +7194,18 @@ pub(crate) fn plan_native_java_static_owner_call_with_facts<'a>(
             || !native_boxed_numeric_operation_backend(*primitive, "valueOf", &[JavaType::Primitive(*primitive)], facts)
         { return None; }
     }
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf }) {
+        let owner = native_static_namespace_owner(receiver_name, types, "Character")?;
+        let ty = JavaType::Named { name: owner.into(), args: vec![] };
+        let [argument] = args? else { return None; };
+        if crate::java_character_reference_plan::legacy_scalar_value_of(&ty, args?, types, facts) {
+            return Some(CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterScalarValueOf });
+        }
+        if !crate::java_character_reference_plan::selected(&ty, types, facts)
+            || !crate::java_character_reference_plan::char_argument(&infer_expr_type(argument, types), types, facts)
+            || !crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
+        { return None; }
+    }
     if matches!(target,CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}) {
         let owner=native_static_namespace_owner(receiver_name,types,"System")?;
         if !native_system_identity_hash_code_allowed(owner,name,facts){return None;}
@@ -7211,7 +7241,17 @@ pub(crate) fn plan_native_java_static_for_initializer<'a>(
         ||!initializer_native_static_default_backend(&owner,simple,name,args.len(),facts)
     {return None;}
     let target=native_static_method_for_selected_owner(simple,name,Some(args),types)?;
+    if matches!(target, CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf })
+        && crate::java_character_reference_plan::legacy_scalar_value_of(
+            &JavaType::Named { name: owner.clone(), args: vec![] }, args, types, facts)
+    {
+        return Some(CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterScalarValueOf });
+    }
     match &target {
+        CallTargetPlan::NativeJavaStatic { method: NativeJavaStaticMethod::CharacterValueOf }
+            if !crate::java_character_reference_plan::selected(&crate::java_character_reference_plan::java_type(), types, facts)
+                || !crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
+                || !args.first().is_some_and(|arg| crate::java_character_reference_plan::char_argument(&infer_expr_type(arg, types), types, facts)) => None,
         CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::SystemIdentityHashCode}
             if !native_system_identity_hash_code_allowed(&owner,name,facts)=>None,
         CallTargetPlan::NativeJavaStatic{method:NativeJavaStaticMethod::StringFormat|NativeJavaStaticMethod::StringJoin|NativeJavaStaticMethod::StringValueOf}
@@ -7477,7 +7517,11 @@ fn native_static_method_for_selected_owner<'a>(
         ("Double", "toString" | "to_string") => NativeJavaStaticMethod::FloatingToString {
             source: PrimitiveType::Double,
         },
-        ("Character", "valueOf" | "value_of") => NativeJavaStaticMethod::CharacterValueOf,
+        ("Character", "valueOf" | "value_of") if args.is_some_and(|args| args.len() == 1 && {
+            let ty = infer_expr_type(&args[0], types);
+            ty == JavaType::Primitive(PrimitiveType::Char)
+                || matches!(crate::types::without_nullable(&ty), JavaType::Named { name, args } if args.is_empty() && matches!(name.as_str(), "Character" | "java.lang.Character"))
+        }) => NativeJavaStaticMethod::CharacterValueOf,
         ("Character", "toChars" | "to_chars") => NativeJavaStaticMethod::CharacterToChars,
         ("Character", "toString" | "to_string") => NativeJavaStaticMethod::CharacterToString,
         ("Double" | "Float", "isNaN" | "is_na_n") => NativeJavaStaticMethod::FloatingIsNaN,
@@ -12906,7 +12950,7 @@ mod tests {
     }
 
     #[test]
-    fn boxed_character_char_value_uses_primitive_unboxing_plan() {
+    fn boxed_character_char_value_uses_original_header_unboxing_plan() {
         let receiver = Expr::Var("value".to_string());
         let mut types = TypeEnv::new();
         types.insert_local(
@@ -12923,14 +12967,11 @@ mod tests {
                 "charValue",
                 0,
                 None,
-                &FactSet::default(),
+                &crate::stdlib::rust_stdlib_signature_facts(),
                 &types,
             ),
             CallTargetPlan::NativeJavaInstance {
-                method: NativeJavaInstanceMethod::PrimitiveNumberValue {
-                    source: Some(PrimitiveType::Char),
-                    target: PrimitiveType::Char,
-                },
+                method: NativeJavaInstanceMethod::CharacterCharValue,
                 ..
             }
         ));
@@ -13782,3 +13823,9 @@ mod native_numeric_factory_selection_contracts;
 #[path = "call_plan_native_file.rs"]
 mod native_file;
 pub(crate) use native_file::native_file_string_constructor;
+
+pub(crate) fn plan_native_character_constructor(
+    ty: &JavaType, resolved: Option<&ResolvedConstructor>, args: &[Expr], types: &TypeEnv, facts: &FactSet,
+) -> Option<crate::java_character_reference_plan::NativeCharacterConstructor> {
+    crate::java_character_reference_plan::constructor(ty, resolved, args, types, facts)
+}

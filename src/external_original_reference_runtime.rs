@@ -32,6 +32,12 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
+    let character = JavaType::Named { name: "java.lang.Character".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&character, &env, facts) {
+        if recipe.is_default_native_character() {
+            owners.insert(recipe.owner().into(), recipe);
+        }
+    }
     let mut physical = BTreeMap::<String, BTreeSet<String>>::new();
     for recipe in owners.values() {
         physical
@@ -89,6 +95,9 @@ pub(crate) fn factory_path(
 pub(crate) fn checked_cast_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
     factory_path(recipe, facts, false).map(|_| format!("{}_cast", stem(recipe)))
 }
+pub(crate) fn text_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
+    factory_path(recipe, facts, false).map(|_| format!("{}_text", stem(recipe)))
+}
 pub(crate) fn class_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
     factory_path(recipe, facts, false).map(|_| format!("{}_class", stem(recipe)))
 }
@@ -131,7 +140,13 @@ pub(crate) fn registries(facts: &FactSet, platform_facades: bool) -> Registries 
 pub(crate) fn support_items(facts: &FactSet, platform_facades: bool) -> Vec<RustItem> {
     inventory_for_emission(facts, platform_facades)
         .into_iter()
-        .map(|recipe| RustItem::Raw(support(recipe, facts)))
+        .map(|recipe| {
+            let mut text = support(recipe, facts);
+            if platform_facades && recipe.is_default_native_character() {
+                text.push_str("\nimpl JavaPrintValue for JavaBoxedCharacter { fn java_print_value(&self)->JavaUtf16 { JavaUtf16::from_units(self.java_object_to_string_utf16()) } }\n");
+            }
+            RustItem::Raw(text)
+        })
         .collect()
 }
 fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
@@ -142,7 +157,9 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     let text = if facts.java_string_identity_representation {
         "JavaString::from_units(units)"
     } else {
-        "String::from_utf16_lossy(&units)"
+        if recipe.is_default_native_character() {
+            r#"String::from_utf16(&units).unwrap_or_else(|_| std::panic::panic_any(JavaException::new("UnsupportedOperationException", "Character text requires the lossless String backend for a surrogate")))"#
+        } else { "String::from_utf16_lossy(&units)" }
     };
     let text_body = match op.text_kind {
         external_original_reference_provider::TextKind::Utf16Value => {
@@ -211,6 +228,31 @@ fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,
         equals = op.equals,
         original = op.original
     );
+    if recipe.is_default_native_character() {
+        out.push_str(&format!(r#"
+impl JavaMapKey for {ty} {{
+    fn java_map_key_eq(&self, other:&Self)->bool {{ self.java_object_equals(Some(other)) }}
+    fn java_map_key_identity_eq(&self, other:&Self)->bool {{ self.java_identity_eq(other) }}
+}}
+impl JavaTreeKey for {ty} {{
+    fn java_tree_cmp(&self, other:&Self)->std::cmp::Ordering {{ self.char_value().cmp(&other.char_value()) }}
+    fn java_compare_to_result(&self, other:&Self)->Result<i32,JavaException> {{ Ok(self.java_object_hash_code()-other.java_object_hash_code()) }}
+}}
+impl JavaArraysHashElement for {ty} {{ fn java_arrays_hash_code(&self)->i32 {{ self.java_object_hash_code() }} }}
+impl JavaArraysCompareElement for {ty} {{ fn java_arrays_compare(&self, other:&Self)->i32 {{ self.java_object_hash_code()-other.java_object_hash_code() }} }}
+impl JavaArraysDeepEqualsElement for {ty} {{ fn java_arrays_deep_equals(&self, other:&Self)->bool {{ self.java_object_equals(Some(other)) }} }}
+impl JavaArraysDeepHashElement for {ty} {{ fn java_arrays_deep_hash_code(&self)->i32 {{ self.java_object_hash_code() }} }}
+impl JavaArraysDeepToStringElement for {ty} {{ fn java_arrays_deep_to_string(&self)->JavaLogicalString {{ {stem}_text(self) }} }}
+impl JavaErasedCollectionDisplayElement for {ty} {{ fn java_erased_collection_display(&self)->JavaLogicalString {{ {stem}_text(self) }} }}
+impl JavaErasedOptionalDisplayElement for {ty} {{ fn java_erased_optional_display(&self)->JavaLogicalString {{ {stem}_text(self) }} }}
+impl JavaArraysToStringElement for {ty} {{
+    fn java_arrays_to_string_element(&self)->String {{ String::from_utf16(&self.java_object_to_string_utf16()).expect("scalar display cannot represent a Java surrogate") }}
+    fn java_arrays_to_text_element(&self)->JavaUtf16 {{ JavaUtf16::from_units(self.java_object_to_string_utf16()) }}
+}}
+impl JavaAppendValue for {ty} {{ fn into_java_append_string(self)->JavaUtf16 {{ JavaUtf16::from_units(self.java_object_to_string_utf16()) }} }}
+impl JavaAppendValue for &{ty} {{ fn into_java_append_string(self)->JavaUtf16 {{ JavaUtf16::from_units(self.java_object_to_string_utf16()) }} }}
+"#));
+    }
     if let Some(number) = &op.number {
         out.push_str(&format!(
             r#"

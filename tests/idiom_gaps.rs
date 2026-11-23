@@ -71294,7 +71294,7 @@ class CharacterToChars {
     );
 
     assert!(
-        translation.rust.contains("java_character_to_chars(65)"),
+        translation.rust.contains("java_character_to_chars_result(65)"),
         "{}",
         translation.rust
     );
@@ -71309,8 +71309,8 @@ class CharacterToChars {
         r#"
 #[test]
 fn converts_bmp_and_supplementary_code_points() {
-    assert_eq!(CharacterToChars::ascii(), vec!['A']);
-    assert_eq!(CharacterToChars::supplementary(), vec!['😀']);
+    assert_eq!(CharacterToChars::ascii(), vec![JavaCodeUnit(65)]);
+    assert_eq!(CharacterToChars::supplementary(), vec![JavaCodeUnit(0xd83d), JavaCodeUnit(0xde00)]);
 }
 "#,
     );

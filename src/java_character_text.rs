@@ -39,3 +39,23 @@ pub fn java_character_to_string_result(
     };
     Ok(JavaUtf16::from_units(units))
 }
+
+/// Character.toChars exposes UTF-16 code units, including a single surrogate
+/// code point. Rust Unicode scalar validation is not the Java validity test.
+pub fn java_character_to_chars_result(code_point: i32) -> Result<Vec<JavaCodeUnit>, JavaException> {
+    if !(0..=0x10ffff).contains(&code_point) {
+        return Err(JavaException::new(
+            "IllegalArgumentException",
+            format!("Not a valid Unicode code point: {code_point:#x}"),
+        ));
+    }
+    if code_point <= 0xffff {
+        Ok(vec![JavaCodeUnit::from_u16(code_point as u16)])
+    } else {
+        let supplementary = code_point as u32 - 0x10000;
+        Ok(vec![
+            JavaCodeUnit::from_u16(0xd800 | (supplementary >> 10) as u16),
+            JavaCodeUnit::from_u16(0xdc00 | (supplementary & 0x3ff) as u16),
+        ])
+    }
+}

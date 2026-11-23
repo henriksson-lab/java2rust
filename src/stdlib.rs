@@ -2428,7 +2428,7 @@ fn jdk_boxed_primitive_type_capability_facts() -> Vec<TypeCapabilityOverride> {
     .into_iter()
     .map(|type_name| TypeCapabilityOverride {
         type_name: type_name.to_string(),
-        copy: Some(matches!(type_name, "Boolean" | "Character")),
+        copy: Some(type_name == "Boolean"),
         clone: Some(true),
         string_like: None,
         sequence_like: None,
@@ -9550,17 +9550,7 @@ pub fn java_float_to_string(value: f32) -> String {
     value.to_string()
 }
 
-/// Rust stores a Unicode scalar in one `char`, whereas Java exposes UTF-16
-/// code units.  The translator's established `char` carrier is a Rust scalar,
-/// so this preserves the represented character (and therefore String
-/// construction) for both BMP and supplementary code points.
-pub fn java_character_to_chars(code_point: i32) -> Vec<char> {
-    u32::try_from(code_point)
-        .ok()
-        .and_then(char::from_u32)
-        .map(|value| vec![value])
-        .expect("Character.toChars invalid Unicode code point")
-}"#
+"#
         .to_string(),
     )
 }
@@ -52002,3 +51992,7 @@ mod reference_identity_snapshot_contracts;
 #[cfg(test)]
 #[path = "java_file_runtime_tests.rs"]
 mod file_runtime_contracts;
+
+#[cfg(test)]
+#[path = "java_character_to_chars_tests.rs"]
+mod character_to_chars_contracts;

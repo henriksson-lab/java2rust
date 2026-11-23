@@ -1,3 +1,5 @@
+mod native_character_original_provider;
+mod java_character_reference_plan;
 mod reference_aggregate_join;
 mod external_original_reference_provider;
 mod external_original_reference_runtime;
@@ -4933,3 +4935,7 @@ mod batch_scope_diagnostic_isolation_contracts {
         assert!(!shared.has_code("resolve_call_ambiguous"));
     }
 }
+
+#[cfg(test)]
+#[path = "java_boxed_character_tests.rs"]
+mod boxed_character_runtime_contracts;

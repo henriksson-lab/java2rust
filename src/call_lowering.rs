@@ -497,6 +497,7 @@ fn apply_native_java_instance_method(
             };
             optional_or_else_owned_value_projection(receiver, fallback)
         }
+        NativeJavaInstanceMethod::CharacterCharValue => receiver_method_call_projection_exact(receiver, "char_value", vec![]),
         NativeJavaInstanceMethod::PrimitiveNumberValue { source, target } => {
             apply_primitive_number_value(receiver, source, target)
         }
@@ -1143,13 +1144,13 @@ fn apply_native_java_static_method(
             };
             primitive_is_nan_projection(arg)
         }
+        NativeJavaStaticMethod::CharacterScalarValueOf => {
+            if args.len() != 1 { return compile_error_call("selected scalar Character.valueOf requires one char argument"); }
+            args.into_iter().next().unwrap()
+        }
         NativeJavaStaticMethod::CharacterValueOf => {
-            let Some(arg) = args.into_iter().next() else {
-                return compile_error_call("Character.valueOf requires one argument");
-            };
-            // Boxed `Character` uses the same direct `char` representation as
-            // primitive `char`; Java boxing therefore needs no runtime call.
-            arg
+            if args.len() != 1 { return compile_error_call("Character.valueOf requires one char argument"); }
+            function_call_projection(RustExpr::raw_leaf("JavaBoxedCharacter::value_of"), args)
         }
         NativeJavaStaticMethod::BoxedNumericTextFactory { primitive, decode } => {
             let mut args = args.into_iter();
@@ -1176,10 +1177,11 @@ fn apply_native_java_static_method(
             let Some(arg) = args.into_iter().next() else {
                 return compile_error_call("Character.toChars requires one argument");
             };
-            function_call_projection(
-                RustExpr::Var("java_character_to_chars".to_string()),
+            let result = function_call_projection(
+                RustExpr::path(["java_character_to_chars_result"]),
                 vec![arg],
-            )
+            );
+            unwrap_result_or_panic_uncaught_java_exception(result)
         }
         NativeJavaStaticMethod::CharacterToString => {
             if args.len() != 1 {

@@ -486,6 +486,13 @@ fn rust_type_for_slot_with_facts_and_representations_unwrapped(
     representations: &RepresentationPlan,
 ) -> RustType {
     if let Some(element_ty) = shape.optional_element_type() {
+        if effective_facts.native_boxed_character(&element_ty) {
+            let mut payload = RustType::Named("JavaBoxedCharacter".into());
+            if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+                payload = RustType::Ref { mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(payload) };
+            }
+            return RustType::Option(Box::new(payload));
+        }
         if let Some(primitive) = effective_facts.native_boxed_number_primitive(&element_ty) {
             let mut payload = RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into());
             if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
@@ -812,6 +819,13 @@ pub fn rust_type_for_slot_with_effective_facts(
     let scoped_facts = (*facts).with_nested_collection_views(&shape.nested_collection_views);
     let facts = &scoped_facts;
     if let Some(element_ty) = shape.optional_element_type() {
+        if facts.native_boxed_character(&element_ty) {
+            let mut payload = RustType::Named("JavaBoxedCharacter".into());
+            if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
+                payload = RustType::Ref { mutable: shape.ownership == OwnershipShape::MutableBorrow, lifetime: None, inner: Box::new(payload) };
+            }
+            return RustType::Option(Box::new(payload));
+        }
         if let Some(primitive) = facts.native_boxed_number_primitive(&element_ty) {
             let mut payload = RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into());
             if matches!(shape.ownership, OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow) {
@@ -948,6 +962,9 @@ fn native_functional_rust_type(
     facts: &EffectiveFacts<'_>,
     render_argument: impl FnMut(&JavaType) -> RustType,
 ) -> Option<RustType> {
+    if optional_element_type(java_ty).is_none() && facts.native_boxed_character(java_ty) {
+        return Some(RustType::Named("JavaBoxedCharacter".into()));
+    }
     if optional_element_type(java_ty).is_none() && let Some(primitive) = facts.native_boxed_number_primitive(java_ty) {
         return Some(RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into()));
     }
@@ -1560,6 +1577,14 @@ pub fn slot_rust_type_policy_with_effective_facts(
     shape: &RustSlotShape,
     facts: &EffectiveFacts<'_>,
 ) -> SlotRustTypePolicy {
+    if optional_element_type(&shape.java_ty).is_none() && facts.native_boxed_character(&shape.java_ty) {
+        let ty = RustType::Named("JavaBoxedCharacter".into());
+        return match shape.ownership {
+            OwnershipShape::Owned | OwnershipShape::CopyValue => SlotRustTypePolicy::OwnedOrCopy { ty },
+            OwnershipShape::SharedBorrow => SlotRustTypePolicy::SharedBorrow { ty },
+            OwnershipShape::MutableBorrow => SlotRustTypePolicy::MutableBorrow { ty },
+        };
+    }
     if optional_element_type(&shape.java_ty).is_none()
         && let Some(primitive) = facts.native_boxed_number_primitive(&shape.java_ty)
     {
@@ -3033,6 +3058,9 @@ pub fn native_java_rust_type_policy_with_effective_facts(
     }) {
         return NativeJavaRustTypePolicy::Direct { ty: carrier };
     }
+    if optional_element_type(ty).is_none() && facts.native_boxed_character(ty) {
+        return NativeJavaRustTypePolicy::Direct { ty: RustType::Named("JavaBoxedCharacter".into()) };
+    }
     if optional_element_type(ty).is_none() && let Some(primitive) = facts.native_boxed_number_primitive(ty) {
         return NativeJavaRustTypePolicy::Direct {
             ty: RustType::Named(crate::java_number_plan::numeric_wrapper_rust_name(primitive).unwrap().into()),
@@ -3704,7 +3732,7 @@ fn rust_type_for_java_generic_arg_unwrapped(ty: &JavaType, facts: &EffectiveFact
         )));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
     if let JavaType::Named { name, args } = ty
@@ -3786,7 +3814,7 @@ fn rust_type_for_optional_element_arg(ty: &JavaType, facts: &EffectiveFacts<'_>)
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -3848,7 +3876,8 @@ fn boxed_primitive_storage_java_type(
     name: &str,
     facts: &EffectiveFacts<'_>,
 ) -> Option<PrimitiveType> {
-    if facts.native_boxed_number_primitive(&JavaType::Named { name: name.into(), args: Vec::new() }).is_some() {
+    let named = JavaType::Named { name: name.into(), args: Vec::new() };
+    if facts.native_boxed_number_primitive(&named).is_some() || facts.native_boxed_character(&named) {
         return None;
     }
     let simple = name.rsplit('.').next().unwrap_or(name);
@@ -3927,7 +3956,7 @@ pub(crate) fn rust_type_for_java_generic_arg_with_representations(
         ));
     }
     if facts.native_sequence_reference_carrier(ty) || facts.native_matcher_reference_carrier(ty)
-        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() {
+        || facts.native_number_reference_carrier(ty) || facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) {
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, facts.clone(), representations);
     }
     if let Some(ty) =
@@ -4037,7 +4066,7 @@ fn rust_type_for_optional_element_arg_with_representations(
         return rust_type_for_java_type_with_effective_facts_and_representations(ty, *facts, representations);
     }
 
-    if facts.native_boxed_number_primitive(ty).is_some() {
+    if facts.native_boxed_number_primitive(ty).is_some() || facts.native_boxed_character(ty) {
         return rust_type_for_java_type_with_effective_facts(ty, facts);
     }
 
@@ -6005,7 +6034,7 @@ class ConcreteReader extends Reader<Item> {}
             ("Float", "Vec<JavaBoxedFloat>"),
             ("Double", "Vec<JavaBoxedDouble>"),
             ("Boolean", "Vec<bool>"),
-            ("Character", "Vec<JavaCodeUnit>"),
+            ("Character", "Vec<JavaBoxedCharacter>"),
         ] {
             let values = JavaType::Named {
                 name: "java.util.ArrayList".to_string(),

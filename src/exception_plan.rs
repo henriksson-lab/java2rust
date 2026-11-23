@@ -3024,8 +3024,11 @@ fn block_has_unhandled_nullable_numeric_return(
     let expression = |expr: &Expr, env: &crate::expr_shape::ShapeEnv| {
         if !returns.contains(&(expr as *const Expr)) { return false; }
         let shape = crate::expr_shape::infer_expr_shape_with_context(expr, env, ctx);
+        let effective = crate::effective_facts::EffectiveFacts::new(facts);
         shape.optional_element_type().is_some()
-            && crate::effective_facts::EffectiveFacts::new(facts).native_boxed_number_primitive(&shape.java_ty).is_some()
+            && (effective.native_boxed_number_primitive(&shape.java_ty).is_some()
+                || (matches!(primitive_return, Some(crate::java_ir::PrimitiveType::Char | crate::java_ir::PrimitiveType::Int | crate::java_ir::PrimitiveType::Long | crate::java_ir::PrimitiveType::Float | crate::java_ir::PrimitiveType::Double))
+                    && crate::native_character_original_provider::selected_in_env(&shape.java_ty, env.type_env(), facts).is_some()))
     };
     let learn = |stmt: &Stmt, env: &mut crate::expr_shape::ShapeEnv| {
         crate::expr_shape::learn_stmt_shapes_with_context(stmt, env, locals, signatures, Some(ctx));

@@ -1,162 +1,125 @@
-Apache Commons CLI delivery: architectural blocker plan (2026-11-17)
+LATEST AUTHENTICATED FULL RESULT (2026-11-23): A831 full27 errors7, unchanged
+from A824 and down from A815/A8239. All26 production + unchanged oracle generate/
+parse, unsupported/stubs0; invalid-pattern-files2, reachable-noop-calls3. All7
+errors production/shared,0oracle. Both TypeHandler Character branches remain closed.
+Remaining: URL birth/nullable String2, FileInputStream birth1, Class/reflection2,
+Paths1, Date SAM1. Whole generated crate compilation and full parity UNFULFILLED.
+Frozen3549 rows81e7bcdeceb59531ad1d77b40d01b373f6ab7da92d28f05939c08975a31cc31b.
+CLI78ef08c86f848bc620745dd32d6a5711aa36f1a7454df45ece4ecf1de7dd18fb.
+Regular rlib9d5dd2e79f4c0331afc221a9a3d977c44fa4f10faa4ae01df00db735841f9272.
+Exact artifact roles: .tmp/a831-character-null-completion/normal-r1/ROLES.json.
+Fresh full result/guards: full-cli-r1/RESULT.json and audit/FRESH-FULL27-REVIEW.json.
+Original javac26+1 PASS, resources0; translation363.107s, assembly119.280s.
+All source/tool/pin/producer bookends and child reaping PASS.
 
-Current update (2026-11-18)
-A756 fresh full27 supersedes the historical A753 measurement below: Rust29=
-production21+oracle8, invalid3/noop3, all guards/reapingPASS. Only the oracle's
-raw Wrong E0107 disappeared; production26 and shared library are byte-identical.
-Owning ingress and its allocation-coordinate mapping pass boundary27/broader125
-and resolver35; unchanged original fixture passes production and separately
-attributed standalone recovery against the same library. Plain metadata-limited
-API failure stays preserved. See docs/commons-cli-owning-ingress-checkpoint.txt.
-The source/header, identity/clone, throwable, reflection/native and writer/date
-contracts below remain open; a local checkpoint does not fulfill delivery.
+Character checkpoint: original/generated63 PASS, current focused12 PASS,
+Main check --lib --tests PASS; previous A830 broader Character64 PASS. Current
+SOURCE/Numbers/CSV7hosts9tests PASS. The6 existing analysis-suite failures reproduce
+identically on A827; do not claim the entire suite green. Details in
+docs/commons-cli-character-original-owner-checkpoint.txt.
 
-Purpose and decision gate
-Follow docs/apache-commons-cli-delivery-goal.txt. Complete the whole untouched
-CLI corpus; do not substitute compiling helpers for full delivery. The next
-major milestone is whole-production Rust compilation, followed by independent
-behavioral parity and all scanner/reachability acceptance gates. This plan
-consolidates shared causes before another implementation campaign.
+Next batch selection: FileInputStream is bounded by the existing stream-dispatch
+seam, but must use a live descriptor and truthful original/base owner adapters.
+Independent JDK19 oracle: .tmp/a831-fis-original-oracle/PLAN.txt. Eager snapshots
+fail append/rewrite/truncate after open; alias close/position/class/identity must
+remain shared; reject directories at construction with FileNotFoundException.
+Reflection needs a separate loader/init/public-constructor design; metadata-only
+Class.forName is insufficient (.tmp/a829-reflection-lookahead/PLAN.txt).
+URL/FIS full-path audit: .tmp/a830-url-fis-lookahead/PLAN.txt. Paths needs logical
+interface/concrete runtime-Class split (.tmp/a826-next-path-audit/PLAN.txt).
+These are plans, not delivered support. A new batch must improve an actual CLI
+gate; preserve the goal's two-consecutive-batches reassessment rule.
+The older checkpoint evidence below is historical relative to A831.
 
-Evidence boundary
-Last authenticated full result: frozen A753, all 26 production units plus the
-unchanged generic converter oracle. All27 generate; generation/parse/scanner
-unsupported/stub counters0; Rust30=production21+oracle9; invalid3/noop3.
-CLI SHA256 f933855013235482417d5efce9c7ed9d489de83749052ac94c11e8bb34b859c2.
-Regular rlib d6de571b8a5dca996494d705802c0b560ff0e07a3cf3d2fec7b783a1d0848222.
-Evidence: .tmp/a753-cli-wildcard-read-test-repair/work/corpus/translation,
-and docs/commons-cli-local-header-checkpoint.txt. These are historical relative
-to the new unpromoted A755 candidate; there is no new full-corpus count.
+Apache Commons CLI delivery: maintained architectural blocker plan (2026-11-19)
 
-A755 is frozen3428, manifest
-bb0bb29e874e4103807dce081c7dbbc0ee2568fb0d8154ed42a149ffa30a48b9.
-Focused build PASS; boundary23/24PASS, oneFAIL; source/host guards and child
-reaping PASS, RUST_MIN_STACK=8388608. All5 owning endpoint contracts and raw
-cast argument staging PASS. The fuller ordinary/raw/nullable fixture fails
-before code generation with native_contract_invalid_path child[0] on the
-nongeneric concrete class's locals and parameters. Original javac/runtime
-PASS0. No generated runtime parity, normal producer pair or full-corpus run
-was attempted after that failure. Candidate remains frozen/unpromoted; no
-passing acceptance claim or fixture weakening. Evidence under
-.tmp/a755-cli-owning-source-producer-ingress/{focused-r1,boundary-contracts-r1}.
+Previous committed File checkpoint
+Committed d45ca8a0d433926d234be4fb987353f783c9b706, frozen A815.
+All26 production files plus unchanged generic converter oracle generate/parse.
+Unsupported/stubbed constants0; full27 Rust errors9, all production/shared
+support, oracle0. Invalid-pattern-files2; reachable-noop-calls3. These are
+separate gates; nine diagnostics are not a measure of semantic completion.
+CLI SHA256 4e24f54ddac28453e167e315721a203d956fb0a891beca3902c96914b22d866c.
+Regular rlib SHA256 47b7a87aceb7c42c453c24204de84cae3ad392cc5a1c989b6e0331d44a3928fb.
+Explicit producers: .tmp/a815-file-bootstrap-production-export/normal-target/
+debug/{new-java2rust,libnew_java2rust.rlib}. Evidence: A815 RESULT.json and
+audit/FRESH-FULL27-REVIEW.{json,txt}; source manifest3528 rows SHA256
+2c1289fb0462f76e801a86113eb517e7207ae27f32ee381da112c1f1c988bbfd.
+All required A815 guards/reaping passed. No newer full-corpus count claimed.
 
-Verified blockers and required whole-path contracts
+Follow docs/apache-commons-cli-delivery-goal.txt. Whole production Rust
+compilation is the next milestone, followed by independent behavioral parity,
+all scanner/reachability gates and committed repeatable acceptance runner.
+Husky is unavailable; local JDK19/Cargo/offline dependencies support this work.
 
-1. Generic original SOURCE header publication and concrete-interface ingress.
-PatternOptionBuilder.unsupported<T>() returns a callback normally; only later
-apply throws. Its generated factory eagerly downcasts the callback payload to T,
-then the consumer refuses Object-to-Converter recovery. Need one authenticated
-original-reference product spanning field/lambda birth, owning producer vtable,
-final generic signature, selected-call result, storage and late consumer casts.
-Preserve actual runtime class, equals/hash overrides and original reference;
-interface spelling or Box<dyn Any> alone does not prove those capabilities.
-Discarded factory calls must not cast or invoke apply. Named mutable sources
-must retain their original owning header and positive interface projections.
-Lambda runtime Class requires actual site identity, not interface-class retagging.
+Contracts closed at accepted checkpoints
+Original SOURCE generic factory/owning-interface ingress, concrete allocation
+coordinate transfer, native/source reference identity, shallow fresh source
+clone births, throwable/cause ownership, arbitrary precision BigInteger and
+BigDecimal owners, and genuine native File owner are no longer the historical
+A753/A756 blockers. A815 File tests49, affected runtime/source/CSV/RNG gates
+and kernel25 pass; Math23 is historical A787 preservation with unchanged
+runtime inputs, not a newly executed pass. Read checkpoint-specific reports
+for scope; no complete JDK, reflection, writer or date support is implied.
+Latest accepted implementation/evidence: docs/commons-cli-file-original-owner-
+checkpoint.txt. Historical earlier measurements remain in their checkpoint
+documents and frozen evidence, not as the current repair plan.
 
-The separate raw Wrong conversion already has an emitted owning From bridge.
-A755 connects its consumer while checking exact Java assignment/raw-cast and
-current source/signature/emission authority. The failing fuller fixture exposes
-an additional allocation-constraint transfer defect: a generic interface child
-path is treated as a physical child path of the nongeneric implementing class.
-Before promotion, repair the producer/storage/caller mapping as a whole; do not
-skip invalid-path validation. Preserve Java nulls, aliasing and checked effects.
-The verified transfer seam is signature::propagate_method_return_binding_constraints:
-it copies generic interface return child[0] to the concrete returned binding.
-native_reference_allocation_transfer_allowed only checks missing nested paths
-for native_reference_slots, omitting concrete_source_reference_slots. Callee
-argument and alias propagation spread that invalid geometry. Model authenticated
-interface/result-position mapping separately from concrete root-header/domain
-transfer; retain result requirements at the real selected SAM return endpoint.
-The transfer trace is static code evidence plus measured endpoint diagnostics;
-the first solver placement seed/iteration and its Local/Sync bits are unmeasured.
-Keep genuinely generic SOURCE storage paths and explicit malformed-path failures
-covered when repairing this mapping.
-Tests: normal/discarded/throwing factory, delayed wrong-type cast, stored callback
-identity, overridden Object operations, mutable alias, optional conversion,
-ordered arguments, negative stale/provider/foreign declarations and domains.
+Current compiler families and required whole-path contracts
+Character's original two primitive-to-erased SAM errors are removed in fresh
+A824 full27. Its owner/storage/boxing/unboxing/Class/identity/cache/array contracts
+have focused and independent original/generated evidence; A823 standard49 and
+six existing backend cases pass. The faithful wildcard-map extension exposed a
+separate generic consumer checkcast; A826 implements it and original63 passes,
+but generated63/current successor acceptance is still being verified. Preserve
+this distinction from the measured production compilation improvement.
 
-2. Identity consumers and fresh source-object clone births.
-The oracle compares canonical erased results to concrete owning headers; current
-emission selects Arc::ptr_eq from nominal types or dereferences JavaUtf16String.
-Use actual staged physical operands and Java reference identity, preserving
-left-to-right evaluation and nulls. Equality is not a Java checkcast or equals.
-Option.clone calls super.clone then replaces values with a copied list. Current
-emission clones a payload and attempts an invalid erased downcast. Java cloning
-must allocate a distinct same-runtime-class object with shallow field reference
-copies, then perform the explicit list copy. Header cloning is insufficient.
-Tests: equal-value distinct references, mixed canonical/source/native/null
-identity, reentrant field reads, distinct clone identity, shallow converter
-aliases, independent mutable values, subclass and CloneNotSupported behavior.
+1. URL (2): constructor concrete->erased plus nullable String argument mismatch.
+Requires genuine URL original owner and syntax/error semantics. Null input's
+original exception wrapping must be measured; unwrap alone is not a plan.
+URL equality/hash may involve platform/network behavior. Do not infer complete
+URL support from a newtype or downgrade exceptions into tolerance.
 
-3. Throwable identity and exception hierarchy conversions.
-The oracle throws a retained Sentinel and compares the wrapped cause to it.
-Current emission passes a borrowed Mutex to JavaException conversion and later
-compares value-state JavaException with an owning Sentinel header. Preserve the
-original throwable owner/runtime class through throw, catch, wrapping and cause;
-fixing Rust borrowing alone cannot establish Java identity. ParseException's
-hierarchy carrier also lacks a selected conversion currently requested by the
-production code. Coordinate hierarchy conversion with the original exception
-reference protocol. Tests: retained cause identity/mutation, distinct same-value
-exceptions, null cause, checked/unchecked timing, CLI parse error subclasses.
+2. FileInputStream (1): concrete->erased. Requires original resource owner,
+InputStream ancestry, alias lifecycle/read/close/error contracts and canonical
+retention. File reference support does not prove stream ownership.
 
-4. Class tokens and reflective constructor factories.
-Converter.CLASS uses Class::forName and OBJECT calls getConstructor().newInstance().
-Current emission has missing Class names and get_constructor on Box<dyn Any>.
-This needs a single selected Class token/metadata ABI and authenticated native
-and SOURCE constructor inventory returning original owning canonical objects.
-Preserve token identity, public/access/abstract restrictions, constructor effects
-and ClassNotFound/NoSuchMethod/InvocationTarget exceptions and cause behavior.
-Existing JavaClass is a starting point, not a facade spelling fix. Determine
-required loading/constructor closure from original oracles before implementation;
-unknown classes must not fabricate payloads from names. Tests include real source
-constructors, private/missing/abstract/throwing constructors and TYPE shadows.
+3. Class/reflection (2): unresolved Class::for_name and get_constructor on
+BoxAny. Need selected Class token ABI, authenticated constructor inventory for
+actual native/SOURCE closure, loading/initialization/access/abstract restrictions
+and ClassNotFound/NoSuchMethod/InvocationTarget exceptions with original causes.
+No name-based payload fabrication or metadata-only owning token permission.
 
-5. Native constructor results, reference erasure and real numeric semantics.
-Concrete-to-erased refusals occur at File/URL constructors, FileInputStream,
-Character branches, BigInteger and BigDecimal; Paths is also unresolved and URL
-has a nullable-input conversion mismatch. These require genuine selected native
-birth/result products, owning headers and exact canonical erasure. The existing
-six boxed primitive-number recipes do not prove these types. Preserve UTF-16
-Character behavior, actual arbitrary precision and BigDecimal scale equality,
-path/URL syntax, IO/resource lifetime and Java argument/null/error ordering.
-Test actual TypeHandler registration and Converter consumption, not fabricated
-Rust erased values. Backend capability and required Local/Sync closure remain
-explicit design uncertainties, not permission to erase arbitrary Rust payloads.
+4. Paths (1): unresolved Paths::get. Requires genuine selected Path owner,
+path parsing and strict UTF16/OS boundary behavior, concrete runtime Class and
+complete interfaces, aliasing and File.toPath interaction where used. File
+constructor intentionally preserves units until an actual Path/OS boundary.
 
-6. Date parsing and destination-preserving writer state.
-The pipeline reports3 reachable no-op constructor sites although the separate
-idiom-sweep no-op row says0: Converter SimpleDateFormat::new, and HelpFormatter's
-two PrintWriter::new sites (existing writer and System.out). Actual shared
-support date parse/println/flush are unimplemented. These are delivery blockers
-independent of Rust compilation. Implement the used date pattern with measured
-original locale/timezone/leniency/error behavior and a real Date result. Model
-Writer/PrintStream/PrintWriter destination aliasing, repeated text writes,
-newline, flush and error state; wrapping a writer cannot discard its destination.
-Tests require exact HelpFormatter output to supplied writer and stdout, plus
-accepted/rejected dates and original exception timing. Do not claim arbitrary
-date-pattern support or a complete IO implementation from a passing constructor.
+5. Date (1): SOURCE SAM parse result is unit. Actual Date owning result and
+SimpleDateFormat observed pattern/locale/timezone/leniency/error/state contract
+are required. The shared generic Ok result inference issue is closed A815;
+renaming unit does not establish Date semantics.
 
-Accounting and audit provenance
-The seven invalid-pattern lines occupy Converter2, TypeHandler4 and
-PatternOptionBuilder1 across3 files; Character has two diagnostics on one line.
-Compiler errors, invalid lines and reachable no-op sites are separate gates.
-Parallel read-only artifacts under .tmp/a755-cli-owning-source-producer-ingress:
-AUDIT-PRODUCER-IDENTITY.txt, AUDIT-EXCEPTION-NATIVE.txt and
-AUDIT-INGRESS-ALLOCATION.txt. Their A753 measurements are historical, whereas
-A755's pre-codegen allocation failure is a current focused-test result.
+Behavioral blockers independent of compilation
+Three reachable no-op constructors remain: SimpleDateFormat and two HelpFormatter
+PrintWriter births (existing writer and System.out). Preserve writer destination
+aliasing, repeated text/newline/flush/error behavior. Require exact supplied
+writer/stdout formatting and original date accept/reject/exception behavior.
+Noop facade inventory56 is a separate inventory, not the reachable count.
 
-Batch selection and stop rule
-Consolidate the parallel audits, including the exact allocation-transfer trace,
-before choosing source changes. Prefer extending the existing canonical
-reference protocol rather than adding independent payload-recovery heuristics.
-Choose one complete contract spanning producers, storage, signatures and
-consumers, with focused negative cases and real Java/Rust execution. Give
-independent reviewers explicit contract ownership and actual producer hashes.
-Run whole26/whole27 checks at substantial boundaries, compare newly exposed
-failures as well as removed ones, and track real delivery gates. If two batches
-do not improve a delivery gate, reassess the representation before more fixes.
-
-No implementation beyond A755 is claimed by this plan. Full CLI compilation,
-full behavioral acceptance, repeatable delivery runner and affected-corpus
-preservation remain required. Other Commons libraries remain backlog.
+Batch gates and stop rule
+Audit actual failures and smallest correct rewrites through producers, storage,
+signatures and consumers before repairs; repeat for newly exposed families.
+Coordinate parallel distinct-contract reviews and explicit file ownership.
+Frozen source/tool/pin/CLI/regular-rlib guards must bookend emissions and tests.
+Standalone libtests use RUST_MIN_STACK=8388608. Run focused contracts during
+editing, then independent original/generated behavior, justified affected
+preservation and fresh full27 at a coherent batch boundary. Keep failed evidence
+and exact provenance; never modify pinned Java or generated bodies.
+If two successive coherent batches fail to improve a delivery gate, reassess
+architecture instead of accumulating local fixes. Previous clone and File
+batches improved13->11->9. Character audit predicts removal of two compile
+refusals, but it is not a verified outcome until the complete batch is tested.
+Stage/commit only coherent compiling verified batches. Goal remains active:
+whole crate compilation, full parity, zero invalid/noop gates and the repeatable
+committed delivery runner are still unfulfilled. Other Commons remain backlog.

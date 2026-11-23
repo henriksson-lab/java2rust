@@ -131,8 +131,8 @@ fn character_crate_mapping_keeps_selected_member_result_and_nullable_receiver() 
 }
 
 #[test]
-fn character_builtin_facade_metadata_keeps_the_native_scalar_recipe() {
-    let mut facts = FactSet::default();
+fn character_builtin_facade_metadata_keeps_the_native_original_header_recipe() {
+    let mut facts = crate::stdlib::rust_stdlib_signature_facts();
     facts.facade_abi_facts.push(FacadeAbiFact {
         key: CallableKey::method_with_params("java.lang.Character", "charValue", Staticness::Instance, vec![]),
         rust_path: "fallback::read_code_unit".into(), receiver: ReceiverAbi::BorrowedSelf,
@@ -144,9 +144,7 @@ fn character_builtin_facade_metadata_keeps_the_native_scalar_recipe() {
         let (receiver, env) = receiver_env(nullable);
         assert!(matches!(plan_call_expr(Some(&receiver), "charValue", &[], None, &facts, &env),
             CallExprPlan::Target(CallTargetPlan::NativeJavaInstance {
-                method: NativeJavaInstanceMethod::PrimitiveNumberValue {
-                    source: Some(PrimitiveType::Char), target: PrimitiveType::Char,
-                }, ..
+                method: NativeJavaInstanceMethod::CharacterCharValue, ..
             })), "default facade metadata cannot replace the native body");
     }
 }

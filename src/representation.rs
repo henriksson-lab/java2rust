@@ -2343,7 +2343,9 @@ fn representation_for_strategy_with_external_final_facade_policy(
         name: type_name.to_string(), args: Vec::new(),
     }) || facts.native_boxed_number_primitive(&JavaType::Named {
         name: type_name.to_string(), args: Vec::new(),
-    }).is_some() {
+    }).is_some() || facts.native_boxed_character(&JavaType::Named {
+        name: type_name.to_string(), args: Vec::new(),
+    }) {
         return ObjectRepresentation::ConcreteStruct;
     }
     if facts

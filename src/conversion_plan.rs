@@ -4002,6 +4002,62 @@ fn unsupported_dispatch_coercion_policy_with_fallback(
     }
 }
 
+/// Character has an immutable reference owner, but no Number view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CharacterReferenceCoercion {
+    Box { followup: Box<ShapeCoercionPlan> },
+    Unbox { followup: Box<ShapeCoercionPlan> },
+    Erase { factory: String },
+}
+
+fn native_character_header(actual: &RustSlotShape, facts: &FactSet) -> bool {
+    if !EffectiveFacts::new(facts).native_boxed_character(&actual.java_ty)
+        || !EffectiveFacts::new(facts).native_boxed_character(actual.nominal_java_type())
+        || actual.view != ViewShape::Native || actual.dispatch != DispatchShape::Concrete
+        || actual.native_allocation.interior_mutable()
+        || !actual.nested_native_allocations.is_empty() || !actual.nested_collection_views.is_empty()
+        || actual.erased_reference_storage.paths().next().is_some()
+    { return false; }
+    let ty = crate::slot_render::rust_type_for_slot_with_facts(actual, facts);
+    let expected = crate::rust_ir::RustType::Named("JavaBoxedCharacter".into());
+    match actual.ownership {
+        OwnershipShape::Owned => ty == expected,
+        OwnershipShape::SharedBorrow | OwnershipShape::MutableBorrow => matches!(ty,
+            crate::rust_ir::RustType::Ref { inner, .. } if *inner == expected),
+        _ => false,
+    }
+}
+
+fn native_character_canonical_factory(actual: &RustSlotShape, target: &RustSlotShape, facts: &FactSet) -> Option<String> {
+    let effective = EffectiveFacts::new(facts);
+    if !effective.native_boxed_character(&actual.java_ty)
+        || !effective.native_boxed_character(actual.nominal_java_type())
+        || actual.ownership != OwnershipShape::Owned || actual.dispatch != DispatchShape::Concrete
+        || actual.view != ViewShape::Native || actual.native_allocation.interior_mutable()
+        || actual.erased_reference_storage.paths().next().is_some()
+        || !actual.nested_native_allocations.is_empty() || !actual.nested_collection_views.is_empty()
+        || target.ownership != OwnershipShape::Owned
+        || !matches!(target.dispatch, DispatchShape::Concrete | DispatchShape::ErasedObject)
+        || !matches!(target.view, ViewShape::Native | ViewShape::ErasedObjectView)
+        || target.native_allocation.interior_mutable()
+        || !target.nested_native_allocations.is_empty() || !target.nested_collection_views.is_empty()
+        || target.erased_reference_storage.paths().any(|path| !path.is_empty())
+        || !effective.native_erased_object_carrier(&target.java_ty)
+        || ["Object", "java.lang.Object"].into_iter()
+            .any(|owner| !native_numeric_default_backend(owner, facts))
+        || ["java.lang.Character", "Object"].into_iter()
+            .any(|owner| !native_boxed_object_protocol_is_default(owner, facts))
+        || !crate::erased_reference_storage::canonical_header_slot(target, facts)
+    { return None; }
+    let expected = crate::rust_ir::RustType::Named("JavaBoxedCharacter".into());
+    if crate::slot_render::rust_type_for_slot_with_facts(actual, facts) != expected { return None; }
+    let target_name = if target.native_allocation.sync() { "JavaSyncErasedReference" } else { "JavaErasedValue" };
+    if crate::slot_render::rust_type_for_slot_with_facts(target, facts) != crate::rust_ir::RustType::Named(target_name.into()) { return None; }
+    let recipe = crate::external_original_reference_provider::selected(
+        &crate::java_character_reference_plan::java_type(), &crate::types::TypeEnv::default(), facts)?;
+    crate::external_original_reference_runtime::factory_path(recipe, facts, target.native_allocation.sync())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NumericReferenceCoercion {
     Box { wrapper: String, followup: Box<ShapeCoercionPlan> },
@@ -4192,6 +4248,7 @@ pub struct ShapeCoercionPlan {
     native_allocation: NativeAllocationCoercionPolicy,
     erased_array_adapter: ErasedArrayAdapter,
     numeric_reference: Option<NumericReferenceCoercion>,
+    character_reference: Option<CharacterReferenceCoercion>,
     sequence_erasure: Option<SequenceErasurePolicy>,
     native_boxed_canonical_erasure: Option<NativeBoxedCanonicalErasurePlan>,
     // Exact destination trait ABI selected with the same facts as the plan.
@@ -4366,6 +4423,25 @@ pub fn shape_coercion_plan_with_facts(
             && EffectiveFacts::new(facts).allows_platform_hierarchy_fallback(name)
         {
             plan.erased_array_adapter = ErasedArrayAdapter::ErasedObject;
+        } else if EffectiveFacts::new(facts).native_boxed_character(&element)
+            && actual.dispatch == DispatchShape::Concrete && actual.view == ViewShape::Native
+        {
+            // The existing final-component codec preserves nullable original
+            // owners through covariant Object[] views. Nominal Clone/finality
+            // alone is insufficient: replay the current Character provider
+            // and its actual stored child header before selecting that codec.
+            let mut payload = actual.clone();
+            payload.ownership = OwnershipShape::Owned;
+            payload.borrow_target = crate::slot_shape::BorrowTarget::Carrier;
+            payload.native_allocation = Default::default();
+            let expected = crate::rust_ir::RustType::Vec(Box::new(
+                crate::rust_ir::RustType::Option(Box::new(crate::rust_ir::RustType::Named(
+                    "JavaBoxedCharacter".into(),
+                ))),
+            ));
+            if crate::slot_render::rust_type_for_slot_with_facts(&payload, facts) == expected {
+                plan.erased_array_adapter = ErasedArrayAdapter::FinalReference;
+            }
         }
     }
     plan.native_boxed_canonical_erasure = native_boxed_canonical_erasure_plan(actual, target, facts);
@@ -4398,6 +4474,39 @@ pub fn shape_coercion_plan_with_facts(
             Some(NumericReferenceCoercion::NumberView { sync: target.native_allocation.sync(),
                 followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
         } else { None };
+    }
+    if actual.optional_element_type().is_none() && target.optional_element_type().is_none() {
+        let effective = EffectiveFacts::new(facts);
+        let character = crate::java_character_reference_plan::java_type();
+        plan.character_reference = if actual.java_ty == JavaType::Primitive(PrimitiveType::Char)
+            && actual.nominal_java_type() == &JavaType::Primitive(PrimitiveType::Char)
+            && actual.view == ViewShape::Native && actual.dispatch == DispatchShape::Concrete
+            && matches!(actual.ownership, OwnershipShape::Owned | OwnershipShape::CopyValue)
+            && actual.nested_native_allocations.is_empty() && actual.nested_collection_views.is_empty()
+            && actual.erased_reference_storage.paths().next().is_none()
+            && effective.native_boxed_character(&character)
+            && crate::java_character_reference_plan::member_backend("valueOf", &[JavaType::Primitive(PrimitiveType::Char)], facts)
+            && (effective.native_boxed_character(&target.java_ty) || effective.native_erased_object_carrier(&target.java_ty))
+        {
+            let produced = RustSlotShape::for_storage(character);
+            let followup = shape_coercion_plan_with_facts(&produced, target, facts);
+            // A canonical Object endpoint needs the complete current provider
+            // factory. A generic Any erasure with no diagnostics cannot stand
+            // in for a rejected native Object ABI or virtual protocol.
+            let canonical = crate::erased_reference_storage::canonical_header_slot(target, facts);
+            let complete = !canonical || matches!(followup.character_reference(),
+                Some(CharacterReferenceCoercion::Erase { .. }));
+            (complete && followup.unsupported_diagnostics().is_empty())
+                .then_some(CharacterReferenceCoercion::Box { followup: Box::new(followup) })
+        } else if native_character_header(actual, facts)
+            && crate::java_character_reference_plan::member_backend("charValue", &[], facts)
+            && matches!(target.java_ty, JavaType::Primitive(PrimitiveType::Char | PrimitiveType::Int | PrimitiveType::Long | PrimitiveType::Float | PrimitiveType::Double))
+        {
+            let produced = RustSlotShape::for_storage(JavaType::Primitive(PrimitiveType::Char));
+            Some(CharacterReferenceCoercion::Unbox { followup: Box::new(shape_coercion_plan_with_facts(&produced, target, facts)) })
+        } else {
+            native_character_canonical_factory(actual, target, facts).map(|factory| CharacterReferenceCoercion::Erase { factory })
+        };
     }
     // Policies operate on the same native header ABI. The published result
     // still describes the exact requested target, including original Java
@@ -4490,6 +4599,7 @@ impl ShapeCoercionPlan {
             native_allocation,
             erased_array_adapter,
             numeric_reference: None,
+            character_reference: None,
             sequence_erasure: None,
             native_boxed_canonical_erasure: None,
             target_boxed_dyn_trait_abi: None,
@@ -4561,6 +4671,7 @@ impl ShapeCoercionPlan {
     }
 
     pub fn numeric_reference(&self) -> Option<&NumericReferenceCoercion> { self.numeric_reference.as_ref() }
+    pub fn character_reference(&self) -> Option<&CharacterReferenceCoercion> { self.character_reference.as_ref() }
     pub fn sequence_erasure(&self) -> Option<SequenceErasurePolicy> { self.sequence_erasure }
 
     pub fn native_allocation(&self) -> &NativeAllocationCoercionPolicy {
@@ -4573,6 +4684,12 @@ impl ShapeCoercionPlan {
     }
 
     pub fn unsupported_diagnostics(&self) -> Vec<ConversionDiagnostic> {
+        if let Some(character) = &self.character_reference {
+            return match character {
+                CharacterReferenceCoercion::Box { followup } | CharacterReferenceCoercion::Unbox { followup } => followup.unsupported_diagnostics(),
+                CharacterReferenceCoercion::Erase { .. } => Vec::new(),
+            };
+        }
         if self.native_boxed_canonical_erasure.is_some() { return Vec::new(); }
         if let Some(numeric) = &self.numeric_reference {
             return match numeric {
@@ -4981,6 +5098,16 @@ pub(crate) fn erased_runtime_target_type(
     target_type: String,
     facts: &FactSet,
 ) -> String {
+    // The finite default Character provider publishes an original reference,
+    // not the primitive char payload used by the legacy scalar facade. Both
+    // instanceof and checked casts must recover that same complete owner.
+    if EffectiveFacts::new(facts).native_boxed_character(&target.java_ty) {
+        let owner = RustSlotShape::for_storage(crate::types::without_nullable(&target.java_ty).clone());
+        let physical = crate::emit::emit_type(&crate::slot_render::rust_type_for_slot_with_facts(&owner, facts));
+        if physical == "JavaBoxedCharacter" {
+            return physical;
+        }
+    }
     if matches!(&target.java_ty, JavaType::Named { args, .. } if !args.is_empty())
         && EffectiveFacts::new(facts).has_parsed_source_definition(&target.java_ty)
     {
@@ -5895,6 +6022,15 @@ pub fn plan_instanceof(
     let target = project_java_value_shape(ctx.representations(), target_ty.clone());
     let default_facts = FactSet::default();
     let facts = ctx.facts().unwrap_or(&default_facts);
+    // A facts-only native carrier is not TYPE namespace authority. Replay the
+    // actual caller scope before publishing its native runtime test target.
+    if EffectiveFacts::new(facts).native_boxed_character(&target.java_ty)
+        && crate::native_character_original_provider::selected_in_env(
+            &target.java_ty, env.type_env(), facts).is_none()
+    {
+        let check = unsupported_instanceof_check(&actual, &target, InstanceOfFallbackPolicy::CompileError);
+        return InstanceOfPlan::new(actual, target, check);
+    }
     let mut check = plan_instanceof_check_with_facts(&actual, &target, facts);
     if let InstanceOfCheck::ErasedObjectClosedEnum { carrier_type, .. } = &mut check
         && let Some(representations) = ctx.representations()
@@ -8273,3 +8409,7 @@ mod native_numeric_reference_birth_contracts {
 #[cfg(test)]
 #[path = "native_numeric_erasure_coercion_tests.rs"]
 mod native_numeric_erasure_coercion_contracts;
+
+#[cfg(test)]
+#[path = "character_instanceof_tests.rs"]
+mod character_instanceof_contracts;

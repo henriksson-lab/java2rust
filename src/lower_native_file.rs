@@ -209,7 +209,8 @@ pub(super) fn materialize_receiver(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
-    if !external_original_reference::native_file_header(actual, env.type_env(), ctx) {
+    let actual = refine_equality_operand_shape(receiver, actual.clone(), env, ctx, refinements);
+    if !external_original_reference::native_builtin_header(&actual, env.type_env(), ctx) {
         return None;
     }
     let mut owned = actual.clone();
@@ -224,15 +225,42 @@ pub(super) fn materialize_receiver(
     } else {
         None
     };
-    let ty = emit::emit_type(&rust_type_for_slot_with_facts_and_representations(
-        &owned,
-        ctx.facts,
-        ctx.representations,
-    ));
-    let copy = function_call_projection(
-        RustExpr::raw_leaf(format!("<{ty} as std::clone::Clone>::clone")),
-        vec![force_shared_borrow_projection(value)],
-    );
+    let owned_type = rust_type_for_slot_with_facts_and_representations(&owned, ctx.facts, ctx.representations);
+    let physical = rust_type_for_slot_with_facts_and_representations(&actual, ctx.facts, ctx.representations);
+    let mut element = owned.clone();
+    element.java_ty = element.optional_element_type().unwrap_or_else(||element.java_ty.clone());
+    let header = rust_type_for_slot_with_facts_and_representations(&element, ctx.facts, ctx.representations);
+    let copy = if physical == owned_type {
+        function_call_projection(
+            RustExpr::raw_leaf(format!("<{} as std::clone::Clone>::clone", emit::emit_type(&owned_type))),
+            vec![force_shared_borrow_projection(value)],
+        )
+    } else if matches!(&physical, RustType::Ref { inner, .. } if inner.as_ref() == &owned_type) {
+        function_call_projection(
+            RustExpr::raw_leaf(format!("<{} as std::clone::Clone>::clone", emit::emit_type(&owned_type))),
+            vec![value],
+        )
+    } else if owned.optional_element_type().is_some()
+        && matches!(&physical, RustType::Option(inner)
+            if matches!(inner.as_ref(), RustType::Ref { inner, .. } if inner.as_ref() == &header))
+    {
+        // Option<&Header> is a nullable header loan, not Option<Header>.
+        // Borrow the shell once, then clone the actual contained owner. The
+        // double dereference also safely reborrows an admitted &mut Header.
+        let name = env.fresh_local_name("__java_builtin_header_loan");
+        let loan = RustExpr::Unary { op: "&".into(), expr: Box::new(RustExpr::Unary {
+            op: "*".into(), expr: Box::new(RustExpr::Unary {
+                op: "*".into(), expr: Box::new(RustExpr::Var(name.clone())),
+            }),
+        }) };
+        let copy = function_call_projection(
+            RustExpr::raw_leaf(format!("<{} as std::clone::Clone>::clone", emit::emit_type(&header))), vec![loan]);
+        receiver_method_call_projection_exact(
+            receiver_method_call_projection_exact(value, "as_ref", vec![]), "map", vec![RustExpr::Closure {
+                is_move: false, params: vec![RustClosureParam { pattern: name, ty: None }], return_type: None,
+                body: RustClosureBody::Expr(Box::new(copy)),
+            }])
+    } else { return None; };
     let copy = if let Some(completion) = completion {
         RustExpr::shaped(completion, copy)
     } else {

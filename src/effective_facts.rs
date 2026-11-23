@@ -726,7 +726,8 @@ impl<'a> EffectiveFacts<'a> {
             return false;
         }
         if self.native_erased_object_carrier(java_ty)
-            || self.native_throwable_reference_carrier(java_ty) {
+            || self.native_throwable_reference_carrier(java_ty)
+            || self.native_boxed_character(java_ty) {
             return true;
         }
         // The immutable File wrapper retains a real original Arc. Its finite
@@ -776,6 +777,14 @@ impl<'a> EffectiveFacts<'a> {
         matches!(&ty, JavaType::Named { name, args } if args.is_empty()
             && self.allows_platform_hierarchy_fallback(name)
             && crate::stdlib::canonical_external_receiver_type_key(name) == "Boolean")
+    }
+
+    /// The default Character owns an immutable Arc header. Primitive char is
+    /// still a Copy JavaCodeUnit and Character never acquires Number access.
+    pub(crate) fn native_boxed_character(&self, ty: &JavaType) -> bool {
+        let ty = crate::types::optional_element_type(ty).unwrap_or_else(|| ty.clone());
+        matches!(&ty, JavaType::Named { name, args } if args.is_empty()
+            && crate::native_character_original_provider::selected(name, self.facts).is_some())
     }
 
     pub(crate) fn native_boxed_number_primitive(&self, ty: &JavaType) -> Option<crate::java_ir::PrimitiveType> {
@@ -1033,7 +1042,7 @@ impl<'a> EffectiveFacts<'a> {
         if self.is_copy_type(java_ty) {
             return OwnedRecoveryCapability::Copy;
         }
-        if self.native_throwable_reference_carrier(java_ty) {
+        if self.native_throwable_reference_carrier(java_ty) || self.native_boxed_character(java_ty) {
             return OwnedRecoveryCapability::ExplicitClone {
                 java_ty: java_ty.clone(),
             };

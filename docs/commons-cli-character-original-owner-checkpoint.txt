@@ -1,0 +1,105 @@
+Apache Commons CLI: native Character owner checkpoint, 2026-11-23
+
+Status: verified Character behavior; whole CLI delivery remains incomplete.
+Base commit: d45ca8a0d433926d234be4fb987353f783c9b706 (accepted File owner).
+This checkpoint is not a full CLI compilation or acceptance claim.
+
+Implemented general contracts
+
+Character uses an owning Arc-backed JavaBoxedCharacter carrying one lossless
+UTF-16 JavaCodeUnit. valueOf retains the strong 0..127 cache; explicit construction
+creates a fresh owner. Clones, canonical Object views, checked casts, arrays and
+collections retain that original owner. Character is not a Number. Class,
+identity, equality, hash, text and compareTo use the selected native provider;
+SOURCE lookalikes, binders and replacement backends cannot inherit its authority.
+
+Primitive char storage remains JavaCodeUnit. Reference Character[] uses nullable
+owning headers and the existing checked reference-array codec, including aliasing
+stores and ArrayStoreException. Borrowed optional values clone the actual header,
+not a Copy payload. Nullable ternary primitive results box their selected branch
+before entering an optional canonical SOURCE SAM result. Genuine borrowed
+reference-array branches retain their own representation.
+
+Character.toChars returns UTF-16 units, including surrogate pairs and isolated BMP
+surrogates, and throws IllegalArgumentException for invalid code points. Receiver
+and argument evaluation, compareTo null checks and generic checkcasts preserve
+Java order and exactly-once effects.
+
+Fresh inline SOURCE callbacks stored by selected native Map/List/Set methods now
+register their declared SAM result domain before body analysis. This matters when
+Map.put has no resolved general argument projection: a null lambda result must
+make the declared SOURCE return optional, not create Default::default() Object.
+The callback object and unrelated SOURCE SAM declarations retain independent
+nullability. Existing canonical return/signature solving supplies Option<JEV>.
+
+At a selected generic Character consumer, canonical results are checked against
+the current provider once, then unboxed/widened. Nullable primitive conversion
+now completes its NPE in the current Java exception context after checkcast,
+using the existing completion machinery. No sentinel, fake Default, Java source
+rewrite or generated-body correction is used.
+
+Verification and provenance
+
+Current frozen source: .tmp/a831-character-null-completion/source
+3549 source rows; SOURCE-ROWS.json SHA256:
+81e7bcdeceb59531ad1d77b40d01b373f6ab7da92d28f05939c08975a31cc31b
+Normal CLI SHA256:
+78ef08c86f848bc620745dd32d6a5711aa36f1a7454df45ece4ecf1de7dd18fb
+Normal regular rlib SHA256:
+9d5dd2e79f4c0331afc221a9a3d977c44fa4f10faa4ae01df00db735841f9272
+Exact paths, Cargo artifact profiles and complete receipts: normal-r1/ROLES.json.
+Integration tests use their separately authenticated opt0 CLI/regular-rlib pair;
+do not conflate these with the opt1 full-corpus producer.
+
+A831 focused build PASS140.15s; normal build PASS272.86s;
+Main cargo check --offline --locked --lib --tests PASS90.92s, with source/tracked
+set/HEAD guards before and after. Current focused12/12 tests PASS, including
+declared nullable canonical SAM return, exception completion modes and existing
+generic Integer widening. All use RUST_MIN_STACK=8388608.
+
+Maintained tests/native_character_original_contracts.rs PASS: independent JDK19
+javac/java and untouched generated Rust crate compilation/execution agree on the
+63-check production-shaped probe (303.44s). It covers owner/cache/new, UTF-16,
+Class/not-Number, arrays/lists/aliases, overloads, static wildcard converter
+registration/getter, implicit char/int conversion, wrong-type CCE, null NPE,
+callback exceptions and exactly-once state. Receipts: character-parity-r1.
+
+Broader A830 Character contracts64/64 PASS. That snapshot predates only the final
+catchable-null completion change and its extended assertion. A830 related
+analysis/signature/generic sweep147/153 PASS; all6 failures independently reproduce
+on authenticated A827 with identical normalized diagnostics (including original
+String binding and old flow-count expectations). This is an explicit existing
+suite limitation, not an all-green suite claim. Evidence:
+.tmp/a830-source-callback-nullability/historical-usage-comparison.
+
+Current SOURCE/Numbers/CSV preservation PASS: seven hosts, nine tests, covering
+Character text, SOURCE throwable owner/wildcard/stored graphs, Numbers ancestry,
+CSV header recovery and generic map insertion. Receipts: source-csv-preservation-r1.
+Fresh full27 completes with7 Rust errors, exactly the same seven as A824 and
+zero oracle errors. Independent original javac PASS (26 production +1 unchanged
+oracle, zero resources); all27 generate/parse, unsupported/stubs0, invalid2 and
+reachable-noop3. Translation363.107s, assembly119.280s; controller499.15s.
+Evidence: full-cli-r1/RESULT.json and audit/FRESH-FULL27-REVIEW.json.
+All source/tool/pin/producer bookends and child reaping PASS;3414 non-documentation
+Main input rows match the frozen source. Generated Rust body hashes are retained.
+Older A823/A824 preservation includes Class/runtime/BigMath, SOURCE/Numbers/CSV,
+File/Throwable/Number, toChars and RNG; these remain historical measurements.
+All completed A831 build/focused/Main/parity source/tool guards and child reaping
+pass. Scratch evidence and pinned/generated inputs are excluded from commits.
+
+Remaining CLI work
+
+Current A831 full27:7 Rust errors, unchanged from A824 and down from A8159.
+Both Character production births remain closed; all27 generate/parse, unsupported/
+stubs0, invalid-pattern-files2 and reachable no-op calls3.
+Remaining actual families: URL birth/String conversion, FileInputStream birth,
+Class loading/public reflection/erased-Class consumer, Paths method reference,
+Date SAM result. Full generated crate compilation, full CLI behavioral parity,
+zero invalid/no-op gates and final repeatable acceptance runner remain unproved.
+
+Lookahead found real architectural costs: metadata-only Class.forName cannot
+implement loading/initialization/public constructor behavior; Path needs an
+interface/concrete-owner split; URL/FIS require truthful owners before provider
+registration. The JDK19 FIS oracle shows eager byte snapshots fail mutation-after-
+open behavior. Existing stream dispatch provides a bounded descriptor-backed
+implementation seam. These are next-batch plans, not delivered support.

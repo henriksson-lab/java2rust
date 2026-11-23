@@ -19187,6 +19187,7 @@ fn constrained_param_plan(
         push_unique_signature_constraints(&mut constraints, &[SignatureConstraint::StorageSlot]);
     }
     let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && !EffectiveFacts::new(facts).native_boxed_character(java_ty)
         && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
@@ -19264,6 +19265,7 @@ fn normalize_source_hierarchy_dispatch_constraints(
         .is_some()
         || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
         || EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
+        || EffectiveFacts::new(facts).native_boxed_character(&declared_ty)
     {
         constraints.retain(|constraint| {
             !matches!(
@@ -19281,12 +19283,14 @@ fn normalize_source_hierarchy_dispatch_constraints(
             )],
         );
         if EffectiveFacts::new(facts).native_number_reference_carrier(&declared_ty)
-            || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some() {
+            || EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
+            || EffectiveFacts::new(facts).native_boxed_character(&declared_ty) {
             push_unique_signature_constraints(constraints, &[
                 SignatureConstraint::RequiredView(ViewShape::Native),
             ]);
         }
-        if EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some() {
+        if EffectiveFacts::new(facts).native_boxed_number_primitive(&declared_ty).is_some()
+            || EffectiveFacts::new(facts).native_boxed_character(&declared_ty) {
             // Primitive consumers cannot make the declared wrapper header
             // Copy. Keep source callable/local/storage ABIs as owned Java
             // references; caller liveness then clones the shared header.
@@ -21067,6 +21071,7 @@ fn constrained_field_shape(
         normalize_declared_string_param_constraints(&mut constraints);
     }
     let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && !EffectiveFacts::new(facts).native_boxed_character(java_ty)
         && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
@@ -37938,6 +37943,7 @@ fn local_plan(
     );
     }
     let builtin_boxed_primitive = EffectiveFacts::new(facts).native_boxed_number_primitive(java_ty).is_none()
+        && !EffectiveFacts::new(facts).native_boxed_character(java_ty)
         && java_type_boxed_primitive_storage(java_ty).is_some()
         && !facts
             .type_capability_overrides_for(java_ty)
@@ -45865,3 +45871,7 @@ mod source_producer_allocation_contracts;
 #[cfg(test)]
 #[path = "signature_raw_stored_child_tests.rs"]
 mod raw_stored_child_domain_contracts;
+
+#[cfg(test)]
+#[path = "character_signature_normalization_tests.rs"]
+mod character_signature_normalization_contracts;

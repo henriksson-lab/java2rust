@@ -194,7 +194,7 @@ fn support_with_hierarchy_queries(
     // A distinct runtime class cannot extend a proved final target, even
     // when the actual class's ancestry has not been registered. This is not
     // permission to mark an incomplete native ancestry table complete.
-    let mut final_classes = BTreeSet::from(["java.lang.String".to_string()]);
+    let mut final_classes = BTreeSet::from(["java.lang.String".to_string(), "java.lang.Character".to_string()]);
     let mut complete = BTreeSet::from([
         "java.lang.Object".to_string(),
         "java.lang.Cloneable".into(),

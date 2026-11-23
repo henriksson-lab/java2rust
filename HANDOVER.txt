@@ -1,3 +1,51 @@
+CURRENT 2026-11-23: GOAL ACTIVE, local work resumed while Husky is down.
+Accepted base HEAD d45ca8a0d433926d234be4fb987353f783c9b706 (File checkpoint).
+Verified Character checkpoint is this revision; see git log for its commit.
+A831 current original-Java/generated-Rust 63-check Character probe PASS, including
+wildcard static Map SOURCE callbacks, wrong-type checkcast, null result -> caught
+NPE, callback exceptions and exactly-once effects. Generated crate compiles and
+executes; no original/generated bodies patched. Main cargo check --lib --tests
+PASS90.92s. Focused current null/generic contracts12/12 PASS. A830 broader
+Character contracts64/64 PASS; its only subsequent production change is catchable
+null completion of selected erased generic result -> primitive destination.
+A830 analysis sweep147/153 pass; all6 failures independently reproduce with
+identical normalized diagnostics on A827, NOT new A831 preservation passes.
+Rootcause pair closed: native Map/List/Set stored inline SOURCE lambdas had no
+canonical SAM return domain when native put resolved=None; registration now uses
+selected native storage child. Consumer final implicit unbox now uses existing
+catchable-null completion after slot adaptation, preserving checkcast timing.
+
+Frozen current evidence: .tmp/a831-character-null-completion
+Source3549 manifest81e7bcdeceb59531ad1d77b40d01b373f6ab7da92d28f05939c08975a31cc31b.
+Focused buildPASS140.15s, normal CLI/regular-rlib buildPASS272.86s, all guards/reaped.
+CLI normal-target/debug/new-java2rust SHA78ef08c86f848bc620745dd32d6a5711aa36f1a7454df45ece4ecf1de7dd18fb.
+Regular rlib SHA9d5dd2e79f4c0331afc221a9a3d977c44fa4f10faa4ae01df00db735841f9272.
+All root controllers are terminal/reaped; no Main source guard remains active.
+Current SOURCE/Numbers/CSV preservation7hosts9tests PASS. Fresh A831 full27
+completes499.15s:7 identical errors vs A824, down from accepted A8159; Character
+production SAM errors remain closed. All27 generate/parse, unsupported/stubs0,
+invalid2/reachable-noop3, oracle0. Independent original javac26+1 PASS;resources0.
+All source/tool/pin/producer bookends PASS.3414 Main non-doc rows match frozen
+source. Full CLI compilation/parity/acceptance remain UNFULFILLED; goalACTIVE.
+Next coherent family: descriptor-backed FileInputStream original owner + finite
+InputStream base-view/canonical adapter, using the JDK oracle and existing stream
+dispatch seam. It should remove the actual TypeHandler SAM birth error; do not
+register a provider over eager-snapshot semantics. Keep .tmp, pinned inputs and
+generated output out of git. Preserve all earlier failed candidates as evidence.
+
+Architectural lookahead: .tmp/a829-reflection-lookahead/PLAN.txt proves Class
+metadata helpers are not real class loading/public-constructor invocation;
+reflection needs separate loader/init/constructor design including Date.
+.tmp/a830-url-fis-lookahead/PLAN.txt bounds URL/FIS owner/provider gaps.
+.tmp/a831-fis-original-oracle proves eager InputStream snapshots fail descriptor
+mutation semantics, but existing dispatch seam can support descriptor-backed FIS.
+FIS now appears more bounded than Path interface/provider redesign; do the whole
+owner/storage/cast/consumer batch, never a provider row over false owner semantics.
+Prior Paths plan .tmp/a826-next-path-audit/PLAN.txt remains diagnostic only.
+See docs/commons-cli-character-original-owner-checkpoint.txt for current evidence.
+
+The older committed handover below is historical; the current block takes precedence.
+
 CURRENT 2026-11-19: verified native File original-owner checkpoint.
 Read docs/commons-cli-file-original-owner-checkpoint.txt first. A815 Main,
 focused/normal builds PASS; kernel25; independent File49 assertions +three

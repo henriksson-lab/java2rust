@@ -7352,6 +7352,24 @@ fn record_native_call_input_domains(
                 if matches!(target.ty, JavaType::Primitive(_) | JavaType::Void) {
                     continue;
                 }
+                // A fresh source callback has no binding storage to forward.
+                // Its declared SAM still owns the invocation ABI when native
+                // storage selects the child type without a resolved call
+                // argument target (for example Map.put with wildcards).
+                // Register before walking the body so null returns reach that
+                // same canonical method result domain.
+                if matches!(value, Expr::Lambda { .. })
+                    && record_source_callback_value_storage(
+                    value,
+                    &target.ty,
+                    &target,
+                    facts,
+                    owner,
+                    &storage_types,
+                    context,
+                ) {
+                    continue;
+                }
                 if expr_is_null_literal(value) {
                     if crate::stdlib::java_collection_kind_for_type(&receiver_ty).is_some_and(
                         |kind| {
@@ -20067,3 +20085,7 @@ mod map_default_receiver_contracts;
 #[cfg(test)]
 #[path = "list_existing_binding_domain_tests.rs"]
 mod list_existing_binding_domain_contracts;
+
+#[cfg(test)]
+#[path = "usage_stored_source_callback_tests.rs"]
+mod stored_source_callback_contracts;

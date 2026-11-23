@@ -83,6 +83,15 @@ pub(super) fn native_file_header(actual: &RustSlotShape, env: &TypeEnv, ctx: Low
     header(actual, env, ctx).is_some_and(Recipe::is_default_native_file)
 }
 
+pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
+    header(actual, env, ctx).is_some_and(Recipe::is_default_native_character)
+}
+/// Positive physical proof of one of the finite immutable native providers.
+pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
+    header(actual, env, ctx).is_some_and(|recipe|
+        recipe.is_default_native_file() || recipe.is_default_native_character())
+}
+
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
     if target.native_allocation.sync() {
         return false;
@@ -281,6 +290,9 @@ pub(super) fn constructor_shape(
         {
             return None;
         }
+    } else if recipe.is_default_native_character() {
+        crate::call_plan::plan_native_character_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts)?;
+        if selected.external_crate().is_some() || selected.native_collection().is_some() || selected.native_string().is_some() { return None; }
     } else {
         let external = selected.external_crate()?;
         if external.crate_name() != recipe.operations().rust_target
