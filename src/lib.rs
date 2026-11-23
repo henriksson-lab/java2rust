@@ -45,6 +45,7 @@ pub enum RuntimeSupport {
     JavaPathArgument,
     NativeFile,
     NativeFileReference,
+    NativePath,
 }
 
 impl RuntimeSupport {
@@ -58,6 +59,7 @@ impl RuntimeSupport {
             "java-path-argument" => Some(Self::JavaPathArgument),
             "native-file" => Some(Self::NativeFile),
             "native-file-reference" => Some(Self::NativeFileReference),
+            "native-path" => Some(Self::NativePath),
             _ => None,
         }
     }
@@ -72,6 +74,7 @@ impl RuntimeSupport {
             Self::JavaPathArgument => rust_ir::RustItem::Raw(include_str!("java_path_arg.rs").replace("__JAVA_FILE_STRING__", "JavaFilePathString")),
             Self::NativeFile => stdlib::java_file_runtime_support_item(false),
             Self::NativeFileReference => stdlib::java_file_runtime_support_item(true),
+            Self::NativePath => stdlib::java_nio_path_runtime_support_item(),
         };
         emit::emit_file(&rust_ir::RustFile { items: vec![item] })
     }
@@ -4960,3 +4963,7 @@ mod java_unix_path;
 #[cfg(test)]
 #[path = "java_unix_path_tests.rs"]
 mod java_unix_path_contracts;
+
+#[cfg(test)]
+#[path = "java_invalid_path_exception_tests.rs"]
+mod java_invalid_path_exception_contracts;

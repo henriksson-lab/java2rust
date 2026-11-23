@@ -12,6 +12,30 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class SupportStrippingTests(unittest.TestCase):
+    def test_shared_nested_runtime_module_moves_whole_and_keeps_source_module(self):
+        script = (REPO / 'scripts/translate-focused-package.sh').read_text()
+        start = script.index('strip_shared_support_items() {')
+        end = script.index('\nstrip_source_type_facade_stubs()', start)
+        with tempfile.TemporaryDirectory(prefix='java2rust-strip-module-') as directory:
+            root = Path(directory)
+            generated = root / '00001_Owner.rs'
+            generated.write_text('mod runtime_core {\n//! Internal component.\n'
+                                 'pub struct Internal;\nimpl Internal {pub fn value()->i32 {7}}\n}\n'
+                                 'mod source_nested {pub fn value()->i32 {3}}\n'
+                                 'pub struct Owner;\nimpl Owner {pub fn value()->i32 {source_nested::value()}}\n')
+            shared = root / 'shared.tsv'
+            shared.write_text('runtime_core\n')
+            harness = root / 'strip.sh'
+            harness.write_text('set -eu\n' + script[start:end] + '\nstrip_shared_support_items "$1" "$2" "$3"\n')
+            result = subprocess.run(['bash', str(harness), str(generated), str(shared), str(REPO / 'scripts')], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            stripped = generated.read_text()
+            self.assertNotIn('runtime_core', stripped)
+            self.assertNotIn('Internal', stripped)
+            self.assertIn('mod source_nested', stripped)
+            compiled = subprocess.run(['rustc', '--edition=2024', '--crate-type=lib', str(generated), '-o', str(root / 'fixture.rlib')], capture_output=True, text=True)
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+
     def test_literal_comment_and_lifetime_braces_are_not_code(self):
         self.assertEqual(rust_structural_brace_counts('fn value() { let message = "missing }"; }'), (1, 1))
         self.assertEqual(rust_structural_brace_counts(r"let unit = '\u{007b}';"), (0, 0))

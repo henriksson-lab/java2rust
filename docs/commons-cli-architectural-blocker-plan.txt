@@ -177,3 +177,39 @@ refusals, but it is not a verified outcome until the complete batch is tested.
 Stage/commit only coherent compiling verified batches. Goal remains active:
 whole crate compilation, full parity, zero invalid/noop gates and the repeatable
 committed delivery runner are still unfulfilled. Other Commons remain backlog.
+
+Default Unix Path runtime integration (verified A854/A855 checkpoint)
+The finite wrapper now replaces the String-only Path body in unit and package
+runtime emission. java_nio_path.rs owns the core and cached logical String;
+File original state caches only successful wrappers and returns the winning
+identity under concurrent initialization. java_nio_path_error.rs preserves
+structured InvalidPathException input/reason/index and measured null variants.
+One producer-owned native-path component replaces the package runner's forked
+Path body; the nested core moves whole during shared support stripping.
+Legacy generic Path::new, unborn Default, URI conversion and arbitrary provider
+births remain explicit unsupported boundaries. No original-Class provider,
+Path interface cast adapter, selected Paths.get SAM or compiled File.toPath
+Result ABI has been delivered by the runtime change alone.
+
+Next coherent compiler batch: retain logical owner java.nio.file.Path, introduce
+an original-class owner sun.nio.fs.UnixPath, and audit every Recipe.owner use.
+Runtime class checks need the concrete owner; interface casts need the logical
+owner; UnixPath.equals against a known non-Unix Path returns false. A positive
+nondefault Path without an operation adapter stays unsupported, not a fabricated
+Unix owner or false ClassCastException. Preserve Path.class interface metadata.
+Then add exact current native Paths.get(String,String[]) selection, unary SAM
+empty-tail adaptation, local canonical result factory, physical Path/nullable
+slots and checked generic result recovery together. Add selected File.toPath
+catchable Result ABI separately from the successful runtime cache. Gate SOURCE,
+binder, foreign namespace, backend replacement and missing-runtime cases.
+Detailed scratch review: .tmp/a852-nio-path-wrapper-null-diagnostics/NEXT-PROVIDER-PLAN.txt.
+No new full CLI measurement; the authenticated A846 six-error baseline above
+remains historical, and full delivery is still unfulfilled.
+
+Runtime checkpoint verification: A854 fifteen focused contracts PASS, including
+Class/FIS preservation and owning File/Path runtime; assembly regressions3+5 and
+Bash syntax PASS. A855 strengthens qualified NIO exception names/ancestry, with
+seven payload/catalogue checks PASS and final guarded Maincheck PASS77.593s.
+All standalone hosts used RUST_MIN_STACK=8388608; source/host bookends and reaping
+passed. A855 original JDK javap metadata confirms exception parents, not full
+behavioral parity. No new full CLI generation/compilation/parity measurement.

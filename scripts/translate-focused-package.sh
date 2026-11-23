@@ -1195,6 +1195,23 @@ PYBRACES
         pending = pending $0 "\n"
         next
       }
+      # Compiler-owned nested runtime components move as a whole. Their
+      # private internal types must not be mistaken for source declarations.
+      if ($0 ~ /^(pub(\(crate\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\{/) {
+        name = $0
+        sub(/^(pub(\(crate\))?[[:space:]]+)?mod[[:space:]]+/, "", name)
+        sub(/[[:space:]{].*/, "", name)
+        if (shared[name] && name != source_type) {
+          pending = ""
+          skip_depth = opened[FNR] - closed[FNR]
+          next
+        }
+        printf "%s", pending
+        pending = ""
+        print
+        copy_depth = opened[FNR] - closed[FNR]
+        next
+      }
       # Private state carriers are required even when there is only one
       # translated source and the merger has no reason to promote them.
       if ($0 ~ /^(pub(\(crate\))?[[:space:]]+)?(struct|enum|trait)[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
@@ -2659,6 +2676,24 @@ PY_NATIVE_FILE_NAMES
 }
 
 if grep -R -q '^pub struct Path' "$generated_dir" || grep -R -q '^pub struct URI' "$generated_dir" || grep -R -q '^pub struct File' "$generated_dir" || grep -R -q '^pub struct URL' "$generated_dir" || grep -R -q '^pub struct JarURLConnection' "$generated_dir" || grep -R -q '^pub struct JarFile' "$generated_dir" || grep -R -q '^pub struct JarEntry' "$generated_dir" || grep -R -q '^pub struct Manifest' "$generated_dir" || grep -R -q '^pub struct Attributes' "$generated_dir" || grep -R -q '^pub struct AttributesName' "$generated_dir" || grep -R -q '^pub struct Enumeration' "$generated_dir" || grep -R -q 'JavaIterator' "$generated_dir" || grep -R -q '^pub struct AtomicInteger' "$generated_dir" || grep -R -q '^pub struct IOUtils' "$generated_dir" || grep -R -q '^pub struct BufferedImage' "$generated_dir" || grep -R -q '^pub struct Graphics' "$generated_dir"; then
+  path_component="$out_dir/producer-runtime-native-path.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    native-path "$path_component" >> "$shared_support_path" || exit 1
+  python3 - "$path_component" "$repo_root/scripts" >> "$shared_support_types_path" <<'PY_NATIVE_PATH_NAMES'
+import sys, importlib.util
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+spec = importlib.util.spec_from_file_location("native_path_facade_items", Path(sys.argv[2]) / "merge-shared-support-facades.py")
+items = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(items)
+text = Path(sys.argv[1]).read_text()
+names = items.declared_type_names_from_text(text)
+names.update(match.group(1) for match in items.alias_matches_from_text(text))
+names.update(item["name"] for item in items.parse_top_level_functions_from_text(text))
+names.add("java_default_unix_path_core")
+for name in sorted(names):
+    print(name)
+PY_NATIVE_PATH_NAMES
   cat >> "$shared_support_path" <<'RUST'
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FileSystem {}
@@ -2704,65 +2739,6 @@ impl BufferedImage {
 
     pub fn create_graphics(&self) -> Graphics {
         Graphics
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct Path {
-    value: String,
-}
-
-impl Path {
-    pub fn new<P: JavaPathArg>(value: P) -> Path {
-        Path { value: value.into_path_value() }
-    }
-
-    pub fn to_uri(&self) -> URI {
-        URI::new(self.value.clone())
-    }
-
-    pub fn to_absolute_path(&self) -> Path {
-        self.clone()
-    }
-
-    pub fn to_file(&self) -> File {
-        File::new(self.value.clone())
-    }
-
-    pub fn resolve_sibling<P: JavaPathArg>(&self, sibling: P) -> Path {
-        Path::new(sibling)
-    }
-
-    pub fn get_file_name(&self) -> String {
-        self.value.rsplit('/').next().unwrap_or(&self.value).to_string()
-    }
-
-    pub fn get_file_system<T0>(&self, _arg0: T0) -> FileSystem {
-        FileSystem {}
-    }
-}
-
-impl std::fmt::Display for Path {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.value)
-    }
-}
-
-impl AsRef<std::path::Path> for Path {
-    fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(&self.value)
-    }
-}
-
-impl From<Path> for std::path::PathBuf {
-    fn from(path: Path) -> std::path::PathBuf {
-        std::path::PathBuf::from(path.value)
-    }
-}
-
-impl From<&Path> for std::path::PathBuf {
-    fn from(path: &Path) -> std::path::PathBuf {
-        std::path::PathBuf::from(path.value.clone())
     }
 }
 

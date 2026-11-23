@@ -1468,6 +1468,8 @@ jdk_exception_catalog! {
         NoSuchFileException => ("java.nio.file.NoSuchFileException", FileSystemException),
         FileAlreadyExistsException => ("java.nio.file.FileAlreadyExistsException", FileSystemException),
         AccessDeniedException => ("java.nio.file.AccessDeniedException", FileSystemException),
+        InvalidPathException => ("java.nio.file.InvalidPathException", IllegalArgumentException),
+        ProviderMismatchException => ("java.nio.file.ProviderMismatchException", IllegalArgumentException),
         IllegalArgumentException => ("java.lang.IllegalArgumentException", RuntimeException),
         IllegalStateException => ("java.lang.IllegalStateException", RuntimeException),
         BufferOverflowException => ("java.nio.BufferOverflowException", RuntimeException),
@@ -11267,6 +11269,17 @@ where T0: 'static, B: JavaNativeCollectionBacking<T0> + 'static,
 }"#
 }
 
+/// One default Unix Path implementation for unit and package runtime emission.
+/// It depends on the selected File string ABI and native exception helpers.
+pub(crate) fn java_nio_path_runtime_support_item() -> crate::rust_ir::RustItem {
+    crate::rust_ir::RustItem::Raw(format!(
+        "mod java_default_unix_path_core {{\n{}\n}}\n{}\n{}",
+        include_str!("java_unix_path.rs"),
+        include_str!("java_nio_path.rs"),
+        include_str!("java_nio_path_error.rs"),
+    ))
+}
+
 /// Compiler-owned File closure shared by unit emission and package bootstrap.
 /// Scalar compatibility and managed Java String modes never fork the body.
 pub(crate) fn java_file_runtime_support_item(lossless: bool) -> crate::rust_ir::RustItem {
@@ -15129,64 +15142,7 @@ impl BufferedImage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
-pub struct Path {
-    value: String,
-}
-
-impl Path {
-    pub fn new<P: JavaPathArg>(value: P) -> Path {
-        Path { value: value.into_path_value() }
-    }
-
-    pub fn to_uri(&self) -> URI {
-        URI::new(self.value.clone())
-    }
-
-    pub fn to_absolute_path(&self) -> Path {
-        self.clone()
-    }
-
-    pub fn to_file(&self) -> File {
-        File::new(self.value.clone())
-    }
-
-    pub fn resolve_sibling<P: JavaPathArg>(&self, sibling: P) -> Path {
-        Path::new(sibling)
-    }
-
-    pub fn get_file_name(&self) -> String {
-        self.value.rsplit('/').next().unwrap_or(&self.value).to_string()
-    }
-
-    pub fn get_file_system<T0>(&self, _arg0: T0) -> FileSystem {
-        FileSystem {}
-    }
-}
-
-impl std::fmt::Display for Path {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.value)
-    }
-}
-
-impl AsRef<std::path::Path> for Path {
-    fn as_ref(&self) -> &std::path::Path {
-        std::path::Path::new(&self.value)
-    }
-}
-
-impl From<Path> for std::path::PathBuf {
-    fn from(path: Path) -> std::path::PathBuf {
-        std::path::PathBuf::from(path.value)
-    }
-}
-
-impl From<&Path> for std::path::PathBuf {
-    fn from(path: &Path) -> std::path::PathBuf {
-        std::path::PathBuf::from(path.value.clone())
-    }
-}
+__JAVA_NIO_PATH_RUNTIME__
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct URI {
@@ -16826,6 +16782,7 @@ pub mod logger {
         include_str!("java_float_parse.rs"),
     ].concat()
         .replace("__JAVA_WRITER_RUNTIME__", include_str!("java_io_writer.rs"))
+        .replace("__JAVA_NIO_PATH_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_nio_path_runtime_support_item()] }))
         .replace("__JAVA_FILE_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_file_runtime_support_item(lossless)] }))
         .replace("__JAVA_PATH_ARG_RUNTIME__", include_str!("java_path_arg.rs"))
         .replace("__JAVA_FILE_INPUT_STREAM_RUNTIME__", include_str!("java_file_input_stream.rs"))
@@ -33891,9 +33848,9 @@ fn main() {{
         assert!(support.contains("pub fn to_uri(&self) -> URI"));
         assert!(support.contains("pub fn get_raw_path(&self) -> String"));
         assert!(support.contains("pub fn to_path(&self) -> Path"));
-        assert!(
-            support.contains("pub fn resolve_sibling<P: JavaPathArg>(&self, sibling: P) -> Path")
-        );
+        assert!(support.contains("pub fn from_java_strings_result("));
+        assert!(support.contains("pub fn get_file_name(&self) -> Option<Self>"));
+        assert!(support.contains("pub fn get_file_system(&self) -> JavaNioFileSystem"));
         assert!(support.contains("impl<T:JavaPathArg> JavaPathArg for Option<T>"));
         assert!(support.contains("impl AsRef<std::path::Path> for File"));
         assert!(support.contains("impl From<&File> for std::path::PathBuf"));

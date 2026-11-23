@@ -58,15 +58,13 @@ impl JavaPathArg for &str {
 
 
 impl JavaPathArg for Path {
-    fn into_path_value(self) -> String {
-        self.value
-    }
+    fn into_path_value(self) -> String { self.native_text().to_owned() }
+    fn into_java_file_string_result(self) -> Result<__JAVA_FILE_STRING__,JavaException> { Ok(self.to_string()) }
 }
 
 impl JavaPathArg for &Path {
-    fn into_path_value(self) -> String {
-        self.value.clone()
-    }
+    fn into_path_value(self) -> String { self.native_text().to_owned() }
+    fn into_java_file_string_result(self) -> Result<__JAVA_FILE_STRING__,JavaException> { Ok(self.to_string()) }
 }
 
 

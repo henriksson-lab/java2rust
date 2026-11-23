@@ -13,6 +13,7 @@ pub struct File {
 struct JavaFileState {
     path: __JAVA_FILE_STRING__,
     native_path: std::path::PathBuf,
+    nio_path: std::sync::OnceLock<Path>,
 }
 
 fn java_file_units(value: &__JAVA_FILE_STRING__) -> Vec<u16> {
@@ -58,7 +59,7 @@ impl File {
         }
         let path = if normalized == input { path } else { java_file_string(normalized.clone()) };
         let native_path = std::path::PathBuf::from(java_file_native_encoding(&normalized));
-        Self { original: Some(std::sync::Arc::new(JavaFileState { path, native_path })) }
+        Self { original: Some(std::sync::Arc::new(JavaFileState { path, native_path, nio_path: std::sync::OnceLock::new() })) }
     }
 
     pub fn from_java_string_result(value: Option<__JAVA_FILE_STRING__>) -> Result<Self, JavaException> {
@@ -128,10 +129,13 @@ impl File {
     pub fn get_parent_file(&self) -> Option<Self> { self.parent_path().map(Self::from_path_header) }
 
     pub fn to_path_result(&self) -> Result<Path, JavaException> {
-        let units = java_file_units(&self.state().path);
-        if units.contains(&0) { return Err(JavaException::new("InvalidPathException", "Nul character not allowed")); }
-        let scalar = String::from_utf16(&units).map_err(|_| JavaException::new("InvalidPathException", "Malformed input or input contains unmappable characters"))?;
-        Ok(Path::new(scalar))
+        let state = self.state();
+        if let Some(path) = state.nio_path.get() { return Ok(path.clone()); }
+        // Cache successes on the original File allocation. Concurrent calls
+        // return the winning header, never a second Java Path reference.
+        let path = Path::from_java_string_result(Some(state.path.clone()))?;
+        let _ = state.nio_path.set(path);
+        Ok(state.nio_path.get().expect("initialized File.toPath cache").clone())
     }
     pub fn to_path(&self) -> Path { self.to_path_result().unwrap_or_else(|error| std::panic::panic_any(error)) }
 

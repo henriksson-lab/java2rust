@@ -10,6 +10,13 @@ struct JavaExceptionOriginalSourceOwner {
 }
 
 #[derive(Clone)]
+struct JavaInvalidPathExceptionPayload {
+    input: JavaExceptionText,
+    reason: JavaExceptionText,
+    index: i32,
+}
+
+#[derive(Clone)]
 pub struct JavaException {
     class_name: &'static str,
     binary_name: &'static str,
@@ -20,6 +27,7 @@ pub struct JavaException {
     suppressed: std::sync::Arc<std::sync::Mutex<Vec<JavaException>>>,
     null_callback_receiver: bool,
     original_source_owner: Option<JavaExceptionOriginalSourceOwner>,
+    invalid_path: Option<JavaInvalidPathExceptionPayload>,
 }
 
 impl JavaAppendValue for JavaException {
@@ -116,7 +124,44 @@ impl JavaException {
             suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
             original_source_owner: None,
+            invalid_path: None,
         }
+    }
+
+    pub fn from_invalid_path(input: JavaExceptionText, reason: JavaExceptionText, index: i32) -> JavaException {
+        if index < -1 {
+            std::panic::panic_any(JavaException::from_constructor("IllegalArgumentException", None, None));
+        }
+        let mut message = JavaTextView::java_text_view(&reason).into_owned();
+        if index >= 0 {
+            message.push_text(&JavaUtf16::from_scalar(&format!(" at index {index}")));
+        }
+        message.push_text(&JavaUtf16::from_scalar(": "));
+        message.push_text(&JavaTextView::java_text_view(&input));
+        let mut error = JavaException::from_constructor(
+            "InvalidPathException", Some(java_exception_text_from_utf16(message)), None,
+        );
+        error.invalid_path = Some(JavaInvalidPathExceptionPayload { input, reason, index });
+        error
+    }
+
+    pub fn from_invalid_path_units(input: Vec<u16>, reason: &str, index: i32) -> JavaException {
+        JavaException::from_invalid_path(
+            java_exception_text_from_utf16(JavaUtf16::from_units(input)),
+            java_exception_text_from_utf16(JavaUtf16::from_scalar(reason)), index,
+        )
+    }
+
+    pub fn get_input(&self) -> JavaExceptionText {
+        self.invalid_path.as_ref().expect("unsupported InvalidPathException.getInput without original native payload").input.clone()
+    }
+
+    pub fn get_reason(&self) -> JavaExceptionText {
+        self.invalid_path.as_ref().expect("unsupported InvalidPathException.getReason without original native payload").reason.clone()
+    }
+
+    pub fn get_index(&self) -> i32 {
+        self.invalid_path.as_ref().expect("unsupported InvalidPathException.getIndex without original native payload").index
     }
 
     pub fn with_runtime_class(mut self, class_name: &'static str) -> JavaException {
@@ -206,6 +251,7 @@ impl JavaException {
             suppressed: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             null_callback_receiver: false,
             original_source_owner: None,
+            invalid_path: None,
         }
     }
 

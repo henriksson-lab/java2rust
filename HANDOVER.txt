@@ -1,3 +1,60 @@
+LATEST 2026-11-23: GOAL ACTIVE; verified owning Unix Path runtime checkpoint.
+See latest git commit for this batch. Husky is down; local offline Cargo and
+JDK19 work. Full CLI delivery remains UNFULFILLED. The latest authenticated full
+CLI measurement is still A846/de15060: six Rust errors; no new corpus run here.
+
+The finite runtime wrapper now replaces the old String-only Path body in both
+unit emission and package assembly. It owns the tested Unix core and cached Java
+String. File original state caches only successful Path wrappers, including the
+winning identity under concurrent initialization. Same File aliases share the
+cache; equal distinct Files do not. Root/self/rhs identities and cached text are
+preserved. InvalidPathException retains exact UTF16 input/reason/index/message,
+Throwable identity, and measured first/array/element null diagnostics. Native
+NIO exception binary names and IllegalArgumentException ancestry are registered.
+
+Verification:
+- A854 frozen lib/bin build PASS; 15 selected contracts PASS, including emitted
+  File/Path runtime and caches, scalar+managed exception payloads, eight Unix core
+  tests, Class and FIS constructor preservation. Stack was RUST_MIN_STACK=8388608.
+  .tmp/a854-nio-path-wrapper-verified-backends/wrapper-contracts-r1/RESULT.json
+- A855 adds only the NIO exception catalogue facts and stronger payload assertions
+  to the tested runtime/library. Frozen lib/bin build PASS126.336s; seven selected
+  payload/catalogue tests PASS; final guarded Main --lib --tests check PASS77.593s.
+  .tmp/a855-nio-path-exception-ancestry/{focused-r1,wrapper-contracts-r1,main-check-r1}/RESULT.json
+- A854 assembly regressions3+5 and Bash syntax PASS; source/host bookends equal.
+- A855 original-ancestry/RESULT.json authenticates JDK19 javap class parents;
+  this is metadata evidence, not a new Java/Rust behavioral corpus parity run.
+Earlier A851 failures are preserved diagnostics: managed Display misuse, a test
+that confused requested scalar facts with actual backend promotion, and an old
+text assertion. Those were fixed before A854 passed. A852/A853 are intermediate.
+All controllers terminal/reaped; all agents closed; no Main/source/index guard.
+
+No Path original-Class provider, interface cast adapter, selected Paths.get SAM,
+or compiled File.toPath Result ABI has been delivered by runtime tests alone.
+Legacy Path::new, unborn Default, toUri and arbitrary provider births remain
+explicitly unsupported. No universal native Path admission or CLI error reduction
+is claimed. Existing full CLI acceptance and broader backlog remain unchanged.
+A846 normal CLI/regular rlib still hash-match the accepted full run. Its old opt0
+shared development target was reused diagnostically; do not use it as an A846
+producer. A854/A855 use dedicated targets; do not overwrite them with other sources.
+
+NEXT coherent compiler batch: logical Path owner versus actual UnixPath runtime
+Class, then exact Paths.get String-varargs/unary SAM empty-tail adaptation,
+native canonical factory, physical/nullable slots and checked generic recovery.
+Interface casts and concrete UnixPath value equality need different membership
+tests. Add exact File.toPath catchable Result ABI separately from runtime cache.
+Keep SOURCE/binder/foreign namespace/backend/default-provider gates. URI/Jrt and
+custom providers cannot gain Unix ownership from nominal Path alone.
+Plan: docs/commons-cli-architectural-blocker-plan.txt and scratch
+.tmp/a852-nio-path-wrapper-null-diagnostics/NEXT-PROVIDER-PLAN.txt.
+Use .tmp/a854-nio-path-wrapper-verified-backends/NEXT-VERIFICATION-PLAN.txt to
+combine relevant assertions in one prepared fixture. Current scratch runner mode
+flags change directories, not filters; inspect selection before invoking it.
+Slow Class/FIS emissions should recur at relevant coherent boundaries, not after
+each edit. URL/reflection remain separate larger design gates, documented below.
+
+Previous checkpoints below are historical context.
+
 LATEST 2026-11-23: GOAL ACTIVE, default UnixPath core preparatory checkpoint.
 Prior accepted FIS checkpoint de15060a5ab47477ff173da4cfc33846a6189f1f remains
 latest full CLI measurement A846:6 Rust errors/invalid1/noopcalls3. No new full
