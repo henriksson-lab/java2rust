@@ -4953,3 +4953,10 @@ mod native_stream_binder_identity_contracts;
 #[cfg(test)]
 #[path = "java_class_is_instance_tests.rs"]
 mod class_is_instance_contracts;
+
+#[cfg(test)]
+#[path = "java_unix_path.rs"]
+mod java_unix_path;
+#[cfg(test)]
+#[path = "java_unix_path_tests.rs"]
+mod java_unix_path_contracts;

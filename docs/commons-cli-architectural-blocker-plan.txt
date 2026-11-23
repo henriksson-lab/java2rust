@@ -42,6 +42,47 @@ before expanding this campaign. Do not repair the two diagnostics by inventing
 metadata-only births or fake ClassNotFoundException defaults. The goal's existing
 acceptance and two-consecutive-batches reassessment rule remain unchanged.
 
+Next-family entry audits (2026-11-23, after committed de15060)
+
+URL original JDK19 baseline: .tmp/a847-url-entry/PLAN.txt and original receipts.
+26 parse/custom-handler cases, eight equality cases and six actual pinned CLI
+wrapper cases pass independently. Null throws MalformedURLException with an NPE
+cause; http/https/file/jar/ftp/mailto/jrt have different handler rules. Host
+resolution affects equality/hash, and a custom installed handler defines these
+operations. Current two URL definitions and unchecked ClassLoader/CodeSource
+births cannot acquire truthful original-reference authority by adding Arc alone.
+Current provider ABI requires equality/hash/text as well as identity/Class.
+Before a URL repair campaign choose a coherent handler-aware model or redesign
+operation capabilities explicitly; do not silently restrict protocols or retain
+textual equality. Runtime/producers audit: A847/RUNTIME-PLAN.txt.
+
+Additional verified authority bug: current URL new lowering matches a leaf name
+before source constructor selection. A genuine SOURCE class named URL runs as
+Java (result3) but emits URL::new_result instead of its own constructor. Exact
+source/API producer hashes: .tmp/a849-url-constructor-authority/RESULT.json.
+This is a required guard regression for a future URL constructor batch, not new
+URL runtime support or a full CLI compiler-count change.
+
+Default Linux Path String entry is the better-bounded next candidate. Independent
+JDK19 baseline and architecture audit: .tmp/a848-path-entry/{PLAN.txt,RUNTIME-PLAN.txt,
+original/RESULT*.json}. Actual Converter.PATH selects String first plus an empty
+String varargs tail (its URI documentation link is misleading). Default results
+are sun.nio.fs.UnixPath, while Path.class is the interface. Required rewrite:
+immutable owning native bytes with filesystem identity and lossless error input;
+lexical value operations with measured reference-reuse rules; a truthful Path
+interface view/cast and separate nio filesystem/provider owners; shared File
+state caches File.toPath; descriptor-selected static factory/varargs adaptation;
+then canonical SOURCE SAM publication and checked Path consumers. The existing
+unit FileSystem is a different facade and cannot stand in for nio filesystem.
+URI jrt produces another provider/class and must never be labeled UnixPath.
+
+The first implementation batch is a pure default UnixPath runtime core and
+original-backed contract tests, before any provider/canonical registration or
+broad CLI rerun. Integration still needs the interface/storage/cache/signature
+changes above. Extra original measurements resolve null/identity precedence;
+no metadata guessing or diagnostic generated-body correction is a deliverable.
+All full-delivery requirements and remaining six-error measurement stay intact.
+
 The checkpoint evidence below is historical relative to A846.
 
 Apache Commons CLI delivery: maintained architectural blocker plan (2026-11-19)

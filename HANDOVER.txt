@@ -1,3 +1,57 @@
+LATEST 2026-11-23: GOAL ACTIVE, default UnixPath core preparatory checkpoint.
+Prior accepted FIS checkpoint de15060a5ab47477ff173da4cfc33846a6189f1f remains
+latest full CLI measurement A846:6 Rust errors/invalid1/noopcalls3. No new full
+CLI run or Path delivery claim this turn; production Path stub not replaced yet.
+
+New runtime core src/java_unix_path.rs and8tests java_unix_path_tests.rs, registered
+as cfgtestmodules inlib. Immutable Arc ownership and filesystem identity; strict
+UTF16input/errors, nativeUTF8value/hash, stringvarargs, measured component/
+normalize/resolve/sibling/absolute/reference reuse andcachedfilesystemroot/text.
+NoJavaException/provider/URI/FSIO dependencies or falsegeneralPathadmission.
+Root moduleDebug safe withrootcache; noFS->Pathcycle. Runtimefragmentstarts//!;
+convertinnerdoccomment wheninserting as shared emitted fragment later.
+
+Verified .tmp/a850-unix-path-core/RESULT.json standalone8/8PASS with source/host
+SHAbookends and RUST_MIN_STACK=8388608. Differential7034 distinct ASCII+Unicode
+paths vs JDK19 PASS, eight outputfields each: text, normalizedtext, self/root
+reuse, hash, namecount, filename,parent; mismatch0. Receipts differential/RESULT.
+Repository Maincheck --lib --tests PASS104s, input/tracked/HEAD guards/reaped.
+No producer emission or fullcorpusrerun appropriate beforewrapperintegration.
+Allrootcontrollers terminal/reaped, implementationagents closed, noMainguard.
+
+NEXT wholePath batch: Path logicalinterface vs actualsun.nio.fs.UnixPath Class;
+privateowningwrapper overcore with cachedJavaStringheader. Preservewrapperself/
+rhsreuse andfilesystem-globalrootwrappercache. File sharedJavaFileState caches
+onlysuccessfulPathwrapper, notrawcore, aliases share it; equalFile different
+owners don't. CorestructuredInvalidPath input/reason/index must reachJavaException
+losslessly; NULinputrawjoined, malformedUTF16inputslash-normalized. Separate
+niofilesystem/provider owners fromexistingHadoop-like FileSystem{} facade.
+DefaultString Paths.get nullablefirst+nullableString[]varargs selecteddescriptor;
+allargumentsfinish beforevalidation. SOURCEconstructorSAM expectedlocalorSync
+canonicalJEV followsphysicalreturndomain, notsharedoutercallback. Thenchecked
+Pathinterfaceconsumers/casts andallproducer/signatureupdates; nofakePath=UnixPath
+TYPE retag. JrtURI/SOURCE/customprovider needtheir ownoriginals/adapters.
+Files IO placeholders areexistingseparateboundaries, don'tpretendgeneralIOworks.
+
+Entryevidence .tmp/a848-path-entry/{PLAN.txt,RUNTIME-PLAN.txt,original/RESULT*.json}
+and original-edge-r1,r2,r3. PeerextraJDKprobesconfirmed nullfirstalwaysNPE(null),
+nullmore/segment precedeNULvalidation; normalizeabsolute-to-root usescachedroot;
+rootglobalacrosspaths, freshPaths.get('/') distinct. No pinnedsourcechange.
+
+URLgate .tmp/a847-url-entry/{PLAN.txt,RUNTIME-PLAN.txt,original/*}:26parse/custom,
+8equality,6actualCLIwrapperoriginalcasesPASS. URLnullMalformedURLException with
+NPEcause, handler/DNS-definedvalueops. Current2URLdefs +uncheckedClassLoader/
+CodeSource births cannot getgenuineprovider byArc alone. Currentmandatoryprovider
+requiresallObjectfacets; redesigncapabilities orimplementrealhandlers before
+registration. No protocolrestriction/derivedStringeq substitute. Actual SOURCE
+URLnew misroutingverified by authenticatedAPI in .tmp/a849-url-constructor-authority:
+original3, emittedwrongURL::new_result. Guardregression forfutureURLbatch, notfixed.
+Reflectionpublicclassnameuniverse remainsseparatemajordesigngate; seeA845plan.
+
+This is a compiling verified preparatory core, not completedPathtranslation or
+newCLIerrorreduction. Keep fullCLIobjective andallacceptancegates intact. Continue
+wrapperintegration; no pause requested. PreviousFISdetailblockbelowhistorical.
+
 CURRENT 2026-11-23: GOAL ACTIVE; VERIFIED FIS CHECKPOINT THIS REVISION.
 Use gitlog for commit hash. Previous accepted base1f148cd9d8ac0d017ab840418476d68a32916ad0
 was Character. Full Commons CLI goal remains UNFULFILLED; other corpora backlog.
