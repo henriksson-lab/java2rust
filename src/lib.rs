@@ -4986,3 +4986,6 @@ mod java_print_writer_core_contracts;
 mod java_hybrid_calendar;
 #[cfg(test)]
 mod java_hybrid_calendar_tests;
+
+#[cfg(test)]
+mod java_text_parse_exception_tests;

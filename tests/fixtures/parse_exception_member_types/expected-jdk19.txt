@@ -1,0 +1,11 @@
+owner=java.text.ParseException
+owner=java.lang.Exception
+owner=java.lang.Throwable
+declared=java.lang.Throwable$PrintStreamOrWriter|private abstract static|publicProtected=false
+declared=java.lang.Throwable$SentinelHolder|private static|publicProtected=false
+declared=java.lang.Throwable$WrappedPrintStream|private static|publicProtected=false
+declared=java.lang.Throwable$WrappedPrintWriter|private static|publicProtected=false
+owner=java.lang.Object
+owner=java.io.Serializable
+publicProtectedClosure=[]
+PASS

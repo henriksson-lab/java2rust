@@ -48,3 +48,57 @@ fn source_child_override_vetoes_native_view_through_base_union_fallback() {
     let target=CallTargetPlan::FallbackReceiver{receiver,rust_name:"get_message".into()};
     assert!(transitive_external_super_carrier_target_method(&target,Some(receiver),None,0,&env,ctx).is_none());
 }
+
+#[test]
+fn fresh_source_constructor_receiver_reaches_its_inherited_native_carrier() {
+    let ctx=source_throwable::contracts::prepared(
+        "class Fault extends Exception {Fault(){super(\"fresh\");}} class P {static String run(){return new Fault().getMessage();}}");
+    let env=environment(ctx);
+    let Stmt::Return(Some(Expr::Call{receiver:Some(receiver),resolved,..}))=
+        &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0]
+        else{panic!("actual fresh SOURCE receiver")};
+    assert!(matches!(source_receiver_declared_java_type(receiver,&env,ctx),
+        Some(JavaType::Named{name,..}) if name=="Fault"));
+    let target=CallTargetPlan::FallbackReceiver{receiver,rust_name:"get_message".into()};
+    assert_eq!(transitive_external_super_carrier_target_method(
+        &target,Some(receiver),resolved.as_ref(),0,&env,ctx),Some("get_message".into()));
+
+    // An anonymous body cannot borrow this plain constructor's receiver proof.
+    let mut anonymous=receiver.as_ref().clone();
+    let Expr::New{body,..}=&mut anonymous else{panic!("actual constructor")};
+    *body=Some(Vec::new());
+    assert!(source_receiver_declared_java_type(&anonymous,&env,ctx).is_none());
+}
+
+#[test]
+fn fresh_source_constructor_keeps_its_own_native_method_override() {
+    let ctx=source_throwable::contracts::prepared(
+        "class Fault extends Exception {Fault(){super(\"base\");} public String getMessage(){return \"override\";}} class P {static String run(){return new Fault().getMessage();}}");
+    let env=environment(ctx);
+    let Stmt::Return(Some(Expr::Call{receiver:Some(receiver),resolved,..}))=
+        &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0]
+        else{panic!("actual fresh SOURCE virtual call")};
+    let target=CallTargetPlan::FallbackReceiver{receiver,rust_name:"get_message".into()};
+    assert!(transitive_external_super_carrier_target_method(
+        &target,Some(receiver),resolved.as_ref(),0,&env,ctx).is_none());
+}
+
+#[test]
+fn fresh_source_receiver_uses_the_same_primary_owner_as_its_constructor() {
+    let mut ctx=source_throwable::contracts::prepared(
+        "class Fault extends Exception {Fault(){super(\"fresh\");}} class P {static String run(){return new Fault().getMessage();}}");
+    ctx.support_local_type_program=Box::leak(Box::new(ctx.program.clone()));
+    ctx.source_summary_type_program=Box::leak(Box::new(ctx.program.clone()));
+    let env=environment(ctx);
+    let Stmt::Return(Some(Expr::Call{receiver:Some(receiver),resolved,..}))=
+        &ctx.current_method_decl.unwrap().body.as_ref().unwrap().statements[0]
+        else{panic!("actual fresh SOURCE receiver")};
+    assert!(SourceContextOwnerKey::new("Fault").find_context_type(ctx).is_none(),
+        "ordinary lookup rejects distinct primary and summary allocations");
+    assert!(find_preferred_emitted_context_type_by_key(ctx,"Fault").is_some());
+    assert!(matches!(source_receiver_declared_java_type(receiver,&env,ctx),
+        Some(JavaType::Named{name,..}) if name=="Fault"));
+    let target=CallTargetPlan::FallbackReceiver{receiver,rust_name:"get_message".into()};
+    assert_eq!(transitive_external_super_carrier_target_method(
+        &target,Some(receiver),resolved.as_ref(),0,&env,ctx),Some("get_message".into()));
+}

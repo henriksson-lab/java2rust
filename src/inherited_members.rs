@@ -729,6 +729,28 @@ fn find_unique_type_decl_for_owner_context_in_programs<'a>(
     owner_name: &str,
     type_name: &str,
 ) -> Option<&'a TypeDecl> {
+    let query = type_name_without_args(type_name);
+    if query.contains('.') || query.contains('$') {
+        let owner_candidates=programs.iter().copied().flat_map(|program|
+            source_namespace_entries(program).into_iter().filter(|entry|source_owner_entry_matches(entry,owner_name))
+                .map(move |entry|(program,entry.binary))).collect::<Vec<_>>();
+        let owner_program=owner_candidates.first().and_then(|(program,identity)|
+            owner_candidates.iter().all(|(_,other)|identity==other).then_some(*program));
+        let mut candidates=Vec::new();
+        let mut ambiguous=Vec::new();
+        for program in programs {
+            match qualified_source_lookup(program, Some(owner_name), owner_program, query) {
+                Ok(Some(found)) => candidates.push(found),
+                Ok(None) => {},
+                Err(priority) => ambiguous.push(priority),
+            }
+        }
+        let best=candidates.iter().map(|found|found.priority).chain(ambiguous.iter().copied()).min()?;
+        if ambiguous.contains(&best){return None;}
+        candidates.retain(|found|found.priority==best);
+        let first=candidates.first()?;
+        return candidates.iter().all(|found|found.identity==first.identity).then_some(first.declaration);
+    }
     find_unique_exact_type_decl_in_programs(programs, type_name)
         .or_else(|| find_unique_same_package_type_decl_in_programs(programs, owner_name, type_name))
         .or_else(|| find_unique_type_decl_in_programs(programs, type_name))
@@ -839,8 +861,108 @@ fn rust_field_name(name: &str) -> String {
     crate::parser::to_snake_case(name)
 }
 
+// Qualified SOURCE ancestors retain their canonical/binary identity. Relative
+// nested edges require enclosing, package, or exact import expansion evidence.
+struct QualifiedSourceMatch<'a> {
+    declaration: &'a TypeDecl,
+    identity: String,
+    priority: (u8, usize),
+}
+struct SourceNamespaceEntry<'a> { ty: &'a TypeDecl, canonical: String, binary: String, package: String }
+fn source_namespace_entries(program:&Program)->Vec<SourceNamespaceEntry<'_>> {
+    fn collect<'a>(ty: &'a TypeDecl, program: &Program, parent: Option<(&str,&str)>, package: &str,
+        entries: &mut Vec<SourceNamespaceEntry<'a>>) {
+        let (canonical,binary)=if let Some(names)=&ty.source_names {
+            (names.canonical.clone(),names.binary.clone())
+        } else if let Some((canonical,binary))=parent {
+            let leaf=ty.name.rsplit(['.','$']).next().unwrap_or(&ty.name);
+            (format!("{canonical}.{leaf}"),format!("{binary}${leaf}"))
+        } else if let Some(package)=&program.package {
+            let name=if ty.name.starts_with(&format!("{package}.")){ty.name.clone()}else{format!("{package}.{}",ty.name)};
+            (name.clone(),name)
+        } else {(ty.name.clone(),ty.name.clone())};
+        let package=if parent.is_none(){binary.rsplit_once('.').map(|(package,_)|package).unwrap_or("")}else{package};
+        entries.push(SourceNamespaceEntry{ty,canonical:canonical.clone(),binary:binary.clone(),package:package.into()});
+        for member in &ty.members {if let Member::Type(child)=member {
+            collect(child,program,Some((&canonical,&binary)),package,entries);
+        }}
+    }
+    let mut entries=Vec::new();
+    for ty in &program.types {collect(ty,program,None,"",&mut entries);}
+    entries
+}
+fn source_owner_entry_matches(entry:&SourceNamespaceEntry<'_>,name:&str)->bool {
+    entry.ty.name==name||entry.canonical==name||entry.binary==name
+        || (!name.contains('.')&&!name.contains('$')&&entry.canonical.rsplit('.').next()==Some(name))
+}
+fn qualified_source_lookup<'a>(
+    program: &'a Program,
+    owner_name: Option<&str>,
+    context: Option<&'a Program>,
+    query: &str,
+) -> Result<Option<QualifiedSourceMatch<'a>>, (u8, usize)> {
+    let entries=source_namespace_entries(program);
+    let context_entries=context.map(source_namespace_entries).unwrap_or_default();
+    let owners=context_entries.iter().filter(|entry|owner_name.is_some_and(|name|
+        source_owner_entry_matches(entry,name))).collect::<Vec<_>>();
+    let owner=match owners.as_slice(){[one]=>Some(*one),_=>None};
+    let package=owner.map(|owner|owner.package.as_str())
+        .or_else(||owners.is_empty().then(||owner_name.and_then(owner_package_name)).flatten())
+        .or_else(||owner_name.is_none().then(||context.and_then(|program|program.package.as_deref()).unwrap_or("")));
+    let visibility_package=package.or_else(||context.and_then(|program|program.package.as_deref()));
+    let import_scope=(owner.is_some()||owner_name.is_none()).then_some(context).flatten();
+    let import_head=query.split(['.','$']).next().unwrap_or(query);
+    let single_import_head=import_scope.is_some_and(|context|context.imports.iter().any(|import|
+        !import.is_wildcard&&import.path.rsplit(['.','$']).next()==Some(import_head)));
+    let mut candidates=Vec::new();
+    for entry in &entries {
+        // Default-package types are inaccessible from named packages. A
+        // single-type import also wins over a default-package same-name type.
+        if entry.package.is_empty() && (visibility_package.is_some_and(|package|!package.is_empty())||single_import_head) {
+            continue;
+        }
+        let mut priority=None;
+        if entry.canonical==query||entry.binary==query||entry.ty.name==query {
+            priority=Some((if entry.package.is_empty(){3}else{0},0));
+        }
+        let mut enclosing=owner.map(|owner|owner.canonical.as_str());
+        let mut depth=0;
+        while let Some(prefix)=enclosing {
+            if Some(prefix)==package {break;}
+            if entry.canonical==format!("{prefix}.{}",query.replace('$',".")) {
+                priority=Some(priority.map_or((1,depth),|old:(u8,usize)|old.min((1,depth))));break;
+            }
+            enclosing=prefix.rsplit_once('.').map(|(parent,_)|parent);depth+=1;
+        }
+        let imported=import_scope.and_then(|context|context.imports.iter().filter_map(|import| {
+            let expanded=if import.is_wildcard {format!("{}.{}",import.path,query.replace('$',"."))} else {
+                let Some((head,tail))=query.split_once(['.','$']) else{return None;};
+                if import.path.rsplit(['.','$']).next()!=Some(head){return None;}
+                format!("{}.{}",import.path,tail.replace('$',"."))
+            };
+            (entry.canonical==expanded||entry.binary==expanded).then_some((if import.is_wildcard {4}else{2},0))
+        }).min());
+        if let Some(imported)=imported {priority=Some(priority.map_or(imported,|old|old.min(imported)));}
+        let suffix=entry.canonical.strip_prefix(&format!("{}.",entry.package)).unwrap_or(&entry.canonical);
+        let binary_suffix=entry.binary.strip_prefix(&format!("{}.",entry.package)).unwrap_or(&entry.binary);
+        if package==Some(entry.package.as_str())&&(suffix==query||binary_suffix==query){
+            priority=Some(priority.map_or((3,0),|old|old.min((3,0))));
+        }
+        if let Some(priority)=priority {candidates.push(QualifiedSourceMatch{declaration:entry.ty,identity:entry.binary.clone(),priority});}
+    }
+    let Some(best)=candidates.iter().map(|candidate|candidate.priority).min() else{return Ok(None);};
+    candidates.retain(|candidate|candidate.priority==best);
+    match candidates.len(){0=>Ok(None),1=>Ok(candidates.pop()),_=>Err(best)}
+}
+fn find_qualified_source_decl<'a>(program:&'a Program,owner:Option<&str>,query:&str)->Option<&'a TypeDecl>{
+    qualified_source_lookup(program,owner,Some(program),query).ok().flatten().map(|found|found.declaration)
+}
+
 fn find_type_decl<'a>(program: &'a Program, type_name: &str) -> Option<&'a TypeDecl> {
     let query = type_name_without_args(type_name);
+    if query.contains('.') || query.contains('$') {
+        return find_qualified_source_decl(program, None, query);
+    }
     let mut exact_matches = Vec::new();
     for ty in &program.types {
         collect_type_decl_matches(ty, query, &mut exact_matches, |candidate, query| {
@@ -866,6 +988,10 @@ pub(crate) fn find_type_decl_for_owner_context<'a>(
     owner_name: &str,
     type_name: &str,
 ) -> Option<&'a TypeDecl> {
+    let query = type_name_without_args(type_name);
+    if query.contains('.') || query.contains('$') {
+        return find_qualified_source_decl(program, Some(owner_name), query);
+    }
     find_exact_type_decl(program, type_name)
         .or_else(|| find_same_package_type_decl(program, owner_name, type_name))
         .or_else(|| find_type_decl(program, type_name))
@@ -1744,3 +1870,7 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+#[path="inherited_members_namespace_tests.rs"]
+mod namespace_identity_contracts;

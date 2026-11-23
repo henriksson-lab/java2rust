@@ -1,0 +1,70 @@
+Commons CLI Date entry: audited boundary and implementation plan
+
+Scope is the original Converter.DATE callback's fixed pattern:
+  new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy").parse(s)
+The formatter is born per invocation. Its required Date result must survive
+the SOURCE Converter callback and canonical Object transport. The untouched
+CLI pin, complete production scope and delivery gates remain unchanged.
+
+Latest full-corpus measurement remains A868 / b93baa09: five Rust errors,
+including one Date result error, and one reachable SimpleDateFormat placeholder.
+The foundations described below do not remove that placeholder or establish
+whole-corpus compilation, parser support or Date behavioral parity.
+
+Original JDK19 evidence is under .tmp/a869-date-entry. The independently
+measured 23-case calendar oracle is also retained reproducibly in
+tests/fixtures/hybrid_calendar. It covers literal short years, BC/year zero,
+Julian/Gregorian leap rules, lenient day/time overflow and the default cutover.
+Time fields normalize before LOCAL calendar selection; timezone subtraction
+follows that selection. A proleptic Gregorian conversion changes real results.
+The pure calendar kernel separates those rules from locale, parsing, timezone
+resolution and Java object ownership. Extreme field compatibility is unproved.
+
+Native java.text.ParseException must retain a lossless nullable message and
+signed errorOffset independently of Throwable identity, suppression and cause.
+Its native catalogue entry is fully qualified: the unqualified ParseException
+belongs to the SOURCE org.apache.commons.cli.ParseException when that class is
+translated. SOURCE wrapping must retain the native cause without relabeling it.
+Parser errors report UTF16 offsets and include the original malformed input.
+
+The data audit found 1034 FORMAT locales, 258 distinct symbol payloads and 202
+distinct ordered timezone-name tables. These tables can be bundled with the
+producer instead of depending on a runtime JVM. Timezone-name ordering is
+semantic: CST can select Chicago, Shanghai or Cuba depending on default state.
+SimpleDateFormat tries its calendar timezone, the LIVE default timezone, then
+ordered rows. Capturing the default only at constructor birth is insufficient.
+Thai Buddhist and Japanese calendars require explicit calendar policy; locale
+symbol deduplication alone does not establish identical calendar behavior.
+The implemented data-only bundle uses 4,706,910 bytes of indexed UTF16 data;
+exact tag lookup refuses the ambiguous nn-NO tag (no_NO_NY and nn_NO), while
+exact original Java locale keys preserve both profiles. This is not yet a
+complete Java locale resolver. Its portable export/replay is a separate gate.
+
+Legacy TimeZone differs from java.time/host tzdata for historical offsets.
+Do not substitute those rules silently. The next backend batch must export
+authenticated legacy data/rules, model FORMAT locale/default timezone state,
+decode lossless ordered symbols and verify representative selection/offset
+cases independently before native formatter admission. Data size is feasible;
+calendar/default-state integration is a substantial runtime addition.
+Reuse runtime/java-text-case/src/locale_defaults.rs and its retained Locale
+kernel for locale state; those kernels already implement generic and lazy
+FORMAT/DISPLAY state, though emitted Date construction does not use them yet.
+Legacy data must model wall-time transition lookup and separately supplied DST:
+the original fixed pattern can parse Shanghai CST in 1900 with +08:05:43 and
+1988 daylight names with historical DST even when today's getDSTSavings is zero.
+A current raw-offset-plus-DST constant changes actual fixed-pattern results.
+
+After that backend is proved: introduce a finite original Date owner with
+retained identity/millis, real parser construction and Result ABI, then route
+producer/storage/signature/consumer shapes through the existing external
+original-reference provider. Date equality/hash use millis; Java clone has a
+new identity, Rust retained Clone does not. Date.toString is fresh English text
+using the CURRENT default timezone, even when that default changed after birth.
+Do not fabricate a Date around a unit parse result or admit arbitrary patterns,
+SOURCE subclasses or mapped backends through nominal short-name matching.
+
+Before broad recompilation, test the complete fixed-pattern SOURCE SAM path,
+nullable input/evaluation ordering, original Date identity/Class/Object text,
+native error offsets and SOURCE CLI cause wrapping. The remaining Class,
+reflective-constructor and URL boundaries still require their own coherent
+implementation plans; their compile diagnostics are not merely syntax fixes.

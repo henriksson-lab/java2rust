@@ -17,6 +17,11 @@ struct JavaInvalidPathExceptionPayload {
 }
 
 #[derive(Clone)]
+struct JavaTextParseExceptionPayload {
+    error_offset: i32,
+}
+
+#[derive(Clone)]
 pub struct JavaException {
     class_name: &'static str,
     binary_name: &'static str,
@@ -28,6 +33,7 @@ pub struct JavaException {
     null_callback_receiver: bool,
     original_source_owner: Option<JavaExceptionOriginalSourceOwner>,
     invalid_path: Option<JavaInvalidPathExceptionPayload>,
+    text_parse: Option<JavaTextParseExceptionPayload>,
 }
 
 impl JavaAppendValue for JavaException {
@@ -125,6 +131,7 @@ impl JavaException {
             null_callback_receiver: false,
             original_source_owner: None,
             invalid_path: None,
+            text_parse: None,
         }
     }
 
@@ -143,6 +150,26 @@ impl JavaException {
         );
         error.invalid_path = Some(JavaInvalidPathExceptionPayload { input, reason, index });
         error
+    }
+
+    /// Native java.text.ParseException(String,int). Offsets may be negative;
+    /// the Java constructor stores the supplied int without validation.
+    pub fn from_text_parse_exception(message: Option<JavaExceptionText>, error_offset: i32) -> JavaException {
+        let mut error = JavaException::from_constructor("java.text.ParseException", message, None);
+        error.text_parse = Some(JavaTextParseExceptionPayload { error_offset });
+        error
+    }
+
+    /// DateFormat.parse's original UTF16 message; no scalar/byte projection.
+    pub fn from_text_parse_failure(input: &JavaUtf16, error_offset: i32) -> JavaException {
+        let mut message = JavaUtf16::from_scalar("Unparseable date: \"");
+        message.push_text(input);
+        message.push_text(&JavaUtf16::from_scalar("\""));
+        JavaException::from_text_parse_exception(Some(java_exception_text_from_utf16(message)), error_offset)
+    }
+
+    pub fn get_error_offset(&self) -> i32 {
+        self.text_parse.as_ref().expect("unsupported java.text.ParseException.getErrorOffset without original native payload").error_offset
     }
 
     pub fn from_invalid_path_units(input: Vec<u16>, reason: &str, index: i32) -> JavaException {
@@ -252,6 +279,7 @@ impl JavaException {
             null_callback_receiver: false,
             original_source_owner: None,
             invalid_path: None,
+            text_parse: None,
         }
     }
 

@@ -5,6 +5,8 @@
 //! Same-package package-private visibility deliberately remains Pending.
 //! FileFilter/FilenameFilter/PathMatcher/FileVisitor extension: guarded
 //! OpenJDK 19.0.2 queries in java2rust-a166-io-jdk-member-inventory, twice byteexact.
+//! ParseException extension: original JDK19 reflection repeated byte-exactly;
+//! evidence: tests/fixtures/parse_exception_member_types/PROVENANCE.json.
 //! ThreadFactory/InvocationHandler extension: guarded OpenJDK 19.0.2 queries
 //! in java2rust-a164-jdk-member-inventory/metadata-results.json, twice byteexact.
 
@@ -102,6 +104,7 @@ pub(super) fn inherited_types(
         "java.nio.file.FileSystemException" => "java.nio.file",
         "java.nio.file.PathMatcher" => "java.nio.file",
         "java.nio.file.NoSuchFileException" => "java.nio.file",
+        "java.text.ParseException" => "java.text",
         "java.util.AbstractCollection" => "java.util",
         "java.util.AbstractList" => "java.util",
         "java.util.ArrayList" => "java.util",
@@ -299,6 +302,7 @@ pub(super) fn inherited_types(
         | "java.nio.file.FileSystemException"
         | "java.nio.file.PathMatcher"
         | "java.nio.file.NoSuchFileException"
+        | "java.text.ParseException"
         | "java.util.AbstractCollection"
         | "java.util.AbstractList"
         | "java.util.ArrayList"
@@ -729,5 +733,52 @@ mod audited_arraylist_member_type_contracts {
         assert!(matches!(&method.return_type, crate::java_ir::JavaType::Named { name, args }
             if name == &selected.name && args.is_empty()), "SOURCE selected owner {:?}, actual return {:?}", selected.name, method.return_type);
         assert_ne!(selected.name, "java.lang.Object");
+    }
+}
+
+#[cfg(test)]
+mod audited_text_parse_exception_member_type_contracts {
+    use super::*;
+    use crate::java_ir::{JavaType,Member};
+    fn bind(source:&str)->(crate::java_ir::Program,Vec<String>){
+        let mut parsed=crate::parser::parse_java_source(source);
+        assert!(!parsed.diagnostics.has_errors(),"{:?}",parsed.diagnostics);
+        let pending=crate::original_string_type_binding::bind_raw_units(&mut[(&mut parsed.program,source)]);
+        (parsed.program,pending)
+    }
+    #[test]
+    fn native_parse_exception_has_exact_empty_public_protected_member_type_closure(){
+        // Original JDK19 reflection traversed ParseException, Exception,
+        // Throwable, Object and Serializable; repeated output was byte-exact.
+        // Repository oracle: tests/fixtures/parse_exception_member_types/.
+        assert_eq!(inherited_types("java.text.ParseException",Some("org.apache.commons.cli")),Some(&[][..]));
+        assert_eq!(inherited_types("java.text.ParseException",None),Some(&[][..]));
+        for name in ["ParseException","foreign.ParseException"] {
+            assert_eq!(inherited_types(name,None),None,"{name}");
+        }
+        assert_eq!(inherited_types("java.text.ParseException",Some("java.text")),None);
+    }
+    #[test]
+    fn subclass_string_constructor_formal_uses_original_lexical_namespace(){
+        let (program,pending)=bind("package org.apache.commons.cli; class NativeParseSubclass extends java.text.ParseException { NativeParseSubclass(String message,int offset){super(message,offset);} }");
+        assert!(pending.is_empty(),"{pending:?}");
+        let owner=program.types.iter().find(|owner|owner.name.ends_with("NativeParseSubclass")).unwrap();
+        let ctor=owner.members.iter().find_map(|member|if let Member::Constructor(ctor)=member{Some(ctor)}else{None}).unwrap();
+        assert_eq!(ctor.params[0].ty,JavaType::String);
+    }
+    #[test]
+    fn source_shadow_and_unknown_or_same_package_ancestry_do_not_borrow_native_absence(){
+        let (program,pending)=bind("class ParseException {static class String {}} class Host extends ParseException {Host(String message){}}");
+        assert!(pending.is_empty(),"{pending:?}");
+        let owner=program.types.iter().find(|owner|owner.name=="Host").unwrap();
+        let ctor=owner.members.iter().find_map(|member|if let Member::Constructor(ctor)=member{Some(ctor)}else{None}).unwrap();
+        assert!(matches!(&ctor.params[0].ty,JavaType::Named{name,..} if name.contains("String")),"{:?}",ctor.params[0].ty);
+        assert_ne!(ctor.params[0].ty,JavaType::String);
+        for source in [
+            "class Host extends foreign.ParseException {Host(String message){}}",
+            "package java.text; class Host extends java.text.ParseException {Host(String message){}}",
+        ] {
+            let (_,pending)=bind(source);assert!(!pending.is_empty(),"unknown inherited TYPE namespace must remain pending: {source}");
+        }
     }
 }

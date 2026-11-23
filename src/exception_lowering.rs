@@ -75,7 +75,9 @@ pub(crate) fn java_exception_support_item_with_facts(facts: &FactSet) -> RustIte
     let source_parent_arms = source_exception_parent_match_arms(facts);
     let builtin_aliases = crate::stdlib::JDK_EXCEPTION_BINARY_NAMES
         .iter()
-        .map(|(short, binary)| format!("        {short:?} | {binary:?} => {binary:?},\n"))
+        .map(|(short, binary)| if short == binary {
+            format!("        {binary:?} => {binary:?},\n")
+        } else { format!("        {short:?} | {binary:?} => {binary:?},\n") })
         .collect::<String>();
     let source_aliases = facts
         .exception_facts

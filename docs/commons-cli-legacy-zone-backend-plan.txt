@@ -1,0 +1,112 @@
+ORIGINAL JDK19 LEGACY TIMEZONE BACKEND AUDIT (no Main/Rust edits)
+
+Evidence/provenance
+The permanent reproducible fixture is tests/fixtures/legacy_zone/README.md;
+its Java source and expected.stdout are byte-identical to the original run.
+original-receipt.json there records exact java/javac/javap, lib/modules, lib/tzdb.dat,
+oracle source SHA before/after, environment, all successful/reaped child commands.
+bytecode-receipt.json there authenticates the same binaries/modules/tzdb around javap
+of ZoneInfo, ZoneInfoFile, SimpleTimeZone, SimpleDateFormat, GregorianCalendar.
+Installed src.zip symlink is broken; claims below come from actual JDK19
+bytecode/public queries, not remembered sources or java.time equivalence.
+JDK19.0.2 uses tzdb2022f. Probe has29 offset/parse cases plus alias/profile metadata.
+java.time is used ONLY to encode Gregorian civil fields as a UTC millisecond
+number for query inputs, never to look up a zone/rule/offset.
+
+Concrete requirements verified in run.stdout
+- NY1800/1900/1970 uses -05:00 base; Shanghai1800 uses +08:00, not LMT.
+- Shanghai1900-01-01 UTC lookup yields +08:05:43, but WALL midnight yields +08:00:
+  this wall instant lies before its first table key. Jan02 wall yields +08:05:43.
+  Fixed-pattern Jan02 CST1900 parses to -2208931543000; current +08:00 alone is
+  wrong by343 seconds. This is an actual Date conversion input, not stress.
+- NY2021 spring gap wall02:30 chooses standard -05:00 (lenient forward result);
+  autumn fold wall01:30 chooses standard -05:00 (later occurrence).
+- Explicit EST/EDT force zero/one-hour daylight offset even in1800/1900 and wrong
+  season. Gap EST/EDT parses to1615707000000/1615703400000; fold EST/EDT to
+  1636266600000/1636263000000.
+- Shanghai getDSTSavings() is0 today, but1988 summer rules have1h daylight.
+  CDT July1988 parses to583686000000; CST to583689600000. Daylight-name zero
+  does NOT mean explicit daylight override0.
+- NY2100 winter/summer queries verify last-rule raw=-5h, daylight=0/1h.
+- US/Eastern aliases NY; PRC aliases Shanghai. EST is a fixed -5h profile, no
+  alias/transitions, while CST maps America/Chicago. Do not alias EST to NY.
+
+Actual SDF -> Calendar coupling (bytecode)
+SimpleDateFormat.subParseZoneString matches ordered standard/daylight columns
+1..4. A distinct standard label clears ZONE_OFFSET and sets DST_OFFSET=0.
+A daylight label sets DST_OFFSET=getDSTSavings only when nonzero. If standard
+and daylight names are equal, or a daylight label has savings0, DST stays unset.
+GregorianCalendar.computeTime still calls ZoneInfo.getOffsetsByWall(wallMillis)
+when either offset field is unset, then substitutes explicitly supplied fields.
+Thus parse needs zoneID + optional DST override, not a names->raw+DST constant.
+Numeric RFC/GMT-offset parsing is a separate path setting explicit raw/DST fields.
+Names peer retains all7 ordered columns and exact ZoneField values; no names
+schema change is necessary. Legacy profiles should be an independent section.
+
+Smallest independent exporter/data section
+Export actual decoded ZoneInfo objects from pinned JDK via explicit --add-opens
+java.base/sun.util.calendar=ALL-UNNAMED. This incorporates JDK legacy tzdb loading,
+1900 truncation, old aliases and SimpleTimeZone tail synthesis. Parsing tzdb.dat
+directly and substituting java.time rules would require reimplementing all that.
+Scratch legacy-zone-observed.bin is a DIAGNOSTIC export, not a runtime deliverable.
+Its JZL1 schema is big-endian integers, length-prefixed STANDARD UTF8 strings:
+ magic u32; tzdbVersion string; zoneCount i32;
+ for each sorted exact available ID:
+   ID string; rawOffset i32; rawOffsetDiff i32; dstSavings i32; checksum i32;
+   willGMTOffsetChange u8; transitions nullable i64[]; offsets nullable i32[];
+   simpleTimeZoneParams nullable i32[];
+ aliasCount i32; sorted (alias string,target string) pairs.
+Each nullable array has i32 length (-1 null), followed by its elements.
+All630 IDs are actual ZoneInfo,266 alias entries,405459bytes,43621 packed
+transitions,58 null-transition profiles. All rawOffsetDiff values0 and all
+nonnull tail params have length10. Decoder validation consumed all bytes and
+found strictly increasing keys in UTC/standard/wall modes for every profile.
+Dedup profiles after export if useful, but preserve exact ID->profile and aliases.
+checksum/willGMTOffsetChange are provenance or future API data; the bounded
+immutable parser/Date-text engine primarily needs raw,dst,transitions,offsets,tail.
+
+Rust decoder / lookup algorithm (not implemented here)
+Use a standalone runtime component with checked binary decoding, no unsafe or
+JVM subprocess at runtime. Suggested API:
+ LegacyZone::offsets(millis:i64, mode:Utc|Standard|Wall) -> {raw:i32,dst:i32}.
+Validate profile indices/lengths, sorted keys, recognized tail modes and asset
+version. Preserve signed i64 packed transition arithmetic (Java >>12).
+
+For packed transition t:
+ utcKey=t>>12; total=offsets[t&0xf]; dstIndex=(t>>>4)&0xf;
+ dst=0 when dstIndex==0, otherwise offsets[dstIndex].
+ searchKey UTC=utcKey; Wall=utcKey+total; Standard=utcKey+total-dst.
+Binary search by requested mode: exact match selects that transition; otherwise
+last key below query. Query beyond last key returns sentinel len, not last index.
+Account rawOffsetDiff as JDK does (fresh exported profiles have diff0).
+Before first key, or when transitions null: return current base rawOffset and
+zero DST. This is the critical legacy early-year behavior.
+Within table: total adds rawOffsetDiff; return raw=total-dst and dst.
+After final key: if no last rule, retain final table total/dst. Otherwise execute
+the SimpleTimeZone last rule, not extrapolated recent transition spacing.
+
+Tail parameters length10 are start(month,day,dayOfWeek,time,timeMode) followed
+by end same5; months0-based, Sunday1; modes0wall/1standard/2UTC. Constructor sign
+encoding supports day-of-month, nth-weekday, weekday-on/after day, weekday-on/
+before day. Compute exact Gregorian transition dates and convert time modes:
+start subtracts raw unless UTC; end subtracts raw unless UTC and also DST for
+wall mode. Northern DST is start<=instant<end; southern season spans year and
+needs previous/next year transitions. Tail runs only after terminal2037-era
+table keys, so no separate early-Julian tail calendar is needed for this asset.
+ZoneInfo after-table Wall lookup also has a fold correction: if provisional DST
+is positive but subtracting it yields standard offset, choose DST0. Implement
+the actual getOffsets bytecode branch, not a generic library gap/fold default.
+Precisely: q=query-rawOffsetDiff; u=q for UTC, otherwise q-profile.rawOffset;
+raw=lastRule.rawOffset; dst=lastRule.getOffset(u)-profile.rawOffset. For Wall
+only, if dst>0 and lastRule.getOffset(u-dst)==raw, set dst=0; return(raw,dst).
+
+Scope / next coherent batch
+This is a small data decoder plus legacy transition/tail engine, not full
+java.util.TimeZone/SimpleTimeZone API or java.time. Explicit Java setRawOffset,
+custom SOURCE TimeZone subclasses, alternate sun.timezone.ids.oldmapping policy
+and arbitrary mutable SimpleTimeZone rules are not admitted by this fixed
+snapshot. Export policy/version must be explicit; don't invent UTC fallback.
+Combine this with the existing GregorianCalendar math and ordered name matching;
+verify29 oracle rows + transition boundaries +2100 tails before compiler work.
+The data peer owns runtime/java-date names files; no such files were edited here.
+No translator producer was used, no Rust build/emission and no Main source edit.

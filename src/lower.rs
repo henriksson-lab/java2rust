@@ -31177,6 +31177,27 @@ fn lower_platform_exception_constructor(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if class_name == "java.text.ParseException" {
+        if args.len() != 2 {
+            return crate::unsupported::compile_error_expr(
+                "java.text.ParseException requires its String,int constructor",
+            );
+        }
+        let message = lower_expr_for_slot_with_refinements(
+            &args[0], env,
+            argument_slot(value_shape(crate::types::optional_java_type(JavaType::String))),
+            ctx, refinements,
+        );
+        let offset = lower_expr_for_slot_with_refinements(
+            &args[1], env,
+            argument_slot(value_shape(JavaType::Primitive(PrimitiveType::Int))),
+            ctx, refinements,
+        );
+        return function_call_projection(
+            RustExpr::path(["JavaException", "from_text_parse_exception"]),
+            vec![message, offset],
+        );
+    }
     if args.len() > 2 {
         return RustExpr::MacroCall {
             macro_name: "compile_error".into(),
@@ -127345,6 +127366,24 @@ fn source_receiver_declared_java_type(
     env: &ShapeEnv,
     ctx: LowerCtx,
 ) -> Option<JavaType> {
+    if let Expr::New { ty, resolved, .. } = receiver
+        && crate::call_plan::new_expression_is_plain(receiver)
+        && constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx)
+    {
+        // Recover the declared SOURCE receiver of a fresh allocation without
+        // evaluating it again. Anonymous implementations need their own
+        // dispatch proof and are excluded by the plain-construction gate.
+        for candidate in resolved.as_ref().map(|call| &call.constructed_type).into_iter()
+            .chain(std::iter::once(ty))
+        {
+            if let Some(name) = concrete_java_type_name(candidate)
+                && (find_preferred_emitted_context_type_by_key(ctx, name).is_some()
+                    || SourceContextOwnerKey::new(name).find_context_type(ctx).is_some())
+            {
+                return Some(candidate.clone());
+            }
+        }
+    }
     if let Expr::Cast { ty, .. } = receiver
         && source_throwable::authenticated(ty, ctx)
         && let Some(ready) = source_throwable::recovery_shape(ty, ctx)

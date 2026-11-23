@@ -1,0 +1,39 @@
+tzdb|2022f
+offset|America/New_York|1800-1-1T0:0|raw=-18000000|utc=[-18000000, 0]|wall=[-18000000, 0]|std=[-18000000, 0]
+offset|America/New_York|1900-1-1T0:0|raw=-18000000|utc=[-18000000, 0]|wall=[-18000000, 0]|std=[-18000000, 0]
+offset|America/New_York|1970-1-1T0:0|raw=-18000000|utc=[-18000000, 0]|wall=[-18000000, 0]|std=[-18000000, 0]
+offset|Asia/Shanghai|1800-1-1T0:0|raw=28800000|utc=[28800000, 0]|wall=[28800000, 0]|std=[28800000, 0]
+offset|Asia/Shanghai|1900-1-1T0:0|raw=28800000|utc=[29143000, 0]|wall=[28800000, 0]|std=[28800000, 0]
+offset|Asia/Shanghai|1970-1-1T0:0|raw=28800000|utc=[28800000, 0]|wall=[28800000, 0]|std=[28800000, 0]
+offset|Asia/Shanghai|1900-1-2T0:0|raw=28800000|utc=[29143000, 0]|wall=[29143000, 0]|std=[29143000, 0]
+offset|Asia/Shanghai|1988-7-1T0:0|raw=28800000|utc=[28800000, 3600000]|wall=[28800000, 3600000]|std=[28800000, 3600000]
+offset|America/New_York|2021-3-14T2:30|raw=-18000000|utc=[-18000000, 0]|wall=[-18000000, 0]|std=[-18000000, 3600000]
+offset|America/New_York|2021-11-7T1:30|raw=-18000000|utc=[-18000000, 3600000]|wall=[-18000000, 0]|std=[-18000000, 0]
+offset|America/New_York|2100-1-1T0:0|raw=-18000000|utc=[-18000000, 0]|wall=[-18000000, 0]|std=[-18000000, 0]
+offset|America/New_York|2100-7-1T0:0|raw=-18000000|utc=[-18000000, 3600000]|wall=[-18000000, 3600000]|std=[-18000000, 3600000]
+parse|America/New_York|Thu Jan 01 00:00:00 EST 1800|-5364644400000
+parse|America/New_York|Thu Jan 01 00:00:00 EST 1900|-2208970800000
+parse|America/New_York|Thu Jan 01 00:00:00 EST 2021|1609477200000
+parse|America/New_York|Thu Jan 01 00:00:00 EDT 1800|-5364648000000
+parse|America/New_York|Thu Jan 01 00:00:00 EDT 1900|-2208974400000
+parse|America/New_York|Thu Jan 01 00:00:00 EDT 2021|1609473600000
+parse|America/New_York|Sun Jul 04 00:00:00 EST 2021|1625374800000
+parse|America/New_York|Sun Jul 04 00:00:00 EDT 2021|1625371200000
+parse|Asia/Shanghai|Mon Jan 01 00:00:00 CST 1900|-2209017600000
+parse|Asia/Shanghai|Mon Jan 01 00:00:00 GMT+08:00 1900|-2209017600000
+parse|Asia/Shanghai|Tue Jan 02 00:00:00 CST 1900|-2208931543000
+parse|Asia/Shanghai|Fri Jul 01 00:00:00 CDT 1988|583686000000
+parse|Asia/Shanghai|Fri Jul 01 00:00:00 CST 1988|583689600000
+parse|America/New_York|Sun Mar 14 02:30:00 EST 2021|1615707000000
+parse|America/New_York|Sun Mar 14 02:30:00 EDT 2021|1615703400000
+parse|America/New_York|Sun Nov 07 01:30:00 EST 2021|1636266600000
+parse|America/New_York|Sun Nov 07 01:30:00 EDT 2021|1636263000000
+alias|US/Eastern|America/New_York|US/Eastern|sun.util.calendar.ZoneInfo|raw=-18000000
+alias|PRC|Asia/Shanghai|PRC|sun.util.calendar.ZoneInfo|raw=28800000
+alias|EST|null|EST|sun.util.calendar.ZoneInfo|raw=-18000000
+alias|CST|America/Chicago|CST|sun.util.calendar.ZoneInfo|raw=-21600000
+alias|ACT|Australia/Darwin|ACT|sun.util.calendar.ZoneInfo|raw=34200000
+alias|GMT|Etc/GMT|GMT|sun.util.calendar.ZoneInfo|raw=0
+profile|America/New_York|raw=-18000000|dst=3600000|params=[2, 8, -1, 7200000, 0, 10, 1, -1, 7200000, 0]|transitions=235
+profile|Asia/Shanghai|raw=28800000|dst=0|params=null|transitions=31
+export|zones=630|aliases=266

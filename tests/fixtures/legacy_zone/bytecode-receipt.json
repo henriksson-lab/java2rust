@@ -1,0 +1,84 @@
+{
+  "status": "ORIGINAL_JDK19_READONLY_BYTECODE",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999"
+  },
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "TZ": "UTC",
+    "LC_ALL": "C.UTF-8"
+  },
+  "children": [
+    {
+      "label": "sun.util.calendar.ZoneInfo",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "sun.util.calendar.ZoneInfo"
+      ],
+      "exit": 0,
+      "reaped": true,
+      "elapsed": 0.3967298089992255
+    },
+    {
+      "label": "sun.util.calendar.ZoneInfoFile",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "sun.util.calendar.ZoneInfoFile"
+      ],
+      "exit": 0,
+      "reaped": true,
+      "elapsed": 0.45803732302738354
+    },
+    {
+      "label": "java.util.SimpleTimeZone",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.util.SimpleTimeZone"
+      ],
+      "exit": 0,
+      "reaped": true,
+      "elapsed": 0.4427832249784842
+    },
+    {
+      "label": "java.text.SimpleDateFormat",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.text.SimpleDateFormat"
+      ],
+      "exit": 0,
+      "reaped": true,
+      "elapsed": 0.47569710697280243
+    },
+    {
+      "label": "java.util.GregorianCalendar",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap",
+        "-p",
+        "-c",
+        "java.util.GregorianCalendar"
+      ],
+      "exit": 0,
+      "reaped": true,
+      "elapsed": 0.6951579949818552
+    }
+  ]
+}

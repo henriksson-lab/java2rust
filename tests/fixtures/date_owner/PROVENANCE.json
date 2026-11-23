@@ -1,0 +1,61 @@
+{
+  "status": "ORIGINAL_JDK19_ONLY",
+  "before": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    ".tmp/a869-date-entry/date-owner-original-r1/DateOwnerOracle.java": "bb9171347a89a706c66e6ae37df6fc5fde555084bb0680fa834cfacded179fbe"
+  },
+  "after": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    ".tmp/a869-date-entry/date-owner-original-r1/DateOwnerOracle.java": "bb9171347a89a706c66e6ae37df6fc5fde555084bb0680fa834cfacded179fbe"
+  },
+  "bookends_equal": true,
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "TZ": "UTC",
+    "LC_ALL": "C.UTF-8"
+  },
+  "children": [
+    {
+      "label": "version",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-version"
+      ],
+      "exit": 0,
+      "elapsed": 0.05883879802422598,
+      "reaped": true
+    },
+    {
+      "label": "compile",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-d",
+        ".tmp/a869-date-entry/date-owner-original-r1",
+        ".tmp/a869-date-entry/date-owner-original-r1/DateOwnerOracle.java"
+      ],
+      "exit": 0,
+      "elapsed": 0.9488501549931243,
+      "reaped": true
+    },
+    {
+      "label": "run",
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-cp",
+        ".tmp/a869-date-entry/date-owner-original-r1",
+        "DateOwnerOracle"
+      ],
+      "exit": 0,
+      "elapsed": 0.2164611030020751,
+      "reaped": true
+    }
+  ],
+  "all_children_reaped": true,
+  "classification": "Independent original JDK19 owner/error observations; no generated Date/parser support claimed",
+  "fixture_sha256": {
+    "DateOwnerOracle.java": "bb9171347a89a706c66e6ae37df6fc5fde555084bb0680fa834cfacded179fbe",
+    "expected-jdk19.txt": "d26983b71868e625b817906f72aedd9989109e178632b0ec1d946132707556ac"
+  }
+}

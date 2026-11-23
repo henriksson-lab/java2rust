@@ -1,0 +1,38 @@
+{
+  "status": "original-jdk19-diagnostic-only",
+  "jdk": "OpenJDK 19.0.2+7 Ubuntu",
+  "tzdb": "2022f",
+  "source_sha256": "6f9943799894a14297a1d3507ab5ff7188441f4210b28a4f87b02f685cad096e",
+  "expected_sha256": "58e0fda40cf351912199f7defa0f604fde3e283ac69ccfc90c8cc4f24052a03b",
+  "offset_cases": 12,
+  "parse_cases": 17,
+  "observed_zone_ids": 630,
+  "observed_aliases": 266,
+  "diagnostic_export_bytes": 405459,
+  "diagnostic_export_sha256": "12115e7d36c0f8e54cb3adcd6fdabdf38567c56da11061f1dadf222541c74998",
+  "jdk_sha256": {
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/java": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+    "/usr/lib/jvm/java-19-openjdk-amd64/bin/javap": "bd0840b3992fed79fc1a103bcdc1d7361f789eb6e9de66f6a6ef7b1a6a064da7",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/modules": "9c2ee3f24d3a06e14e2776a82333a3cd2c9bfcd8e150cef242f46350ad476d60",
+    "/usr/lib/jvm/java-19-openjdk-amd64/lib/tzdb.dat": "bb4f4d771d79ed49bd7f09e2be97c934625b672d393ad178b09cae82e996e999"
+  },
+  "environment": {
+    "JAVA_HOME": "/usr/lib/jvm/java-19-openjdk-amd64",
+    "TZ": "UTC",
+    "LC_ALL": "C.UTF-8"
+  },
+  "all_bookends_match": true,
+  "all_children_reaped": true,
+  "scope": "Exact original JDK19 decoded ZoneInfo profiles, public offset/parse queries and javap-based legacy lookup plan. No Rust implementation, translator emission, runtime producer asset or full Date acceptance claim.",
+  "receipts": [
+    "original-receipt.json",
+    "bytecode-receipt.json",
+    "decode-validation.json"
+  ],
+  "excluded_artifacts": [
+    "*.class",
+    "legacy-zone-observed.bin",
+    "javap transcripts"
+  ]
+}

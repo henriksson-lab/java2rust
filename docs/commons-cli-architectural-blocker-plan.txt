@@ -1,3 +1,14 @@
+LATEST FRESH RESULT: A876, 2026-11-24. Native parse-error/namespace batch verified;
+read docs/commons-cli-native-parse-error-checkpoint.txt. Full27 still RustFAIL5
+(Class135,reflection347,URL400x2,Date453), oracle0; reachedSDFnoop1, invalid1,
+unsupported/stubs0. All26+oracle generate/parse, independentjavacPASS, original
+pin/source/pair guards and reapingPASS. This is a NEW measurement on A876,
+not a historical inference. Focused78, asset9+CLI1, targeted preservation6 and
+Main --lib --tests pass. Date/SDF engine/owner, defaults/legacy-zone rules,
+URL/reflection and SOURCE Writer virtual adapters remain incomplete.
+
+HISTORICAL A868 and earlier reports follow.
+
 LATEST AUTHENTICATED FULL RESULT: A868, 2026-11-23.
 Native PrintWriter frontend checkpoint:
 docs/commons-cli-print-writer-frontend-checkpoint.txt.
@@ -21,6 +32,26 @@ campaigns below remain architectural entry gates, not solved type annotations.
 Targeted Numbers/text2, RNG2 and CSV character/nullable2 PASS. CSV equality3
 refusals reproduce exactly on retained A857, so are pre-existing candidate work,
 not a new regression or an accepted pass. Broad old sweeps remain historical.
+
+Further A869 entry audits (not another full-corpus pass):
+docs/commons-cli-date-entry-plan.txt records the hybrid calendar, structured
+native parse-error namespace, locale-data/default-state and legacy-zone seams.
+The data-only implementation does not admit SDF or remove the Date placeholder.
+Existing Locale/default kernels in runtime/java-text-case should be reused.
+Legacy wall-time rules and optional DST overrides are actual fixed-pattern
+requirements; current offsets or public java.time rules are insufficient.
+
+.tmp/a869-date-entry/CLASS-REFLECTION-ENTRY-PLAN.txt records 16 independent
+original JDK observation groups and exact A868 producer bookends. The existing
+for_name_result "missing" spelling heuristic is not genuine loading: a real
+MissingNamed class succeeds. Class literals/lookup must share original identity
+and one initialization state; failed initialization differs on first/repeated
+use. Reflection needs public zero-argument lookup, access/abstract/missing errors,
+fresh Constructor identities and InvocationTargetException with the real cause.
+Plan an authoritative class/constructor census, absence/loading policy, shared
+initialization state machine and fallible SOURCE factories. Existing metadata
+tokens and infallible get_declared_constructor helpers do not establish them.
+This remains substantial framework work, not two method-name substitutions.
 
 HISTORICAL A857 evidence and the earlier architectural audit follow.
 

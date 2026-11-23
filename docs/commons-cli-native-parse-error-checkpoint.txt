@@ -1,0 +1,61 @@
+Native parse-error and SOURCE namespace checkpoint, 2026-11-24
+
+This general translator/runtime batch models java.text.ParseException's signed
+error offset and nullable lossless message. Throwable clones retain identity,
+suppression and cause; ordinary constructors cannot fabricate the native offset
+payload. Parser-message construction preserves original UTF16 units and offsets.
+The native catalogue/constructor/getter use the fully qualified Java identity.
+The SOURCE org.apache.commons.cli.ParseException keeps its short alias and its
+own method bodies. Audited public/protected member-TYPE absence permits native
+exception subclasses' ordinary String declarations without weakening unknown
+parent or same-package guards.
+
+Qualified SOURCE ancestry now resolves actual canonical/binary declarations.
+It cannot copy a same-leaf foreign class's body into a native subclass. Relative
+nested names require actual enclosing, package or import evidence. Cross-file
+owner identity includes nesting; ambiguous short owners and wildcard matches
+fail closed. Fifteen focused namespace regressions preserve legitimate nested
+imports and make support-file ordering irrelevant.
+
+Fresh plain SOURCE constructor receivers now reuse the constructor's preferred
+emitted-owner lookup for native-base calls. Reading their type performs no
+constructor evaluation. Anonymous/lifted construction needs separate proof;
+SOURCE overrides and dynamic hierarchy vetoes remain intact. The decisive
+runtime case has a SOURCE getErrorOffset returning73 beside a native exception
+subclass storing19: each retains its own behavior, and the fresh constructor
+runs exactly once. A duplicate primary/support/summary regression protects the
+owner-selection contract. This is not a named-method forwarding workaround.
+
+Exact frozen A876 evidence: .tmp/a876-date-owner-closure/.
+Focused build PASS95.662s; 78/78 focused tests PASS; asset9 and exact CLI parser1
+PASS. Independent reviewer checked source/actual producer hashes, verdicts,
+RUST_MIN_STACK=8388608 and child reaping. Main cargo check --lib --tests
+PASS61.731s on3636 guarded files with HEAD/index unchanged. Code is unchanged
+after that check; subsequent edits are checkpoint prose only.
+
+Six maintained generated-crate preservation cases PASS: native original Numbers
+provider, reentrant numeric text, native SplittableRandom, SOURCE random
+lookalike, CSV character text and nullable text. This is targeted preservation,
+not fresh full Numbers/RNG/CSV acceptance. The separate CSV equals(Object)
+candidate's old three refusals remain historical/unverified, not new passes.
+
+Normal opt1 producer build PASS184.440s. Actual pair (normal-r1/ROLES.json):
+ CLI SHA580383a824d4ee0331417431b8d2f2e1523d76a7b0e8016e30d8417ae76c322b;
+ regular rlib SHA7c5484fe819b364cf9ef9e4516b444ec8be9be3e10f854f153d78eeb9f8e603b.
+The scratch full-run launcher retains an A868 descriptive profile label; its
+actual source, paths and hash guards authenticate A876, not an A868 producer.
+
+Fresh full CLI remeasurement: all26 untouched production files plus unchanged
+oracle generate/parse, independent javac PASS, closure26/dependency0/resources0.
+All116 pin hashes, source/oracle/pair bookends and child reaping PASS. Controller
+390.067s; translation262.452s, assembly113.868s, generated Rust check8.204s.
+Rust still FAILS5, all production/shared Converter: Class135, reflection347,
+URL400 twice and Date453. Oracle0. One reachable SDF constructor placeholder
+and one invalid-pattern file remain; unsupported constructs and constants0.
+The lexical noop-method inventory59 is not a count of reached placeholders.
+The same five error families remain; full CLI compilation/parity is unproved.
+
+Do not infer a complete Date/SDF parser, Date owner, runtime defaults, legacy
+zone engine, URL/reflection implementation or whole CLI parity from this batch.
+Those remain separate delivery requirements. No pinned Java or generated
+production bodies were modified.

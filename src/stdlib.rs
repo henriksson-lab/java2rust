@@ -1423,13 +1423,16 @@ pub(crate) fn canonical_subtype_name(name: &str) -> String {
 // Namespace cannot be inferred from an exception's superclass.
 macro_rules! jdk_exception_catalog {
     (parents { $($name:ident => ($binary:literal, $parent:ident),)* }
-     names { $($root:ident => $root_binary:literal,)* }) => {
+     names { $($root:ident => $root_binary:literal,)* }
+     qualified { $($qualified_binary:literal => $qualified_parent:literal,)* }) => {
         pub(crate) const JDK_EXCEPTION_PARENTS: &[(&str, &str)] = &[
             $((stringify!($name), stringify!($parent)),)*
+            $(($qualified_binary, $qualified_parent),)*
         ];
         pub(crate) const JDK_EXCEPTION_BINARY_NAMES: &[(&str, &str)] = &[
             $((stringify!($name), $binary),)*
             $((stringify!($root), $root_binary),)*
+            $(($qualified_binary, $qualified_binary),)*
         ];
     };
 }
@@ -1504,6 +1507,11 @@ jdk_exception_catalog! {
         OutOfMemoryError => "java.lang.OutOfMemoryError",
         StackOverflowError => "java.lang.StackOverflowError",
     }
+    // This short name is also used by co-translated SOURCE classes (including
+    // Commons CLI). Native metadata must not claim that unqualified identity.
+    qualified {
+        "java.text.ParseException" => "java.lang.Exception",
+    }
 }
 
 pub(crate) fn jdk_exception_binary_name(name: &str) -> Option<&'static str> {
@@ -1526,6 +1534,9 @@ fn jdk_exception_hierarchy_names(name: &str) -> bool {
 /// Whether `name` is a JDK/runtime throwable type that should use the
 /// generated `JavaException` carrier in Rust type positions.
 pub fn is_known_throwable_carrier_type(name: &str) -> bool {
+    if JDK_EXCEPTION_PARENTS.iter().any(|(child, _)| child.contains('.') && *child == name) {
+        return true;
+    }
     let simple = canonical_subtype_name(name);
     matches!(simple.as_str(), "Throwable" | "Exception" | "Error")
         || jdk_exception_hierarchy_names(&simple)
@@ -3240,6 +3251,20 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             }
         }
     }
+
+    facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+        type_name: "java.text.ParseException".into(),
+        arg_types: vec![JavaType::String, JavaType::Primitive(PrimitiveType::Int)],
+        provenance: FactProvenance::BuiltinExternalModel,
+    });
+    facts.external_api_effect_facts.push(jdk_instance_api_fact(
+        "java.text.ParseException", "getErrorOffset", 0,
+        JavaType::Primitive(PrimitiveType::Int),
+    ));
+    facts.facade_abi_facts.push(rust_stdlib_method_abi(
+        "java.text.ParseException", "getErrorOffset", 0,
+        "JavaException::get_error_offset", vec![], FacadeSlot::Owned,
+    ));
 
     for owner in ["InvalidPathException", "java.nio.file.InvalidPathException"] {
         for (method, rust, ty) in [

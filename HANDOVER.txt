@@ -1,3 +1,36 @@
+LATEST 2026-11-24: GOAL ACTIVE; native parse-error/namespace batch verified.
+Read docs/commons-cli-native-parse-error-checkpoint.txt and date-data checkpoint.
+Data/calendar foundation committed3e99bcf. The next coherent commit contains
+FQN native ParseException payload/constructor/getter, audited member TYPE names,
+qualified SOURCE ancestry and fresh constructor receiver routing. A876 frozen
+3635 source rows: buildPASS95.662s; focused78/78, asset9+exactCLIparser1 and six
+Numbers/RNG/CSV preservation casesPASS. Actual stored offset19/birthcount1 and
+SOURCE override73 coexist. All guards/reaping/stack8388608; Main --lib --tests
+checkPASS61.731s on3636 guarded files. No original Java or generated production body patches.
+
+FRESH A876 full27: all26production+sameoracle generate/parse, independentjavac
+PASS; closure26/dependency0/resources0;116 pin rows unchanged. Rust STILL FAILS5
+(Class135/reflection347/URL400x2/Date453), oracle0. ReachableSDFnoop1,
+invalid-patternfile1, unsupported/stubs0. Controller390.067s; gen262.452s,
+assembly113.868s/check8.204s. No full CLI compilation or parity pass.
+NormalactualCLI580383a824d4ee0331417431b8d2f2e1523d76a7b0e8016e30d8417ae76c322b;
+regular7c5484fe819b364cf9ef9e4516b444ec8be9be3e10f854f153d78eeb9f8e603b.
+Full launcher's descriptive A868 profile label is stale; actualA876 role paths,
+hashes and source guard are authoritative. Do not call this an A868 producer.
+Receipts .tmp/a876-date-owner-closure/{CHECKPOINT-RESULT.json,full-cli-r1/RESULT.json,
+FOCUSED-EVIDENCE-REVIEW.txt,normal-r1/ROLES.json}; fullaudit under audit/.
+
+A871 wrong73, A872 missinggetter/testreference errors, A873 receiverNone, and
+A874 scratch-only trace remain historical failed evidence. A876 preferredowner
+selection reuses constructor policy; no need to repeat failed campaigns. Data
+commit's earlier warning below is HISTORICAL and superseded by A876 proof.
+No active Main/index/HEAD guard after current checkpoint; frozenA876 remains
+immutable. Next: actual fixed-pattern parser + Date owner through SOURCE SAM;
+legacy zone wall rules/defaults and selected Japanese/Buddhist policies are
+planned, not delivered. Reuse existing locale/default kernel. URL/reflection
+and SourceWriter virtual adapters remain major delivery requirements. JNI audit recommends no strategy change without a feasibility proof; no bridge
+is implemented.
+
 LATEST 2026-11-24: GOAL ACTIVE; verified DATA/CALENDAR-only checkpoint.
 Read docs/commons-cli-date-data-checkpoint.txt. Latest commit contains the
 portable data bundle and pure calendar foundation only. Isolated A875 source
