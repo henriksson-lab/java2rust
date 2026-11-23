@@ -19,7 +19,7 @@ fn main() -> ExitCode {
         eprintln!(
             "       new-java2rust emit-runtime-support <floating-point-display|lossless-java-text|checked-iterator|checked-enumeration|checked-properties|java-path-argument|native-file|native-file-reference|native-path|native-print-writer-core>"
         );
-        eprintln!("       new-java2rust emit-runtime-assets <java-charset|java-text-case> <fresh-directory>");
+        eprintln!("       new-java2rust emit-runtime-assets <java-charset|java-text-case|java-date> <fresh-directory>");
         eprintln!("       Optional owned TYPE authority: JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_JDK and JAVA2RUST_ORIGINAL_TYPE_ANALYSIS_WORKSPACE (no JVM analysis by default)");
         eprintln!(
             "       new-java2rust representation-cost <rust-file|src-directory|-> [--baseline path] [--weights file] [--sites]"
@@ -2785,6 +2785,13 @@ impl Other {
             parse(&["emit-runtime-assets", "java-charset", "out/vendor"]),
             Some(Args::EmitRuntimeAssets {
                 bundle: new_java2rust::runtime_assets::RuntimeBundle::JavaCharset,
+                destination: "out/vendor".into(),
+            })
+        );
+        assert_eq!(
+            parse(&["emit-runtime-assets", "java-date", "out/vendor"]),
+            Some(Args::EmitRuntimeAssets {
+                bundle: new_java2rust::runtime_assets::RuntimeBundle::JavaDate,
                 destination: "out/vendor".into(),
             })
         );

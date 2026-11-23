@@ -8,6 +8,81 @@ use std::process::Command;
 mod common;
 
 #[test]
+fn date_bundle_contains_complete_observations_and_its_reproduction_tools() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bundle = RuntimeBundle::JavaDate;
+    let mut expected: BTreeSet<String> = ["Cargo.toml", "Cargo.lock", "README.md"]
+        .map(|name| format!("runtime/java-date/{name}"))
+        .into_iter().collect();
+    for folder in ["src", "data", "tests", "examples", "licenses"] {
+        collect_files(root, &root.join("runtime/java-date").join(folder), &mut expected);
+    }
+    expected.extend([
+        "scripts/export-java-date-data.py".to_owned(),
+        "scripts/export-java-date-data.java".to_owned(),
+    ]);
+    let mut actual = BTreeSet::new();
+    for asset in bundle.files() {
+        assert!(Path::new(asset.relative_path()).components()
+            .all(|part| matches!(part, Component::Normal(_))));
+        assert!(actual.insert(asset.relative_path().to_owned()));
+        assert_eq!(asset.bytes(), fs::read(root.join(asset.relative_path())).unwrap());
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(RuntimeBundle::from_name("java-date"), Some(bundle));
+}
+
+#[test]
+fn date_observations_export_as_a_standalone_generated_dependency() {
+    let rust = "// java2rust-runtime-bundle: java-date\n// java2rust-runtime-bundle: java-date\n";
+    assert_eq!(RuntimeBundle::required_by_rust(rust).collect::<Vec<_>>(), [RuntimeBundle::JavaDate]);
+    common::cargo_test_generated_modules(
+        "portable_date_observations",
+        vec![common::GeneratedCrateModule {
+            name: "date_observations",
+            rust: rust.into(),
+            tests: r#"
+#[test] fn decoder_has_original_ordered_locale_data() {
+    use java_date_runtime::{DateData, SymbolKind, ZoneField};
+    let data=DateData::bundled();
+    let profile=data.exact_locale("en-US").unwrap();
+    assert_eq!(profile.calendar_kind(), "gregory");
+    assert_eq!(profile.symbol(SymbolKind::ShortMonths,0).unwrap(), [74,97,110]);
+    assert!(profile.zone_rows().any(|row| row.field(ZoneField::Id)==[85,84,67]));
+    assert!(data.exact_locale("unexported-configuration").is_none());
+}
+"#,
+        }],
+    );
+}
+
+#[test]
+fn copied_producer_exports_its_date_observations_and_refuses_existing_destination() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("java2rust-date-bundle-{unique}"));
+    fs::create_dir(&base).unwrap();
+    let producer = base.join("frozen-producer");
+    fs::copy(env!("CARGO_BIN_EXE_new-java2rust"), &producer).unwrap();
+    let destination = base.join("vendor");
+    let export = || Command::new(&producer)
+        .args(["emit-runtime-assets", "java-date"])
+        .arg(&destination).current_dir(&base).output().unwrap();
+    let result = export();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(String::from_utf8(result.stdout).unwrap().lines()
+        .filter(|line| line.starts_with("asset\t")).count(), RuntimeBundle::JavaDate.files().len());
+    for asset in RuntimeBundle::JavaDate.files() {
+        assert_eq!(asset.bytes(), fs::read(destination.join(asset.relative_path())).unwrap());
+    }
+    let marker = destination.join("runtime/java-date/data/date-data.bin");
+    fs::write(&marker, b"keep existing bytes").unwrap();
+    assert!(!export().status.success());
+    assert_eq!(fs::read(marker).unwrap(), b"keep existing bytes");
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn case_bundle_contains_its_complete_package_and_reproduction_generator() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let core = root.join("runtime/java-text-case");

@@ -1,3 +1,33 @@
+LATEST 2026-11-24: GOAL ACTIVE; verified DATA/CALENDAR-only checkpoint.
+Read docs/commons-cli-date-data-checkpoint.txt. Latest commit contains the
+portable data bundle and pure calendar foundation only. Isolated A875 source
+3616 rows builds PASS93.748s; calendar3, asset9 and exact CLI parser1 PASS,
+stack8388608/source+producer bookends/reaping. No Date/SDF parser admission.
+
+IMPORTANT UNCOMMITTED MAIN CANDIDATE: native java.text.ParseException payload,
+FQN catalogue/constructor/getter, member TYPE inventory, qualified SOURCE
+ancestor repair, and fresh SOURCE receiver recovery. A871 gave wrong getter73
+instead19; A872 test-only reference errors plus getter E0599; A873 builds but
+76/77 focused pass (same missing native getter), assets9 pass. Scratch A874
+instrumentation proved real Fallback target loses fresh receiver type before
+native-base/override checks. Source now reuses constructor preferred owner
+lookup; A876 frozen3635 build is in progress. This candidate is NOT accepted.
+Do not stage or promote it on the strength of the DATA-only commit.
+
+Sources/writers closed. A876 guard applies only to its frozen source, not Main;
+no Main/index guard currently active. .tmp/ACTIVE-DATE-STATE.json records state.
+Date/legacy-zone/parser/profile lookahead: docs/commons-cli-date-entry-plan.txt,
+docs/commons-cli-legacy-zone-backend-plan.txt; additional original plans in
+.tmp/a871-date-foundations/{parser-lexical-lookahead-r1,calendar-profile-lookahead-r1}.
+No extra Gregorian standalone/narrow vocabulary is proved necessary. Japanese
+calendar/year maps, locale integer affixes, legacy wall rules and live defaults
+remain concrete backend work. Existing Locale/default kernels are reusable.
+JVM-platform alternative audit A873/PLATFORM-STRATEGY-AUDIT.txt does not change
+the strategy/goal: no bounded proof that a broad JNI bridge is faster overall.
+
+LATEST FULL CLI MEASUREMENT remains the HISTORICAL A868/b93baa09 result below.
+Its source/pair hashes do not describe the new data commit or Main candidate.
+
 LATEST 2026-11-23: GOAL ACTIVE; verified selected native PrintWriter frontend.
 Latest git commit contains this coherent batch. Husky still down; local offline
 Cargo/JDK19. Full CLI goal remains UNFULFILLED. Read

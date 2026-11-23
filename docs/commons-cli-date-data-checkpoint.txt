@@ -1,0 +1,50 @@
+Date locale observations and calendar kernel checkpoint, 2026-11-24
+
+This commit adds DATA and a tested arithmetic foundation. It does not implement
+SimpleDateFormat, Date ownership, default-state integration or timezone rules.
+The complete Commons CLI delivery goal remains active and unfulfilled.
+
+The producer-owned java-date runtime contains 1034 original locale profiles,
+202 ordered timezone-name tables, 74178 rows and 46973 pooled UTF16 strings.
+Its 4,706,910-byte binary SHA256 is
+ 369b0b856a2f080b27de0eae48bae5b71b7d808f978e32757770e03c90425a6c.
+Exact original Java locale keys preserve both nn_NO and no_NO_NY; ambiguous
+tag-only nn-NO lookup returns None. No Java locale fallback or parse rejection
+is invented. Calendar kind/zero digit are observations, not a complete parser
+number/calendar policy. The package preserves JDK data notices and provenance.
+
+RuntimeBundle::JavaDate exports its own 12 package/generator files through the
+frozen producer and requires a fresh destination. Reproduction works both in
+the repository and in an exported bundle (--standalone). System Python3.10
+streaming hashes are supported. The independent decoder reconstruction matches
+every original profile and ordered zone-table hash. No runtime JVM is required
+by this data decoder; exporting its observations requires the pinned JDK19.
+
+The pure hybrid-calendar kernel handles lenient signed fields, local default
+Julian/Gregorian cutover selection and subsequent explicit zone subtraction.
+Twenty-three independent original JDK cases are retained reproducibly under
+tests/fixtures/hybrid_calendar. Three Rust tests cover these observations and
+additional mathematical normalization invariants. Extreme-field JVM agreement,
+other calendar policies, parsing and Date objects are explicitly unproved.
+
+Exact isolated checkpoint verification:
+ .tmp/a875-date-data-checkpoint/SOURCE-MANIFEST.json:3616 frozen files, rows SHA
+ ff9b50b79a33d92ac90c36c60b7196503e0f72804489c12d6989760ccc280592.
+ This snapshot contains HEAD b93baa09 plus only the 23 selected data/calendar
+ code/fixture paths; unverified Main exception/inheritance work is excluded.
+ Build PASS93.748s; calendar3 PASS; asset integration9 PASS; exact named CLI
+ bundle-parser test1 PASS. Source/producer hashes bookended, all children
+ reaped, RUST_MIN_STACK=8388608. ROLES.json records actual opt0 CLI/regular rlib
+ and libtest artifacts; no guessed target/debug producer is used.
+
+Original data and portable reconstruction receipts:
+ .tmp/a869-date-entry/decoder-validation-r1/RESULT.json (four standalone tests
+ plus complete reconstructed profiles); portable-replay-r2/RESULT.json (repo
+ check, relocated check and deleted-data/notices regeneration, all byte equal).
+Earlier duplicate-key, interrupted-export and launcher failures remain recorded.
+
+This is not a fresh full CLI run. Last authenticated whole-corpus measurement
+remains A868/b93baa09: five Rust errors and one reachable SDF placeholder. See
+docs/commons-cli-print-writer-frontend-checkpoint.txt for its exact evidence.
+Native parse-error payload/namespace/receiver work remains an uncommitted
+candidate pending its own end-to-end test; never promote it from this result.

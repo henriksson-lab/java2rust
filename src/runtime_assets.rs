@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub enum RuntimeBundle {
     JavaCharset,
     JavaTextCase,
+    JavaDate,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -31,7 +32,7 @@ impl RuntimeBundle {
     /// Dependencies declared by emitted runtime support. The marker is an
     /// artifact protocol; callers must export/link each returned bundle.
     pub fn required_by_rust(rust: &str) -> impl Iterator<Item = Self> + '_ {
-        [Self::JavaCharset, Self::JavaTextCase]
+        [Self::JavaCharset, Self::JavaTextCase, Self::JavaDate]
             .into_iter()
             .filter(move |bundle| {
                 rust.lines().any(|line| {
@@ -44,6 +45,7 @@ impl RuntimeBundle {
         match self {
             Self::JavaCharset => "java-charset",
             Self::JavaTextCase => "java-text-case",
+            Self::JavaDate => "java-date",
         }
     }
 
@@ -51,6 +53,7 @@ impl RuntimeBundle {
         match name {
             "java-charset" => Some(Self::JavaCharset),
             "java-text-case" => Some(Self::JavaTextCase),
+            "java-date" => Some(Self::JavaDate),
             _ => None,
         }
     }
@@ -59,6 +62,7 @@ impl RuntimeBundle {
         match self {
             Self::JavaCharset => "java-charset-runtime",
             Self::JavaTextCase => "java-text-case-runtime",
+            Self::JavaDate => "java-date-runtime",
         }
     }
 
@@ -67,6 +71,7 @@ impl RuntimeBundle {
         match self {
             Self::JavaCharset => "runtime/java-charset",
             Self::JavaTextCase => "runtime/java-text-case",
+            Self::JavaDate => "runtime/java-date",
         }
     }
 
@@ -74,6 +79,7 @@ impl RuntimeBundle {
         match self {
             Self::JavaCharset => crate::java_charset_assets::FILES,
             Self::JavaTextCase => crate::java_text_case_assets::FILES,
+            Self::JavaDate => crate::java_date_assets::FILES,
         }
     }
 

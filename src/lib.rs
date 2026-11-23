@@ -32,6 +32,7 @@ mod original_string_type_binding;
 mod native_jdk_string;
 mod java_charset_assets;
 mod java_text_case_assets;
+mod java_date_assets;
 mod java_charset_emission;
 pub mod runtime_assets;
 
@@ -4980,3 +4981,8 @@ mod java_print_writer_core;
 #[cfg(test)]
 #[path = "java_print_writer_core_tests.rs"]
 mod java_print_writer_core_contracts;
+
+#[cfg(test)]
+mod java_hybrid_calendar;
+#[cfg(test)]
+mod java_hybrid_calendar_tests;

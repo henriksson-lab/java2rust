@@ -1,0 +1,50 @@
+{
+  "classification": "Original JDK 19 only; no translator or Rust output used to derive expected results",
+  "jdk_version": [
+    "openjdk version \"19.0.2\" 2023-01-17",
+    "OpenJDK Runtime Environment (build 19.0.2+7-Ubuntu-0ubuntu322.04)",
+    "OpenJDK 64-Bit Server VM (build 19.0.2+7-Ubuntu-0ubuntu322.04, mixed mode, sharing)"
+  ],
+  "java_sha256": "0fbad263c2e14d55f8c9b5d0ef158b6b99fe66bbc272dd4f39256a55b86e7f17",
+  "javac_sha256": "00679fe445bda79e87b11b683a42a6e90144934a68a559ac64b33847b6ca1954",
+  "files_sha256": {
+    "CalendarEntryProbe.java": "6fe7c2890a1abfa6b7aad9974a4d4de197c9f92f8f1020e44e9e77ea4d6d033a",
+    "expected-jdk19.txt": "4beb2940ef9e1ebed690b00ab7a32f227cb8be6dc3768f7b1eb0265243dee510"
+  },
+  "locale_format": "Locale.US set explicitly in main",
+  "timezone": "UTC default; each parsed input includes its explicit zone",
+  "host_locale": "C.UTF-8",
+  "status": "ORIGINAL_PROBE_PASS",
+  "source_tool_bookends_equal": true,
+  "all_children_reaped": true,
+  "commands": [
+    {
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-version"
+      ],
+      "exit_code": 0,
+      "direct_child_reaped": true
+    },
+    {
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/javac",
+        "-d",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a869-date-entry/calendar-original-r1/classes",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a869-date-entry/calendar-original-r1/CalendarEntryProbe.java"
+      ],
+      "exit_code": 0,
+      "direct_child_reaped": true
+    },
+    {
+      "command": [
+        "/usr/lib/jvm/java-19-openjdk-amd64/bin/java",
+        "-cp",
+        "/data/henriksson/github/claude/new_java2rust/.tmp/a869-date-entry/calendar-original-r1/classes",
+        "CalendarEntryProbe"
+      ],
+      "exit_code": 0,
+      "direct_child_reaped": true
+    }
+  ]
+}
