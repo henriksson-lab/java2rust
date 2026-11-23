@@ -17,6 +17,11 @@ mod source_reference_array_element;
 mod external_original_reference;
 #[path = "lower_native_file.rs"]
 mod native_file;
+#[path = "lower_native_print_writer.rs"]
+mod native_print_writer;
+#[cfg(test)]
+#[path = "lower_native_print_writer_tests.rs"]
+mod native_print_writer_contracts;
 #[path = "lower_class_reference.rs"]
 mod class_reference;
 #[path = "lower_source_object_clone.rs"]
@@ -29920,11 +29925,37 @@ fn lowered_return_value_needs_result_propagation(
         if constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx) {
             return false;
         }
+        // An explicit selected backend contract is authoritative for every
+        // overload. The builtin capacity-only discriminator cannot narrow it.
+        if let Some(fact) = concrete_java_type_name(ty).and_then(|owner| {
+            ctx.facts.external_constructor_rust_result_for(owner, args.len())
+        }).filter(|fact| matches!(fact.provenance,
+            crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack)) {
+            return fact.returns_result;
+        }
+        // The builtin arity-one Result fact also describes the capacity
+        // overload. Text constructors emit plain new_1, while capacity uses
+        // new_capacity_result. Select that physical ABI before the coarser
+        // callable graph. SOURCE and replacement ABIs retain their authority.
+        let effective = crate::effective_facts::EffectiveFacts::new(ctx.facts);
+        if string_buffer_family_one_arg_constructor(ty, args.len())
+            && effective.native_text_reference_carrier(ty)
+            && concrete_java_type_name(ty).is_some_and(|owner| {
+                !crate::native_jdk_string::replacement_backend_selected(owner, &effective)
+                    && ctx.facts.external_crate_constructor_mapping_for(owner, args.len())
+                        .is_none_or(|fact| fact.provenance == crate::facts::FactProvenance::BuiltinExternalModel)
+            })
+            && ctx.facts.external_constructor_rust_result_for(
+                concrete_java_type_name(ty).unwrap(), args.len(),
+            ).is_some_and(|fact| fact.provenance == crate::facts::FactProvenance::BuiltinExternalModel)
+        {
+            return string_buffer_capacity_constructor_expr(ty, args, env);
+        }
         if constructor_expr_needs_result_propagation(ty, args.len(), resolved.as_ref(), ctx) {
             return true;
         }
         return external_constructor_returns_rust_result(ty, args.len(), ctx.facts)
-            && external_constructor_result_applies_to_expr(ty, args, env);
+            && external_constructor_result_applies_to_expr(ty, args, env, ctx.facts);
     }
     slot_expr_needs_result_propagation(expr, env, ctx)
 }
@@ -39853,6 +39884,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_string_comparison(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_index(expr, env, ctx) { return value; }
     if let Some((value, _)) = class_reference::lower_is_instance(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_print_writer::lower_call(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_stream::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_path::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_character::lower_getter(expr, env, ctx) { return value; }
@@ -42047,6 +42079,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
             }
             if let Some(value) = native_character::lower_constructor(expr, env, ctx) { return value; }
             if let Some(value) = native_file::lower_constructor(expr, env, ctx) { return value; }
+            if let Some(value) = native_print_writer::lower_constructor(expr, env, ctx) { return value; }
             if resolved.as_ref().is_none_or(|constructor| {
                 crate::effective_facts::EffectiveFacts::new(ctx.facts)
                     .native_jdk_string_owner(&constructor.constructed_type)
@@ -42404,7 +42437,7 @@ fn lower_new_expr_variant_with_staged_qualifier(
             );
             if !constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx)
                 && external_constructor_returns_rust_result(ty, args.len(), ctx.facts)
-                && external_constructor_result_applies_to_expr(ty, args, env)
+                && external_constructor_result_applies_to_expr(ty, args, env, ctx.facts)
             {
                 lowered = apply_result_value_policy_from_ctx(lowered, ctx);
             }
@@ -60767,6 +60800,51 @@ fn lower_native_sam_value_argument(
     None
 }
 
+fn selected_native_builder_required_text_argument(
+    ty: &JavaType,
+    resolved: Option<&ResolvedConstructor>,
+    args: &[Expr],
+    env: &ShapeEnv,
+    facts: &FactSet,
+) -> Option<JavaType> {
+    if !string_buffer_family_one_arg_constructor(ty, args.len()) { return None; }
+    let owner = concrete_java_type_name(ty)?;
+    let effective = crate::effective_facts::EffectiveFacts::new(facts);
+    if !effective.native_text_reference_carrier(ty)
+        || crate::call_plan::java_type_owner_is_parsed_source(owner, env.type_env(), facts)
+        || crate::native_jdk_string::replacement_backend_selected(owner, &effective)
+        || facts.external_crate_constructor_mapping_for(owner, 1)
+            .is_some_and(|row| row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+        || facts.external_constructor_facts.iter().any(|row|
+            crate::facts::external_type_name_matches(&row.type_name, owner)
+                && !matches!(row.provenance, crate::facts::FactProvenance::BuiltinExternalModel
+                    | crate::facts::FactProvenance::ConservativeFallback))
+        || facts.external_constructor_argument_effect_facts.iter().any(|row|
+            crate::facts::external_type_name_matches(&row.type_name, owner)
+                && row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+        || !facts.external_constructor_rust_result_for(owner, 1)
+            .is_some_and(|row| row.provenance == crate::facts::FactProvenance::BuiltinExternalModel)
+    { return None; }
+    let is_text = |ty: &JavaType| {
+        let ty = crate::types::without_nullable(ty);
+        effective.native_jdk_string_owner(ty).is_some()
+            || matches!(ty, JavaType::Named { name, args } if args.is_empty()
+                && matches!(name.as_str(), "CharSequence" | "java.lang.CharSequence")
+                && effective.native_sequence_reference_carrier(ty)
+                && !crate::call_plan::java_type_owner_is_parsed_source(name, env.type_env(), facts))
+    };
+    if let Some(call) = resolved {
+        if !call.invocation_is_consistent()
+            || !crate::facts::external_type_name_matches(&call.declaring_type, owner)
+            || call.params.len() != 1 || call.params[0].is_varargs
+            || !is_text(&call.params[0].ty)
+        { return None; }
+    }
+    let actual = crate::types::infer_expr_type(&args[0], env.type_env());
+    if !is_text(&actual) { return None; }
+    Some(crate::types::without_nullable(&actual).clone())
+}
+
 fn plan_constructor_arguments_with_signature_fallback(
     resolved: Option<&ResolvedConstructor>,
     args: &[Expr],
@@ -60802,6 +60880,15 @@ fn plan_constructor_arguments_with_signature_fallback(
                 .map(|param| signatures.instantiate_source_owner_slot(constructed_ty, param.shape()))
                 .collect(),
         );
+    }
+    // Native builder text constructors return Self, but Java null fails at
+    // invocation. Preserve a required text slot so ordinary Java-null coercion
+    // produces a catchable exception before the generic native new_1 endpoint.
+    // SOURCE signatures above and explicit replacement ABIs remain authoritative.
+    if let Some(text) = selected_native_builder_required_text_argument(
+        constructed_ty, resolved, args, env, facts,
+    ) {
+        return ArgumentLoweringPlan::Shaped(vec![RustSlotShape::for_storage(text)]);
     }
     if let Some(mut shapes) = external_constructor_arg_shapes_with_args(
         constructed_ty,
@@ -68686,6 +68773,7 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     if let Some(shape) = native_stream::cast_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_character::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_file::getter_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_print_writer::call_shape(expr, env, ctx) { return shape; }
     if native_text_to_string_receiver_shape(expr, env, ctx).is_some() { return value_shape(JavaType::String); }
     if let Some(ty) = crate::java_append_plan::builder_sequence_range_type(expr, env.type_env(), ctx.facts) { return value_shape(ty); }
     if crate::java_append_plan::NativeAppendableOperation::for_call(expr, env.type_env(), ctx.facts).is_some() {
@@ -94367,6 +94455,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     if let Some((value, actual)) = native_stream::lower_getter(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
+    if let Some((value, actual)) = native_print_writer::lower_call(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Some((value, actual)) = native_character::lower_getter(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
@@ -111730,26 +111821,10 @@ fn slot_expr_needs_result_propagation(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx
         return slot_expr_needs_result_propagation(then_expr, env, ctx)
             || slot_expr_needs_result_propagation(else_expr, env, ctx);
     }
-    if let Expr::New {
-        ty, args, resolved, ..
-    } = expr
-    {
-        // Throwing qualifier/argument expressions are propagated while those
-        // subexpressions are lowered.  They do not make an otherwise
-        // infallible constructor return a Result; applying `?` to the complete
-        // `Type::new(arg()?)` expression is a category error.
-        if string_buffer_family_one_arg_constructor(ty, args.len()) {
-            return string_buffer_capacity_constructor_expr(ty, args, env);
-        }
-        if let Some(returns_result) =
-            planned_source_constructor_expr_returns_result(ty, args, resolved, env, ctx)
-        {
-            return returns_result;
-        }
-        if constructor_expr_targets_source_type(ty, resolved.as_ref(), ctx) {
-            return false;
-        }
-        return constructor_expr_needs_result_propagation(ty, args.len(), resolved.as_ref(), ctx);
+    if matches!(expr, Expr::New { .. }) {
+        // Both return and ordinary slots consume the same selected producer
+        // ABI, including explicit backend rows and SOURCE constructor receipts.
+        return lowered_return_value_needs_result_propagation(expr, env, ctx);
     }
     let Expr::Call {
         receiver,
@@ -112110,7 +112185,13 @@ fn external_constructor_result_applies_to_expr(
     ty: &JavaType,
     args: &[Expr],
     env: &ShapeEnv,
+    facts: &FactSet,
 ) -> bool {
+    if concrete_java_type_name(ty).and_then(|owner| facts.external_constructor_rust_result_for(owner, args.len()))
+        .is_some_and(|fact| matches!(fact.provenance,
+            crate::facts::FactProvenance::UserOverride | crate::facts::FactProvenance::ExternalLibraryPack)) {
+        return true;
+    }
     if string_buffer_family_one_arg_constructor(ty, args.len()) {
         return string_buffer_capacity_constructor_expr(ty, args, env);
     }
@@ -157200,3 +157281,7 @@ mod class_is_instance_contracts;
 #[cfg(test)]
 #[path = "lower_native_file_input_stream_constructor_tests.rs"]
 mod native_file_input_stream_constructor_contracts;
+
+#[cfg(test)]
+#[path = "lower_builder_constructor_return_tests.rs"]
+mod builder_constructor_return_contracts;

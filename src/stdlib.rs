@@ -3212,6 +3212,35 @@ fn add_jdk_collection_abi_facts(facts: &mut FactSet) {
 
 fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     add_jdk_charset_facts(facts);
+    for owner in ["PrintWriter", "java.io.PrintWriter"] {
+        for arity in [1, 2] {
+            facts.external_constructor_rust_result_facts.push(jdk_constructor_result_fact(owner, arity));
+        }
+        for (method, rust, ty) in [
+            ("flush", "flush_result", JavaType::Void),
+            ("close", "close_result", JavaType::Void),
+            ("checkError", "check_error_result", JavaType::Primitive(PrimitiveType::Boolean)),
+        ] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, method, 0, ty));
+            let mut abi=jdk_result_method_abi(owner, method, 0,
+                &format!("JavaIoPrintWriter::{rust}"), vec![], FacadeSlot::Owned);
+            abi.key=CallableKey::method(owner,method,Staticness::Instance,0);
+            facts.facade_abi_facts.push(abi);
+        }
+        for arity in [0, 1] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, "println", arity, JavaType::Void));
+        }
+        for input in ["java.io.Writer", "java.io.OutputStream"] {
+            for auto_flush in [false, true] {
+                let mut arg_types=vec![JavaType::Named { name:input.into(),args:vec![] }];
+                if auto_flush { arg_types.push(JavaType::Primitive(PrimitiveType::Boolean)); }
+                facts.external_constructor_facts.push(crate::facts::ExternalConstructorFact {
+                    type_name:owner.into(),arg_types,provenance:FactProvenance::BuiltinExternalModel,
+                });
+            }
+        }
+    }
+
     for owner in ["InvalidPathException", "java.nio.file.InvalidPathException"] {
         for (method, rust, ty) in [
             ("getInput", "get_input", JavaType::String),
@@ -4883,6 +4912,11 @@ fn add_jdk_native_text_boundary_facts(facts: &mut FactSet) {
         }
     }
     for owner in ["ByteArrayOutputStream", "java.io.ByteArrayOutputStream", "JavaIoByteArrayOutputStream"] {
+        facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, "toString", 0, JavaType::String));
+        let mut default_text = rust_stdlib_method_abi(owner, "toString", 0,
+            "ByteArrayOutputStream::to_java_string", vec![], FacadeSlot::Owned);
+        default_text.key = CallableKey::method_with_params(owner, "toString", Staticness::Instance, vec![]);
+        facts.facade_abi_facts.push(default_text);
         let mut effect = jdk_instance_api_fact(owner, "toString", 1, JavaType::String);
         effect.parameter_patterns = Some(vec![TypePattern::exact("String")]);
         effect.thrown.push(crate::parser::parse_hierarchy_type("UnsupportedEncodingException"));
@@ -8764,6 +8798,7 @@ pub fn canonical_external_receiver_type_key(name: &str) -> String {
         "java.lang.Appendable" | "JavaLangAppendable" | "java_lang_appendable" => "Appendable",
         "java.io.Writer" | "JavaIoWriter" | "java_io_writer" => "Writer",
         "java.io.StringWriter" | "JavaIoStringWriter" | "java_io_string_writer" => "StringWriter",
+        "java.io.PrintWriter" => "PrintWriter",
         "java.io.BufferedWriter" | "JavaIoBufferedWriter" | "java_io_buffered_writer" => "BufferedWriter",
         "java.io.OutputStreamWriter"
         | "JavaIoOutputStreamWriter"
@@ -16763,6 +16798,11 @@ impl ByteArrayOutputStream {
             &self.to_byte_array().iter().map(|byte| *byte as u8).collect::<Vec<_>>()
         ).into_owned()
     }
+    /// Java's default-charset String result has the selected logical String
+    /// carrier. Keep the native scalar display/decoder implementation separate.
+    pub fn to_java_string(&self) -> __JAVA_BAOS_DEFAULT_TEXT__ {
+        __JAVA_BAOS_DEFAULT_TEXT_VALUE__
+    }
     pub fn to_string_0(&self) -> String { self.to_string() }
     pub fn to_string_1<S: AsRef<str>>(&self, charset_name: S) -> Result<String, JavaException> {
         let bytes = self
@@ -16938,6 +16978,10 @@ pub mod logger {
         .replace("__JAVA_WRITER_RUNTIME__", &(include_str!("java_io_writer.rs").to_string()
             + "\nmod java_print_writer_core {\n" + include_str!("java_print_writer_core.rs") + "\n}\n"
             + include_str!("java_print_writer.rs")))
+        .replace("__JAVA_BAOS_DEFAULT_TEXT__", if lossless { "JavaString" } else { "String" })
+        .replace("__JAVA_BAOS_DEFAULT_TEXT_VALUE__", if lossless {
+            "JavaString::from_units(self.to_string().encode_utf16().collect())"
+        } else { "self.to_string()" })
         .replace("__JAVA_PRINT_WRITER_TEXT__", if lossless { "JavaString" } else { "JavaUtf16" })
         .replace("__JAVA_PRINT_WRITER_LITERAL__", if lossless { "JavaString::intern_literal(text)" } else { "JavaUtf16::from_scalar(text)" })
         .replace("__JAVA_PRINT_WRITER_FROM_MANAGED__", if lossless { "value" } else { "value.java_text_view().into_owned()" })
@@ -42138,6 +42182,8 @@ fn is_builtin_external_facade_type(name: &str) -> bool {
             | "Writer"
             | "StringWriter"
             | "PrintStream"
+            | "PrintWriter"
+            | "JavaIoPrintWriter"
             | "logger"
             | "bool"
             | "i8"
@@ -44397,6 +44443,7 @@ fn program_declares_java_platform_facade_support_type(program: &Program) -> bool
                     | "Reader"
                     | "StringReader"
                     | "Writer"
+                    | "PrintWriter"
                     | "OutputStreamWriter"
                     | "BufferedWriter"
                     | "StringWriter"
@@ -44824,6 +44871,7 @@ pub(crate) fn is_java_platform_facade_type_name(name: &str) -> bool {
             | "StringBuffer"
             | "StringBuilder"
             | "Appendable"
+            | "PrintWriter"
             | "StringTokenizer"
             | "Pattern"
             | "Matcher"
@@ -50015,6 +50063,11 @@ fn main() {
     mod print_writer_native_contracts {
         use super::*;
         include!("java_print_writer_native_tests.rs");
+    }
+
+    mod native_byte_array_text_contracts {
+        use super::*;
+        include!("native_byte_array_text_tests.rs");
     }
 
     fn run_generated_functional_support(label: &str, source: String) {

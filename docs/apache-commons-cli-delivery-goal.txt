@@ -10,16 +10,17 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Latest authenticated A857 full run has5 production/shared Rust errors,
-0 oracle, invalid1/noopcalls3. This removes the Path factory failure from A846's6.
-All26 production plus unchanged oracle emit/parse; original javac passes and
-resources0. The verified Path checkpoint is described in
- docs/commons-cli-default-path-checkpoint.txt.
-Maintained original/generated Path behavior, focused40, targeted BigMath/provider
-and reentrant SOURCE text preservation2, and final Maincheck pass. Full generated
-CLI compilation and full acceptance remain open. Other broad preservation sweeps
-remain historical. Prior FIS evidence is retained in
- docs/commons-cli-file-input-stream-original-owner-checkpoint.txt.
+Latest authenticated A868 full run has5 production/shared Rust errors,
+0 oracle, invalid1/noopcalls1. Native PrintWriter removes two reachable no-op
+calls relative to A857; all26 production plus unchanged oracle emit/parse and
+original javac passes, closure26/resources0. See
+ docs/commons-cli-print-writer-frontend-checkpoint.txt.
+Native23 original/generated behavior and focused60 pass. Targeted Numbers/text2,
+RNG2 and CSV character/nullable2 pass; CSV equality3 failures reproduce on the
+retained A857 producer and remain unverified/pre-existing candidate work.
+No whole-CLI compilation/parity or broad preservation sweep is claimed. SOURCE
+writer adapters, Date, URL and reflection remain required architectural work.
+Prior Path/FIS checkpoints below are historical accepted component evidence.
 
 The A755 ingress campaign is
 historical and its accepted successor contracts are closed. Maintain actual

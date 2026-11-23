@@ -237,6 +237,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Double", "java.lang.Character", "java.lang.Void",
         "java.math.BigInteger", "java.math.BigDecimal", "java.io.File",
         "java.io.InputStream", "java.io.FileInputStream",
+        "java.io.Writer", "java.io.PrintWriter",
         "sun.nio.fs.UnixPath",
     ] { interface_kinds.insert(name.to_string(), false); }
     // This existing finite catalogue names actual native exception CLASSES
@@ -248,6 +249,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Runnable", "java.lang.CharSequence", "java.lang.Comparable",
         "java.lang.Cloneable", "java.lang.Iterable", "java.lang.Appendable",
         "java.lang.AutoCloseable", "java.io.Closeable", "java.io.Serializable",
+        "java.io.Flushable",
         "java.lang.constant.Constable", "java.lang.constant.ConstantDesc",
         "java.lang.annotation.Annotation", "java.lang.reflect.Type",
         "java.util.Collection", "java.util.List", "java.util.Set", "java.util.Map",

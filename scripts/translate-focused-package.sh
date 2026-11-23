@@ -3081,6 +3081,21 @@ PYPROPERTIES
     java_properties_put java_properties_merge_names >> "$shared_support_types_path"
 fi
 
+# PrintWriter's generic state/dispatch core is a producer-owned MODULE. The
+# package merger moves native wrapper/state items to crate-root shared support;
+# their module-qualified core references must follow that same ownership. Seed
+# only the module, never its nested public types as independent source items.
+# strip_shared_support_items already removes registered modules as whole groups
+# before the final declaration/import/barrel inventory is calculated.
+if grep -R -q '^pub struct JavaIoPrintWriter' "$generated_dir" \
+    || grep -R -q 'java_print_writer_core::' "$generated_dir" \
+    || grep -R -q -E '^(pub )?mod java_print_writer_core[[:space:]]*\{' "$generated_dir"; then
+  print_writer_core_component="$out_dir/producer-runtime-native-print-writer-core.rs"
+  focused_emit_runtime_support "$translation_producer_binary" "$translation_producer_sha256" \
+    native-print-writer-core "$print_writer_core_component" >> "$shared_support_path" || exit 1
+  printf '%s\n' java_print_writer_core >> "$shared_support_types_path"
+fi
+
 raw_generated_backup_dir="$out_dir/generated-raw-before-support-strip"
 rm -rf "$raw_generated_backup_dir"
 mkdir -p "$raw_generated_backup_dir"

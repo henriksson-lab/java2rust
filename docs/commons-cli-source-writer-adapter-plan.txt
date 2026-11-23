@@ -1,0 +1,114 @@
+SOURCE Writer / PrintWriter boundary lookahead (read-only Main; 2026-11-23)
+
+Verified inputs
+- Installed JDK19 bytecode inspected, without Java/Rust compilation or emission:
+  /usr/lib/jvm/java-19-openjdk-amd64/bin/javap -c -p java.io.Writer
+  /usr/lib/jvm/java-19-openjdk-amd64/bin/javap -c -p java.io.PrintWriter
+- Writer.write(String) computes String.length then invokes virtual write(String,int,int).
+  Its default implWrite uses per-Writer writeBuffer char[1024] when len<=1024,
+  copies String.getChars(off,off+len,array,0), then VIRTUAL write(char[],0,len).
+  len>1024 allocates a fresh char[len] instead. Buffer escapes legally to overrides.
+- PrintWriter.println(Object) calls String.valueOf(Object) BEFORE monitor entry,
+  then virtual print(String) followed by virtual println() under Writer.lock.
+  invokevirtual at the original callsite must first dispatch an override of
+  println(Object); superclass conversion must not run if the override bypasses it.
+- Pinned Commons CLI 1.9.0 HelpFormatter:
+  .tmp/corpus-sweep-candidates/commons-cli-1.9.0/src/main/java/org/apache/commons/cli/HelpFormatter.java
+  line108 Builder.setPrintWriter accepts public PrintWriter, field310 retains it;
+  line217 creates default PrintWriter(System.out); line698 wraps printWriter as
+  Writer in a new PrintWriter and line700 flushes; lines817/893 call public PW
+  println(Object) with StringBuilder. Thus unknown caller subclasses are an API
+  boundary, not proof that the finite native wrapper represents every Java PW.
+  These are source/bytecode findings, not new translated execution evidence.
+
+Two minimal Java counterexamples (expected behavior established by bytecode;
+not executed in this task)
+1. Escaping/reused default Writer buffer:
+  class Sink extends java.io.Writer {
+    char[] first; int calls; boolean reused;
+    public void write(char[] a,int off,int len) {
+      if(calls++==0) first=a; else reused=(first==a);
+    }
+    public void flush(){} public void close(){}
+  }
+  Sink s=new Sink(); java.io.Writer w=s;
+  w.write("ab"); w.write("cd");
+  assert s.reused && s.first.length==1024 && s.first[0]=='c';
+  A borrowed &[u16], per-call Vec snapshot or immutable JavaUtf16 is wrong:
+  caller can retain/mutate the actual array; next inherited String write must
+  reuse that owning array and expose new contents through the old alias.
+  Additional mandatory cheap case: len1025 receives a distinct new array;
+  next small write returns to the cached small array. Reentrant write inside
+  the char[] override can mutate the cached array before the outer call returns.
+
+2. SOURCE PrintWriter override behind public nominal PrintWriter:
+  class UserPW extends java.io.PrintWriter {
+    int calls; UserPW(){super(new java.io.StringWriter());}
+    public void println(Object x){calls++;}
+  }
+  class Explodes { public String toString(){throw new AssertionError();} }
+  UserPW source=new UserPW(); java.io.PrintWriter exposed=source;
+  exposed.println(new Explodes()); assert source.calls==1;
+  Correct: no AssertionError and no superclass conversion/output. A native PW
+  handle created from the superclass field and direct println_object_with_result
+  would call toString and be wrong. A companion inherited-call case must override
+  print(String) and println(): inherited println(Object) invokes BOTH overrides,
+  retaining the exact nullable toString result header and existing original lock.
+
+Existing reusable mechanisms (not claims of complete Writer admission)
+- lower.rs source_native_appendable_impl_item (~4242) finds exact declared or
+  inherited SOURCE methods, instantiates solved parameter slots, emits checked
+  source_protocol_method_call, and retains complete SOURCE original header.
+- lower_source_appendable_for_slot (~4634) clones the actual source owner BEFORE
+  constructing local/synchronized operation view, preserving nullable shells;
+  does not put SOURCE payload/RefCell guard across a callback. Reuse this pattern,
+  not Appendable's smaller operation protocol or a universal native provider.
+- Native PW core already separates original delegate/monitor from mutable out,
+  drops its state mutex before callbacks, and re-reads out for autoFlush. Reuse
+  this core against an owning SOURCE Writer dispatch adapter.
+- java_array_runtime.rs JavaLocalArrayOwner is weak registration of an EXISTING
+  Rc/Arc array owner, not a char[] storage implementation. Existing array shape /
+  identity and canonical-array projection infrastructure must carry a real mutable
+  char-array allocation. Do not relabel fresh Vec snapshots as that owner.
+- Existing SOURCE canonical Object interface projections own identity/Class and
+  checked effects. Operation views must recover that SOURCE original, never issue
+  the native PrintWriter provider recipe for arbitrary SOURCE subclasses.
+
+Smallest coherent whole-path plan / cost classification
+A. SOURCE Writer delegate: cross-function contract + finite runtime operation-view
+extension, beyond local lowering. Add local owning Writer dispatch protocol with
+exact int / whole-String / String-range / whole-char[] / char-range / flush / close
+operations and original SOURCE owner + Writer.lock receipt. Default inherited
+Writer methods require per-original Writer mutable cached char-array state and
+virtual dispatch of each nested descriptor. Emit adapters from solved SOURCE
+method inventory and carry protocol through constructor, fields, parameters,
+nullable return and call coercions. Copy header handles before Into conversion.
+Never hold SOURCE payload borrow or native array lock through virtual callback.
+Default mutable array must escape/alias as actual Java char[], including fields
+and return storage; this must be proved in a focused prepared SOURCE regression.
+
+B. SOURCE PrintWriter subclass: representation/inheritance extension as well as
+cross-function dispatch. Retain both original SOURCE object and genuine native
+superclass state, and put virtual PW operations in an owning operation view for
+nominal PW storage. Distinguish invokespecial super operations from invokevirtual
+SOURCE selection; preserve overridable nested print/write/println dispatch. Existing
+native physical owner gate must continue rejecting SOURCE until this complete
+producer->base initialization->storage/signature->consumer path exists. Do not
+turn native Recipe::DefaultNativePrintWriter into a SOURCE subtype receipt.
+
+Suggested entry gates before any broad campaign
+- Execute original and generated versions of the two small examples above.
+- Add inherited String buffer escaping/reuse, >1024 boundary and one reentrant
+  callback; exact original array identity, not just output equality.
+- Add direct override bypassing toString and inherited println(Object) calling
+  overridden print(String)/println(). Include null returned by Object.toString.
+- Prove local SOURCE owner works without requiring Send+Sync; synchronized view
+  requires actual separate authority. SOURCE/binder/mapped Writer/PW negatives.
+
+Uncertain / deliberately not claimed
+No new emission, runtime parity or full CLI measurement here. Exact existing
+primitive-array mutable header selection for this new runtime-origin cache still
+requires a prepared SOURCE experiment. General SOURCE native-superclass state
+layout/super-call support needs an independent implementation audit. External
+unknown subclasses cannot be translated by inventing methods. No need to expand
+this batch to printf/format, custom encoders, all IO or full JVM concurrency.

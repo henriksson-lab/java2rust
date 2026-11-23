@@ -1,3 +1,29 @@
+LATEST AUTHENTICATED FULL RESULT: A868, 2026-11-23.
+Native PrintWriter frontend checkpoint:
+docs/commons-cli-print-writer-frontend-checkpoint.txt.
+All26 production + unchanged oracle generate/parse, original javac PASS,
+closure26/resources0; full source/pin/producer/oracle guards and reaping PASS.
+Rust5 unchanged: Class/reflection2, URL2, Date1, all production/shared Converter;
+oracle0. Reachable no-op calls3 ->1 (SimpleDateFormat); invalid-pattern file1.
+Actual HelpFormatter native writer births, println calls, flush and owning
+fields/signatures are audited. Native23 behavioral fixture and focused60 PASS.
+Full CLI compilation and full Help algorithm parity remain unproved.
+
+Exact current evidence: .tmp/a868-print-writer-frontend/CHECKPOINT-RESULT.json,
+full-cli-r1/RESULT.json, audit/FRESH-FULL27-REVIEW.json and
+HELP-FORMATTER-NATIVE-ROUTING.txt. Frozen source3595 rows SHA
+ d0fa1356ec80a22f51792ca1a756281ab8d274466093947fb3a6449ebc8fa5f9.
+Native SOURCE writer adapter requirements are now concrete (escaping reused
+char[1024], virtual PW overrides, original locks); see the source-writer plan.
+No such adapter is implied by the closed native Writer enum. Date/URL/reflection
+campaigns below remain architectural entry gates, not solved type annotations.
+
+Targeted Numbers/text2, RNG2 and CSV character/nullable2 PASS. CSV equality3
+refusals reproduce exactly on retained A857, so are pre-existing candidate work,
+not a new regression or an accepted pass. Broad old sweeps remain historical.
+
+HISTORICAL A857 evidence and the earlier architectural audit follow.
+
 LATEST AUTHENTICATED FULL RESULT: A857, 2026-11-23.
 Full27 improves A846 six Rust errors to five, all production/shared Converter:
 Class135, reflective construction347, URL400 twice, Date453; oracle0. The PATH

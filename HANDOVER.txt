@@ -1,3 +1,48 @@
+LATEST 2026-11-23: GOAL ACTIVE; verified selected native PrintWriter frontend.
+Latest git commit contains this coherent batch. Husky still down; local offline
+Cargo/JDK19. Full CLI goal remains UNFULFILLED. Read
+ docs/commons-cli-print-writer-frontend-checkpoint.txt and current blocker plan.
+
+Fresh A868 full27: Rust5 unchanged (Class135/reflection347/URL400x2/Date453), all
+production/shared Converter; oracle0. Reachable no-op3 ->1 (SimpleDateFormat).
+Invalidfile1, unsupported/stubs0; all26 production + unchanged A708 oracle emit/
+parse, independent javac PASS, closure26/dependency0/resources0. Pin698b238...
+and116 pin file hashes unchanged. No whole-crate/full-Help/CLI parity pass.
+
+A868 focused build PASS100.086s,60 selected PASS; maintained independent
+original/generated native fixture PASS23 guards on authenticated API0 pair.
+Normal opt1 build PASS180.645s; normal CLI1b18a0cf0114537128621fa8d739e9c6ea39f081f9d905f7c21653ec48a1a574;
+regular68b3157db29f7a994ad95a3df4e16b6e21f4ff1d05ff36299371fcec3ed85ef9.
+Frozen3595 rows SHA d0fa1356ec80a22f51792ca1a756281ab8d274466093947fb3a6449ebc8fa5f9.
+Full controller387.867s, translation261.223s/assembly113.778s/check7.676s.
+All source/pin/oracle/producer guards and child reaping PASS; stack8388608.
+.tmp/a868-print-writer-frontend/CHECKPOINT-RESULT.json links all exact receipts.
+Independent audit/FRESH-FULL27-REVIEW.json and HELP-FORMATTER-NATIVE-ROUTING.txt.
+Actual HelpFormatter's two writer births, two printlns and flush now use real
+retained JavaIoPrintWriter. No old PW facade remains in assembled cohort.
+
+General batch also fixes exact namespace authority (Base64 nested OS false
+veto), owning PW storage/binders/Object protocol, core module export/assembly,
+returned builder capacity-vs-text ABI and null boundary, owned BAOS logical
+String result, and nullary typed ABI lookup. A863/A865/A866/A867 failures and
+diagnostic-only experiments remain preserved; do not reinterpret them as passes.
+
+Preservation: Numbers/provider + reentrant numeric text2, native/Source RNG2,
+CSV character/nullable2 PASS. CSV equality test's3 compile refusals are exactly
+reproduced on retained A857 normal pair, so PREEXISTING unverified candidate,
+not a new regression and not a clean overall preservation pass. No broad sweeps.
+
+NEXT: Date calendar/parser/data + owning result (A857 DATE-ENTRY-REVIEW.txt and
+22 original cases); URL and reflective loading/constructors remain substantial
+gates. Retain full26 scope, audited patterns and general fixes; no fake Date/
+URL/Class or patched generated bodies. SOURCE Writer/PW owning virtual adapters
+remain required: docs/commons-cli-source-writer-adapter-plan.txt has bytecode-
+verified buffer/override counterexamples, whole-path plan and uncertainties.
+Do not admit SOURCE/custom/generic views through nominal native proof. Do not
+claim memory-native fixture as full Help layout or default System.out parity.
+Final guarded Main cargo check --lib --tests PASS69.924s across3597 files.
+All root controllers/agents terminal; no active Main/index/HEAD source guard.
+
 LATEST 2026-11-23: GOAL ACTIVE; verified native PrintWriter runtime foundation.
 Current batch is a compiling/verified checkpoint, NOT full CLI delivery. See
 new docs/commons-cli-print-writer-runtime-checkpoint.txt. Husky remains down;

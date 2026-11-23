@@ -4,7 +4,7 @@ use super::*;
 use crate::external_original_reference_provider::{self, Recipe};
 use crate::types::TypeEnv;
 
-fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Option<Recipe<'a>> {
+pub(super) fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Option<Recipe<'a>> {
     let java = actual
         .optional_element_type()
         .unwrap_or_else(|| actual.java_ty.clone());
@@ -25,7 +25,7 @@ fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Optio
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
-    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path() {
+    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer()) {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -90,7 +90,7 @@ pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
     header(actual, env, ctx).is_some_and(|recipe|
         recipe.is_default_native_file() || recipe.is_default_native_character()
-            || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path())
+            || recipe.is_default_native_file_input_stream() || (recipe.is_default_native_unix_path() || recipe.is_default_native_print_writer()))
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -297,6 +297,11 @@ pub(super) fn constructor_shape(
             || selected.external_crate().is_some() || selected.native_collection().is_some()
             || selected.native_string().is_some() || selected.rust_name() != "new"
         { return None; }
+    } else if recipe.is_default_native_print_writer() {
+        crate::native_print_writer_original_provider::selected_constructor(
+            ty,resolved.as_ref(),args,env.type_env(),ctx.facts)?;
+        if selected.external_crate().is_some() || selected.native_collection().is_some()
+            || selected.native_string().is_some() { return None; }
     } else if recipe.is_default_native_character() {
         crate::call_plan::plan_native_character_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts)?;
         if selected.external_crate().is_some() || selected.native_collection().is_some() || selected.native_string().is_some() { return None; }

@@ -49,6 +49,10 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
     if let Some(recipe) = external_original_reference_provider::selected(&path, &env, facts) {
         if recipe.is_default_native_unix_path() { owners.insert(recipe.owner().into(), recipe); }
     }
+    let print_writer = JavaType::Named { name: "java.io.PrintWriter".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&print_writer, &env, facts) {
+        if recipe.is_default_native_print_writer() { owners.insert(recipe.owner().into(), recipe); }
+    }
     for recipe in owners.values() {
         physical
             .entry(recipe.physical_owner())
@@ -67,7 +71,8 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
     inventory(facts)
         .into_iter()
         .filter(|recipe| platform_facades || !(recipe.is_default_native_file()
-            || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()))
+            || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()
+            || recipe.is_default_native_print_writer()))
         .collect()
 }
 
@@ -242,11 +247,15 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
             format!("original.{}()", op.text)
         }
     };
+    // The native platform Writer::Print operation view already requires its
+    // intrinsic identity impl even when no original-provider recipe is selected.
+    // This recipe is emitted only alongside that actual platform runtime.
+    let identity_impl = if recipe.is_default_native_print_writer() { String::new() } else {
+        format!("impl JavaReferenceIdentity for {ty} {{\n    fn java_reference_identity(&self)->*const () {{ self.{}() }}\n}}", op.identity)
+    };
     let mut out = format!(
         r#"
-impl JavaReferenceIdentity for {ty} {{
-    fn java_reference_identity(&self)->*const () {{ self.{identity}() }}
-}}
+{identity_impl}
 impl JavaErasedObjectBorrow for {ty} {{
     fn java_erased_object_borrow(&self)->&dyn std::any::Any {{ self }}
 }}
@@ -296,7 +305,6 @@ fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,
     panic!("unsupported selected provider equals: missing original subtype base adapter")
 }}
 "#,
-        identity = op.identity,
         hash = op.hash,
         class = op.class,
         parents = op.parents,

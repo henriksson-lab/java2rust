@@ -3237,6 +3237,12 @@ impl FactSet {
         method_name: &str,
         arg_count: usize,
     ) -> Option<&FacadeAbiFact> {
+        // Zero parameters are a complete argument descriptor, not unknown
+        // overload information. Use the same selection/authority checks as
+        // the actual empty-argument call, including typed Instance/Static rows.
+        if arg_count == 0 {
+            return self.facade_abi_for_external_call(receiver_type, method_name, 0, &[]);
+        }
         self.facade_abi_for_key(&CallableKey::method(
             receiver_type,
             method_name,
@@ -6502,3 +6508,7 @@ mod selected_primitive_schema_contracts {
 #[cfg(test)]
 #[path = "string_reader_facade_owner_tests.rs"]
 mod string_reader_facade_owner_contracts;
+
+#[cfg(test)]
+#[path = "facts_nullary_facade_lookup_tests.rs"]
+mod nullary_facade_lookup_contracts;

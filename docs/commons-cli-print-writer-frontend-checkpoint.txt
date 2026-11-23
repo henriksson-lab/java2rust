@@ -1,0 +1,75 @@
+Apache Commons CLI native PrintWriter frontend checkpoint (2026-11-23)
+
+Goal ACTIVE and unfulfilled. This batch makes actual HelpFormatter output paths
+use the owning native runtime from 7f15031. It does not complete CLI compilation
+or full HelpFormatter/CLI behavioral parity.
+
+Fresh full-scope A868
+All26 untouched production files + unchanged A708 oracle generate/parse;
+independent original javac PASS. Closure26/dependencyJava0/resources0; pin
+698b238276c0e22e97e4aec703a0b00201d29666 and all116 pin file hashes unchanged.
+Rust5, all production/shared Converter: Class135, reflective construction347,
+URL400 twice, Date453; oracle0. No new failure family versus A857. Unsupported
+and stub counters0, invalid-pattern files1. Reachable no-op calls3 ->1: the
+SimpleDateFormat constructor/parse path for Converter.DATE is still a blocker.
+The separate59-method heuristic inventory is not a reachable-placeholder count.
+
+Actual HelpFormatter routing independently audited: default System.out writer
+birth217 -> generated467/468; wrapping retained writer698 ->289; flush700 ->291;
+println(StringBuilder)817/893 ->340/378. Fields/signatures retain JavaIoPrintWriter;
+no old PW unit facade remains on those paths. Exactly one producer-owned core
+module survives assembly; no per-unit copies or false nested-type reexports.
+These are emission/compilation diagnostics, not execution of full Help layout
+algorithms or the real default System.out entry. Full crate still fails above.
+
+Verification
+.tmp/a868-print-writer-frontend/CHECKPOINT-RESULT.json links exact receipts.
+Frozen3595 source rows SHA d0fa1356ec80a22f51792ca1a756281ab8d274466093947fb3a6449ebc8fa5f9.
+Focused build PASS100.086s; all60 selected contracts PASS. Maintained independent
+original-Java/generated-Rust fixture PASS23 guards through actual API0 CLI and
+regular library. It covers nested owners/fields, ordered once-only argument
+producers, output, UTF16, errors/nulls, class/identity, stream buffering and
+persistent errors, and catchable null text construction in a SOURCE helper.
+
+Normal opt1 build PASS180.645s. Full controller387.867s: translation261.223s,
+assembly113.778s, Rust check7.676s. Exact CLI SHA
+1b18a0cf0114537128621fa8d739e9c6ea39f081f9d905f7c21653ec48a1a574;
+regular rlib SHA68b3157db29f7a994ad95a3df4e16b6e21f4ff1d05ff36299371fcec3ed85ef9.
+normal-r1/ROLES.json records complete paths/artifacts; independent audits in audit/.
+Source/pin/oracle/tool bookends and child reaping PASS. Actual standalone stack
+8388608 throughout. Main code matched frozen source before/after report updates. Final guarded
+Main cargo check --lib --tests PASS69.924s across3597 source/report files;
+HEAD/index and input guards stayed unchanged until terminal completion.
+
+Targeted Numbers/provider and reentrant numeric text2, native/Source RNG2, CSV
+character/nullable text2 PASS. CSV String.equals(Object) test FAIL3 is CONFIRMED
+PREEXISTING against the exact retained A857 normal CLI/library: identical source
+and three refusal messages, no historical artifacts rebuilt or overwritten.
+See csv-historical-comparison-r1/RESULT.json. This preserves the distinction
+between accepted behavior and the paused/unverified A663 candidate; no broad
+Numbers/RNG/CSV corpus rerun or clean whole-preservation claim is made.
+
+General fixes
+- Finite current-owner proof uses exact JDK namespaces; unrelated nested
+  Base64.OutputStream metadata no longer disables java.io.OutputStream.
+- Owning PW slots, generic/array children, binder preparation, Object/Class
+  operations and selected native ctor/call paths retain real headers. Nullable
+  Writer and OutputStream arguments reach their distinct constructor checks;
+  fresh reserved temporaries preserve evaluation order and avoid shadowing.
+- Whole-module core export/assembly uses authenticated producer snippets.
+- Native builder returned constructors use the same capacity/text Rust ABI as
+  ordinary expressions, preserving SOURCE/explicit backend precedence. Required
+  nullable text arguments enter the normal catchable Java null boundary.
+- ByteArrayOutputStream.toString0 has an owned logical String endpoint; old
+  decoding and native Display remain. Nullary method lookup now agrees with the
+  complete empty-argument invocation; nonzero arity does not guess typed overloads.
+
+Next / limits
+Date needs the calendar/locale/timezone parser/data and owning result already
+audited in A857 DATE-ENTRY-REVIEW.txt. URL and reflection remain representation/
+platform gates; do not replace them with unit results or invented class absence.
+SOURCE Writer/PW subclasses are not admitted as native owners. Required owned
+virtual dispatch, reused escaping character buffers, original monitor aliases
+and subclass superclass state are detailed in docs/commons-cli-source-writer-adapter-plan.txt.
+Arbitrary SOURCE/Object println conversion, unproved generic/interface transports,
+full PW format/charset/file overloads and scalar execution are not claimed.
