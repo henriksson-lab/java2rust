@@ -126,3 +126,22 @@ impl<T> JavaObjectEquals for JavaClass<T> {
         java_class_object_equals_result(&original, other)
     }
 }
+
+impl<T> JavaClass<T> {
+    /// Class.isInstance consumes only metadata of the existing original
+    /// reference. It never creates an object, checks a Rust payload type in
+    /// place of Java ancestry, or treats unknown metadata as a negative test.
+    pub fn is_instance<B: JavaErasedObjectBorrow>(&self, value: Option<B>) -> bool {
+        self.original_reference_identity()
+            .expect("unsupported Java Class.isInstance: receiver has no original Class birth");
+        let Some(value) = value else { return false; };
+        let target = self.get_name();
+        // No Java object is an instance of a primitive Class, including a
+        // boxed value carrying the corresponding primitive payload.
+        if java_runtime_class_primitive_code(&target).is_some() { return false; }
+        let actual = java_erased_any_class_known(value.java_erased_object_borrow())
+            .expect("unsupported Java Class.isInstance: original argument Class is unknown");
+        java_runtime_class_is_assignable(&target, &actual.get_name())
+            .unwrap_or_else(|error| std::panic::panic_any(error))
+    }
+}

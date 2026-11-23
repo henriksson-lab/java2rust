@@ -42942,6 +42942,30 @@ mod native_contract_tests {
     }
 
     #[test]
+    fn descriptor_stream_environments_retain_local_aliases_without_granting_sync() {
+        let mut facts = crate::stdlib::rust_stdlib_signature_facts();
+        facts.java_string_identity_representation = true;
+        for ty in ["InputStream", "FileInputStream", "java.io.FileInputStream"] {
+            for sync in [false, true] {
+                let mut plan = SignaturePlan::default();
+                let key = slot("stream");
+                let placement = StoragePlacement::new(true, true, sync);
+                insert(&mut plan, &key, ty, placement);
+                plan.native_contracts.requirements.push(NativeRequirement { slot: key.clone(), placement });
+                let report = plan.resolved_native_contracts(&facts).check();
+                if sync {
+                    assert!(report.diagnostics.iter().any(|issue|
+                        issue.code == "native_contract_non_native_position"), "{ty}: {report:?}");
+                    assert!(report.invalid_nodes.contains(&key.node));
+                } else {
+                    assert!(report.diagnostics.is_empty(), "{ty}: {report:?}");
+                    assert!(report.checked_nodes.contains(&key.node));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn concrete_nonnative_leaf_cannot_be_certified_as_native_allocation() {
         for ty in ["String", "Node", "int"] {
             let mut plan = SignaturePlan::default();

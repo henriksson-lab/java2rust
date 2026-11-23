@@ -114,6 +114,7 @@ pub(crate) fn java_exception_support_item_with_facts(facts: &FactSet) -> RustIte
         .collect::<String>();
     let mut item = r#"pub trait JavaInputStreamDispatch {
     fn identity(&self) -> *const ();
+    fn native_original_any(&self) -> Option<&dyn std::any::Any> { None }
     fn available(&self) -> i32 { 0 }
     fn mark(&self, _read_limit: i32) {}
     fn mark_supported(&self) -> bool { false }
@@ -159,11 +160,12 @@ pub struct InputStream {
     closed: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     error_message: Option<std::rc::Rc<String>>,
     source: Option<std::rc::Rc<dyn JavaInputStreamDispatch>>,
+    native_original_dispatch: bool,
 }
 
 impl InputStream {
     pub const fn empty() -> InputStream {
-        InputStream { bytes: None, position: None, marked_position: None, closed: None, error_message: None, source: None }
+        InputStream { bytes: None, position: None, marked_position: None, closed: None, error_message: None, source: None, native_original_dispatch: false }
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> InputStream {
@@ -174,6 +176,7 @@ impl InputStream {
             closed: Some(std::rc::Rc::new(std::cell::Cell::new(false))),
             error_message: None,
             source: None,
+            native_original_dispatch: false,
         }
     }
 
@@ -185,6 +188,7 @@ impl InputStream {
             closed: None,
             error_message: Some(std::rc::Rc::new(error.to_string())),
             source: None,
+            native_original_dispatch: false,
         }
     }
 
@@ -196,7 +200,15 @@ impl InputStream {
             closed: None,
             error_message: None,
             source: Some(std::rc::Rc::new(source)),
+            native_original_dispatch: true,
         }
+    }
+
+    /// A wrapper may delegate IO without sharing the wrapped Java object.
+    /// Revoke only this view's original-dispatch proof, not the shared state.
+    pub fn java_without_native_original_dispatch(mut self) -> Self {
+        self.native_original_dispatch = false;
+        self
     }
 
     pub fn read_line(&self) -> Result<Option<String>, JavaException> {

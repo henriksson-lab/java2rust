@@ -25,7 +25,7 @@ fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Optio
         return None;
     }
     let recipe = external_original_reference_provider::selected(java, env, ctx.facts)?;
-    if recipe.is_default_native_file() {
+    if recipe.is_default_native_file() || recipe.is_default_native_file_input_stream() {
         if crate::stdlib::programs_declare_java_platform_facade_support_type(&[
             ctx.program,
             ctx.support_local_type_program,
@@ -37,7 +37,7 @@ fn header<'a>(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx<'a>) -> Optio
             if !java_type_is_in_scope_type_parameter(nominal, ctx)
                 && !native_object_erasure_uses_default_backend(nominal, ctx)
                 && !external_original_reference_provider::selected(nominal, env, ctx.facts)
-                    .is_some_and(|nominal| nominal.is_default_native_file())
+                    .is_some_and(|nominal| nominal == recipe)
             {
                 return None;
             }
@@ -89,7 +89,8 @@ pub(super) fn native_character_header(actual: &RustSlotShape, env: &TypeEnv, ctx
 /// Positive physical proof of one of the finite immutable native providers.
 pub(super) fn native_builtin_header(actual: &RustSlotShape, env: &TypeEnv, ctx: LowerCtx) -> bool {
     header(actual, env, ctx).is_some_and(|recipe|
-        recipe.is_default_native_file() || recipe.is_default_native_character())
+        recipe.is_default_native_file() || recipe.is_default_native_character()
+            || recipe.is_default_native_file_input_stream())
 }
 
 fn legacy_destination(target: &RustSlotShape, ctx: LowerCtx) -> bool {
@@ -290,6 +291,12 @@ pub(super) fn constructor_shape(
         {
             return None;
         }
+    } else if recipe.is_default_native_file_input_stream() {
+        if !crate::native_file_input_stream_original_provider::selected_constructor(
+            ty, resolved.as_ref(), args, env.type_env(), ctx.facts)
+            || selected.external_crate().is_some() || selected.native_collection().is_some()
+            || selected.native_string().is_some() || selected.rust_name() != "new"
+        { return None; }
     } else if recipe.is_default_native_character() {
         crate::call_plan::plan_native_character_constructor(ty, resolved.as_ref(), args, env.type_env(), ctx.facts)?;
         if selected.external_crate().is_some() || selected.native_collection().is_some() || selected.native_string().is_some() { return None; }

@@ -16,6 +16,9 @@ enum Retain {
     Legacy {
         loan: RustSlotShape,
     },
+    NativeStreamOperation {
+        actual: RustSlotShape,
+    },
 }
 
 fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain> {
@@ -86,6 +89,41 @@ fn plan(actual: &RustSlotShape, env: &ShapeEnv, ctx: LowerCtx) -> Option<Retain>
         (_, false) => physical.clone(),
         _ => return None,
     };
+    // An InputStream is an operation view, not a universally certified Java
+    // owner. Retain that view only long enough for the selected runtime
+    // registry to recognize and snapshot its genuine original FIS owner.
+    // A wrapper whose origin was revoked must still decline at runtime.
+    if crate::native_stream_reference_plan::selected_base(
+        &actual.java_ty, env.type_env(), ctx.facts,
+    ) && external_original_reference::cast_recipe(
+        &crate::parser::parse_type("java.io.FileInputStream"), env.type_env(), ctx,
+    ).is_some_and(|recipe| recipe.is_default_native_file_input_stream())
+        && actual.view == ViewShape::Native
+        && actual.dispatch == DispatchShape::Concrete
+        && actual.nested_native_allocations.is_empty()
+        && actual.nested_collection_views.is_empty()
+        && actual.erased_reference_storage.paths().next().is_none()
+        && header == RustType::Named("InputStream".into())
+    {
+        let reference = RustType::Ref {
+            mutable: actual.ownership == OwnershipShape::MutableBorrow,
+            lifetime: None,
+            inner: Box::new(header.clone()),
+        };
+        let expected_loan = if nullable {
+            RustType::Option(Box::new(reference))
+        } else { reference };
+        let actual_type = rust_type_for_slot_with_facts_and_representations(actual, ctx.facts, ctx.representations);
+        let matches = actual.ownership == OwnershipShape::Owned && actual_type == physical
+            || actual.ownership != OwnershipShape::Owned
+                && (actual_type == expected_loan
+                    || nullable && actual_type == RustType::Ref {
+                        mutable: actual.ownership == OwnershipShape::MutableBorrow,
+                        lifetime: None,
+                        inner: Box::new(physical.clone()),
+                    });
+        return matches.then_some(Retain::NativeStreamOperation { actual: actual.clone() });
+    }
     if let Some(invocation) =
         crate::source_callbacks::source_producer_original_reference_invocation_recipe_for_slot(
             actual,
@@ -224,6 +262,40 @@ fn snapshot(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Retain::NativeStreamOperation { actual } = retain {
+        // Finish the read and release any source loan before evaluating the
+        // peer. The returned snapshot owns the original FIS header itself.
+        // Slot assignment may move a named reference even when its Java
+        // binding is read again. Copy the actual carrier explicitly, using
+        // the same physical loan proof as native receiver materialization.
+        let Some((value, owned)) = native_file::materialize_receiver(
+            expr, actual, env, ctx, refinements,
+        ) else {
+            return crate::unsupported::compile_error_expr(
+                "native stream identity could not retain its physical operation view");
+        };
+        let retain_one = |reference| receiver_method_call_projection_exact(
+            function_call_projection(
+                RustExpr::path(["java_try_retain_reference_identity"]),
+                vec![RustExpr::Cast { expr: Box::new(reference), ty: "&dyn std::any::Any".into() }],
+            ),
+            "expect",
+            vec![RustExpr::Literal("\"unsupported Java reference identity: InputStream has no retained original reference\"".into())],
+        );
+        let view = RustExpr::Var("__java_stream_operation_view".into());
+        let retained = if owned.optional_element_type().is_some() {
+            receiver_method_call_projection_exact(
+                receiver_method_call_projection_exact(view, "as_ref", vec![]), "map",
+                vec![single_untyped_closure_expr("__java_stream_operation_header",
+                    retain_one(RustExpr::Var("__java_stream_operation_header".into())))],
+            )
+        } else { option_some_projection(retain_one(force_shared_borrow_projection(view))) };
+        return RustExpr::Block {
+            stmts: vec![ordered_assignment_let_stmt("__java_stream_operation_view", value),
+                ordered_assignment_let_stmt("__java_reference_snapshot", retained)],
+            tail: Some(Box::new(RustExpr::Var("__java_reference_snapshot".into()))),
+        };
+    }
     if let Retain::Legacy { loan } = retain {
         let value = lower_expr_for_slot_with_refinements(
             expr,
@@ -262,7 +334,7 @@ fn snapshot(
     let (actual, method) = match retain {
         Retain::Header { owned, .. } => (owned, None),
         Retain::Producer { actual, method } => (actual, Some(method)),
-        Retain::Legacy { .. } => unreachable!(),
+        Retain::Legacy { .. } | Retain::NativeStreamOperation { .. } => unreachable!(),
     };
     let value = if matches!(retain, Retain::Header { text: true, .. })
         && native_string_identity_header(actual, ctx)
@@ -290,7 +362,7 @@ fn snapshot(
         Retain::Producer { .. } => {
             receiver_method_call_projection_exact(reference, method.unwrap(), vec![])
         }
-        Retain::Legacy { .. } => unreachable!(),
+        Retain::Legacy { .. } | Retain::NativeStreamOperation { .. } => unreachable!(),
     };
     let nullable = actual.optional_element_type().is_some();
     let copied = if nullable {
@@ -384,6 +456,10 @@ pub(super) fn lower(
 #[cfg(test)]
 #[path = "lower_reference_identity_tests.rs"]
 mod contracts;
+
+#[cfg(test)]
+#[path = "lower_native_stream_identity_tests.rs"]
+mod native_stream_contracts;
 
 #[cfg(test)]
 mod class_identity_contracts {

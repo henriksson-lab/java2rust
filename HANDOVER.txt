@@ -1,3 +1,102 @@
+CURRENT 2026-11-23: GOAL ACTIVE; VERIFIED FIS CHECKPOINT THIS REVISION.
+Use gitlog for commit hash. Previous accepted base1f148cd9d8ac0d017ab840418476d68a32916ad0
+was Character. Full Commons CLI goal remains UNFULFILLED; other corpora backlog.
+Husky is down; all work here uses local offline Cargo/JDK19. No pause requested.
+
+Current evidence .tmp/a846-fis-null-constructor-abi; frozen source3566 rows,
+SOURCE-ROWS SHA5117d960dd98fa521e2fde68507e2f73824b0b68f1a34a430691fbe32b45a037.
+Main non-documentation inputs match this frozen source; docs updated afterward.
+Allrootcontrollers terminal/reaped, source/tool/pin/oracle bookends equal.
+Allimplementation/review agents closed. NoMain/frozen/index guard active.
+
+FRESH FULL27 A846: originaljavac26production+1unchangedoracle PASS/resources0;
+all27 generate/parse, unsupported/stubs0. Rusterrors6, allConverter and exact
+same remaining messages/locations A840/A845;0oracle/Char/TypeHandler errors.
+This removes old TypeHandler133 FIS birth error from accepted A8317.
+Invalid-pattern-files1(vsA8312), reachable-noop-calls3 remain. Whole crate and
+full CLI behavioral acceptance NOT proved. Full receipt full-cli-r1/RESULT.json;
+independent audit audit/FRESH-FULL27-REVIEW.json and REMAINING-SIX-PLAN.txt.
+Translation352.624s/assembly142.024s/Rustcheck10.724s/controller512.30s.
+
+CURRENT A846 maintained FIS31 original/generated PASS507.10s, including stronger
+nullString/nullFile NPE getMessage()==null, wildcard staticMap SOURCE constructor
+callbacks/getter, base/Object aliases, checked casts, Class/identity/equals/hash,
+generic read0, shared close, wrong/null/throwing results, once/order, normalization
+and exact filename-bearing errors. Fresh independentJDK19 original31 and small
+Classboundary alsoPASS. Successful generatedtemp cleaned by maintained harness;
+repeatable source+producers+terminal receipts retained. No generated correction
+used for current pass. A copiedA841 null-projection experiment was DIAGNOSTIC ONLY.
+
+A846 Main --lib --tests guardedPASS88.10s, focusedbuildPASS138.42s, normalopt1
+buildPASS235.27s, currentfocused20/20PASS. This includes actual compiledJava
+Class/FIS direct+constructorSAM String/File null-detail cases, both Object
+transports reused, source/binder/mapped/descriptor negatives and metadata-only
+Class refusal BEFOREnull/primitive returns. Current compiledhost230.43s.
+A844 descriptor/runtime leafPASS53.58s: liveappend/rewrite/truncate/replacement,
+range/EOF/unsigned bytes, aliases/close, wrappers, normalization+messages; its
+IO runtime bytes unchanged inA846. A845 Character63 freshpreservationPASS before
+only the selectedFISconstructorABI/test correction. Other priorNumbers/RNG/CSV
+preservation is historical; no broad fresh sweep implied. Numeric/CSV algorithms
+and non-FIS constructor ABIs unchanged. RUST_MIN_STACK=8388608 throughout.
+
+GENERAL CONTRACTS: FileInputStream uses live localRc descriptor viaInputStream
+operation dispatch; original FIS provider carries correct owner/id/class/hash/
+equals/text. NoDefault/Sync. InputStream itself has no universaloriginalprovider;
+only positive privateFISdispatch with qualifier can recoverFIS. Buffered wrappers
+revoke qualifier but share IO/close. Unknown/revoked originals stayunsupported.
+SOURCE/binder/foreign/backend guards retained; explicitSync rejection before
+outer OR. Simple actualInputStream native localABI; qualifiedFIS physicalFIS.
+Qualifiedopaque JavaIoInputStream adapters remainunreached/unsupported, don't
+expand withoutactualevidence. Binderalpha/producerregistry-strictmerger tests
+remain; mergergrammar unchanged.
+
+Consumers use finite checked FIS/base projections for selected canonicalSOURCE
+results, explicit operationheadercopy for identity, preservingnull until later
+readNPE. Negatedequals reaches Objectdispatch before Rustoperator shortcut;
+receiver+argument finish before nullableinvocation. Class/hash inspect actual
+original owner. Class.isInstance boxes Objectformal arguments and copies legacy/
+canonical lvalues, supports aggregates/ancestry/null/primitive, requires genuine
+Classbirth evenon earlyfalse. RealClass.forName/getConstructor stillbacklog.
+
+FISString/File share FileUnixnormalization; '/dev//null/' opens. Errornormalized
+path(reason) preserves JDKmessage instead of Rust errno suffix; empty,NUL,null
+andpermission/fallback cases tested. Last A845audit found earlyNPE addedmessage
+at constructorSAM beforecorrectruntime. Sharedconstructorplan now makes ONLY
+selectednativeFISString/File RustABI nullable, after SOURCEsignaturepriority;
+actual TypeHandler producer passes Option directly once then localcanonicalJEV.
+A846audit closes that caveat. Do not generalize other constructors without audit.
+
+AUTHENTICATED A846 opt1full pair undernormal-target/debug:
+new-java2rust SHA5e8d5cac130e615f789c41863d80874e746c58002f3bb7a780726d10f75388bc;
+libnew_java2rust.rlib SHAad4e3fc1308d09215effaa28e55d844b62ae9f96f17f617b90aaff4ae57b35c6.
+Exactprofiles/paths normal-r1/ROLES.json. Separate maintainedtestopt0 pair under
+development-target/debug: new-java2rust
+SHA57300a749c4a152e7d4f471411eb2620083ae125321a3ca3f01df9bde4a4c44c;
+deps/libnew_java2rust-dc8c8112cd124c2b.rlib
+SHA1b36c41ef9c5c0606c29b503cffb5516c7ef0a6b62c447a447c984af66a0e417.
+Exactroles fis-parity-r1/RESULT.json. Never assume target/debug or mixpairs;
+giveagents actualpair+hash andverifybookends. Frozen sources unchanged.
+
+NEXT: remaining six actualConverter errors: URL birth/nullableString2,
+Class/reflection2, Paths1, DateSAM1. Use maintained deliverygoal and architecture
+plan and freshA846 audit. Entry-gate everynewfamily withactualoutput+minimal
+whole-path rewrite, not counts. URL A830-url-fis-lookahead/PLAN.txt; Paths
+A826-next-path-audit/PLAN.txt; reflection A829-reflection-lookahead/PLAN.txt.
+Important new reflectionentry .tmp/a845-class-receiver-authority/REFLECTION-ENTRY-GATE.txt:
+26sourcecensus doesnotclosepublicclassnameuniverse; validString/ArrayList/Integer
+must not get fakeCNFE just absentfinite nativeCtorregistry. SourceCtor+finite
+nativeadapters bounded, but dynamicloading/init/execution/causes arelargerdesign.
+Surfaceevidence+cost BEFOREexpandingcampaign; no metadata-onlybirth/fakeabsence.
+No percentagecomplete inferred from6errors. Existing2consecutivebatchrule holds.
+
+Checkpoint report docs/commons-cli-file-input-stream-original-owner-checkpoint.txt.
+Repeatable preparation/translation/oracle runner reused; final fullacceptancerunner
+stillnot delivered. Preserve A663unverifiedcandidate; no promotion byassumption.
+Keep scratch/pins/generated outofcommits. Goalactive; commit verified compiling
+batches at goodpoints; don'tpause unlessuserasks. CURRENT-CLI-DELIVERY scratch
+pointer will beupdated withthischeckpointcommit. Older Character block below
+is history, not latest fullscope orFilebehavior claim.
+
 CURRENT 2026-11-23: GOAL ACTIVE, local work resumed while Husky is down.
 Accepted base HEAD d45ca8a0d433926d234be4fb987353f783c9b706 (File checkpoint).
 Verified Character checkpoint is this revision; see git log for its commit.

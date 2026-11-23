@@ -21,6 +21,7 @@ pub(crate) enum Recipe<'a> {
     },
     DefaultNativeFile(native_file::NativeFileRecipe),
     DefaultNativeCharacter(crate::native_character_original_provider::NativeCharacterRecipe),
+    DefaultNativeFileInputStream(crate::native_file_input_stream_original_provider::NativeFileInputStreamRecipe),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -60,6 +61,14 @@ impl<'a> Recipe<'a> {
                 sync_original: fact.sync_original.as_deref(),
                 number: fact.number.as_ref(),
                 text_kind: TextKind::Utf16Value,
+            },
+            Self::DefaultNativeFileInputStream(_) => Operations {
+                rust_target: "", rust_type_name: "FileInputStream",
+                original: "java_original_reference", identity: "java_reference_identity",
+                equals: "java_object_equals", hash: "java_object_hash_code",
+                text: "java_object_to_string_utf16", class: "java_original_class_name",
+                parents: "java_original_class_parents", sync_original: None,
+                number: None, text_kind: TextKind::Utf16Value,
             },
             Self::DefaultNativeCharacter(_) => Operations {
                 rust_target: "",
@@ -109,11 +118,15 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_character(self) -> bool {
         matches!(self, Self::DefaultNativeCharacter(_))
     }
+    pub(crate) fn is_default_native_file_input_stream(self) -> bool {
+        matches!(self, Self::DefaultNativeFileInputStream(_))
+    }
     pub(crate) fn owner(self) -> &'a str {
         match self {
             Self::External { fact, .. } => &fact.type_name,
             Self::DefaultNativeFile(_) => "java.io.File",
             Self::DefaultNativeCharacter(_) => "java.lang.Character",
+            Self::DefaultNativeFileInputStream(_) => "java.io.FileInputStream",
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -121,6 +134,7 @@ impl<'a> Recipe<'a> {
             Self::External { fact, .. } => format!("{}::{}", fact.rust_target, fact.rust_type_name),
             Self::DefaultNativeFile(_) => "File".into(),
             Self::DefaultNativeCharacter(_) => "JavaBoxedCharacter".into(),
+            Self::DefaultNativeFileInputStream(_) => "FileInputStream".into(),
         }
     }
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -179,6 +193,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }
     if let Some(native) = crate::native_character_original_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativeCharacter(native));
+    }
+    if let Some(native) = crate::native_file_input_stream_original_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeFileInputStream(native));
     }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;

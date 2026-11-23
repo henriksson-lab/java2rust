@@ -3222,6 +3222,12 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
             .push(jdk_constructor_result_fact(owner, 1));
     }
     for owner in ["Class", "JavaClass", "java.lang.Class"] {
+        for method in ["isInstance", "is_instance"] {
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(
+                owner, method, 1, "JavaClass::is_instance",
+                vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))], FacadeSlot::Owned,
+            ));
+        }
         for method in ["isAssignableFrom", "is_assignable_from"] {
             let mut effect = jdk_instance_api_fact(
                 owner,
@@ -15220,38 +15226,7 @@ __JAVA_FILE_RUNTIME__
 
 __JAVA_PATH_ARG_RUNTIME__
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct FileInputStream {
-    stream: InputStream,
-}
-
-impl FileInputStream {
-    pub fn new<P: JavaPathArg>(path: P) -> Result<FileInputStream, JavaException> {
-        let path = path.into_path_value();
-        let bytes = std::fs::read(std::path::Path::new(&path)).map_err(|error| {
-            JavaException::from_display("FileNotFoundException", error)
-        })?;
-        Ok(FileInputStream {
-            stream: InputStream::from_bytes(bytes),
-        })
-    }
-
-    pub fn close(&self) -> Result<(), JavaException> {
-        self.stream.close()
-    }
-}
-
-impl std::fmt::Display for FileInputStream {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "java.io.FileInputStream@0")
-    }
-}
-
-impl From<FileInputStream> for InputStream {
-    fn from(value: FileInputStream) -> InputStream {
-        value.stream
-    }
-}
+__JAVA_FILE_INPUT_STREAM_RUNTIME__
 
 pub trait JavaIntoInputStream {
     fn into_input_stream(self) -> InputStream;
@@ -15294,7 +15269,7 @@ impl std::fmt::Display for BufferedInputStream {
 
 impl From<BufferedInputStream> for InputStream {
     fn from(value: BufferedInputStream) -> InputStream {
-        value.stream
+        value.stream.java_without_native_original_dispatch()
     }
 }
 
@@ -16853,6 +16828,7 @@ pub mod logger {
         .replace("__JAVA_WRITER_RUNTIME__", include_str!("java_io_writer.rs"))
         .replace("__JAVA_FILE_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_file_runtime_support_item(lossless)] }))
         .replace("__JAVA_PATH_ARG_RUNTIME__", include_str!("java_path_arg.rs"))
+        .replace("__JAVA_FILE_INPUT_STREAM_RUNTIME__", include_str!("java_file_input_stream.rs"))
         .replace("__JAVA_FILE_STRING__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_CHARSET_TEXT__", if lossless { "JavaString" } else { "String" })
         .replace("__JAVA_CHARSET_NAME_VALUE__", if lossless { "JavaString::intern_literal(self.object.canonical_name)" } else { "self.object.canonical_name.to_string()" })

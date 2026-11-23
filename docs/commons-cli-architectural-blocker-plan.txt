@@ -1,35 +1,48 @@
-LATEST AUTHENTICATED FULL RESULT (2026-11-23): A831 full27 errors7, unchanged
-from A824 and down from A815/A8239. All26 production + unchanged oracle generate/
-parse, unsupported/stubs0; invalid-pattern-files2, reachable-noop-calls3. All7
-errors production/shared,0oracle. Both TypeHandler Character branches remain closed.
-Remaining: URL birth/nullable String2, FileInputStream birth1, Class/reflection2,
-Paths1, Date SAM1. Whole generated crate compilation and full parity UNFULFILLED.
-Frozen3549 rows81e7bcdeceb59531ad1d77b40d01b373f6ab7da92d28f05939c08975a31cc31b.
-CLI78ef08c86f848bc620745dd32d6a5711aa36f1a7454df45ece4ecf1de7dd18fb.
-Regular rlib9d5dd2e79f4c0331afc221a9a3d977c44fa4f10faa4ae01df00db735841f9272.
-Exact artifact roles: .tmp/a831-character-null-completion/normal-r1/ROLES.json.
-Fresh full result/guards: full-cli-r1/RESULT.json and audit/FRESH-FULL27-REVIEW.json.
-Original javac26+1 PASS, resources0; translation363.107s, assembly119.280s.
-All source/tool/pin/producer bookends and child reaping PASS.
+LATEST AUTHENTICATED FULL RESULT (2026-11-23): A846 full27 errors6,
+all production/shared Converter errors,0oracle. This removes TypeHandler's FIS
+birth failure from accepted A831's7; allremaining6 match A840/A845. Full Rust
+compilation and full CLI parity remain UNFULFILLED, not a percentage complete.
+All26 production +unchanged oracle generate/parse; originaljavacPASS, resources0;
+unsupported/stubs0, invalid-pattern-files1, reachable-noop-calls3.
 
-Character checkpoint: original/generated63 PASS, current focused12 PASS,
-Main check --lib --tests PASS; previous A830 broader Character64 PASS. Current
-SOURCE/Numbers/CSV7hosts9tests PASS. The6 existing analysis-suite failures reproduce
-identically on A827; do not claim the entire suite green. Details in
-docs/commons-cli-character-original-owner-checkpoint.txt.
+Frozen3566 source rows SHA256:
+5117d960dd98fa521e2fde68507e2f73824b0b68f1a34a430691fbe32b45a037
+Normal CLI5e8d5cac130e615f789c41863d80874e746c58002f3bb7a780726d10f75388bc.
+Regular rlibad4e3fc1308d09215effaa28e55d844b62ae9f96f17f617b90aaff4ae57b35c6.
+Exact artifacts/profiles: .tmp/a846-fis-null-constructor-abi/normal-r1/ROLES.json.
+Fresh full/guards: full-cli-r1/RESULT.json and audit/FRESH-FULL27-REVIEW.json.
+Translation352.624s, assembly142.024s, Rustcheck10.724s. Bookends/reaping PASS.
 
-Next batch selection: FileInputStream is bounded by the existing stream-dispatch
-seam, but must use a live descriptor and truthful original/base owner adapters.
-Independent JDK19 oracle: .tmp/a831-fis-original-oracle/PLAN.txt. Eager snapshots
-fail append/rewrite/truncate after open; alias close/position/class/identity must
-remain shared; reject directories at construction with FileNotFoundException.
-Reflection needs a separate loader/init/public-constructor design; metadata-only
-Class.forName is insufficient (.tmp/a829-reflection-lookahead/PLAN.txt).
-URL/FIS full-path audit: .tmp/a830-url-fis-lookahead/PLAN.txt. Paths needs logical
-interface/concrete runtime-Class split (.tmp/a826-next-path-audit/PLAN.txt).
-These are plans, not delivered support. A new batch must improve an actual CLI
-gate; preserve the goal's two-consecutive-batches reassessment rule.
-The older checkpoint evidence below is historical relative to A831.
+Verified FIS checkpoint: docs/commons-cli-file-input-stream-original-owner-checkpoint.txt.
+Current original/generated31 PASS includes constructor callbacks, owner/base/
+Object aliases, casts, generic reads, null/exception details, normalization and
+mutable descriptor state. Current focused20 PASS and MaincheckPASS. Shared
+constructor ABI now passes optional paths to the real runtime; the actual
+TypeHandler producer has no premature generic NPE. No Java pin/generated body
+correction is used. Character63 preservation A845 PASS predates only the selected
+FIS constructor argument correction; other broader preservation is historical.
+
+Remaining six actual failures: URL birth/nullable String2, Class/reflection2,
+Paths1, Date SAM1. The URL/Paths/Date representative rewrite plans remain entry
+inputs, not delivered support. Audit each actual boundary before repairing it:
+A846/audit/REMAINING-SIX-PLAN.txt; URL A830-url-fis-lookahead/PLAN.txt;
+Paths A826-next-path-audit/PLAN.txt; reflection A829-reflection-lookahead/PLAN.txt.
+
+Reflection entry gate now has independent lookahead:
+.tmp/a845-class-receiver-authority/REFLECTION-ENTRY-GATE.txt.
+Class.forName and object conversion accept public arbitrary class-name strings.
+The26-file static dependency census does not prove that universe closed. A valid
+JDK class such as java.lang.String/java.util.ArrayList cannot be reported missing
+because a native constructor catalogue lacks it; Integer must load then fail
+public noarg lookup, and upstream tests also use a SOURCE caller and Date.
+A typed SOURCE/Class constructor bridge is bounded; genuine loader availability,
+class initialization, public constructor metadata/execution and wrapped causes
+are a larger contract. Surface the runtime-universe/design boundary and cost
+before expanding this campaign. Do not repair the two diagnostics by inventing
+metadata-only births or fake ClassNotFoundException defaults. The goal's existing
+acceptance and two-consecutive-batches reassessment rule remain unchanged.
+
+The checkpoint evidence below is historical relative to A846.
 
 Apache Commons CLI delivery: maintained architectural blocker plan (2026-11-19)
 

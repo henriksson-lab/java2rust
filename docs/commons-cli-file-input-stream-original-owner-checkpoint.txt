@@ -1,0 +1,124 @@
+Apache Commons CLI: FileInputStream and Class consumer checkpoint, 2026-11-23
+
+Status: verified FIS behavior; whole CLI delivery remains incomplete.
+Base commit: 1f148cd9d8ac0d017ab840418476d68a32916ad0 (Character).
+This is a general translator/runtime checkpoint, not full CLI acceptance.
+
+Implemented contracts
+
+FileInputStream owns a live local descriptor through the existing InputStream
+operation dispatcher. Copies and base/Object views retain its original owner,
+position, close state, identity, Class and Object operations. Appends, rewrites,
+truncation and pathname replacement after open are observed through the held
+descriptor. Construction rejects directories and preserves checked IO failures.
+String and File arguments share File's Unix normalization. Constructor failures
+include the normalized filename and OS reason; null and NUL preserve their
+separate Java exceptions. The selected native constructor ABI accepts nullable
+String/File carriers so the runtime produces the NPE, including its absent
+message. SOURCE signatures and replacement backends retain their own ABI.
+
+The original provider is finite. Only the genuine descriptor-backed FIS can
+recover an owning FIS from a native InputStream view. InputStream has no blanket
+original provider or identity trait. Buffered wrappers revoke original-dispatch
+qualification while preserving IO and close sharing. Unknown streams and positive
+subtypes without adapters remain unsupported, rather than being mislabeled FIS.
+The descriptor is local, not Send/Sync; contract validation rejects Sync storage.
+SOURCE names, lexical binders, foreign aliases and replaced backends cannot
+inherit native authority. FIS and InputStream binders retain alpha equivalence.
+
+Consumers complete selected canonical SOURCE results through checked FIS/base
+projections before dereferencing them. Reference casts preserve null; reads own
+the later NPE. Stream identity snapshots explicitly copy the actual operation
+header before evaluating the peer. Native equals, including negated calls, uses
+Object dispatch with receiver/argument evaluation before nullable invocation.
+Class and hash operations inspect the original owner, not a delegating wrapper.
+
+Class.isInstance uses genuine Class birth and runtime ancestry, including arrays,
+null and primitive targets. Its selected Object formal boxes String/primitive
+arguments and retains legacy/canonical Object references without consuming live
+locals. Conditional Class receivers use the existing aggregate join. Metadata-
+only Class lookup tokens cannot bypass authority checks through early false
+returns; implementing real loading/initialization remains separate work.
+
+Verification and provenance
+
+Frozen source: .tmp/a846-fis-null-constructor-abi/source (3566 rows).
+SOURCE-ROWS.json SHA256:
+5117d960dd98fa521e2fde68507e2f73824b0b68f1a34a430691fbe32b45a037
+
+Full-corpus opt1 CLI SHA256:
+5e8d5cac130e615f789c41863d80874e746c58002f3bb7a780726d10f75388bc
+Regular rlib SHA256:
+ad4e3fc1308d09215effaa28e55d844b62ae9f96f17f617b90aaff4ae57b35c6
+Exact paths/profiles: normal-r1/ROLES.json.
+
+Maintained integration opt0 CLI SHA256:
+57300a749c4a152e7d4f471411eb2620083ae125321a3ca3f01df9bde4a4c44c
+Regular rlib SHA256:
+1b36c41ef9c5c0606c29b503cffb5516c7ef0a6b62c447a447c984af66a0e417
+Exact paths/profiles: fis-parity-r1/RESULT.json. These are separate producers;
+never conflate normal CLI and integration API roles or assume target/debug.
+
+A846 Main cargo check --offline --locked --lib --tests PASS88.10s with input,
+tracked-set and HEAD guards; focused build PASS138.42s; opt1 build PASS235.27s.
+Current focused20/20 PASS: native String/File constructor ABI and negatives,
+SOURCE constructor references, finite casts/receivers, once/order/null completion,
+legacy/canonical lvalue retention, Class ancestry and metadata-only refusal.
+The compiled Class host executes actual translated direct and SOURCE constructor
+calls and checks absent NPE messages for both overloads, plus normalization and
+filename-bearing errors. Independent JDK19 execution agrees (original-class-
+boundary). A844 descriptor leaf PASS53.58s covers live mutations, IO range/EOF,
+unsigned bytes, close/alias state, both overloads, wrapper negatives and messages;
+its IO runtime bytes remain unchanged in A846.
+
+Maintained tests/native_file_input_stream_original_contracts.rs PASS507.10s.
+The unchanged source within that frozen run passes independent JDK19 javac/java,
+full generation/assembly/Rust compilation and execution of the 31-check probe.
+It covers production-shaped static wildcard converter registration/getter,
+constructor SAMs, direct String/File constructors, base/Object aliases and casts,
+Class/identity/equals/hash, generic reads, close, wrong-type/null/throwing callback
+results, exactly-once effects, normalization and exact exception details.
+Successful temporary generated crates are cleaned by the maintained test harness;
+source, authenticated producers, environment, terminal receipt and repeatable test
+remain available. No generated correction was used for this pass.
+
+A845 original/generated Character63 preservation PASS on the immediately preceding
+source; A846 changes only the selected FIS constructor argument ABI and its tests.
+That guard declines Character and other constructor families. Shared runtime/Class
+contracts are rerun in A846's compiled host. Earlier Numbers/RNG/CSV measurements
+remain historical; their algorithms and argument ABIs are unchanged in this batch.
+Do not relabel these as a fresh full preservation sweep.
+
+RUST_MIN_STACK=8388608 throughout. Source, producer, oracle and Java pin bookends
+and child reaping pass. Earlier failed receipts are retained, including the A845
+null-message gap and its now-closed production producer path. A copied A841 null
+projection experiment was diagnostic only; it is not delivery or parity evidence.
+
+Fresh full CLI and remaining scope
+
+A846 full27 independently compiles original Java (26 production +1 oracle,
+resources0). All27 generate/parse; unsupported constructs and stubbed constants0.
+Rust compilation has6 errors, exactly the same remaining Converter errors as
+A840/A845, and no oracle/Character/TypeHandler error. This improves on accepted
+A831's7 by removing the FIS production birth failure. Invalid-pattern-files1
+(previous2); reachable no-op calls3 remain. These gates are distinct.
+Translation352.624s, assembly142.024s, Rust check10.724s; controller512.30s.
+Evidence: full-cli-r1/RESULT.json and audit/FRESH-FULL27-REVIEW.json.
+Independent actual-body audit confirms TypeHandler's FIS constructor receives its
+optional argument once, with no premature generic NPE, then packs the original
+local owner into the canonical SOURCE return domain.
+
+Remaining errors: URL birth/nullable String2, Class/reflection2, Paths1, Date SAM1.
+Whole Rust compilation, complete CLI behavioral parity and zero invalid/no-op
+acceptance remain open. The current pinned preparation/translation/oracle runner
+is reused; final delivery acceptance infrastructure is not declared complete.
+
+Scope limitations: this is not all-JDK IO support. Qualified opaque InputStream,
+other stream owners and generic SOURCE receiver read(byte[])/read(byte[],off,len)
+recovery remain outside this finite consumer path; direct runtime byte reads are
+tested. Host locale and rare native-path/error conditions have no new broad
+portability claim. Dynamic Class.forName/public constructors need real loader,
+initialization, exception and execution contracts. A static source census does
+not close the public class-name universe; a finite registry must not fabricate
+ClassNotFoundException for valid unsupported JDK classes. Reassess that entry
+boundary before expanding the reflection campaign.

@@ -2339,6 +2339,11 @@ fn representation_for_strategy_with_external_final_facade_policy(
     provenance: FactProvenance,
     facts: &EffectiveFacts<'_>,
 ) -> ObjectRepresentation {
+    if facts.native_file_input_stream_reference_carrier(&JavaType::Named {
+        name: type_name.to_string(), args: Vec::new(),
+    }) || facts.native_input_stream_reference_environment(&JavaType::Named {
+        name: type_name.to_string(), args: Vec::new(),
+    }) { return ObjectRepresentation::ConcreteStruct; }
     if facts.native_number_reference_carrier(&JavaType::Named {
         name: type_name.to_string(), args: Vec::new(),
     }) || facts.native_boxed_number_primitive(&JavaType::Named {

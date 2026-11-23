@@ -136,6 +136,8 @@ fn java_runtime_class_closed_native_ancestors(name: &str) -> Option<&'static [&'
     match name {
         "java.lang.String" => Some(&[/* CLOSED_NATIVE_STRING_ANCESTORS */]),
         "java.io.File" => Some(&["java.lang.Object", "java.io.Serializable", "java.lang.Comparable"]),
+        "java.io.InputStream" => Some(&["java.lang.Object", "java.io.Closeable", "java.lang.AutoCloseable"]),
+        "java.io.FileInputStream" => Some(&["java.lang.Object", "java.io.InputStream", "java.io.Closeable", "java.lang.AutoCloseable"]),
         "java.lang.Character" => Some(&["java.lang.Object", "java.io.Serializable", "java.lang.Comparable", "java.lang.constant.Constable"]),
         _ => None,
     }

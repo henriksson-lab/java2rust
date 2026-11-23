@@ -236,6 +236,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Short", "java.lang.Integer", "java.lang.Long", "java.lang.Float",
         "java.lang.Double", "java.lang.Character", "java.lang.Void",
         "java.math.BigInteger", "java.math.BigDecimal", "java.io.File",
+        "java.io.InputStream", "java.io.FileInputStream",
     ] { interface_kinds.insert(name.to_string(), false); }
     // This existing finite catalogue names actual native exception CLASSES
     // (and Object). It is not a spelling-based superclass/member inference.

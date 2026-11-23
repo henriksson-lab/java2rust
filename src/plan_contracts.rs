@@ -469,6 +469,13 @@ impl<'a> ResolvedNativeContracts<'a> {
             ).is_some_and(|child| {
                     let child = crate::types::optional_element_type(&child).unwrap_or(child);
                     let effective = crate::effective_facts::EffectiveFacts::new(self.facts);
+                    // These two local operation headers retain Rc-backed
+                    // state. Domain evidence cannot grant thread safety,
+                    // even if another outer-carrier rule also recognizes it.
+                    if required.placement.sync()
+                        && (effective.native_file_input_stream_reference_carrier(&child)
+                            || effective.native_input_stream_reference_environment(&child))
+                    { return false; }
                     crate::slot_render::native_allocation_has_outer_carrier(&child, &effective)
                         // Class owns an immutable Arc-backed original header.
                         // Incoming Object-domain shared/interior/sync bits

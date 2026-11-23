@@ -38,6 +38,12 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
             owners.insert(recipe.owner().into(), recipe);
         }
     }
+    let file_input = JavaType::Named { name: "java.io.FileInputStream".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&file_input, &env, facts) {
+        if recipe.is_default_native_file_input_stream() {
+            owners.insert(recipe.owner().into(), recipe);
+        }
+    }
     let mut physical = BTreeMap::<String, BTreeSet<String>>::new();
     for recipe in owners.values() {
         physical
@@ -56,7 +62,8 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
 pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) -> Vec<Recipe<'_>> {
     inventory(facts)
         .into_iter()
-        .filter(|recipe| platform_facades || !recipe.is_default_native_file())
+        .filter(|recipe| platform_facades || !(recipe.is_default_native_file()
+            || recipe.is_default_native_file_input_stream()))
         .collect()
 }
 
@@ -95,6 +102,15 @@ pub(crate) fn factory_path(
 pub(crate) fn checked_cast_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
     factory_path(recipe, facts, false).map(|_| format!("{}_cast", stem(recipe)))
 }
+/// A finite base-view cast requires both the actual native base ABI and the
+/// selected descriptor-backed original provider. It is not a base provider.
+pub(crate) fn native_input_stream_cast_path(facts: &FactSet) -> Option<&'static str> {
+    let base = JavaType::Named { name: "InputStream".into(), args: vec![] };
+    (crate::native_stream_reference_plan::selected_base(&base, &TypeEnv::default(), facts)
+        && inventory(facts).iter().any(|recipe| recipe.is_default_native_file_input_stream()))
+        .then_some("__java_native_input_stream_cast")
+}
+
 pub(crate) fn text_path(recipe: Recipe<'_>, facts: &FactSet) -> Option<String> {
     factory_path(recipe, facts, false).map(|_| format!("{}_text", stem(recipe)))
 }
@@ -133,6 +149,22 @@ pub(crate) fn registries(facts: &FactSet, platform_facades: bool) -> Registries 
         out.checked_text.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return Some(Ok(Some({stem}_text(value)))); }}"));
         out.equals.push_str(&format!("\n    if let Some(value) = left.downcast_ref::<{ty}>() {{ return JavaObjectEqualsDispatch::Ready({stem}_equals(value,right)); }}"));
         out.hash.push_str(&format!("\n    if let Some(value) = value.downcast_ref::<{ty}>() {{ return JavaHashCode::java_hash_code_result(value); }}"));
+        if recipe.is_default_native_file_input_stream() {
+            // A finite original-owner adapter, not an InputStream provider.
+            // Unrelated dispatches retain their existing fallback.
+            let arm = |source: &str, body: &str| format!(
+                "\n    if let Some(value) = {source}.downcast_ref::<InputStream>() {{ if let Some(original) = value.java_file_input_stream_original() {{ {body} }} }}"
+            );
+            out.local_header.push_str(&arm("value", &format!("return Some({stem}_local(original));")));
+            out.clone.push_str(&arm("value", &format!("return Box::new({stem}_local(original));")));
+            out.class.push_str(&arm("value", &format!("return Some({stem}_class(&original));")));
+            out.text.push_str(&arm("value", &format!("return {stem}_text(&original);")));
+            out.checked_text.push_str(&arm("value", &format!("return Some(Ok(Some({stem}_text(&original))));")));
+            out.optional_identity.push_str(&arm("value", "return Some(original.java_reference_identity());"));
+            out.identity.push_str(&arm("self", "return original.java_reference_identity();"));
+            out.equals.push_str(&arm("left", &format!("return JavaObjectEqualsDispatch::Ready({stem}_equals(&original,right));")));
+            out.hash.push_str(&arm("value", "return Ok(original.java_object_hash_code());"));
+        }
     }
     out
 }
@@ -145,15 +177,50 @@ pub(crate) fn support_items(facts: &FactSet, platform_facades: bool) -> Vec<Rust
             if platform_facades && recipe.is_default_native_character() {
                 text.push_str("\nimpl JavaPrintValue for JavaBoxedCharacter { fn java_print_value(&self)->JavaUtf16 { JavaUtf16::from_units(self.java_object_to_string_utf16()) } }\n");
             }
+            if platform_facades && recipe.is_default_native_file_input_stream()
+                && native_input_stream_cast_path(facts).is_some()
+            {
+                text.push_str(&native_input_stream_cast_support(recipe));
+            }
             RustItem::Raw(text)
         })
         .collect()
+}
+
+fn native_input_stream_cast_support(recipe: Recipe<'_>) -> String {
+    let checked_fis = format!("{}_cast", stem(recipe));
+    format!(r#"
+/// Recover a real native operation view; unrelated positive subtypes still
+/// require their own base adapter and never become fabricated InputStreams.
+pub fn __java_native_input_stream_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<InputStream,JavaException> {{
+    if let Some(base)=java_erased_object_downcast_ref::<InputStream,B>(value) {{
+        return Ok(base.clone());
+    }}
+    if java_erased_object_downcast_ref::<FileInputStream,B>(value).is_some() {{
+        return {checked_fis}(value).map(std::convert::Into::<InputStream>::into);
+    }}
+    let actual=java_erased_any_class_known(value.java_erased_object_borrow())
+        .unwrap_or_else(||panic!("unsupported native InputStream cast: original runtime Class is unknown"));
+    let subtype=java_runtime_class_is_assignable("java.io.InputStream",&actual.get_name())
+        .unwrap_or_else(|error|panic!("unsupported native InputStream cast: incomplete runtime Class ancestry: {{:?}}",error));
+    if !subtype {{
+        return Err(JavaException::new("ClassCastException",format!("cannot cast {{}} to java.io.InputStream",actual.get_name())));
+    }}
+    panic!("unsupported native InputStream cast: positive subtype has no original base adapter")
+}}
+"#)
 }
 fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     let ty = recipe.physical_owner();
     let stem = stem(recipe);
     let op = recipe.operations();
     let owner = format!("{:?}", recipe.owner());
+    let base_cast = if recipe.is_default_native_file_input_stream() {
+        "if let Some(original)=java_erased_object_downcast_ref::<InputStream,B>(value).and_then(InputStream::java_file_input_stream_original) { return Ok(original); }"
+    } else { "" };
+    let base_equals = if recipe.is_default_native_file_input_stream() {
+        "if let Some(base)=other.downcast_ref::<InputStream>().and_then(InputStream::java_file_input_stream_original) { return Ok(original.java_object_equals(Some(&base))); }"
+    } else { "" };
     let text = if facts.java_string_identity_representation {
         "JavaString::from_units(units)"
     } else {
@@ -196,6 +263,7 @@ pub fn {stem}_cast<B:JavaErasedObjectBorrow+?Sized>(value:&B)->Result<{ty},JavaE
         let _class={stem}_class(original);
         return Ok(original.{original}());
     }}
+    {base_cast}
     let actual=java_erased_any_class_known(value.java_erased_object_borrow())
         .unwrap_or_else(||panic!("unsupported provider cast: original runtime Class is unknown"));
     let subtype=java_runtime_class_is_assignable({owner},&actual.get_name())
@@ -214,6 +282,7 @@ fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,
         break;
     }}
     if let Some(other)=other.downcast_ref::<{ty}>() {{ return Ok(original.{equals}(Some(other))); }}
+    {base_equals}
     // A failed Rust downcast is neither Java null nor a closed subtype test.
     if let Some(class)=java_erased_any_class_known(other) {{
         if !java_runtime_class_is_assignable({owner}, &class.get_name())? {{ return Ok(false); }}

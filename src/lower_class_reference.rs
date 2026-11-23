@@ -837,3 +837,127 @@ class ClassAggregateProbe {
         );
     }
 }
+
+fn is_instance_receiver<'e>(expr: &'e Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<&'e Expr> {
+    use crate::facts::{FacadeSlot, FactProvenance, ReceiverAbi, ResultAbi};
+    let Expr::Call { receiver:Some(receiver), name, args, resolved, type_args, .. }=expr else{return None;};
+    if !matches!(name.as_str(),"isInstance"|"is_instance") || args.len()!=1 || !type_args.is_empty(){return None;}
+    value(&read_shape(receiver,env,ctx,&ExprRefinements::default()),env,ctx)?;
+    let object=JavaType::Named{name:"java.lang.Object".into(),args:vec![]};
+    if !native_object_erasure_uses_default_backend(&object,ctx)
+        || java_type_is_in_scope_type_parameter(&object,ctx)
+        || !source_producer_object_calls::native_provider("java.lang.Class",name,&[object.clone()],ctx)
+    {return None;}
+    let abi=ctx.facts.facade_abi_for_external_call("java.lang.Class",name,1,&[object.clone()])?;
+    if abi.provenance!=FactProvenance::BuiltinExternalModel || abi.rust_path!="JavaClass::is_instance"
+        || abi.receiver!=ReceiverAbi::BorrowedSelf || abi.result!=ResultAbi::Plain
+        || abi.args!=vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned))]
+        || abi.return_slot!=FacadeSlot::Owned || abi.borrow_source.is_some() || abi.borrowed_return_recovery.is_some()
+    {return None;}
+    if let Some(call)=resolved {
+        if !call.invocation_is_consistent() || call.kind!=crate::java_ir::CallKind::Instance
+            || !matches!(call.declaring_type.as_str(),"Class"|"java.lang.Class")
+            || crate::call_plan::java_type_owner_is_parsed_source(&call.declaring_type,env.type_env(),ctx.facts)
+            || call.return_type!=JavaType::Primitive(PrimitiveType::Boolean)
+            || call.arg_target_types.len()!=1
+            || !native_object_erasure_uses_default_backend(&call.arg_target_types[0],ctx)
+        {return None;}
+        if let Some(invocation)=call.invocation.as_deref() {
+            if !matches!(invocation.declaration.java_name.as_str(),"isInstance"|"is_instance")
+                || !invocation.declaration.type_params.is_empty()
+                || invocation.declaration.declared_params.len()!=1
+                || invocation.declaration.declared_params[0].is_varargs
+                || !native_object_erasure_uses_default_backend(&invocation.declaration.declared_params[0].ty,ctx)
+            {return None;}
+        }
+    }
+    Some(receiver)
+}
+
+pub(super) fn is_instance_shape(expr:&Expr,env:&ShapeEnv,ctx:LowerCtx)->Option<RustSlotShape>{
+    is_instance_receiver(expr,env,ctx)?;
+    Some(value_shape(JavaType::Primitive(PrimitiveType::Boolean)))
+}
+
+/// The argument is Java Object even when its source expression is a String,
+/// primitive or generic producer. Finish boxing/original-header erasure before
+/// invoking the metadata operation. Optional ownership alone is not erasure.
+pub(super) fn lower_is_instance(
+    expr:&Expr,env:&ShapeEnv,ctx:LowerCtx,refinements:&ExprRefinements,
+)->Option<(RustExpr,RustSlotShape)>{
+    let receiver=is_instance_receiver(expr,env,ctx)?;
+    let Expr::Call{args,..}=expr else{unreachable!()};
+    let source=read_shape(receiver,env,ctx,refinements);
+    let mut receiver_target=source.clone();
+    receiver_target.ownership=OwnershipShape::Owned;
+    receiver_target.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    let receiver_value=if compositional(receiver) {
+        let value=lower_expr_for_slot_with_refinements(receiver,env,argument_slot(receiver_target),ctx,refinements);
+        apply_result_propagation_policy_from_ctx(value,receiver,env,ctx)
+    } else { lower_for_slot(receiver,env,&argument_slot(receiver_target),ctx,refinements)? };
+    let receiver_name=env.fresh_local_name("__java_class_instance_receiver");
+    let argument_name=env.fresh_local_name("__java_class_instance_argument");
+    let mut object=projected_storage_shape_for_java_type(ctx.representations,
+        crate::types::nullable_java_type(JavaType::Named{name:"java.lang.Object".into(),args:vec![]}));
+    object.ownership=OwnershipShape::Owned;object.borrow_target=crate::slot_shape::BorrowTarget::Carrier;
+    object.dispatch=DispatchShape::Concrete;object.view=ViewShape::Native;
+    // A declared Object producer can still use the established legacy Any
+    // transport. Metadata accepts that transport directly; asking coercion to
+    // turn it into a canonical owner would invent a missing birth receipt.
+    // Concrete String/primitive arguments still finish their normal Object birth.
+    let argument_actual=read_shape(&args[0],env,ctx,refinements);
+    let legacy_argument=legacy_object(&argument_actual,ctx);
+    if legacy_argument {
+        object.erased_reference_storage=Default::default();
+    } else { object.erased_reference_storage.require_canonical_at(&[]); }
+    if !object_destination(&object,ctx){return None;}
+    let argument=if matches!(&args[0],Expr::Literal(Literal::Null)) {
+        // Java null has no header to retain. The explicit nullable Object
+        // declaration below supplies its physical type without boxing None.
+        RustExpr::Var("None".into())
+    } else if legacy_argument {
+        // Object metadata inspection must not consume a live Box/Option local.
+        // Complete the actual producer once, then clone its existing retained
+        // transport through the established runtime inventory. No canonical
+        // birth is inferred from an arbitrary Any payload here.
+        let value=lower_expr_with_refinements(&args[0],env,ctx,refinements);
+        let value=apply_result_propagation_policy_from_ctx(value,&args[0],env,ctx);
+        if let Some(element)=argument_actual.optional_element_type() {
+            let borrowed=optional_element_borrow_lowered_expr_with_ctx(
+                value,&argument_actual,element,OwnershipShape::SharedBorrow,ctx)?;
+            receiver_method_call_projection_exact(borrowed.into_expr(),"map",vec![single_untyped_closure_expr(
+                "__java_instance_argument_original",
+                crate::coercion::clone_erased_object_ref_once(RustExpr::shaped(
+                    RustExprShape::Borrowed,RustExpr::Var("__java_instance_argument_original".into()))),
+            )])
+        } else {
+            let borrowed=match argument_actual.ownership {
+                OwnershipShape::SharedBorrow|OwnershipShape::MutableBorrow=>value,
+                _=>force_shared_borrow_projection(value),
+            };
+            option_some_projection(crate::coercion::clone_erased_object_ref_once(
+                RustExpr::shaped(RustExprShape::Borrowed,borrowed)))
+        }
+    } else if crate::erased_reference_storage::canonical_header_slot(&argument_actual,ctx.facts) {
+        // Existing canonical references cross an owned argument boundary with
+        // the ordinary liveness-aware header copy. Fresh String/primitive
+        // births keep their separate, established materialization path below.
+        let value=lower_canonical_owned_argument_boundary(&args[0],&object,env,ctx)?;
+        apply_result_propagation_policy_from_ctx(value,&args[0],env,ctx)
+    } else {
+        let value=lower_expr_for_slot_with_refinements(&args[0],env,argument_slot(object.clone()),ctx,refinements);
+        apply_result_propagation_policy_from_ctx(value,&args[0],env,ctx)
+    };
+    let receiver=if source.optional_element_type().is_some(){
+        unwrap_required_java_value(RustExpr::Var(receiver_name.clone()),ctx)
+    }else{RustExpr::Var(receiver_name.clone())};
+    let call=receiver_method_call_projection_exact(receiver,"is_instance",vec![RustExpr::Var(argument_name.clone())]);
+    let actual=value_shape(JavaType::Primitive(PrimitiveType::Boolean));
+    let value=RustExpr::Block{stmts:vec![
+        ordered_assignment_let_stmt(&receiver_name,receiver_value),
+        RustStmt::Let{mutable:false,name:argument_name,
+            ty:Some(rust_type_for_slot_with_facts_and_representations(&object,ctx.facts,ctx.representations)),
+            value:Some(argument)},
+    ],tail:Some(Box::new(call))};
+    Some((RustExpr::shaped_as(RustExprShape::ResultPropagated,Some(actual.clone()),value),actual))
+}

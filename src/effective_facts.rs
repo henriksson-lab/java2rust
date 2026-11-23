@@ -730,13 +730,14 @@ impl<'a> EffectiveFacts<'a> {
             || self.native_boxed_character(java_ty) {
             return true;
         }
+        if self.native_input_stream_reference_environment(&ty) { return true; }
         // The immutable File wrapper retains a real original Arc. Its finite
         // current provider receipt, not its spelling or arbitrary Rust Clone,
         // permits reference alias copies; lowering replays lexical slot proof.
-        if matches!(name, "File" | "java.io.File")
+        if matches!(name, "File" | "java.io.File" | "FileInputStream" | "java.io.FileInputStream")
             && crate::external_original_reference_provider::selected(
                 &ty, &crate::types::TypeEnv::default(), self.facts,
-            ).is_some_and(|recipe| recipe.is_default_native_file()) {
+            ).is_some_and(|recipe| recipe.is_default_native_file() || recipe.is_default_native_file_input_stream()) {
             return true;
         }
         capability_type_name(&ty).is_some_and(|name| {
@@ -744,6 +745,45 @@ impl<'a> EffectiveFacts<'a> {
                 .contains(&crate::stdlib::canonical_external_receiver_type_key(name).as_str())
                 && self.allows_platform_hierarchy_fallback(name)
         })
+    }
+
+    /// The selected FIS is a local descriptor-owning header, including when
+    /// Java spells its class with a fully qualified name. No base-stream or
+    /// SOURCE owner acquires this physical ABI from its leaf name.
+    pub(crate) fn native_file_input_stream_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::without_nullable(java_ty);
+        matches!(ty, JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "FileInputStream" | "java.io.FileInputStream"))
+            && crate::external_original_reference_provider::selected(
+                ty, &crate::types::TypeEnv::default(), self.facts,
+            ).is_some_and(|recipe| recipe.is_default_native_file_input_stream())
+    }
+
+    /// The actual local InputStream operation view retains Rc-backed byte or
+    /// dispatch state. This proves alias retention, not an Object provider or
+    /// a runtime Class. The old qualified opaque facade is a different ABI.
+    pub(crate) fn native_input_stream_reference_environment(&self, java_ty: &JavaType) -> bool {
+        use crate::facts::{FacadeSlot, FactProvenance, ReceiverAbi, ResultAbi};
+        let ty = crate::types::without_nullable(java_ty);
+        if !matches!(ty, JavaType::Named { name, args } if name == "InputStream" && args.is_empty())
+            || self.parsed_source_controls_native_carrier(ty)
+        { return false; }
+        for owner in ["InputStream", "java.io.InputStream"] {
+            if !self.allows_platform_hierarchy_fallback(owner)
+                || crate::native_jdk_string::replacement_backend_selected(owner, self)
+                || self.facts.hierarchy_overrides.iter().any(|row|
+                    crate::facts::external_type_name_matches(&row.type_name, owner)
+                        && row.provenance != FactProvenance::BuiltinExternalModel)
+            { return false; }
+            let Some(abi) = self.facts.facade_abi_for_external_call(owner, "read", 0, &[]) else { return false; };
+            if abi.provenance != FactProvenance::BuiltinExternalModel
+                || abi.rust_path != "InputStream::read_0" || abi.receiver != ReceiverAbi::BorrowedSelf
+                || !abi.args.is_empty() || abi.return_slot != FacadeSlot::Owned
+                || abi.result != ResultAbi::ResultWrapped
+                || abi.borrow_source.is_some() || abi.borrowed_return_recovery.is_some()
+            { return false; }
+        }
+        true
     }
 
     /// Object's domain describes its erased reference header, not an outer
@@ -1149,6 +1189,10 @@ impl<'a> EffectiveFacts<'a> {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "native_input_stream_environment_tests.rs"]
+mod native_input_stream_environment_contracts;
 
 fn effective_fact_max_by_precedence<T>(
     left: Option<EffectiveFact<T>>,

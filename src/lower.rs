@@ -1,3 +1,8 @@
+#[path = "lower_native_stream.rs"]
+mod native_stream;
+#[cfg(test)]
+#[path = "lower_native_stream_consumer_tests.rs"]
+mod native_stream_consumer_contracts;
 #[path = "lower_native_character.rs"]
 mod native_character;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -39844,6 +39849,8 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_string_substring_call(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = lower_native_string_comparison(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_index(expr, env, ctx) { return value; }
+    if let Some((value, _)) = class_reference::lower_is_instance(expr, env, ctx, refinements) { return value; }
+    if let Some((value, _)) = native_stream::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_character::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_file::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_to_string(expr, env, ctx) { return value; }
@@ -42411,6 +42418,7 @@ fn lower_cast_expr_variant_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, _)) = native_stream::lower_cast(expr, env, ctx, refinements) { return value; }
     if let Expr::Cast { ty, expr: source } = expr {
         if let Some((value, _)) = source_object_clone::cast(ty, source, env, ctx) { return value; }
         if let Some((value, _)) = class_reference::lower_cast(ty, source, env, ctx, refinements) { return value; }
@@ -47866,8 +47874,16 @@ fn lower_binary_expr(
         // peer still requires numeric unboxing. Use actual read carriers here:
         // List/array/cast reads can publish a more precise header than the
         // compatibility numeric operand inference used above.
+        if let Some(value) = native_stream::lower_null_comparison(op, left, right, env, ctx, refinements) { return value; }
         let left_actual = physical_call_value_shape(left, env, ctx);
         let right_actual = physical_call_value_shape(right, env, ctx);
+        if native_stream::physical_base_header(&left_actual, env, ctx)
+            || native_stream::physical_base_header(&right_actual, env, ctx)
+        {
+            return reference_identity::lower(op, left, right, env, ctx, refinements)
+                .unwrap_or_else(|| crate::unsupported::compile_error_expr(
+                    "native stream reference equality requires retained original headers"));
+        }
         let is_reference = |shape: &RustSlotShape| !matches!(
             crate::types::without_nullable(&shape.java_ty),
             JavaType::Primitive(_) | JavaType::Void
@@ -60783,7 +60799,7 @@ fn plan_constructor_arguments_with_signature_fallback(
                 .collect(),
         );
     }
-    if let Some(shapes) = external_constructor_arg_shapes_with_args(
+    if let Some(mut shapes) = external_constructor_arg_shapes_with_args(
         constructed_ty,
         rust_name,
         args,
@@ -60791,6 +60807,18 @@ fn plan_constructor_arguments_with_signature_fallback(
         facts,
         env.type_env(),
     ) {
+        if rust_name == "new"
+            && crate::native_file_input_stream_original_provider::selected_constructor(
+                constructed_ty, resolved, args, env.type_env(), facts,
+            )
+        {
+            // This selected Rust ABI accepts Java null through JavaPathArg.
+            // The constructor owns the null failure (including its absent
+            // detail), rather than an argument-side receiver dereference.
+            for shape in &mut shapes {
+                shape.java_ty = crate::types::nullable_java_type(shape.java_ty.clone());
+            }
+        }
         return ArgumentLoweringPlan::Shaped(shapes);
     }
     let plan = plan_constructor_arguments(resolved, arg_count, signatures);
@@ -68642,6 +68670,9 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     }
     if let Some((_, shape)) = native_string_comparison_plan(expr, env, ctx) { return shape; }
     if let Some((_, shape)) = native_text_index_plan(expr, env, ctx) { return shape; }
+    if let Some(shape) = class_reference::is_instance_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_stream::getter_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_stream::cast_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_character::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_file::getter_shape(expr, env, ctx) { return shape; }
     if native_text_to_string_receiver_shape(expr, env, ctx).is_some() { return value_shape(JavaType::String); }
@@ -81603,6 +81634,7 @@ fn lower_java_equality_call_expr_for_op(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> Option<RustExpr> {
+    if let Some(value)=native_stream::lower_equals_for_op(op,receiver,name,args,resolved,env,ctx) { return Some(value); }
     if java_objects_equals_static_call(receiver, name, args, resolved, env, ctx) {
         return Some(lower_java_equality_operands_for_op(
             op,
@@ -94001,6 +94033,9 @@ fn lower_expr_for_slot_with_refinements_impl(
     }
 
     let slot = current_source_slot_view(slot, ctx.representations, ctx.facts);
+    if let Some((value, actual)) = native_stream::lower_cast(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if let Expr::Cast { ty, expr: source } = expr
         && let Some((value, actual)) = source_object_clone::cast(ty, source, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
@@ -94313,6 +94348,12 @@ fn lower_expr_for_slot_with_refinements_impl(
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = lower_native_text_index(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = class_reference::lower_is_instance(expr, env, ctx, refinements) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
+    if let Some((value, actual)) = native_stream::lower_getter(expr, env, ctx) {
         return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
     }
     if let Some((value, actual)) = native_character::lower_getter(expr, env, ctx) {
@@ -96981,6 +97022,15 @@ fn erased_producer_result_projection(
     ctx: LowerCtx,
 ) -> String {
     if let Some(projection) = class_reference::erased_result_projection(ty, rust_type, env, ctx) { return projection; }
+    if crate::native_stream_reference_plan::selected_base(ty, env.type_env(), ctx.facts)
+        && rust_type == "InputStream"
+        && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
+    { return format!("{path}(&__java_erased)"); }
+    if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
+        && recipe.is_default_native_file_input_stream() && recipe.physical_owner() == rust_type
+        && let Some(path) = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)
+    { return format!("{path}(&__java_erased)"); }
+
     if crate::java_character_reference_plan::selected(ty, env.type_env(), ctx.facts)
         && let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
         && recipe.is_default_native_character() && recipe.physical_owner() == rust_type
@@ -157131,3 +157181,11 @@ mod native_string_producer_result_contracts;
 #[cfg(test)]
 #[path = "lower_collection_copy_contracts.rs"]
 mod collection_copy_contracts;
+
+#[cfg(test)]
+#[path = "lower_class_is_instance_tests.rs"]
+mod class_is_instance_contracts;
+
+#[cfg(test)]
+#[path = "lower_native_file_input_stream_constructor_tests.rs"]
+mod native_file_input_stream_constructor_contracts;

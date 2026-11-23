@@ -210,7 +210,8 @@ pub(super) fn materialize_receiver(
     refinements: &ExprRefinements,
 ) -> Option<(RustExpr, RustSlotShape)> {
     let actual = refine_equality_operand_shape(receiver, actual.clone(), env, ctx, refinements);
-    if !external_original_reference::native_builtin_header(&actual, env.type_env(), ctx) {
+    if !external_original_reference::native_builtin_header(&actual, env.type_env(), ctx)
+        && !native_stream::physical_base_header(&actual, env, ctx) {
         return None;
     }
     let mut owned = actual.clone();
