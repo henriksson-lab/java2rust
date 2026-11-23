@@ -1,3 +1,68 @@
+LATEST 2026-11-23: GOAL ACTIVE; verified Path compiler/owner checkpoint.
+See latest git commit for this batch. Husky remains down; local offline Cargo
+and JDK19 work. Full CLI delivery remains UNFULFILLED. A857 full27 now has FIVE
+production/shared Converter Rust errors, down from A846's six; oracle0. The
+missing Paths::get error is gone. Remaining: Class135/reflection347, URL400 two,
+Date453. Invalid-pattern files1 and reachable no-op calls3 remain blockers.
+
+All26 production + unchanged oracle generate/parse; independent original javac
+PASS; dependency closure26/resources0. Pin698b238276c0e22e97e4aec703a0b00201d29666
+untouched. Current full evidence .tmp/a857-path-owning-text-and-error-identity/
+full-cli-r1/RESULT.json; independent audit/FRESH-FULL27-REVIEW.json and .txt.
+Controller source/tool/pin/oracle bookends and reaping pass. No full crate or
+whole-CLI behavioral parity pass is claimed. Normal pair exact roles in
+normal-r1/ROLES.json; CLI157a6a202a35202151df90277992db4c6dc00322c10001015f5ec0ba3fd2c7f2;
+regular rlibd34bfb7600fd8ff5fe36304b4a6d2516e0b4a6f911a818318fc0079e90cd7025.
+Frozen source3578 rows SHA f877334836367b1616e8f3b513059116ac029b01c8b33370ee1e22299db57599.
+Translation377.896s/assembly152.205s/check10.061s; full controller547.019s.
+
+General fixes: finite native Path provider separates logical Path interface from
+actual UnixPath Class; class/equality use original class, interface cast uses
+logical target. Native owning slots include nullable/loans/generic children and
+prepared Path/Paths binders. String Paths.get factory/SOURCE SAM empty-tail uses
+ordered input staging and existing canonical result/checked recovery. Typed
+getters retain real Path children, and File.toPath has selected catchable Result
+ABI over its cached original wrapper. Owning SOURCE/provider text dispatch now
+precedes scalar display fallback; Path adapters use cached logical text. Native
+errors retain first input header when unjoined/unchanged, and intern reason
+literals. See docs/commons-cli-default-path-checkpoint.txt for evidence and limits.
+
+Verification: original/generated maintained NativePathOriginalProbe PASS via
+actual frozen API0 CLI+regular rlib (path-parity-r1/RESULT.json), including all
+runtime identity/error guards. Focused40 PASS (provider-contracts-r1), BigMath
+original provider + reentrant SOURCE numeric text2 PASS (text-preservation-r1),
+final guarded Main --lib --tests PASS86.870s. Actual standalone stack8388608.
+A856 generation/whole fixture crate compiled but returned11: legacy Path Display
+shadowed genuine cached text. That failed evidence is preserved; A857 fixes the
+general producer dispatch, with no generated-body or pin corrections. A856
+original-error-identity also established reference semantics for the native
+error fields. Old broad Numbers/RNG/CSV and FIS31 measurements remain historical.
+
+Limits: URI/Jrt/custom Path implementations are not admitted as UnixPath. Fixed
+String[] reference-array operation-view transport is still explicit unsupported;
+actual CLI String SAM has an empty tail. No universal interface adapter or fake
+ClassCastException follows from a failed native payload downcast. No native
+Date/URL/reflection execution is supplied by Path metadata. All agents and root
+controllers terminal/reaped; no source/HEAD/index guard active. Keep current
+frozen sources and authenticated producer pairs/evidence intact.
+
+NEXT: the remaining Date error is a new calendar/parser/data + Date owner/SAM
+contract, not a return-type patch. Actual production creates a fresh formatter
+with EEE MMM dd HH:mm:ss zzz yyyy per invocation. A857 DATE-ENTRY-REVIEW.txt and
+date-original-r1 record22 original JDK cases: FORMAT locale, timezone names and
+numeric offsets, leniency, weekday ignored, prefix/trailingNUL parsing, cutover,
+year0, ParseException errorOffset/message and null. Explain and choose native
+runtime/data strategy before implementation. Reflection still has open loading/
+initialization/constructor semantics; URL still handler/DNS value semantics.
+Reassess these costs rather than accumulating isolated compile-only fixes.
+Another bounded candidate is the two real PrintWriter births behind HelpFormatter
+no-op calls; establish an actual entry audit before selecting the next batch.
+Use A854 NEXT-VERIFICATION-PLAN.txt to combine relevant witnesses in one prepared
+fixture. Scratch runner mode flags change directories, not filters: inspect
+selection explicitly. Reserve broad corpus passes for coherent boundaries.
+
+Previous checkpoints below are historical context.
+
 LATEST 2026-11-23: GOAL ACTIVE; verified owning Unix Path runtime checkpoint.
 See latest git commit for this batch. Husky is down; local offline Cargo and
 JDK19 work. Full CLI delivery remains UNFULFILLED. The latest authenticated full

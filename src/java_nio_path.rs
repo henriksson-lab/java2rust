@@ -78,12 +78,18 @@ impl Path {
     pub fn from_java_strings_result(first: Option<JavaFilePathString>,
         more: Option<Vec<Option<JavaFilePathString>>>) -> Result<Self, JavaException>
     {
+        // The zero-segment String overload lets the JDK validation failure
+        // retain its unchanged input String. Even one empty segment performs
+        // concatenation and therefore cannot export the first input header.
+        let original_input = if more.as_ref().is_some_and(|segments|segments.is_empty()) {
+            first.clone()
+        } else {None};
         let first = first.as_ref().map(java_file_units);
         let more = more.as_ref().map(|segments| segments.iter()
             .map(|segment| segment.as_ref().map(java_file_units)).collect::<Vec<_>>());
         let core = java_default_unix_path_core::JavaUnixPath::from_nullable_utf16(
             &java_nio_default_file_system().core, first.as_deref(), more.as_deref(),
-        ).map_err(java_nio_path_error)?;
+        ).map_err(|error|java_nio_path_error_with_original_input(error,original_input))?;
         Ok(Self::fresh(core))
     }
     pub fn from_java_string_result(first: Option<JavaFilePathString>) -> Result<Self, JavaException> {
@@ -110,6 +116,18 @@ impl Path {
         state.text.get_or_init(|| java_file_string(state.core.text_units().as_ref().to_vec())).clone()
     }
     pub fn java_original_reference(&self) -> Self { let _ = self.state(); self.clone() }
+    pub fn java_sync_original_reference(&self) -> Self { self.java_original_reference() }
+    pub fn java_original_class_name(&self) -> &'static str {
+        let _ = self.state(); "sun.nio.fs.UnixPath"
+    }
+    pub fn java_original_class_parents(&self) -> &'static [&'static str] {
+        let _ = self.state();
+        &["java.lang.Object", "java.nio.file.Path", "java.lang.Comparable",
+          "java.lang.Iterable", "java.nio.file.Watchable"]
+    }
+    pub fn java_object_equals(&self, other: Option<&Self>) -> bool {
+        let _ = self.state(); other.is_some_and(|other| self == other)
+    }
     pub fn java_object_hash_code(&self) -> i32 { self.state().core.java_hash_code() }
     pub fn get_file_system(&self) -> JavaNioFileSystem {
         let _ = self.state();

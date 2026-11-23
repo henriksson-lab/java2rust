@@ -45,6 +45,10 @@ pub(crate) fn inventory(facts: &FactSet) -> Vec<Recipe<'_>> {
         }
     }
     let mut physical = BTreeMap::<String, BTreeSet<String>>::new();
+    let path = JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] };
+    if let Some(recipe) = external_original_reference_provider::selected(&path, &env, facts) {
+        if recipe.is_default_native_unix_path() { owners.insert(recipe.owner().into(), recipe); }
+    }
     for recipe in owners.values() {
         physical
             .entry(recipe.physical_owner())
@@ -63,7 +67,7 @@ pub(crate) fn inventory_for_emission(facts: &FactSet, platform_facades: bool) ->
     inventory(facts)
         .into_iter()
         .filter(|recipe| platform_facades || !(recipe.is_default_native_file()
-            || recipe.is_default_native_file_input_stream()))
+            || recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()))
         .collect()
 }
 
@@ -86,6 +90,7 @@ pub(crate) fn factory_path(
         .into_iter()
         .find(|current| {
             current.owner() == recipe.owner()
+                && current.original_class_owner() == recipe.original_class_owner()
                 && current.operations() == recipe.operations()
                 && current.mapping() == recipe.mapping()
                 && current.pack() == recipe.pack()
@@ -215,6 +220,7 @@ fn support(recipe: Recipe<'_>, facts: &FactSet) -> String {
     let stem = stem(recipe);
     let op = recipe.operations();
     let owner = format!("{:?}", recipe.owner());
+    let original_class_owner = format!("{:?}", recipe.original_class_owner());
     let base_cast = if recipe.is_default_native_file_input_stream() {
         "if let Some(original)=java_erased_object_downcast_ref::<InputStream,B>(value).and_then(InputStream::java_file_input_stream_original) { return Ok(original); }"
     } else { "" };
@@ -251,7 +257,7 @@ impl JavaObjectEquals for {ty} {{
     fn java_object_equals_result(&self,other:Option<&dyn std::any::Any>)->Result<bool,JavaException>{{{stem}_equals(self,other)}}
 }}
 fn {stem}_class(original:&{ty})->JavaClass<()> {{
-    assert_eq!(original.{class}(),{owner},"selected provider original Class ABI");
+    assert_eq!(original.{class}(),{original_class_owner},"selected provider original Class ABI");
     java_provider_runtime_class(original.{class}(), original.{parents}())
         .unwrap_or_else(|error| std::panic::panic_any(error))
 }}
@@ -285,7 +291,7 @@ fn {stem}_equals(original:&{ty}, other:Option<&dyn std::any::Any>)->Result<bool,
     {base_equals}
     // A failed Rust downcast is neither Java null nor a closed subtype test.
     if let Some(class)=java_erased_any_class_known(other) {{
-        if !java_runtime_class_is_assignable({owner}, &class.get_name())? {{ return Ok(false); }}
+        if !java_runtime_class_is_assignable({original_class_owner}, &class.get_name())? {{ return Ok(false); }}
     }}
     panic!("unsupported selected provider equals: missing original subtype base adapter")
 }}

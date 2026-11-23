@@ -1,4 +1,37 @@
-LATEST AUTHENTICATED FULL RESULT (2026-11-23): A846 full27 errors6,
+LATEST AUTHENTICATED FULL RESULT: A857, 2026-11-23.
+Full27 improves A846 six Rust errors to five, all production/shared Converter:
+Class135, reflective construction347, URL400 twice, Date453; oracle0. The PATH
+factory error is removed by a genuine default Unix owner, selected String/SAM
+factory and canonical checked result. All26 production + unchanged oracle emit
+and parse; independent original javac PASS, dependency closure26/resources0.
+Unsupported/stub counters0; invalid-pattern files1 and reachable no-op calls3
+remain. Whole-crate compilation and full CLI behavioral acceptance are OPEN.
+
+Path checkpoint: docs/commons-cli-default-path-checkpoint.txt.
+Frozen3578 source rows SHA f877334836367b1616e8f3b513059116ac029b01c8b33370ee1e22299db57599.
+Normal CLI157a6a202a35202151df90277992db4c6dc00322c10001015f5ec0ba3fd2c7f2;
+regular rlibd34bfb7600fd8ff5fe36304b4a6d2516e0b4a6f911a818318fc0079e90cd7025.
+.tmp/a857-path-owning-text-and-error-identity/normal-r1/ROLES.json has exact roles.
+Full source/tool/pin/oracle guards and reaping pass; independent audit/FRESH-FULL27-REVIEW.json.
+Translation377.896s, assembly152.205s, check10.061s. Maintained original/generated
+Path fixture PASS, focused40 PASS, targeted BigMath/provider + reentrant SOURCE
+text preservation2 PASS, final Maincheck PASS86.870s. Stack8388608 throughout.
+The noop-method inventory59 is heuristic; its two added hits are measured
+identity-retaining self.clone operations, not new placeholder implementations.
+The separate authoritative reachable no-op count remains3.
+
+Remaining Date scope is now audited on this exact producer. The one fixed
+production pattern still needs genuine locale/timezone/calendar parsing and an
+owning Date result, including leniency, prefixes, cutover/year0 and parse errors.
+A857 DATE-ENTRY-REVIEW.txt and date-original-r1 record22 independent JDK cases.
+Choose and explain the runtime/data strategy before that implementation; do not
+replace its unit return with a fabricated Date. Reflection/URL design gates
+below remain separate. No broader native NIO/custom-provider support or old
+Numbers/RNG/CSV sweep is promoted by the focused Path evidence.
+
+Earlier evidence and planning below are historical unless explicitly updated.
+
+HISTORICAL AUTHENTICATED FULL RESULT (2026-11-23): A846 full27 errors6,
 all production/shared Converter errors,0oracle. This removes TypeHandler's FIS
 birth failure from accepted A831's7; allremaining6 match A840/A845. Full Rust
 compilation and full CLI parity remain UNFULFILLED, not a percentage complete.

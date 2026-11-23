@@ -1,5 +1,7 @@
 #[path = "lower_native_stream.rs"]
 mod native_stream;
+#[path = "lower_native_path.rs"]
+mod native_path;
 #[cfg(test)]
 #[path = "lower_native_stream_consumer_tests.rs"]
 mod native_stream_consumer_contracts;
@@ -39807,6 +39809,7 @@ fn lower_expr_with_refinements_impl(
     }
 
     if let Some((value,_))=lower_known_source_stream_factory(expr,env,ctx,refinements){return value;}
+    if let Some((value, _)) = native_path::lower_factory(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_string_regex(expr, env, ctx) { return value; }
     if let Some(value) = lower_materialized_stream_list_get(expr, env, ctx, refinements) {
         return value;
@@ -39851,6 +39854,7 @@ fn lower_expr_with_refinements_impl(
     if let Some((value, _)) = lower_native_text_index(expr, env, ctx) { return value; }
     if let Some((value, _)) = class_reference::lower_is_instance(expr, env, ctx, refinements) { return value; }
     if let Some((value, _)) = native_stream::lower_getter(expr, env, ctx) { return value; }
+    if let Some((value, _)) = native_path::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_character::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = native_file::lower_getter(expr, env, ctx) { return value; }
     if let Some((value, _)) = lower_native_text_to_string(expr, env, ctx) { return value; }
@@ -67191,6 +67195,11 @@ fn lower_functional_callback_with_contract_impl(
         result_propagation_mode: result_propagation_mode_for_block(returns_result),
         ..ctx
     };
+    if let Some(lambda) = native_path::method_reference_lambda(arg, &nominal_inputs, env, ctx) {
+        return lower_functional_callback_with_contract(
+            &lambda, &callback_shape, returns_result, env, callback_ctx,
+        );
+    }
     if let Expr::MethodReference { target, method, .. } = arg
         && method == "new"
     {
@@ -68672,6 +68681,8 @@ fn unprojected_physical_call_value_shape(expr: &Expr, env: &ShapeEnv, ctx: Lower
     if let Some((_, shape)) = native_text_index_plan(expr, env, ctx) { return shape; }
     if let Some(shape) = class_reference::is_instance_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_stream::getter_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_path::factory_shape(expr, env, ctx) { return shape; }
+    if let Some(shape) = native_path::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_stream::cast_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_character::getter_shape(expr, env, ctx) { return shape; }
     if let Some(shape) = native_file::getter_shape(expr, env, ctx) { return shape; }
@@ -97027,7 +97038,7 @@ fn erased_producer_result_projection(
         && let Some(path) = crate::external_original_reference_runtime::native_input_stream_cast_path(ctx.facts)
     { return format!("{path}(&__java_erased)"); }
     if let Some(recipe) = external_original_reference::cast_recipe(ty, env.type_env(), ctx)
-        && recipe.is_default_native_file_input_stream() && recipe.physical_owner() == rust_type
+        && (recipe.is_default_native_file_input_stream() || recipe.is_default_native_unix_path()) && recipe.physical_owner() == rust_type
         && let Some(path) = crate::external_original_reference_runtime::checked_cast_path(recipe, ctx.facts)
     { return format!("{path}(&__java_erased)"); }
 

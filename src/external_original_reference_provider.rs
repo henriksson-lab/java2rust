@@ -22,6 +22,7 @@ pub(crate) enum Recipe<'a> {
     DefaultNativeFile(native_file::NativeFileRecipe),
     DefaultNativeCharacter(crate::native_character_original_provider::NativeCharacterRecipe),
     DefaultNativeFileInputStream(crate::native_file_input_stream_original_provider::NativeFileInputStreamRecipe),
+    DefaultNativeUnixPath(crate::native_path_original_provider::NativePathRecipe),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextKind {
@@ -48,6 +49,14 @@ pub(crate) struct Operations<'a> {
 impl<'a> Recipe<'a> {
     pub(crate) fn operations(self) -> Operations<'a> {
         match self {
+            Self::DefaultNativeUnixPath(_) => Operations {
+                rust_target: "", rust_type_name: "Path",
+                original: "java_original_reference", identity: "java_reference_identity",
+                equals: "java_object_equals", hash: "java_object_hash_code",
+                text: "to_string", class: "java_original_class_name",
+                parents: "java_original_class_parents", sync_original: Some("java_sync_original_reference"),
+                number: None, text_kind: TextKind::LogicalStringHeader,
+            },
             Self::External { fact, .. } => Operations {
                 rust_target: &fact.rust_target,
                 rust_type_name: &fact.rust_type_name,
@@ -121,12 +130,21 @@ impl<'a> Recipe<'a> {
     pub(crate) fn is_default_native_file_input_stream(self) -> bool {
         matches!(self, Self::DefaultNativeFileInputStream(_))
     }
+    pub(crate) fn is_default_native_unix_path(self) -> bool {
+        matches!(self, Self::DefaultNativeUnixPath(_))
+    }
+    /// Logical selection/cast target and original runtime Class are separate
+    /// for interface operation views. Existing providers use one owner for both.
+    pub(crate) fn original_class_owner(self) -> &'a str {
+        if self.is_default_native_unix_path() { "sun.nio.fs.UnixPath" } else { self.owner() }
+    }
     pub(crate) fn owner(self) -> &'a str {
         match self {
             Self::External { fact, .. } => &fact.type_name,
             Self::DefaultNativeFile(_) => "java.io.File",
             Self::DefaultNativeCharacter(_) => "java.lang.Character",
             Self::DefaultNativeFileInputStream(_) => "java.io.FileInputStream",
+            Self::DefaultNativeUnixPath(_) => "java.nio.file.Path",
         }
     }
     pub(crate) fn physical_owner(self) -> String {
@@ -135,6 +153,7 @@ impl<'a> Recipe<'a> {
             Self::DefaultNativeFile(_) => "File".into(),
             Self::DefaultNativeCharacter(_) => "JavaBoxedCharacter".into(),
             Self::DefaultNativeFileInputStream(_) => "FileInputStream".into(),
+            Self::DefaultNativeUnixPath(_) => "Path".into(),
         }
     }
     pub(crate) fn current(self, ty: &JavaType, env: &TypeEnv, facts: &FactSet) -> bool {
@@ -196,6 +215,9 @@ pub(crate) fn selected<'a>(ty: &JavaType, env: &TypeEnv, facts: &'a FactSet) -> 
     }
     if let Some(native) = crate::native_file_input_stream_original_provider::selected(owner, facts) {
         return Some(Recipe::DefaultNativeFileInputStream(native));
+    }
+    if let Some(native) = crate::native_path_original_provider::selected(owner, facts) {
+        return Some(Recipe::DefaultNativeUnixPath(native));
     }
     let pack = facts.external_rust_crate_mapping_pack_for_type(owner)?;
     let mapping = facts.external_crate_type_mapping_for(owner)?;

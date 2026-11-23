@@ -532,6 +532,9 @@ impl std::fmt::Display for JavaException {
 fn java_exception_text_support(facts: &FactSet) -> String {
     if facts.java_string_identity_representation {
         r#"pub type JavaExceptionText = JavaString;
+fn java_exception_text_literal(text: &'static str) -> JavaExceptionText {
+    JavaString::intern_literal(text)
+}
 fn java_exception_text_from_utf16(text: JavaUtf16) -> JavaExceptionText {
     JavaString::from_payload(text)
 }
@@ -549,6 +552,9 @@ fn java_exception_native_format(value: &JavaException, f: &mut std::fmt::Formatt
 "#.into()
     } else {
         r#"pub type JavaExceptionText = String;
+fn java_exception_text_literal(text: &'static str) -> JavaExceptionText {
+    text.to_string()
+}
 fn java_exception_text_from_utf16(text: JavaUtf16) -> JavaExceptionText {
     text.scalar_string().expect("native exception text requires scalar text")
 }

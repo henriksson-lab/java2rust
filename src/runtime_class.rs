@@ -237,6 +237,7 @@ fn support_with_hierarchy_queries(
         "java.lang.Double", "java.lang.Character", "java.lang.Void",
         "java.math.BigInteger", "java.math.BigDecimal", "java.io.File",
         "java.io.InputStream", "java.io.FileInputStream",
+        "sun.nio.fs.UnixPath",
     ] { interface_kinds.insert(name.to_string(), false); }
     // This existing finite catalogue names actual native exception CLASSES
     // (and Object). It is not a spelling-based superclass/member inference.
@@ -254,7 +255,7 @@ fn support_with_hierarchy_queries(
         "java.util.SortedSet", "java.util.NavigableSet", "java.util.Queue", "java.util.Deque",
         "java.util.Iterator", "java.util.ListIterator", "java.util.Spliterator",
         "java.util.Enumeration", "java.util.Comparator", "java.util.concurrent.Callable",
-        "java.nio.file.Path",
+        "java.nio.file.Path", "java.nio.file.Watchable",
     ] { interface_kinds.insert(name.to_string(), true); }
     // Enumerate candidate names, then require the EXISTING finite modeled
     // JDK declaration catalogue. A grammar match/import alone proves nothing.

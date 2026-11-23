@@ -1,5 +1,6 @@
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
+mod native_path_original_provider;
 mod native_stream_reference_plan;
 mod java_character_reference_plan;
 mod reference_aggregate_join;
@@ -3162,7 +3163,7 @@ fn prepare_program_after_parse_with_scopes(
 /// binder-aware alpha-renaming before resolution so all later plans agree,
 /// without changing qualified references to the actual platform classes.
 fn platform_type_parameter_requires_distinct_identity(name:&str)->bool{
-    stdlib::boxed_primitive_type(name).is_some()||matches!(name,"Object"|"Properties"|"InputStream"|"FileInputStream")
+    stdlib::boxed_primitive_type(name).is_some()||matches!(name,"Object"|"Properties"|"InputStream"|"FileInputStream"|"Path"|"Paths")
 }
 
 fn unique_callable_type_param_name(original: &str, scope: &str, used: &BTreeSet<String>) -> String {

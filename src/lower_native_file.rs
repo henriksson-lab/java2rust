@@ -94,6 +94,7 @@ fn getter(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(&'static str, R
         "getAbsolutePath" | "get_absolute_path" => "get_absolute_path",
         "getAbsoluteFile" | "get_absolute_file" => "get_absolute_file",
         "getClass" | "get_class" => "get_class",
+        "toPath" | "to_path" => "to_path_result",
         _ => return None,
     };
     let actual = physical_call_value_shape(receiver, env, ctx);
@@ -137,14 +138,34 @@ fn getter(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(&'static str, R
         ctx.external_index,
         env.type_env(),
     )?;
+    let result_abi = if method == "to_path_result" {
+        crate::external_original_reference_provider::selected(
+            &crate::parser::parse_type("java.nio.file.Path"), env.type_env(), ctx.facts)
+            .filter(|recipe| recipe.is_default_native_unix_path())?;
+        if abi.receiver != crate::facts::ReceiverAbi::BorrowedSelf || !abi.args.is_empty()
+            || abi.key.staticness() != crate::facts::Staticness::Instance
+            || ctx.facts.external_api_effect_for_call(Some("java.io.File"), name, &[])
+                .is_some_and(|row| !matches!(row.provenance,
+                    crate::facts::FactProvenance::BuiltinExternalModel | crate::facts::FactProvenance::ConservativeFallback))
+            || ctx.facts.external_rust_return_type_for_receiver(Some("java.io.File"), name, Some(0))
+                .is_some_and(|row| row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+            || ctx.facts.external_rust_result_for_receiver(Some("java.io.File"), name, Some(0))
+                .is_some_and(|row| row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+            || ctx.facts.external_crate_api_mapping_for_receiver("java.io.File", name, Some(0))
+                .is_some_and(|row| row.provenance != crate::facts::FactProvenance::BuiltinExternalModel)
+        { return None; }
+        crate::facts::ResultAbi::ResultWrapped
+    } else { crate::facts::ResultAbi::Plain };
     if abi.provenance != crate::facts::FactProvenance::BuiltinExternalModel
         || abi.rust_path != format!("File::{method}")
-        || abi.result != crate::facts::ResultAbi::Plain
+        || abi.result != result_abi
         || abi.return_slot != crate::facts::FacadeSlot::Owned
     {
         return None;
     }
-    let shape = if method == "get_absolute_file" {
+    let shape = if method == "to_path_result" {
+        value_shape(crate::parser::parse_type("java.nio.file.Path"))
+    } else if method == "get_absolute_file" {
         value_shape(JavaType::Named {
             name: "java.io.File".into(),
             args: vec![],
@@ -188,7 +209,8 @@ pub(super) fn lower_getter(
             vec![force_shared_borrow_projection(value)],
         )
     } else {
-        receiver_method_call_projection_exact(value, method, vec![])
+        let result = receiver_method_call_projection_exact(value, method, vec![]);
+        if method == "to_path_result" { apply_result_value_policy_from_ctx(result, ctx) } else { result }
     };
     Some((
         RustExpr::shaped_as(

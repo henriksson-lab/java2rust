@@ -731,6 +731,7 @@ impl<'a> EffectiveFacts<'a> {
             return true;
         }
         if self.native_input_stream_reference_environment(&ty) { return true; }
+        if self.native_default_unix_path_reference_carrier(&ty) { return true; }
         // The immutable File wrapper retains a real original Arc. Its finite
         // current provider receipt, not its spelling or arbitrary Rust Clone,
         // permits reference alias copies; lowering replays lexical slot proof.
@@ -757,6 +758,20 @@ impl<'a> EffectiveFacts<'a> {
             && crate::external_original_reference_provider::selected(
                 ty, &crate::types::TypeEnv::default(), self.facts,
             ).is_some_and(|recipe| recipe.is_default_native_file_input_stream())
+    }
+
+    /// The finite current default Unix owner has an intrinsic immutable Arc.
+    /// This selects its physical header, not all implementations of Path and
+    /// not the represented runtime Class (which remains the concrete owner).
+    /// Lexical users must replay the provider receipt in their TYPE environment;
+    /// prepared binders retain their distinct identity before facts-only render.
+    pub(crate) fn native_default_unix_path_reference_carrier(&self, java_ty: &JavaType) -> bool {
+        let ty = crate::types::without_nullable(java_ty);
+        matches!(ty, JavaType::Named { name, args } if args.is_empty()
+            && matches!(name.as_str(), "Path" | "java.nio.file.Path"))
+            && crate::external_original_reference_provider::selected(
+                ty, &crate::types::TypeEnv::default(), self.facts,
+            ).is_some_and(|recipe| recipe.is_default_native_unix_path())
     }
 
     /// The actual local InputStream operation view retains Rc-backed byte or
@@ -1193,6 +1208,10 @@ impl<'a> EffectiveFacts<'a> {
 #[cfg(test)]
 #[path = "native_input_stream_environment_tests.rs"]
 mod native_input_stream_environment_contracts;
+
+#[cfg(test)]
+#[path = "native_path_carrier_render_tests.rs"]
+mod native_path_carrier_render_contracts;
 
 fn effective_fact_max_by_precedence<T>(
     left: Option<EffectiveFact<T>>,

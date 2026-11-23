@@ -1,0 +1,79 @@
+Verified default Unix Path checkpoint, 2026-11-23
+
+Apache Commons CLI remains the active delivery goal. This batch removes the
+production Path factory compilation failure; it does not complete CLI delivery.
+Untouched CLI pin: 698b238276c0e22e97e4aec703a0b00201d29666.
+
+Current full measurement: A857 full27 has five production/shared Rust errors,
+all in Converter: Class135, reflective construction347, URL400 twice, Date453.
+The oracle has zero errors. A846 had six; its missing Paths::get error is gone.
+All 26 production files plus unchanged oracle generate and parse. Independent
+original javac passes; production/dependency census26 and resources0. Scanner
+unsupported/stub counts0, invalid-pattern files1, reachable no-op call count3.
+Whole generated Rust compilation and whole CLI behavioral acceptance still fail.
+
+General implementation
+- A finite default Unix Path original provider separates logical interface
+  java.nio.file.Path from actual original Class sun.nio.fs.UnixPath. Class
+  validation and value-equality compatibility use the actual original class;
+  interface casts use the logical target. Positive nondefault implementations
+  without an operation adapter remain unsupported, rather than fabricated or
+  classified as an incompatible Java type merely from a failed Rust downcast.
+- Intrinsic owning Path headers survive owned/optional/loan/generic/array slots.
+  Prepared Path/Paths binders keep their separate Java identity. SOURCE owners,
+  foreign namespaces and replacement backends cannot borrow the native receipt.
+- Selected String Paths.get and String-varargs arguments execute once, in order,
+  before native validation. The unary SOURCE SAM builds an ordinary selected
+  factory lambda with an empty tail; existing canonical SOURCE result machinery
+  owns erasure and checked native recovery. It does not invent a special callback
+  result ABI or treat the shared callback as proof of a synchronized result.
+- Native Path getters retain ownership and nullable child results. File.toPath
+  uses the real cached wrapper through a selected catchable Result ABI.
+- Owning SOURCE/provider text operations precede scalar display fallbacks. Path
+  legacy text adapters also call its logical String snapshot, preserving cached
+  String identity in typed and erased contexts.
+- InvalidPathException retains unchanged first String input only for an empty
+  tail, and retains native reason literals as interned headers. Joining and
+  normalization create the distinct input headers observed on original JDK19.
+
+Evidence
+Frozen source: .tmp/a857-path-owning-text-and-error-identity/source,3578 files.
+SOURCE-ROWS SHA f877334836367b1616e8f3b513059116ac029b01c8b33370ee1e22299db57599.
+Normal opt1 CLI SHA157a6a202a35202151df90277992db4c6dc00322c10001015f5ec0ba3fd2c7f2;
+regular rlib SHAd34bfb7600fd8ff5fe36304b4a6d2516e0b4a6f911a818318fc0079e90cd7025.
+Exact paths/profiles in normal-r1/ROLES.json. Full-run source/tool/pin/oracle
+bookends and child reaping pass; full-cli-r1/RESULT.json is explicitly diagnostic,
+not parity. Translation377.896s, assembly152.205s, cargo check10.061s.
+
+Maintained tests/native_path_original_contracts.rs independently compiles/runs
+original tests/fixtures/NativePathOriginalProbe.java and the fresh generated
+crate. PASS: CLI-style wildcard converter map and generic returned Path, input
+side effects, Class/interfaces, Object casts/identity/equality/hash, UTF8 hash,
+String varargs, nullable getters, File caching and String identities, null/NUL/
+malformed UTF16 diagnostics and wrong-Class casts. Caller adapter only invokes
+run and checks0. Exact API0 CLI/regular-rlib roles and guards are in path-parity-r1.
+Forty focused contracts pass, including emitted runtime identity/error checks
+and existing provider/stream/Character admission. Targeted BigMath original
+provider and reentrant SOURCE numeric text tests pass (text-preservation-r1).
+Final Main --lib --tests check passes86.870s. Standalone hosts actually ran with
+RUST_MIN_STACK=8388608. Older broad Numbers/RNG/CSV sweeps remain historical.
+
+Failed A856 parity is retained: its generated crate compiled but returned11
+because the earlier legacy Path Display branch discarded the cached String
+header. Independent reviews traced that actual failure; the general producer
+fix above passes the unchanged guard in A857. No generated body or pin was edited.
+
+Limits and next gates
+The finite native factory does not claim URI/Jrt/custom-provider support. Fixed
+String[] reference-array operation-view transport remains explicitly unsupported;
+ordinary native/shared Vec transport and the actual CLI empty-tail SAM are separate.
+No blanket Path implementation permission follows from a nominal Path type.
+
+Five compile errors and three reachable no-op calls still prevent completion.
+Date is a real parser/calendar/locale/timezone and Date-owner addition, despite
+its one compiler diagnostic: the actual fixed CLI pattern is
+EEE MMM dd HH:mm:ss zzz yyyy. A857 DATE-ENTRY-REVIEW.txt and date-original-r1
+record22 original JDK cases including locale, leniency, timezone, prefix parsing,
+cutover and parse errors. Choose and explain its runtime/data strategy before
+implementation. Reflection has an open class-name/loading/initialization universe;
+URL has handler/DNS value behavior. Existing separate entry gates still apply.

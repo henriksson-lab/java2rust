@@ -3212,6 +3212,54 @@ fn add_jdk_collection_abi_facts(facts: &mut FactSet) {
 
 fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
     add_jdk_charset_facts(facts);
+    for owner in ["InvalidPathException", "java.nio.file.InvalidPathException"] {
+        for (method, rust, ty) in [
+            ("getInput", "get_input", JavaType::String),
+            ("getReason", "get_reason", JavaType::String),
+            ("getIndex", "get_index", JavaType::Primitive(PrimitiveType::Int)),
+        ] {
+            facts.external_api_effect_facts.push(jdk_instance_api_fact(owner, method, 0, ty));
+            facts.facade_abi_facts.push(rust_stdlib_method_abi(owner, method, 0,
+                &format!("JavaException::{rust}"), vec![], FacadeSlot::Owned));
+        }
+    }
+    for owner in ["Paths", "java.nio.file.Paths"] {
+        let mut abi = jdk_result_static_abi(owner, "get", 2,
+            "Path::from_java_strings_result",
+            vec![FacadeSlot::Optional(Box::new(FacadeSlot::Owned)); 2], FacadeSlot::Owned);
+        abi.key = CallableKey::method_with_params(owner, "get", Staticness::Static,
+            vec![TypePattern::exact("String"), TypePattern::exact("String[]")]);
+        facts.facade_abi_facts.push(abi);
+    }
+    for owner in ["Path", "java.nio.file.Path"] {
+        for method in ["toString", "to_string"] {
+            let mut abi = rust_stdlib_method_abi(owner, method, 0, "Path::to_string", vec![], FacadeSlot::Owned);
+            abi.key = CallableKey::method(owner, method, Staticness::Instance, 0);
+            facts.facade_abi_facts.push(abi);
+        }
+        let path = JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] };
+        for (method, rust, ty, optional) in [
+            ("getFileName", "get_file_name", path.clone(), true),
+            ("getParent", "get_parent", path.clone(), true),
+            ("getRoot", "get_root", path.clone(), true),
+            ("normalize", "normalize", path.clone(), false),
+            ("toAbsolutePath", "to_absolute_path", path.clone(), false),
+            ("toFile", "to_file", JavaType::Named { name: "java.io.File".into(), args: vec![] }, false),
+            ("toString", "to_string", JavaType::String, false),
+        ] {
+            let mut effect = jdk_instance_api_fact(owner, method, 0, ty);
+            if optional { effect.return_nullability = NullabilityState::MaybeNull; }
+            facts.external_api_effect_facts.push(effect);
+            if method == "toString" { continue; }
+            let mut abi = if optional {
+                jdk_option_method_abi(owner, method, 0, &format!("Path::{rust}"), vec![], FacadeSlot::Owned)
+            } else {
+                rust_stdlib_method_abi(owner, method, 0, &format!("Path::{rust}"), vec![], FacadeSlot::Owned)
+            };
+            abi.key = CallableKey::method(owner, method, Staticness::Instance, 0);
+            facts.facade_abi_facts.push(abi);
+        }
+    }
     for owner in ["FileOutputStream", "java.io.FileOutputStream", "OutputStreamWriter", "java.io.OutputStreamWriter", "BufferedWriter", "java.io.BufferedWriter"] {
         for arity in [1, 2] {
             facts.external_constructor_rust_result_facts.push(jdk_constructor_result_fact(owner, arity));
@@ -3379,6 +3427,13 @@ fn add_jdk_platform_io_abi_facts(facts: &mut FactSet) {
         }
     }
     for owner in ["File", "java.io.File"] {
+        let mut path_abi = jdk_result_method_abi(owner, "toPath", 0, "File::to_path_result", vec![], FacadeSlot::Owned);
+        path_abi.key = CallableKey::method(owner, "toPath", Staticness::Instance, 0);
+        facts.facade_abi_facts.push(path_abi);
+        let mut path_effect = jdk_instance_api_fact(owner, "toPath", 0,
+            JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] });
+        path_effect.thrown.push(JavaType::Named { name: "java.nio.file.InvalidPathException".into(), args: vec![] });
+        facts.external_api_effect_facts.push(path_effect);
         for (method, path) in [
             ("getPath", "File::get_path"), ("get_path", "File::get_path"),
             ("toString", "File::to_string"), ("to_string", "File::to_string"),
@@ -5721,6 +5776,15 @@ pub fn known_external_method_return_type(
     name: &str,
     arg_count: usize,
 ) -> Option<JavaType> {
+    // A logical interface result is not a default-provider birth receipt.
+    if matches!(receiver_type, Some("Paths" | "java.nio.file.Paths")) && name == "get" && arg_count >= 1 {
+        return Some(JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] });
+    }
+    if matches!(receiver_type, Some("Path" | "java.nio.file.Path")) && arg_count == 0 {
+        if matches!(name, "getFileName" | "getParent" | "getRoot" | "normalize" | "toAbsolutePath") {
+            return Some(JavaType::Named { name: "java.nio.file.Path".into(), args: vec![] });
+        }
+    }
     // Logical schema only. TYPE/source/provider admission remains on the
     // selected operation; physical Object/cursor storage is published there.
     if let Some(result) = receiver_type.and_then(|owner|
@@ -17588,7 +17652,10 @@ pub(crate) fn java_erased_object_runtime_support_item_with_source_programs_facts
     let mut source_class_downcasts =
         source_erased_object_class_downcasts(source_downcast_programs, facts, representations);
     let provider = crate::external_original_reference_runtime::registries(facts, native_text_runtime);
-    source_to_string_downcasts.push_str(&provider.text);
+    // Owning SOURCE/provider operations return logical Java String headers.
+    // Keep them ahead of output-only platform Display adapters, which may
+    // allocate a scalar string and discard a cached Java reference.
+    let provider_to_string_downcasts = provider.text;
     source_to_string_result_downcasts.push_str(&provider.checked_text);
     source_clone_downcasts.push_str(&provider.clone);
     source_identity_downcasts.push_str(&provider.identity);
@@ -18995,6 +19062,8 @@ pub fn java_erased_any_to_string(value: &dyn std::any::Any) -> {object_string_va
 {typed_map_entry_to_string_downcasts}
 {source_map_entry_value_to_string_downcasts}
 {java_class_to_string_downcast}
+{source_to_string_downcasts}
+{provider_to_string_downcasts}
 {platform_to_string_downcasts}
 {external_to_string_downcasts}
     if let Some(value) = value.downcast_ref::<bool>() {{
@@ -19024,7 +19093,6 @@ pub fn java_erased_any_to_string(value: &dyn std::any::Any) -> {object_string_va
     if value.is::<JavaPlainObject>() {{
         return ("java.lang.Object@0".to_string()).into();
     }}
-{source_to_string_downcasts}
     panic!("unsupported Java erased object display: runtime target is erased")
 }}"#
     ))
@@ -20368,7 +20436,7 @@ fn erased_display_to_string_downcast_arms(rust_type: &str) -> String {
     }
     if matches!(
         rust_type,
-        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException" | "Pattern" | "File"
+        "StringBuilder" | "StringBuffer" | "CharSequence" | "StringWriter" | "JavaException" | "Pattern" | "File" | "Path"
     ) {
         // Native Rust Display is only an output adapter. Java logical text
         // must call the facade's lossless snapshot, never round-trip through it.

@@ -10,14 +10,17 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Latest authenticated A846 full run has6 production/shared Rust errors,
-0 oracle, invalid1/noopcalls3 (FIS birth removed from accepted A831's7).
-The verified FIS checkpoint is described in
-docs/commons-cli-file-input-stream-original-owner-checkpoint.txt.
-Original/generated strengthened31 behavior, current focused20 and compiled
-Class/constructor boundaries pass. Character63 preservation passes on A845,
-before the selected-FIS-only constructor ABI correction. Full generated CLI
-compilation and acceptance remain open; no broad preservation sweep is implied.
+Latest authenticated A857 full run has5 production/shared Rust errors,
+0 oracle, invalid1/noopcalls3. This removes the Path factory failure from A846's6.
+All26 production plus unchanged oracle emit/parse; original javac passes and
+resources0. The verified Path checkpoint is described in
+ docs/commons-cli-default-path-checkpoint.txt.
+Maintained original/generated Path behavior, focused40, targeted BigMath/provider
+and reentrant SOURCE text preservation2, and final Maincheck pass. Full generated
+CLI compilation and full acceptance remain open. Other broad preservation sweeps
+remain historical. Prior FIS evidence is retained in
+ docs/commons-cli-file-input-stream-original-owner-checkpoint.txt.
+
 The A755 ingress campaign is
 historical and its accepted successor contracts are closed. Maintain actual
 remaining production and oracle failures in the architectural blocker audit.
