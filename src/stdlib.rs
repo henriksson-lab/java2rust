@@ -11716,7 +11716,7 @@ java_builder_appendable_reference!(StringBuilder);
 java_builder_appendable_reference!(StringBuffer);
 
 macro_rules! java_native_appendable_reference {
-    ($ty:ty, $null_text:expr, $text:expr, $write:expr, $original:expr) => {
+    ($ty:ty, $null_text:expr, $text:expr, $write:expr, $write_char:expr, $original:expr) => {
         impl JavaAppendableReference for $ty {
             fn java_appendable_reference(&self) -> Appendable { self.clone().into() }
             fn java_appendable_text_result(&self) -> Result<Option<JavaString>, JavaException> { Ok(Some(($text)(self))) }
@@ -11725,7 +11725,7 @@ macro_rules! java_native_appendable_reference {
                 Ok(Some(self.clone().into()))
             }
             fn java_append_character(&self, value: JavaCodeUnit) -> Result<Option<Appendable>, JavaException> {
-                ($write)(self, JavaUtf16::from_units(vec![value.as_u16()]))?;
+                ($write_char)(self, value)?;
                 Ok(Some(self.clone().into()))
             }
             fn java_append_range(&self, value: Option<JavaLocalCharSequence>, start: i32, end: i32) -> Result<Option<Appendable>, JavaException> {
@@ -11743,30 +11743,36 @@ java_native_appendable_reference!(StringWriter,
     |sink: &StringWriter| { let _ = sink; true },
     |sink: &StringWriter| sink.to_string(),
     |sink: &StringWriter, value: JavaUtf16| sink.write(value),
+    |sink: &StringWriter, value: JavaCodeUnit| sink.write_int(value.as_u16() as i32),
     |sink: &StringWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 java_native_appendable_reference!(OutputStreamWriter,
     |sink: &OutputStreamWriter| { let _ = sink; false },
     |sink: &OutputStreamWriter| java_appendable_identity_text("java.io.OutputStreamWriter", sink),
     |sink: &OutputStreamWriter, value: JavaUtf16| sink.write(value),
+    |sink: &OutputStreamWriter, value: JavaCodeUnit| sink.write_int(value.as_u16() as i32),
     |sink: &OutputStreamWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 java_native_appendable_reference!(Writer,
     |sink: &Writer| { let _ = sink; matches!(sink, Writer::String(_)) },
-    |sink: &Writer| match sink { Writer::String(value) => value.to_string(), Writer::OutputStream(value) => java_appendable_identity_text("java.io.OutputStreamWriter", value), Writer::Buffered(value) => java_appendable_identity_text("java.io.BufferedWriter", value) },
+    |sink: &Writer| match sink { Writer::String(value) => value.to_string(), Writer::OutputStream(value) => java_appendable_identity_text("java.io.OutputStreamWriter", value), Writer::Buffered(value) => java_appendable_identity_text("java.io.BufferedWriter", value), Writer::Print(value) => java_appendable_identity_text("java.io.PrintWriter", value) },
     |sink: &Writer, value: JavaUtf16| sink.write(value),
+    |sink: &Writer, value: JavaCodeUnit| sink.write_int(value.as_u16() as i32),
     |sink: &Writer| -> Box<dyn std::any::Any> { match sink {
         Writer::String(value) => Box::new(value.clone()),
         Writer::OutputStream(value) => Box::new(value.clone()),
         Writer::Buffered(value) => Box::new(value.clone()),
+        Writer::Print(value) => Box::new(value.clone()),
     } });
 java_native_appendable_reference!(BufferedWriter,
     |sink: &BufferedWriter| { let _ = sink; false },
     |sink: &BufferedWriter| java_appendable_identity_text("java.io.BufferedWriter", sink),
     |sink: &BufferedWriter, value: JavaUtf16| sink.write(value),
+    |sink: &BufferedWriter, value: JavaCodeUnit| sink.write_int(value.as_u16() as i32),
     |sink: &BufferedWriter| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 java_native_appendable_reference!(PrintStream,
     |sink: &PrintStream| { let _ = sink; true },
     |sink: &PrintStream| java_appendable_identity_text("java.io.PrintStream", sink),
-    |sink: &PrintStream, value: JavaUtf16| -> Result<(), JavaException> { let _ = sink.write_text(value); Ok(()) },
+    |sink: &PrintStream, value: JavaUtf16| sink.write_text(value),
+    |sink: &PrintStream, value: JavaCodeUnit| sink.write_text(JavaUtf16::from_units(vec![value.as_u16()])),
     |sink: &PrintStream| -> Box<dyn std::any::Any> { Box::new(sink.clone()) });
 
 fn java_appendable_identity_text(class: &str, value: &impl JavaReferenceIdentity) -> JavaString {
@@ -11788,8 +11794,12 @@ impl JavaReferenceIdentity for Writer {
             Self::String(value) => value.java_reference_identity(),
             Self::OutputStream(value) => value.java_reference_identity(),
             Self::Buffered(value) => value.java_reference_identity(),
+            Self::Print(value) => value.java_reference_identity(),
         }
     }
+}
+impl JavaReferenceIdentity for JavaIoPrintWriter {
+    fn java_reference_identity(&self) -> *const () { JavaIoPrintWriter::java_reference_identity(self) }
 }
 impl JavaReferenceIdentity for PrintStream {
     fn java_reference_identity(&self) -> *const () {
@@ -16060,6 +16070,8 @@ enum JavaOutputTarget {
     Stdout,
     Stderr,
     Failed(String),
+    PrintStream(PrintStream),
+    AutoFlush(OutputStream),
 }
 
 struct JavaOutputState {
@@ -16078,6 +16090,27 @@ pub struct OutputStream {
 }
 
 impl OutputStream {
+    fn with_flush_after_write(stream: OutputStream) -> Self {
+        Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
+            target: JavaOutputTarget::AutoFlush(stream), closed: false,
+        })) }
+    }
+
+    /// Finite operation view retaining the exact native PrintStream wrapper.
+    pub fn from_print_stream(stream: PrintStream) -> Self {
+        Self { state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
+            target: JavaOutputTarget::PrintStream(stream), closed: false,
+        })) }
+    }
+    pub fn original_print_stream(&self) -> Option<PrintStream> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match &state.target {
+            JavaOutputTarget::PrintStream(stream) => Some(stream.clone()),
+            JavaOutputTarget::AutoFlush(stream) => { let stream = stream.clone(); drop(state); stream.original_print_stream() }
+            _ => None,
+        }
+    }
+
     fn memory() -> OutputStream {
         OutputStream {
             state: std::sync::Arc::new(std::sync::Mutex::new(JavaOutputState {
@@ -16121,10 +16154,17 @@ impl OutputStream {
     fn write_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> {
         use std::io::Write as _;
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let JavaOutputTarget::AutoFlush(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.write_bytes(bytes).and_then(|()| stream.flush());
+        }
+        if let JavaOutputTarget::PrintStream(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.write_java_bytes(bytes);
+        }
         if state.closed {
             return Err(JavaException::new("IOException", "stream closed".to_string()));
         }
         match &mut state.target {
+            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
             JavaOutputTarget::Memory(output) => {
                 output.extend_from_slice(bytes);
                 Ok(())
@@ -16187,10 +16227,17 @@ impl OutputStream {
     pub fn flush(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let JavaOutputTarget::AutoFlush(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.flush();
+        }
+        if let JavaOutputTarget::PrintStream(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.flush_java();
+        }
         // FileOutputStream inherits OutputStream.flush's no-op, including
         // after close. Buffered writer state must not turn this into a failure.
         if state.closed { return Ok(()); }
         match &mut state.target {
+            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
             JavaOutputTarget::Memory(_) => Ok(()),
             JavaOutputTarget::File(_) => Ok(()),
             JavaOutputTarget::Stdout => std::io::stdout()
@@ -16209,10 +16256,17 @@ impl OutputStream {
     pub fn close(&self) -> Result<(), JavaException> {
         use std::io::Write as _;
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let JavaOutputTarget::AutoFlush(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.close();
+        }
+        if let JavaOutputTarget::PrintStream(stream) = &state.target {
+            let stream = stream.clone(); drop(state); return stream.close_java();
+        }
         if state.closed {
             return Ok(());
         }
         let result = match &mut state.target {
+            JavaOutputTarget::PrintStream(_) | JavaOutputTarget::AutoFlush(_) => unreachable!("delegated output dispatch was snapshotted"),
             // Closing a ByteArrayOutputStream has no effect in Java.
             JavaOutputTarget::Memory(_) => Ok(()),
             JavaOutputTarget::File(output) => output
@@ -16381,6 +16435,8 @@ pub enum PrintStream {
 pub struct JavaPrintStreamState {
     writer: OutputStreamWriter,
     trouble: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    auto_flush: bool,
 }
 impl PartialEq for JavaPrintStreamState {
     fn eq(&self, other: &Self) -> bool { std::sync::Arc::ptr_eq(&self.trouble, &other.trouble) }
@@ -16468,7 +16524,9 @@ impl JavaPrintValue for JavaCodeUnit {
 }
 
 impl JavaIntoPrintStream for PrintStream {
-    fn into_print_stream(self) -> PrintStream { self }
+    fn into_print_stream(self) -> PrintStream {
+        PrintStream::from_writer(OutputStreamWriter::from_stream(OutputStream::from_print_stream(self)))
+    }
 }
 
 impl JavaIntoPrintStream for OutputStream {
@@ -16507,56 +16565,92 @@ impl JavaIntoPrintStream for &str {
 
 impl PrintStream {
     fn from_writer(writer: OutputStreamWriter) -> Self {
-        Self::Stream(JavaPrintStreamState { writer, trouble: Default::default() })
+        Self::Stream(JavaPrintStreamState { writer, trouble: Default::default(), closed: Default::default(), auto_flush: false })
     }
     fn trouble(&self) -> &std::sync::atomic::AtomicBool {
-        static STDOUT_TROUBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        static STDERR_TROUBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         match self {
-            Self::Stdout => &STDOUT_TROUBLE,
-            Self::Stderr => &STDERR_TROUBLE,
+            Self::Stdout => java_standard_stream_trouble_flag(false),
+            Self::Stderr => java_standard_stream_trouble_flag(true),
             Self::Stream(state) => &state.trouble,
         }
     }
-    fn record_io_result(&self, result: Result<(), JavaException>) -> Result<(), JavaException> {
-        if result.is_err() { self.trouble().store(true, std::sync::atomic::Ordering::Relaxed); }
-        result
+    fn closed(&self) -> &std::sync::atomic::AtomicBool {
+        match self {
+            Self::Stdout => java_standard_stream_closed_flag(false),
+            Self::Stderr => java_standard_stream_closed_flag(true),
+            Self::Stream(state) => &state.closed,
+        }
     }
-    pub fn new<T: JavaIntoPrintStream>(target: T) -> PrintStream {
-        target.into_print_stream()
+    fn auto_flush(&self) -> bool { match self { Self::Stream(state) => state.auto_flush, _ => true } }
+    fn ensure_open(&self) -> Result<(), JavaException> {
+        if self.closed().load(std::sync::atomic::Ordering::Relaxed) {
+            Err(JavaException::new("IOException", "Stream closed"))
+        } else { Ok(()) }
     }
-
-    fn standard_encoder(stderr: bool) -> &'static std::sync::Mutex<JavaUtf8Encoder> {
-        java_standard_text_encoder(stderr)
+    fn io_error(error: std::io::Error) -> JavaException {
+        let class = if error.kind() == std::io::ErrorKind::Interrupted { "InterruptedIOException" } else { "IOException" };
+        JavaException::from_display(class, error)
     }
-
+    fn io_completion(&self, result: Result<(), JavaException>, interrupt_write: bool) -> Result<(), JavaException> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(error) if error.is_instance(&["InterruptedIOException"]) && interrupt_write => {
+                java_io_interrupt_current_thread(); Ok(())
+            }
+            Err(error) if error.is_instance(&["IOException"]) => {
+                self.trouble().store(true, std::sync::atomic::Ordering::Relaxed); Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+    fn unchecked_completion(result: Result<(), JavaException>) {
+        if let Err(error) = result { std::panic::panic_any(error); }
+    }
+    pub fn new<T: JavaIntoPrintStream>(target: T) -> PrintStream { target.into_print_stream() }
+    pub fn new_with_auto_flush<T: JavaIntoPrintStream>(target: T, auto_flush: bool) -> PrintStream {
+        let mut stream = target.into_print_stream();
+        if let Self::Stream(state) = &mut stream {
+            state.auto_flush = auto_flush;
+            if auto_flush { state.writer.stream = OutputStream::with_flush_after_write(state.writer.stream.clone()); }
+        }
+        stream
+    }
     fn write_text<T: JavaTextView>(&self, text: T) -> Result<(), JavaException> {
-        let result = if let Self::Stream(state) = self { state.writer.write(text).and_then(|()| state.writer.drain_bytes()) }
-        else { java_standard_write_text(matches!(self, Self::Stderr), text)
-            .map_err(|error| JavaException::from_display("IOException", error)) };
-        self.record_io_result(result)
+        let result = (|| {
+            self.ensure_open()?;
+            if let Self::Stream(state) = self {
+                let text = text.java_text_view();
+                state.writer.write(text.as_ref())?;
+                state.writer.drain_bytes()?;
+                if self.auto_flush() && text.units().contains(&10) { state.writer.stream.flush()?; }
+                Ok(())
+            } else { java_standard_write_text(matches!(self, Self::Stderr), text).map_err(Self::io_error) }
+        })();
+        self.io_completion(result, true)
     }
-
-    fn write_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> {
-        use std::io::Write as _;
-        let result = match self {
-            Self::Stdout => std::io::stdout().write_all(bytes)
-                .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stderr => std::io::stderr().write_all(bytes)
-                .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stream(writer) => writer.writer.drain_bytes().and_then(|()| writer.writer.stream.write_bytes(bytes)),
-        };
-        self.record_io_result(result)
+    /// Java-visible byte dispatch: checked IO is suppressed here, while an
+    /// unchecked delegate failure remains a Result for the caller to propagate.
+    pub fn write_java_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> {
+        let result = (|| {
+            self.ensure_open()?;
+            if let Self::Stream(state) = self {
+                state.writer.drain_bytes()?;
+                state.writer.stream.write_bytes(bytes)?;
+                Ok(())
+            } else { java_standard_stream_write_bytes(matches!(self, Self::Stderr), bytes).map_err(Self::io_error) }
+        })();
+        self.io_completion(result, true)
     }
+    fn write_bytes(&self, bytes: &[u8]) -> Result<(), JavaException> { self.write_java_bytes(bytes) }
 
-    pub fn print<T: JavaPrintValue>(&self, value: T) { let _ = self.write_text(&value.java_print_value()); }
+    pub fn print<T: JavaPrintValue>(&self, value: T) { Self::unchecked_completion(self.write_text(&value.java_print_value())); }
     pub fn print_1<T: JavaPrintValue>(&self, value: T) { self.print(value); }
     pub fn println<T: JavaPrintValue>(&self, value: T) { self.println_1(value); }
-    pub fn println_0(&self) { let _ = self.write_text("\n"); }
+    pub fn println_0(&self) { Self::unchecked_completion(self.write_text("\n")); }
     pub fn println_1<T: JavaPrintValue>(&self, value: T) {
         let mut text = value.java_print_value();
         text.push_text(&JavaUtf16::from_scalar("\n"));
-        let _ = self.write_text(text);
+        Self::unchecked_completion(self.write_text(text));
     }
 
     pub fn write<T: JavaPrintValue>(&self, value: T) { self.print(value); }
@@ -16566,7 +16660,7 @@ impl PrintStream {
         let Some(end) = start.checked_add(length as usize) else { return; };
         let Some(bytes) = bytes.get(start..end) else { return; };
         let bytes = bytes.iter().map(|byte| *byte as u8).collect::<Vec<_>>();
-        let _ = self.write_bytes(&bytes);
+        Self::unchecked_completion(self.write_bytes(&bytes));
     }
 
     pub fn printf<T1, T2, T3, T4, T5>(
@@ -16594,35 +16688,37 @@ impl PrintStream {
                 rendered.replace_range(index as i32, index as i32 + 2, &value).expect("format marker range");
             }
         }
-        let _ = self.write_text(rendered);
+        Self::unchecked_completion(self.write_text(rendered));
     }
 
-    pub fn flush(&self) {
-        use std::io::Write as _;
-        let result = match self {
-            Self::Stdout => std::io::stdout().flush()
-                .map_err(|error| JavaException::from_display("IOException", error)),
-            Self::Stderr => std::io::stderr().flush()
-                .map_err(|error| JavaException::from_display("IOException", error)),
+    pub fn flush_java(&self) -> Result<(), JavaException> {
+        let result = self.ensure_open().and_then(|()| match self {
             Self::Stream(state) => state.writer.flush(),
+            _ => java_standard_stream_flush(matches!(self, Self::Stderr)).map_err(Self::io_error),
+        });
+        self.io_completion(result, false)
+    }
+    pub fn flush(&self) { Self::unchecked_completion(self.flush_java()); }
+    pub fn close_java(&self) -> Result<(), JavaException> {
+        let result = match self {
+            Self::Stream(state) => {
+                if state.closed.swap(true, std::sync::atomic::Ordering::Relaxed) { return Ok(()); }
+                state.writer.close()
+            }
+            _ => java_standard_stream_close(matches!(self, Self::Stderr)).map_err(Self::io_error),
         };
-        let _ = self.record_io_result(result);
+        self.io_completion(result, false)
     }
-
-    pub fn close(&self) {
-        if let Self::Stream(state) = self { let _ = self.record_io_result(state.writer.close()); }
-        else {
-            let mut encoder = Self::standard_encoder(matches!(self, Self::Stderr))
-                .lock().expect("Java standard output encoder mutex poisoned");
-            let _ = self.write_bytes(&encoder.finish());
-        }
-    }
-
+    pub fn close(&self) { Self::unchecked_completion(self.close_java()); }
     pub fn check_error(&self) -> bool {
-        self.flush();
+        if !self.closed().load(std::sync::atomic::Ordering::Relaxed) { self.flush(); }
+        if !self.closed().load(std::sync::atomic::Ordering::Relaxed) {
+            if let Self::Stream(state) = self {
+                if let Some(stream) = state.writer.stream.original_print_stream() { return stream.check_error(); }
+            }
+        }
         self.trouble().load(std::sync::atomic::Ordering::Relaxed)
     }
-
     pub fn checkError(&self) -> bool { self.check_error() }
 }
 
@@ -16633,13 +16729,7 @@ impl std::fmt::Display for PrintStream {
 }
 
 impl From<PrintStream> for OutputStream {
-    fn from(value: PrintStream) -> OutputStream {
-        match value {
-            PrintStream::Stdout => OutputStream::stdout(),
-            PrintStream::Stderr => OutputStream::stderr(),
-            PrintStream::Stream(state) => state.writer.stream,
-        }
-    }
+    fn from(value: PrintStream) -> OutputStream { Self::from_print_stream(value) }
 }
 
 impl JavaIntoOutputStream for PrintStream {
@@ -16845,7 +16935,15 @@ pub mod logger {
         include_str!("java_byte_buffer.rs"),
         include_str!("java_float_parse.rs"),
     ].concat()
-        .replace("__JAVA_WRITER_RUNTIME__", include_str!("java_io_writer.rs"))
+        .replace("__JAVA_WRITER_RUNTIME__", &(include_str!("java_io_writer.rs").to_string()
+            + "\nmod java_print_writer_core {\n" + include_str!("java_print_writer_core.rs") + "\n}\n"
+            + include_str!("java_print_writer.rs")))
+        .replace("__JAVA_PRINT_WRITER_TEXT__", if lossless { "JavaString" } else { "JavaUtf16" })
+        .replace("__JAVA_PRINT_WRITER_LITERAL__", if lossless { "JavaString::intern_literal(text)" } else { "JavaUtf16::from_scalar(text)" })
+        .replace("__JAVA_PRINT_WRITER_FROM_MANAGED__", if lossless { "value" } else { "value.java_text_view().into_owned()" })
+        .replace("__JAVA_PRINT_WRITER_FROM_UNITS__", if lossless { "JavaString::from_units(units)" } else { "JavaUtf16::from_units(units)" })
+        .replace("__JAVA_PRINT_WRITER_LINE_SEPARATOR__", if lossless { "JavaString::from_units(vec![10])" } else { "JavaUtf16::from_units(vec![10])" })
+        .replace("__JAVA_PRINT_WRITER_LENGTH__", "text.java_text_length()")
         .replace("__JAVA_NIO_PATH_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_nio_path_runtime_support_item()] }))
         .replace("__JAVA_FILE_RUNTIME__", &crate::emit::emit_file(&crate::rust_ir::RustFile { items: vec![java_file_runtime_support_item(lossless)] }))
         .replace("__JAVA_PATH_ARG_RUNTIME__", include_str!("java_path_arg.rs"))
@@ -49907,6 +50005,16 @@ fn main() {
 }
 "#);
         run_generated_functional_support("native_appendable_capabilities", source);
+    }
+
+    mod print_stream_bridge_contracts {
+        use super::*;
+        include!("java_print_stream_bridge_tests.rs");
+    }
+
+    mod print_writer_native_contracts {
+        use super::*;
+        include!("java_print_writer_native_tests.rs");
     }
 
     fn run_generated_functional_support(label: &str, source: String) {

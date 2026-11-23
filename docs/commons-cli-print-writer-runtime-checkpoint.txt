@@ -1,0 +1,74 @@
+Commons CLI: native PrintWriter runtime foundation
+
+Goal remains ACTIVE and unfulfilled. This batch builds the native output runtime
+needed to replace HelpFormatter's reachable PrintWriter placeholders. It does
+not yet admit native PrintWriter constructors, slots or calls in the frontend.
+The distinct physical carrier JavaIoPrintWriter can coexist with the existing
+unselected PrintWriter facade. No fresh full-CLI pass is claimed.
+
+The last full measurement is A857 at 7e359a2205d0cf91fa34589a78530c905d9a0ae8:
+five production/shared Converter Rust errors, oracle zero, invalid-pattern file1,
+reachable no-op calls3. Full compilation and full CLI parity still fail. The
+untouched CLI pin remains 698b238276c0e22e97e4aec703a0b00201d29666.
+
+Implementation
+- Generic owning PrintWriter core retains destination, independent sticky error
+  state, auto-flush policy and the delegate's reentrant monitor. Header clones
+  share one writer; constructing another wrapper creates a distinct owner.
+  No Rust state guard crosses a delegate call. Local Rc delegates are allowed;
+  the protocol does not impose Send/Sync on SOURCE owners.
+- Native Writer::Print retains JavaIoPrintWriter. Exact int, char-array and
+  String operations survive delegation. Range validation follows ensureOpen;
+  whole-null String/array operations retain their earlier null check. Managed
+  String forwarding retains the actual header. The newline uses one cached
+  fresh LF header, distinct from the interned literal.
+- OutputStream bridges retain the actual PrintStream instead of flattening its
+  underlying stream. Closing, pending surrogate encoding, suppressed IO errors
+  and persistent psOut error queries follow the retained owner. Standard output
+  helpers share Java-layer close/trouble flags. Auto-flush follows encoded byte
+  drains as well as newline handling. Appendable character writes preserve the
+  int descriptor and BufferedWriter's buffering behavior.
+
+Evidence
+Frozen A862 build PASS (134.890s); all15 selected tests PASS, including the
+new native emitted runtime and existing Appendable execution regression. Actual
+RUST_MIN_STACK=8388608; exact test-host/source bookends and reaping PASS. Main
+code matches the frozen producer. See .tmp/a862-print-writer-native-runtime/
+CHECKPOINT-RESULT.json, PRODUCER-ROLES.json, focused-r1/RESULT.json and
+native-contracts-r1/RESULT.json. These are in-process library test emissions;
+no new normal CLI/regular-rlib pair or full-corpus result is claimed.
+A861 build passed but emitted runtimes failed: AutoFlush was placed in the
+wrong enum, and a shared macro incorrectly assumed PrintStream.write_int. The
+failures are retained. A862 fixes the producer with exact enum placement and
+separate typed character dispatch; it does not edit failed generated bodies.
+Ten standalone core tests PASS in A860/core-r1 with RUST_MIN_STACK=8388608.
+Independent original JDK19 probes PASS14 overload/buffering/null checks and
+PASS6 separator identity checks in A860/original-overloads-r1 and
+A860/original-separator-r1. Source/JDK hashes and process lifecycle are recorded.
+A858/original-r1 also records the entry oracle for nesting/error/close behavior.
+A860's initial frozen source was superseded BEFORE building when review caught
+a misleading scalar test label. Translation promotes both nominal test modes to
+managed String. Current execution checks explicitly assert managed Text; the
+separate scalar renderer check is not scalar compilation or execution evidence.
+
+Next required integration
+.tmp/a858-print-writer-entry/NATIVE-FRONTEND-PLAN.txt records the exact code-path
+plan. Prove current builtin owner/descriptor and native physical transports;
+preserve nullable Writer versus OutputStream arguments until their distinct
+constructor checks; stage receiver/arguments once; lower println(Object)
+conversion before monitor/closed checks but after receiver null validation;
+publish fallible ABIs and retaining slots with binder/backend/SOURCE guards.
+Then run maintained original-Java/generated-Rust HelpFormatter behavior and a
+fresh full measurement at that coherent boundary.
+
+Limits
+SOURCE Writer and PrintWriter subclasses still need owning virtual-operation
+adapters, preserving overrides, original locks, array views and escaping/local
+owners. The finite native enum does not supply that framework. Independent
+synchronized(writer) monitor aliases and full concurrent writer behavior are
+not verified by the private native delegate monitor. Interruption bookkeeping
+is a runtime seam, not a claim that the entire Java Thread API is implemented.
+The cached newline is not yet wired to a modeled System.lineSeparator endpoint.
+No general printf/format, charset/file-name PrintWriter overloads or SOURCE
+PrintStream subclass support is supplied. Scalar runtime execution remains
+unverified. Date/URL/reflection architectural gates remain unchanged.

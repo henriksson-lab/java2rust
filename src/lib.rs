@@ -4968,3 +4968,10 @@ mod java_unix_path_contracts;
 #[cfg(test)]
 #[path = "java_invalid_path_exception_tests.rs"]
 mod java_invalid_path_exception_contracts;
+
+#[cfg(test)]
+#[path = "java_print_writer_core.rs"]
+mod java_print_writer_core;
+#[cfg(test)]
+#[path = "java_print_writer_core_tests.rs"]
+mod java_print_writer_core_contracts;

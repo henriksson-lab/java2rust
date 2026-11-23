@@ -207,24 +207,81 @@ pub fn java_standard_text_encoder(stderr: bool) -> &'static std::sync::Mutex<Jav
     (if stderr { &ERR } else { &OUT }).get_or_init(Default::default)
 }
 
-pub fn java_standard_write_text<T: JavaTextView>(stderr: bool, text: T) -> std::io::Result<()> {
+thread_local! {
+    static JAVA_IO_THREAD_INTERRUPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Internal IO interruption state; this is not a java.lang.Thread facade.
+pub fn java_io_interrupt_current_thread() { JAVA_IO_THREAD_INTERRUPTED.with(|flag| flag.set(true)); }
+pub fn java_io_thread_is_interrupted() -> bool { JAVA_IO_THREAD_INTERRUPTED.with(std::cell::Cell::get) }
+pub fn java_io_take_thread_interrupted() -> bool { JAVA_IO_THREAD_INTERRUPTED.with(|flag| flag.replace(false)) }
+
+pub fn java_standard_stream_closed_flag(stderr: bool) -> &'static std::sync::atomic::AtomicBool {
+    static OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static ERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if stderr { &ERR } else { &OUT }
+}
+pub fn java_standard_stream_trouble_flag(stderr: bool) -> &'static std::sync::atomic::AtomicBool {
+    static OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static ERR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if stderr { &ERR } else { &OUT }
+}
+pub fn java_standard_stream_is_closed(stderr: bool) -> bool {
+    java_standard_stream_closed_flag(stderr).load(std::sync::atomic::Ordering::Relaxed)
+}
+fn java_standard_stream_record_result(stderr: bool, result: &std::io::Result<()>, interrupt_write: bool) {
+    if let Err(error) = result {
+        if interrupt_write && error.kind() == std::io::ErrorKind::Interrupted { java_io_interrupt_current_thread(); }
+        else { java_standard_stream_trouble_flag(stderr).store(true, std::sync::atomic::Ordering::Relaxed); }
+    }
+}
+fn java_standard_stream_ensure_open(stderr: bool) -> std::io::Result<()> {
+    if java_standard_stream_is_closed(stderr) {
+        Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Stream closed"))
+    } else { Ok(()) }
+}
+pub fn java_standard_stream_write_bytes(stderr: bool, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    let result = java_standard_stream_ensure_open(stderr).and_then(|()| {
+        if stderr { std::io::stderr().write_all(bytes).and_then(|()| std::io::stderr().flush()) }
+        else { std::io::stdout().write_all(bytes).and_then(|()| std::io::stdout().flush()) }
+    });
+    java_standard_stream_record_result(stderr, &result, true);
+    result
+}
+pub fn java_standard_stream_flush(stderr: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let result = java_standard_stream_ensure_open(stderr).and_then(|()| {
+        if stderr { std::io::stderr().flush() } else { std::io::stdout().flush() }
+    });
+    java_standard_stream_record_result(stderr, &result, false);
+    result
+}
+pub fn java_standard_stream_close(stderr: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if java_standard_stream_closed_flag(stderr).swap(true, std::sync::atomic::Ordering::Relaxed) { return Ok(()); }
+    let bytes = java_standard_text_encoder(stderr).lock()
+        .expect("Java standard output encoder mutex poisoned").finish();
+    // Finish pending UTF16 before closing the logical Java handle. The host's
+    // process-wide descriptor remains owned by Rust, not by this Java wrapper.
+    let result = if stderr { std::io::stderr().write_all(&bytes).and_then(|()| std::io::stderr().flush()) }
+        else { std::io::stdout().write_all(&bytes).and_then(|()| std::io::stdout().flush()) };
+    java_standard_stream_record_result(stderr, &result, false);
+    result
+}
+
+pub fn java_standard_write_text<T: JavaTextView>(stderr: bool, text: T) -> std::io::Result<()> {
     let text = text.java_text_view();
-    let mut encoder = java_standard_text_encoder(stderr)
-        .lock()
-        .expect("Java standard output encoder mutex poisoned");
-    if encoder.is_closed() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::BrokenPipe,
-            "Stream closed",
-        ));
-    }
-    let bytes = encoder.encode(text.units());
-    if stderr {
-        std::io::stderr().write_all(&bytes)
-    } else {
-        std::io::stdout().write_all(&bytes)
-    }
+    let result = (|| {
+        java_standard_stream_ensure_open(stderr)?;
+        let mut encoder = java_standard_text_encoder(stderr).lock()
+            .expect("Java standard output encoder mutex poisoned");
+        java_standard_stream_ensure_open(stderr)?;
+        if encoder.is_closed() { return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Stream closed")); }
+        let bytes = encoder.encode(text.units());
+        java_standard_stream_write_bytes(stderr, &bytes)
+    })();
+    java_standard_stream_record_result(stderr, &result, true);
+    result
 }
 
 pub fn java_system_print_text(stderr: bool, mut text: JavaUtf16, newline: bool) {

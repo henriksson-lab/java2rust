@@ -428,6 +428,7 @@ pub enum Writer {
     OutputStream(OutputStreamWriter),
     String(StringWriter),
     Buffered(BufferedWriter),
+    Print(JavaIoPrintWriter),
 }
 impl Default for Writer {
     fn default() -> Self {
@@ -435,11 +436,22 @@ impl Default for Writer {
     }
 }
 impl Writer {
+    /// Retain the Java String header across native Writer/PrintWriter dispatch.
+    /// Generic text/char inputs are value snapshots and use the other methods.
+    pub fn write_java_string(&self, text: &JavaPrintWriterText) -> Result<(), JavaException> {
+        match self { Self::Print(writer) => writer.write_java_string_result(text), _ => self.write(text) }
+    }
+    pub fn write_java_string_range(&self, text: &JavaPrintWriterText, offset: i32, length: i32) -> Result<(), JavaException> {
+        match self { Self::Print(writer) => writer.write_string_range_result(text, offset, length),
+            _ => self.write_string_3(text, offset, length) }
+    }
+
     pub fn write_int(&self, value: i32) -> Result<(), JavaException> {
         match self {
             Self::OutputStream(w) => w.write_int(value),
             Self::String(w) => w.write_int(value),
             Self::Buffered(w) => w.write_int(value),
+            Self::Print(w) => w.write_int_result(value),
         }
     }
     pub fn write<T: JavaWriterTextInput>(&self, value: T) -> Result<(), JavaException> {
@@ -447,6 +459,7 @@ impl Writer {
             Self::OutputStream(w) => w.write(value),
             Self::String(w) => w.write(value),
             Self::Buffered(w) => w.write(value),
+            Self::Print(w) => w.write_text_result(value),
         }
     }
     pub fn write_chars<T: JavaWriterTextInput>(&self, value: T) -> Result<(), JavaException> {
@@ -454,6 +467,7 @@ impl Writer {
             Self::OutputStream(w) => w.write_chars(value),
             Self::String(w) => w.write_chars(value),
             Self::Buffered(w) => w.write_chars(value),
+            Self::Print(w) => w.write_chars_result(value),
         }
     }
     pub fn write_3<T: JavaWriterTextInput>(
@@ -466,6 +480,7 @@ impl Writer {
             Self::OutputStream(w) => w.write_3(value, offset, length),
             Self::String(w) => w.write_3(value, offset, length),
             Self::Buffered(w) => w.write_3(value, offset, length),
+            Self::Print(w) => w.write_chars_range_result(value, offset, length),
         }
     }
     pub fn write_string_3<T: JavaWriterTextInput>(
@@ -478,6 +493,7 @@ impl Writer {
             Self::OutputStream(w) => w.write_string_3(value, offset, length),
             Self::String(w) => w.write_string_3(value, offset, length),
             Self::Buffered(w) => w.write_string_3(value, offset, length),
+            Self::Print(w) => w.write_text_range_result(value, offset, length),
         }
     }
     pub fn flush(&self) -> Result<(), JavaException> {
@@ -485,6 +501,7 @@ impl Writer {
             Self::OutputStream(w) => w.flush(),
             Self::String(w) => w.flush(),
             Self::Buffered(w) => w.flush(),
+            Self::Print(w) => w.flush_result(),
         }
     }
     pub fn close(&self) -> Result<(), JavaException> {
@@ -492,6 +509,7 @@ impl Writer {
             Self::OutputStream(w) => w.close(),
             Self::String(w) => w.close(),
             Self::Buffered(w) => w.close(),
+            Self::Print(w) => w.close_result(),
         }
     }
 }
@@ -504,6 +522,9 @@ impl From<StringWriter> for Writer {
     fn from(w: StringWriter) -> Self {
         Self::String(w)
     }
+}
+impl From<JavaIoPrintWriter> for Writer {
+    fn from(writer: JavaIoPrintWriter) -> Self { Self::Print(writer) }
 }
 impl From<BufferedWriter> for Writer {
     fn from(w: BufferedWriter) -> Self {
@@ -535,6 +556,9 @@ impl JavaIntoWriter for StringWriter {
     fn into_java_writer(self) -> Result<Writer, JavaException> {
         Ok(self.into())
     }
+}
+impl JavaIntoWriter for JavaIoPrintWriter {
+    fn into_java_writer(self) -> Result<Writer, JavaException> { Ok(self.into()) }
 }
 impl JavaIntoWriter for BufferedWriter {
     fn into_java_writer(self) -> Result<Writer, JavaException> {

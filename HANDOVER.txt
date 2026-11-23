@@ -1,3 +1,39 @@
+LATEST 2026-11-23: GOAL ACTIVE; verified native PrintWriter runtime foundation.
+Current batch is a compiling/verified checkpoint, NOT full CLI delivery. See
+new docs/commons-cli-print-writer-runtime-checkpoint.txt. Husky remains down;
+all work used local offline Cargo/JDK19. The native physical carrier is
+JavaIoPrintWriter and can coexist with the old unselected PrintWriter facade.
+Native frontend admission is NEXT; actual CLI still reaches its old facade.
+Do not claim the three reachable no-op calls have disappeared from production.
+
+A862 frozen build PASS134.890s; selected15/15 tests PASS, including real emitted
+native writer/stream execution and the existing Appendable regression. Actual
+RUST_MIN_STACK=8388608, source/host bookends and child reaping PASS. Main code
+matches that frozen producer. .tmp/a862-print-writer-native-runtime contains
+CHECKPOINT-RESULT.json, PRODUCER-ROLES.json and native-contracts-r1/RESULT.json.
+These emissions use the authenticated in-process library test host; no new
+normal CLI/regular-rlib producer pair/full corpus run was made. Managed String
+execution is proved; scalar renderer assertions are not scalar compile proof.
+A861 emitted-runtime failures are retained, not reclassified as passes.
+
+General runtime work: owning/reentrant delegate core, exact write overloads,
+closed-range/null ordering, nested writer identity/error/close semantics,
+retained PS bridge and pending UTF16 encoder state, persistent psOut errors,
+shared standard-stream Java close/trouble flags, encoded-drain autoFlush and
+correct Appendable character dispatch. JDK19 independent A860 probes PASS14
+for overloads/buffering/nulls and PASS6 for fresh cached separator identity.
+SOURCE Writer/PW subclass owning virtual adapters and original monitor aliases
+remain separate framework work. No default/no-op SOURCE adapter was admitted.
+
+NEXT: .tmp/a858-print-writer-entry/NATIVE-FRONTEND-PLAN.txt traces exact ctor
+selection, Writer-vs-OutputStream null preservation, Object println conversion
+order, Result ABIs, retaining slots and backend/binder/SOURCE guards. Implement
+that coherent admission batch, run original/generated HelpFormatter behavior,
+then remeasure full scope. Date/URL/reflection remain architectural gates.
+Last full measurement below is A857 at 7e359a2 (five shared/production Rust
+errors, oracle0, reachable no-op3); it is historical to the new runtime batch.
+All root controllers and agents are terminal; no Main/index/HEAD guard active.
+
 LATEST 2026-11-23: GOAL ACTIVE; verified Path compiler/owner checkpoint.
 See latest git commit for this batch. Husky remains down; local offline Cargo
 and JDK19 work. Full CLI delivery remains UNFULFILLED. A857 full27 now has FIVE
