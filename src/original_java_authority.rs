@@ -44,6 +44,27 @@ impl OriginalDeclarationId {
                 |("enum_declaration",TypeKind::Enum))
             && ty.source_names.as_ref().is_none_or(|names|names.original_declaration.as_ref()==Some(self))
     }
+    /// Exact lexical syntax membership, independent of current IR member
+    /// placement. This grants neither execution nor backend authority.
+    pub(crate) fn is_direct_method_of(&self, owner: &Self) -> bool {
+        self.kind == "method_declaration" && self.is_within_type(owner)
+            && self.lexical_owners.len() == owner.lexical_owners.len() + 1
+            && self.lexical_owners[..owner.lexical_owners.len()] == owner.lexical_owners
+            && self.lexical_owners.last().is_some_and(|frame|
+                frame == &format!("method_declaration:{}@{}", self.raw_name, self.start))
+    }
+    /// Fields do not introduce an owner frame in the original syntax index.
+    /// In particular, a nested type's field cannot become an outer field by
+    /// moving its current FieldDecl into the outer member list.
+    pub(crate) fn is_direct_field_of(&self, owner: &Self) -> bool {
+        self.kind == "variable_declarator" && self.is_within_type(owner)
+            && self.lexical_owners == owner.lexical_owners
+    }
+    fn is_within_type(&self, owner: &Self) -> bool {
+        matches!(owner.kind.as_str(), "class_declaration" | "interface_declaration"
+            | "record_declaration" | "enum_declaration" | "annotation_type_declaration")
+            && self.unit == owner.unit && owner.start < self.start && self.end < owner.end
+    }
     /// Syntax identity only: the original named type is a direct member of
     /// this exact original declaration, sharing its enclosing callable domain.
     pub(crate) fn is_direct_type_child_of(&self, parent: &Self) -> bool {

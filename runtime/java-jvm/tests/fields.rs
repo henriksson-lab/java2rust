@@ -69,6 +69,7 @@ fn actual_jvm_fields_references_and_scoped_threads() {
         ])
         .arg(&classes)
         .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/java/FieldProbe.java"))
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/java/DefinitionProbe.java"))
         .current_dir(&root)
         .status()
         .unwrap();
@@ -76,6 +77,63 @@ fn actual_jvm_fields_references_and_scoped_threads() {
     let mut vm = Jvm::start(classes.to_str().unwrap(), true).unwrap();
     {
         let class = vm.load_class(&units("FieldProbe"), true).unwrap();
+        let bytes = std::fs::read(classes.join("DefinitionProbe.class")).unwrap();
+        let first_loader = vm.new_definition_loader().unwrap();
+        let second_loader = vm.new_definition_loader().unwrap();
+        let first_definition = vm.define_class(&first_loader, &bytes).unwrap();
+        let second_definition = vm.define_class(&second_loader, &bytes).unwrap();
+        assert_eq!(first_definition.bytes(), bytes);
+        assert!(
+            vm.same(
+                Some(first_definition.loader().as_reference()),
+                Some(first_loader.as_reference())
+            )
+            .unwrap()
+        );
+        assert!(
+            !vm.same(
+                Some(first_definition.class().as_reference()),
+                Some(second_definition.class().as_reference())
+            )
+            .unwrap()
+        );
+        let first_defined_object = vm.new_public_zero(first_definition.class()).unwrap();
+        let second_defined_object = vm.new_public_zero(second_definition.class()).unwrap();
+        vm.check_receiver(first_definition.class(), Some(&first_defined_object))
+            .unwrap();
+        host(
+            vm.check_receiver(first_definition.class(), Some(&second_defined_object)),
+            -9,
+        );
+        thrown(
+            &vm,
+            vm.check_receiver(first_definition.class(), None),
+            "java.lang.NullPointerException",
+        );
+        let first_value = vm
+            .declared_field(first_definition.class(), &units("value"), &units("I"))
+            .unwrap();
+        first_value
+            .set_int(Some(&first_defined_object), 41)
+            .unwrap();
+        assert_eq!(
+            first_value.get_int(Some(&first_defined_object)).unwrap(),
+            41
+        );
+        host(first_value.get_int(Some(&second_defined_object)), -9);
+        thrown(
+            &vm,
+            vm.define_class(&first_loader, &bytes),
+            "java.lang.LinkageError",
+        );
+        thrown(
+            &vm,
+            vm.define_class(&second_loader, &[]),
+            "java.lang.ClassFormatError",
+        );
+        println!(
+            "JNI_DEFINITION_EVIDENCE submitted_bytes=true distinct_loaders=true duplicate_error=true malformed_error=true receiver_check=true"
+        );
         let parent = vm.load_class(&units("FieldParent"), false).unwrap();
         let first = vm.new_public_zero(&class).unwrap();
         let second = vm.new_public_zero(&class).unwrap();

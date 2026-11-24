@@ -1,0 +1,89 @@
+A924 primitive JVM field-body component — 2026-11-24
+
+Goal ACTIVE / UNFULFILLED. This checkpoint introduces an explicit compiler entry
+for selected original primitive methods operating on existing JVM field storage.
+It is a prerequisite for SOURCE/JVM integration, not whole CLI acceptance.
+
+Compiler contract
+jvm_component::compile runs the owned original-JDK analysis and normal prepared
+batch context. Selected methods pass a whole-body gate, retaining exact original
+declaration identity and lexical owner. Existing lower_block and expression,
+control-flow, arithmetic and return lowering emit their algorithms. Checked JVM
+field places replace native payload access only inside this explicit component.
+Ordinary native translation keeps the absent-plan path.
+
+Supported body syntax is intentionally bounded: own int/boolean/char fields,
+literal primitive constants, parameters, initialized locals, simple stores,
+arithmetic/comparisons, short circuiting, conditionals and returns. Calls,
+allocation, reference fields, escaping receivers, synchronization, compound
+assignment and unsupported syntax reject the entire selected component.
+Original Java names drive JNI lookup; normalized Rust names cannot rename fields.
+Copied sibling methods and nested fields cannot gain another owner's authority.
+
+Runtime contract
+Explicit definition loaders submit classfile bytes to actual JNI DefineClass.
+The receipt retains submitted bytes and actual returned Class/loader globals.
+Duplicate or malformed definitions retain real Java exceptions; agents may
+transform submitted bytes, so the receipt does not prove immutable installed
+bytecode. Every emitted body validates its actual receiver before executing,
+including constant-only bodies. JVM field accesses preserve actual object state,
+aliases and Java-visible mutations without a Rust state mirror.
+
+Binding is mechanical: compatible declared primitive storage is sufficient.
+It grants no SOURCE type identity, constructor, caller-access or virtual-dispatch
+authority. Test storage classes are explicitly separate data fixtures; original
+production algorithms are absent from their runtime classpath. Full production
+integration still needs compiler-owned adapter/header provenance, complete
+reference representations, signatures, constructors and their consumers.
+
+Frozen evidence
+.tmp/a924-jvm-component-final/verification-r1/RESULT.json is terminal
+PASS_A924_COMPONENT_FOUNDATION_NOT_FULL_CLI_ACCEPTANCE. All3858source inputs,
+tools, actual producer artifacts and complete untouched116-file CLI pin guards
+match; every child is reaped. Build,22focusedunits (7newbody/provenance,
+3constructor,9phase,3initialization), toy parity1, actualCLI parity1, JNI runtime1
+and compile-fail5 pass. RUST_MIN_STACK=8388608; standalone original javac/java
+and embedded JVM use8MB; embedded runtime enables -Xcheck:jni. The internal
+owned original analyzer retains its established default JVM stack recipe.
+
+Actual CLI test independently compiles all26original production units and a thin
+oracle. Eleven untouched Option bodies execute in Rust on separate named data
+storage, with original Option absent from runtime classpath. Integer extrema,
+UTF16 boundaries and56rows match exactly; nulls, aliases, Java mutation and
+wrong-loader refusal pass. The independent primitive probe also exercises local
+shadowing, negation overflow and short-circuiting. Runtime coverage adds distinct
+definition loaders, submitted-byte retention, duplicate/malformed definitions
+and actual null/type errors to existing field/thread integration checks.
+
+Actual frozen producers (not target/debug assumptions):
+ /tmp/new-java2rust-a924-final-3/target/debug/new-java2rust
+ SHA bd4f536b8e6e8b1dc1caa5ddf3ecee3c558b5f3485d4da03863b9beae6953205
+ /tmp/new-java2rust-a924-final-3/target/debug/deps/libnew_java2rust-dc8c8112cd124c2b.rlib
+ SHA 26b3257434b7ed015af0538a5a883f758d0d9aaf473e57cfb7a191ac2121d9fd
+Receipt also identifies both integration hosts, libtest, runtime rlib and native
+bridge artifacts. Frozen source is .tmp/a924-jvm-component-final/source;
+external targets/probes stay under /tmp/new-java2rust-a924-final-3.
+
+Repeat via cargo test --test jvm_component_contracts, and explicit
+JAVA2RUST_COMMONS_CLI_SOURCE=<clean-pinned-checkout> RUST_MIN_STACK=8388608
+cargo test --test jvm_cli_option_component_contracts -- --ignored --test-threads=1.
+Select JDK19 with JAVA_HOME and JAVA2RUST_JVM_JDK for the optional JNI crate.
+The frozen controller and complete commands remain in the scratch receipt.
+The ordinary native path retains an absent JVM plan; constructor/initialization
+preservation and independent review cover this boundary. No broad Numbers/RNG/
+CSV rerun is claimed for this opt-in component.
+
+Next architectural batch
+Real Option construction requires exact original executable/access receipts,
+JVM constructor scaffolds with immediate final stores, actual JVM reference
+fields and Rust callbacks. Owned original TYPE metadata and local overload
+resolution are not executable/access certificates. Borrowed callback guard Drop
+alone is unsafe under mem::forget; cleanup needs mandatory outer control or an
+owned context. Read-only whole-path audits and concrete counterexamples are in
+.tmp/a924-next-source-constructor-audit/{PLAN,VALIDATOR,CONSTRUCTOR_AUTHORITY,
+CALLBACKS}.txt. Implement the real public Option constructors and validator
+closure first, then private Option(Builder); do not expand mechanical binding
+into an unsupported whole-class execution claim.
+
+No fresh full CLI compilation/parity result supersedes A920's four-error native
+diagnostic. All 26 production files and the full goal remain required.

@@ -271,6 +271,41 @@ impl Jvm {
         .map(JavaClass)
     }
 
+    /// An empty child definition loader with the system loader as parent.
+    /// It does not load SOURCE algorithms or discover classes by name.
+    pub fn new_definition_loader(&self) -> Result<'_, DefinitionLoader<'_>> {
+        self.required("new definition loader", |vm, out, error| unsafe {
+            ffi::j2rjvm_new_definition_loader(vm, out, error)
+        })
+        .map(DefinitionLoader)
+    }
+
+    /// Submit exactly these bytes and retain the returned Class token. This
+    /// receipt proves that definition event, not SOURCE/constructor authority.
+    /// Retained bytes are the submitted input; JVM agents may transform them.
+    /// Callers must additionally validate their compiler-owned expected bytes.
+    pub fn define_class<'vm>(
+        &'vm self,
+        loader: &DefinitionLoader<'vm>,
+        bytes: &[u8],
+    ) -> Result<'vm, DefinedClass<'vm>> {
+        let count = i32::try_from(bytes.len()).map_err(|_| {
+            Error::Host(HostError {
+                operation: "classfile length exceeds jsize",
+                code: -1,
+            })
+        })?;
+        let retained: Arc<[u8]> = bytes.into();
+        let class = self.required("DefineClass exact bytes", |vm, out, error| unsafe {
+            ffi::j2rjvm_define_class(vm, loader.0.raw(), bytes.as_ptr(), count, out, error)
+        })?;
+        Ok(DefinedClass {
+            class: JavaClass(class),
+            loader: loader.clone(),
+            bytes: retained,
+        })
+    }
+
     pub fn class_of<'vm>(&'vm self, object: &JavaRef<'vm>) -> Result<'vm, JavaClass<'vm>> {
         self.required("GetObjectClass", |vm, out, error| unsafe {
             ffi::j2rjvm_class_of(vm, object.raw(), out, error)
@@ -304,6 +339,18 @@ impl Jvm {
             ffi::j2rjvm_same_object(vm, raw(left), raw(right), &mut same, error)
         })?;
         Ok(same != 0)
+    }
+
+    /// Mechanical receiver compatibility for an explicitly selected body.
+    /// This supplies no SOURCE declaration or virtual-dispatch authority.
+    pub fn check_receiver<'vm>(
+        &'vm self,
+        class: &JavaClass<'vm>,
+        receiver: Option<&JavaRef<'vm>>,
+    ) -> Result<'vm, ()> {
+        self.action("checked receiver entry", |vm, error| unsafe {
+            ffi::j2rjvm_check_receiver(vm, class.0.raw(), raw(receiver), error)
+        })
     }
 
     /// Low-level fixture/runtime operation. Does not grant a translator SOURCE
@@ -477,6 +524,34 @@ impl<'vm> JavaClass<'vm> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DefinitionLoader<'vm>(JavaRef<'vm>);
+impl<'vm> DefinitionLoader<'vm> {
+    pub fn as_reference(&self) -> &JavaRef<'vm> {
+        &self.0
+    }
+}
+
+/// A successful explicit definition, anchored to actual bytes, loader and Class.
+/// No public constructor can turn an arbitrary loaded class into this receipt.
+#[derive(Debug, Clone)]
+pub struct DefinedClass<'vm> {
+    class: JavaClass<'vm>,
+    loader: DefinitionLoader<'vm>,
+    bytes: Arc<[u8]>,
+}
+impl<'vm> DefinedClass<'vm> {
+    pub fn class(&self) -> &JavaClass<'vm> {
+        &self.class
+    }
+    pub fn loader(&self) -> &DefinitionLoader<'vm> {
+        &self.loader
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
     Int,
@@ -640,6 +715,21 @@ mod ffi {
             name: Raw,
             initialize: i32,
             result: *mut Raw,
+            error: *mut Raw,
+        ) -> i32;
+        pub fn j2rjvm_new_definition_loader(vm: *mut Vm, result: *mut Raw, error: *mut Raw) -> i32;
+        pub fn j2rjvm_define_class(
+            vm: *mut Vm,
+            loader: Raw,
+            bytes: *const u8,
+            count: i32,
+            result: *mut Raw,
+            error: *mut Raw,
+        ) -> i32;
+        pub fn j2rjvm_check_receiver(
+            vm: *mut Vm,
+            class: Raw,
+            receiver: Raw,
             error: *mut Raw,
         ) -> i32;
         pub fn j2rjvm_class_of(vm: *mut Vm, object: Raw, result: *mut Raw, error: *mut Raw) -> i32;

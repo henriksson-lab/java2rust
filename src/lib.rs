@@ -1,4 +1,6 @@
 mod native_url_constructor;
+mod jvm_existing_receiver;
+pub mod jvm_component;
 mod native_character_original_provider;
 mod native_file_input_stream_original_provider;
 mod native_print_writer_original_provider;

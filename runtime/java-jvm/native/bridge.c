@@ -357,6 +357,57 @@ int32_t j2rjvm_load_class(j2rjvm_vm *vm,void *name,int32_t initialize,void **res
  CHECK();
  END(promote(e,value,result,error));
 }
+int32_t j2rjvm_new_definition_loader(j2rjvm_vm *vm,void **result,void **error) {
+ if(!result)return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ jclass loader_class=(*e)->FindClass(e,"java/lang/ClassLoader");
+ CHECK();
+ if(!loader_class){END(J2RJVM_HOST_RETAIN);}
+ jmethodID system=(*e)->GetStaticMethodID(e,loader_class,"getSystemClassLoader","()Ljava/lang/ClassLoader;");
+ CHECK();
+ if(!system){END(J2RJVM_HOST_RETAIN);}
+ jobject parent=(*e)->CallStaticObjectMethod(e,loader_class,system);
+ CHECK();
+ jclass url_class=(*e)->FindClass(e,"java/net/URL");
+ CHECK();
+ if(!url_class){END(J2RJVM_HOST_RETAIN);}
+ jobjectArray urls=(*e)->NewObjectArray(e,0,url_class,NULL);
+ CHECK();
+ if(!urls){END(J2RJVM_HOST_RETAIN);}
+ jclass url_loader_class=(*e)->FindClass(e,"java/net/URLClassLoader");
+ CHECK();
+ if(!url_loader_class){END(J2RJVM_HOST_RETAIN);}
+ jmethodID constructor=(*e)->GetMethodID(e,url_loader_class,"<init>","([Ljava/net/URL;Ljava/lang/ClassLoader;)V");
+ CHECK();
+ if(!constructor){END(J2RJVM_HOST_RETAIN);}
+ jobject loader=(*e)->NewObject(e,url_loader_class,constructor,urls,parent);
+ CHECK();
+ if(!loader){END(J2RJVM_HOST_RETAIN);}
+ END(promote(e,loader,result,error));
+}
+int32_t j2rjvm_define_class(j2rjvm_vm *vm,void *loader,const uint8_t *bytes,int32_t count,void **result,void **error) {
+ if(!result||count<0||(!bytes&&count))return J2RJVM_HOST_ARGUMENT;
+ *result=NULL;
+ START(vm,error);
+ TYPE(loader,"java/lang/ClassLoader");
+ /* Supply a valid address even for an empty buffer; the VM diagnoses the
+  * malformed classfile. A null NAME means use the actual classfile name. */
+ const uint8_t empty=0;
+ const jbyte *buffer=(const jbyte *)(bytes?bytes:&empty);
+ jclass defined=(*e)->DefineClass(e,NULL,loader,buffer,count);
+ CHECK();
+ if(!defined){END(J2RJVM_HOST_RETAIN);}
+ END(promote(e,defined,result,error));
+}
+int32_t j2rjvm_check_receiver(j2rjvm_vm *vm,void *actual_class,void *nullable_object,void **error) {
+ START(vm,error);
+ TYPE(actual_class,"java/lang/Class");
+ if(!nullable_object){END(null_receiver(e,error));}
+ jboolean compatible=(*e)->IsInstanceOf(e,nullable_object,actual_class);
+ CHECK();
+ END(compatible?J2RJVM_OK:J2RJVM_HOST_RECEIVER);
+}
 int32_t j2rjvm_class_of(j2rjvm_vm *vm,void *object,void **result,void **error) {
  if(!result)return J2RJVM_HOST_ARGUMENT;
  *result=NULL;

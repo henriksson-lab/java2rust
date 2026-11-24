@@ -47,6 +47,13 @@ int32_t j2rjvm_string_new(j2rjvm_vm *vm,const uint16_t *units,int32_t count,void
 int32_t j2rjvm_string_length(j2rjvm_vm *vm,void *string,int32_t *length,void **error);
 int32_t j2rjvm_string_copy(j2rjvm_vm *vm,void *string,uint16_t *units,int32_t count,void **error);
 int32_t j2rjvm_load_class(j2rjvm_vm *vm,void *name,int32_t initialize,void **result,void **error);
+/* Definition provenance mechanics: an empty URL loader with system parent,
+ * followed by JNI DefineClass using the classfile's embedded name. No lookup
+ * fallback, SOURCE algorithm permission, or arbitrary-loader-world claim. */
+int32_t j2rjvm_new_definition_loader(j2rjvm_vm *vm,void **result,void **error);
+int32_t j2rjvm_define_class(j2rjvm_vm *vm,void *loader,const uint8_t *bytes,int32_t count,void **result,void **error);
+/* Mechanical invocation receiver check, not SOURCE body/access authority. */
+int32_t j2rjvm_check_receiver(j2rjvm_vm *vm,void *actual_class,void *nullable_object,void **error);
 int32_t j2rjvm_class_of(j2rjvm_vm *vm,void *object,void **result,void **error);
 int32_t j2rjvm_class_name(j2rjvm_vm *vm,void *klass,void **result,void **error);
 int32_t j2rjvm_throwable_message(j2rjvm_vm *vm,void *throwable,void **result,void **error);

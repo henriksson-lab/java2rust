@@ -1,3 +1,35 @@
+LATEST A924 JVM FIELD-BODY COMPONENT — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-body-component-checkpoint.txt.
+Actual11Option primitive bodies now execute in Rust on explicitly supplied JVM
+field storage. This is mechanical existing-receiver binding, not SOURCE class,
+constructor, caller-access or virtualdispatch authority. Original Option algorithms
+are absent from runtime classpath; storage fixtures are separately named data.
+Owned original source preparation + production lower_block reused, checked JVM
+field places only under explicit body plan. Java original field names retained;
+copied sibling methods/nested fields cannot acquire lexical owner provenance.
+
+Frozen .tmp/a924-jvm-component-final/verification-r1/RESULT.json terminalPASS:
+build +22focused +toy1 +actualCLI1 +runtime1 +compilefail5. All3858source/tool/
+artifact/complete116pin guards equal, everychildreaped. CLI test all26original
+javac independently,56boundaryrows/null/aliases/Java mutation/wrongloaderPASS.
+RUST8MB; originalstandalone/embeddedJVM8MB, ownedanalyzerdefault as established.
+ActualCLI and regularrlib paths+hashes in receipt; targets/probes
+/tmp/new-java2rust-a924-final-3, frozen source .tmp/a924-jvm-component-final/source.
+Earlier prototype pass342.05s, frozen actualCLI pass318.87s. These are component
+passes; latest fullCLI remains historicalA920 FAIL4; fullRust/parity unfulfilled.
+
+All A924 controllers/writers terminal. New docs/HANDOVER evidence text updated
+after successful frozen guards; implementation bytes unchanged. Stage/commit
+only intended sources/tests/docs, never .tmp, pins, generated bodies or targets.
+Next real public Option ctor4arg+thiswrappers/Validator, then privateBuilder ctor.
+Read-only whole-path audits .tmp/a924-next-source-constructor-audit/*.txt record
+missing original executable/access receipts (TYPE/localoverload is insufficient),
+callback lifetime mem::forget counterexample, exact final-store ordering and
+reference/JVM header integration. Do not promote DefinedClass/layout to SourceClass
+authority. Validator finite Character(char)/String/array/format/IAE closure must
+execute actual Rust-lowered body and preserve mutable static-final char arrays.
+A663 remains unpromoted. Goal must stay active until whole26scope gates proved.
+
 LATEST A923 JVM FIELD RUNTIME — 2026-11-24
 Goal ACTIVE/UNFULFILLED. Read docs/commons-cli-jvm-field-runtime-checkpoint.txt.
 New optional runtime/java-jvm provides actual JNI globals/declared instancefields,

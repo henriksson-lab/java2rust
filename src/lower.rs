@@ -379,6 +379,7 @@ struct InitializerLowerTypeScope<'a> {
 }
 #[derive(Debug, Clone, Copy)]
 struct LowerCtx<'a> {
+    jvm_receiver_body: Option<&'a crate::jvm_existing_receiver::BodyPlan<'a>>,
     control_completion: Option<&'a crate::control_completion_plan::ControlCompletionPlan<'a>>,
     constructor_virtual_view: Option<&'a str>,
     completion_boundary: Option<&'a Block>,
@@ -796,9 +797,111 @@ pub(crate) fn lower_program_with_semantic_plans_support_context_and_callable_con
                 source_summary_type_program,
                 context_sources_are_emitted,
                 callable_context,
+                None,
             )
         })
     })
+}
+
+pub(crate) struct JvmBodySelection {
+    pub owner: String,
+    pub methods: Vec<(String, Vec<String>)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_jvm_existing_receiver_component(
+    program: &Program, diagnostics: DiagnosticBag, facts: &FactSet, usage: &UsageFacts,
+    representations: &RepresentationPlan, signatures: &SignaturePlan,
+    control_flow_plans: &[MethodControlFlowPlan], callable_context: &LoweringCallableContext,
+    selection: &JvmBodySelection,
+) -> LoweredProgram {
+    crate::effective_facts::with_type_fact_lookup_session(facts, || {
+        crate::representation_lowering::with_type_decl_lookup_session(|| {
+            lower_program_with_semantic_plans_support_context_and_callable_context_in_lookup_session(
+                program, diagnostics, facts, usage, representations, signatures, control_flow_plans,
+                program, program, &Program::default(), true, callable_context, Some(selection),
+            )
+        })
+    })
+}
+
+fn emit_jvm_field_body_component(selection: &JvmBodySelection, ctx: LowerCtx) -> Result<RustFile, String> {
+    use crate::jvm_existing_receiver::{self, PrimitiveKind};
+    fn owners<'a>(types: &'a [TypeDecl], name: &str, out: &mut Vec<&'a TypeDecl>) {
+        for ty in types {
+            if ty.source_names.as_ref().is_some_and(|names| names.canonical == name) { out.push(ty); }
+            for member in &ty.members { if let Member::Type(child) = member { owners(std::slice::from_ref(child), name, out); } }
+        }
+    }
+    let mut found = Vec::new(); owners(&ctx.program.types, &selection.owner, &mut found);
+    let [owner] = found.as_slice() else { return Err("component needs one exact current SOURCE owner".into()); };
+    if selection.methods.is_empty() { return Err("component needs selected method declarations".into()); }
+    let mut plans = Vec::new();
+    let mut seen = HashSet::new();
+    for (name, descriptors) in &selection.methods {
+        let candidates = owner.members.iter().filter_map(|member| match member {
+            Member::Method(method) if method.name == *name && method.params.len() == descriptors.len()
+                && method.params.iter().zip(descriptors).all(|(param, descriptor)|
+                    PrimitiveKind::from_java(&param.ty).is_some_and(|kind| kind.descriptor() == descriptor)) => Some(method),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let [method] = candidates.as_slice() else { return Err(format!("component method {name} requires one exact primitive signature")); };
+        if !seen.insert((method.span.start(), method.span.end())) { return Err("duplicate component method selection".into()); }
+        plans.push(jvm_existing_receiver::plan_method(owner, method).map_err(|error| format!("{name}: {error:?}"))?);
+    }
+    let mut fields = std::collections::BTreeMap::new();
+    for plan in &plans { for field in plan.fields().iter().filter(|field| field.constant().is_none()) {
+        let index = owner.members.iter().position(|member| matches!(member,
+            Member::Field(candidate) if std::ptr::eq(candidate, field.declaration()))).ok_or("foreign field in component plan")?;
+        fields.insert(index, *field);
+    } }
+    let mut prefix = String::from("// Explicit selected field-body component; no SOURCE class identity or Java virtual dispatch authority.\n");
+    prefix.push_str(include_str!("java_text.rs"));
+    prefix.push_str("\npub struct JvmFieldBodies<'vm> { __jvm: &'vm java2rust_jvm::Jvm, __jvm_definition: java2rust_jvm::DefinedClass<'vm>,\n");
+    for index in fields.keys() { prefix.push_str(&format!("__jvm_field_{index}: java2rust_jvm::Field<'vm>,\n")); }
+    prefix.push_str("}\npub fn bind_jvm_field_bodies<'vm>(vm: &'vm java2rust_jvm::Jvm, definition: &java2rust_jvm::DefinedClass<'vm>) -> java2rust_jvm::Result<'vm, JvmFieldBodies<'vm>> {\n");
+    for (index, field) in &fields {
+        let name = field.original_name().encode_utf16().collect::<Vec<_>>();
+        let descriptor = field.descriptor().encode_utf16().collect::<Vec<_>>();
+        let final_field = field.declaration().modifiers.contains(&Modifier::Final);
+        prefix.push_str(&format!("let __jvm_field_{index} = vm.declared_field(definition.class(), &{name:?}, &{descriptor:?})?;\nif __jvm_field_{index}.is_static() || __jvm_field_{index}.is_final() != {final_field} {{ return Err(java2rust_jvm::Error::Host(java2rust_jvm::HostError {{ operation: \"component field flags\", code: -102 }})); }}\n"));
+    }
+    prefix.push_str("Ok(JvmFieldBodies { __jvm: vm, __jvm_definition: definition.clone(),\n");
+    for index in fields.keys() { prefix.push_str(&format!("__jvm_field_{index},\n")); }
+    prefix.push_str("})\n}\nimpl<'vm> JvmFieldBodies<'vm> {\n");
+    for plan in &plans {
+        let method = plan.method();
+        if !plan.matches_current(owner, method) { return Err("stale component declaration/body".into()); }
+        let signature = ctx.signatures.required_method_signature(owner, method);
+        let return_shape = signature.return_shape().map(|shape| representation_aware_return_shape_for_body_lowering(&shape, ctx));
+        let liveness = crate::liveness::LivenessAnalysis::for_body(method.body.as_ref().ok_or("missing component body")?);
+        let method_ctx = LowerCtx { jvm_receiver_body: Some(plan), current_type: Some(&owner.name),
+            current_method: Some(&method.name), current_method_decl: Some(method), current_receiver: Some(ReceiverPlan::Shared),
+            current_local_shapes: signature.locals(), current_return_shape: return_shape.as_ref(), liveness: &liveness,
+            result_propagation_mode: ResultPropagationMode::Propagate, ..ctx };
+        let mut env = shape_env_for_method(owner, method, signature, ctx.signatures);
+        let mut body = lower_block(method.body.as_ref().unwrap(), &mut env, true, method_ctx);
+        append_unit_result_method_fallthrough(&mut body, method, signature.return_shape(), true);
+        prepend_assigned_parameter_shadows(method, &mut body);
+        let receiver = jvm_receiver_parameter(plan);
+        body.insert(0, RustStmt::Expr(RustExpr::Try(Box::new(receiver_method_call_projection_exact(
+            field_projection(this_expr(), "__jvm"), "check_receiver", vec![
+                receiver_method_call_projection_exact(field_projection(this_expr(), "__jvm_definition"), "class", vec![]),
+                RustExpr::Var(receiver.clone()),
+            ])))));
+        let mut function = crate::item_assembly::method_function_shell_with_facts_exception_plan_and_support_contexts(
+            owner, method, ctx.signatures, body, ctx.facts, MethodExceptionPlan::new(false),
+            &source_bound_support_programs(ctx), Some(ctx.representations), Some(ctx.clone_requirement_cache),
+            Some(*ctx.callable_analysis), None,
+        );
+        function.receiver = Some(RustReceiver::Shared);
+        let returned = function.return_type.take().unwrap_or(RustType::Unit);
+        function.return_type = Some(RustType::Raw(format!("java2rust_jvm::Result<'vm, {}>", crate::emit::emit_type(&returned))));
+        function.params.insert(0, RustParam { name: receiver, ty: RustType::Raw("Option<&java2rust_jvm::JavaRef<'vm>>".into()) });
+        prefix.push_str(&crate::emit::emit_file(&RustFile { items: vec![RustItem::Function(function)] }));
+    }
+    prefix.push_str("}\n");
+    Ok(RustFile { items: vec![RustItem::Raw(prefix)] })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -815,6 +918,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     source_summary_type_program: &Program,
     context_sources_are_emitted: bool,
     callable_context: &LoweringCallableContext,
+    jvm_component: Option<&JvmBodySelection>,
 ) -> LoweredProgram {
     fn report_inherited_selection_issues(types:&[TypeDecl],support:&Program,diagnostics:&mut DiagnosticBag) {
         for ty in types {
@@ -940,6 +1044,7 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
         representations,
         signatures,
         current_type: None,
+        jvm_receiver_body: None,
         self_is_anonymous_adapter: false,
         anonymous_adapter_fields: None,
         anonymous_outer_captures: &[],
@@ -986,6 +1091,12 @@ fn lower_program_with_semantic_plans_support_context_and_callable_context_in_loo
     };
     let source_throwable_ancestry = source_throwable::AncestryFrame::capture(ctx);
     let ctx = LowerCtx { source_throwable_ancestry: Some(&source_throwable_ancestry), ..ctx };
+    if let Some(selection) = jvm_component {
+        return match emit_jvm_field_body_component(selection, ctx) {
+            Ok(file) => LoweredProgram::new(file, diagnostics),
+            Err(reason) => { diagnostics.error("jvm_field_body_component", reason); LoweredProgram::new(RustFile::default(), diagnostics) }
+        };
+    }
     record_lowering_profile_phase(profile_lowering, &mut profile_phase_start, "source_context_and_ancestry");
     let uses_platform_iterable_for_each = usage
         .method_usages()
@@ -21298,7 +21409,8 @@ fn lower_stmt(
         return;
     }
     if let Stmt::Assign{target,value}=stmt
-        && (matches!(target,Expr::FieldAccess(..))
+        && (jvm_primitive_field(target,env,ctx).is_some()
+            || matches!(target,Expr::FieldAccess(..))
             || captured_enum_payload_field(target,env,ctx).is_some())
         && let Some((assigned,_))=lower_captured_assignment_value(target,value,AssignmentEvaluationMode::Plain,false,env,ctx,refinements)
     {out.push(RustStmt::Expr(assigned));return;}
@@ -39691,6 +39803,7 @@ fn lower_expr_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
  ) -> RustExpr {
+    if let Some((value, _)) = lower_jvm_primitive_field(expr, env, ctx) { return value; }
     if matches!(expr, Expr::New { .. })
         && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
         let value = lower_expr_with_refinements(expr, env, LowerCtx {
@@ -46681,6 +46794,65 @@ enum CapturedAssignmentStore {
     /// Actual source-enum payload accessors are a location contract, never a
     /// Rust place. Both expressions refer only to a captured enum tag.
     ReceiverSetter {getter:RustExpr,receiver:RustExpr,setter:String},
+    CheckedInstance { getter: RustExpr, field: RustExpr, receiver: RustExpr, setter: &'static str },
+}
+
+fn jvm_receiver_parameter(plan: &crate::jvm_existing_receiver::BodyPlan<'_>) -> String {
+    let mut names = HashSet::new();
+    for param in &plan.method().params {
+        names.insert(param.name.clone()); names.insert(crate::parser::to_snake_case(&param.name));
+    }
+    crate::semantic_analysis::walk_block_stmts(plan.method().body.as_ref().expect("planned body"), &mut |stmt| {
+        if let Stmt::VarDecl { name, .. } = stmt {
+            names.insert(name.clone()); names.insert(crate::parser::to_snake_case(name));
+        }
+    });
+    let mut name = "__jvm_receiver".to_string();
+    while names.contains(&name) { name.push('_'); }
+    name
+}
+
+fn jvm_primitive_field<'a>(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx<'a>) -> Option<&'a crate::jvm_existing_receiver::FieldPlan<'a>> {
+    let plan = ctx.jvm_receiver_body?;
+    match expr {
+        Expr::Var(name) => plan.field_for_name(name, captured_assignment_name_has_lexical_binding(name, env)),
+        Expr::FieldAccess(receiver, name) if matches!(receiver.as_ref(), Expr::This) => plan.field_for_name(name, false),
+        _ => None,
+    }
+}
+
+fn jvm_field_binding(field: &crate::jvm_existing_receiver::FieldPlan<'_>) -> RustExpr {
+    let index = field.owner().members.iter().position(|member|
+        matches!(member, Member::Field(candidate) if std::ptr::eq(candidate, field.declaration())))
+        .expect("planned exact declaring field");
+    field_projection(this_expr(), &format!("__jvm_field_{index}"))
+}
+
+fn lower_jvm_primitive_field(expr: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<(RustExpr, RustSlotShape)> {
+    let field = jvm_primitive_field(expr, env, ctx)?;
+    let shape = ctx.signatures.required_declared_field_shape(field.owner(), field.declaration());
+    if let Some(constant) = field.constant() {
+        return Some((lower_expr(constant, env, LowerCtx { jvm_receiver_body: None, ..ctx }), shape));
+    }
+    use crate::jvm_existing_receiver::PrimitiveKind;
+    let getter = match field.kind() { PrimitiveKind::Int => "get_int", PrimitiveKind::Boolean => "get_boolean", PrimitiveKind::Char => "get_char" };
+    let receiver = RustExpr::Var(jvm_receiver_parameter(ctx.jvm_receiver_body?));
+    let value = RustExpr::Try(Box::new(receiver_method_call_projection_exact(jvm_field_binding(field), getter, vec![receiver])));
+    let value = if field.kind() == PrimitiveKind::Char {
+        function_call_projection(RustExpr::path(["JavaCodeUnit"]), vec![value])
+    } else { value };
+    Some((value, shape))
+}
+
+fn capture_jvm_primitive_field(target: &Expr, env: &ShapeEnv, ctx: LowerCtx) -> Option<CapturedAssignmentPlace> {
+    let selected = jvm_primitive_field(target, env, ctx)?;
+    if selected.constant().is_some() { return None; }
+    let (getter, shape) = lower_jvm_primitive_field(target, env, ctx)?;
+    use crate::jvm_existing_receiver::PrimitiveKind;
+    let setter = match selected.kind() { PrimitiveKind::Int => "set_int", PrimitiveKind::Boolean => "set_boolean", PrimitiveKind::Char => "set_char" };
+    Some(CapturedAssignmentPlace { env: env.clone(), prelude: Vec::new(), target: target.clone(), shape,
+        store: CapturedAssignmentStore::CheckedInstance { getter, field: jvm_field_binding(selected),
+            receiver: RustExpr::Var(jvm_receiver_parameter(ctx.jvm_receiver_body?)), setter } })
 }
 
 /// A compiler-local location recipe. The shape is actual stored ABI, not a
@@ -47084,6 +47256,7 @@ fn captured_assignment_name_has_lexical_binding(name:&str,env:&ShapeEnv)->bool {
 /// surface, then admit a bare static only through its real lexical declaration
 /// or the existing original anonymous lexical-static operation receipt.
 fn captured_plain_assignment_value_route(target:&Expr,env:&ShapeEnv,ctx:LowerCtx)->bool {
+    if jvm_primitive_field(target, env, ctx).is_some_and(|field| field.constant().is_none()) { return true; }
     if matches!(target,Expr::FieldAccess(..))
         || captured_enum_payload_field(target,env,ctx).is_some() {return true;}
     let Expr::Var(name)=target else{return false;};
@@ -47595,7 +47768,9 @@ fn lower_captured_assignment_value(
     if matches!(target,Expr::ArrayAccess(..)) {
         return lower_captured_array_assignment_value(target,rhs,mode,returns_value,env,ctx,refinements);
     }
-    let mut place=if let Some(selected)=captured_enum_payload_field(target,env,ctx) {
+    let mut place=if let Some(place)=capture_jvm_primitive_field(target,env,ctx) {
+        place
+    }else if let Some(selected)=captured_enum_payload_field(target,env,ctx) {
         let Some(place)=capture_enum_payload_assignment_place(&selected,env,ctx,refinements) else {
             // Known accessor-backed category must not fall through to a Rust
             // getter-as-place. This logical error shape mints no completion.
@@ -47625,7 +47800,8 @@ fn lower_captured_assignment_value(
             let old=place.env.fresh_local_name("__java_compound_old");
             let read=match &place.store {
                 CapturedAssignmentStore::StaticSetter{getter,..}
-                    |CapturedAssignmentStore::ReceiverSetter{getter,..}=>getter.clone(),
+                    |CapturedAssignmentStore::ReceiverSetter{getter,..}
+                    |CapturedAssignmentStore::CheckedInstance{getter,..}=>getter.clone(),
                 CapturedAssignmentStore::Place(_) => {
                     if matches!(&place.target,Expr::Var(name) if place.env.local_shape(name).is_some()) {
                         let original=lower_expr_with_refinements(&place.target,&place.env,ctx,refinements);
@@ -47673,6 +47849,12 @@ fn lower_captured_assignment_value(
         },
         CapturedAssignmentStore::ReceiverSetter{receiver,setter,..}=>RustStmt::Expr(
             receiver_method_call_projection_exact(receiver,&setter,vec![stored])),
+        CapturedAssignmentStore::CheckedInstance { field, receiver, setter, .. } => {
+            let stored = if setter == "set_char" {
+                receiver_method_call_projection_exact(stored, "as_u16", vec![])
+            } else { stored };
+            RustStmt::Expr(RustExpr::Try(Box::new(receiver_method_call_projection_exact(field, setter, vec![receiver, stored]))))
+        },
     });
     let block=RustExpr::Block{stmts:statements,tail:returns_value.then(||Box::new(returned))};
     let expression=if returns_value {
@@ -93013,6 +93195,9 @@ fn lower_expr_for_slot_with_refinements(
     ctx: LowerCtx,
     refinements: &ExprRefinements,
 ) -> RustExpr {
+    if let Some((value, actual)) = lower_jvm_primitive_field(expr, env, ctx) {
+        return apply_expr_to_slot_via_plan(value, actual, &slot, ctx.facts);
+    }
     if matches!(expr, Expr::New { .. })
         && let Some(ensure) = source_new_initialization_call(expr, env, ctx) {
         let value = lower_expr_for_slot_with_refinements(expr, env, slot, LowerCtx {
@@ -139913,6 +140098,7 @@ class CallbackHolder {
             representations,
             signatures,
             current_type: None,
+            jvm_receiver_body: None,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
@@ -152504,6 +152690,7 @@ class NumericBox {
             representations,
             signatures,
             current_type: None,
+            jvm_receiver_body: None,
             self_is_anonymous_adapter: false,
             anonymous_adapter_fields: None,
             anonymous_outer_captures: &[],
