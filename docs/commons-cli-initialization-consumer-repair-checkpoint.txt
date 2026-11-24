@@ -1,0 +1,80 @@
+Initialization consumers and copy-origin repair — A920, 2026-11-24
+
+The four compiler regressions exposed by A913 are removed by general producer/
+consumer fixes. Fresh full CLI is back to four historical reflection/URL errors.
+CLI delivery remains ACTIVE/UNFULFILLED: no whole Rust crate/parity pass exists.
+
+Final changes
+- A SOURCE header-canonicality scan inspects original fields once under their
+  declared types. It excludes only strictly authenticated compiler initializer
+  field copies from the duplicate name-only assignment walk. Unrelated DEFAULT
+  names no longer revoke Converter's copy proof. Original fields, real blocks,
+  ordinary assignments and malformed/stale copies remain checked. Option.clone
+  again uses its existing fresh outer allocation and shallow retained headers;
+  the original Java explicit values-list copy remains unchanged.
+- Optional construction publishes its complete opaque plan target after actual
+  construction, separately from Result completion. The selected SOURCE birth
+  producer likewise publishes supported nullable target slots after conversion.
+  Required/hierarchy paths remain unchanged. Ordered initialization prefixes
+  retain this metadata, and optional assignment reuses only an exact full target
+  plus a compiler completion mark. No block-syntax guess or relaxed copy gate.
+- Nullable SOURCE interface recovery completes the actual call and required null
+  check before cloning the original header. OwnedRecovery preserves independent
+  Result/PanicRecovered information, preventing a second ? on clone_box().
+
+Current verification, all using RUST_MIN_STACK=8388608
+A920 frozen3833; build91.288sPASS; focused90PASS (10new51.76s +80existing91.27s).
+All12 independent original-Java/generated-Rust probes PASS886.13s, including new
+clone DEFAULT collisions (fresh outer/no constructor replay/shallow aliases),
+initialized optional shared assignment (single allocation, order1234, finally,
+retained mutable alias), and nullable SOURCE recovery (same header/return/error).
+The nine prior class-initialization behavioral contracts also pass on this pair.
+Preservation17:16PASS/1known historicalFAIL. Six prior Numbers/text/RNG/CSV checks,
+static Number retention and runtime assets9 pass. Generic interface-static test
+still has the independently reproduced historical four map-key/unboxing errors;
+its assertions/source/body remain untouched. No preservation-wide green claim.
+
+Optimized build197.310sPASS. Fresh full26production+unchangedA708oracle terminal:
+originaljavac0; closure26/deps0/resources0; clean pinned commit698b238276c0e22e97e4aec703a0b00201d29666;
+116checkout rows, all sources/view/pair/oracle bookends equal; children reaped.
+All27emit/parse; unsupported statements/members/expressions0, stubconstants0,
+reachednoopcalls0; invalid-pattern files1. RustFAIL4, all in Converter: Class
+reference admission, erased Class.getConstructor and URL constructor/erasure.
+The A913 Option.clone2/OptionBuilder1/PatternOptionBuilder1 errors are absent.
+Unclassified inventory286types/46calls/59upcasts/62facademethods remains diagnostic,
+not proof all paths are supported. Full controller510.496s (pipeline508.856s),
+translation327.379s; compare only with declared profiles and workload differences.
+
+Exact evidence
+.tmp/a920-initialization-consumer-repair/CHECKPOINT-RESULT.json
+focused-r1/RESULT.json; preservation-r1/RESULT.json; full-cli-r1/RESULT.json.
+Opt0 roles ROLES.json, actual artifacts underA913/target:
+CLI cc4e9c4797fe67ef63e7150b51f45b803a9faa832a547eaf79343431d4458951
+regular22cfb742575c73aa88004cfafd2f943fa6933874ef7c2a99b0621ee9d7012fa6.
+Optimized roles normal-r1/ROLES.json, actual artifacts underA920/normal-target:
+CLI0731285f86f69516c0babf42a7452a06cd69eb1ed3d0f9ac6f14442c5e8644f2
+regular0b91be906e74d73f5d769643ffcad3b9eee4f0a94a90808c52aedfa857a6d2b4.
+Main compiled src/tests/scripts/runtime bytes match the frozen source. All jobs
+are terminal; no producer/view or pinned Java/generated body was edited.
+
+Diagnostic history and limits
+A915 test-helper call arity fixed. A916 private fixture/spelling assumptions
+corrected; public allocation remained a real failure. A917 proved missing slot
+metadata; A918 optional helper publication did not cover the actual early SOURCE
+birth branch. A919 traced its final Shape conversion. A920 direct producer and
+public pipeline tests verify the actual fix. Failed evidence remains preserved;
+no broad cycle was run after a failed focused gate. All temporary tracing removed.
+A903 obsolete compiler cache was retired with source/evidence/retirement manifest
+retained; current A911 core and A913 optimized predecessor artifacts are preserved.
+An existing fresh/shared/PanicRecovered storage-wrapper marker edge has no actual
+CLI path established and was not expanded into this repair; tests do not prove
+that entire separate branch. Native/JVM backend scope question remains pending.
+
+Next architectural gate
+Class/Constructor executable loading and actual URL owner operations remain
+substantial runtime gaps, larger than four Rust diagnostics. Read current
+reflection-runtime-plan and URL-runtime-entry-plan. Do not register placeholders,
+infer class absence from a registry, relax complete Object operations, or start
+an unrelated proxy campaign. The unrestricted goal remains intact until explicit
+user change; a JVM backend must share SOURCE fields/initialization/platform state.
+Actual guarded CLI migration census: .tmp/a920-runtime-world-scope/REPORT.md.

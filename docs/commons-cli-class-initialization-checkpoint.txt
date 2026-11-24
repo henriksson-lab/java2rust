@@ -97,3 +97,44 @@ was adopted. Preserve A663 candidate work without promotion.
 Next: measure the complete CLI source/dependency/resource/oracle scope with the
 optimized frozen A913 pair, audit actual generated reflection/URL failures, and
 choose the next coherent corpus-specific batch. Keep all acceptance gates intact.
+
+Fresh full scope AFTER this component checkpoint — A913 terminal
+The optimized pair completed26production+unchangedA708oracle in461.704s. Original
+javac0; 116pinrows/closure26/resources0/oracle/pair/view/sourceguards equal; all
+children reaped. All27emit/parse; unsupported/stubconstants0; reachednoop0; invalid1.
+RustFAIL8, not4: four historicalClass/reflection/URL errors plus NEW Option.clone
+certificate2, OptionBuilder doubleconstructed optional/header1, and Pattern builder
+extra Result projection on clone_box1. Unclassified inventory286types/46calls/
+59upcasts/62facademethods is not an acceptance pass. The new regressions invalidate
+any claim this component proves wholeCLI preservation; no such pass was claimed.
+
+Actual regression audits
+- All14JavaOption instance field layouts matchA894. Materialized Converter.DEFAULT
+  copy was rescanned as a name-only method assignment against unrelated global
+  DEFAULT fields. Preserve current-header proofs by skipping ONLY authenticated
+  field copies; canonical original fields and genuine blocks remain scanned.
+- Ordered initialization prefix hides a completed optional shared allocation from
+  a syntax-only Some detector. Consume its exact full target slot+completion mark
+  before discarding metadata, preserving one payload/header/null shell.
+- Nullable SOURCE header recovery consumes getConverter Result and a checked null
+  projection then clones its owner; OwnedRecovery lost Result completion, leading
+  to clone_box()?. Preserve these two independent completion properties.
+A915 patches with eight focused contract tests plus source runtime probes are
+prepared but pending build. Original/JDK clone and reflection protocol receipts:
+ .tmp/a914-clone-defaults-original/RESULT.json
+ .tmp/a914-reflection-invocation-order/{RESULT.json,RULES.txt,precedence-r1/RESULT.json}.
+No pinned Java/generated body is patched; no certificate or acceptance gate relaxed.
+
+A920 current follow-up verification (not full acceptance)
+A915 failed one test call arity atcompiletime; corrected. A916 newgate4PASS/4FAIL
+included three private-helper/spelling assumptions and one real double-allocation.
+A917actualmetadata trace showed completedconstructor optional value carried a
+Result marker but no slot. Publishing construction.target on the two optional
+construction APIs was correct but did not cover actual SOURCE birth; A9188PASS/
+1FAIL. A919actualpath trace identified SOURCE constructor's separate final Shape
+conversion, preserving Result but publishing no target. Its supported nullable
+birth now publishes exact target after conversion; required/hierarchy paths stay
+unchanged. Strict consumer equality remains. All diagnostics/tracing removed.
+A920 frozen3833 build91.288sPASS, new10contracts51.76sPASS; remaining80,12original/
+generated probes,preservation17 and optimizedproducerbuild pending. Source, roles
+and actual controller receipts determine their outcomes. No fullCLI pass claimed.

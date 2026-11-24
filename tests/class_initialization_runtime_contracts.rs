@@ -88,3 +88,33 @@ fn superclass_and_default_interface_order() {
  fn main(){probe::run();}
  "#);
 }
+
+#[test]
+fn clone_default_field_origins_preserve_shallow_headers() {
+ let source=include_str!("fixtures/CloneDefaultsEntry.java");
+ common::verify_java_sources_zero_contract("CloneDefaultsEntry",&[("tests/fixtures/CloneDefaultsEntry.java",source)]);
+ common::cargo_run_translated_batch_sources("class_initialization_clone_defaults",&[new_java2rust::BatchSource::new("CloneDefaultsEntry.java",source)],r#"
+ mod probe { trait Exit {fn value(self)->i32;} impl Exit for i32{fn value(self)->i32{self}} impl<E:std::fmt::Debug> Exit for Result<i32,E>{fn value(self)->i32{self.unwrap()}} pub fn run(){assert_eq!(translated::CloneDefaultsEntry::run().value(),0);}}
+ fn main(){probe::run();}
+ "#);
+}
+
+#[test]
+fn completed_initialized_assignment_keeps_one_original_header() {
+ let source=include_str!("fixtures/class_initialization/CompletedAssignmentEntry.java");
+ common::verify_java_sources_zero_contract("CompletedAssignmentEntry",&[("tests/fixtures/class_initialization/CompletedAssignmentEntry.java",source)]);
+ common::cargo_run_translated_batch_sources("class_initialization_completed_assignment",&[new_java2rust::BatchSource::new("CompletedAssignmentEntry.java",source)],r#"
+ mod probe { trait Exit {fn value(self)->i32;} impl Exit for i32{fn value(self)->i32{self}} impl<E:std::fmt::Debug> Exit for Result<i32,E>{fn value(self)->i32{self.unwrap()}} pub fn run(){assert_eq!(translated::CompletedAssignmentEntry::run().value(),0);}}
+ fn main(){probe::run();}
+ "#);
+}
+
+#[test]
+fn completed_nullable_header_recovery_preserves_value_and_error() {
+ let source=include_str!("fixtures/class_initialization/CompletedRecoveryEntry.java");
+ common::verify_java_sources_zero_contract("CompletedRecoveryEntry",&[("tests/fixtures/class_initialization/CompletedRecoveryEntry.java",source)]);
+ common::cargo_run_translated_batch_sources("class_initialization_completed_recovery",&[new_java2rust::BatchSource::new("CompletedRecoveryEntry.java",source)],r#"
+ mod probe { trait Exit {fn value(self)->i32;} impl Exit for i32{fn value(self)->i32{self}} impl<E:std::fmt::Debug> Exit for Result<i32,E>{fn value(self)->i32{self.unwrap()}} pub fn run(){assert_eq!(translated::CompletedRecoveryEntry::run().value(),0);}}
+ fn main(){probe::run();}
+ "#);
+}

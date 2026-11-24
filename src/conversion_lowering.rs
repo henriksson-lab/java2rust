@@ -202,12 +202,18 @@ pub(crate) fn construct_optional_value_for_target(
     value: RustExpr,
     construction: OptionalSlotConstructionPlan,
 ) -> RustExpr {
+    let target = construction.target().clone();
     let plan = LoweredSlotExprConversionPlan::new(
         LoweredType::Slot(Box::new(construction.element_shape().clone())),
         Slot::Assignment(construction.target().clone()),
         SlotConversionPlan::OptionalConstruction(construction),
     );
-    apply_lowered_slot_expr_conversion(LoweredExpr::new(value, plan.actual().clone()), &plan)
+    // This construction owns the entire destination (including its null
+    // shell and allocation domain), independently of the input's Result
+    // discharge. Publish it before an ordered initialization prefix can hide
+    // the syntactic Some from later assignment consumers.
+    let value = apply_lowered_slot_expr_conversion(LoweredExpr::new(value, plan.actual().clone()), &plan);
+    RustExpr::shaped_as(RustExprShape::OptionalConstructed, Some(target), value)
 }
 
 pub(crate) fn construct_preconverted_optional_value_for_target(
@@ -230,12 +236,18 @@ pub(crate) fn construct_preconverted_optional_value_for_target_from(
         }
         _ => value,
     };
+    let target = construction.target().clone();
     let plan = LoweredSlotExprConversionPlan::new(
         LoweredType::Slot(Box::new(construction.element_shape().clone())),
         Slot::Assignment(construction.target().clone()),
         SlotConversionPlan::OptionalConstruction(construction),
     );
-    apply_lowered_slot_expr_conversion(LoweredExpr::new(value, plan.actual().clone()), &plan)
+    // This construction owns the entire destination (including its null
+    // shell and allocation domain), independently of the input's Result
+    // discharge. Publish it before an ordered initialization prefix can hide
+    // the syntactic Some from later assignment consumers.
+    let value = apply_lowered_slot_expr_conversion(LoweredExpr::new(value, plan.actual().clone()), &plan);
+    RustExpr::shaped_as(RustExprShape::OptionalConstructed, Some(target), value)
 }
 
 pub(crate) fn adapt_optional_assignment_value_for_target(

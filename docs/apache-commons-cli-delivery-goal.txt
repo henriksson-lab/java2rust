@@ -10,15 +10,25 @@ Local verified fixes are checkpoints, not delivery or evidence of a percentage
 complete. The next major milestone is whole-production Rust compilation;
 behavioral acceptance remains required after that milestone.
 
-Shared class initialization component checkpoint A911/A913:
-docs/commons-cli-class-initialization-checkpoint.txt. Focused80 on final narrow
-Supplier addition; core original/generated9PASS and preservation16PASS with one
-independently reproduced historical interface-map failure. No new full pass is
-inferred. Optimized A913 full26+oracle measurement is running; read its terminal
-receipt before changing the next CLI reflection/URL batch. CLI audit excludes a
-separate SOURCE default-interface proxy campaign from this goal's immediate work.
+Latest full scope is terminal A920; current component report:
+docs/commons-cli-initialization-consumer-repair-checkpoint.txt.
+All26production+unchangedA708oracle emit/parse, originaljavac0, closure26/deps0/
+resources0, untouched116pinrows, all final provenance guards equal/childrenreaped.
+RustFAIL4 in Converter (Class reference/getConstructor/URL input+erasure).
+Four A913 initialization/copy-consumer regressions are removed. Current90focused
+contracts and12original/generated probesPASS; preservation16PASS/1independently
+reproduced historical interface-map failure. No whole Rust/CLI parity acceptance.
+Optimized full510.496s is a measured diagnostic, not completion. Unsupported/stubs0,
+reachednoop0, invalid1; unclassified inventory remains unaccepted.
 
-Latest authenticated FULL run is A894, code checkpoint1cae360:
+Shared native initialization component and regression-repair batches are verified
+checkpoints, but the overall delivery gate still needs Class/Constructor execution
+and real URL operations. Reassess those whole-path backend plans before another
+incremental campaign. The unrestricted runtime-world question remains pending;
+no availability restriction has been adopted. Actual CLI audit excludes a separate
+effectful SOURCE default-interface proxy campaign from this goal's immediate work.
+
+Historical predecessor FULL run A894, code checkpoint1cae360:
 all26 production + unchanged A708 oracle emit/parse; independentjavac0;
 closure26/deps0/resources0; original116 pin rows and final guards unchanged.
 RustFAIL4 (Class135/reflection347/URL400x2), oracle0; invalid1/reachednoop0,

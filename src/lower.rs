@@ -22920,10 +22920,22 @@ fn wrap_optional_assignment_value_if_needed(
     lowered_value: RustExpr,
     ctx: LowerCtx,
 ) -> RustExpr {
-    let lowered_value = clear_result_projection_from_constructed_optional(lowered_value);
     let Some(target) = slot_target_shape(&slot) else {
-        return lowered_value;
+        return clear_result_projection_from_constructed_optional(lowered_value);
     };
+    // A selected slot producer may surround its completed value with ordered
+    // initialization work. Its exact produced slot remains authoritative even
+    // though the outer expression is no longer syntactically Some(handle).
+    // Comparing the complete shape avoids borrowing completion from a payload,
+    // another allocation domain or an otherwise different destination.
+    if lowered_value.recorded_slot_shape() == Some(target)
+        && matches!(lowered_value.recorded_shape(), Some(
+            RustExprShape::SlotAdapted | RustExprShape::OptionalConstructed
+            | RustExprShape::ResultPropagated | RustExprShape::ResultPanicRecovered))
+    {
+        return lowered_value;
+    }
+    let lowered_value = clear_result_projection_from_constructed_optional(lowered_value);
     if target.view==ViewShape::ReferenceArray
         && native_reference_array_birth_plan(value,target,ctx).is_some()
         && lowered_value.recorded_shape()==Some(RustExprShape::SlotAdapted)
@@ -98640,13 +98652,24 @@ fn lower_nullable_trait_object_for_owned_slot(
         return None;
     }
     let value = lower_expr_with_refinements(expr, env, ctx, refinements);
+    let value = apply_result_propagation_policy_from_ctx(value, expr, env, ctx);
+    let panic_recovered = crate::coercion::rust_expr_is_result_panic_recovered(&value);
     let borrowed = receiver_method_call_projection_exact(value, "as_ref", Vec::new());
     let required = unwrap_java_null_receiver_projection(borrowed);
     let value = receiver_method_call_projection_exact(required, "clone_box", Vec::new());
+    let value = make_java_null_expect_catchable_in_propagating_ctx(value, ctx);
+    // This producer owns the source call discharge and the required-reference
+    // null check. clone_box only copies that completed owning header; it does
+    // not return a fresh Result. Keep completion independent of OwnedRecovery.
+    let value = if ctx.result_propagation_mode == ResultPropagationMode::Propagate {
+        RustExpr::shaped(RustExprShape::ResultPropagated, value)
+    } else if panic_recovered {
+        RustExpr::shaped(RustExprShape::ResultPanicRecovered, value)
+    } else { value };
     Some(RustExpr::shaped_as(
         RustExprShape::OwnedRecovery,
         Some(target.clone()),
-        make_java_null_expect_catchable_in_propagating_ctx(value, ctx),
+        value,
     ))
 }
 
@@ -99300,8 +99323,16 @@ fn lower_source_constructor_expr_for_concrete_slot(
         return Some(upcast);
     }
     let plan = plan_slot_conversion(actual, slot.clone(), ctx.facts);
+    let supported = plan.unsupported_diagnostics().is_empty();
     let lowered = apply_slot_expr_conversion(lowered, &plan);
-    Some(lowered)
+    // A nullable selected SOURCE birth has completed the constructor, its
+    // canonical allocation and final null shell above. Publish its entire
+    // solved destination before an initialization prefix changes outer syntax.
+    // Required destinations can still need the enclosing storage wrapper.
+    // Failed conversions retain their unsupported boundary without a receipt.
+    Some(if supported && target_shape.optional_element_type().is_some() {
+        RustExpr::shaped_as(RustExprShape::SlotAdapted, Some(target_shape.clone()), lowered)
+    } else { lowered })
 }
 
 fn source_constructor_call_returns_result(
@@ -157441,3 +157472,7 @@ mod native_throwable_cast_contracts;
 #[cfg(test)]
 #[path = "lower_prepared_static_producer_tests.rs"]
 mod prepared_static_producer_contracts;
+
+#[cfg(test)]
+#[path = "lower_completed_initialization_value_tests.rs"]
+mod completed_initialization_value_contracts;

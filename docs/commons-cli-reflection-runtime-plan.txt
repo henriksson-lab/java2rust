@@ -1,16 +1,17 @@
-FOLLOW-UP ENTRY GATE — 2026-11-24
-Shared ordinary SOURCE initialization is demonstrably incorrect before loader
-integration. See docs/commons-cli-class-initialization-entry-plan.txt for five
-measured runtime failure families, a separate TYPE qualifier compile boundary,
-first/later JDK failure identity policy and exact fallibility integration plan.
-This corrects any impression that replacing Once alone completes initialization.
-The semantic contract is required whichever backend is chosen; the deployment
-choice below remains unresolved and no restriction is adopted.
+CURRENT ENTRY — 2026-11-24 after09a41d6
+Shared native SOURCE initialization is now implemented and component-verified:
+ docs/commons-cli-class-initialization-checkpoint.txt.
+A911 original/generated9PASS, final A913focused80PASS; no unrestricted reflection
+acceptance follows from those tests. Historical five-family initialization entry
+failures and their source/producer receipts remain in
+ docs/commons-cli-class-initialization-entry-plan.txt.
+Fresh optimized full CLI A913 is running; A894 is the latest terminal full result
+until A913's actual guarded receipt completes. No scope restriction is adopted.
 
 Reflection delivery boundary and next milestone (2026-11-24)
 
 This is an architectural plan, not a current compilation/parity result or a
-change to the full CLI delivery goal. The Date candidate is still being verified.
+change to the full CLI delivery goal. The native Date component is verified; loader and constructor protocols remain open.
 Historical original evidence: A845/A829 entry gates and A869's sixteen JDK groups.
 Read-only whole-path review: .tmp/a884-reflection-next-milestone/PLAN.txt.
 
@@ -43,12 +44,13 @@ Three coherent implementation contracts are needed:
 1. Executable loader entries, distinct from the legacy metadata-only Class
    spelling heuristic. Known-loadable but unimplemented classes must remain a
    support boundary; missing registry entries do not prove ClassNotFoundException.
-2. Shared initialization state: uninitialized, initializing(thread), initialized,
-   failed(original failure). Same-thread reentry, waiting peers, superclass order,
-   first ExceptionInInitializerError and subsequent NoClassDefFoundError must
-   agree with ordinary new/static use. Current Once/TLS success-only reset is
-   insufficient. Execute Java bodies outside global/state locks; do not relabel
-   unrelated Rust panics as Java initialization failures.
+2. Reuse the shared native SOURCE initialization operation from09a41d6:
+   same-thread partial/default reads, waiting peers, ordered superclass/default
+   interfaces, first/repeated failures and host-unwind distinction are verified
+   component behavior. A native executable entry must invoke the SAME ensure as
+   ordinary active uses. Loader-scoped definitions or a JVM adapter backend need
+   one authoritative state; two independently completed initializer guards are
+   not equivalent to one class definition.
 3. Fresh public-constructor receipts and actual allocation thunks. Preserve lookup
    versus invocation access checks, abstract-class instantiation failure, and
    InvocationTargetException around constructor-body failure with retained cause.
@@ -86,3 +88,59 @@ This is a representation/backend redesign, not a bounded constructor patch.
 The existing goal has not chosen a restricted world. Keep unrestricted loading
 OPEN and surface this decision before expanding to a long reflection campaign.
 No evidence supports an honest elapsed-time estimate for that redesign yet.
+
+Current whole-path audit additions (inspection, not generated acceptance)
+.tmp/a913-reflection-milestone-audit/PLAN.txt and native/lower review:
+- Register executable SOURCE inventory before representation/signature solving;
+  reflective-only constructors need real liveness and retained-header demands.
+  SourceEmissionPlan census alone grants no allocation or constructor access.
+- Dynamic definition identity chooses the thunk. A forged Class<Foo> whose token
+  is Date.class must allocate Date then fail at the typed Foo consumer. Phantom T,
+  leaf-name matching and Rust Default are not execution authority. Generic/raw
+  SOURCE needs a proved executable erased instantiation; unsupported execution
+  must never be advertised as class/constructor absence.
+- Class::forName is JavaClassStatic, but shared native reference desugaring admits
+  NativeJavaStatic. Exact original descriptor/backend receipts must bridge that
+  boundary, then retain original Class ownership through the SOURCE SAM erasure.
+- Constructor requires a fresh retained execution token and public lookup/access
+  semantics; legacy infallible JavaDeclaredConstructor<T>{fn(&str)->T} is not it.
+  Shared ensure happens outside constructor-body InvocationTargetException.
+  Original literal-Class probes must establish access/abstract/arity/init order.
+- Package runtime reflection as a coherent producer-owned component with Class,
+  Throwable and initialization closure; do not flatten nested modules into aliases.
+
+Unrestricted backend review
+.tmp/a913-runtime-world-lookahead/PLAN.md is a concrete inspection-only design,
+not proof of JVM interoperability. No JNI bridge exists in current Cargo/runtime.
+External constructors can directly access SOURCE fields; callback-only adapters
+and boundary snapshots cannot preserve reentry/concurrent state. JNI alone also
+leaves separate Date/String/Class/Throwable/System owners and class initialization.
+A coherent JVM candidate needs generated SOURCE classfiles delegating algorithms
+to Rust, shared JVM-authoritative externally visible storage/monitors/platform
+objects, and loader-specific definition/initialization ownership. Constructor
+super/body splitting and ordinary Rust access paths must join that authority.
+The first falsifiable slice must exercise direct SOURCE field mutation, a Rust
+method callback, mutable aliased Date, surrogate String/System property identity,
+and reentry; no original Java SOURCE algorithm may secretly supply the result.
+This is substantial representation/backend work. No elapsed estimate or runtime
+restriction is justified. An asynchronous user question presents full JVM
+interoperability versus an explicitly declared native AOT runtime world. Until an
+answer changes the goal, the unrestricted requirement remains intact. Meanwhile
+fresh baseline/protocol evidence can be collected without choosing that world.
+
+Actual CLI backend migration census (read-only, 2026-11-24)
+.tmp/a920-runtime-world-scope/REPORT.md records guarded original classfile/source
+inspection, not translated acceptance. The 26 production files define31 classes/
+interfaces:155fields (87instance,68static),43constructor descriptors,11class
+initializers,10this-constructor chains,8SOURCE extends edges. Direct SOURCE field
+instructions535 include33cross-owner accesses. Platform invocation census has
+122distinct descriptors/45owners, plus13external method-reference handles.
+No volatile field or synchronized method occurs in this corpus; unrestricted
+external callers' monitor/loader obligations nevertheless remain open.
+The simplest actual authority falsifier is an external write to HelpFormatter's
+public defaults followed by Rust formatting. A compact hard slice is Option.Builder
+field transfer, Option.clone (fresh outer/shallow headers/explicit new values list),
+then CommandLine invoking a retained stateful external Converter with reentry and
+original thrown cause. Shared primitive Counter proves only the first seam;
+these object graphs/callbacks require their own evidence. No elapsed estimate or
+native-world restriction is justified by this census.

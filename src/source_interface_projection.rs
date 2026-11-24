@@ -555,9 +555,24 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
     };
     for owner in all {
         for block in &owner.static_init_blocks {inspect_body(&block.block,None,&[]);}
+        let field_copies=crate::class_initialization::FieldInitializerCopies::capture(owner);
         for member in &owner.members {
             match member {
-                Member::Method(method)=>{if let Some(body)=&method.body {inspect_body(body,Some(&method.return_type),&method.params)}},
+                Member::Method(method)=>{if let Some(body)=&method.body {
+                    if crate::class_initialization::is_initializer(method)
+                        && let Some(copies)=&field_copies
+                    {
+                        // These exact compiler-owned copies are inspected below
+                        // through their original field declarations. Treating
+                        // them as name-only method assignments would confuse
+                        // unrelated owners' same-named fields. Real static
+                        // blocks and any unauthenticated body stay inspected.
+                        let remaining=Block{statements:body.statements.iter().enumerate()
+                            .filter(|(ordinal,_)|!copies.contains(*ordinal))
+                            .map(|(_,statement)|statement.clone()).collect()};
+                        inspect_body(&remaining,Some(&method.return_type),&method.params);
+                    }else{inspect_body(body,Some(&method.return_type),&method.params)}
+                }},
                 Member::Constructor(constructor)=>{if let Some(body)=&constructor.body {inspect_body(body,None,&constructor.params)}},
                 _=>{},
             }
@@ -573,6 +588,10 @@ fn has_known_uncanonical_creation(program:&Program,target:&str,all:&[&TypeDecl],
     }
     blocked
 }
+
+#[cfg(test)]
+#[path = "source_interface_initializer_copy_tests.rs"]
+mod initializer_copy_contracts;
 
 thread_local! {
     static ACTIVE_CATALOG_LEASES:std::cell::RefCell<std::collections::HashMap<usize,usize>>=

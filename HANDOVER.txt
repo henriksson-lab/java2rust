@@ -1,33 +1,44 @@
-VERIFIED CLASS INITIALIZATION CHECKPOINT — 2026-11-24 A911/A913
-Goal ACTIVE/UNFULFILLED. General translator/runtime batch is staged for commit;
-commit containing this note is the checkpoint (git log identifies its hash).
-Read docs/commons-cli-class-initialization-checkpoint.txt FIRST for scope/results.
-A911 frozen3828 buildPASS101.901s; focused79PASS; original-Java/generated-Rust
-9/9PASS651.38s; preservation16PASS/1knownbaselineFAIL (exact4A894 map errors,
-all5new errors gone). All original/producer/source guards equal; children reaped.
-A913 final production adds only Supplier no-default native descriptor +unit:
-separate target buildPASS109.791s, focused80PASS. A911behavior/preservation belong
-to A911, not new A913runs; CORE-DELTA.json pins exact two compiled-file differences.
-Main compiled sources match A913 bytes. CHECKPOINT-RESULT.json is the aggregate.
-A913 optimized buildPASS184.665s, actualpair normal-r1/ROLES.json. Full26+unchanged
-A708oracle measurement NOW RUNNING, controller session19877. Authoritative state:
- .tmp/a913-cli-supplier-prerequisite/full-cli-r1/RESULT.json
-plus pipeline.stdout/stderr and corpus/translation/summary.tsv. Do not restart
-on observation timeout; use actual session/owned child state, wait for terminal.
-Root runner deadline2400s and owned cleanup; source/pin/oracle/pair/view guards.
-Source writers CLOSED. Frozen producer/view must remain untouched while active.
-Most recent TERMINAL full remains A894RustFAIL4; pending A913 is not acceptance.
-A911actualpair underA905/target; A913opt0pair underA913/target; optimizedpair under
-A913/normal-target. Read rolepaths/hashes explicitly. No source/tracing WIP remains;
-.tmp contains scratch, pins, generatedbodies/evidence: keep out of commits.
-CLI-specific prerequisite/proxy audit: .tmp/a912-cli-initialization-prerequisites/
-REPORT.md (cleanpin698b238…,116files,26prod,JDKproof). Supplier is fixed; effectful
-SOURCE-default-interface proxies are NOT a CLI production blocker. No unrelated
-proxy campaign. Next: inspect fresh CLI reflection/URL failures, reconcile whole
-path plans and strategy if gates unchanged, then choose one coherent CLI batch.
-Reflection runtime-world question unanswered; no availability restriction adopted.
-Native EIIE public API/Thread facade/cross-class reference-array edges are not
-claimed delivered. A663 candidate remains unpromoted. Goal not complete/paused.
+VERIFIED A920 CONSUMER REPAIR CHECKPOINT — 2026-11-24
+Goal ACTIVE/UNFULFILLED. Current Main source followup verified and staged for
+commit; commit containing this note is checkpoint (git log identifies hash).
+Read docs/commons-cli-initialization-consumer-repair-checkpoint.txt FIRST.
+A920frozen3833 build91.288sPASS, focused90PASS, original-Java/generated-Rust12PASS
+886.13s; preservation16PASS/1knownA894interface-mapFAIL. AlljobsTERMINAL/reaped,
+source/producer guards equal. Optimizedbuild197.310sPASS; full26+unchangedA708oracle
+terminal510.496s: originaljavac0, all27emit/parse, closure26/deps0/resources0, clean
+pin698b238…/116rows. RustFAIL4historicalClass/reflection/URL; all4A913new regressions
+removed. Unsupported/stubs0/reachednoop0/invalid1; unclassifiedinventorynotaccepted.
+
+Authoritative receipts .tmp/a920-initialization-consumer-repair/{CHECKPOINT-RESULT.json,
+focused-r1/RESULT.json,preservation-r1/RESULT.json,full-cli-r1/RESULT.json}.
+Opt0pair actualA913/target (A920ROLES.json); optimizedpair A920/normal-target
+(normal-r1/ROLES.json). Do not assume target/debug. No activecontrollers orsource
+writers remain; old93024/12565/21757/67615handles TERMINAL. Do not restart them.
+Maincompiledcode matchesfrozenA920. AllTRACE/TLSremoved; scratch/pins/generated
+bodies outofcommit. A903obsoletecache retiredmanifest retained; A913optimized
+predecessor/A911corepair preserved. Older opt0paths historical oncacheoverwrite.
+
+Changes: authenticated compilerfieldcopies excluded from duplicate creation-origin
+scan (canonicalfields/realblocks stillchecked); optionalconstruction+supported
+nullableSOURCEbirth publishactualcompletedtarget; exactassignmentingress reuses
+it throughorderedinit; nullableSOURCEheaderrecovery preservesindependentResult.
+Required/hierarchy pathsunchanged. Testscoverfreshouter/shallowaliases/noCtorreplay,
+onepayload/header/nullshell+finally/order1234, sameSAMheader/bodyerror, prior9cases.
+Diagnostic A915–A919 failures preserved; no broadcycles afterfailedentrygates.
+Existing fresh/shared/PanicRecovered markeredge hasno actualCLIpath established;
+notexpandedintothisrepair andnotclaimedcovered.
+
+NEXT: fourClass/URL errors are substantialbackendfrontiers. Runtime-world question
+pendingASYNC: current goalunrestricted JVMinterop vs explicitnativeAOTworld; NO
+scopechangeadopted. Read docs/commons-cli-reflection-runtime-plan.txt and URLplan;
+actualCLI155field/43ctor/122platformdescriptor census in
+ .tmp/a920-runtime-world-scope/REPORT.md.
+SharedJVMauthority mustcoverSOURCEfield access/init,Date/String/System/collections
+andcallbacks; a simple sidecar duplicatesstate. No JNI/backend bridgeimplemented.
+A914 reflection29original protocolobservations RULES.txt: access/abstractbeforeinit,
+concreteinit beforeargvalidation, bodyonlyITE; phantomTneverchoosesallocation.
+A912auditproves no effectfulSOURCEdefault-interface proxyblocker inCLI; donotdrift.
+No wholeCLI Rust/paritypass. A663unpromotedcandidate preserved. Keepgoalactive.
 
 CLASS INITIALIZATION ENTRY AUDIT — 2026-11-24 A896/A897
 Read docs/commons-cli-class-initialization-entry-plan.txt before implementing
